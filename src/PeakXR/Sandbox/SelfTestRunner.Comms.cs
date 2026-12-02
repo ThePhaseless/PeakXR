@@ -136,6 +136,14 @@ internal sealed partial class SelfTestRunner
             stepSkip = "the layout's ping is not on an upper face button";
             yield break;
         }
+        // The game reticle marks the preview's end (the default, pinned again in case a run changed it).
+        var cfg = UI.World.UIWorldFeature.Settings;
+        if (cfg != null && cfg.Reticle.Value != UI.World.ReticleMode.Hand)
+        {
+            var was = cfg.Reticle.Value;
+            cfg.Reticle.Value = UI.World.ReticleMode.Hand;
+            OnRestore(() => cfg.Reticle.Value = was);
+        }
         // No hand points, so the tap aims from the button's own hand.
         bool aimLeft = button;
         var rig = VRRig.Instance;
@@ -149,6 +157,20 @@ internal sealed partial class SelfTestRunner
         }
         bool previewed = PingInput.ButtonAiming(out bool fromLeft) && PingMarkShown(out _, out _);
         int dots = PingPreview.RayDots;
+        // The end mark reads at least as well as the old 1.2 deg dot.
+        var root = UI.World.HudSplit.ReticleRoot;
+        bool edged = false;
+        float markDeg =
+            root != null && UI.World.HudSplit.ReticleShown
+                ? ReticleDegrees(
+                    root,
+                    rig.Head.position,
+                    UI.World.HudSplit.ReticlePoint,
+                    out _,
+                    out edged
+                )
+                : 0f;
+        string markNote = F($"end reticle {markDeg:0.00} deg, dark edge {edged}");
         RecordOnly("ping preview from PingPreview's own state");
         yield return ShotAt("vr-124-button-ping-preview", aim);
         Affordance.ResetGate();
@@ -202,10 +224,16 @@ internal sealed partial class SelfTestRunner
 
         var note =
             $"preview {previewed} from the {(fromLeft ? "left" : "right")} hand ({dots} dots), pinged {landed:0.00} m from the aim; {feel}; "
-            + $"long press hid it {hiddenHeld}, still hidden after {hiddenAfter}, opened the emote wheel {wheelOpened}";
+            + $"long press hid it {hiddenHeld}, still hidden after {hiddenAfter}, opened the emote wheel {wheelOpened}; {markNote}";
         if (!previewed || fromLeft != aimLeft)
             Fail(
                 "no aim preview from the tap's hand while the thumb rested on the button: " + note
+            );
+        else if (markDeg < MinReticleDegrees || !edged)
+            Fail(
+                F(
+                    $"the preview's end reticle is under {MinReticleDegrees:0.00} deg or has no dark edge: "
+                ) + note
             );
         else if (!hiddenHeld || !hiddenAfter)
             Fail("the preview stayed on through the emote long press: " + note);

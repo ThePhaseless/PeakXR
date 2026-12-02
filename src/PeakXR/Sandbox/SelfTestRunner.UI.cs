@@ -1501,21 +1501,10 @@ internal sealed partial class SelfTestRunner
         );
         var eye = VRRig.Instance.Head.position;
         float facing = Vector3.Angle(root.forward, p - eye);
-        RectTransform variant = null;
-        foreach (RectTransform child in root)
-            if (child.gameObject.activeSelf)
-                variant = child;
-        float deg =
-            variant != null
-                ? 2f
-                    * Mathf.Rad2Deg
-                    * Mathf.Atan(
-                        0.5f * variant.rect.width * root.lossyScale.x / Vector3.Distance(eye, p)
-                    )
-                : 0f;
+        float deg = ReticleDegrees(root, eye, p, out var variant, out bool edged);
         notes.Add(
             $"{what}: reticle {Vector3.Distance(origin, p):0.00} m out, {off * 100f:0.0} cm off the ray, on ground {onGround}, "
-                + $"{facing:0} deg off facing the eye, variant {(variant != null ? variant.name : "none")} {deg:0.00} deg"
+                + $"{facing:0} deg off facing the eye, variant {(variant != null ? variant.name : "none")} {deg:0.00} deg, dark edge {edged}"
         );
         if (off > 0.02f)
             fails.Add($"{what}: reticle {off * 100f:0.0} cm off the aim ray");
@@ -1525,7 +1514,45 @@ internal sealed partial class SelfTestRunner
             fails.Add($"{what}: reticle turned {facing:0} deg away from the eye");
         else if (variant == null)
             fails.Add($"{what}: the game shows no reticle variant");
-        else if (deg < 0.1f || deg > 5f)
-            fails.Add($"{what}: reticle {deg:0.00} deg wide, outside 0.1 to 5");
+        else if (deg < MinReticleDegrees || deg > 5f)
+            fails.Add(
+                F($"{what}: reticle {deg:0.00} deg wide, outside {MinReticleDegrees:0.00} to 5")
+            );
+        else if (!edged)
+            fails.Add($"{what}: reticle has no dark edge");
+    }
+
+    /// <summary>Least the hand reticle may read: the old end dots' size (Core <see cref="MarkSize.MinDegrees"/>), less
+    /// a margin for the game's ScaleOnEnable pop. The flat-sized default dot read 0.37 deg.</summary>
+    const float MinReticleDegrees = MarkSize.MinDegrees * 0.95f;
+
+    /// <summary>Degrees the shown hand reticle variant's widest graphic covers from <paramref name="eye"/>, as drawn (its
+    /// rect at its world scale), and whether that graphic carries the dark edge; 0 with no variant shown.</summary>
+    static float ReticleDegrees(
+        RectTransform root,
+        Vector3 eye,
+        Vector3 p,
+        out RectTransform variant,
+        out bool edged
+    )
+    {
+        variant = null;
+        edged = false;
+        for (int i = 0; i < root.childCount; i++)
+            if (root.GetChild(i).gameObject.activeSelf)
+                variant = (RectTransform)root.GetChild(i);
+        if (variant == null)
+            return 0f;
+        float widest = 0f;
+        foreach (var g in variant.GetComponentsInChildren<UnityEngine.UI.Graphic>())
+        {
+            float w = g.rectTransform.rect.width * g.rectTransform.lossyScale.x;
+            if (w > widest)
+            {
+                widest = w;
+                edged = g.GetComponent<UnityEngine.UI.Outline>() != null;
+            }
+        }
+        return MarkSize.Degrees(widest, Vector3.Distance(eye, p));
     }
 }
