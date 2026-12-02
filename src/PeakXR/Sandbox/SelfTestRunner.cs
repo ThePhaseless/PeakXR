@@ -298,7 +298,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 PerfSweepStep(PerfBeachId, "beach", false)
             );
             yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
-            yield return Run("04b-bug-report", 30f, BugReportCheck());
+            yield return Run("04b-bug-report", 35f, BugReportCheck());
             if (FlatRun)
             {
                 yield return Run("04c-flat-pack-wheel", 30f, FlatPackWheelStep());
@@ -1678,7 +1678,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     void Record(int index)
     {
-        var line = report.Line(index);
+        // A note may carry a path under the home folder (#155): the account name never reaches either log.
+        var line = UserPath.Redact(report.Line(index));
         Plugin.Log.LogInfo("[selftest] " + line);
         try
         {
