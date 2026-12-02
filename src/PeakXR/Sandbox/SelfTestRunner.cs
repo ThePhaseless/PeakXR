@@ -228,6 +228,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return Run("01b-item-room-props", 15f, RoomPropsCheck());
         EndRoomProps();
         yield return Run("01c-item-room-layout", 120f, RoomLayoutCheck());
+        // #220: the start orbs by hand, in the room 01c built (or its own in a filtered run); scripted hands only.
+        if (VRRun && !hold)
+            yield return ScreenHandStep("vr.617-touch-orbs", 90f, OrbPressStep());
         yield return EndRoomLayout();
         // Early, so a filtered run ends in the airport; the real controllers stand in for the scripted hands here.
         // Not in hold mode: a person holding the controllers would fail its rest check.

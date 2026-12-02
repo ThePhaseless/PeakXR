@@ -1742,6 +1742,9 @@ internal sealed class ItemRoom : MonoBehaviour
 
     internal Quaternion Facing => facing;
 
+    /// <summary>The room's campfire stands, for the self-test's note.</summary>
+    internal bool FireLit => fireRoot != null;
+
     /// <summary>Where the start orbs stand: the room's entrance.</summary>
     internal Vector3 Entrance { get; private set; }
 
