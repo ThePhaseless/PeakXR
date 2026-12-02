@@ -422,7 +422,7 @@ internal sealed class BodyInventory : IGripExtension
     /// and its preview in <see cref="UpdateStow"/>), or null to let it drop or throw.</summary>
     private IGripExtension OwnGripTaker(in GripHookContext ctx, int drawn, bool leftSlot)
     {
-        // A drawn item let go with its laser on a pocket row goes in there (PackPanel): this grip is ours, so the
+        // A drawn item let go with its laser on a pocket slice goes in there (PackPanel): this grip is ours, so the
         // held-release hooks are never offered it.
         if (PackPanel.Instance.TryHeldRelease(ctx))
             return PackPanel.Instance;
@@ -573,7 +573,7 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     /// <summary>Opening this hand's grip here answers for the held item: a body slot (<see cref="TryHeldRelease"/>) or a
-    /// pocket panel row under its laser that would take it (<see cref="PackPanel.WouldPut"/>). Such a place wins over any use the hand would start by resting here, even when the slot
+    /// backpack wheel slice under its laser that would take it (<see cref="PackPanel.WouldPut"/>). Such a place wins over any use the hand would start by resting here, even when the slot
     /// then refuses the item, whose refusal comes on release: the player reached for the belt, and the item stays theirs
     /// (#147).</summary>
     internal bool TakesHeld(Character c, bool left) =>

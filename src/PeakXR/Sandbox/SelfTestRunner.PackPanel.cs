@@ -6,7 +6,6 @@ using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Inventory;
 using PeakXR.VR;
-using TMPro;
 using UnityEngine;
 using Zorro.Core;
 using Object = UnityEngine.Object;
@@ -14,11 +13,11 @@ using Object = UnityEngine.Object;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// The pack carry and the pocket panels (#257), in each hand: a ground pack gripped comes into that hand (Held: slot 3
+/// The pack carry and the backpack wheels in the world (#257), in each hand: a ground pack gripped comes into that hand (Held: slot 3
 /// selected, the game's held pack), a grip over the shoulder takes your own pack off, and letting go behind the back
 /// puts it on (hotbar 4) or elsewhere drops it. Beside an item in the other hand the pack stays worn and a stand-in is
-/// drawn at the hand (Worn). Every pack in a hand shows its panel; a hand's laser on a row takes with a grip and puts
-/// with a slow release (<see cref="Inventory.PackPanel"/>, <see cref="Inventory.PackHold"/>). Steps vr.29, vr.32 and
+/// drawn at the hand (Worn). Every pack in a hand shows its wheel, a copy of the game's own; a hand's laser on a slice
+/// takes with a grip and puts with a slow release (<see cref="Inventory.PackPanel"/>, <see cref="Inventory.PackHold"/>). Steps vr.29, vr.32 and
 /// vr.588-vr.591, vr.594, vr.594b; vr.284 is in SelfTestRunner.Packs.cs and the two-client ones in SelfTestRunner.MpTest.cs.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -1173,6 +1172,13 @@ internal sealed partial class SelfTestRunner
             yield return AimRow(b, Inventory.PackPanel.CarriedPanel, row, RowAct.Put);
             if (!stepOk)
                 yield break;
+            var wheelFails = new List<string>();
+            string wheel = WheelShows(Inventory.PackPanel.CarriedPanel, wheelFails);
+            if (wheelFails.Count > 0)
+            {
+                Fail(string.Join("; ", wheelFails));
+                yield break;
+            }
             yield return ShotAt(
                 $"vr-32-worn-{Side(a)}",
                 Panels.Panel(Inventory.PackPanel.CarriedPanel).Position
@@ -1256,7 +1262,7 @@ internal sealed partial class SelfTestRunner
             yield return StandUp(a);
             notes.Add(
                 F(
-                    $"{Side(a)} carried Worn beside the Apple, put it into pocket {row}, Held again and worn"
+                    $"{Side(a)} carried Worn beside the Apple, put it into pocket {row}, Held again and worn; {wheel}"
                 )
             );
         }
@@ -1316,10 +1322,12 @@ internal sealed partial class SelfTestRunner
     /// same before the take-off, in Held and in Worn (it never leaves <c>backpackSlot</c>). The carried panel's box in
     /// the view is noted and shot with the carrying hand at rest, at the chest and raised; the free hand (empty, then
     /// with the Apple) at rest and in front sits outside it, its rest laser off it. Put back, the carry goes
-    /// Held within 2 s. The rows show a uses ring for an item with uses and none for the Apple. The held panel reads.
-    /// With every hotbar slot full a take lands in slot 250, at the same weight, sends no carry press while 250 is
-    /// filled, and the put back empties 250. A worn Jetpack's Fuel row (ring = Fuel / 100) fuels from 250 and from a
-    /// hotbar slot. VR stopping ends a Worn carry.
+    /// Held within 2 s. The carried wheel is drawn as vanilla's (<see cref="WheelShows"/>); the other hand's laser on
+    /// the Apple's slice hovers it with vanilla's TAKEITEM text, which reads, and the wheel and its text floor are
+    /// large enough (<see cref="WheelSize"/>). With every hotbar slot full a take lands in slot 250, at the same
+    /// weight, sends no carry press while 250 is filled, and the put back empties 250. The Jetpack's carried wheel,
+    /// shown again after it hid with the pack worn, is as vanilla's with its fuel gauge at Fuel / 100, and its Fuel
+    /// slice fuels from 250 and from a hotbar slot. VR stopping ends a Worn carry.
     /// </summary>
     IEnumerator CarriedPanelStep()
     {
@@ -1402,60 +1410,45 @@ internal sealed partial class SelfTestRunner
             yield return MoveTo(a, () => HandFront(a), 0.5f);
             yield return Wait(0.5f);
             float wHeld = Weight(c);
-            yield return ShotAt($"vr-588-carried-panel-{Side(a)}", Panels.Panel(carried).Position);
-            // Rings: one on the uses item's row at its share, none on the Apple's.
-            var appleRing = PackPanelView.RowRing(carried, 0);
-            var usesRing = PackPanelView.RowRing(carried, 1);
-            if (appleRing == null || appleRing.Drawn)
-            {
-                Fail("the Apple's row shows a uses ring (or has none built)");
-                yield break;
-            }
-            if (
-                uses != null
-                && (usesRing == null || !usesRing.Drawn || Mathf.Abs(usesRing.Value - 0.5f) > 0.02f)
-            )
-            {
-                Fail(
-                    F(
-                        $"the {uses.name} row's ring is not drawn at 0.5 (drawn {usesRing != null && usesRing.Drawn}, {(usesRing != null ? usesRing.Value : -1f):0.00})"
-                    )
-                );
-                yield break;
-            }
-            // The held panel reads.
+            // The wheel as vanilla's; B's laser on pocket 0 hovers it with vanilla's TAKEITEM text, which reads.
             var fails = new List<string>();
-            var panelRoot = PackPanelView.PanelRoot(carried);
-            string read = "no panel text";
-            if (panelRoot != null)
-            {
-                foreach (var t in panelRoot.GetComponentsInChildren<TMP_Text>())
-                {
-                    if (!t.isActiveAndEnabled || string.IsNullOrWhiteSpace(t.text))
-                        continue;
-                    read = Readable(
-                        "carried panel row",
-                        t,
-                        (t.transform.position - VRRig.Instance.Head.position).normalized,
-                        fails
-                    );
-                    break;
-                }
-            }
-            if (panelRoot == null || fails.Count > 0)
-            {
-                Fail(
-                    "the carried panel does not read: "
-                        + (fails.Count > 0 ? string.Join("; ", fails) : read)
-                );
-                yield break;
-            }
-            read += "; " + PanelSize(carried, "carried panel", fails);
+            string read = WheelShows(carried, fails);
             if (fails.Count > 0)
             {
                 Fail(string.Join("; ", fails));
                 yield break;
             }
+            yield return AimRow(b, carried, 0, RowAct.Take);
+            if (!stepOk)
+                yield break;
+            yield return WheelHover(
+                carried,
+                1,
+                TakeText(WornData(c), 0),
+                "B's laser on the Apple's slice"
+            );
+            if (!stepOk)
+                yield break;
+            yield return ShotAt($"vr-588-carried-wheel-{Side(a)}", Panels.Panel(carried).Position);
+            var centreText = PackWheelView.Wheel(carried).chosenItemText;
+            read +=
+                "; "
+                + Readable(
+                    "carried wheel text",
+                    centreText,
+                    (centreText.transform.position - VRRig.Instance.Head.position).normalized,
+                    fails
+                );
+            read += "; " + WheelSize(carried, "carried wheel", fails);
+            if (fails.Count > 0)
+            {
+                Fail("the carried wheel does not read: " + string.Join("; ", fails));
+                yield break;
+            }
+            // B off the wheel again: the boxes and FreeHandClear judge its rest.
+            yield return LaserOffCarried(b);
+            if (!stepOk)
+                yield break;
 
             // The always-open panel's box in the view with the carrying hand at rest, at the chest and raised, each
             // shot along the level view (the lead judges its size from these).
@@ -1607,6 +1600,13 @@ internal sealed partial class SelfTestRunner
                 yield return WearNew(jet);
                 if (!stepOk)
                     yield break;
+                // The reopen check: the carried wheel hid with no carry, and must come back as vanilla's.
+                var carriedRoot = PackWheelView.Root(carried);
+                if (carriedRoot != null && carriedRoot.activeSelf)
+                {
+                    Fail("the carried wheel is still drawn with the pack worn and no carry");
+                    yield break;
+                }
                 var fuelData = c.player.backpackSlot.data;
                 if (!fuelData.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var start))
                     start = fuelData.RegisterNewEntry<FloatItemData>(DataEntryKey.Fuel);
@@ -1622,21 +1622,17 @@ internal sealed partial class SelfTestRunner
                 // The carrying hand in front, where a player holds the pack while the other points at its panel.
                 yield return MoveTo(a, () => HandFront(a), 0.5f);
                 int fuelRow = Panels.Panel(carried).Pockets;
-                var ring = PackPanelView.RowRing(carried, fuelRow);
                 yield return Wait(0.3f);
-                if (
-                    ring == null
-                    || !ring.Drawn
-                    || Mathf.Abs(ring.Value - JetFuel(c) / 100f) > 0.02f
-                )
+                // Shown again after it hid: as vanilla's (the gauge at Fuel / 100) and on top, its masks rebuilt.
+                var jetFails = new List<string>();
+                string jetWheel = WheelShows(carried, jetFails);
+                if (jetFails.Count > 0)
                 {
-                    Fail(
-                        F(
-                            $"the Fuel row's ring is not Fuel / 100 ({(ring != null ? ring.Value : -1f):0.00} for {JetFuel(c):0})"
-                        )
-                    );
+                    Fail("the reopened Jetpack wheel: " + string.Join("; ", jetFails));
                     yield break;
                 }
+                // Its box with the fuel gauge standing above the ring.
+                string jetBox = BoxText(ViewBox(carried));
                 string from250 = "";
                 foreach (bool temp in new[] { true, false })
                 {
@@ -1671,7 +1667,7 @@ internal sealed partial class SelfTestRunner
                     }
                     from250 += F($"{(temp ? "250" : "hotbar")} {before:0}->{JetFuel(c):0} ");
                 }
-                fuelNote = "fuel " + from250.Trim();
+                fuelNote = "fuel " + from250.Trim() + "; reopened " + jetWheel + ", box " + jetBox;
             }
 
             // VR stops with a Worn carry: it ends.
@@ -1727,21 +1723,33 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>The drawn panel's box in the view (<see cref="ViewAngles"/> of its plate's corners), or an empty rect
-    /// when it is not drawn.</summary>
+    /// <summary>The drawn wheel's box in the view (<see cref="ViewAngles"/> of its ring's corners and, for a Jetpack,
+    /// its fuel gauge's), or an empty rect when it is not drawn.</summary>
     static Rect ViewBox(int panel)
     {
-        var root = PackPanelView.PanelRoot(panel);
+        var root = PackWheelView.Root(panel);
         if (root == null || !root.activeInHierarchy)
             return Rect.zero;
         ((RectTransform)root.transform).GetWorldCorners(PanelCorners);
         var min = ViewAngles(PanelCorners[0]);
         var max = min;
-        for (int i = 1; i < 4; i++)
+        void Add(RectTransform rt)
         {
-            var at = ViewAngles(PanelCorners[i]);
-            min = Vector2.Min(min, at);
-            max = Vector2.Max(max, at);
+            rt.GetWorldCorners(PanelCorners);
+            for (int i = 0; i < 4; i++)
+            {
+                var at = ViewAngles(PanelCorners[i]);
+                min = Vector2.Min(min, at);
+                max = Vector2.Max(max, at);
+            }
+        }
+        Add((RectTransform)root.transform);
+        // A Jetpack's fuel gauge stands above the ring, outside the root's square: its gauge and arrow count too.
+        var w = PackWheelView.Wheel(panel);
+        if (w != null && w.fuelGauge != null && w.fuelGauge.activeInHierarchy)
+        {
+            foreach (var rt in w.fuelGauge.GetComponentsInChildren<RectTransform>())
+                Add(rt);
         }
         return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
     }
@@ -1903,15 +1911,17 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// A posed pocket panel's size as the eye sees it, measured on what is drawn: every used row's name em (font size
-    /// times its world scale, from its rect's farthest corner) at least <see cref="ReadableText.PromptDegrees"/>, and
-    /// the panel at least <see cref="PackPanelLayout.WheelDegrees"/> across, as large as the wheel it replaced (0.1
-    /// degree slack for the pose's distance passes). Adds a reason to <paramref name="fails"/> for each miss.
+    /// A posed wheel's size as the eye sees it, measured on what is drawn: its centre text's smallest em (the copy's
+    /// autosize floor, <c>fontSizeMin</c>, times its world scale, from its rect's farthest corner) at least <see
+    /// cref="ReadableText.PromptDegrees"/>, and the drawn ring at least <see cref="PackWheelLayout.WheelDegrees"/>
+    /// across (0.1 degree slack for the pose's distance passes). Adds a reason to <paramref name="fails"/> for each
+    /// miss.
     /// </summary>
-    static string PanelSize(int panel, string what, List<string> fails)
+    static string WheelSize(int panel, string what, List<string> fails)
     {
-        var root = PackPanelView.PanelRoot(panel);
-        if (root == null || !root.activeInHierarchy)
+        var root = PackWheelView.Root(panel);
+        var w = PackWheelView.Wheel(panel);
+        if (root == null || w == null || !root.activeInHierarchy)
         {
             fails.Add(what + " not drawn");
             return what + " not drawn";
@@ -1920,35 +1930,26 @@ internal sealed partial class SelfTestRunner
         var rect = (RectTransform)root.transform;
         float distance = Vector3.Distance(rect.position, eye);
         float across = ReadableText.Degrees(rect.rect.width * rect.lossyScale.x, distance);
-        float em = float.MaxValue;
-        int rows = 0;
-        foreach (var t in root.GetComponentsInChildren<TMP_Text>())
-        {
-            if (!t.isActiveAndEnabled)
-                continue;
-            t.rectTransform.GetWorldCorners(PanelCorners);
-            float far = 0f;
-            foreach (var p in PanelCorners)
-                far = Mathf.Max(far, Vector3.Distance(p, eye));
-            em = Mathf.Min(em, ReadableText.Degrees(t.fontSize * t.transform.lossyScale.y, far));
-            rows++;
-        }
-        if (rows == 0)
-            em = 0f;
+        var t = w.chosenItemText;
+        t.rectTransform.GetWorldCorners(PanelCorners);
+        float far = 0f;
+        foreach (var p in PanelCorners)
+            far = Mathf.Max(far, Vector3.Distance(p, eye));
+        float em = ReadableText.Degrees(t.fontSizeMin * t.transform.lossyScale.y, far);
         if (em < ReadableText.PromptDegrees)
             fails.Add(
                 F(
-                    $"{what} row text {em:0.00} deg em, under {ReadableText.PromptDegrees:0.0} ({rows} rows)"
+                    $"{what} centre text {em:0.00} deg em at its floor ({t.fontSizeMin:0} pt), under {ReadableText.PromptDegrees:0.0}"
                 )
             );
-        if (across < PackPanelLayout.WheelDegrees - 0.1f)
+        if (across < PackWheelLayout.WheelDegrees - 0.1f)
             fails.Add(
                 F(
-                    $"{what} {across:0.0} deg across, under the wheel's {PackPanelLayout.WheelDegrees:0.0}"
+                    $"{what} {across:0.0} deg across, under the wheel's {PackWheelLayout.WheelDegrees:0.0}"
                 )
             );
         return F(
-            $"{what} {across:0.0} deg across at {distance:0.00} m, row text {em:0.00} deg em ({rows} rows)"
+            $"{what} {across:0.0} deg across at {distance:0.00} m, centre text floor {em:0.00} deg em ({t.fontSizeMin:0} pt)"
         );
     }
 
@@ -2057,13 +2058,14 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.589, in each hand: a ground Backpack with an Apple pointed at from 1.5 m opens its panel; an empty hand
+    /// vr.589, in each hand: a ground Backpack with an Apple pointed at from 1.5 m opens its wheel; an empty hand
     /// takes into itself, and with the other hand holding an item the take goes to the belt. At 3 m no panel opens.
     /// A fallback interact on a ground pack with both hands empty picks it up and never opens the wheel. #253: with an
     /// Apple in the other hand and the back empty, the fallback interact carries the pack Worn in the gripping hand;
     /// the Apple dropped, the carry goes Held with the grip still closed, and a release in front drops the pack. With a
-    /// pack already worn the fallback interact refuses with the PocketsFull buzz and the ground pack stays. First,
-    /// <see cref="GroundPackPromptPart"/>.
+    /// pack already worn the fallback interact refuses with the PocketsFull buzz and the ground pack stays. The
+    /// pointed wheel is drawn as vanilla's, with its Wear slice, and the laser on pocket 0 shows vanilla's TAKEITEM
+    /// text. Last, <see cref="WearSlicePart"/>. First, <see cref="GroundPackPromptPart"/>.
     /// </summary>
     IEnumerator GroundPanelStep()
     {
@@ -2116,9 +2118,25 @@ internal sealed partial class SelfTestRunner
             yield return AimRow(a, pointed, 0, RowAct.Take);
             if (!stepOk)
                 yield break;
-            yield return ShotAt($"vr-589-ground-panel-{Side(a)}", Panels.Panel(pointed).Position);
+            // As vanilla's: the Wear slice with the Backpack's icon, pocket 0 the Apple; A's laser there hovers it
+            // with vanilla's TAKEITEM text. The same scene and hover as the flat reference shot 04c-flat-pack-wheel.
             var sizeFails = new List<string>();
-            string size = PanelSize(pointed, "pointed panel", sizeFails);
+            string size = WheelShows(pointed, sizeFails);
+            if (sizeFails.Count > 0)
+            {
+                Fail(string.Join("; ", sizeFails));
+                yield break;
+            }
+            yield return WheelHover(
+                pointed,
+                1,
+                TakeText(pack.GetData<BackpackData>(DataEntryKey.BackpackData), 0),
+                "A's laser on the Apple's slice"
+            );
+            if (!stepOk)
+                yield break;
+            yield return ShotAt($"vr-589-ground-wheel-{Side(a)}", Panels.Panel(pointed).Position);
+            size += "; " + WheelSize(pointed, "pointed wheel", sizeFails);
             if (sizeFails.Count > 0)
             {
                 Fail(string.Join("; ", sizeFails));
@@ -2308,12 +2326,118 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return StandUp(a);
+            yield return WearSlicePart(a, prefab);
+            if (!stepOk)
+                yield break;
             notes.Add(
-                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn"
+                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn; the Wear slice wore a ground pack with no carry, and refused PocketsFull with one worn"
             );
         }
         yield return ClearBack();
         stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>
+    /// vr.589's Wear part for hand <paramref name="a"/>: the back emptied, both hands empty and a Backpack 1.5 m
+    /// ahead, A's laser on its Wear slice reads vanilla's WEAR text; A's grip puts it on the back within 3 s through
+    /// the game's pickup (D3): the ground pack gone, no carry, nothing in either hand, the pointed wheel closed. With
+    /// that pack worn, a second ground Backpack's Wear grip gets the PocketsFull cue at A (new since the grip) and
+    /// leaves the back slot and that pack as they were.
+    /// </summary>
+    IEnumerator WearSlicePart(bool a, Backpack prefab)
+    {
+        var c = Character.localCharacter;
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        SweepNewItems();
+        yield return ClearBack();
+        yield return DropHeld();
+        Script(true).Grip = Script(false).Grip = 0f;
+        yield return StandUp(true);
+        yield return StandUp(false);
+        var pack = SpawnPack(prefab, 1.5f);
+        if (pack == null)
+            yield break;
+        yield return Wait(0.8f);
+        yield return PointAtPack(a, () => pack.Center(), pack);
+        if (!stepOk)
+            yield break;
+        yield return AimRow(a, pointed, Panels.Panel(pointed).Rows - 1, RowAct.Wear);
+        if (!stepOk)
+            yield break;
+        yield return WheelHover(
+            pointed,
+            PackWheelView.WearSlice,
+            WearText(pack.backpackType),
+            "A's laser on the Wear slice"
+        );
+        if (!stepOk)
+            yield break;
+        yield return GripTo(a, 1f, 0.1f);
+        yield return UntilPack(
+            () =>
+                BackFilled(c)
+                && c.player.backpackSlot.prefab is Backpack worn
+                && worn.backpackType == BackpackSlot.BackpackType.Backpack
+                && (pack == null || !pack.gameObject.activeInHierarchy)
+                && !Carrier.Active
+                && HeldItem() == null
+                && !Panels.Panel(pointed).Open,
+            3f,
+            "the Wear slice's grip did not put the pack on the back with no carry and the wheel closed"
+        );
+        if (stepOk)
+        {
+            // Still no carry 0.5 s on, the grip held: none started late.
+            yield return Wait(0.5f);
+            if (!BackFilled(c) || Carrier.Active || HeldItem() != null)
+                Fail("a carry or held item came after the Wear slice's grip: " + PackNote());
+        }
+        Script(a).Grip = 0f;
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.5f);
+
+        // Worn: a second pack's Wear slice refuses with PocketsFull, nothing moved.
+        var backData = c.player.backpackSlot.data;
+        var second = SpawnPack(prefab, 1.5f);
+        if (second == null)
+            yield break;
+        yield return Wait(0.8f);
+        yield return PointAtPack(a, () => second.Center(), second);
+        if (!stepOk)
+            yield break;
+        yield return AimRow(a, pointed, Panels.Panel(pointed).Rows - 1, RowAct.Wear);
+        if (!stepOk)
+            yield break;
+        yield return WaitFor(() => Panels.HandVerdict(a) == DenyReason.PocketsFull, 0.5f);
+        if (Panels.HandVerdict(a) != DenyReason.PocketsFull)
+        {
+            Fail($"the Wear slice with a pack worn reads {Panels.HandVerdict(a)}, not PocketsFull");
+            yield break;
+        }
+        float mark = CueMark();
+        yield return GripTo(a, 1f, 0.1f);
+        yield return Wait(0.5f);
+        Script(a).Grip = 0f;
+        yield return ExpectCue(a, DenyReason.PocketsFull, mark, 1.5f, seen: false);
+        if (!stepOk)
+            yield break;
+        if (
+            Panels.LastRefusal != DenyReason.PocketsFull
+            || !ReferenceEquals(c.player.backpackSlot.data, backData)
+            || second == null
+            || !second.gameObject.activeInHierarchy
+            || second.itemState != ItemState.Ground
+        )
+        {
+            Fail(
+                $"the refused Wear grip: refusal {Panels.LastRefusal}, back slot kept {ReferenceEquals(c.player.backpackSlot.data, backData)}, second pack on the ground {second != null && second.gameObject.activeInHierarchy && second.itemState == ItemState.Ground}: "
+                    + PackNote()
+            );
+            yield break;
+        }
+        yield return StandUp(a);
+        ClearGroundPacks();
     }
 
     // ---------------------------------------------------------------- vr.590

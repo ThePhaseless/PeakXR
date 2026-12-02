@@ -110,7 +110,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.32-shoulder-stash", 70f, ShoulderStashStep());
         yield return HandStep("vr.284-ground-pack-stash", 35f, GroundPackStashStep());
         yield return Restoring("vr.588-pack-carried-panel", 150f, CarriedPanelStep());
-        yield return HandStep("vr.589-pack-ground-panel", 120f, GroundPanelStep());
+        yield return HandStep("vr.589-pack-ground-panel", 140f, GroundPanelStep());
         yield return Restoring("vr.590-pack-panel-refusals", 260f, PanelRefusalsStep());
         yield return HandStep("vr.591-pack-swap", 50f, PackSwapStep());
         yield return HandStep("vr.594-pack-strap-hold", 120f, StrapHoldStep());

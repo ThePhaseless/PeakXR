@@ -42,6 +42,7 @@ public static class SelfTestIds
         "02-settings-vr",
         "04-beach",
         "04b-bug-report",
+        "04c-flat-pack-wheel",
         "05-mob-scan",
         "06-segment-",
         "06-segment-Peak",

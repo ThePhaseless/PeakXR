@@ -399,6 +399,11 @@ static class SelfTestInputPatch
     /// grip opens. Cleared once written, so a step can wait for it.</summary>
     internal static bool UsePressOnce;
 
+    /// <summary>Interact held down while set (04c-flat-pack-wheel): the game's backpack wheel stays open, and its
+    /// Update chooses and closes the moment interact is up (BackpackWheel.cs:96-100). Close the wheel before
+    /// clearing it.</summary>
+    internal static bool InteractHeld;
+
     static readonly ButtonEdge primary = new();
 
     static MethodBase TargetMethod() =>
@@ -436,6 +441,8 @@ static class SelfTestInputPatch
             __instance.usePrimaryWasPressed = true;
             __instance.usePrimaryIsPressed = true;
         }
+        if (InteractHeld)
+            __instance.interactIsPressed = true;
 
         if (DropOnce)
         {

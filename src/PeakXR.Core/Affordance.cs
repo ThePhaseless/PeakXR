@@ -142,7 +142,7 @@ public enum DenyReason : byte
     Coach,
 
     /// <summary>A pack's pocket that already holds an item while another pocket is free: the put goes into an empty
-    /// one (the pocket panel, #257). <see cref="PackFull"/> when none is free.</summary>
+    /// one (the backpack wheel in VR, #257). <see cref="PackFull"/> when none is free.</summary>
     PocketFull,
 
     /// <summary>An item the pointing hand sees but the eyes do not: the game takes only what it can see (#270).</summary>

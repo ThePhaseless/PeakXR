@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using PeakXR.Inventory;
 using PeakXR.VR;
 using UnityEngine;
@@ -6,7 +7,7 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// Issue #14 steps: letting a held item go into a backpack on the ground (vr.284), now through its pocket panel
+/// Issue #14 steps: letting a held item go into a backpack on the ground (vr.284), now through its backpack wheel
 /// (#257), and the pointing helper other pack steps share. vr.283 (feed a friend) and vr.285 (stash into a friend's
 /// pack) are retired: the single-player script runs offline only and has no second player; the two-client checkpoints
 /// <c>feed</c> and <c>vr.330-pack-stash</c> cover them.
@@ -15,7 +16,7 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>
     /// vr.284, in each hand: an Apple in hand, the same hand pointed at a Backpack on the ground 1.2 m ahead opens its
-    /// panel; its laser on pocket 1 and a slow release put the Apple there (<c>Backpack.Stash</c>, Backpack.cs:119),
+    /// wheel, drawn as vanilla's (<see cref="WheelShows"/>); its laser on pocket 1 and a slow release put the Apple there (<c>Backpack.Stash</c>, Backpack.cs:119),
     /// the pocket the laser showed (#105), not in hand nor on the ground. In the left pass the right hand rests where it
     /// may arm on the pack first; the left hand must still own the panel, as the newest hand to arm.
     /// </summary>
@@ -64,6 +65,13 @@ internal sealed partial class SelfTestRunner
             yield return AimRow(left, pointed, 1, RowAct.Put);
             if (!stepOk)
                 yield break;
+            var wheelFails = new List<string>();
+            string wheel = WheelShows(pointed, wheelFails);
+            if (wheelFails.Count > 0)
+            {
+                Fail(string.Join("; ", wheelFails));
+                yield break;
+            }
             yield return ShotAt($"vr-284-ground-pack-stash-{Side(left)}", pack.Center(), 1f);
             yield return ReleaseOnRow(left, pointed, 1);
             yield return UntilPack(
@@ -85,7 +93,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             note +=
-                $"{Side(left)}: put into pocket 1 of the ground pack, the one the laser showed{(left ? $", the right hand at rest {(restOwned ? "owned the panel first" : "did not open it")}, the left took it" : "")}; ";
+                $"{Side(left)}: put into pocket 1 of the ground pack, the one the laser showed{(left ? $", the right hand at rest {(restOwned ? "owned the panel first" : "did not open it")}, the left took it" : "")}, {wheel}; ";
         }
         stepNote = note.TrimEnd(' ', ';');
     }

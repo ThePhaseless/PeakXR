@@ -38,7 +38,7 @@ internal sealed class PackHold : IGripExtension
     private Backpack lastStandInPack;
     private bool lastStandInDrawn;
 
-    /// <summary>VR is on and <c>Inventory.PackPanel</c> is on: the carry and the panel replace the wheel.</summary>
+    /// <summary>VR is on and <c>Inventory.PackPanel</c> is on: the carry and the game wheel copies in the world replace the HUD wheel.</summary>
     public static bool PanelOn =>
         Installed && VRSession.Active && InventoryConfig.Instance.PackPanel;
 
@@ -74,14 +74,14 @@ internal sealed class PackHold : IGripExtension
         }
     }
 
-    /// <summary>A take from the carried panel waits for the pack to go Worn and its item to spawn (PackPanel).</summary>
+    /// <summary>A take from the carried wheel waits for the pack to go Worn and its item to spawn (PackPanel).</summary>
     public bool TakePending
     {
         get => carry.TakePending;
         set => carry.TakePending = value;
     }
 
-    /// <summary>The other hand's laser is on the carried pack's panel (PackPanel): the pack stays Worn.</summary>
+    /// <summary>The other hand's laser is on the carried pack's wheel (PackPanel): the pack stays Worn.</summary>
     public bool OtherOnPanel { get; set; }
 
     /// <summary>Self-test readouts: the last act, the last refusal and the hotbar-4 presses the carry sent.</summary>
@@ -339,7 +339,7 @@ internal sealed class PackHold : IGripExtension
         LocalHold.PackHand = !packSelected ? (byte)(left0 ? 1 : 2) : (byte)0;
     }
 
-    /// <summary>Per frame from <see cref="PackPanelView"/>'s LateUpdate, before it poses the carried panel, so the two
+    /// <summary>Per frame from <see cref="PackWheelView"/>'s LateUpdate, before it poses the carried wheel, so the two
     /// move in the same frame: the local stand-in at the carrying hand in Worn; hidden in Held, where the real pack is
     /// drawn. Remembers where it is for a drop.</summary>
     internal void PoseStandIn(Character c)

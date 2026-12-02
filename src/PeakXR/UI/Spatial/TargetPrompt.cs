@@ -258,7 +258,7 @@ internal sealed class TargetPrompt
             );
         SetAlpha(nameTexts, nameHidden ? 0f : 1f);
         // Names off: a plain pickup is shown by its glow alone (GripGlow), not its PICKUP text. A ground pack is one
-        // too with the pocket panel on (Inventory.InventoryPatches.GroundPackPickup); else its OPEN text stays.
+        // too with the VR backpack wheel on (Inventory.InventoryPatches.GroundPackPickup); else its OPEN text stays.
         SetTextAlpha(
             nameHidden && target is Item && (target is not Backpack || Inventory.PackHold.PanelOn)
                 ? 0f

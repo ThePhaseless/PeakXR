@@ -4,60 +4,70 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The pocket panel's rows in its own plane (#257): one row per pocket, top-down, plus a padding band above and below.
-/// A row's height (<c>scale</c>, metres) comes from the angle the panel must span at the eye, so it reads the same at
-/// the hand and at a pack 2 m away. Panel local +X is right, +Y up, +Z away from the eye (as <see cref="BookPose"/>).
+/// The game's backpack wheel drawn in the world (#257): a copy of its ring, sized so it spans
+/// <see cref="WheelDegrees"/> at the eye, its slices picked by a laser on their drawn wedges. Lengths here are in
+/// wheel diameters (the drawn ring's outer edge is <see cref="OuterRadius"/>); wheel local +X is right, +Y up, +Z away
+/// from the eye (as <see cref="BookPose"/>). Slice angles are degrees CCW from +Y, as <see cref="WheelSegment"/>.
 /// </summary>
-public static class PackPanelLayout
+public static class PackWheelLayout
 {
-    /// <summary>The backpack wheel the panel replaced, degrees across: <c>UI.Wheels.WheelSize</c>'s default 0.3 m
+    /// <summary>The backpack wheel's width before VR panels, degrees: <c>UI.Wheels.WheelSize</c>'s default 0.3 m
     /// diameter at <see cref="WheelPlane.HandDistance"/>, drawn <see cref="WheelPlane.ViewDrawScale"/> larger at
-    /// <see cref="WheelPlane.ViewDistance"/> (0.5 m at 0.75 m): 2 atan(1/3). The panel is never narrower, so it reads
-    /// at least as large as the wheel did (the 2-degree rows it first had made it a 14-degree plate).</summary>
+    /// <see cref="WheelPlane.ViewDistance"/> (0.5 m at 0.75 m): 2 atan(1/3).</summary>
     public const float WheelDegrees = 36.87f;
 
-    /// <summary>The name text's em height as a part of a row: about 2.7 degrees at the wheel's width, over
-    /// <see cref="ReadableText.PromptDegrees"/> even at the panel's corners, leaving room for about 17 letters.</summary>
-    public const float EmFraction = 0.5f;
+    /// <summary>The drawn wedge's inner edge, in diameters.</summary>
+    public const float InnerRadius = WheelSegment.InnerFraction / (2f * WheelSegment.OuterFraction);
 
-    /// <summary>Panel width in rows: the icon, the name and the uses ring.</summary>
-    public const float WidthRows = 7f;
+    /// <summary>The drawn wedge's outer edge, the disc's rim, in diameters.</summary>
+    public const float OuterRadius = 0.5f;
 
-    /// <summary>The padding band above the first row and below the last, in rows.</summary>
-    public const float PadRows = 0.25f;
+    /// <summary>A kept slice holds this many degrees past its angular edges, so a laser in the 3.3-degree gap between
+    /// two slices does not flicker.</summary>
+    public const float KeepDegrees = 2f;
 
-    /// <summary>A kept row holds this far (in rows) past its edges, so a laser on the line between two rows does not
-    /// flip the pick each frame.</summary>
-    public const float KeepMargin = 0.1f;
+    /// <summary>A kept slice holds this far (diameters) inward of its inner edge, into the hole. Never outward: the
+    /// disc's rim is the wheel's edge.</summary>
+    public const float KeepRadius = 0.05f;
 
-    /// <summary>A row's height in metres seen from <paramref name="distance"/>: the panel spans
-    /// <see cref="WheelDegrees"/> and its text at least <see cref="ReadableText.PromptDegrees"/>, all grown with
-    /// <c>UI.TextScale</c>.</summary>
-    public static float RowHeight(float distance, float textScale)
+    const float Rad = MathF.PI / 180f;
+
+    /// <summary>The drawn ring's diameter in metres seen from <paramref name="distance"/>: it spans
+    /// <see cref="WheelDegrees"/>, grown with <c>UI.TextScale</c>.</summary>
+    public static float Diameter(float distance, float textScale) =>
+        SpatialMath.SpanMeters(distance, WheelDegrees) * ReadableText.Scale(textScale);
+
+    /// <summary>The smallest centre-text size, in the units of a wheel <paramref name="diameterUnits"/> across that
+    /// spans <see cref="WheelDegrees"/>, so the text reads at <see cref="ReadableText.PromptDegrees"/> plus 10 %.
+    /// The game's 18 pt autosize floor would draw it near 0.8 degrees.</summary>
+    public static float TextFloor(float diameterUnits) =>
+        1.1f
+        * diameterUnits
+        * MathF.Tan(ReadableText.PromptDegrees * 0.5f * Rad)
+        / MathF.Tan(WheelDegrees * 0.5f * Rad);
+
+    /// <summary>The middle of the drawn wedge of the slice whose up is <paramref name="upDegrees"/>, on a wheel
+    /// <paramref name="diameter"/> across.</summary>
+    public static Vector2 SliceCentre(float upDegrees, float diameter)
     {
-        float across = SpatialMath.SpanMeters(distance, WheelDegrees) / WidthRows;
-        float em = SpatialMath.SpanMeters(distance, ReadableText.PromptDegrees) / EmFraction;
-        return MathF.Max(across, em) * ReadableText.Scale(textScale);
+        float a = (upDegrees + WheelSegment.MidDegrees) * Rad;
+        float r = WheelSegment.MidFraction / (2f * WheelSegment.OuterFraction) * diameter;
+        return new Vector2(-MathF.Sin(a), MathF.Cos(a)) * r;
     }
 
-    /// <summary>Width and height in metres of a panel of <paramref name="rows"/> rows each <paramref name="scale"/> tall.</summary>
-    public static Vector2 Size(int rows, float scale) =>
-        new(WidthRows * scale, (rows + 2f * PadRows) * scale);
-
-    /// <summary>A row's centre in the panel plane; row 0 is the top.</summary>
-    public static Vector2 RowCentre(int row, int rows, float scale) =>
-        new(0f, ((rows - 1) * 0.5f - row) * scale);
-
-    /// <summary>The row the ray points at, or -1. <paramref name="hit"/> is whether it crosses the panel at all
-    /// (padding included) in front of <paramref name="origin"/>, at <paramref name="distance"/> along it.
-    /// <paramref name="keep"/> (last frame's row, -1 none) holds within <see cref="KeepMargin"/> of its edges.</summary>
+    /// <summary>
+    /// The slice the ray points at (an index into <paramref name="upDegrees"/>), or -1. <paramref name="hit"/> is
+    /// whether it crosses the disc (hole included) in front of <paramref name="origin"/>, at
+    /// <paramref name="distance"/> metres along it. <paramref name="keep"/> (last frame's slice, -1 none) holds within
+    /// <see cref="KeepDegrees"/> of its angular edges and <see cref="KeepRadius"/> inward of its inner edge.
+    /// </summary>
     public static int Pick(
         Vector3 origin,
         Vector3 dir,
         Vector3 centre,
         Quaternion rotation,
-        int rows,
-        float scale,
+        float diameter,
+        ReadOnlySpan<float> upDegrees,
         int keep,
         out bool hit,
         out float distance
@@ -68,32 +78,51 @@ public static class PackPanelLayout
         var inverse = Quaternion.Inverse(rotation);
         var o = UnityQuat.Rotate(inverse, origin - centre);
         var d = UnityQuat.Rotate(inverse, dir);
-        if (MathF.Abs(d.Z) < 1e-6f || rows <= 0 || scale <= 0f)
+        if (MathF.Abs(d.Z) < 1e-6f || diameter <= 0f)
             return -1;
         float t = -o.Z / d.Z;
         if (t <= 0f)
             return -1;
         float x = o.X + d.X * t;
         float y = o.Y + d.Y * t;
-        var size = Size(rows, scale);
-        if (MathF.Abs(x) > size.X * 0.5f || MathF.Abs(y) > size.Y * 0.5f)
+        float r = MathF.Sqrt(x * x + y * y) / diameter;
+        if (r > OuterRadius)
             return -1;
         hit = true;
         distance = t * d.Length();
-        // Rows down from the top of the first row.
-        float down = (rows * 0.5f * scale - y) / scale;
-        if (keep >= 0 && keep < rows && down >= keep - KeepMargin && down <= keep + 1 + KeepMargin)
+        float angle = MathF.Atan2(-x, y) / Rad;
+        if (
+            keep >= 0
+            && keep < upDegrees.Length
+            && r >= InnerRadius - KeepRadius
+            && OnWedge(angle, upDegrees[keep], KeepDegrees)
+        )
             return keep;
-        return down >= 0f && down < rows ? (int)down : -1;
+        if (r < InnerRadius)
+            return -1;
+        for (int i = 0; i < upDegrees.Length; i++)
+        {
+            if (OnWedge(angle, upDegrees[i], 0f))
+                return i;
+        }
+        return -1;
+    }
+
+    // The angle from the slice's up, wrapped to [-180, 180) so a keep reaching below 0 degrees still matches.
+    static bool OnWedge(float angle, float up, float margin)
+    {
+        float a = angle - up;
+        a -= 360f * MathF.Floor((a + 180f) / 360f);
+        return a >= WheelSegment.StartDegrees - margin && a <= WheelSegment.EndDegrees + margin;
     }
 }
 
 /// <summary>
-/// Where a pocket panel sits: above the carrying hand for your carried pack (the passport's <see cref="BookPose"/>, so
+/// Where a backpack wheel sits in VR: above the carrying hand for your carried pack (the passport's <see cref="BookPose"/>, so
 /// it reads and never covers the pack hanging below the fist), lifted over the item the free hand holds when that
-/// item is under it (<see cref="ItemFloor"/>, vr.588: the panel is drawn over everything and hid it), or above a pointed pack's top,
-/// nudged toward the eye. Both face the eyes, world-stable, and size their rows by
-/// <see cref="PackPanelLayout.RowHeight"/> where they end up.
+/// item is under it (<see cref="ItemFloor"/>, vr.588: the wheel is drawn over everything and hid it), or above a pointed pack's top,
+/// nudged toward the eye. Both face the eyes, world-stable, and size the wheel by
+/// <see cref="PackWheelLayout.Diameter"/> where they end up.
 /// </summary>
 public static class PackPanelPose
 {
@@ -116,53 +145,9 @@ public static class PackPanelPose
 
     const float Rad = MathF.PI / 180f;
 
-    // The row size depends on the distance, which depends on the size: a few passes settle it well under 0.05 degrees
+    // The wheel's size depends on the distance, which depends on the size: a few passes settle it well under 0.05 degrees
     // (each pass cuts the error about fivefold at the wheel's width).
     const int Passes = 5;
-
-    /// <param name="hand">The carrying hand's grip position.</param>
-    /// <param name="left">The left hand carries: the panel extends to the right.</param>
-    /// <param name="scale">Row height in metres (<see cref="PackPanelLayout.RowHeight"/>).</param>
-    /// <param name="floorDegrees">The lowest the panel's lower edge may sit, degrees above the eyes' horizon
-    /// (<see cref="ItemFloor"/>; at most <see cref="HighestFloorDegrees"/>). The panel only ever goes up for it.</param>
-    public static void Held(
-        Vector3 hand,
-        Vector3 eye,
-        Vector3 headForward,
-        bool left,
-        int rows,
-        float textScale,
-        out Vector3 position,
-        out Quaternion rotation,
-        out float scale,
-        float floorDegrees = float.NegativeInfinity
-    )
-    {
-        float floor = MathF.Min(floorDegrees, HighestFloorDegrees) * Rad;
-        float distance = MathF.Max(Vector3.Distance(hand, eye), BookPose.MinReach);
-        position = hand;
-        rotation = Quaternion.Identity;
-        scale = 0f;
-        for (int i = 0; i < Passes; i++)
-        {
-            scale = PackPanelLayout.RowHeight(distance, textScale);
-            var size = PackPanelLayout.Size(rows, scale);
-            BookPose.Compute(
-                hand,
-                eye,
-                headForward,
-                left,
-                0f,
-                size.X * 0.5f,
-                out position,
-                out rotation,
-                size.Y * 0.5f
-            );
-            if (Lift(ref position, eye, size.Y * 0.5f, floor))
-                rotation = UnityQuat.LookRotation(position - eye, Up);
-            distance = Vector3.Distance(position, eye);
-        }
-    }
 
     /// <summary>
     /// The floor <see cref="Held"/> takes for an item drawn within <paramref name="radius"/> m of
@@ -211,40 +196,83 @@ public static class PackPanelPose
         if (flat < 1e-4f || float.IsNegativeInfinity(floor))
             return false;
         float y = to.Y;
-        bool moved = false;
-        for (int i = 0; i < 4; i++)
-        {
-            float need = floor + MathF.Atan(half / MathF.Sqrt((flat * flat) + (y * y)));
-            if (MathF.Atan2(y, flat) >= need - 1e-5f)
-                break;
-            y = flat * MathF.Tan(need);
-            moved = true;
-        }
+        if (MathF.Atan2(y, flat) >= Need(y) - 1e-5f)
+            return false;
+        // The iterates swing about the answer, so run them all rather than stop at the first one over the floor
+        // (with a wheel's half height that overshoot reached 0.12 degrees).
+        for (int i = 0; i < 6; i++)
+            y = flat * MathF.Tan(Need(y));
         position = new Vector3(position.X, eye.Y + y, position.Z);
-        return moved;
+        return true;
+
+        float Need(float h) => floor + MathF.Atan(half / MathF.Sqrt((flat * flat) + (h * h)));
     }
 
+    /// <summary>A carried pack's wheel above the carrying hand, a square <paramref name="diameter"/> m across
+    /// (<see cref="PackWheelLayout.Diameter"/> where it ends up).</summary>
+    /// <param name="hand">The carrying hand's grip position.</param>
+    /// <param name="left">The left hand carries: the wheel extends to the right.</param>
+    /// <param name="floorDegrees">The lowest the wheel's lower edge may sit, degrees above the eyes' horizon
+    /// (<see cref="ItemFloor"/>; at most <see cref="HighestFloorDegrees"/>). The wheel only ever goes up for it.</param>
+    public static void Held(
+        Vector3 hand,
+        Vector3 eye,
+        Vector3 headForward,
+        bool left,
+        float textScale,
+        out Vector3 position,
+        out Quaternion rotation,
+        out float diameter,
+        float floorDegrees = float.NegativeInfinity
+    )
+    {
+        float floor = MathF.Min(floorDegrees, HighestFloorDegrees) * Rad;
+        float distance = MathF.Max(Vector3.Distance(hand, eye), BookPose.MinReach);
+        position = hand;
+        rotation = Quaternion.Identity;
+        diameter = 0f;
+        for (int i = 0; i < Passes; i++)
+        {
+            diameter = PackWheelLayout.Diameter(distance, textScale);
+            float half = diameter * 0.5f;
+            BookPose.Compute(
+                hand,
+                eye,
+                headForward,
+                left,
+                0f,
+                half,
+                out position,
+                out rotation,
+                half
+            );
+            if (Lift(ref position, eye, half, floor))
+                rotation = UnityQuat.LookRotation(position - eye, Up);
+            distance = Vector3.Distance(position, eye);
+        }
+    }
+
+    /// <summary>A pointed pack's wheel above its top, nudged toward the eye, a square <paramref name="diameter"/> m
+    /// across.</summary>
     /// <param name="packTop">The top of the pointed pack in world.</param>
     public static void AtPack(
         Vector3 packTop,
         Vector3 eye,
-        int rows,
         float textScale,
         out Vector3 position,
         out Quaternion rotation,
-        out float scale
+        out float diameter
     )
     {
         var flat = new Vector3(eye.X - packTop.X, 0f, eye.Z - packTop.Z);
         var toward = flat.LengthSquared() > 1e-8f ? Vector3.Normalize(flat) * TowardEye : default;
         position = packTop;
-        scale = 0f;
+        diameter = 0f;
         float distance = Vector3.Distance(packTop, eye);
         for (int i = 0; i < Passes; i++)
         {
-            scale = PackPanelLayout.RowHeight(distance, textScale);
-            float half = PackPanelLayout.Size(rows, scale).Y * 0.5f;
-            position = packTop + toward + Up * (TopGap + half);
+            diameter = PackWheelLayout.Diameter(distance, textScale);
+            position = packTop + toward + Up * (TopGap + diameter * 0.5f);
             distance = Vector3.Distance(position, eye);
         }
         var look = position - eye;
@@ -254,7 +282,7 @@ public static class PackPanelPose
 }
 
 /// <summary>
-/// What a pocket panel row would do, as a refusal or None (#257, decision 10). The order follows the fix the player
+/// What a backpack wheel slice would do, as a refusal or None (#257, decision 10). The order follows the fix the player
 /// needs first: a busy hand, then the pack, then the pocket.
 /// </summary>
 public static class PackPanelRules
@@ -305,6 +333,17 @@ public static class PackPanelRules
             : pocketFilled ? DenyReason.PocketFull
             : DenyReason.None;
     }
+
+    /// <summary>A grip on a ground pack's Wear slice (#257, D3), checked before the pickup is sent: the back slot is
+    /// filled (<paramref name="backFull"/>), then climbing with a pack that cannot be pocketed
+    /// (<paramref name="climbingNoPocket"/>), then the 0.25 s equip cooldown (<paramref name="cooling"/>). This is
+    /// <c>BeginPickup</c>'s order (PhysicalInteraction.cs:1665-1668) and <see cref="Take"/>'s; vanilla
+    /// <c>Item.Interact</c> checks the cooldown with the slot, before climbing, and refuses silently (Item.cs:580-588).</summary>
+    public static DenyReason Wear(bool backFull, bool climbingNoPocket, bool cooling) =>
+        backFull ? DenyReason.PocketsFull
+        : climbingNoPocket ? DenyReason.NotWhileClimbing
+        : cooling ? DenyReason.TooSoon
+        : DenyReason.None;
 
     /// <summary>The jetpack's Fuel row takes any held item in a selected slot, as the wheel's Fuel slice does
     /// (BackpackWheel.cs:203-216); the game works out how much.</summary>

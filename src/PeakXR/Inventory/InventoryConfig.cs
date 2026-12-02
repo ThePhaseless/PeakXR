@@ -89,14 +89,15 @@ internal sealed class InventoryConfig
                 s,
                 "PackPanel",
                 true,
-                "Backpacks open as a panel of pockets. Grip over your shoulder to take your pack into that hand, or "
-                    + "grip a pack on the ground to pick it up. Let go behind your back to put it on, anywhere else to "
-                    + "drop it (with Interaction ReleaseToDrop off, a pack you hold beside an item goes back on "
-                    + "instead). Point at a pack on the ground or on a friend's back to open it from up to 2 m. Point "
-                    + "at a pocket and grip to take its item; let go of a held item over an empty pocket to put it in. "
+                "Backpacks open as the game's backpack wheel, in the world. Grip over your shoulder to take your "
+                    + "pack into that hand; its wheel shows above it. Grip a pack on the ground to pick it up. Let go "
+                    + "behind your back to put it on, anywhere else to drop it (with Interaction ReleaseToDrop off, a "
+                    + "pack you hold beside an item goes back on instead). Point at a pack on the ground or on a "
+                    + "friend's back to open its wheel from up to 2 m. Point at a slice and grip to take its item, or "
+                    + "grip Wear to put a ground pack on; let go of a held item over an empty slice to put it in. "
                     + "Carrying a pack in one hand needs Inventory BodySlots on; without it a pack you pick up goes "
                     + "on your back and holding X gives the game's held pack. "
-                    + "Off: the game's backpack wheel, picked with the stick or laser."
+                    + "Off: the game's wheel opens in view, picked with the stick or laser."
             ),
             ghosts = file.Bind(
                 s,
