@@ -376,6 +376,12 @@ internal sealed partial class SelfTestRunner
 
         var rig = VRRig.Instance;
         var forward = room.Facing * Vector3.forward;
+        // The resting controllers reach 0.4 m ahead at the orbs' height, 0.15 m from the Restock all orb once the head
+        // stands behind Light fire: hang both hands at the sides first (tracking space, so the warp keeps them), as
+        // vr.127's grip at the side does. The drawn hands take a few frames; the settle below covers them.
+        HeadFrame(out var eye, out _, out var side);
+        SetHand(true, eye - side * 0.3f + Vector3.down * 0.6f);
+        SetHand(false, eye + side * 0.3f + Vector3.down * 0.6f);
         // WarpTo places the body centre, but the view sits on the eye ahead of it (the way the body faced before) and
         // FaceRoom turns about the head: shift by the level eye offset so the head lands 0.5 m behind the orb (as
         // SelfTestRunner.Fades.cs places the eye). Unshifted, a filtered run stood 0.86 m off.
@@ -390,19 +396,15 @@ internal sealed partial class SelfTestRunner
             Fail(F($"setup: stood {stood:0.00} m from the orb (flat), want 0.8"));
             yield break;
         }
-        // The resting controllers reach 0.4 m ahead, 0.1 m short of the row and within 0.2 m of a side orb: hang both
-        // hands at the sides before the check, as vr.127's grip at the side does.
-        HeadFrame(out var eye, out _, out var side);
-        SetHand(true, eye - side * 0.3f + Vector3.down * 0.6f);
-        SetHand(false, eye + side * 0.3f + Vector3.down * 0.6f);
-        yield return null;
         foreach (var mark in room.Marks)
             for (int h = 0; h < 2; h++)
                 if (Vector3.Distance(rig.Hand(h == 0).position, mark.Orb.Position) < 0.2f)
                 {
                     string label = mark.Label != null ? mark.Label.text.Split('\n')[0] : "?";
                     Fail(
-                        $"setup: the {(h == 0 ? "left" : "right")} hand starts in the {label} orb"
+                        F(
+                            $"setup: the {(h == 0 ? "left" : "right")} hand starts in the {label} orb: hand {rig.Hand(h == 0).position}, orb {mark.Orb.Position}, head {rig.Head.position}, Light fire {orb.Position}"
+                        )
                     );
                     yield break;
                 }
@@ -415,7 +417,13 @@ internal sealed partial class SelfTestRunner
         {
             var want = o + axis * (end == 0 ? -0.3f : 0.3f);
             SetHand(false, want);
-            yield return null;
+            // The scripted pose reaches rig.Hand a frame or two later (one frame read the old pose, 0.45 m off).
+            yield return WaitFor(
+                () =>
+                    Vector3.Distance(rig.Hand(false).position, rig.Origin.TransformPoint(want))
+                    <= 0.01f,
+                0.5f
+            );
             float off = Vector3.Distance(rig.Hand(false).position, rig.Origin.TransformPoint(want));
             if (off > 0.01f)
             {
