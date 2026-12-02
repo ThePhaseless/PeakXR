@@ -78,7 +78,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.258-stick-lunge", 30f, StickLungeStep());
         yield return Restoring("vr.47-climb-deny-reach", 30f, ClimbDenyReachStep());
         yield return Restoring("vr.47b-free-hand-pocket", 25f, FreeHandPocketStep());
-        yield return Restoring("vr.460-point-at-item", 25f, PointAtItemStep());
+        yield return Restoring("vr.460-point-at-item", 45f, PointAtItemStep());
         yield return Restoring("vr.602-point-pickup", 130f, PointPickupStep());
         yield return Restoring("vr.47e-arrive-in-closed-grip", 30f, ArriveInClosedGripStep());
         yield return Restoring("vr.238-grip-toggle-item", 25f, GripToggleItemStep());
@@ -1741,6 +1741,10 @@ internal sealed partial class SelfTestRunner
     /// on the ground, past the grab radius and inside the game's interact reach. Ping is a button now, so the pointed
     /// interact runs at once (no wait for a trigger squeeze, <c>GripIntent.DeferPointedInteract</c> is gone): the hand
     /// takes the Apple within 2 s and no ping goes out (<c>PointPinger._timeLastPinged</c>, PointPinger.cs:68-71).
+    /// Then it drops that Apple and takes a second one seated, staged as vr.239 is (the head 0.45 m below standing, the
+    /// seated height recalibrated), under the same rule (#128). The seated phase takes a pointed Apple on level ground
+    /// (<see cref="FaceOpenGround"/> needs ground within 0.4 m of the feet); a thin item on lower ground stays a
+    /// headset check on #128.
     /// </summary>
     IEnumerator PointAtItemStep()
     {
@@ -1778,113 +1782,198 @@ internal sealed partial class SelfTestRunner
             }
         }
         yield return Wait(0.6f);
-        // Past the grab radius, inside the game's 2 m interact reach: only a pointed interact could take it. Set
-        // on the ground, then held where it rests (issue #55: dropped from body height it rolled 1-3 m on before the
-        // aim, which then met the ground or the player's own body).
-        var spot = GroundAhead(PingAppleOut);
-        if (!SandboxActions.SpawnItemAt(apple, spot))
+        // Written by PointedTake: its verdict (the failure or the note), the ground under the rested Apple and the
+        // pointing hand in tracking space when the grip closed.
+        bool ok = false;
+        string verdict = null;
+        float groundY = float.NaN;
+        var handAt = Vector3.zero;
+        yield return PointedTake();
+        if (!ok)
         {
-            Fail(SandboxActions.LastMessage);
+            Fail("standing: " + verdict);
             yield break;
         }
-        var go = SandboxActions.LastSpawned;
-        spawned.Add(go);
-        var item = go != null ? go.GetComponent<Item>() : null;
-        yield return RestWithinReach(
-            item,
-            spot,
-            PingAppleOut - 0.3f,
-            PingAppleOut + 0.3f,
-            PingAppleOut
-        );
-        if (item == null)
+        string standing = verdict;
+        // The standing Apple goes before the seated take, so that one has a single candidate: the sweep removes the
+        // dropped Apple, which HandSetup's snapshot (Hands.cs:186) never saw.
+        yield return DropHeld();
+        if (!stepOk)
+            yield break;
+        Despawn();
+        SweepNewItems();
+        var setting = ComfortConfig.SeatedSetting;
+        if (setting == null || rig.SeatedMode)
         {
-            Fail("spawned Apple has no Item");
+            Note(
+                "standing: "
+                    + standing
+                    + "; seated phase not run: "
+                    + (setting == null ? "player.locomotion not installed" : "run already seated")
+            );
             yield break;
         }
-        bool left = false;
-        // Aim with the hand open first, then check the hand's own aim line meets the Apple before the grip closes: a
-        // line that meets the ground first (run 58, runs 65-66 "meets Ground") makes the game's interact and its
-        // sphere-cast fallback stop there (Interaction.cs:214-241). Once blocked, the hand rises 0.25 m and aims at
-        // the upper half instead.
-        var aim = CentreOf(item);
-        var firstAim = aim;
-        var originAtAim = rig.Origin.position;
-        yield return PingCooldownOver(pinger);
-        Script(left).TriggerTouch = false;
-        Script(left).Trigger = 0f;
-        HandBesideHead(left);
-        for (float until = Now + 0.5f; Now < until; )
+        // vr.239's staging (Body.cs SeatedReachStep): the head 0.45 m below standing, then seated mode recalibrates.
+        float eye = RigMath.TrackedEyeHeight(rig.HeightOffset);
+        HeadFrame(out var head, out _, out _);
+        var rot = VRInput.HeadRotation;
+        OnRestore(() =>
         {
-            AimHand(rig, left, aim);
-            yield return null;
-        }
-        float raise = 0f;
-        string lineMeets = AimLineMeets(rig, left, item, aim);
-        if (lineMeets != null)
+            setting.Value = false;
+            ReleaseHead();
+        });
+        ScriptHead(new Vector3(head.x, eye - 0.45f, head.z), rot);
+        yield return null;
+        float before = rig.HeightOffset;
+        setting.Value = true;
+        yield return WaitFor(() => rig.HeightOffset > before + 0.3f, 3f);
+        if (rig.HeightOffset <= before + 0.3f)
         {
-            aim = TopOf(item);
-            raise = 0.25f;
-            Script(left).Position += Vector3.up * raise;
-            for (float until = Now + 0.4f; Now < until; )
-            {
-                AimHand(rig, left, aim);
-                yield return null;
-            }
-            string again = AimLineMeets(rig, left, item, aim);
-            if (again != null)
-            {
-                Fail(
-                    // Issue #55: an Apple that rolled after it was aimed at, or a view that moved, shows here.
-                    F(
-                        $"the pointing hand's aim line never met the Apple (centre: {lineMeets}; raised, at its top: {again}; the Apple moved {Vector3.Distance(CentreOf(item), firstAim):0.00} m since first aimed at, the view {Vector3.Distance(rig.Origin.position, originAtAim):0.00} m, the aim line {Vector3.Angle(rig.Aim(left).forward, aim - rig.Aim(left).position):0.0} deg off the aim point; {StanceNote()}): the step would prove nothing"
-                    )
-                );
-                yield break;
-            }
-        }
-        // The precondition that makes the step mean something: a pointed interact could reach the Apple. The hand's
-        // ray is the game's distance less the hand's offset from the head (InteractPatches.Raycasts), and the sphere
-        // cast behind it starts half its area out and reaches its area past the end (Interaction.cs:241).
-        var pointFrom = rig.Aim(left);
-        var interaction = Interaction.instance;
-        float rayReach =
-            pointFrom != null && interaction != null
-                ? interaction.distance
-                    - Vector3.Distance(EyeNow(), pointFrom.position)
-                    + 1.5f * interaction.area
-                : 0f;
-        float toApple =
-            pointFrom != null ? Vector3.Distance(pointFrom.position, aim) : float.MaxValue;
-        if (toApple >= rayReach)
-        {
+            // A take at standing height would pass as seated and prove nothing for #128.
             Fail(
                 F(
-                    $"the Apple lies {toApple:0.00} m from the pointing hand, past the pointed interact's {rayReach:0.00} m: nothing could pick it up, the step would prove nothing"
+                    $"seated: setup: seated height did not recalibrate in 3 s (offset {before:0.00} -> {rig.HeightOffset:0.00} m)"
                 )
             );
             yield break;
         }
-        float pingBefore = Interact.Ping.PingInput.LastPinged(pinger);
-        float closedAt = Now;
-        yield return GripTo(left, 1f, 0.1f);
-        // Still pointing at it while the interact lands, as a player does.
-        for (float until = Now + 2f; Now < until && !Holding(apple); )
+        float seatedEye = RigMath.TrackedEyeHeight(rig.HeightOffset);
+        float virtualFloor = seatedEye - HeightCalibration.DefaultStandingEyeHeight;
+        if (!FaceOpenGround(c, rig))
         {
-            AimHand(rig, left, aim);
-            yield return null;
+            Fail("seated: no open, level ground 1.2 m ahead in any direction");
+            yield break;
         }
-        bool taken = Holding(apple);
-        float tookFor = Now - closedAt;
-        bool pinged = Interact.Ping.PingInput.LastPinged(pinger) != pingBefore;
-        var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
-        var note = F(
-            $"Apple {toApple:0.00} m from the pointing hand (ray {rayReach:0.00} m): taken {taken} {tookFor:0.00} s after the grip closed, pinged {pinged}, hovered {(hovered is UnityEngine.Object o && o != null ? o.name : "nothing")}, aim hand {PeakXR.Interact.PhysicalInteraction.AimHand}, {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
-        );
-        if (!taken || pinged)
-            Fail("a pointed grip with the thumb lifted did not interact cleanly: " + note);
+        yield return Wait(0.6f);
+        yield return PointedTake();
+        // groundY and handAt are only set once the Apple rested and the grip closed: an early failure has no figure.
+        string over = float.IsNaN(groundY)
+            ? ""
+            : F(
+                $", the ground at the Apple {groundY - rig.Origin.TransformPoint(new Vector3(handAt.x, virtualFloor, handAt.z)).y:0.00} m over the virtual floor"
+            );
+        string seated = F($"seated eye {seatedEye:0.00} m{over}; {verdict}");
+        if (!ok)
+            Fail("seated: " + seated);
         else
-            Note(note);
+            Note("standing: " + standing + "; seated: " + seated);
+
+        // Spawns an Apple 1.2 m out, rests it, aims the right hand at it, checks the aim can reach it, then closes the
+        // pointing grip. Sets ok and verdict (the failure, or the note) instead of failing the step itself.
+        IEnumerator PointedTake()
+        {
+            ok = false;
+            groundY = float.NaN;
+            // Past the grab radius, inside the game's 2 m interact reach: only a pointed interact could take it. Set
+            // on the ground, then held where it rests (issue #55: dropped from body height it rolled 1-3 m on before
+            // the aim, which then met the ground or the player's own body).
+            var spot = GroundAhead(PingAppleOut);
+            if (!SandboxActions.SpawnItemAt(apple, spot))
+            {
+                verdict = SandboxActions.LastMessage;
+                yield break;
+            }
+            var go = SandboxActions.LastSpawned;
+            spawned.Add(go);
+            var item = go != null ? go.GetComponent<Item>() : null;
+            yield return RestWithinReach(
+                item,
+                spot,
+                PingAppleOut - 0.3f,
+                PingAppleOut + 0.3f,
+                PingAppleOut
+            );
+            if (item == null)
+            {
+                verdict = "spawned Apple has no Item";
+                yield break;
+            }
+            bool left = false;
+            // Aim with the hand open first, then check the hand's own aim line meets the Apple before the grip
+            // closes: a line that meets the ground first (run 58, runs 65-66 "meets Ground") makes the game's
+            // interact and its sphere-cast fallback stop there (Interaction.cs:214-241). Once blocked, the hand rises
+            // 0.25 m and aims at the upper half instead.
+            var aim = CentreOf(item);
+            var firstAim = aim;
+            var originAtAim = rig.Origin.position;
+            yield return PingCooldownOver(pinger);
+            Script(left).TriggerTouch = false;
+            Script(left).Trigger = 0f;
+            // The standing take leaves this grip closed: open it, or the close below makes no press edge.
+            yield return GripTo(left, 0f, 0.1f);
+            yield return null;
+            HandBesideHead(left);
+            for (float until = Now + 0.5f; Now < until; )
+            {
+                AimHand(rig, left, aim);
+                yield return null;
+            }
+            float raise = 0f;
+            string lineMeets = AimLineMeets(rig, left, item, aim);
+            if (lineMeets != null)
+            {
+                aim = TopOf(item);
+                raise = 0.25f;
+                Script(left).Position += Vector3.up * raise;
+                for (float until = Now + 0.4f; Now < until; )
+                {
+                    AimHand(rig, left, aim);
+                    yield return null;
+                }
+                string again = AimLineMeets(rig, left, item, aim);
+                if (again != null)
+                {
+                    // Issue #55: an Apple that rolled after it was aimed at, or a view that moved, shows here.
+                    verdict = F(
+                        $"the pointing hand's aim line never met the Apple (centre: {lineMeets}; raised, at its top: {again}; the Apple moved {Vector3.Distance(CentreOf(item), firstAim):0.00} m since first aimed at, the view {Vector3.Distance(rig.Origin.position, originAtAim):0.00} m, the aim line {Vector3.Angle(rig.Aim(left).forward, aim - rig.Aim(left).position):0.0} deg off the aim point; {StanceNote()}): the step would prove nothing"
+                    );
+                    yield break;
+                }
+            }
+            // The precondition that makes the step mean something: a pointed interact could reach the Apple. The
+            // hand's ray is the game's distance less the hand's offset from the head (InteractPatches.Raycasts), and
+            // the sphere cast behind it starts half its area out and reaches its area past the end
+            // (Interaction.cs:241).
+            var pointFrom = rig.Aim(left);
+            var interaction = Interaction.instance;
+            float rayReach =
+                pointFrom != null && interaction != null
+                    ? interaction.distance
+                        - Vector3.Distance(EyeNow(), pointFrom.position)
+                        + 1.5f * interaction.area
+                    : 0f;
+            float toApple =
+                pointFrom != null ? Vector3.Distance(pointFrom.position, aim) : float.MaxValue;
+            if (toApple >= rayReach)
+            {
+                verdict = F(
+                    $"the Apple lies {toApple:0.00} m from the pointing hand, past the pointed interact's {rayReach:0.00} m: nothing could pick it up, the step would prove nothing"
+                );
+                yield break;
+            }
+            float pingBefore = Interact.Ping.PingInput.LastPinged(pinger);
+            float closedAt = Now;
+            groundY = SolidBottom(item);
+            handAt = rig.Hand(left).localPosition;
+            yield return GripTo(left, 1f, 0.1f);
+            // Still pointing at it while the interact lands, as a player does.
+            for (float until = Now + 2f; Now < until && !Holding(apple); )
+            {
+                AimHand(rig, left, aim);
+                yield return null;
+            }
+            bool taken = Holding(apple);
+            float tookFor = Now - closedAt;
+            bool pinged = Interact.Ping.PingInput.LastPinged(pinger) != pingBefore;
+            var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+            var note = F(
+                $"Apple {toApple:0.00} m from the pointing hand (ray {rayReach:0.00} m): taken {taken} {tookFor:0.00} s after the grip closed, pinged {pinged}, hovered {(hovered is UnityEngine.Object o && o != null ? o.name : "nothing")}, aim hand {PeakXR.Interact.PhysicalInteraction.AimHand}, {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+            );
+            ok = taken && !pinged;
+            verdict = ok
+                ? note
+                : "a pointed grip with the thumb lifted did not interact cleanly: " + note;
+        }
     }
 
     /// <summary>The centre of an item's first solid collider's bounds (its pivot when it has none).</summary>
