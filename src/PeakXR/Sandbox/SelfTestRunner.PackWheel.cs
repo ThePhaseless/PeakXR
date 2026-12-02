@@ -192,7 +192,8 @@ internal sealed partial class SelfTestRunner
         )
         {
             Fail(
-                $"{what}: slice {slice} hovered {PackWheelView.Hovered(panel, slice)}, centre text '{(w != null ? w.chosenItemText.text : "no wheel")}', vanilla '{want}'"
+                $"{what}: slice {slice} hovered {PackWheelView.Hovered(panel, slice)}, centre text '{(w != null ? w.chosenItemText.text : "no wheel")}', vanilla '{want}': "
+                    + PackNote()
             );
             yield break;
         }
