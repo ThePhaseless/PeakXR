@@ -11,7 +11,8 @@ namespace PeakXR.Core;
 /// offset they all leave, at the head's neck (<see cref="FrameHead"/>: the view with follow lag or view hold taken
 /// out), so no source is missed; looking down, the body stands back so the player sees the ground in front of its
 /// feet, as far as its eyes do not already lead its feet. The body closes it by walking (<see cref="StanceWalk"/>, vanilla movement
-/// input), and the view keeps that walk out of itself, so it never moves the view.
+/// input; a push the walk waited out keeps that input out of the character sync, so peers see the body slide, #50), and
+/// the view keeps that walk out of itself, so it never moves the view.
 /// </summary>
 public static class BodyStance
 {
@@ -305,7 +306,8 @@ public sealed class StanceHoldBody
 /// pushes a leftover inside Start rests too. A head that moves on during the settle ends the walk (past
 /// <see cref="AtOnce"/> it pushes at once). A push with no headway stalls (<see cref="StanceBlock.Stalled"/>);
 /// <see cref="MaxPushes"/> pushes that leave the body past Start exhaust the walk
-/// (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167).
+/// (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167). A push
+/// within <see cref="SlideBound"/> reaches peers as a slide, one past it as a step (<see cref="PushStepped"/>, #50).
 /// </summary>
 public sealed class StanceWalk
 {
@@ -344,11 +346,20 @@ public sealed class StanceWalk
     /// hovering in the band's noise at once.</summary>
     public float AtOnceFor(float leanLimit) => MathF.Max(leanLimit, Start + HoldBand);
 
+    /// <summary>Largest push-start debt (world m) a push slides for peers (#50); the bound is min(SlideMax, AtOnce),
+    /// about 0.35 m at the Auto scale's typical 1 and the default LeanLimit; past it, or past AtOnce, the push
+    /// steps.</summary>
+    public float SlideMax = 0.35f;
+
+    /// <summary>The debt (m, world) past which a push steps for peers: <see cref="SlideMax"/> or <see cref="AtOnce"/>,
+    /// whichever is smaller, so a debt the head forced past AtOnce always reads as a walk.</summary>
+    public float SlideBound => MathF.Min(SlideMax, AtOnce);
+
     /// <summary>Distance past <see cref="Stop"/> (m) over which the request ramps to full.</summary>
     public float Ramp = 0.2f;
 
     /// <summary>Least request while pushing. The removed vr.313 probe (#169) lifted a foot 0.02 m from 0.3 of
-    /// the stick; a floor of 0.5 applies, since a copy strides at full speed for any input and the nearer the
+    /// the stick; a floor of 0.5 applies, since a copy strides at full speed for a stepped push and the nearer the
     /// push to a full stride, the less its feet outrun its hip. Under 40 fps a follow-up push may ask less
     /// (<see cref="FollowUpMinInput"/>).</summary>
     public float MinInput = 0.5f;
@@ -550,6 +561,14 @@ public sealed class StanceWalk
 
     /// <summary>The debt's smoothed speed (m/s), the one the step warning and the hold's speed rule read.</summary>
     public float DebtSpeed => _debtSpeed;
+
+    /// <summary>The current or last push reached peers as a step: it began past <see cref="SlideBound"/>, or its debt
+    /// passed it mid-push (one way, so the sent bits never flicker). It stays set after the push ends, until the next
+    /// push begins, so a reader sees each push's final value.</summary>
+    public bool PushStepped { get; private set; }
+
+    /// <summary>A push runs that peers should see as a slide: its input stays out of the character sync (#50).</summary>
+    public bool Slides => State == StanceWalkPhase.Push && !PushStepped;
 
     /// <summary>Debt (m) when the current or last push began.</summary>
     public float PushFrom { get; private set; }
@@ -831,6 +850,7 @@ public sealed class StanceWalk
         // A push leaves the rest: a stall or exhaustion is then only blocked, and the re-arm keeps no point (#191).
         Rested = false;
         PushFrom = Closest = _best = dist;
+        PushStepped = dist > SlideBound;
         _stallFor = 0f;
         _heading = debt / dist;
         _travel = Vector2.Zero;
@@ -871,6 +891,9 @@ public sealed class StanceWalk
             Block(debt, StanceBlock.Stalled);
             return Vector2.Zero;
         }
+        // After the returns above: the switch only happens on a frame that still sends a request.
+        if (dist > SlideBound)
+            PushStepped = true;
         // Set once, on the push's first update, before the feet trail. Under 40 fps MinPush rounds up to whole frames
         // (0.11-0.14 s), so a follow-up asks only what carries its debt over them (#197); faster, MinInput as tuned.
         // The smoothed frame time, so one short or long frame does not pick the floor.
