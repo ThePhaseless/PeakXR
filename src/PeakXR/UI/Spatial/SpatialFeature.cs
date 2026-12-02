@@ -90,8 +90,8 @@ internal sealed class SpatialSettings
                 ui,
                 "SpectateOnPlayer",
                 true,
-                "While spectating, the friend's name and status bar float above them, their items around their "
-                    + "belt, and arrows on your controller show how to switch. Off: the HUD shows them."
+                "While spectating, the friend's name, status bar and hotbar float above them, and arrows on your "
+                    + "controller show how to switch. Off: the HUD shows them."
             ),
             StatusAlerts = cfg.Bind(
                 ui,
