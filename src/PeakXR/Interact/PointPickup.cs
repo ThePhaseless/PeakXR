@@ -12,8 +12,8 @@ namespace PeakXR.Interact;
 /// The pointed pickup's per-hand pick (#270): which loose item an open hand's aim holds on, kept by the pack panel's
 /// stable picker (<see cref="PointPick"/>) so close neighbours never flicker. It only feeds the grip's one decision
 /// (<see cref="PhysicalInteraction"/>'s Decide), so the glow and the grab come from the same choice and the pickup is
-/// an ordinary GrabItem. Reach and sight are the game's own: <c>Interaction.distance</c> (Interaction.cs:7) from the
-/// camera (Interaction.cs:203), and its terrain line check (Interaction.cs:257) from the eyes.
+/// an ordinary GrabItem. Reach and sight are the game's own: the end of its interact sphere cast (<see cref="Reach"/>)
+/// from the camera (Interaction.cs:203), and its terrain line check (Interaction.cs:257) from the eyes.
 /// </summary>
 internal static class PointPickup
 {
@@ -30,7 +30,7 @@ internal static class PointPickup
     private static readonly Entry[] LastArmed = { NoEntry, NoEntry };
     private static readonly NVector3[] Sight = new NVector3[GrabSelector.SightPointCount];
 
-    /// <summary>Items within <see cref="PointPick.Search"/> plus <see cref="NearMargin"/> of the eye that last
+    /// <summary>Items within <see cref="PointPick.Search(float)"/> plus <see cref="NearMargin"/> of the eye that last
     /// rebuilt it (NearCache), so a walk skips a scan of every item in the scene.</summary>
     private static readonly List<Item> Near = new(64);
     private static float nearBuiltAt = float.NegativeInfinity;
@@ -43,6 +43,10 @@ internal static class PointPickup
 
     /// <summary>The item the last walk's aim ray hit, per hand (self-test vr.602's diagnosis).</summary>
     private static readonly Item[] LastOnRay = new Item[2];
+
+    /// <summary>The pointed reach from the eye: as far as the game's own interact cast touches (Interaction.cs:241,
+    /// <see cref="PointPick.Reach"/>), from the live prefab values, so both grips take what the game's pick would.</summary>
+    internal static float Reach(Interaction ia) => PointPick.Reach(ia.distance, ia.area);
 
     private static void Clear(int h)
     {
@@ -65,7 +69,8 @@ internal static class PointPickup
             return;
         }
         LastWalkFrame[h] = Time.frameCount;
-        float reach = interaction.distance;
+        float reach = Reach(interaction);
+        float search = PointPick.Search(reach);
         var eye = PhysicalInteraction.Eye(rig);
         var from = aim.position;
         var dir = aim.forward;
@@ -73,14 +78,14 @@ internal static class PointPickup
             c,
             from,
             dir,
-            PointPick.Search + 1f,
+            search + 1f,
             out var hit,
             QueryTriggerInteraction.Ignore
         )
             ? hit.collider.GetComponentInParent<Item>()
             : null;
         LastOnRay[h] = onRay;
-        RefreshNear(eye);
+        RefreshNear(eye, search);
         var tracker = Trackers[h];
         tracker.Begin();
         Offers.Clear();
@@ -89,7 +94,7 @@ internal static class PointPickup
             if (!Loose(item, c))
                 continue;
             var centre = item.Center();
-            if ((centre - eye).sqrMagnitude > PointPick.Search * PointPick.Search)
+            if ((centre - eye).sqrMagnitude > search * search)
                 continue;
             bool isHit = ReferenceEquals(item, onRay);
             float angle = PointPick.Angle(isHit, from.N(), dir.N(), centre.N());
@@ -163,7 +168,7 @@ internal static class PointPickup
         );
         float eyeDistance = Judge(eye, item, centre, out _, out bool eyeSees);
         bool handSees = isHit || PhysicalInteraction.Visible(aim.position, centre, item);
-        var why = PointPick.Verdict(eyeDistance, Interaction.instance.distance, eyeSees);
+        var why = PointPick.Verdict(eyeDistance, Reach(Interaction.instance), eyeSees);
         int id = item.photonView != null ? item.photonView.ViewID : -1;
         return FormattableString.Invariant(
             $"{item.name} view {id}: loose {Loose(item, c)}, near {Near.Contains(item)}, on ray {isHit}, angle {angle:0.0} (raw {raw:0.0}), eye {eyeDistance:0.00} m, eye sees {eyeSees}, hand sees {handSees}, verdict {why}, offered {PointPick.Offered(eyeSees, handSees)}; tracker pick {Trackers[h].Friend}, armed {Trackers[h].ArmedFriend}, ray hit {(LastOnRay[h] != null ? LastOnRay[h].name + " view " + LastOnRay[h].photonView.ViewID : "none")}"
@@ -185,7 +190,7 @@ internal static class PointPickup
             out point,
             out bool eyeSees
         );
-        return PointPick.Verdict(eyeDistance, interaction.distance, eyeSees);
+        return PointPick.Verdict(eyeDistance, Reach(interaction), eyeSees);
     }
 
     /// <summary>The eye's distance to the nearest point of the item's solid bounds (<paramref name="at"/>), and
@@ -218,13 +223,13 @@ internal static class PointPickup
         && item.photonView.ViewID > 0
         && item.IsInteractible(c);
 
-    private static void RefreshNear(Vector3 eye)
+    private static void RefreshNear(Vector3 eye, float search)
     {
         float now = Time.unscaledTime;
         if (NearCache.Fresh(now, nearBuiltAt, NearSeconds, nearCentre.N(), eye.N(), NearMargin))
             return;
         Near.Clear();
-        float near = PointPick.Search + NearMargin;
+        float near = search + NearMargin;
         foreach (var item in Item.ALL_ITEMS)
         {
             if (item != null && (item.transform.position - eye).sqrMagnitude <= near * near)

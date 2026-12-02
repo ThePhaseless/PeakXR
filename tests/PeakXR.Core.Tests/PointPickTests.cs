@@ -132,6 +132,30 @@ public class PointPickTests
     }
 
     [Fact]
+    public void Reach_IsTheGamesSphereCastEnd()
+    {
+        Assert.Equal(3.625f, PointPick.Reach(2.5f, 0.75f), 4);
+        Assert.Equal(2.75f, PointPick.Reach(2f, 0.5f), 4);
+    }
+
+    [Fact]
+    public void Verdict_TakesUpToTheGamesCast()
+    {
+        float reach = PointPick.Reach(2.5f, 0.75f);
+        Assert.Equal(DenyReason.None, PointPick.Verdict(3.0f, reach, true));
+        Assert.Equal(DenyReason.OutOfReach, PointPick.Verdict(3.63f, reach, true));
+    }
+
+    [Fact]
+    public void Search_KeepsATooFarBandPastTheReach()
+    {
+        Assert.Equal(5.125f, PointPick.Search(3.625f), 4);
+        // An Apple's bounds sit 0.27 m nearer than its centre: past the reach, at least 1 m still says "Too far".
+        foreach (float r in new[] { 2.5f, 2.75f, 3.625f })
+            Assert.True(PointPick.Search(r) - 0.27f - r >= 1f);
+    }
+
+    [Fact]
     public void Offered_WhenEitherSees()
     {
         Assert.False(PointPick.Offered(false, false));

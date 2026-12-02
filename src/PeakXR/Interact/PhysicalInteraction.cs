@@ -1368,10 +1368,10 @@ internal static class PhysicalInteraction
             )
         )
             DenyReach(hand.Left, rig, pos, cfg);
-        // A pointed pick the game would refuse (#270). Only when the hand-aimed pick finds nothing: its Interact would
-        // take an item past the eye's reach that the hand still reaches (InteractPatches.Raycasts), so "too far" would
-        // be wrong. An index already straight whose fist does not yet read as pointing (Middle/Ring lagging the grip)
-        // points next frame and gets that pick.
+        // A pointed pick the game would refuse (#270). Only when the hand-aimed pick finds nothing: the hand's own cast
+        // (InteractPatches.Raycasts) may take an item the eye cannot reach or see, so "Too far" or "Can't see" there
+        // would be wrong. An index already straight whose fist does not yet read as pointing (Middle/Ring lagging the
+        // grip) points next frame and gets that pick.
         else if (
             unclaimed
             && !hand.Catching
@@ -1394,7 +1394,7 @@ internal static class PhysicalInteraction
                 at,
                 refused,
                 refused == DenyReason.OutOfReach && Affordance.Hints && gameReach != null
-                    ? DenyHint.Range(Eye(rig), at, gameReach.distance)
+                    ? DenyHint.Range(Eye(rig), at, PointPickup.Reach(gameReach))
                     : default
             );
         }
@@ -3909,7 +3909,7 @@ internal static class PhysicalInteraction
                                 refused == DenyReason.OutOfReach
                                 && Affordance.Hints
                                 && interaction != null
-                                    ? DenyHint.Range(Eye(rig), at, interaction.distance)
+                                    ? DenyHint.Range(Eye(rig), at, PointPickup.Reach(interaction))
                                     : default
                             );
                             CancelPickup(hand);
