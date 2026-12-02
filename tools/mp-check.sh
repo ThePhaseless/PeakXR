@@ -192,6 +192,11 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
   def seen($y): prevT($y) as $p | [$rpcs[] | select(.t > $p and .t <= $y.t + $lag)];
   def after($y): prevT($y) as $p | nextT($y) as $n | [$rpcs[] | select(.t > $p and .t < $n)];
   def from_a: select(.local | not);
+  # A reach for the pack of B passes behind or beside them: it must never feed them (#119, the front rule).
+  def pack_reach_fed($x; $y):
+    if any(seen($y)[]; .name == "SendFeedDataRPC")
+    then "FAIL \($x.name): B got a feed RPC (SendFeedDataRPC) while A reached for its pack"
+    else "PASS \($x.name): no feed while A reached for its pack" end;
   def prevcp($y): [$bcps[] | select(.t < $y.t)] | last;
   # Where B sees A and what A holds, at a checkpoint B answered.
   def placed($x; $y):
@@ -377,11 +382,13 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
     elif $x.name == "vr.330-pack-stash" then
       (if any(seen($y)[]; .name == "RPCAddItemToCharacterBackpack")
        then "PASS vr.330-pack-stash: B got RPCAddItemToCharacterBackpack, the item A let go over a pocket of its panel went into its pack"
-       else "FAIL vr.330-pack-stash: B got no RPCAddItemToCharacterBackpack from the put of A through the panel" end)
+       else "FAIL vr.330-pack-stash: B got no RPCAddItemToCharacterBackpack from the put of A through the panel" end),
+      pack_reach_fed($x; $y)
     elif $x.name == "vr.434-point-friend-pack" then
       (if any(seen($y)[]; .name == "RPCAddItemToCharacterBackpack")
        then "PASS vr.434-point-friend-pack: B got RPCAddItemToCharacterBackpack, the item A took out by pointing went back into its pack"
-       else "FAIL vr.434-point-friend-pack: B got no RPCAddItemToCharacterBackpack from the put back of A on the pointed panel" end)
+       else "FAIL vr.434-point-friend-pack: B got no RPCAddItemToCharacterBackpack from the put back of A on the pointed panel" end),
+      pack_reach_fed($x; $y)
     # The pack carry (#257). Held: the take-off is the held pack of the game (EquipSlotRpc 3), the drop in front the
     # DropItemRpc of slot 3 of the game, the ground grip a RequestPickup (only the master gets it, so only a hosting B sees it), into the hand
     # again (EquipSlotRpc 3) and on the back (EquipSlotRpc -1), in that order.

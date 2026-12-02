@@ -297,7 +297,9 @@ internal sealed class PackWheelView : MonoBehaviour
     }
 
     /// <summary>The slice under each hand's laser on this wheel, and the slice whose text shows: the one the hand that
-    /// entered a slice last points at, else the other hand's, else -1.</summary>
+    /// entered an interactable slice last points at, else the other hand's, else -1. As vanilla, a slice that cannot
+    /// be used never takes the text (BackpackWheelSlice.Hover, BackpackWheelSlice.cs:188-200), so the resting hand's
+    /// laser on an empty pocket leaves the other hand's text alone (#257).</summary>
     private static int TextSlice(WheelView v, PackPanelState p, int panel, PackPanel pp)
     {
         for (int h = 0; h < 2; h++)
@@ -305,17 +307,21 @@ internal sealed class PackWheelView : MonoBehaviour
             bool left = h == 0;
             int row = pp.HandPanel(left) == panel ? pp.HandRow(left) : -1;
             int s = row >= 0 && row < p.Rows ? p.Slice(row) : -1;
-            if (s >= 0 && s != v.HandSlice[h])
+            if (s != v.HandSlice[h] && Usable(v, s))
                 v.TextHand = h;
             v.HandSlice[h] = s;
         }
-        if (v.TextHand < 0 || v.HandSlice[v.TextHand] < 0)
+        if (v.TextHand < 0 || !Usable(v, v.HandSlice[v.TextHand]))
             v.TextHand =
-                v.HandSlice[0] >= 0 ? 0
-                : v.HandSlice[1] >= 0 ? 1
+                Usable(v, v.HandSlice[0]) ? 0
+                : Usable(v, v.HandSlice[1]) ? 1
                 : -1;
         return v.TextHand >= 0 ? v.HandSlice[v.TextHand] : -1;
     }
+
+    /// <summary><paramref name="slice"/> is drawn and interactable (vanilla's <c>canInteract</c>).</summary>
+    private static bool Usable(WheelView v, int slice) =>
+        slice >= 0 && v.Active[slice] == 1 && v.Interactable[slice] == 1;
 
     /// <summary>Vanilla's centre text for <paramref name="slice"/> (BackpackWheel.Hover, BackpackWheel.cs:178-242,
     /// reached only through an interactable slice, BackpackWheelSlice.cs:188-200), rebuilt when the slice, its content

@@ -32,6 +32,85 @@ public static class FeedZone
         System.Numerics.Vector3 place,
         System.Numerics.Vector3 target
     ) => Gap(center + (place - rig), extents, target);
+
+    /// <summary>Food feeds a friend only from this cone ahead of their face, degrees on the level (decision 2026-12-02,
+    /// #119): a hand passing behind or beside them, on its way to their pack, never feeds.</summary>
+    public const float FrontDegrees = 60f;
+
+    /// <summary>A friend already being fed, or already near, stays so out to this angle: a glance aside ends nothing.</summary>
+    public const float FrontKeepDegrees = 75f;
+
+    /// <summary>A level offset shorter than this (m) has no side (food right above or below the head): it counts as front.</summary>
+    public const float FrontMinLevel = 0.05f;
+
+    /// <summary>How far <paramref name="point"/> is off the front of a head at <paramref name="head"/> looking along
+    /// <paramref name="lookFlat"/>: the level angle in degrees, height and pitch ignored; 0 with no level offset
+    /// (<see cref="FrontMinLevel"/>) or no look.</summary>
+    public static float OffFront(
+        System.Numerics.Vector3 head,
+        System.Numerics.Vector3 lookFlat,
+        System.Numerics.Vector3 point
+    )
+    {
+        float x = point.X - head.X,
+            z = point.Z - head.Z;
+        if (
+            x * x + z * z < FrontMinLevel * FrontMinLevel
+            || lookFlat.X * lookFlat.X + lookFlat.Z * lookFlat.Z < 1e-8f
+        )
+            return 0f;
+        float dot = x * lookFlat.X + z * lookFlat.Z;
+        float cross = x * lookFlat.Z - z * lookFlat.X;
+        return MathF.Atan2(MathF.Abs(cross), dot) * (180f / MathF.PI);
+    }
+
+    /// <summary><paramref name="point"/> is within <paramref name="degrees"/> of the head's front (<see cref="OffFront"/>).</summary>
+    public static bool FromFront(
+        System.Numerics.Vector3 head,
+        System.Numerics.Vector3 lookFlat,
+        System.Numerics.Vector3 point,
+        float degrees
+    ) => OffFront(head, lookFlat, point) <= degrees;
+}
+
+/// <summary>
+/// A squeeze at a friend's mouth from off their front (#119): claims the trigger the way <see cref="HandOver"/> does in
+/// the zone (armed once the trigger is seen up there, so a use already under way is left alone) and says WrongAngle
+/// once per press, never nothing; with TriggerEats on the squeeze must not eat the food yourself.
+/// </summary>
+public sealed class FrontPress
+{
+    private bool armed;
+    private bool held;
+
+    /// <summary>The trigger is this press's: the caller keeps it from the item's own use.</summary>
+    public bool OwnsTrigger => armed || held;
+
+    /// <param name="offFront">The held item is at a friend's mouth from off their front this frame.</param>
+    /// <param name="trigger">The holding hand's trigger is down.</param>
+    /// <returns>True on the press to cue.</returns>
+    public bool Update(bool offFront, bool trigger)
+    {
+        if (!trigger)
+            held = false;
+        if (!offFront)
+        {
+            armed = false;
+            return false;
+        }
+        if (!trigger)
+        {
+            armed = true;
+            return false;
+        }
+        if (!armed)
+            return false;
+        armed = false;
+        held = true;
+        return true;
+    }
+
+    public void Reset() => armed = held = false;
 }
 
 /// <summary>What a held item at a friend's mouth or chest does this frame (<see cref="HandOver"/>).</summary>

@@ -1429,7 +1429,12 @@ internal sealed partial class SelfTestRunner
             );
             if (!stepOk)
                 yield break;
+            read +=
+                "; "
+                + CentreTextShown(carried, TakeText(WornData(c), 0), "carried wheel before", fails);
             yield return ShotAt($"vr-588-carried-wheel-{Side(a)}", Panels.Panel(carried).Position);
+            read +=
+                "; " + CentreTextShown(carried, TakeText(WornData(c), 0), "carried wheel", fails);
             var centreText = PackWheelView.Wheel(carried).chosenItemText;
             read +=
                 "; "
@@ -2255,7 +2260,19 @@ internal sealed partial class SelfTestRunner
             );
             if (!stepOk)
                 yield break;
+            string groundText = TakeText(pack.GetData<BackpackData>(DataEntryKey.BackpackData), 0);
+            size += "; " + CentreTextShown(pointed, groundText, "pointed wheel before", sizeFails);
             yield return ShotAt($"vr-589-ground-wheel-{Side(a)}", Panels.Panel(pointed).Position);
+            size += "; " + CentreTextShown(pointed, groundText, "pointed wheel", sizeFails);
+            var groundCentre = PackWheelView.Wheel(pointed).chosenItemText;
+            size +=
+                "; "
+                + Readable(
+                    "pointed wheel text",
+                    groundCentre,
+                    (groundCentre.transform.position - VRRig.Instance.Head.position).normalized,
+                    sizeFails
+                );
             size += "; " + WheelSize(pointed, "pointed wheel", sizeFails);
             size += "; " + WheelOverPack(pack, sizeFails);
             if (sizeFails.Count > 0)

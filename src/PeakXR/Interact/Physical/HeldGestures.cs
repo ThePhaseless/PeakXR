@@ -140,6 +140,31 @@ internal static class HeldGestures
     internal static float HandToEyes(bool left) =>
         System.Numerics.Vector3.Distance(VRInput.Hand(left).Position.N(), VRInput.HeadPosition.N());
 
+    /// <summary>The eat's hand-to-eyes for <see cref="HeadUseReach"/>, real metres: the hand's, or for food too big for
+    /// the hand rule (<see cref="HeadUseReach.ByEdge"/>) the eyes to its edge nearest <paramref name="mouth"/> (#258),
+    /// which always passes at contact. The lead is from the rig hand, at the tracked grip.</summary>
+    internal static float EatHandToEyes(
+        VRRig rig,
+        Transform hand,
+        bool left,
+        Item item,
+        Vector3 mouth
+    )
+    {
+        if (item == null || rig.Head == null || ItemGestures.UseOf(item) != UseGesture.Eat)
+            return HandToEyes(left);
+        // ItemMiddle falls back to the hand: a lead of 0, the hand rule.
+        float lead = RealScale.Real(Vector3.Distance(ItemMiddle(item, hand, left), hand.position));
+        return HeadUseReach.ByEdge(lead)
+            ? RealScale.Real(
+                Vector3.Distance(
+                    ItemGestures.MouthContact(item, hand, left, mouth),
+                    rig.Head.position
+                )
+            )
+            : HandToEyes(left);
+    }
+
     /// <summary>Real metres from the eyes for the hand ring: inside <see cref="HeadUseReach.Enter"/>, where the
     /// raised read's hand sits (0.32-0.39 m, <see cref="RaisedRead"/>).</summary>
     private const float HandRing = 0.35f;
@@ -337,10 +362,11 @@ internal static class HeldGestures
             return;
         var mouth = OwnMouth(rig.Head);
         bool atMouth = OwnMouthGap(hand, left, mouth) < AwayFromMouth;
-        // The same hysteresis as the mouth route it describes: an eat under way holds out to HeadUseReach.Exit.
+        // The same hysteresis and measure as the mouth route it describes: an eat under way holds out to
+        // HeadUseReach.FoodExit, and big food goes by its edge (#258).
         bool reach = HeadUseReach.HandReaches(
             use,
-            HandToEyes(left),
+            EatHandToEyes(rig, hand, left, ItemGestures.Held, mouth),
             PhysicalInteraction.PrimaryAtMouth
         );
         if (atMouth && reach)
