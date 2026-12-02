@@ -80,8 +80,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.123: the thumb resting on the ping button, its hand aimed at the ground ahead, draws the aim as a row
-    /// of dots from the hand to the landing dot (<see cref="PingPreview.RayDots"/>), not a solid line; aiming alone
-    /// refuses nothing.</summary>
+    /// of dots from the hand to the landing mark (<see cref="PingPreview.RayDots"/>, <see cref="PingMarkShown"/>), not
+    /// a solid line; aiming alone refuses nothing.</summary>
     IEnumerator PingDottedStep()
     {
         ClearStrayItems();
@@ -91,8 +91,8 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         yield return ButtonAim(left, aim, 0.5f);
         int dots = PingPreview.RayDots;
-        bool landing = PingPreview.DotShown && !PingPreview.DotRed;
-        // The dots and landing mark are meshes, not canvas graphics, so no pixel proof: PingPreview's own counts.
+        bool landing = PingMarkShown(out _, out var markHow);
+        // The dots and landing mark are thin, so no pixel proof: PingPreview's own counts and the reticle's pose.
         RecordOnly("ping dots from PingPreview's own state");
         yield return ShotAt("vr-123-ping-dotted", aim);
         Script(left).SecondaryTouch = false;
@@ -100,7 +100,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         var note =
-            $"{dots} ray dots, landing dot {landing}, from the {(PingPreview.FromLeft ? "left" : "right")} hand";
+            $"{dots} ray dots, landing {markHow} {landing}, from the {(PingPreview.FromLeft ? "left" : "right")} hand";
         if (dots < 3 || !landing || PingPreview.FromLeft != left)
             Fail(note);
         else
@@ -147,7 +147,7 @@ internal sealed partial class SelfTestRunner
             AimHand(rig, aimLeft, aim);
             yield return null;
         }
-        bool previewed = PingInput.ButtonAiming(out bool fromLeft) && PingPreview.DotShown;
+        bool previewed = PingInput.ButtonAiming(out bool fromLeft) && PingMarkShown(out _, out _);
         int dots = PingPreview.RayDots;
         RecordOnly("ping preview from PingPreview's own state");
         yield return ShotAt("vr-124-button-ping-preview", aim);
@@ -236,7 +236,8 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         int emotes = GestureEmotes.PlayCount;
         yield return PointAim(left, aim, 0.5f);
-        bool preview = PingPreview.DotShown;
+        // The ray dots too: with the game reticle at the hand, a ground hit draws no PeakXR dot.
+        bool preview = PingPreview.DotShown || PingPreview.RayDots > 0;
         yield return PointSqueeze(left, aim);
         yield return Wait(0.5f);
         bool pinged = PingInput.LastPinged(pinger) != before;
@@ -721,7 +722,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.110: the thumb resting on the layout's ping button (off-hand B/Y) with that hand aimed at the ground ahead.
-    /// The aim preview draws its dot near the aimed spot (<see cref="PingPreview"/>); the tap pings: PointPinger stamps
+    /// The aim preview marks the aimed spot (<see cref="PingMarkShown"/>); the tap pings: PointPinger stamps
     /// <c>_timeLastPinged</c> only on a hit (PointPinger.cs:68-71). A hit gets a contact tick and no refusal, and the
     /// hand picks nothing up.
     /// </summary>
@@ -739,8 +740,8 @@ internal sealed partial class SelfTestRunner
         var aim = PingGround();
         yield return PingCooldownOver(pinger);
         yield return ButtonAim(left, aim, 0.5f);
-        bool shown = PingPreview.DotShown && !PingPreview.DotRed;
-        float off = Vector3.Distance(PingPreview.DotPosition, aim);
+        bool shown = PingMarkShown(out var markAt, out var markHow);
+        float off = Vector3.Distance(markAt, aim);
         Affordance.ResetGate();
         Diagnostics.PingProbe.Last = null;
         float mark = CueMark();
@@ -766,16 +767,16 @@ internal sealed partial class SelfTestRunner
             yield break;
         var held = HeldItem();
         if (!shown)
-            Fail("no aim preview dot while the thumb rested on the ping button");
+            Fail($"no aim preview mark ({markHow}) while the thumb rested on the ping button");
         else if (off > PingLandRadius)
-            Fail($"preview dot {off:0.00} m from the aimed spot");
+            Fail($"preview {markHow} {off:0.00} m from the aimed spot");
         else if (landing != null)
             Fail(landing);
         else if (held != null)
             Fail($"the ping tap picked up {held.name} instead of only pinging");
         else
             stepNote =
-                $"preview dot {off:0.00} m from the aim, ping marker {landed:0.00} m; {feel}; {drawn}";
+                $"preview {markHow} {off:0.00} m from the aim, ping marker {landed:0.00} m; {feel}; {drawn}";
     }
 
     /// <summary>
@@ -1049,6 +1050,25 @@ internal sealed partial class SelfTestRunner
     /// <summary>How close the ping must land to the aimed spot: the aim pose looks straight at it, so only a bump in
     /// the ground on the way can move it.</summary>
     const float PingLandRadius = 0.3f;
+
+    /// <summary>The ping preview's ground mark is drawn. With the game reticle at the hand
+    /// (<see cref="UI.World.HandReticle.Takes"/>) that is the reticle at the preview's end with no PeakXR dot beside
+    /// it; else PingPreview's own teal dot. <paramref name="at"/> is where the mark stands, <paramref name="how"/>
+    /// names it.</summary>
+    static bool PingMarkShown(out Vector3 at, out string how)
+    {
+        if (UI.World.HandReticle.Takes)
+        {
+            at = UI.World.HudSplit.ReticlePoint;
+            how = "game reticle";
+            return UI.World.HudSplit.ReticleShown
+                && !PingPreview.DotShown
+                && Vector3.Distance(at, PingPreview.EndPoint) <= 0.05f;
+        }
+        at = PingPreview.DotPosition;
+        how = "PeakXR dot";
+        return PingPreview.DotShown && !PingPreview.DotRed;
+    }
 
     /// <summary>The marker of the local player's last ping (PointPinger.pingInstance, PointPinger.cs:14, placed at the
     /// hit point by ReceivePoint_Rpc :97), or null once it is gone (destroyed after 2 s, :104).</summary>
