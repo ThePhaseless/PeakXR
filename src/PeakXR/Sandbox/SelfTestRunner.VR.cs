@@ -450,8 +450,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.04: the pause menu with the VR tab is a world panel in front of the head (ui.world PlaceMenu), with
-    /// its full-screen dimmer hidden (BackdropStrip). With <c>UI.MenuPanels</c> on, the game's own panel stays drawn
-    /// and the PeakXR plate steps aside for it. Off, the flat-screen backdrops are hidden too: no row strip drawn on any
+    /// its full-screen dimmer hidden (BackdropStrip). With <c>UI.MenuPanels</c> on, a game panel stays drawn and the
+    /// PeakXR plate steps aside for it; a page with no panel of its own is backed by the plate. Off, the flat-screen backdrops are hidden too: no row strip drawn on any
     /// page of the VR tab, on the longest game tab (scrolled to its end when it scrolls), or on the VR tab again after
     /// that tab change.</summary>
     IEnumerator SettingsPanel()
@@ -494,7 +494,7 @@ internal sealed partial class SelfTestRunner
             var note =
                 $"canvas '{root.name}' {root.renderMode}, {distance:0.00} m, {angle:0} deg off the view, {read}, "
                 + $"{hidden} backdrops hidden, {unraycastable} of them dropped from raycasts, {strips} row strips drawn, "
-                + $"UI.MenuPanels {panels}";
+                + $"UI.MenuPanels {panels}, backed by {(KeptPanelDrawn(root) ? "a game panel" : PlateDrawn(root) ? "the PeakXR plate" : "nothing")}";
             if (root.renderMode != RenderMode.WorldSpace)
                 Fail("not world space: " + note);
             else if (!front)
@@ -503,11 +503,11 @@ internal sealed partial class SelfTestRunner
                 Fail(string.Join("; ", readFails) + ": " + note);
             else if (hidden == 0 || (!panels && strips > 0))
                 Fail("flat-screen backdrop left on the menu: " + note);
-            else if (panels && !KeptPanelDrawn(root))
-                Fail("no kept game panel drawn: " + note);
-            else if (
-                panels && WorldCanvases.TryBackplate(root, out _, out _, out _, out _, out _, out _)
-            )
+            // The settings page has no window panel of its own (only full-screen dimmers and row boxes): there the
+            // PeakXR plate backs the content.
+            else if (panels && !KeptPanelDrawn(root) && !PlateDrawn(root))
+                Fail("content on neither a game panel nor the PeakXR plate: " + note);
+            else if (panels && KeptPanelDrawn(root) && PlateDrawn(root))
                 Fail("PeakXR plate drawn over the game's panel: " + note);
             // GraphicRaycaster skips depth -1 or culled graphics: a hidden dimmer must still block clicks behind it.
             else if (unraycastable > 0)
@@ -1660,9 +1660,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.580c: the settings page over sunlit snow (run in the Alpine segment, <see cref="SnowSteps"/>), first with
-    /// <c>UI.MenuPanels</c> on (the game's panel drawn, no PeakXR plate), then off (the adaptive plate, measured). It
-    /// proves the path and a bright scene; readability is judged by eye on the two shots, because
-    /// <see cref="BackdropProbe"/> measures only canvases whose plate is shown. A plate still unmeasured with
+    /// <c>UI.MenuPanels</c> on (a game panel drawn and no PeakXR plate, or the plate where the page has no panel), then
+    /// off (the adaptive plate, measured). It proves the path and a bright scene; readability is judged by eye on the
+    /// two shots, because <see cref="BackdropProbe"/> measures only canvases whose plate is shown. A plate still unmeasured with
     /// <c>UI.MenuBackplate</c> and <c>UI.MenuBackplateAdaptive</c> forced on is a probe fault, not a dark scene.
     /// </summary>
     IEnumerator MenuPanelsSnowCheck()
@@ -1675,21 +1675,23 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var c = Character.localCharacter;
-        if (c == null || !SnowGround(c.Center, out var snow))
+        if (c == null)
         {
-            SetupSkip("no level snow in reach");
+            SetupSkip("no local character");
             yield break;
         }
-        yield return WarpFacing(snow.point, 0.7f);
-        // WarpFacing turns to the snow at its feet; the menu opens along the view, so find snow ahead to sit behind it.
+        // Level snow is the snowball's need, not the menu's: stand on it when there is some, else search from here.
+        if (SnowGround(c.Center, out var snow))
+            yield return WarpFacing(snow.point, 0.7f);
+        // The menu opens along the view, so turn until snow lies ahead to sit behind it.
         var rig = VRRig.Instance;
         bool ahead = false;
-        for (int i = 0; i < 12 && !ahead; i++)
+        for (int i = 0; i < 24 && !ahead; i++)
         {
             var dir = Vector3.RotateTowards(
                 Flat(rig.Head.forward),
                 Vector3.down,
-                10f * Mathf.Deg2Rad,
+                (i < 12 ? 10f : 25f) * Mathf.Deg2Rad,
                 0f
             );
             ahead =
@@ -1703,7 +1705,7 @@ internal sealed partial class SelfTestRunner
         }
         if (!ahead)
         {
-            SetupSkip("no snow ahead within 40 m in any direction");
+            SetupSkip("no snow ahead within 40 m in any direction, 10 or 25 deg down");
             yield break;
         }
         var cfg = UIWorldFeature.Settings;
@@ -1726,9 +1728,11 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return Wait(1f);
-            if (!KeptPanelDrawn(root))
-                Fail("no kept game panel drawn");
-            else if (WorldCanvases.TryBackplate(root, out _, out _, out _, out _, out _, out _))
+            // The settings page keeps no game window panel (only dimmers and row boxes): the plate backs it then.
+            bool gamePanel = KeptPanelDrawn(root);
+            if (!gamePanel && !PlateDrawn(root))
+                Fail("content on neither a game panel nor the PeakXR plate");
+            else if (gamePanel && PlateDrawn(root))
                 Fail("PeakXR plate drawn over the game's panel");
             yield return ShotAt("vr-580c-menu-panels-snow", CentreOf(root.transform));
             cfg.MenuPanels.Value = false;
@@ -1736,7 +1740,9 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => PlateTargetOf(root) >= 0f, 3f);
             yield return ShotAt("vr-580c-menu-plate-snow", CentreOf(root.transform));
             float needed = PlateTargetOf(root);
-            stepNote = F($"needed plate opacity {needed:0.00}");
+            stepNote = F(
+                $"needed plate opacity {needed:0.00}; panels on: backed by {(gamePanel ? "a game panel" : "the PeakXR plate")}"
+            );
             if (needed < 0f)
                 Fail("plate never measured");
             // 0.6 on the navy plate at TargetContrast 6 is a backdrop luminance of about 0.27: sunlit snow, not rock.
@@ -1790,6 +1796,10 @@ internal sealed partial class SelfTestRunner
                     return true;
         return false;
     }
+
+    /// <summary>The PeakXR menu plate is drawn behind <paramref name="root"/>.</summary>
+    static bool PlateDrawn(Canvas root) =>
+        WorldCanvases.TryBackplate(root, out _, out _, out _, out _, out _, out _);
 
     /// <summary>The plate opacity <see cref="BackdropProbe"/> measured behind <paramref name="root"/>; -1 when not
     /// measured or not tracked.</summary>
