@@ -190,9 +190,36 @@ internal sealed partial class SelfTestRunner
             || w == null
             || !string.Equals(w.chosenItemText.text, want, System.StringComparison.Ordinal)
         )
+        {
             Fail(
                 $"{what}: slice {slice} hovered {PackWheelView.Hovered(panel, slice)}, centre text '{(w != null ? w.chosenItemText.text : "no wheel")}', vanilla '{want}'"
             );
+            yield break;
+        }
+        // The hover look: the trigger lands frames later and its clip then plays (04c's flat shot waits 0.5 s), so a
+        // shot right after the hover flag shows the Normal look.
+        var s = slice < w.slices.Length ? w.slices[slice] : w.jetpackSlice;
+        var animator = s.button != null ? s.button.animator : null;
+        if (animator == null)
+            yield break;
+        string look = s.button.animationTriggers.highlightedTrigger;
+        int lit = Animator.StringToHash("Base Layer." + look);
+        bool Lit() =>
+            animator.isActiveAndEnabled
+            && !animator.IsInTransition(0)
+            && animator.GetCurrentAnimatorStateInfo(0).fullPathHash == lit;
+        yield return WaitFor(Lit, 1f);
+        if (!Lit())
+        {
+            var st = animator.GetCurrentAnimatorStateInfo(0);
+            Fail(
+                F(
+                    $"{what}: slice {slice} hovered but its Animator is not in '{look}' after 1 s (state {st.fullPathHash}, want {lit}, in transition {animator.IsInTransition(0)})"
+                )
+            );
+            yield break;
+        }
+        yield return Wait(0.5f);
     }
 
     /// <summary>Vanilla's TAKEITEM text for a filled pocket (BackpackWheel.cs:227-233).</summary>
