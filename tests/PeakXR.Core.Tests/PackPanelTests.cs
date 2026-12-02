@@ -470,11 +470,11 @@ public class PackPanelTests
     [InlineData(2.2f)]
     public void AtPack_ReadsAndSpansTheWheel_AtAnyDistance(float far)
     {
-        var top = new Vector3(0f, 0.6f, far);
-        PackPanelPose.AtPack(top, Eye, 1f, out var pos, out var rot, out float d);
+        var center = new Vector3(0f, 0.3f, far);
+        PackPanelPose.AtPack(center, Eye, 1f, out var pos, out var rot, out float d);
         AssertReads(pos, d);
-        // Above the pack's top, pulled toward the eye.
-        Assert.True(pos.Y - d / 2f >= top.Y + PackPanelPose.TopGap - 1e-4f);
+        // Centred on the pack (as the flat wheel sits over it), pulled toward the eye.
+        TestUtil.Near(center.Y, pos.Y, 1e-4f);
         TestUtil.Near(far - PackPanelPose.TowardEye, pos.Z, 1e-4f);
         var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
         Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
@@ -483,8 +483,8 @@ public class PackPanelTests
     [Fact]
     public void AtPack_TextScaleGrowsTheWheel()
     {
-        var top = new Vector3(0f, 0.6f, 1.5f);
-        PackPanelPose.AtPack(top, Eye, 1.5f, out var pos, out _, out float d);
+        var center = new Vector3(0f, 0.3f, 1.5f);
+        PackPanelPose.AtPack(center, Eye, 1.5f, out var pos, out _, out float d);
         TestUtil.Near(1.5f * PackWheelLayout.Diameter(Vector3.Distance(pos, Eye), 1f), d, 1e-4f);
     }
 

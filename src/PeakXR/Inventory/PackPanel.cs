@@ -744,14 +744,12 @@ internal sealed class PackPanel : IGripExtension
             pointed.Close();
         if (pointed.Open)
         {
-            var top =
-                (
-                    pointed.Ground != null
-                        ? pointed.Ground.Center()
-                        : pointed.Visuals.transform.position
-                ) + (Vector3.up * PackTopRise);
+            var center =
+                pointed.Ground != null
+                    ? pointed.Ground.Center()
+                    : pointed.Visuals.transform.position;
             PackPanelPose.AtPack(
-                top.N(),
+                center.N(),
                 eye.N(),
                 textScale,
                 out var pos,

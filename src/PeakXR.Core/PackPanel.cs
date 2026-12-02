@@ -128,11 +128,8 @@ public static class PackPanelPose
 {
     static readonly Vector3 Up = new(0f, 1f, 0f);
 
-    /// <summary>Gap between a pointed pack's top and the panel's lower edge, metres.</summary>
-    public const float TopGap = 0.05f;
-
-    /// <summary>A pointed pack's panel comes this far toward the eye (on the level), metres, so the pack's own top does
-    /// not cut into it.</summary>
+    /// <summary>A pointed pack's wheel comes this far toward the eye (on the level), metres, so it sits in front of the
+    /// pack.</summary>
     public const float TowardEye = 0.15f;
 
     /// <summary>Degrees between the top of the free hand's item and the carried panel's lower edge, as the eye sees
@@ -252,11 +249,11 @@ public static class PackPanelPose
         }
     }
 
-    /// <summary>A pointed pack's wheel above its top, nudged toward the eye, a square <paramref name="diameter"/> m
-    /// across.</summary>
-    /// <param name="packTop">The top of the pointed pack in world.</param>
+    /// <summary>A pointed pack's wheel centred on the pack, nudged toward the eye, a square <paramref name="diameter"/> m
+    /// across: the flat game draws its wheel over the pack the player looks at.</summary>
+    /// <param name="packCenter">The centre of the pointed pack in world.</param>
     public static void AtPack(
-        Vector3 packTop,
+        Vector3 packCenter,
         Vector3 eye,
         float textScale,
         out Vector3 position,
@@ -264,17 +261,10 @@ public static class PackPanelPose
         out float diameter
     )
     {
-        var flat = new Vector3(eye.X - packTop.X, 0f, eye.Z - packTop.Z);
+        var flat = new Vector3(eye.X - packCenter.X, 0f, eye.Z - packCenter.Z);
         var toward = flat.LengthSquared() > 1e-8f ? Vector3.Normalize(flat) * TowardEye : default;
-        position = packTop;
-        diameter = 0f;
-        float distance = Vector3.Distance(packTop, eye);
-        for (int i = 0; i < Passes; i++)
-        {
-            diameter = PackWheelLayout.Diameter(distance, textScale);
-            position = packTop + toward + Up * (TopGap + diameter * 0.5f);
-            distance = Vector3.Distance(position, eye);
-        }
+        position = packCenter + toward;
+        diameter = PackWheelLayout.Diameter(Vector3.Distance(position, eye), textScale);
         var look = position - eye;
         rotation =
             look.LengthSquared() > 1e-6f ? UnityQuat.LookRotation(look, Up) : Quaternion.Identity;
