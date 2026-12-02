@@ -297,20 +297,22 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.590's Worn wall part: how much farther out than <see cref="ToWall"/>'s 0.6 m the body stands. At the stand
-    /// the eye read 0.18-0.32 m from the face and a resting hand sits 0.41 m ahead of the eye, inside the wall, where
-    /// the close on the given Apple is a climb by design (a holding hand climbs on a confirmed hold,
-    /// <c>GripIntent.OnPress</c>). 0.6 m more puts that hand 0.37-0.51 m out, past <see cref="GiveClear"/> (#276).
+    /// the eye read 0.18-0.43 m from the face (0.43 where the body came to rest 0.18 m behind the stand, cause not
+    /// traced) and a resting hand sits 0.41 m ahead of the eye, inside the wall, where the close on the given Apple is a
+    /// climb by design (a holding hand climbs on a confirmed hold, <c>GripIntent.OnPress</c>). 0.55 m more puts that
+    /// hand 0.32-0.57 m out, past <see cref="GiveClear"/>, and keeps <see cref="WornHoldUp"/>'s grip in reach (#276).
     /// </summary>
-    const float WornBack = 0.6f;
+    const float WornBack = 0.55f;
 
     /// <summary>The least distance (m, along the wall's normal) from the face to vr.590's resting give hand. The grip's
     /// hold probe reaches ClimbRadius 0.1 m plus 0.21 m of allowance along the eye-to-hand ray, which tilts down from
     /// the rest pose: a hand 0.22 m out read Approach, one inside the face Grab (#276).</summary>
     const float GiveClear = 0.3f;
 
-    /// <summary>The Worn part's wall hold this far above the body centre (m): 0.15 m under the eye, so from
-    /// <see cref="WornBack"/>'s 0.78-0.92 m it stays inside a player's 1 m reach (<see cref="MaxHandFromEye"/>).</summary>
-    const float WornHoldUp = 0.4f;
+    /// <summary>The Worn part's wall hold this far above the body centre (m), about at eye height (the eye is 0.54 m
+    /// up): from <see cref="WornBack"/>'s eye 0.73-0.98 m out, the hold reads 0.69-0.94 m from the eye, inside a
+    /// player's 1 m reach (<see cref="MaxHandFromEye"/>).</summary>
+    const float WornHoldUp = 0.5f;
 
     /// <summary>A fresh <paramref name="prefab"/> on the back by the script (<c>Backpack.Wear</c>, Backpack.cs:51),
     /// no carry running.</summary>
