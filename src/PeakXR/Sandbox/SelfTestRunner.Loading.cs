@@ -271,7 +271,7 @@ internal sealed partial class SelfTestRunner
             fails,
             notes
         );
-        // The progress ring takes the flight screen's UI_Ring_Thin; the generated ring is only the fallback.
+        // The progress ring takes the game's UI_Ring_Thin; the generated ring is only the fallback.
         notes.Add($"game ring {LoadingSpace.GameRing}");
         if (!LoadingSpace.GameRing)
             fails.Add("the progress ring draws the generated ring, not the game's UI_Ring_Thin");

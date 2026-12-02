@@ -1270,16 +1270,16 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         progressBack.sprite = progressImage.sprite = skipBack.sprite = skipFill.sprite = sprite;
     }
 
-    /// <summary>The flight screen's thin ring (sprite UI_Ring_Thin), read from the plane prefab
-    /// (A/LoadingScreenHandler.cs:20) without instantiating it, as <see cref="MoteSprite"/> does. Null if it is
-    /// gone; the miss is logged once.</summary>
+    /// <summary>The game's thin ring (sprite UI_Ring_Thin), read from the confirm page prefab's window border without
+    /// instantiating it: the resource <c>RetrievableResourceSingleton&lt;ConfirmPage&gt;</c> loads by its type name
+    /// (Zorro.Core/RetrievableResourceSingleton.cs:43, Peak.UI/ConfirmPage.cs:9). The plane prefab holds no ring (its
+    /// bar is a strip). Null if it is gone; the miss is logged once.</summary>
     internal static Sprite GameRingSprite()
     {
         if (gameRingTried)
             return gameRing;
         gameRingTried = true;
-        var handler = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
-        var prefab = handler != null ? handler.loadingScreenPrefabPlane : null;
+        var prefab = Resources.Load<GameObject>(nameof(Peak.UI.ConfirmPage));
         if (prefab != null)
             foreach (var image in prefab.GetComponentsInChildren<Image>(true))
                 if (image.sprite != null && image.sprite.name == "UI_Ring_Thin")
@@ -1289,7 +1289,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
                 }
         if (gameRing == null)
             Plugin.Log.LogWarning(
-                "[ui.menu] UI_Ring_Thin not found on the plane prefab: rings use the generated one"
+                "[ui.menu] UI_Ring_Thin not found on the ConfirmPage prefab: rings use the generated one"
             );
         return gameRing;
     }
