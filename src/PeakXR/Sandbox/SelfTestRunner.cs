@@ -338,7 +338,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return Mobs();
             yield return VRStep("vr.07-comfort", 100f, ComfortCheck());
             yield return VRStep("vr.235-ragdoll-vignette", 15f, RagdollVignetteCheck());
-            yield return VRStep("vr.34-blind", 15f, BlindCheck());
+            yield return VRStep("vr.34-blind", 30f, BlindCheck());
             yield return Restoring("vr.560-warp-fade", 30f, WarpFadeStep());
             yield return WarpBack();
             yield return Restoring("vr.562-portal-fade", 25f, PortalFadeStep());
@@ -1078,19 +1078,66 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         return effect != null ? effect.GetComponent<MeshRenderer>() : null;
     }
 
-    /// <summary>Read after this frame's Updates, so it is what renders: the game's white-out quad is on and not held
-    /// off, or the haze replacing it went over <see cref="ComfortPolicy.MaxWashAlpha"/>.</summary>
-    static bool BlindWashedOut(MeshRenderer wash) =>
-        (wash != null && wash.enabled && !wash.forceRenderingOff)
-        || Comfort.ComfortEventsRuntime.HazeAlpha > ComfortPolicy.MaxWashAlpha + 0.001f;
+    static readonly MaterialPropertyBlock washProbe = new();
+
+    /// <summary>Read after this frame's Updates, so it is what renders: the haze went over
+    /// <see cref="ComfortPolicy.MaxWashAlpha"/>, or the game's quad draws without the capped white property block
+    /// (the game's HDR cyan) or with a block over the cap or brighter than white.</summary>
+    static bool BlindWashedOut(MeshRenderer wash)
+    {
+        if (Comfort.ComfortEventsRuntime.HazeAlpha > ComfortPolicy.MaxWashAlpha + 0.001f)
+            return true;
+        if (wash == null || !wash.enabled || wash.forceRenderingOff)
+            return false;
+        if (!wash.HasPropertyBlock())
+            return true; // drawn with the game's HDR cyan
+        wash.GetPropertyBlock(washProbe);
+        return washProbe.GetFloat("_Alpha") > ComfortPolicy.MaxWashAlpha + 0.001f
+            || MaxChannel(washProbe.GetColor("_Color1")) > 1f
+            || MaxChannel(washProbe.GetColor("_Color2")) > 1f;
+    }
+
+    static float MaxChannel(Color c) => Mathf.Max(c.r, Mathf.Max(c.g, c.b));
 
     /// <summary>
     /// vr.34: BLIND (Character.illegalStatusAction, Character.cs:191, handled by IllegalScreenEffect.AddStatus
-    /// IllegalScreenEffect.cs:65) reads as blindness without washing the view out: the game's white quad is not
-    /// drawn and the haze that replaces it peaks above zero but at most at the cap.
+    /// IllegalScreenEffect.cs:65) reads as blindness without washing the view out: the game's quad draws white and
+    /// capped, or the haze replaces it, and what shows peaks above zero but at most at the cap. A second pass with
+    /// <c>UI.StatusOverlays</c> Off (the run pins it to its default, so the step sets it) must take the haze path:
+    /// no game quad, and the haze alone shows the blindness.
     /// </summary>
     IEnumerator BlindCheck()
     {
+        var overlays = UI.World.UIWorldFeature.Settings.StatusOverlays;
+        var was = overlays.Value;
+        try
+        {
+            yield return BlindPass("vr-34-blind", gameQuadAllowed: true);
+            if (!stepOk || was == UI.World.StatusOverlayMode.Off)
+                yield break;
+            string first = stepNote;
+            overlays.Value = UI.World.StatusOverlayMode.Off;
+            yield return null;
+            yield return BlindPass("vr-34-blind-overlays-off", gameQuadAllowed: false);
+            stepNote = first + "; StatusOverlays Off: " + stepNote;
+        }
+        finally
+        {
+            overlays.Value = was;
+        }
+    }
+
+    /// <summary>One BLIND of <see cref="BlindCheck"/>; <paramref name="gameQuadAllowed"/> false fails a frame that
+    /// draws the game's quad.</summary>
+    IEnumerator BlindPass(string shot, bool gameQuadAllowed)
+    {
+        // What shows of blindness: the haze, or the game's capped quad drawing in its place.
+        static float BlindShown() =>
+            Mathf.Max(
+                Comfort.ComfortEventsRuntime.HazeAlpha,
+                Comfort.ComfortEventsPatches.BlindWash.ShownAlpha
+            );
+
         var c = Character.localCharacter;
         if (c == null || c.illegalStatusAction == null)
         {
@@ -1109,20 +1156,24 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         float peak = 0f;
         float strength = 0f;
         bool washed = false;
+        bool quadSeen = false;
         for (float until = Now + 3f; Now < until; )
         {
-            peak = Mathf.Max(peak, Comfort.ComfortEventsRuntime.HazeAlpha);
+            peak = Mathf.Max(peak, BlindShown());
             strength = Mathf.Max(strength, Comfort.ComfortEventsPatches.BlindWash.Strength);
             washed |= BlindWashedOut(wash);
+            quadSeen |= Comfort.ComfortEventsPatches.BlindWash.GameQuad;
             yield return null;
         }
         bool blind = c.data.isBlind;
-        yield return Shot("vr-34-blind");
+        yield return Shot(shot);
         stepNote = F(
-            $"blind {blind}, game wash {strength:0.00}, haze peak {peak:0.00} (cap {ComfortPolicy.MaxWashAlpha:0.00})"
+            $"blind {blind}, game wash {strength:0.00}, haze peak {peak:0.00} (cap {ComfortPolicy.MaxWashAlpha:0.00}), game quad {Comfort.ComfortEventsPatches.BlindWash.GameQuad}"
         );
         if (!blind)
             Fail("BLIND did not apply");
+        else if (quadSeen && !gameQuadAllowed)
+            Fail("the game's quad drew with UI.StatusOverlays Off");
         else if (washed)
             Fail("the view was washed out");
         else if (peak < 0.1f)
@@ -1133,15 +1184,16 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return WaitFor(
             () =>
                 !c.data.isBlind
-                && Comfort.ComfortEventsRuntime.HazeAlpha <= 0.01f
+                && BlindShown() <= 0.01f
                 && Comfort.ComfortEventsPatches.BlindWash.Strength <= 0.01f,
             1f
         );
         var left = new List<string>();
         if (c.data.isBlind)
             left.Add("still blind");
-        if (Comfort.ComfortEventsRuntime.HazeAlpha > 0.01f)
-            left.Add(F($"haze {Comfort.ComfortEventsRuntime.HazeAlpha:0.00}"));
+        float shown = BlindShown();
+        if (shown > 0.01f)
+            left.Add(F($"haze {shown:0.00}"));
         if (Comfort.ComfortEventsPatches.BlindWash.Strength > 0.01f)
             left.Add(F($"game wash {Comfort.ComfortEventsPatches.BlindWash.Strength:0.00}"));
         if (left.Count > 0)

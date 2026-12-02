@@ -216,4 +216,59 @@ public class MenuBackplateTests
             MenuBackplate.ClipTo(ref min, ref max, new Vector2(0, 200), new Vector2(360, 360))
         );
     }
+
+    [Fact]
+    public void CoveredByPanel_APanelBehindAllTheContent() =>
+        // The settings window's panel kept on show, its rows inside it.
+        Assert.True(
+            MenuBackplate.CoveredByPanel(
+                new Vector2(-800, -400),
+                new Vector2(800, 400),
+                new Vector2(-850, -450),
+                new Vector2(850, 450)
+            )
+        );
+
+    [Fact]
+    public void CoveredByPanel_AtLeast80PercentOfTheContent()
+    {
+        var lo = new Vector2(0, 0);
+        var hi = new Vector2(100, 100);
+        Assert.True(MenuBackplate.CoveredByPanel(lo, hi, new Vector2(0, 0), new Vector2(80, 100)));
+        Assert.False(MenuBackplate.CoveredByPanel(lo, hi, new Vector2(0, 0), new Vector2(79, 100)));
+    }
+
+    [Fact]
+    public void CoveredByPanel_NotAPanelOffTheContentCentre() =>
+        // A side card: half the content, the centre outside it.
+        Assert.False(
+            MenuBackplate.CoveredByPanel(
+                new Vector2(0, 0),
+                new Vector2(100, 100),
+                new Vector2(51, -10),
+                new Vector2(200, 110)
+            )
+        );
+
+    [Fact]
+    public void CoveredByPanel_NotByAnEmptyPanelOrForNoContent()
+    {
+        // Inverted both ways: overlaps that multiply to a positive "area" must not count.
+        Assert.False(
+            MenuBackplate.CoveredByPanel(
+                new Vector2(0, 0),
+                new Vector2(100, 100),
+                new Vector2(200, 200),
+                new Vector2(-100, -100)
+            )
+        );
+        Assert.False(
+            MenuBackplate.CoveredByPanel(
+                new Vector2(50, 50),
+                new Vector2(50, 50),
+                new Vector2(0, 0),
+                new Vector2(100, 100)
+            )
+        );
+    }
 }

@@ -18,6 +18,8 @@ public enum DenyReason : byte
     UsedUp,
     CantHolster,
     WrongAngle,
+
+    /// <summary>Retired (game UI audit 2026-12-02): nothing raises it; the slot keeps later values stable.</summary>
     KeepHolding,
     MovedAway,
     NotWhileClimbing,
@@ -319,7 +321,7 @@ public static class CueBudget
     /// at. Placement ghosts keep their own red preview.</summary>
     public static bool Tints(DenyReason reason) => reason == DenyReason.InTheWay;
 
-    /// <summary>The sound a shown cue plays: none for a coaching mark or the hold ring, the bell for a notice,
+    /// <summary>The sound a shown cue plays: none for a coaching mark or the retired hold reason, the bell for a notice,
     /// refused otherwise.</summary>
     public static bool SoundFor(DenyReason reason, bool notice, out CueSound sound)
     {

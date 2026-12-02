@@ -38,10 +38,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The thin dark edge on both sides of a "can't" stroke, so the red reads on red rock, snow and sky.</summary>
     private static readonly Color RimColor = new(0.06f, 0.03f, 0.03f, 0.6f);
 
-    /// <summary>The KeepHolding ring: the prompt hold ring's white (TargetPrompt.GlyphColor), neither a refusal's red
-    /// nor a notice's teal, since every strike is in and only the cast is still filling.</summary>
-    private static readonly Color HoldColor = new(1f, 1f, 1f, 0.9f);
-
     /// <summary>The second-grip ring's size, degrees: the 2.5 degree hover ring alone was lost on a patterned sleeve
     /// once its line, chevron and label went (vr.14c run 4), so it is larger, opaque and rimmed.</summary>
     private const float GripRingDegrees = 4f;
@@ -547,11 +543,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             ? text.Length > 0
             : DenyText.Label(reason).Length > 0 || DenyText.Hint(reason).Length > 0;
 
-    /// <summary>A cue's stroke colour: the hold ring's white for KeepHolding, teal for a notice, red for a refusal.</summary>
-    private static Color ColorOf(DenyReason reason, bool notice) =>
-        reason == DenyReason.KeepHolding ? HoldColor
-        : notice ? Affordance.HintColor
-        : Affordance.DenyColor;
+    /// <summary>A cue's stroke colour: teal for a notice, red for a refusal.</summary>
+    private static Color ColorOf(bool notice) =>
+        notice ? Affordance.HintColor : Affordance.DenyColor;
 
     /// <summary>Only the denied haptic, for a new attempt at a refusal whose ring and sound are still rate-limited
     /// (<see cref="DenyGate.NewAttempt"/>).</summary>
@@ -893,7 +887,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                     now
                 );
         }
-        var color = ColorOf(d.Reason, d.Notice);
+        var color = ColorOf(d.Notice);
         SetLine(d.Pointer, shown, alpha, color);
         SetLine(d.PointerRim, shown, alpha, RimColor);
     }
@@ -1009,7 +1003,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         labelRoot.transform.SetPositionAndRotation(p, SpatialRuntime.FaceEye(p, eye, rig.Head.up));
         labelRoot.transform.localScale = new Vector3(mpp, mpp, mpp);
         bool notice = labelOwner < 0 ? denied.Notice : hovers[labelOwner].Notice;
-        var tc = ColorOf(reason, notice);
+        var tc = ColorOf(notice);
         tc.a = alpha;
         label.color = tc;
     }
@@ -1024,7 +1018,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         bool shown = alpha > 0.001f;
         // A notice has no refused spot: with no separate hint, its own spot is the teal one (with a pin).
         bool refusedRing = shown && !(cue.Notice && hint);
-        var color = ColorOf(cue.Reason, cue.Notice);
+        var color = ColorOf(cue.Notice);
         PoseRing(cue.Deny, cue.Position, eye, refusedRing ? alpha : 0f, color, cue.Degrees);
         cue.RingRim.widthMultiplier = cue.Deny.widthMultiplier * RimWidth;
         SetLine(cue.RingRim, refusedRing && cue.Deny.enabled, alpha, RimColor);

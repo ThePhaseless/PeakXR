@@ -383,16 +383,53 @@ internal sealed class ButtonLabels
         return glyph;
     }
 
-    /// <summary>A dark rounded plate as the box's first child, drawn on top of the hand like the label.</summary>
+    private static bool plateFallbackLogged;
+
+    /// <summary>A dark plate as the box's first child, drawn on top of the hand like the label: a copy of the interact
+    /// prompt's own backing (its <c>Shadow</c> child, a ProceduralImage pill with <c>RoundModifier</c>; the item prompts
+    /// have none), else PeakXR's rounded square.</summary>
     private static UnityEngine.UI.Image Plate(RectTransform rect)
     {
-        var go = new GameObject("PeakXR_ButtonPlate", typeof(RectTransform));
-        go.transform.SetParent(rect, false);
+        var gui = GUIManager.instance;
+        var source =
+            gui != null && gui.interactPromptPrimary != null
+                ? gui.interactPromptPrimary.transform.Find("Shadow")
+                : null;
+        UnityEngine.UI.Image image;
+        if (source != null && source.TryGetComponent<UnityEngine.UI.Image>(out var shadow))
+        {
+            image = Object.Instantiate(shadow, rect, false);
+            for (int i = image.transform.childCount - 1; i >= 0; i--)
+                Object.Destroy(image.transform.GetChild(i).gameObject);
+            // TargetPrompt hides the source through its renderer alpha (SpatialBox.HideBackings).
+            image.canvasRenderer.SetAlpha(1f);
+            var rt = image.rectTransform;
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.localRotation = Quaternion.identity;
+            rt.localScale = Vector3.one;
+        }
+        else
+        {
+            if (!plateFallbackLogged)
+            {
+                plateFallbackLogged = true;
+                Plugin.Log.LogInfo(
+                    "[ui.spatial] interact prompt Shadow not found: button labels use PeakXR's plate"
+                );
+            }
+            image = new GameObject(
+                "PeakXR_ButtonPlate",
+                typeof(RectTransform)
+            ).AddComponent<UnityEngine.UI.Image>();
+            image.transform.SetParent(rect, false);
+            image.sprite = World.BackplateView.PlateSprite();
+            image.type = UnityEngine.UI.Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = 2f;
+        }
+        var go = image.gameObject;
+        go.name = "PeakXR_ButtonPlate";
+        go.SetActive(true);
         go.transform.SetAsFirstSibling();
-        var image = go.AddComponent<UnityEngine.UI.Image>();
-        image.sprite = World.BackplateView.PlateSprite();
-        image.type = UnityEngine.UI.Image.Type.Sliced;
-        image.pixelsPerUnitMultiplier = 2f;
         image.raycastTarget = false;
         var c = MenuBackplate.Color;
         image.color = new Color(c.X, c.Y, c.Z, ButtonLabelStyle.PlateOpacity);

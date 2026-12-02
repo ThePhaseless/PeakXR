@@ -1,12 +1,13 @@
 using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.VR;
 using TMPro;
 using UnityEngine;
-using UnityEngine.Rendering;
+using UnityEngine.UI;
 using Zorro.Core;
 using Zorro.Settings;
 
@@ -27,7 +28,7 @@ namespace PeakXR.UI.Spatial;
 /// hand a contact tick (lunge and struggle also a notice). The item or object name shows only with
 /// <c>UI.TargetNames</c> (or an item in colour-blind mode, <c>UI.ColorBlindNames</c>); without it a plain pickup shows
 /// no PICKUP text either, only the game's glow on what the hand would grab (<see cref="GripGlow"/>). A target that
-/// takes a held interaction gets a hold ring beside its prompt (<see cref="PromptGlyph"/>).
+/// takes a held interaction gets the game's hold ring beside its prompt (<see cref="PoseHold"/>).
 /// P2-6: the label draws over smoke and particles, but when rock (<c>HelperFunctions.terrainMapMask</c>,
 /// A/HelperFunctions.cs:27) stands between the eye and it, short of the target's own surface
 /// (<see cref="PromptOcclusion"/>), it and its hold ring ease to 30% alpha, checked a few times a second.
@@ -55,11 +56,7 @@ internal sealed class TargetPrompt
     /// <summary>Angular size of the hold ring: a touch above the text line it sits beside.</summary>
     private const float GlyphDegrees = 1.8f;
 
-    /// <summary>Points of the hold ring's fill (<see cref="PromptGlyph.HoldFill"/>).</summary>
-    private const int HoldPoints = 17;
-
-    private static readonly Color GlyphColor = new(1f, 1f, 1f, 0.9f);
-    private static readonly Color GlyphRim = new(0.06f, 0.05f, 0.05f, 0.6f);
+    private static bool holdWarned;
 
     private static readonly List<Renderer> renderers = new();
     private static readonly List<TMP_Text> texts = new();
@@ -78,18 +75,8 @@ internal sealed class TargetPrompt
     private int resolvedFrame = -1,
         restack;
     private float dim = 1f,
-        glyphTint = 1f,
         nextOcclusionCheck;
     private bool occluded;
-
-    /// <summary>The hold ring: a thin track on its dark rim, and a bold fill over it.</summary>
-    private sealed class HoldView
-    {
-        public Transform Root;
-        public LineRenderer Fill,
-            Track,
-            Rim;
-    }
 
     /// <summary>The primary prompt (PICKUP), hidden in VR for a plain pickup whose name is hidden.</summary>
     private readonly List<CanvasRenderer> primaryTexts = new();
@@ -100,12 +87,10 @@ internal sealed class TargetPrompt
 
     /// <summary>Box-local right end of the primary prompt's text, where the hold ring goes.</summary>
     private Vector2 primaryEnd;
-    private HoldView hold;
+
+    /// <summary>The hold ring beside the prompt: the game's empty hold-ring track, a child of the box.</summary>
+    private Image holdRing;
     private bool holdOn;
-    private readonly System.Numerics.Vector2[] holdPoints = new System.Numerics.Vector2[HoldPoints];
-    private float holdProgress,
-        holdDrawn = -1f;
-    private GameObject glyphRoot;
     private bool nameHidden,
         lungeShown,
         pitonShown,
@@ -129,20 +114,16 @@ internal sealed class TargetPrompt
     /// ever is.</summary>
     public static bool Drawn(PromptVerb verb) => DrawnRoot(verb) != null;
 
-    /// <summary>For the self-test: the posed root of the glyph drawn now for <paramref name="verb"/> (its strokes
-    /// are its children, in units of its scale, facing the eye along its forward), or null.</summary>
+    /// <summary>For the self-test: the hold ring's <c>Image</c> drawn now for <paramref name="verb"/> (facing the eye
+    /// along its forward), or null.</summary>
     public static Transform DrawnRoot(PromptVerb verb)
     {
         var prompt = current;
-        if (prompt == null || verb != PromptVerb.Hold || prompt.glyphRoot == null)
+        if (prompt == null || verb != PromptVerb.Hold)
             return null;
-        var v = prompt.hold;
-        return v.Track.enabled || v.Rim.enabled ? v.Root : null;
+        var ring = prompt.holdRing;
+        return ring != null && ring.isActiveAndEnabled ? ring.transform : null;
     }
-
-    /// <summary>For the self-test: how full the drawn hold ring is (0..1), or -1 when none is drawn.</summary>
-    public static float HoldFillShown =>
-        current != null && Drawn(PromptVerb.Hold) ? current.holdDrawn : -1f;
 
     /// <summary>
     /// Where ui.hand puts the progress ring of a held interaction: under the target's label. Computed on demand from
@@ -460,28 +441,20 @@ internal sealed class TargetPrompt
         pitonShown = piton;
         lungeShown = lunge;
         struggleShown = struggle;
-        holdOn = vr && shown[1] && HoldTarget(c, out holdProgress);
+        holdOn = vr && shown[1] && HoldTarget(c);
     }
 
     /// <summary>
     /// The hovered target takes a held interaction (<c>IInteractibleConstant.IsConstantlyInteractable</c>,
-    /// IInteractibleConstant.cs:5; Interaction.cs:120-123 starts the hold), and how far the running hold is
-    /// (<c>constantInteractableProgress</c>, Interaction.cs:57; it fills only for the held target, :130-136).
+    /// IInteractibleConstant.cs:5; Interaction.cs:120-123 starts the hold) or is held now.
     /// </summary>
-    private bool HoldTarget(Character c, out float progress)
+    private bool HoldTarget(Character c)
     {
-        progress = 0f;
         var interaction = Interaction.instance;
         if (target is not IInteractibleConstant constant || interaction == null)
             return false;
-        bool held = ReferenceEquals(interaction.currentHeldInteractible, constant);
-        if (held)
-        {
-            float p = interaction.constantInteractableProgress;
-            // A zero hold time divides to infinity or NaN.
-            progress = float.IsNaN(p) ? 0f : Mathf.Clamp01(p);
-        }
-        return held || constant.IsConstantlyInteractable(c);
+        return ReferenceEquals(interaction.currentHeldInteractible, constant)
+            || constant.IsConstantlyInteractable(c);
     }
 
     private static void Appeared(bool left, VRRig rig)
@@ -492,6 +465,9 @@ internal sealed class TargetPrompt
             Affordance.Play(CueSound.Notice, hand.position, 0.6f);
     }
 
+    /// <summary>The hold ring beside the prompt, while the hold target is hovered or held. Its progress shows in the
+    /// game's own ring under the label (<see cref="TryRing"/>). It lies in the box, so it faces the eye with the label,
+    /// and the box's occlusion fade (<see cref="SpatialBox.SetAlpha"/>) dims it with the text.</summary>
     private void PoseHold(VRRig rig)
     {
         if (!holdOn || rig == null || rig.Head == null || !box.Holding)
@@ -499,77 +475,28 @@ internal sealed class TargetPrompt
             HideHold();
             return;
         }
-        BuildHold();
-        TintHold();
-        var eye = rig.Head.position;
+        // A new HUD root gives the box a new Rect (SpatialBox.Ensure).
+        if (holdRing == null || holdRing.transform.parent != box.Rect)
+            BuildHold();
         // Just past the end of the primary prompt's text (OPEN), along the label's line.
         var end = box.Rect.TransformPoint(primaryEnd);
         float r =
             SpatialMath.SpanMeters(
-                Vector3.Distance(end, eye),
+                Vector3.Distance(end, rig.Head.position),
                 GlyphDegrees * SpatialRuntime.TextScale
             ) * 0.5f;
-        var at = end + box.Rect.right * (r * 1.6f);
-        var v = hold;
-        if (holdProgress != holdDrawn)
-        {
-            int n = PromptGlyph.HoldFill(holdProgress, holdPoints);
-            v.Fill.positionCount = n;
-            for (int i = 0; i < n; i++)
-                v.Fill.SetPosition(i, new Vector3(holdPoints[i].X, holdPoints[i].Y, 0f));
-            holdDrawn = holdProgress;
-        }
-        v.Root.SetPositionAndRotation(at, SpatialRuntime.FaceEye(at, eye));
-        v.Root.localScale = new Vector3(r, r, r);
-        v.Fill.widthMultiplier = r * 0.16f;
-        v.Track.widthMultiplier = r * 0.05f;
-        v.Rim.widthMultiplier = r * 0.3f;
-        Enable(v.Rim, true);
-        Enable(v.Track, true);
-        Enable(v.Fill, v.Fill.positionCount > 1);
-    }
-
-    /// <summary>The label's occlusion dim on the hold ring.</summary>
-    private void TintHold()
-    {
-        if (glyphTint == dim)
-            return;
-        glyphTint = dim;
-        var c = new Color(1f, 1f, 1f, dim);
-        hold.Fill.startColor = hold.Fill.endColor = c;
-        hold.Track.startColor = hold.Track.endColor = c;
-        hold.Rim.startColor = hold.Rim.endColor = c;
-    }
-
-    private static void Enable(LineRenderer line, bool on)
-    {
-        if (line.enabled != on)
-            line.enabled = on;
-    }
-
-    private static void Stroke(
-        LineRenderer line,
-        LineRenderer rim,
-        System.Numerics.Vector2[] points
-    )
-    {
-        line.positionCount = rim.positionCount = points.Length;
-        for (int i = 0; i < points.Length; i++)
-        {
-            var p = new Vector3(points[i].X, points[i].Y, 0f);
-            line.SetPosition(i, p);
-            rim.SetPosition(i, p);
-        }
+        var rect = holdRing.rectTransform;
+        rect.position = end + box.Rect.right * (r * 1.6f);
+        rect.sizeDelta = Vector2.one * (2f * r / box.Rect.lossyScale.x);
+        if (!holdRing.enabled)
+            holdRing.enabled = true;
     }
 
     private void HideHold()
     {
-        // At quit Unity may destroy the glyph root first; its line renderers are gone then (#181).
-        if (glyphRoot == null)
-            return;
-        Enable(hold.Fill, false);
-        Enable(hold.Track, false);
-        Enable(hold.Rim, false);
+        // At quit Unity may destroy the ring first (#181).
+        if (holdRing != null && holdRing.enabled)
+            holdRing.enabled = false;
     }
 
     /// <summary>Lets go of the prompt state too, so the next hand prompt ticks again.</summary>
@@ -579,41 +506,31 @@ internal sealed class TargetPrompt
         HideHold();
     }
 
+    /// <summary>The HUD's empty hold-ring track, else <see cref="HoldCue.FallbackRing"/> in white.</summary>
     private void BuildHold()
     {
-        if (glyphRoot != null)
-            return;
-        glyphRoot = new GameObject("PeakXR_PromptGlyphs");
-        glyphTint = 1f;
-        Object.DontDestroyOnLoad(glyphRoot);
-        var root = new GameObject("Hold").transform;
-        root.SetParent(glyphRoot.transform, false);
-        // The rim earlier in the queue, so the white strokes draw over its dark edge.
-        hold = new HoldView
+        if (holdRing != null)
+            Object.Destroy(holdRing.gameObject);
+        holdRing = UIBuild.Child<Image>(box.Rect, "PeakXR_HoldRing");
+        var hud = HoldCue.HudRing();
+        if (hud != null && hud.empty != null)
         {
-            Root = root,
-            Rim = Line(root, GlyphRim, 3299),
-            Track = Line(root, GlyphColor, 3300),
-            Fill = Line(root, GlyphColor, 3300),
-        };
-        Stroke(hold.Track, hold.Rim, PromptGlyph.HoldRing);
-    }
-
-    private static LineRenderer Line(Transform parent, Color color, int queue)
-    {
-        var go = new GameObject("Stroke");
-        go.transform.SetParent(parent, false);
-        var line = go.AddComponent<LineRenderer>();
-        line.useWorldSpace = false;
-        line.positionCount = 0;
-        line.numCapVertices = 2;
-        line.shadowCastingMode = ShadowCastingMode.Off;
-        line.receiveShadows = false;
-        line.sharedMaterial = UIMaterials.Create(color, true, queue);
-        line.sortingOrder = DrawOrder.HandUi;
-        line.startColor = line.endColor = Color.white;
-        line.enabled = false;
-        return line;
+            holdRing.sprite = hud.empty.sprite;
+            holdRing.color = hud.empty.color;
+        }
+        else
+        {
+            holdRing.sprite = HoldCue.FallbackRing();
+            if (!holdWarned)
+            {
+                holdWarned = true;
+                Plugin.Log.LogWarning(
+                    "[ui.spatial] the HUD has no UI_UseItemProgress; the prompt's hold ring uses the fallback ring"
+                );
+            }
+        }
+        // Over smoke and the hand reaching in, like the moved prompt text (SpatialBox.DrawOnTop).
+        OnTop.Set(holdRing.transform, true);
     }
 
     private void Grab(GUIManager gui, RectTransform hudRoot)

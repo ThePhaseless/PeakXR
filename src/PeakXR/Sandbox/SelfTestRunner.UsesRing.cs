@@ -13,6 +13,48 @@ namespace PeakXR.Sandbox;
 /// <summary>ui.07: an item's fuel and uses drawn as rings in VR (#256).</summary>
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>The belt as drawn reads on bright sand at least as well as before the game's look: each game cell's
+    /// outline against its backing (colours read back from the materials, Core <see cref="SlotCell"/>) and the uses
+    /// rings' dark edge against white. Adds a note, and a fail for each slot or edge that does not.</summary>
+    static void BeltContrast(List<string> fails, List<string> notes)
+    {
+        float old = SlotCell.OldRingContrast(SlotCell.BrightGround);
+        int cells = 0;
+        for (int i = 0; i < BodySlotLayout.MaxHotbar; i++)
+        {
+            if (!SlotGhosts.CellDrawn(i, out var frame, out var backing))
+                continue;
+            cells++;
+            float ratio = SlotCell.StrokeContrast(
+                Contrast.Luminance(new System.Numerics.Vector3(frame.r, frame.g, frame.b)),
+                frame.a,
+                backing.a,
+                SlotCell.BrightGround
+            );
+            notes.Add(
+                F(
+                    $"cell {i}: outline a {frame.a:0.00} over backing a {backing.a:0.00}, {ratio:0.00}:1 on sand (old ring {old:0.00}:1)"
+                )
+            );
+            if (ratio < old)
+                fails.Add(
+                    F(
+                        $"belt cell {i} reads {ratio:0.00}:1 on sand, under the old ring's {old:0.00}:1"
+                    )
+                );
+        }
+        if (cells == 0)
+            notes.Add("no game cell drawn on the belt: cell contrast not checked");
+        var edge = UI.Common.UsesRingView.DrawnEdge;
+        float edgeRatio = Contrast.Ratio(
+            Contrast.Luminance(new System.Numerics.Vector3(edge.r, edge.g, edge.b)),
+            1f
+        );
+        notes.Add(F($"uses ring edge {edgeRatio:0.0}:1 against white"));
+        if (edgeRatio < 3f)
+            fails.Add(F($"the uses ring's edge reads {edgeRatio:0.0}:1 against white, under 3:1"));
+    }
+
     /// <summary>The old fuel arc's size, degrees: the new held ring must be about three times it.</summary>
     const float OldFuelDegrees = 2.6f;
 
@@ -176,6 +218,7 @@ internal sealed partial class SelfTestRunner
                     fails.Add($"slot {game}'s ring reaches its neighbour's");
                 last = ghost;
             }
+            BeltContrast(fails, notes);
             var middle = SlotGhosts.Drawn(1);
             if (middle != null)
                 yield return ShotAt("ui-07-belt", middle.position);

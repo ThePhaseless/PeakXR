@@ -156,8 +156,8 @@ internal sealed partial class SelfTestRunner
         Script(free).TriggerTouch = true;
         Script(free).Trigger = 1f;
         float freeCast = 0f;
-        // No cue may promise that hand a piton either: no hold ring anywhere, no aim line (HandReticle.OtherCue: the
-        // aimed tool's line, laser, throw arc, ping preview), no hand-piton hold.
+        // No cue may promise that hand a piton either: no hold ring anywhere, no aim line (the aimed tool's line, a
+        // throw arc, the ping preview's ray), no hand-piton hold.
         int ringFrames = 0;
         int lineFrames = 0;
         int placingFrames = 0;
@@ -167,7 +167,11 @@ internal sealed partial class SelfTestRunner
             freeCast = Mathf.Max(freeCast, c.refs.items.climbingSpikeCastProgress);
             if (UI.HandWidgets.HandWidgetsRuntime.RingHand >= 0)
                 ringFrames++;
-            if (UI.World.HandReticle.OtherCue)
+            if (
+                Interact.Aim.AimReticle.Showing
+                || ThrowAimCue.Dots > 0
+                || Interact.Ping.PingPreview.RayDots > 0
+            )
                 lineFrames++;
             if (Interact.Tools.HandPiton.Placing)
                 placingFrames++;

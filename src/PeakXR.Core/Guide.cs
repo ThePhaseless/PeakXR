@@ -237,13 +237,25 @@ public sealed class GuideProp
     public readonly float From;
     public readonly float To;
 
-    public GuideProp(GuideShape shape, float size, GuideTrack track, float from = 0f, float to = 0f)
+    /// <summary>The game item this prop stands for (a name filter over the item database), drawn with that item's
+    /// mesh so the demo shows what the player will hold; null keeps the primitive <see cref="Shape"/>.</summary>
+    public readonly string Item;
+
+    public GuideProp(
+        GuideShape shape,
+        float size,
+        GuideTrack track,
+        float from = 0f,
+        float to = 0f,
+        string item = null
+    )
     {
         Shape = shape;
         Size = size;
         Track = track;
         From = from;
         To = to;
+        Item = item;
     }
 
     public bool VisibleAt(float t) => t >= From && (To <= 0f || t < To);
@@ -410,16 +422,23 @@ public static class GuideTable
 
     static GuideTrack T(params GuideKey[] keys) => new(keys);
 
-    static GuideProp P(GuideShape shape, float size, Vector3 at, float from = 0f, float to = 0f) =>
-        new(shape, size, T(K(0f, at)), from, to);
+    static GuideProp P(
+        GuideShape shape,
+        float size,
+        Vector3 at,
+        float from = 0f,
+        float to = 0f,
+        string item = null
+    ) => new(shape, size, T(K(0f, at)), from, to, item);
 
     static GuideProp Held(
         GuideShape shape,
         float size,
         GuideAnchor hand,
         Vector3 offset,
-        float to = 0f
-    ) => new(shape, size, T(K(0f, offset, anchor: hand)), 0f, to);
+        float to = 0f,
+        string item = null
+    ) => new(shape, size, T(K(0f, offset, anchor: hand)), 0f, to, item);
 
     static GuideSound S(float t, CueSound sound, GuideAnchor at, Vector3 pos = default) =>
         new(t, sound, at, pos);
@@ -430,6 +449,9 @@ public static class GuideTable
     static Vector3 V(float x, float y, float z) => new(x, y, z);
 
     const GuideAnchor L = GuideAnchor.Left;
+
+    /// <summary>The hand-held pickups' item (<see cref="GuideProp.Item"/>).</summary>
+    const string Apple = "Apple Berry Red";
     const GuideAnchor R = GuideAnchor.Right;
 
     static GuideDemo[] Build()
@@ -471,7 +493,8 @@ public static class GuideTable
                             K(0.9f, Vector3.Zero, anchor: R),
                             K(2.2f, Vector3.Zero, anchor: R),
                             K(2.6f, crate)
-                        )
+                        ),
+                        item: Apple
                     ),
                     P(GuideShape.Target, 0.14f, crate, 0f, 0.9f),
                 },
@@ -549,7 +572,8 @@ public static class GuideTable
                             K(1.6f, V(0.15f, -0.3f, 1.8f))
                         ),
                         0f,
-                        1.9f
+                        1.9f,
+                        Apple
                     ),
                 },
                 new[] { S(0.92f, CueSound.WouldWork, R) }
@@ -575,7 +599,7 @@ public static class GuideTable
                 ),
                 new[]
                 {
-                    Held(GuideShape.Ball, 0.08f, R, Vector3.Zero, 2.4f),
+                    Held(GuideShape.Ball, 0.08f, R, Vector3.Zero, 2.4f, Apple),
                     P(GuideShape.Refused, 0.12f, Mouth, 0.4f, 1f),
                     P(GuideShape.Target, 0.12f, Mouth, 1f, 1.5f),
                 },
@@ -614,7 +638,8 @@ public static class GuideTable
                             K(1.1f, BeltR),
                             K(2.4f, BeltR),
                             K(2.4f, Vector3.Zero, anchor: R)
-                        )
+                        ),
+                        item: Apple
                     ),
                     P(GuideShape.Target, 0.12f, BeltR, 0f, 1.1f),
                 },
@@ -688,7 +713,8 @@ public static class GuideTable
                         0.08f,
                         T(K(0f, Vector3.Zero, anchor: R)),
                         2.2f,
-                        2.8f
+                        2.8f,
+                        Apple
                     ),
                     P(GuideShape.Notice, 0.04f, putRow, 2.6f, 2.8f),
                     P(GuideShape.Target, 0.12f, shoulder, 3.9f, 4.4f),
@@ -744,7 +770,7 @@ public static class GuideTable
                 new[]
                 {
                     P(GuideShape.Wall, 2f, V(0f, -0.6f, 0.5f)),
-                    P(GuideShape.Rod, 0.14f, piton),
+                    P(GuideShape.Rod, 0.14f, piton, item: "ClimbingSpike"),
                     P(GuideShape.Target, 0.1f, piton, 0f, 0.8f),
                 },
                 new[] { S(0.8f, CueSound.WouldWork, R) }
@@ -777,7 +803,8 @@ public static class GuideTable
                 {
                     P(GuideShape.Box, 0.2f, fire - V(0f, 0.1f, 0f)),
                     P(GuideShape.Fire, 0.25f, fire),
-                    Held(GuideShape.Ball, 0.07f, R, Vector3.Zero),
+                    // The roasting stick, held like the torch in Light.
+                    Held(GuideShape.Rod, 0.3f, R, V(0f, 0.03f, 0.08f), item: "Marshmallow"),
                     P(GuideShape.Target, 0.14f, fire + V(0f, 0.55f, 0f), 0f, 0.8f),
                 },
                 new[] { S(2.2f, CueSound.WouldWork, R) }
@@ -1388,7 +1415,8 @@ public static class GuideTable
                             K(0f, Vector3.Zero, anchor: R),
                             K(1.2f, Vector3.Zero, anchor: R),
                             K(1.7f, floor)
-                        )
+                        ),
+                        item: Apple
                     ),
                     P(GuideShape.Notice, 0.12f, floor, 1.7f, 2.6f),
                 },
@@ -1541,7 +1569,8 @@ public static class GuideTable
                     new GuideProp(
                         GuideShape.Ball,
                         0.08f,
-                        T(K(0f, floor), K(1.2f, floor), K(1.2f, Vector3.Zero, anchor: R))
+                        T(K(0f, floor), K(1.2f, floor), K(1.2f, Vector3.Zero, anchor: R)),
+                        item: Apple
                     ),
                     P(GuideShape.Target, 0.12f, floor, 0f, 1.2f),
                 },
@@ -1654,7 +1683,7 @@ public static class GuideTable
                 new[]
                 {
                     P(GuideShape.Ball, 0.22f, friendMouth + V(0f, 0.12f, 0.1f)),
-                    Held(GuideShape.Ball, 0.08f, R, Vector3.Zero, 1.8f),
+                    Held(GuideShape.Ball, 0.08f, R, Vector3.Zero, 1.8f, Apple),
                     P(GuideShape.Target, 0.12f, friendMouth, 0f, 0.9f),
                 },
                 new[] { S(1.8f, CueSound.WouldWork, friendMouth) }

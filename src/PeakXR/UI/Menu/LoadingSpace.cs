@@ -20,9 +20,9 @@ namespace PeakXR.UI.Menu;
 /// look (<see cref="LoadingLook"/>): the plain screens over a floor that fades into a void coloured from their
 /// backing (<see cref="LoadingPalette"/>), the white warp in a capped white void with motes, the flight as a
 /// planetarium (<see cref="LoadingPlanetarium"/>), the splash in place of its camera with its particles live
-/// (<see cref="LoadingSplash"/>), and a black void reading "Leaving...". It has its own head-tracked camera, on
-/// top of every other camera, so tracking stays alive even while the old scene is torn down and the new one has
-/// no camera yet. Only the game's own visuals and runtime-built UI graphics are used (no new assets, no URP
+/// (<see cref="LoadingSplash"/>), and a black void reading the game's "LOADING...". It has its own head-tracked
+/// camera, on top of every other camera, so tracking stays alive even while the old scene is torn down and the new
+/// one has no camera yet. Only the game's own visuals and runtime-built UI graphics are used (no new assets, no URP
 /// shaders that might be stripped).
 /// </summary>
 [DefaultExecutionOrder(30500)]
@@ -42,7 +42,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private const float FloorHalf = 30f;
 
     // World-space UI sorts by order, then by distance: the floor's centre is nearer the eye than anything on it,
-    // so without a lower order it is drawn over the progress bar and skip ring.
+    // so without a lower order it is drawn over the progress and skip rings.
     private const int RoomOrder = DrawOrder.LoadingRoom;
 
     // Gap between the screen's top-level layers, back to front, and the most a screen spreads, per look.
@@ -52,9 +52,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private const float PlaneLayerSpread = 0.6f;
     private const float SplashLayerStep = 0.15f;
     private const float SplashLayerSpread = 0.9f;
-
-    // The splash's skip ring sits this far under the eye.
-    private const float SplashRingDrop = 0.35f;
 
     // White void motes: count, size range (m), colour (share of the void) and alpha.
     private const int MoteCount = 24;
@@ -67,8 +64,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     // The leaving label: canvas pixels and metres per pixel.
     private const float LabelScale = 0.002f;
 
-    // Skip ring: faint while the splash can be skipped, filling while a button is held.
-    private const float SkipRingSize = 0.12f;
+    // Progress and skip rings: the skip ring is faint while the splash can be skipped, filling while a button is held.
+    // They stand a little in front of the art, LoadingLayout.RingDegrees across from the eye.
+    private const float RingDistance = PanelDistance - 0.05f;
+    private static readonly float RingSize = VoiceIndicator.WorldSize(
+        RingDistance,
+        LoadingLayout.RingDegrees
+    );
 
     // Most a loading screen's text may grow: past this it would cover the art it labels.
     private const float MaxTextGrowth = 3f;
@@ -76,8 +78,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private GameObject space;
     private Transform origin;
     private Camera cam;
-    private RectTransform progressFill;
-    private Transform progressBar;
+    private Transform progressRing;
+    private Image progressBack;
     private Image progressImage;
     private Transform skipRing;
     private Image skipBack;
@@ -105,6 +107,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private readonly Vector3[] moteBase = new Vector3[MoteCount];
     private bool moteSprite;
     private bool moteSpriteTried;
+    private bool ringSpriteSet;
+    private static Sprite gameRing;
+    private static bool gameRingTried;
+    private static Sprite generatedRing;
     private GameObject starSphere;
     private readonly Image[] starImages = new Image[StarCount];
     private static bool lookNamesLogged;
@@ -134,6 +140,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     // Where the screen floats: scaled and lifted so its art fits the view and stays above the floor.
     private LoadingLayout layout = new(PanelWidth / 1920f, EyeHeight, EyeHeight);
+
+    // How far out the rings stand: the panel's distance, or nearer under the splash logo.
+    private float ringDistance = RingDistance;
 
     // Eye height the current screen is laid out for: the head's at adoption on the flight screen, whose globe and
     // sky share one centre only seen from there; the standard 1.6 m elsewhere.
@@ -311,7 +320,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     }
 
     /// <summary>The frame before a synchronous scene load freezes the headset on its last image: a black void with a
-    /// still "Leaving..." label, drawn over everything (this camera's fade sphere is off, and it covers the rig
+    /// still "LOADING..." label, drawn over everything (this camera's fade sphere is off, and it covers the rig
     /// camera and its fade). Fully synchronous, no easing: the frame this runs in is the one kept. A loading canvas
     /// still alive is never adopted again while it shows (<see cref="Place"/>).</summary>
     public void ShowLeaving()
@@ -367,12 +376,14 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private static float HeadYaw() =>
         VRInput.HeadTracked ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N()) : 0f;
 
-    /// <summary>What shows for the current look: the floor only under the plain screens, the progress bar for
-    /// loads, the skip ring for the splash, motes in the white void, the label while leaving.</summary>
+    /// <summary>What shows for the current look: the floor only under the plain screens, the progress ring for
+    /// loads (the flight screen too: its own bar does not show in the planetarium), the skip ring for the splash,
+    /// motes in the white void, the label while leaving.</summary>
     private void ApplyLook()
     {
+        UseRingSprite();
         floor.SetActive(LoadingLooks.HasFloor(look));
-        progressBar.gameObject.SetActive(
+        progressRing.gameObject.SetActive(
             look is LoadingLook.Simple or LoadingLook.Plane or LoadingLook.White
         );
         skipRing.gameObject.SetActive(look == LoadingLook.Splash);
@@ -555,6 +566,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         else
             InkDarkArt(target);
         eyeHeight = EyeHeight;
+        ringDistance = RingDistance;
         if (look == LoadingLook.Plane)
         {
             planetarium.Find(canvas, kept);
@@ -591,10 +603,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
         splash.Place(splashCam, canvas, out _, out _, out var width);
         var eye = cam.transform.localPosition.y;
+        // The skip ring stands nearer, under the eye's sight line to the resting logo's bottom: the logo grows to
+        // that size after this point, so its bounds now would put the ring on it.
+        ringDistance = LoadingLayout.SplashRingDistance;
         layout = new LoadingLayout(
             width > 0f ? width / canvasWidth : PanelWidth / canvasWidth,
             eye,
-            eye - SplashRingDrop
+            LoadingLayout.UnderEye(eye, LoadingLayout.SplashLogoDegrees, ringDistance)
         );
         splash.Adopt(splashCam);
         Spread(canvas, SplashLayerStep, SplashLayerSpread);
@@ -842,20 +857,20 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         cam.transform.SetLocalPositionAndRotation(VRInput.HeadPosition, VRInput.HeadRotation);
     }
 
-    /// <summary>Real progress when Photon drives the load, otherwise a sliding segment.</summary>
+    /// <summary>Real progress when Photon drives the load, otherwise a fifth of the ring circling.</summary>
     private void UpdateProgress()
     {
         var progress = PhotonNetwork.LevelLoadingProgress;
+        var fill = progressImage.rectTransform;
         if (progress > 0f && progress < 1f)
         {
-            progressFill.anchorMin = Vector2.zero;
-            progressFill.anchorMax = new Vector2(progress, 1f);
+            progressImage.fillAmount = progress;
+            fill.localRotation = Quaternion.identity;
         }
         else
         {
-            var start = Mathf.PingPong(Time.unscaledTime * 0.6f, 0.8f);
-            progressFill.anchorMin = new Vector2(start, 0f);
-            progressFill.anchorMax = new Vector2(start + 0.2f, 1f);
+            progressImage.fillAmount = 0.2f;
+            fill.localRotation = Quaternion.Euler(0f, 0f, -Time.unscaledTime * 216f);
         }
     }
 
@@ -919,26 +934,71 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     private void BuildProgress()
     {
-        var bar = WorldCanvas("Progress", new Vector2(800f, 24f), 0.001f);
-        progressBar = bar.transform;
-        var back = UIBuild.Child<Image>(bar.transform, "Back");
-        back.color = new Color(1f, 1f, 1f, 0.12f);
-        UIBuild.Stretch(back.rectTransform);
-        progressImage = UIBuild.Child<Image>(bar.transform, "Fill");
-        progressFill = progressImage.rectTransform;
-        progressFill.offsetMin = progressFill.offsetMax = Vector2.zero;
+        progressRing = BuildRing("Progress", out progressBack, out progressImage);
+        progressBack.color = new Color(1f, 1f, 1f, 0.12f);
     }
 
-    /// <summary>Progress bar and skip ring just under the art, a little in front of it.</summary>
+    /// <summary>Progress and skip rings just under the art, in front of it, <see cref="LoadingLayout.RingDegrees"/>
+    /// across from the eye at whichever distance they stand.</summary>
     private void PlaceProgress()
     {
-        var height = Mathf.Max(layout.ContentBottom - 0.1f, 0.15f);
+        var share = ringDistance / RingDistance;
+        var height = layout.RingCenter(RingSize * share);
         var position = origin.TransformPoint(
-            anchor + Vector3.up * height + facing * new Vector3(0f, 0f, PanelDistance - 0.05f)
+            anchor + Vector3.up * height + facing * new Vector3(0f, 0f, ringDistance)
         );
         var rotation = origin.rotation * facing;
-        progressBar.SetPositionAndRotation(position, rotation);
+        var scale = Vector3.one * (RingSize / 128f * share);
+        progressRing.SetPositionAndRotation(position, rotation);
         skipRing.SetPositionAndRotation(position, rotation);
+        progressRing.localScale = scale;
+        skipRing.localScale = scale;
+    }
+
+    /// <summary>Degrees under the eye's level of the lowest drawn corner of the visible kept art
+    /// (<paramref name="art"/>, -90 when none shows) and of the skip ring's top (<paramref name="ringTop"/>), seen from
+    /// <paramref name="eye"/> (self-test).</summary>
+    internal void SkipRingClearance(
+        Vector3 eye,
+        out float art,
+        out float ringTop,
+        out Graphic lowest
+    )
+    {
+        art = -90f;
+        lowest = null;
+        foreach (var g in kept)
+        {
+            // Faint art covers nothing: a logo faded out before or after its turn, or the burst's big star glow
+            // ('Combined', about 0.1 alpha at 4 s).
+            if (
+                g == null
+                || !g.isActiveAndEnabled
+                || g.color.a * g.canvasRenderer.GetInheritedAlpha() < 0.5f
+            )
+                continue;
+            var rt = g.rectTransform;
+            var r = Drawn(g, rt.rect, rt.pivot);
+            Corners[0] = new Vector3(r.xMin, r.yMin);
+            Corners[1] = new Vector3(r.xMax, r.yMin);
+            for (int i = 0; i < 2; i++)
+            {
+                var a = DegreesUnder(eye, rt.TransformPoint(Corners[i]));
+                if (a > art)
+                {
+                    art = a;
+                    lowest = g;
+                }
+            }
+        }
+        var ring = (RectTransform)skipRing;
+        ringTop = DegreesUnder(eye, ring.TransformPoint(new Vector3(0f, ring.rect.yMax)));
+    }
+
+    private static float DegreesUnder(Vector3 eye, Vector3 p)
+    {
+        var d = p - eye;
+        return Mathf.Atan2(-d.y, new Vector2(d.x, d.z).magnitude) * Mathf.Rad2Deg;
     }
 
     private void BuildLabel()
@@ -953,11 +1013,12 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         leaving.SetActive(false);
     }
 
-    /// <summary>The label in the game's own loading font and colour (the basic screen's LOADING text), first use
-    /// only. The game has no "Leaving..." string (LEAVINGAFK reads "Leaving / AFK"), so it is plain English.</summary>
+    /// <summary>The label: the game's own localised LOADING (as A/LoadingScreenAnimationSimple.cs:36 writes it), in
+    /// the basic screen's font and colour, taken on first use. The game swaps CJK fallbacks inside that font
+    /// (A/FontFallbackSwapper.cs:29), so the copy covers every language.</summary>
     private void PrepareLabel()
     {
-        leavingText.text = "Leaving...";
+        leavingText.text = LocalizedText.GetText("LOADING") + "...";
         if (leavingFont)
             return;
         leavingFont = true;
@@ -1234,27 +1295,85 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         return new Rect(r.x + (r.width - w) * pivot.x, r.y, w, r.height);
     }
 
-    private void BuildSkipRing()
+    private void BuildSkipRing() => skipRing = BuildRing("SkipRing", out skipBack, out skipFill);
+
+    /// <summary>A hidden ring canvas: a track and a fill drawn clockwise from the top. The sprite comes on first
+    /// show (<see cref="UseRingSprite"/>).</summary>
+    private Transform BuildRing(string name, out Image back, out Image fill)
     {
-        var ring = WorldCanvas("SkipRing", new Vector2(128f, 128f), SkipRingSize / 128f);
-        skipRing = ring.transform;
-        var sprite = RingSprite();
-        skipBack = UIBuild.Child<Image>(ring.transform, "Back");
-        skipBack.sprite = sprite;
-        UIBuild.Stretch(skipBack.rectTransform);
-        skipFill = UIBuild.Child<Image>(ring.transform, "Fill");
-        skipFill.sprite = sprite;
-        skipFill.type = UnityEngine.UI.Image.Type.Filled;
-        skipFill.fillMethod = UnityEngine.UI.Image.FillMethod.Radial360;
-        skipFill.fillOrigin = (int)UnityEngine.UI.Image.Origin360.Top;
-        skipFill.fillClockwise = true;
-        UIBuild.Stretch(skipFill.rectTransform);
+        var ring = WorldCanvas(name, new Vector2(128f, 128f), RingSize / 128f);
+        back = UIBuild.Child<Image>(ring.transform, "Back");
+        UIBuild.Stretch(back.rectTransform);
+        fill = UIBuild.Child<Image>(ring.transform, "Fill");
+        fill.type = UnityEngine.UI.Image.Type.Filled;
+        fill.fillMethod = UnityEngine.UI.Image.FillMethod.Radial360;
+        fill.fillOrigin = (int)UnityEngine.UI.Image.Origin360.Top;
+        fill.fillClockwise = true;
+        UIBuild.Stretch(fill.rectTransform);
         ring.gameObject.SetActive(false);
+        return ring.transform;
     }
 
-    /// <summary>A soft white ring, the hold-to-skip cue.</summary>
-    private static Sprite RingSprite()
+    /// <summary>Degrees the progress (or the skip) ring covers from <paramref name="eye"/>, as drawn: its canvas width
+    /// at its world scale; 0 while it is hidden (self-test).</summary>
+    internal float RingDegrees(Vector3 eye, bool skip)
     {
+        var ring = (RectTransform)(skip ? skipRing : progressRing);
+        return ring.gameObject.activeInHierarchy
+            ? MarkSize.Degrees(
+                ring.rect.width * ring.lossyScale.x,
+                Vector3.Distance(eye, ring.position)
+            )
+            : 0f;
+    }
+
+    /// <summary>Whether the loading space's rings draw the game's UI_Ring_Thin, not the generated one
+    /// (self-test).</summary>
+    internal static bool GameRing { get; private set; }
+
+    /// <summary>Puts the game's ring sprite on both rings, once, at the first show: not at build time, which runs in
+    /// Install and would create the game's loading handler early (RetrievableResourceSingleton.Instance).</summary>
+    private void UseRingSprite()
+    {
+        if (ringSpriteSet)
+            return;
+        ringSpriteSet = true;
+        var sprite = GameRingSprite();
+        GameRing = sprite != null;
+        if (sprite == null)
+            sprite = RingSprite();
+        progressBack.sprite = progressImage.sprite = skipBack.sprite = skipFill.sprite = sprite;
+    }
+
+    /// <summary>The game's thin ring (sprite UI_Ring_Thin), read from the confirm page prefab's window border without
+    /// instantiating it: the resource <c>RetrievableResourceSingleton&lt;ConfirmPage&gt;</c> loads by its type name
+    /// (Zorro.Core/RetrievableResourceSingleton.cs:43, Peak.UI/ConfirmPage.cs:9). The plane prefab holds no ring (its
+    /// bar is a strip). Null if it is gone; the miss is logged once.</summary>
+    internal static Sprite GameRingSprite()
+    {
+        if (gameRingTried)
+            return gameRing;
+        gameRingTried = true;
+        var prefab = Resources.Load<GameObject>(nameof(Peak.UI.ConfirmPage));
+        if (prefab != null)
+            foreach (var image in prefab.GetComponentsInChildren<Image>(true))
+                if (image.sprite != null && image.sprite.name == "UI_Ring_Thin")
+                {
+                    gameRing = image.sprite;
+                    break;
+                }
+        if (gameRing == null)
+            Plugin.Log.LogWarning(
+                "[ui.menu] UI_Ring_Thin not found on the ConfirmPage prefab: rings use the generated one"
+            );
+        return gameRing;
+    }
+
+    /// <summary>A soft white ring, built once: the fallback when the game's ring is gone.</summary>
+    internal static Sprite RingSprite()
+    {
+        if (generatedRing != null)
+            return generatedRing;
         const int size = 64;
         var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
         {
@@ -1272,7 +1391,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         }
         tex.SetPixels(pixels);
         tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
-        return Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
+        generatedRing = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
+        return generatedRing;
     }
 
     private Canvas WorldCanvas(string name, Vector2 size, float metersPerPixel)

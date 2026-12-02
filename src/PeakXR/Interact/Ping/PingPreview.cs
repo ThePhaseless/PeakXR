@@ -13,7 +13,9 @@ namespace PeakXR.Interact.Ping;
 /// the aiming hand to a small dot on the ground the ping ray would hit (the same ray and TerrainMap mask as
 /// <see cref="PingPatches.PingHit"/>), like a laser pointer's spot. Where the ray finds nothing the dot sits red at a fixed distance
 /// inside the refused cue's "no" sign (a ring and its slash, <see cref="CueGlyph.Slash"/>), so shape and not only
-/// colour says it will fail, and a ping fired there leaves it for a moment as the refused marker. Local only.
+/// colour says it will fail, and a ping fired there leaves it for a moment as the refused marker. Where the game
+/// reticle stands at the hand (<see cref="UI.World.HandReticle.Takes"/>) it marks the ground spot instead of the
+/// plain dot; the red sky sign stays PeakXR's. Local only.
 /// </summary>
 [DefaultExecutionOrder(31000)]
 internal sealed class PingPreview : MonoBehaviour
@@ -50,7 +52,7 @@ internal sealed class PingPreview : MonoBehaviour
     private float refusedUntil = -1f;
     private Vector3 refusedAt;
 
-    /// <summary>The dot is drawn this frame, for the self-test.</summary>
+    /// <summary>PeakXR's own dot is drawn this frame (not when the game reticle marks the spot), for the self-test.</summary>
     public static bool DotShown => instance != null && instance.dot.enabled;
 
     /// <summary>The drawn dot is the red no-ground one.</summary>
@@ -69,6 +71,9 @@ internal sealed class PingPreview : MonoBehaviour
     /// <summary>Where the dot is now.</summary>
     public static Vector3 DotPosition =>
         instance != null ? instance.dot.transform.position : default;
+
+    /// <summary>Where the last drawn preview ends: the ground hit, or the red dot's spot (self-test).</summary>
+    public static Vector3 EndPoint { get; private set; }
 
     public static void Create()
     {
@@ -184,7 +189,11 @@ internal sealed class PingPreview : MonoBehaviour
         t.position = end;
         t.localScale = new Vector3(size, size, size);
         dot.sharedMaterial = sky ? skyMaterial : dotMaterial;
-        dot.enabled = true;
+        EndPoint = end;
+        bool game = !sky && UI.World.HandReticle.Takes;
+        if (game)
+            UI.World.HandReticle.Feed(end);
+        dot.enabled = !game;
         ShowSign(sky, end, eye, size * SignScale);
     }
 

@@ -11,6 +11,8 @@ namespace PeakXR.Interact.Aim;
 /// Thin line from the holding hand to where an aimed tool would hit, shown while a finger rests on that hand's
 /// trigger. The flat game shows its aim with a screen-centre crosshair, which means nothing once the tool aims from the
 /// hand. A pocketed piton set while climbing goes in at the hand on the wall (Tools.HandPiton) and needs no line. Lives on its own DontDestroyOnLoad object; the line is built on the first VR frame.
+/// Its end is the game's own reticle when that stands at the hand (<see cref="UI.World.HandReticle.Takes"/>); the
+/// PeakXR end dot draws without it and, red, for a refused aim.
 /// </summary>
 internal sealed class AimReticle : MonoBehaviour
 {
@@ -103,12 +105,19 @@ internal sealed class AimReticle : MonoBehaviour
         if (outOfRange != red)
         {
             red = outOfRange;
+            Red = shown && red;
             material.color = red ? UI.Affordances.Affordance.DenyColor : LineColor;
         }
         line.SetPosition(0, start);
         line.SetPosition(1, end);
         dot.position = end;
+        EndPoint = end;
         Show(true);
+        bool game = !red && UI.World.HandReticle.Takes;
+        if (game)
+            UI.World.HandReticle.Feed(end);
+        if (dot.gameObject.activeSelf == game)
+            dot.gameObject.SetActive(!game);
         // A tool held at the face would draw its line across the view; the dot still marks the aim.
         var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
         bool beam = head == null || !LaserLook.CrossesFace(start.N(), end.N(), head.position.N());
@@ -265,14 +274,21 @@ internal sealed class AimReticle : MonoBehaviour
         return true;
     }
 
-    /// <summary>The aim line is drawn now (ui.world's hand reticle stands aside meanwhile).</summary>
+    /// <summary>The aim line is drawn now.</summary>
     public static bool Showing { get; private set; }
+
+    /// <summary>The aim line is drawn refused (red, with its own red end dot; ui.world's hand reticle stands aside).</summary>
+    public static bool Red { get; private set; }
+
+    /// <summary>Where the aim line ends (its last drawn frame), for the self-test.</summary>
+    public static Vector3 EndPoint { get; private set; }
 
     private void Show(bool visible)
     {
         if (visible == shown || !built)
             return;
         Showing = shown = visible;
+        Red = shown && red;
         line.enabled = visible;
         dot.gameObject.SetActive(visible);
     }

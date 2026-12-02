@@ -2196,9 +2196,11 @@ internal sealed partial class SelfTestRunner
     /// vr.44d (external review #7): hammering a climbing spike is faster than holding. Holding the use button with the
     /// spike aimed at the test wall starts the game's cast; the free hand strikes the preview <c>HammerStrikes</c>
     /// times. The spike goes in sooner than the item's hold time, but no sooner than the cap
-    /// (<see cref="HammerCast.MaxSpeedup"/>). With every strike in before the cap, the striking hand shows the white
-    /// KeepHolding hold ring until the spike goes in (<see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason, out Vector3)"/>),
-    /// and that hand stays quiet since the cast began: no refusal reason, ring or pulse.
+    /// (<see cref="HammerCast.MaxSpeedup"/>). While the cast fills, the game's own cast ring shows over a hand
+    /// (<see cref="UI.HandWidgets.HandWidgetsRuntime.RingHand"/> 0 or 1 with <c>climbingSpikeCastProgress</c> &gt; 0;
+    /// not checked when <c>HandWidgets.ProgressRing</c> is not Hand), the striking hand draws no PeakXR hover cue
+    /// (<see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason)"/>), and that hand stays quiet since the cast
+    /// began: no refusal reason, ring or pulse.
     /// </summary>
     IEnumerator HammerSpikeStep()
     {
@@ -2322,8 +2324,32 @@ internal sealed partial class SelfTestRunner
             yield return LetGoAll(c);
             yield break;
         }
+        // Until the spike goes in, the game's cast ring fills over a hand (HandWidgets moves it there) and the
+        // striking hand draws no PeakXR hover cue of its own. Sampled from the cast's start: a spike that goes in
+        // during the strikes leaves the wait below no frame. RingHand 2 (on the HUD) counts as missing: the ring
+        // widget was not found or not moved, and the hand shows nothing.
+        var ringSettings = UI.HandWidgets.HandWidgetsFeature.Settings;
+        bool ringDue =
+            ringSettings != null && ringSettings.Ring.Value == UI.HandWidgets.RingPlacement.Hand;
+        bool sawCastRing = false;
+        int ringSeen = -1;
+        var hoverSeen = DenyReason.None;
+        bool sawHover = false;
+        void SampleCast()
+        {
+            int ring = UI.HandWidgets.HandWidgetsRuntime.RingHand;
+            if (ring >= 0)
+                ringSeen = ring;
+            sawCastRing |= ring is 0 or 1 && c.refs.items.climbingSpikeCastProgress > 0f;
+            if (!sawHover && AffordanceRuntime.HoverDrawn(free, out var hover))
+            {
+                sawHover = true;
+                hoverSeen = hover;
+            }
+        }
         // The aim line should leave the drawn piton's blade and end on the ghost (tester: "not where I aim").
         yield return Shot("vr-44d-piton-blade");
+        SampleCast();
         int needed = tools.HammerStrikes;
         for (int i = 0; i < needed && Interact.Tools.SpikeHammer.Casting; i++)
         {
@@ -2335,14 +2361,13 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.05f);
             // 0.45 m in 0.12 s: a strike at about 3.7 m/s into the wall.
             yield return MoveTo(free, () => point, 0.12f);
+            SampleCast();
             yield return null;
+            SampleCast();
         }
         int strikes = Interact.Tools.SpikeHammer.Strikes;
         string swing = Interact.Tools.SpikeHammer.LastSwing;
         float earliest = castTime / HammerCast.MaxSpeedup;
-        // KeepHolding is due only when the strikes beat the cap: the cast still fills, at the capped pace.
-        bool holdDue = strikes >= needed && Now - started < earliest - 0.2f;
-        bool sawHold = false;
         for (
             float until = Now + castTime + 1f;
             Now < until
@@ -2350,9 +2375,7 @@ internal sealed partial class SelfTestRunner
 
         )
         {
-            sawHold |=
-                AffordanceRuntime.HoverDrawn(free, out var hover, out _)
-                && hover == DenyReason.KeepHolding;
+            SampleCast();
             yield return null;
         }
         float took = Now - started;
@@ -2371,7 +2394,7 @@ internal sealed partial class SelfTestRunner
         Script(holdLeft).Trigger = 0f;
         var note =
             F(
-                $"{strikes} of {needed} strikes: placed {placed} after {took:0.00} s (hold {castTime:0.00} s, cap {earliest:0.00} s); hold ring {(holdDue ? (sawHold ? "shown" : "missing") : "not due")}; last {swing};"
+                $"{strikes} of {needed} strikes: placed {placed} after {took:0.00} s (hold {castTime:0.00} s, cap {earliest:0.00} s); cast ring {(!ringDue ? "not on a hand by setting" : sawCastRing ? "shown" : "missing")} (RingHand {ringSeen}); hover cue {(sawHover ? hoverSeen.ToString() : "none")}; last {swing};"
             ) + press;
         if (!placed)
             Fail("the hammered spike was not placed: " + note);
@@ -2379,8 +2402,12 @@ internal sealed partial class SelfTestRunner
             Fail("hammering was not faster than holding: " + note);
         else if (took < earliest - 0.15f)
             Fail("hammering beat the cap: " + note);
-        else if (holdDue && !sawHold)
-            Fail("no white KeepHolding ring on the striking hand while the cast filled: " + note);
+        else if (ringDue && !sawCastRing)
+            Fail(
+                "the game's cast ring did not show over a hand while the spike cast filled: " + note
+            );
+        else if (sawHover)
+            Fail("the striking hand drew a PeakXR hover cue during the cast: " + note);
         else if (!quiet)
             Fail($"the striking hand got a refusal during the cast ({loud}): " + note);
         else
@@ -3530,11 +3557,19 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(left, () => hold, 0.5f);
         yield return WaitFor(() => ClimbHover.Drawn(left), 1f);
         bool drawn = ClimbHover.Drawn(left);
+        // The ring is the game's own reticle sprite while a HUD exists (ClimbHover.GameLook).
+        var gui = GUIManager.instance;
+        var reticle =
+            gui != null && gui.reticleDefaultImage != null && gui.reticleDefaultImage.sprite != null
+                ? gui.reticleDefaultImage.sprite.texture
+                : null;
+        var ringTexture = ClimbHover.GameTexture(left);
+        bool gameLook = reticle != null && ringTexture == reticle;
         // Height of the ring over the wall's plane: lifted clear of rough rock (ClimbHover.Lift).
         float lift = Vector3.Dot(ClimbHover.Position(left) - wallFace.point, wallFace.normal);
         yield return Feel(left, CueFeel.Contact, mark, 0.5f);
         string contact =
-            $"{cueNote} (ring off the wall {drawnBefore}, lifted {lift * 100f:0.0} cm)";
+            $"{cueNote} (ring off the wall {drawnBefore}, lifted {lift * 100f:0.0} cm, texture {(ringTexture != null ? ringTexture.name : "none")} vs reticle {(reticle != null ? reticle.name : "none")})";
         yield return ExpectNoCue(left, mark, 0f);
         yield return GripTo(left, 1f, 0.1f);
         yield return WaitFor(() => c.data.isClimbing, 2f);
@@ -3553,6 +3588,8 @@ internal sealed partial class SelfTestRunner
             Fail("no chalk ring under the open hand: " + note);
         else if (lift < ClimbHover.Lift - 0.005f)
             Fail("the chalk ring sits too close to the rock: " + note);
+        else if (!gameLook)
+            Fail("the climb ring is not drawn with the game reticle sprite: " + note);
         else if (!climbed)
             Fail($"grip did not climb: {note}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}");
         else if (!gone)

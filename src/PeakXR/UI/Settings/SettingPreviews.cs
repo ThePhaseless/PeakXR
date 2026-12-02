@@ -147,6 +147,7 @@ internal sealed class PreviewStage : MonoBehaviour
     private TextMeshProUGUI text;
     private GameObject sampleTag;
     private TextMeshProUGUI tagText;
+    private PlayerName gameTag;
     private Material lineMaterial;
     private Material slotMaterial;
     private LineRenderer ring,
@@ -743,9 +744,39 @@ internal sealed class PreviewStage : MonoBehaviour
             Quaternion.LookRotation(toTag, Vector3.up)
         );
         sampleTag.transform.localScale = new Vector3(size, size, size);
-        tagText.alpha = alpha;
+        if (gameTag == null)
+            CloneGameTag();
+        if (gameTag != null)
+            gameTag.group.alpha = alpha;
+        else
+            tagText.alpha = alpha;
         if (!sampleTag.activeSelf)
             sampleTag.SetActive(true);
+    }
+
+    /// <summary>In game, the sample becomes a copy of the game's own name tag (its font, size and backing), drawn at the
+    /// canvas scale ui.world gives the real tags; at the title, with no <see cref="GUIManager"/>, the plain text
+    /// stays.</summary>
+    private void CloneGameTag()
+    {
+        var names = GUIManager.instance != null ? GUIManager.instance.playerNames : null;
+        var source = names != null && names.playerNameText is { Length: > 0 } tags ? tags[0] : null;
+        if (source == null || source.group == null)
+            return;
+        gameTag = Instantiate(source, sampleTag.transform, false);
+        gameTag.name = "PeakXR_SettingPreviewGameTag";
+        var rect = (RectTransform)gameTag.transform;
+        rect.localPosition = Vector3.zero;
+        rect.localRotation = Quaternion.identity;
+        rect.localScale = Vector3.one;
+        if (gameTag.text != null)
+            gameTag.text.text = "Scout";
+        if (gameTag.audioImage != null)
+            gameTag.audioImage.enabled = false;
+        if (gameTag.hostStar != null)
+            gameTag.hostStar.SetActive(false);
+        gameTag.gameObject.SetActive(true);
+        tagText.enabled = false;
     }
 
     /// <summary>Spheres the size of each belt slot's catch area, on the live anchors.</summary>

@@ -40,6 +40,15 @@ internal sealed class PracticeRun : MonoBehaviour
     private const float BeaconHeight = 3f;
     private const float TravelPing = 4f;
 
+    /// <summary>How far above the eyes, over the next zone, the walk ping floats: seen over fences and desks.</summary>
+    private const float PingAboveEyes = 0.5f;
+
+    /// <summary>The ping's size per metre away: the game's frustum fit (PointPing.Go, PointPing.cs:58-61) at a 60
+    /// degree view, so it keeps one angular size at any distance.</summary>
+    private static readonly float PingPerMeter = 2f * Mathf.Tan(30f * Mathf.Deg2Rad);
+
+    private static readonly int PointPingId = Shader.PropertyToID("_PointPing");
+
     private static readonly float[] AppleYaws = { 0f, 35f, -35f, 70f, -70f };
 
     public static PracticeRun Current { get; private set; }
@@ -59,6 +68,9 @@ internal sealed class PracticeRun : MonoBehaviour
     private LineRenderer goalInner,
         goalOuter,
         beacon;
+    private Transform ping;
+    private SFX_Instance pingSound;
+    private float pingSize;
     private PracticeSpot[] zones;
     private float eyeHeight;
     private Vector3 orbsAt;
@@ -320,10 +332,12 @@ internal sealed class PracticeRun : MonoBehaviour
         lastIndex = Flow.Index;
         phaseTime = 0f;
         if (station == null)
-            BuildStation();
+            BuildStation(c);
         if (zones == null)
             PlanZones(rig.Head);
-        beacon.gameObject.SetActive(phase == PracticePhase.Travel);
+        beacon.gameObject.SetActive(phase == PracticePhase.Travel && ping == null);
+        if (ping != null)
+            ping.gameObject.SetActive(phase == PracticePhase.Travel);
         switch (phase)
         {
             case PracticePhase.Station when newStation:
@@ -335,7 +349,7 @@ internal sealed class PracticeRun : MonoBehaviour
                 EnterStation(c, rig);
                 break;
             case PracticePhase.Travel:
-                // The next station's demo already plays at its zone, under a beam, with a ring on the floor there.
+                // The next station's demo already plays at its zone, under the walk ping, with a ring on the floor there.
                 Despawn();
                 skipOrb.Reset();
                 exitOrb.Reset();
@@ -344,7 +358,7 @@ internal sealed class PracticeRun : MonoBehaviour
                 if (demo == null || !demo.Alive)
                     demo = new GhostDemo("PeakXR_PracticeDemo", station);
                 demo.Play(PracticeFlow.TopicOf(Flow.Current));
-                SetCaption("Walk to the light");
+                SetCaption("Walk to the marker");
                 var spot = zones[(int)Flow.Zone];
                 beacon.SetPosition(0, spot.Feet);
                 beacon.SetPosition(1, spot.Feet + Vector3.up * BeaconHeight);
@@ -666,10 +680,27 @@ internal sealed class PracticeRun : MonoBehaviour
     {
         var spot = zones[(int)Flow.Zone];
         pingIn -= dt;
+        var over = spot.Feet + Vector3.up * (eyeHeight + PingAboveEyes);
+        if (ping != null)
+        {
+            // Facing away from the eye, as the game turns a ping toward its viewer (PointPing.Go).
+            var away = over - head.position;
+            ping.SetPositionAndRotation(over, Quaternion.LookRotation(away, Vector3.up));
+            ping.localScale = Vector3.one * (pingSize * PingPerMeter * away.magnitude);
+        }
         if (pingIn <= 0f)
         {
             pingIn = TravelPing;
-            CueAudio.Play(CueSound.Notice, spot.Feet + Vector3.up * eyeHeight, 1f);
+            if (ping != null)
+            {
+                // Pinged again, as the game re-pings: whatever the prefab plays on show starts over.
+                ping.gameObject.SetActive(false);
+                ping.gameObject.SetActive(true);
+            }
+            if (pingSound != null)
+                pingSound.Play(over);
+            else
+                CueAudio.Play(CueSound.Notice, spot.Feet + Vector3.up * eyeHeight, 1f);
         }
         if (PracticeZones.Arrived(head.position.x - spot.Feet.x, head.position.z - spot.Feet.z))
         {
@@ -696,7 +727,7 @@ internal sealed class PracticeRun : MonoBehaviour
 
     // ---- the station's things in the world ----
 
-    private void BuildStation()
+    private void BuildStation(Character c)
     {
         station = new GameObject("PeakXR_PracticeStation").transform;
         DontDestroyOnLoad(station.gameObject);
@@ -714,6 +745,7 @@ internal sealed class PracticeRun : MonoBehaviour
         beacon.positionCount = 2;
         beacon.startWidth = 0.03f;
         beacon.endWidth = 0.005f;
+        BuildPing(c);
 
         if (AffordanceFeature.ActionHintText != null && AffordanceFeature.ActionHintText.Value)
         {
@@ -734,6 +766,45 @@ internal sealed class PracticeRun : MonoBehaviour
             if (font != null)
                 caption.font = font.font;
         }
+    }
+
+    /// <summary>
+    /// The walk cue players know from co-op as "go here": a local copy of the character's point ping
+    /// (<c>PointPinger.pointPrefab</c>, PointPinger.cs:8), with the player-coloured material the game gives it
+    /// (PointPinger.cs:102-103). Its <c>PointPing</c> goes before it ever wakes: <c>Go</c> would make the character's
+    /// arm point at it (PointPing.cs:59). Without a character or prefab the beam stays the cue.
+    /// </summary>
+    private void BuildPing(Character c)
+    {
+        var pinger = c != null ? c.GetComponentInChildren<PointPinger>(true) : null;
+        var body = c != null && c.refs != null ? c.refs.mainRenderer : null;
+        if (pinger == null || pinger.pointPrefab == null || body == null)
+        {
+            Plugin.Log.LogWarning(
+                "[ui.guide] no point ping prefab on the character; the walk cue is the beam"
+            );
+            return;
+        }
+        // Inactive parent: the copy's components never wake before the PointPing is stripped.
+        var holder = new GameObject("PeakXR_PracticePing");
+        holder.SetActive(false);
+        holder.transform.SetParent(station, false);
+        var copy = Instantiate(pinger.pointPrefab, holder.transform);
+        if (copy.TryGetComponent<PointPing>(out var game))
+        {
+            pingSound = game.pingSound;
+            pingSize = game.sizeOfFrustum;
+            var look = game.renderer;
+            DestroyImmediate(game);
+            if (look != null)
+            {
+                look.sharedMaterial = Own(Instantiate(body.sharedMaterial));
+                look.sharedMaterial.SetFloat(PointPingId, 1f);
+            }
+        }
+        else
+            pingSize = 0.1f;
+        ping = holder.transform;
     }
 
     private LineRenderer Ring(string name, Material material)

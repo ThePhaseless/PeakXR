@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -9,6 +10,7 @@ using PeakXR.VR;
 using TMPro;
 using UnityEngine;
 using Zorro.UI;
+using Zorro.UI.Modal;
 
 namespace PeakXR.UI.Guide;
 
@@ -16,7 +18,8 @@ namespace PeakXR.UI.Guide;
 /// Plays VR Guide demos beside the settings panel, with the settings previews' timing (<see cref="PreviewClock"/>:
 /// a rest of the laser on a row starts it, a click restarts it) and placement (beside the row's right edge, see
 /// <see cref="VRTabGrid.RowOuterEdge"/>). The ghost and its caption are built when a demo starts and destroyed
-/// when it ends or the tab closes. Also offers the practice once, beside the title panel on the first VR visit.
+/// when it ends or the tab closes. Also offers the practice once on the first VR visit to the title, in the game's own
+/// yes/no modal with a ghost demo beside the title panel.
 /// </summary>
 internal sealed class GuideStage : MonoBehaviour
 {
@@ -40,10 +43,14 @@ internal sealed class GuideStage : MonoBehaviour
     private float titleSince = -1f;
     private bool offerTried;
     private GhostDemo offerDemo;
-    private TouchOrb offerYes,
-        offerNo;
-    private GameObject offerCaption;
     private MainMenuPageHandler offerHandler;
+
+    /// <summary>The header our offer put in the modal. <see cref="Modal"/> clears the header on every open
+    /// (Modal.cs:71, Destroy at frame end), so another modal replacing ours leaves this null.</summary>
+    private static GameObject offerHeader;
+
+    /// <summary>The practice offer is the modal on show: our header is alive and the modal is open.</summary>
+    internal static bool OfferOpen => offerHeader != null && Modal.IsOpen;
 
     /// <summary>The demo on show, for the self-test; null when none.</summary>
     public GhostDemo Demo => demo;
@@ -161,7 +168,6 @@ internal sealed class GuideStage : MonoBehaviour
 
     private const float CaptionPixels = 30f;
     private const float CaptionMetersPerPixel = 0.001f;
-    private const float OfferMetersPerPixel = 0.0008f;
 
     /// <summary>Canvas scale for <see cref="CaptionPixels"/> text designed at <paramref name="metersPerPixel"/>, seen
     /// at <paramref name="at"/> from <paramref name="viewer"/>: grown until its em meets
@@ -263,14 +269,35 @@ internal sealed class GuideStage : MonoBehaviour
         && page.gameObject.activeInHierarchy;
 
     /// <summary>
-    /// A small spatial offer beside the title panel, never taking over the menu: a ghost reaching for an apple, and
-    /// two orbs within reach on the same side, a chevron to practise and a cross to dismiss. A soft bell announces it.
-    /// The caption shows only with <c>UI.ActionHintText</c>.
+    /// Opens the practice offer in the game's yes/no modal (Modal.cs:39), which ui.world already shows in the world and
+    /// the laser, poke and gamepad answer. False, and nothing opens, while any modal is open: ours would replace it.
+    /// </summary>
+    internal static bool OpenOffer(Action onYes, Action onNo)
+    {
+        if (Modal.IsOpen)
+            return false;
+        Modal.OpenYesNoModal(
+            new DefaultHeaderModalOption("VR practice", "Practise the VR controls?"),
+            "Not now",
+            "Practise",
+            onNo,
+            onYes,
+            () => offerHeader = null
+        );
+        // The header's last child is ours: the old children are destroyed only at frame end (ClearChildren).
+        var hp = Modal.Instance.headerParent;
+        offerHeader = hp.GetChild(hp.childCount - 1).gameObject;
+        return true;
+    }
+
+    /// <summary>
+    /// The offer: the game's yes/no modal, and beside the title panel a ghost reaching for an apple, the "what this
+    /// is" picture. Not shown while another modal is open; <see cref="CheckOffer"/> tries again a second later.
     /// </summary>
     private void ShowOffer(MainMenuPageHandler handler)
     {
         var rig = VRRig.Instance;
-        if (rig == null || rig.Head == null)
+        if (rig == null || rig.Head == null || !OpenOffer(AcceptOffer, DismissOffer))
         {
             offerTried = false;
             return;
@@ -289,48 +316,44 @@ internal sealed class GuideStage : MonoBehaviour
         }
         right = Vector3.ProjectOnPlane(right, Vector3.up).normalized;
         var facing = Vector3.Cross(right, Vector3.up);
-        var head = rig.Head;
-        var toPanel = Vector3.ProjectOnPlane(edge - head.position, Vector3.up);
+        var toPanel = Vector3.ProjectOnPlane(edge - rig.Head.position, Vector3.up);
         if (Vector3.Dot(facing, toPanel) < 0f)
             facing = -facing;
-        var rotation = Quaternion.LookRotation(facing, Vector3.up);
-
         offerDemo = new GhostDemo("PeakXR_GuideOffer", transform);
         offerDemo.Play(GuideTopic.Grab);
-        offerDemo.Root.SetPositionAndRotation(edge + right * 0.3f + Vector3.up * 0.15f, rotation);
-        var orbs = head.position + facing * 0.4f + Vector3.down * 0.12f;
-        offerYes = new TouchOrb("PeakXR_OfferPractice", cross: false, seconds: 0.6f);
-        offerNo = new TouchOrb("PeakXR_OfferDismiss", cross: true, seconds: 0.6f);
-        offerYes.Place(orbs + right * 0.28f, rotation);
-        offerNo.Place(orbs + right * 0.42f, rotation);
-        if (AffordanceFeature.ActionHintText != null && AffordanceFeature.ActionHintText.Value)
-        {
-            offerCaption = new GameObject("PeakXR_OfferCaption", typeof(RectTransform));
-            offerCaption.transform.SetParent(transform, false);
-            WorldSign(offerCaption);
-            ((RectTransform)offerCaption.transform).sizeDelta = new Vector2(420f, 60f);
-            offerCaption.transform.SetPositionAndRotation(
-                orbs + right * 0.35f + Vector3.up * 0.08f,
-                rotation
-            );
-            offerCaption.transform.localScale =
-                Vector3.one
-                * CaptionScale(offerCaption.transform.position, head.position, OfferMetersPerPixel);
-            var text = offerCaption.AddComponent<TextMeshProUGUI>();
-            // The title menu's own font (TMP's default LiberationSans is no game text).
-            foreach (var t in handler.GetComponentsInChildren<TextMeshProUGUI>(true))
-                if (t.font != null && t.font != TMP_Settings.defaultFontAsset)
-                {
-                    text.font = t.font;
-                    break;
-                }
-            text.text = "Practise the VR controls?";
-            text.fontSize = CaptionPixels;
-            text.alignment = TextAlignmentOptions.Center;
-            text.raycastTarget = false;
-        }
-        CueAudio.Play(CueSound.Notice, offerDemo.Root.position, 1f);
+        offerDemo.Root.SetPositionAndRotation(
+            edge + right * 0.3f + Vector3.up * 0.15f,
+            Quaternion.LookRotation(facing, Vector3.up)
+        );
         Plugin.Log.LogInfo("[ui.guide] offered the VR practice (first VR launch)");
+    }
+
+    private void AcceptOffer()
+    {
+        GuideFeature.Offered.Value = true;
+        CueAudio.Play(CueSound.WouldWork, CuePoint(), 1f);
+        var handler = offerHandler;
+        HideOffer();
+        StartCoroutine(OpenPractice(handler));
+    }
+
+    private void DismissOffer()
+    {
+        GuideFeature.Offered.Value = true;
+        CueAudio.Play(CueSound.Notice, CuePoint(), 0.6f);
+        Plugin.Log.LogInfo("[ui.guide] practice offer dismissed");
+        HideOffer();
+    }
+
+    /// <summary>Where the answer's cue sounds: the ghost beside the panel, or in front of the eyes without it.</summary>
+    private Vector3 CuePoint()
+    {
+        if (offerDemo != null && offerDemo.Alive)
+            return offerDemo.Root.position;
+        var rig = VRRig.Instance;
+        return rig != null && rig.Head != null
+            ? rig.Head.position + rig.Head.forward * 0.6f
+            : Vector3.zero;
     }
 
     private void TickOffer(float dt)
@@ -338,7 +361,8 @@ internal sealed class GuideStage : MonoBehaviour
         if (offerDemo == null)
             return;
         var rig = VRRig.Instance;
-        // Gone as soon as the player moves on: another page, a load, or leaving the title.
+        // Gone as soon as the player moves on (another page, a load, leaving the title), or when another modal
+        // replaced ours unanswered.
         if (
             rig == null
             || rig.Head == null
@@ -346,41 +370,22 @@ internal sealed class GuideStage : MonoBehaviour
             || !GuideScene.Title
             || LoadingScreenHandler.loading
             || !IsMainPage(offerHandler)
+            || !OfferOpen
         )
         {
             HideOffer();
             return;
         }
         offerDemo.Tick(dt, 1f, rig.Head);
-        if (offerNo.Tick(rig, dt))
-        {
-            GuideFeature.Offered.Value = true;
-            CueAudio.Play(CueSound.Notice, offerNo.Position, 0.6f);
-            Plugin.Log.LogInfo("[ui.guide] practice offer dismissed");
-            HideOffer();
-            return;
-        }
-        if (!offerYes.Tick(rig, dt))
-            return;
-        GuideFeature.Offered.Value = true;
-        CueAudio.Play(CueSound.WouldWork, offerYes.Position, 1f);
-        var handler = offerHandler;
-        HideOffer();
-        StartCoroutine(OpenPractice(handler));
     }
 
     private void HideOffer()
     {
         offerDemo?.Destroy();
         offerDemo = null;
-        offerYes?.Destroy();
-        offerYes = null;
-        offerNo?.Destroy();
-        offerNo = null;
-        if (offerCaption != null)
-            Destroy(offerCaption);
-        offerCaption = null;
         offerHandler = null;
+        if (OfferOpen)
+            Modal.CloseModal();
     }
 
     /// <summary>Accepted: the title settings on the VR tab's comfort-first practice view, as the Practice row opens it.</summary>

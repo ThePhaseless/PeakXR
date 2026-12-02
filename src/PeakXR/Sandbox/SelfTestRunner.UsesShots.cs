@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Inventory;
 using PeakXR.VR;
@@ -101,6 +102,15 @@ internal sealed partial class SelfTestRunner
             return middle != null ? middle.position : eyes + forward * 0.3f + Vector3.down * 0.7f;
         };
         LookAtPoint(belt());
+        var beltFails = new List<string>();
+        var beltNotes = new List<string>();
+        BeltContrast(beltFails, beltNotes);
+        if (beltFails.Count > 0)
+        {
+            Fail(string.Join("; ", beltFails));
+            yield break;
+        }
+        note += string.Join("; ", beltNotes) + "; ";
         yield return Shot("belt", belt);
         EmptyHotbar(c);
 

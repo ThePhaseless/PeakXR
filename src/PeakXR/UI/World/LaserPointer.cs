@@ -7,6 +7,7 @@ using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace PeakXR.UI.World;
@@ -38,6 +39,17 @@ internal sealed class LaserPointer
         0.95f
     );
     private const float RimScale = 1.6f;
+
+    // shortcut: the hand's size and rim width were picked without the headset, tune them after the in-game check.
+    private const float HandScale = 2.5f;
+    private const float HandRimScale = 1.15f;
+
+    // The game's flat-screen hand (CursorAnimation.cs:5-7, on the Title scene's MainMenu root), looked up once per
+    // scene load; null (not found yet, or not in this scene) keeps the sphere dot.
+    private static bool sceneHooked;
+    private static bool searchDue = true;
+    private static Texture2D handOpen;
+    private static Texture2D handClosed;
     private static readonly Color BeamColor = new(1f, 1f, 1f, 0.55f);
     private static readonly Color BeamHoverColor = new(1f, 1f, 1f, 0.85f);
 
@@ -84,6 +96,11 @@ internal sealed class LaserPointer
     private readonly LineRenderer line;
     private readonly Transform cursor;
     private readonly Material cursorMaterial;
+    private readonly GameObject dotLook;
+    private readonly GameObject handLook;
+    private readonly Material handMaterial;
+    private readonly Material handRimMaterial;
+    private bool handShown;
     private readonly Material beamMaterial;
     private bool hoverLook;
     private readonly RaycastResult[] candidates = new RaycastResult[MaxCandidates];
@@ -129,26 +146,104 @@ internal sealed class LaserPointer
         line.sharedMaterial = beamMaterial;
         line.sortingOrder = DrawOrder.LaserBeam;
 
+        // One root holds both looks, so placement, scale and visibility stay one transform.
+        cursor = new GameObject("PeakXR_Cursor").transform;
+        cursor.SetParent(parent, false);
         cursorMaterial = UIMaterials.Create(CursorColor, drawOnTop: true, renderQueue: 3200);
-        var dot = UIMaterials.MeshObject(
-            "PeakXR_Cursor",
+        dotLook = UIMaterials.MeshObject(
+            "PeakXR_CursorDot",
             UIMaterials.SphereMesh(),
             cursorMaterial,
-            parent
+            cursor
         );
-        dot.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.LaserCursor;
-        cursor = dot.transform;
+        dotLook.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.LaserCursor;
         // Child of the dot, drawn first: the part outside the dot shows as a dark ring.
         var ring = UIMaterials.MeshObject(
             "PeakXR_CursorRim",
             UIMaterials.SphereMesh(),
             UIMaterials.Create(RimColor, drawOnTop: true, renderQueue: 3199),
-            cursor
+            dotLook.transform
         );
         ring.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.LaserBeam;
         ring.transform.localScale = Vector3.one * RimScale;
 
+        handMaterial = TexturedMaterial(CursorColor, 3200);
+        handRimMaterial = TexturedMaterial(RimColor, 3199);
+        if (handMaterial != null)
+        {
+            var primitive = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            var quad = primitive.GetComponent<MeshFilter>().sharedMesh;
+            Object.Destroy(primitive);
+            handLook = UIMaterials.MeshObject("PeakXR_CursorHand", quad, handMaterial, cursor);
+            handLook.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.LaserCursor;
+            // The same hand in the dark, a little larger and drawn first: a dark outline on white text and bright sky.
+            var rim = UIMaterials.MeshObject(
+                "PeakXR_CursorHandRim",
+                quad,
+                handRimMaterial,
+                handLook.transform
+            );
+            rim.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.LaserBeam;
+            rim.transform.localScale = new Vector3(HandRimScale, HandRimScale, 1f);
+            handLook.SetActive(false);
+        }
+
+        if (!sceneHooked)
+        {
+            sceneHooked = true;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
         SetVisible(false, false);
+    }
+
+    private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        searchDue = true;
+        handOpen = null;
+        handClosed = null;
+    }
+
+    /// <summary>Alpha-blended textured material drawn on top, on a shader every player build ships (as SlotGhosts);
+    /// null when none is found, and the sphere dot stays.</summary>
+    private static Material TexturedMaterial(Color color, int queue)
+    {
+        var shader = Shader.Find("UI/Default");
+        if (shader == null)
+            shader = Shader.Find("Sprites/Default");
+        if (shader == null)
+            return null;
+        var material = new Material(shader) { color = color, renderQueue = queue };
+        material.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
+        return material;
+    }
+
+    /// <summary>The game's hand textures for this scene, looked up the first time the cursor shows after a load.</summary>
+    private static bool HandFound()
+    {
+        if (searchDue)
+        {
+            searchDue = false;
+            var anim = Object.FindAnyObjectByType<CursorAnimation>(FindObjectsInactive.Include);
+            handOpen = anim != null ? anim.cursorOpen : null;
+            handClosed = anim != null && anim.curserClosed != null ? anim.curserClosed : handOpen;
+            var scene = SceneManager.GetActiveScene().name;
+            Plugin.Log.LogInfo(
+                handOpen != null
+                    ? $"[ui.world] laser cursor: the game's hand '{handOpen.name}' in {scene}"
+                    : $"[ui.world] laser cursor: no CursorAnimation hand in {scene}, sphere dot"
+            );
+        }
+        return handOpen != null;
+    }
+
+    private void ShowHand(bool hand)
+    {
+        if (handShown == hand)
+            return;
+        handShown = hand;
+        dotLook.SetActive(!hand);
+        handLook.SetActive(hand);
     }
 
     /// <summary>Hide the laser and release anything it was pressing.</summary>
@@ -253,8 +348,25 @@ internal sealed class LaserPointer
         {
             // Constant angular size from the eye, a step bigger over a usable control.
             cursor.position = end - aim.forward * 0.002f;
-            cursor.localScale =
-                Vector3.one * LaserLook.CursorDiameter(Vector3.Distance(eye, end), hoverLook);
+            float size = LaserLook.CursorDiameter(Vector3.Distance(eye, end), hoverLook);
+            bool hand = handLook != null && HandFound();
+            ShowHand(hand);
+            if (hand)
+            {
+                // +Z away from the eye: Unity's quad reads unmirrored from its -Z side. Closed while the trigger holds.
+                cursor.rotation = Quaternion.LookRotation(
+                    end - eye,
+                    rig.Head != null ? rig.Head.up : aim.up
+                );
+                size *= HandScale;
+                var texture = hands.Held ? handClosed : handOpen;
+                if (handMaterial.mainTexture != texture)
+                {
+                    handMaterial.mainTexture = texture;
+                    handRimMaterial.mainTexture = texture;
+                }
+            }
+            cursor.localScale = Vector3.one * size;
         }
         // A hand at the face would draw the beam across the view; the dot alone still shows the target.
         SetVisible(
@@ -302,6 +414,8 @@ internal sealed class LaserPointer
             : hoverLook ? HoverColor
             : lockedLook ? LockedColor
             : CursorColor;
+        if (handMaterial != null)
+            handMaterial.color = cursorMaterial.color;
         beamMaterial.color = hoverLook && !blocked ? BeamHoverColor : BeamColor;
     }
 

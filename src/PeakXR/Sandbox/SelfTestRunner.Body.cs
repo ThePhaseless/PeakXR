@@ -10,6 +10,8 @@ using PeakXR.Locomotion;
 using PeakXR.Look;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
+using PeakXR.UI.Spatial;
+using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XR;
 using Photon.Pun;
@@ -1346,8 +1348,9 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>vr.153: passed out solo, the only body to watch is your own: a spectate flick refuses with
-    /// CantSwitch at the flicking hand (MainCameraMovement.HandleSpecSelection, :189).</summary>
+    /// <summary>vr.153: passed out solo, the only body to watch is your own: its nameplate shows, without the hotbar
+    /// row (that goes on a friend's plate only, SpectateView.MoveRow), and a spectate flick refuses with CantSwitch
+    /// at the flicking hand (MainCameraMovement.HandleSpecSelection, :189).</summary>
     IEnumerator SpectateSingleStep()
     {
         var c = Character.localCharacter;
@@ -1375,6 +1378,35 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return Wait(0.5f);
+        bool plateOn =
+            SpatialFeature.Settings != null && SpatialFeature.Settings.SpectateOnPlayer.Value;
+        if (plateOn)
+            yield return WaitFor(() => SpectateView.PlateRect != null, 2f);
+        var plateRect = SpectateView.PlateRect;
+        if (plateOn && plateRect == null)
+        {
+            Fail("no spectate nameplate");
+            yield break;
+        }
+        // The row moves onto a friend's plate unless ui.world put it on the wrist; watching yourself it stays off.
+        var gui = GUIManager.instance;
+        var cell = gui != null && gui.items != null && gui.items.Length > 0 ? gui.items[0] : null;
+        var wrist = HudSplit.WristRoot;
+        bool friend = MainCameraMovement.specCharacter != c;
+        if (
+            plateRect != null
+            && cell != null
+            && !(wrist != null && cell.transform.IsChildOf(wrist))
+            && cell.transform.IsChildOf(plateRect) != friend
+        )
+        {
+            Fail(
+                friend
+                    ? "hotbar row not on the friend's nameplate"
+                    : "own hotbar row on the nameplate"
+            );
+            yield break;
+        }
         bool handLeft = dom;
         if (
             ControllerLabels.ForAction(
@@ -1392,6 +1424,9 @@ internal sealed partial class SelfTestRunner
         Script(dom).Stick = Vector2.zero;
         yield return ExpectCue(handLeft, DenyReason.CantSwitch, since, false, 1.5f, seen: false);
         string note = cueNote;
+        // After the flick, so aiming the view cannot disturb it.
+        if (plateRect != null)
+            yield return ShotAt("vr-153-spectate-plate", plateRect.position);
         SandboxActions.Revive();
         yield return WaitFor(() => !c.data.passedOut && !c.data.fullyPassedOut, 6f);
         if (stepOk)

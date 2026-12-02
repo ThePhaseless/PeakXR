@@ -21,7 +21,6 @@ internal static class SpikeHammer
 
     // The timer a vanilla hold would show now: the game's start value plus every frame since.
     private static float elapsed;
-    private static bool lastStrikeLeft;
 
     /// <summary>A spike cast is running and being hammered (self-test vr.44d).</summary>
     internal static bool Casting => casting;
@@ -95,9 +94,6 @@ internal static class SpikeHammer
         float castTime = slot.prefab.usingTimePrimary;
         tick = HammerCast.TickBeforeUpdate(strikes, needed, castTime, elapsed);
         elapsed += Time.deltaTime;
-        // All strikes in before the capped time (HammerCast.MaxSpeedup): keep holding, it is nearly in.
-        if (strikes >= needed && tick + Time.deltaTime < castTime)
-            ParityFeedback.Denied(lastStrikeLeft, hit.point, ParityFeedback.KeepHolding);
     }
 
     /// <summary>
@@ -151,7 +147,6 @@ internal static class SpikeHammer
         if (!struck)
             return;
         strikes++;
-        lastStrikeLeft = left;
         Haptics.Play(left, HapticVocabulary.Thunk());
         // Heard where it lands: a dull knock at the spike (the cue set's end-stop knock).
         UI.Affordances.Affordance.Play(CueSound.EndStop, hit.point);

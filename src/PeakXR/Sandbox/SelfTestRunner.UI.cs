@@ -770,8 +770,19 @@ internal sealed partial class SelfTestRunner
         float labelDeg = Em(prompt);
         bool parts = ButtonLabels.TryParts(ItemPrompt.Main, out var glyphText, out var plate);
         float glyphDeg = parts ? Em(glyphText) : 0f;
-        bool plateOn = parts && plate.isActiveAndEnabled && plate.color.a >= 0.9f;
-        read += $", label {labelDeg:0.00} deg, button name {glyphDeg:0.00} deg, plate {plateOn}";
+        // The plate is a copy of the interact prompt's Shadow (ButtonLabels.Plate), or PeakXR's square without one;
+        // the copy's renderer alpha must be back at 1, as TargetPrompt fades the source's to 0.
+        bool plateOn =
+            parts
+            && plate.isActiveAndEnabled
+            && plate.color.a >= 0.9f
+            && plate.canvasRenderer.GetAlpha() >= 0.9f;
+        string plateLook =
+            !parts ? "none"
+            : plate.sprite == UI.World.BackplateView.PlateSprite() ? "PeakXR square"
+            : $"game {plate.GetType().Name} '{(plate.sprite != null ? plate.sprite.name : "no sprite")}'";
+        read +=
+            $", label {labelDeg:0.00} deg, button name {glyphDeg:0.00} deg, plate {plateOn} ({plateLook})";
         if (labelDeg < ReadableText.MinDegrees - 0.05f)
             fails.Add($"label {labelDeg:0.00} deg, under the {ReadableText.MinDegrees} deg floor");
         if (parts && glyphDeg < ReadableText.MinDegrees - 0.05f)
@@ -1374,8 +1385,10 @@ internal sealed partial class SelfTestRunner
     /// vr.265: <c>UI.HUD.Reticle</c> Hand (set for the step) puts the game's reticle where the aiming hand points.
     /// Empty-handed, the use hand aimed at the ground 3 m ahead: the reticle is drawn on that hand's aim ray, on the
     /// ground, facing the eye, with the variant the game picked at 0.1 to 5 degrees. A RopeShooter held with a finger
-    /// on its trigger draws its aim line, and the reticle stands aside; the finger lifted, it is back on the
-    /// launcher's barrel line (<see cref="HandAim.TryHeld"/>). The drawn reticle is record-only: its thin rings changed
+    /// on its trigger draws its aim line, and the reticle marks the line's end (<see cref="Interact.Aim.AimReticle.EndPoint"/>)
+    /// in place of PeakXR's end dot; the finger lifted, it is back on the launcher's barrel line
+    /// (<see cref="HandAim.TryHeld"/>). A climbing spike aimed at open sky draws its line refused, red with its own red
+    /// end dot, and the reticle stands aside (<see cref="RefusedAimReticle"/>). The drawn reticle is record-only: its thin rings changed
     /// 0.6 % of the eye's pixels against 1.2 % frame noise in the 2026-11-13 run, so the placement checks and the
     /// <c>vr-265-hand-reticle</c> shot carry the step.
     /// </summary>
@@ -1433,19 +1446,111 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return null;
-            if (UI.World.HudSplit.ReticleShown)
-                fails.Add("the hand reticle stayed on beside the RopeShooter's aim line");
+            bool atLine = UI.World.HudSplit.ReticleShown;
+            float fromEnd = Vector3.Distance(
+                UI.World.HudSplit.ReticlePoint,
+                Interact.Aim.AimReticle.EndPoint
+            );
+            notes.Add(
+                $"RopeShooter line: reticle shown {atLine}, {fromEnd * 100f:0.0} cm from the line's end, refused {Interact.Aim.AimReticle.Red}"
+            );
+            if (!atLine)
+                fails.Add("no hand reticle at the end of the RopeShooter's aim line");
+            else if (fromEnd > 0.05f)
+                fails.Add(
+                    $"the hand reticle stood {fromEnd:0.00} m off the end of the RopeShooter's aim line"
+                );
             Script(hold).TriggerTouch = false;
             yield return Wait(0.3f);
             if (HandAim.TryHeld(out var barrel, out var turn))
                 JudgeHandReticle("RopeShooter", barrel, turn * Vector3.forward, fails, notes);
             else
                 fails.Add("no held aim for the RopeShooter");
+            yield return RefusedAimReticle(fails, notes);
+            if (!stepOk)
+                yield break;
             Conclude(fails, notes);
         }
         finally
         {
             cfg.Reticle.Value = was;
+        }
+    }
+
+    /// <summary>vr.265's refused aim: a climbing spike with a finger on its trigger, aimed where no terrain lies within
+    /// 60 m (vr.60's search), draws its line red with PeakXR's red end dot; the game reticle must stand aside, or it
+    /// would mark the refused end as a fine one. Without that, <see cref="UI.World.HandReticle.TryPoint"/> rests at its
+    /// 40 m range and the reticle shows.</summary>
+    IEnumerator RefusedAimReticle(List<string> fails, List<string> notes)
+    {
+        var spike = FindItemComponent<ClimbingSpikeComponent>();
+        if (spike == null)
+        {
+            SetupSkip("refused aim: no climbing spike item");
+            yield break;
+        }
+        yield return DropHeld();
+        if (!stepOk)
+            yield break;
+        yield return GiveAndHold(spike.GetComponent<Item>());
+        if (!stepOk)
+            yield break;
+        bool left = LocalHold.ItemInLeftHand;
+        var rig = VRRig.Instance;
+        HeadFrame(out var head, out var forward, out var right);
+        SetHand(left, head + forward * 0.25f + Vector3.up * 0.2f);
+        var tries = new[]
+        {
+            Vector3.up,
+            Vector3.up + forward,
+            Vector3.up - forward,
+            Vector3.up + right,
+            Vector3.up - right,
+        };
+        bool clear = false;
+        foreach (var t in tries)
+        {
+            Script(left).Rotation = HandLook(t.normalized, -forward);
+            yield return Wait(0.15f);
+            // The spike's own aim (its blade, HandAim.TryBarrel), not the controller's.
+            if (
+                HeldRay(rig, left, out var from, out var dir)
+                && !Physics.Raycast(
+                    from,
+                    dir,
+                    60f,
+                    HelperFunctions.GetMask(HelperFunctions.LayerType.TerrainMap)
+                )
+            )
+            {
+                clear = true;
+                break;
+            }
+        }
+        if (!clear)
+        {
+            SetupSkip("refused aim: no aim direction free of terrain within 60 m");
+            yield break;
+        }
+        Script(left).TriggerTouch = true;
+        try
+        {
+            yield return Until(
+                () => Interact.Aim.AimReticle.Red,
+                1f,
+                "no red aim line with a finger on a climbing spike aimed at the open sky"
+            );
+            if (!stepOk)
+                yield break;
+            yield return null;
+            bool beside = UI.World.HudSplit.ReticleShown;
+            notes.Add($"refused spike aim: red line, game reticle shown {beside}");
+            if (beside)
+                fails.Add("game reticle beside a refused aim");
+        }
+        finally
+        {
+            Script(left).TriggerTouch = false;
         }
     }
 
@@ -1474,21 +1579,10 @@ internal sealed partial class SelfTestRunner
         );
         var eye = VRRig.Instance.Head.position;
         float facing = Vector3.Angle(root.forward, p - eye);
-        RectTransform variant = null;
-        foreach (RectTransform child in root)
-            if (child.gameObject.activeSelf)
-                variant = child;
-        float deg =
-            variant != null
-                ? 2f
-                    * Mathf.Rad2Deg
-                    * Mathf.Atan(
-                        0.5f * variant.rect.width * root.lossyScale.x / Vector3.Distance(eye, p)
-                    )
-                : 0f;
+        float deg = ReticleDegrees(root, eye, p, out var variant, out bool edged);
         notes.Add(
             $"{what}: reticle {Vector3.Distance(origin, p):0.00} m out, {off * 100f:0.0} cm off the ray, on ground {onGround}, "
-                + $"{facing:0} deg off facing the eye, variant {(variant != null ? variant.name : "none")} {deg:0.00} deg"
+                + $"{facing:0} deg off facing the eye, variant {(variant != null ? variant.name : "none")} {deg:0.00} deg, dark edge {edged}"
         );
         if (off > 0.02f)
             fails.Add($"{what}: reticle {off * 100f:0.0} cm off the aim ray");
@@ -1498,7 +1592,46 @@ internal sealed partial class SelfTestRunner
             fails.Add($"{what}: reticle turned {facing:0} deg away from the eye");
         else if (variant == null)
             fails.Add($"{what}: the game shows no reticle variant");
-        else if (deg < 0.1f || deg > 5f)
-            fails.Add($"{what}: reticle {deg:0.00} deg wide, outside 0.1 to 5");
+        else if (deg < MinReticleDegrees || deg > 5f)
+            fails.Add(
+                F($"{what}: reticle {deg:0.00} deg wide, outside {MinReticleDegrees:0.00} to 5")
+            );
+        else if (!edged)
+            fails.Add($"{what}: reticle has no dark edge");
+    }
+
+    /// <summary>Least the hand reticle's rect may read: the size at which the default dot's ink is the old end dot's
+    /// (Core <see cref="MarkSize.ReticleRectDegrees"/>), less a margin for the game's ScaleOnEnable pop. The flat-sized
+    /// default dot read 0.37 deg.</summary>
+    const float MinReticleDegrees = MarkSize.ReticleRectDegrees * 0.95f;
+
+    /// <summary>Degrees the shown hand reticle variant's widest graphic covers from <paramref name="eye"/>, as drawn (its
+    /// rect at its world scale), and whether that graphic carries the dark edge; 0 with no variant shown.</summary>
+    static float ReticleDegrees(
+        RectTransform root,
+        Vector3 eye,
+        Vector3 p,
+        out RectTransform variant,
+        out bool edged
+    )
+    {
+        variant = null;
+        edged = false;
+        for (int i = 0; i < root.childCount; i++)
+            if (root.GetChild(i).gameObject.activeSelf)
+                variant = (RectTransform)root.GetChild(i);
+        if (variant == null)
+            return 0f;
+        float widest = 0f;
+        foreach (var g in variant.GetComponentsInChildren<UnityEngine.UI.Graphic>())
+        {
+            float w = g.rectTransform.rect.width * g.rectTransform.lossyScale.x;
+            if (w > widest)
+            {
+                widest = w;
+                edged = g.GetComponent<UnityEngine.UI.Outline>() != null;
+            }
+        }
+        return MarkSize.Degrees(widest, Vector3.Distance(eye, p));
     }
 }

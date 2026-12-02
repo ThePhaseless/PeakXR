@@ -6,8 +6,8 @@ using UnityEngine.UI;
 namespace PeakXR.UI.World;
 
 /// <summary>
-/// A panel inside a menu canvas with a plate of its own (the VR tab's row column and category rail): the same dark
-/// rounded plate as <see cref="BackplateView"/>, stretched over the panel plus the margin, so each panel is backed
+/// A panel inside a menu canvas with a plate of its own (the VR tab's row column and category rail): the game's
+/// settings row box sprite (else the rounded plate of <see cref="BackplateView"/>) in the plate colour, stretched over the panel plus the margin, so each panel is backed
 /// separately instead of one plate around the whole window. Its graphics stay off the canvas plate. Follows
 /// <c>UI.MenuBackplate</c> and its opacity when they change; with <c>UI.MenuBackplateAdaptive</c>
 /// <see cref="BackdropProbe"/> fits each one's opacity to what is behind it, as for the canvas plates.
@@ -55,13 +55,28 @@ internal sealed class PanelPlate : MonoBehaviour
         rt.offsetMin = new Vector2(-m, -m);
         rt.offsetMax = new Vector2(m, m);
         var image = go.GetComponent<Image>();
-        image.sprite = BackplateView.PlateSprite();
+        var box = RowBoxSprite(panel);
+        image.sprite = box != null ? box : BackplateView.PlateSprite();
         image.type = Image.Type.Sliced;
         image.pixelsPerUnitMultiplier = scale;
         image.raycastTarget = false;
         self.plate = image;
         self.Refresh();
         return self;
+    }
+
+    /// <summary>The game's settings row box sprite (the <c>Image</c> a <c>SettingsUICell</c> tints
+    /// <c>SettingsColors.BoxColor</c>, A/SettingsUICell.cs:42-46) from the menu <paramref name="panel"/> sits in, so the
+    /// VR tab's plates share the game's box look. Null without a cell or a 9-slice border.</summary>
+    private static Sprite RowBoxSprite(RectTransform panel)
+    {
+        var canvas = panel.GetComponentInParent<Canvas>(true);
+        var cell =
+            canvas != null ? canvas.rootCanvas.GetComponentInChildren<SettingsUICell>(true) : null;
+        var box = cell != null ? cell.GetComponentInChildren<Image>(true) : null;
+        return box != null && box.sprite != null && box.sprite.border != Vector4.zero
+            ? box.sprite
+            : null;
     }
 
     public static void RefreshAll()

@@ -8,6 +8,7 @@ using PeakXR.UI.Common;
 using PeakXR.UI.Spatial;
 using PeakXR.VR;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace PeakXR.UI.World;
 
@@ -104,6 +105,20 @@ internal sealed class HudSplit
     private static FieldInfo[] reticleFields = System.Array.Empty<FieldInfo>();
 
     private readonly HudBox reticleBox = new("PeakXR_Reticle");
+
+    /// <summary>The hand reticle's variants (one per GUIManager reticle* object) and each one's widest graphic in canvas
+    /// pixels, read at Apply so posing never walks the hierarchy.</summary>
+    private readonly List<Transform> reticleVariants = new();
+    private readonly List<float> reticlePixels = new();
+
+    /// <summary>The dark edges added to the hand reticle's graphics, removed when it goes back to the flat HUD.</summary>
+    private readonly List<Outline> reticleEdges = new();
+
+    /// <summary>The hand reticle's dark edge: the game tints its reticles cream or yellow every frame
+    /// (GUIManager.UpdateReticle, A/GUIManager.cs:695, :756-760), which vanishes on bright sand and snow, so an outline
+    /// carries the contrast instead of a tint.</summary>
+    private static readonly Color ReticleEdge = new(0f, 0f, 0f, 0.8f);
+    private static readonly Vector2 ReticleEdgePixels = new(1.5f, 1.5f);
     private readonly HudBox wristBox = new("PeakXR_Wrist");
     private readonly HudBox topBox = new("PeakXR_TopStamina");
     private static readonly HudPlate wristPanel = new();
@@ -192,6 +207,9 @@ internal sealed class HudSplit
         {
             // The old HUD died with its scene, and the moved parts and copies with it.
             reticleBox.Forget();
+            reticleVariants.Clear();
+            reticlePixels.Clear();
+            reticleEdges.Clear();
             wristBox.Forget();
             topBox.Forget();
             mirror.Clear();
@@ -237,6 +255,12 @@ internal sealed class HudSplit
         ReticleShown = false;
         if (reticleBox.Rect != null)
             OnTop.Set(reticleBox.Rect, false);
+        foreach (var edge in reticleEdges)
+            if (edge != null)
+                Object.Destroy(edge);
+        reticleEdges.Clear();
+        reticleVariants.Clear();
+        reticlePixels.Clear();
         reticleBox.Restore();
         if (wristBox.Rect != null)
             OnTop.Set(wristBox.Rect, false);
@@ -273,6 +297,7 @@ internal sealed class HudSplit
             // At the hand it marks a spot on rock or ground, which would cut the flat reticle in half.
             if (reticle == ReticleMode.Hand)
             {
+                MarkHandReticle();
                 OnTop.Set(reticleBox.Rect, true);
                 ReticleRoot = reticleBox.Rect;
             }
@@ -568,6 +593,28 @@ internal sealed class HudSplit
         TopWidthMeters = width * topScale;
     }
 
+    /// <summary>The hand reticle's variants and their widest graphics, each graphic given the dark edge
+    /// (<see cref="ReticleEdge"/>).</summary>
+    private void MarkHandReticle()
+    {
+        var box = reticleBox.Rect;
+        for (int i = 0; i < box.childCount; i++)
+        {
+            var variant = box.GetChild(i);
+            float widest = 0f;
+            foreach (var graphic in variant.GetComponentsInChildren<Graphic>(true))
+            {
+                widest = Mathf.Max(widest, graphic.rectTransform.rect.width);
+                var edge = graphic.gameObject.AddComponent<Outline>();
+                edge.effectColor = ReticleEdge;
+                edge.effectDistance = ReticleEdgePixels;
+                reticleEdges.Add(edge);
+            }
+            reticleVariants.Add(variant);
+            reticlePixels.Add(widest);
+        }
+    }
+
     /// <summary>Poses the head-locked or hand reticle. Called late and again right before rendering. The hand one
     /// keeps the head one's angular size at any distance and faces the eye; the game still picks and tints its
     /// variant (GUIManager.UpdateReticle, GUIManager.cs:667-745).</summary>
@@ -593,8 +640,19 @@ internal sealed class HudSplit
         if (!show)
             return;
         ReticlePoint = point;
+        float distance = Vector3.Distance(eye, point);
+        float scale = hud.MetersPerPixel * distance / cfg.HudDistanceWorld;
+        // The flat size reads 0.37 deg for the default dot: grow the shown variant until its ink is the old end dot's.
+        float pixels = 0f;
+        for (int i = 0; i < reticleVariants.Count; i++)
+            if (reticleVariants[i] != null && reticleVariants[i].gameObject.activeSelf)
+                pixels = reticlePixels[i];
         reticleBox.SetScale(
-            hud.MetersPerPixel * Vector3.Distance(eye, point) / cfg.HudDistanceWorld
+            scale
+                * MarkSize.Boost(
+                    MarkSize.Degrees(pixels * scale, distance),
+                    MarkSize.ReticleRectDegrees
+                )
         );
         reticleBox.Rect.SetPositionAndRotation(
             point,

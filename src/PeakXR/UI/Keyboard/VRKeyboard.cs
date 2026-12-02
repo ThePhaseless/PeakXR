@@ -1,4 +1,5 @@
 using System;
+using Peak.UI.SettingsMenu;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
@@ -56,11 +57,13 @@ internal sealed class VRKeyboard : MonoBehaviour
     /// <summary>Degrees the keyboard leans back past square to the eye, so it lies like a desk.</summary>
     internal const float DeskTilt = 30f;
 
-    private static readonly Color KeyColor = new(0.2f, 0.22f, 0.27f, 1f);
-    private static readonly Color SpecialColor = new(0.14f, 0.16f, 0.2f, 1f);
+    // The game's settings palette (SettingsColors): navy keys with cream labels, darker navy for the special keys,
+    // and a pressed or shift-on key inverted to cream with a navy label, as the game draws a selected row.
+    private static readonly Color KeyColor = Opaque(SettingsColors.BoxColor);
+    private static readonly Color SpecialColor = Opaque(SettingsColors.BoxColor * 0.75f);
     private static readonly Color DoneColor = new(0.17f, 0.4f, 0.26f, 1f);
-    private static readonly Color ShiftOnColor = new(0.3f, 0.45f, 0.75f, 1f);
-    private static readonly Color PressedColor = new(0.55f, 0.7f, 0.95f, 1f);
+    private static readonly Color ShiftOnColor = SettingsColors.TextDefaultColor;
+    private static readonly Color PressedColor = SettingsColors.TextDefaultColor;
 
     private static VRKeyboard instance;
 
@@ -282,7 +285,7 @@ internal sealed class VRKeyboard : MonoBehaviour
                     "Label",
                     30,
                     TextAlignmentOptions.Center,
-                    Color.white
+                    SettingsColors.TextDefaultColor
                 );
                 label.raycastTarget = false;
                 Place(label.rectTransform, Vector2.zero, keySize);
@@ -385,7 +388,7 @@ internal sealed class VRKeyboard : MonoBehaviour
 
         if (title != null && flashKey >= 0 && Time.unscaledTime >= flashUntil)
         {
-            keyImages[flashKey].color = KeyColorFor(flashKey);
+            Paint(flashKey, KeyColorFor(flashKey));
             flashKey = -1;
         }
         RefreshPreview();
@@ -624,10 +627,42 @@ internal sealed class VRKeyboard : MonoBehaviour
     private void Flash(int index)
     {
         if (flashKey >= 0 && flashKey != index)
-            keyImages[flashKey].color = KeyColorFor(flashKey);
+            Paint(flashKey, KeyColorFor(flashKey));
         flashKey = index;
         flashUntil = Time.unscaledTime + FlashSeconds;
-        keyImages[index].color = PressedColor;
+        Paint(index, PressedColor);
+    }
+
+    /// <summary>Colours key <paramref name="index"/> and its label together, so the label always reads on it.</summary>
+    private void Paint(int index, Color key)
+    {
+        keyImages[index].color = key;
+        keyLabels[index].color = LabelColorFor(key);
+    }
+
+    /// <summary>Navy on the cream pressed and shift-on keys, cream on the navy ones.</summary>
+    private static Color LabelColorFor(Color key) =>
+        key == PressedColor || key == ShiftOnColor
+            ? SettingsColors.TextSelectedColor
+            : SettingsColors.TextDefaultColor;
+
+    private static Color Opaque(Color c) => new(c.r, c.g, c.b, 1f);
+
+    /// <summary>The colours the first <paramref name="kind"/> key is drawn in now, for the self-test's contrast
+    /// check.</summary>
+    internal static bool TryKeyLook(KeyKind kind, out Color key, out Color label)
+    {
+        key = label = default;
+        if (instance == null || instance.keys == null)
+            return false;
+        for (int i = 0; i < instance.keys.Length; i++)
+            if (instance.keys[i].Kind == kind)
+            {
+                key = instance.keyImages[i].color;
+                label = instance.keyLabels[i].color;
+                return true;
+            }
+        return false;
     }
 
     private Color KeyColorFor(int index) =>
@@ -641,7 +676,7 @@ internal sealed class VRKeyboard : MonoBehaviour
             if (keyLabels[i].text != label)
                 keyLabels[i].text = label;
             if (i != flashKey)
-                keyImages[i].color = KeyColorFor(i);
+                Paint(i, KeyColorFor(i));
         }
     }
 

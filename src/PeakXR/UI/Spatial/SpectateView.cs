@@ -1,5 +1,6 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Inventory;
 using PeakXR.Rig;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
@@ -15,14 +16,14 @@ namespace PeakXR.UI.Spatial;
 /// <c>Character.observedCharacter</c>, A/Character.cs:211), what the HUD says about them goes on them. Their name
 /// (<c>spectatingNameText</c>, A/GUIManager.cs:136, set in <c>UpdateSpectate</c> :625) and the status bar, which
 /// already shows the observed character (A/StaminaBar.cs:104-181, A/BarAffliction.cs:42), float above their head as
-/// a nameplate; their hotbar (<c>Player.itemSlots</c>, temporary slot and <c>backpackSlot</c>, A/Player.cs:17-21, the slots
-/// <c>GUIManager.UpdateItems</c> :1135 shows) becomes icons around their belt; the switch hint
-/// (<c>spectatingInputs</c>, :134, shown while dead at :640) becomes up/down arrows on the stick that switches.
-/// Your own dying bar stays on your wrist (ui.world). The name goes with its whole "spectating" block
-/// (<c>spectatingObject</c>, :132) minus the monitor pill behind it. Watching your own body (solo, or the last one
-/// alive) shows just that block, "spectating YOURSELF", over where you fell. A dead body is parked far out of the
-/// world (<c>Character.DeathPos</c>, A/Character.cs:560), so a dead player's plate sits over
-/// <c>Character.VirtualCenter</c> (:258) and gets no belt.
+/// a nameplate, with the game's own hotbar row under the bar: <c>GUIManager.UpdateItems</c> (:1135) already fills
+/// its cells from the observed character, so it shows their items. A row ui.world put on the wrist stays there and
+/// shows them too. The switch hint (<c>spectatingInputs</c>, :134, shown while dead at :640) becomes the game's side
+/// arrows on the stick that switches. Your own dying bar stays on your wrist (ui.world). The name goes with its
+/// whole "spectating" block (<c>spectatingObject</c>, :132) minus the monitor pill behind it. Watching your own body
+/// (solo, or the last one alive) shows just that block, "spectating YOURSELF", over where you fell. A dead body is
+/// parked far out of the world (<c>Character.DeathPos</c>, A/Character.cs:560), so a dead player's plate sits over
+/// <c>Character.VirtualCenter</c> (:258).
 /// </summary>
 internal sealed class SpectateView
 {
@@ -34,30 +35,31 @@ internal sealed class SpectateView
     /// <summary>Smallest label text, in HUD pixels, as for a target label: the game's "spectating" line is sized
     /// for a monitor and read as a speck a few metres out.</summary>
     private const float MinFontPixels = 30f;
-    private const float BeltRadius = 0.38f;
-    private const float BeltSpacing = 32f;
-    private const float IconDegrees = 4f;
     private const float ArrowDegrees = 2.2f;
-    private const int Slots = 5;
 
-    /// <summary>Belt order, left to right as you see it: hotbar 0-2, the overflow slot, the backpack
-    /// (<c>Player.GetItemSlot</c>, A/Player.cs:250: 3 is the backpack, 250 the temporary slot).</summary>
-    private static readonly byte[] SlotIds = { 0, 1, 2, 250, 3 };
+    /// <summary>Box pixels between the status bar and the hotbar row under it, and between stacked rows.</summary>
+    private const float RowGap = 10f;
 
     /// <summary>The nameplate holds the status bar: ui.world's HUD split leaves it alone meanwhile.</summary>
     public static bool ClaimsStatus { get; set; }
 
-    /// <summary>The spectated friend's items are drawn on them, so the 2D hotbar can hide (inventory.vr).</summary>
-    public static bool BeltShowing { get; set; }
+    /// <summary>The nameplate's box while it holds anything, else null: self-tests check the hotbar row is on it.</summary>
+    internal static RectTransform PlateRect { get; private set; }
 
     private static Mesh quadMesh;
-    private static Texture2D arrowTexture;
+
+    /// <summary>The game's side arrow (sprite <c>ArrowSide</c>) copied with mips, or the generated chevron; both
+    /// point along texture +x.</summary>
+    private static Texture arrowTexture;
+    private static Sprite arrowSprite;
+    private Material arrowMat;
+    private static float arrowAspect = 1f;
+
+    /// <summary>The chevron points along texture +x; this turn lays it along the quad's up (the stick axis).</summary>
+    private static readonly Quaternion ArrowTurn = Quaternion.Euler(0f, 0f, 90f);
 
     private readonly SpatialBox plate = new("PeakXR_SpectatePlate");
     private readonly SpatialBox inputs = new("PeakXR_SpectateInputs");
-    private readonly Transform[] icons = new Transform[Slots];
-    private readonly Material[] iconMats = new Material[Slots];
-    private readonly Item[] shownItems = new Item[Slots];
     private Transform next,
         previous;
     private GameObject root;
@@ -68,6 +70,7 @@ internal sealed class SpectateView
 
     public void Release()
     {
+        PlateRect = null;
         plate.Restore();
         inputs.Restore();
         if (root != null && root.activeSelf)
@@ -76,10 +79,9 @@ internal sealed class SpectateView
 
     public void Forget()
     {
+        PlateRect = null;
         plate.Forget();
         inputs.Forget();
-        for (int i = 0; i < Slots; i++)
-            shownItems[i] = null;
     }
 
     public void Tick(GUIManager gui, RectTransform hudRoot, VRRig rig)
@@ -94,21 +96,17 @@ internal sealed class SpectateView
         EnsureQuads();
         if (!root.activeSelf)
             root.SetActive(true);
-
-        // A dead body is parked far out of the world (Character.DeathPos, Character.cs:560): no belt there.
-        var player = spec != null && !self && !spec.data.dead ? spec.player : null;
-        for (int i = 0; i < Slots; i++)
+        // A device reset loses the copy's contents: copy again, or draw the chevron once the sprite is gone too.
+        if (arrowTexture is RenderTexture rt && !rt.IsCreated() && !CopyArrow(arrowSprite, rt))
         {
-            var slot = player != null ? player.GetItemSlot(SlotIds[i]) : null;
-            var item = slot != null && !slot.IsEmpty() ? slot.prefab : null;
-            if (item != shownItems[i])
-            {
-                shownItems[i] = item;
-                iconMats[i].mainTexture = item != null ? item.UIData.GetIcon() : null;
-            }
-            bool on = item != null && iconMats[i].mainTexture != null;
-            if (icons[i].gameObject.activeSelf != on)
-                icons[i].gameObject.SetActive(on);
+            Plugin.Log.LogInfo(
+                "[ui.spatial] ArrowSide copy lost: spectate arrows use the generated chevron"
+            );
+            arrowTexture = MakeArrow(128);
+            arrowAspect = 1f;
+            arrowMat.mainTexture = arrowTexture;
+            rt.Release();
+            Object.Destroy(rt);
         }
 
         // Your own body cannot be switched away from (MainCameraMovement.HandleSpecSelection, :189).
@@ -151,25 +149,6 @@ internal sealed class SpectateView
             );
         }
 
-        var hip = spec.refs.hip != null ? spec.refs.hip.transform.position : spec.Center;
-        var toEye = eye - hip;
-        var yaw = Mathf.Atan2(toEye.x, toEye.z) * Mathf.Rad2Deg;
-        var selected = spec.refs.items.currentSelectedSlot;
-        for (int i = 0; i < Slots; i++)
-        {
-            var icon = icons[i];
-            if (!icon.gameObject.activeSelf)
-                continue;
-            var p = hip + SpatialMath.ArcSlot(i, Slots, yaw, BeltRadius, BeltSpacing).ToUnity();
-            var size = SpatialMath.SpanMeters(Vector3.Distance(p, eye), IconDegrees);
-            bool held = selected.IsSome && selected.Value == SlotIds[i];
-            if (held)
-                size *= 1.3f;
-            icon.SetPositionAndRotation(p, SpatialRuntime.FaceEye(p, eye));
-            icon.localScale = new Vector3(size, size, size);
-            iconMats[i].color = new Color(1f, 1f, 1f, held ? 1f : 0.75f);
-        }
-
         if (next.gameObject.activeSelf)
         {
             PoseArrow(next, VRAction.SpectateNext, rig, eye, 1f);
@@ -204,12 +183,14 @@ internal sealed class SpectateView
         var to = p - eye;
         arrow.SetPositionAndRotation(
             p,
-            to.sqrMagnitude > 1e-8f
-                ? Quaternion.LookRotation(to, hand.Fingers() * sign)
-                : hand.rotation
+            (
+                to.sqrMagnitude > 1e-8f
+                    ? Quaternion.LookRotation(to, hand.Fingers() * sign)
+                    : hand.rotation
+            ) * ArrowTurn
         );
         var size = SpatialMath.SpanMeters(to.magnitude, ArrowDegrees);
-        arrow.localScale = new Vector3(size, size, size);
+        arrow.localScale = new Vector3(size * arrowAspect, size, size);
     }
 
     private void Grab(GUIManager gui, RectTransform hudRoot, bool self)
@@ -226,6 +207,9 @@ internal sealed class SpectateView
         Transform barGroup = null;
         if (!self)
         {
+            // The 2D hotbar may still be hidden for your own body: HotbarHider.Sync runs from CharacterInput.Sample,
+            // which the spectate camera skips (A/CharacterMovement.cs:190-198).
+            HotbarHider.Restore();
             barGroup = gui.bar != null ? HudSplit.GroupOf(gui.bar.transform, hudRoot) : null;
             var numbGroup =
                 gui.mushroomsCanvasGroup != null
@@ -245,6 +229,7 @@ internal sealed class SpectateView
             if (numbGroup != null && numbGroup != barGroup)
                 plate.Move(hudRoot, numbGroup, Vector2.zero);
         }
+        var barTop = barGroup is RectTransform r ? r.rect.height * 0.5f : 0f;
         // The whole "spectating NAME" block (spectatingObject, GUIManager.cs:132), without the dark pill it sat on
         // on a monitor: outlined text over the player, its lower edge just above the status bar.
         var label =
@@ -256,15 +241,59 @@ internal sealed class SpectateView
             plate.Move(hudRoot, labelRect, Vector2.zero);
             plate.HideBackings(labelRect);
             SpatialBox.Enlarge(labelRect, MinFontPixels);
-            var barTop = barGroup is RectTransform r ? r.rect.height * 0.5f : 0f;
             plateBelow = barTop;
             var content = plate.ContentBounds(labelRect);
             labelRect.anchoredPosition += new Vector2(
                 -content.center.x,
-                barTop + (barGroup != null ? 10f : 0f) - content.yMin
+                barTop + (barGroup != null ? RowGap : 0f) - content.yMin
             );
         }
+        if (!self)
+        {
+            var below = -barTop;
+            below = MoveRow(
+                gui.items != null && gui.items.Length > 0 ? gui.items[0] : null,
+                gui,
+                hudRoot,
+                below
+            );
+            below = MoveRow(gui.backpack, gui, hudRoot, below);
+            below = MoveRow(gui.temporaryItem, gui, hudRoot, below);
+            plateBelow = Mathf.Max(plateBelow, -below);
+        }
         plate.SetVisible(true);
+        PlateRect = plate.Holding ? plate.Rect : null;
+    }
+
+    /// <summary>Moves the row holding <paramref name="cell"/> onto the plate, centred with its top
+    /// <see cref="RowGap"/> under <paramref name="below"/> (box pixels), and returns its lower edge. The row is the
+    /// one inventory.vr hides (HotbarHider.HideCell): the cell's parent unless that is a canvas or holds the status
+    /// bar. A row already on the plate, or on the wrist, stays. No HideBackings: the frames and icons are the
+    /// point.</summary>
+    private float MoveRow(InventoryItemUI cell, GUIManager gui, RectTransform hudRoot, float below)
+    {
+        if (cell == null)
+            return below;
+        var row = cell.transform.parent;
+        if (
+            row == null
+            || row.GetComponent<Canvas>() != null
+            || (gui.bar != null && gui.bar.transform.IsChildOf(row))
+        )
+            row = cell.transform;
+        var wrist = HudSplit.WristRoot;
+        if (
+            row is not RectTransform rowRect
+            || (plate.Rect != null && row.IsChildOf(plate.Rect))
+            || (wrist != null && row.IsChildOf(wrist))
+        )
+            return below;
+        plate.Move(hudRoot, rowRect, Vector2.zero);
+        // Placed by the rect, not ContentBounds: the selected cell's item name (InventoryItemUI.UpdateNameText,
+        // A/InventoryItemUI.cs:227) is text, and its bounds would place the row by the name instead of the frames.
+        var height = rowRect.rect.height * rowRect.localScale.y;
+        rowRect.anchoredPosition = new Vector2(0f, below - RowGap - height * 0.5f);
+        return below - RowGap - height;
     }
 
     /// <summary>The stamina bar finds its affliction segments anywhere under its parent (A/StaminaBar.cs:85), so
@@ -303,18 +332,12 @@ internal sealed class SpectateView
             Object.Destroy(quad);
         }
         if (arrowTexture == null)
+            arrowTexture = GameArrow();
+        if (arrowTexture == null)
             arrowTexture = MakeArrow(128);
         root = new GameObject("PeakXR_SpectateMarks");
         Object.DontDestroyOnLoad(root);
-        for (int i = 0; i < Slots; i++)
-        {
-            iconMats[i] = OnTopTextured(null);
-            icons[i] = UIMaterials
-                .MeshObject("Icon" + i, quadMesh, iconMats[i], root.transform)
-                .transform;
-            icons[i].gameObject.SetActive(false);
-        }
-        var arrowMat = OnTopTextured(arrowTexture);
+        arrowMat = OnTopTextured(arrowTexture);
         next = UIMaterials.MeshObject("Next", quadMesh, arrowMat, root.transform).transform;
         previous = UIMaterials.MeshObject("Previous", quadMesh, arrowMat, root.transform).transform;
         next.gameObject.SetActive(false);
@@ -332,7 +355,68 @@ internal sealed class SpectateView
         return material;
     }
 
-    /// <summary>White upward chevron on a clear background.</summary>
+    /// <summary>The game's side arrow (sprite <c>ArrowSide</c>), found by name once and copied into a small
+    /// mipmapped texture: the source has one mip and may unload with its scene. Null, logged, when it is missing or
+    /// packed in a way a copy cannot map.</summary>
+    private static RenderTexture GameArrow()
+    {
+        foreach (var s in Resources.FindObjectsOfTypeAll<Sprite>())
+        {
+            if (s != null && s.name == "ArrowSide" && s.texture != null)
+            {
+                arrowSprite = s;
+                break;
+            }
+        }
+        if (
+            arrowSprite == null
+            || (
+                arrowSprite.packed
+                && (
+                    arrowSprite.packingMode == SpritePackingMode.Tight
+                    || arrowSprite.packingRotation != SpritePackingRotation.None
+                )
+            )
+        )
+        {
+            Plugin.Log.LogInfo(
+                "[ui.spatial] ArrowSide sprite not found or tightly packed: spectate arrows use the generated chevron"
+            );
+            arrowSprite = null;
+            return null;
+        }
+        var rect = arrowSprite.textureRect;
+        arrowAspect = rect.width / rect.height;
+        // Mipmapped and trilinear like the belt rings: a mipless arrow a few dozen pixels wide read blocky.
+        var rt = new RenderTexture(128, Mathf.Max(1, Mathf.RoundToInt(128f / arrowAspect)), 0)
+        {
+            name = "PeakXR.SpectateArrow",
+            useMipMap = true,
+            autoGenerateMips = true,
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Trilinear,
+            anisoLevel = 4,
+        };
+        CopyArrow(arrowSprite, rt);
+        return rt;
+    }
+
+    /// <summary>Copies just the sprite's rect of its texture into <paramref name="rt"/> (assumption 5's mapping).
+    /// False when the sprite has gone with its scene.</summary>
+    private static bool CopyArrow(Sprite sprite, RenderTexture rt)
+    {
+        if (sprite == null || sprite.texture == null)
+            return false;
+        var tex = sprite.texture;
+        var size = new Vector2(tex.width, tex.height);
+        var rect = sprite.textureRect;
+        var active = RenderTexture.active;
+        Graphics.Blit(tex, rt, rect.size / size, rect.position / size);
+        RenderTexture.active = active;
+        return true;
+    }
+
+    /// <summary>White chevron pointing right (texture +x) on a clear background, like <c>ArrowSide</c>.</summary>
     private static Texture2D MakeArrow(int size)
     {
         // Mipmapped and trilinear like the belt rings: a 32 px arrow without mips read blocky in the headset.
@@ -348,9 +432,9 @@ internal sealed class SpectateView
         {
             for (int x = 0; x < size; x++)
             {
-                // Distance below the chevron's two arms (an upside-down V), an eighth of the texture thick.
-                float u = (x + 0.5f) / size - 0.5f;
-                float v = (y + 0.5f) / size;
+                // Distance behind the chevron's two arms (a >), an eighth of the texture thick.
+                float u = (y + 0.5f) / size - 0.5f;
+                float v = (x + 0.5f) / size;
                 float arm = 0.8f - Mathf.Abs(u) * 1.2f;
                 float a = Mathf.Clamp01(1f - Mathf.Abs(v - arm) * 8f);
                 pixels[y * size + x] = new Color32(255, 255, 255, (byte)(255 * a));

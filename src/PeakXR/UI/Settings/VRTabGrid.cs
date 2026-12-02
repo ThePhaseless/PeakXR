@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Peak.UI.SettingsMenu;
 using PeakXR.Core;
 using PeakXR.UI.Common;
 using TMPro;
@@ -427,7 +428,10 @@ internal static class VRTabGrid
                 localized.SetIndex(id);
             else
                 text.text = title.ToUpperInvariant();
-            text.color = selected ? Color.black : Color.white;
+            // The game's settings text colours: navy on the selected chip's cream, cream on the rail.
+            text.color = selected
+                ? SettingsColors.TextSelectedColor
+                : SettingsColors.TextDefaultColor;
             // Kept at the size the rail's scale was measured for.
             text.enableAutoSizing = false;
             text.textWrappingMode = TextWrappingModes.NoWrap;

@@ -31,12 +31,17 @@ internal sealed partial class SelfTestRunner
             if (VRRun)
             {
                 Skip("vr.30-guide", "ui.guide not active");
+                Skip("vr.30b-practice-offer", "ui.guide not active");
                 Skip("vr.31-practice", "ui.guide not active");
             }
             yield break;
         }
         yield return VRStep("vr.30-guide", 40f, GuideStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
+        yield return VRStep("vr.30b-practice-offer", 20f, PracticeOfferStep());
+        // A timed-out step skips its finally: the offer's modal must not block vr.31.
+        if (Zorro.UI.Modal.Modal.IsOpen)
+            Zorro.UI.Modal.Modal.CloseModal();
         yield return VRStep("vr.31-practice", 300f, PracticeStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
     }
@@ -145,6 +150,91 @@ internal sealed partial class SelfTestRunner
         if (expand != null)
             GuideRows.Click(expand);
         Conclude(fails, notes);
+    }
+
+    /// <summary>
+    /// vr.30b: the practice offer opens in the game's yes/no modal (<see cref="GuideStage.OpenOffer"/>); its Practise
+    /// button answers yes and closes it (ModalButtonsField.cs:22-29). A second modal replacing the offer destroys its
+    /// header (Modal.cs:71), so <see cref="GuideStage.OfferOpen"/> turns false, and no offer opens over it. The test's
+    /// own answers stand in for the real ones, so no practice starts.
+    /// </summary>
+    IEnumerator PracticeOfferStep()
+    {
+        var fails = new List<string>();
+        var notes = new List<string>();
+        bool yes = false,
+            no = false;
+        if (Zorro.UI.Modal.Modal.IsOpen)
+            Zorro.UI.Modal.Modal.CloseModal();
+        try
+        {
+            if (!GuideStage.OpenOffer(() => yes = true, () => no = true))
+            {
+                Fail("OpenOffer refused with no modal open");
+                yield break;
+            }
+            if (!GuideStage.OfferOpen || !Zorro.UI.Modal.Modal.IsOpen)
+                fails.Add(
+                    $"offer not open after OpenOffer (OfferOpen {GuideStage.OfferOpen}, modal open {Zorro.UI.Modal.Modal.IsOpen})"
+                );
+            yield return Wait(0.5f);
+            var root = RootCanvasOf(Zorro.UI.Modal.Modal.Instance);
+            if (root != null)
+                yield return ShotAt("vr-30b-offer", CentreOf(root.transform));
+            else
+                fails.Add("no modal canvas for the shot");
+
+            UnityEngine.UI.Button practise = null;
+            foreach (
+                var b in Zorro.UI.Modal.Modal.Instance.bodyParent.GetComponentsInChildren<UnityEngine.UI.Button>(
+                    false
+                )
+            )
+            {
+                var label = b.GetComponentInChildren<TMPro.TMP_Text>(false);
+                if (label != null && label.text == "Practise")
+                {
+                    practise = b;
+                    break;
+                }
+            }
+            if (practise == null)
+            {
+                Fail("no Practise button in the modal");
+                yield break;
+            }
+            practise.onClick.Invoke();
+            yield return null;
+            if (!yes || no)
+                fails.Add($"Practise answered yes {yes}, no {no}");
+            if (Zorro.UI.Modal.Modal.IsOpen || GuideStage.OfferOpen)
+                fails.Add(
+                    $"modal still open after Practise (open {Zorro.UI.Modal.Modal.IsOpen}, OfferOpen {GuideStage.OfferOpen})"
+                );
+
+            if (!GuideStage.OpenOffer(() => yes = true, () => no = true))
+                fails.Add("OpenOffer refused the second time");
+            Zorro.UI.Modal.Modal.OpenYesNoModal(
+                new Zorro.UI.Modal.DefaultHeaderModalOption("test", "test"),
+                "No",
+                "Yes",
+                null,
+                null
+            );
+            yield return null;
+            yield return null;
+            if (GuideStage.OfferOpen)
+                fails.Add("OfferOpen still true after another modal replaced the offer");
+            if (GuideStage.OpenOffer(() => yes = true, () => no = true))
+                fails.Add("OpenOffer opened over another modal");
+            notes.Add($"Practise answered yes {yes}; offer ownership ends when replaced");
+            Conclude(fails, notes);
+        }
+        finally
+        {
+            if (Zorro.UI.Modal.Modal.IsOpen)
+                Zorro.UI.Modal.Modal.CloseModal();
+        }
     }
 
     /// <summary>vr.31: Practice, the comfort-first rows (turn mode, vignette strength, seated), Start; Play Solo loads the
@@ -440,8 +530,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.125: a hand on the lid of the nearest closed suitcase starts its held open (Luggage is an
     /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). The game's OPEN text shows (cue audit D10) and the hold
-    /// glyph (a ring) is drawn beside it; raising the lid halfway fills the ring as far as the game's own timer
-    /// (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the progress ramp.
+    /// ring (the game's empty track) is drawn beside it; raising the lid halfway fills the game's own ring under the
+    /// label as far as its timer (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the
+    /// progress ramp.
     /// </summary>
     IEnumerator HoldGlyphStep()
     {
@@ -500,7 +591,11 @@ internal sealed partial class SelfTestRunner
                 SetHand(left, at + Vector3.up * (LidGesture.LiftHeight * 0.5f));
             yield return null;
         }
-        float fill = TargetPrompt.HoldFillShown;
+        // The game's own ring under the label (ui.hand) shows the progress; the ring beside OPEN is its empty track.
+        var gameRing = UI.HandWidgets.HandWidgetsRuntime.RingRect;
+        var gameProgress =
+            gameRing != null ? gameRing.GetComponentInChildren<UI_UseItemProgress>(true) : null;
+        float fill = gameProgress != null ? gameProgress.fill.fillAmount : -1f;
         float progress = Mathf.Clamp01(interaction.constantInteractableProgress);
         yield return PromptDrawn("vr-125-hold-glyph-eye");
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
@@ -767,9 +862,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.125: the glyph for <paramref name="verb"/> is drawn where a player looking along
+    /// vr.125: the ring for <paramref name="verb"/> is drawn where a player looking along
     /// <paramref name="gaze"/> can make it out (<see cref="Readable(string, Vector3, Vector3, float, float, Vector3, List{string})"/>):
-    /// its stroke points' larger span as its size, its white stroke's opacity. <c>Drawn</c> alone passes a glyph posed
+    /// its image's larger world side as its size, its drawn opacity. <c>Drawn</c> alone passes a ring posed
     /// off-screen or at zero size.
     /// </summary>
     static string GlyphReadable(string what, PromptVerb verb, Vector3 gaze, List<string> fails)
@@ -780,30 +875,14 @@ internal sealed partial class SelfTestRunner
             fails.Add(what + " not drawn");
             return what + " not drawn";
         }
-        float size = 0f,
-            alpha = 0f;
-        foreach (var line in root.GetComponentsInChildren<LineRenderer>())
-        {
-            if (!line.enabled || line.positionCount < 2)
-                continue;
-            var points = new Vector3[line.positionCount];
-            line.GetPositions(points);
-            var min = points[0];
-            var max = points[0];
-            foreach (var p in points)
-            {
-                min = Vector3.Min(min, p);
-                max = Vector3.Max(max, p);
-            }
-            var t = line.transform;
-            size = Mathf.Max(
-                size,
-                t.TransformVector(max.x - min.x, 0f, 0f).magnitude,
-                t.TransformVector(0f, max.y - min.y, 0f).magnitude
-            );
-            alpha = Mathf.Max(alpha, line.sharedMaterial.color.a * line.startColor.a);
-        }
-        return Readable(what, root.position, root.forward, size, alpha, gaze, fails);
+        var img = root.GetComponent<UnityEngine.UI.Image>();
+        var corners = new Vector3[4];
+        img.rectTransform.GetWorldCorners(corners);
+        float size = Mathf.Max(
+            Vector3.Distance(corners[0], corners[3]),
+            Vector3.Distance(corners[0], corners[1])
+        );
+        return Readable(what, root.position, root.forward, size, Alpha(img), gaze, fails);
     }
 
     /// <summary>The target name is drawn: the game shows it (GUIManager.cs:1076) and ui.spatial has not hidden it.</summary>

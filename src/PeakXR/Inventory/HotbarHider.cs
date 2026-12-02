@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using PeakXR.UI.Spatial;
 using UnityEngine;
 
 namespace PeakXR.Inventory;
@@ -22,13 +21,12 @@ internal static class HotbarHider
     private static bool loggedOwnGroup;
 
     /// <summary>Hides or restores to match <paramref name="hide"/>; cheap to call every frame. While spectating the
-    /// 2D hotbar shows the friend's items (A/GUIManager.cs:1152); it hides only while ui.spatial draws those items
-    /// around the friend's belt instead.</summary>
+    /// 2D hotbar shows the friend's items (A/GUIManager.cs:1152), so it stays.</summary>
     public static void Sync(bool hide)
     {
         var gui = GUIManager.instance;
         if (Character.observedCharacter != Character.localCharacter)
-            hide = SpectateView.BeltShowing;
+            hide = false;
         // (object) check: a GUIManager destroyed with its scene is Unity-null but its groups still need clearing.
         if ((object)hidden != null && (!hide || hidden != gui))
             Restore();
