@@ -1584,8 +1584,11 @@ internal sealed partial class SelfTestRunner
     const float WalkTurnGapInward = 0.12f;
 
     /// <summary>vr.311-walk-mirror: the most the outward walk-turn's gap peak differs between the item in one hand and
-    /// in the other (#183, handedness), both from an untwisted stand: the shoulders' mirror tolerance.</summary>
-    const float WalkTurnMirror = 0.015f;
+    /// in the other (#183, handedness), both from an untwisted stand. 0.015 m came from one run (0.052 against 0.049 m);
+    /// six alone runs on 2026-12-02 (builds 377ea683 to aa7c662a) read 0.002-0.019 m apart, the right hand 0.039-0.061 m
+    /// and the left 0.038-0.053 m, and the step a peak lands on, with or without a new frame, moves it up to 0.008 m
+    /// (#265).</summary>
+    const float WalkTurnMirror = 0.02f;
 
     /// <summary>The last <see cref="WalkTurnItem"/>'s gap peak (m), for the mirror clause.</summary>
     float walkTurnPeak;
