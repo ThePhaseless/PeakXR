@@ -127,7 +127,8 @@ internal sealed partial class SelfTestRunner
                 var eye = space.Camera.transform.position;
                 var ringDeg = space.RingDegrees(eye, skip: true);
                 splashRingDegrees = Mathf.Max(splashRingDegrees, ringDeg);
-                if (ringDeg > 0f)
+                // The resting logo, from 5 s on: the burst before it flashes a big star glow for a moment.
+                if (ringDeg > 0f && clip >= SplashRestSeconds)
                 {
                     space.SkipRingClearance(eye, out var art, out var top, out var lowest);
                     splashRingClear = Mathf.Min(splashRingClear, top - art);
@@ -371,6 +372,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>Least a loading ring may cover from the eye: most of <see cref="LoadingLayout.RingDegrees"/>, which it
     /// misses only by sitting below the eye. The thin ring at 0.12 m drew 2.3 deg, a dot at the horizon.</summary>
     const float MinRingDegrees = LoadingLayout.RingDegrees * 0.8f;
+    const float SplashRestSeconds = 5f;
 
     static void JudgeLook(
         LoadingSpace space,
