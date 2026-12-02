@@ -390,6 +390,12 @@ internal sealed partial class SelfTestRunner
             Fail(F($"setup: stood {stood:0.00} m from the orb (flat), want 0.8"));
             yield break;
         }
+        // The resting controllers reach 0.4 m ahead, 0.1 m short of the row and within 0.2 m of a side orb: hang both
+        // hands at the sides before the check, as vr.127's grip at the side does.
+        HeadFrame(out var eye, out _, out var side);
+        SetHand(true, eye - side * 0.3f + Vector3.down * 0.6f);
+        SetHand(false, eye + side * 0.3f + Vector3.down * 0.6f);
+        yield return null;
         foreach (var mark in room.Marks)
             for (int h = 0; h < 2; h++)
                 if (Vector3.Distance(rig.Hand(h == 0).position, mark.Orb.Position) < 0.2f)
