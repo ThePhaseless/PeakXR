@@ -86,7 +86,8 @@ internal sealed partial class SelfTestRunner
     /// grip climb never latches (<c>climbToggledOn</c>, CharacterClimbing.cs:49, set at :585-588, cleared by
     /// <c>InteractPatches.ClimbHold</c>). A game use press mid-climb neither ends it nor sets <c>lettingGo</c>
     /// (:152-157). After the grip opens, the next grab starts a climb with no use release in between
-    /// (<c>lettingGo</c> would block it at :552 until :109-113).
+    /// (<c>lettingGo</c> would block it at :552 until :109-113). A stale <c>lettingGo</c> seeded with the latch off,
+    /// as flat play leaves it (:152-158, :657), is cleared within a frame and the next grab climbs.
     /// </summary>
     IEnumerator ClimbToggleGripStep()
     {
@@ -144,8 +145,30 @@ internal sealed partial class SelfTestRunner
             yield return GripWall(left);
             regrabbed = stepOk && c.data.isClimbing;
         }
+        // Flat play's leftover (#177): a use press sets lettingGo and StopClimbingRpc clears the latch at once
+        // (CharacterClimbing.cs:152-158, :657). Seeded with the climb over, so the latch is already off.
+        bool staleEnded = false,
+            staleCleared = false,
+            staleRegrabbed = false;
+        if (regrabbed)
+        {
+            yield return GripTo(left, 0f, 0.1f);
+            yield return WaitFor(() => !c.data.isClimbing, grace + 1.5f);
+            staleEnded = !c.data.isClimbing;
+            yield return Wait(0.3f);
+            if (staleEnded)
+            {
+                climbing.Field<bool>("lettingGo").Value = true;
+                // Pre-fix, nothing clears it until a use release: keep it out of the next step.
+                OnRestore(() => climbing.Field<bool>("lettingGo").Value = false);
+                yield return null;
+                staleCleared = !climbing.Field<bool>("lettingGo").Value;
+                yield return GripWall(left);
+                staleRegrabbed = stepOk && c.data.isClimbing;
+            }
+        }
         var note = F(
-            $"game Climb input Toggle; latched during the grip climb {latched}, use press sent {sent}, still climbing 0.5 s after it {held}, lettingGo {lettingGo}; climb ended on opening {ended}; regrab climbed {regrabbed}"
+            $"game Climb input Toggle; latched during the grip climb {latched}, use press sent {sent}, still climbing 0.5 s after it {held}, lettingGo {lettingGo}; climb ended on opening {ended}; regrab climbed {regrabbed}; regrab ended on opening {staleEnded}, stale release cleared {staleCleared}, stale regrab climbed {staleRegrabbed}"
         );
         if (!sent)
             Fail("the injected use press never reached the game's input: " + note);
@@ -159,6 +182,22 @@ internal sealed partial class SelfTestRunner
         {
             if (stepOk)
                 Fail("the next grab did not climb: " + note);
+            else
+                Note(note);
+        }
+        else if (!staleEnded)
+            Fail("opening the grip did not end the second climb: " + note);
+        else if (!staleCleared || !staleRegrabbed)
+        {
+            // An uncleared lettingGo fails GripWall first ("climb did not start"); the note still says why.
+            if (stepOk)
+                Fail(
+                    (
+                        staleCleared
+                            ? "the grab after a stale lettingGo did not climb: "
+                            : "a stale lettingGo from flat play was not cleared: "
+                    ) + note
+                );
             else
                 Note(note);
         }

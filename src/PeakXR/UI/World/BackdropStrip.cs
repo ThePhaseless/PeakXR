@@ -235,6 +235,8 @@ internal static class BackdropStrip
             }
             t.Hidden.RemoveAt(i);
         }
+        // Rescanned under the new UI.MenuPanels (or on the next conversion).
+        t.KeptPanels.Clear();
         if (!panelsOnly)
             t.PendingDimmers.Clear();
         for (int i = 0; i < t.HaloTexts.Count; i++)
@@ -266,6 +268,8 @@ internal static class BackdropStrip
             var role = BackdropRules.Classify(traits, out var rule);
             if (role == BackdropRole.Content || (role == BackdropRole.Panel && !panels))
             {
+                if (role == BackdropRole.Panel && !traits.RowBacking && !t.KeptPanels.Contains(g))
+                    t.KeptPanels.Add(g);
                 RowStripReport.Judged(g, role, rule, panels ? "kept" : "kept, panels shown", parts);
                 continue;
             }
@@ -505,6 +509,7 @@ internal static class BackdropStrip
     private static void Prune(TrackedCanvas t)
     {
         t.Hidden.RemoveAll(h => h.Graphic == null);
+        t.KeptPanels.RemoveAll(g => g == null);
         for (int i = t.HaloTexts.Count - 1; i >= 0; i--)
             if (t.HaloTexts[i] == null)
             {

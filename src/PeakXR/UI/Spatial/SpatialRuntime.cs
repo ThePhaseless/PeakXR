@@ -110,7 +110,6 @@ internal sealed class SpatialRuntime : MonoBehaviour
         wantWrist = ready && UIWorldFeature.Settings.Hud.Value == HudMode.Wrist;
         // Your own status bar stays on your wrist; only a friend's goes on their nameplate.
         SpectateView.ClaimsStatus = friend;
-        SpectateView.BeltShowing = friend;
 
         if (!wantTarget)
             target.Release();
@@ -200,7 +199,6 @@ internal sealed class SpatialRuntime : MonoBehaviour
         alerts.Release();
         wristExtras.Release();
         SpectateView.ClaimsStatus = false;
-        SpectateView.BeltShowing = false;
     }
 
     /// <summary>Rotation that shows a canvas's front to the eye, upright.</summary>

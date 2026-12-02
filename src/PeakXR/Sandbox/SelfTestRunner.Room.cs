@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.UI.Affordances;
 using PeakXR.UI.Guide;
 using PeakXR.VR;
 using UnityEngine;
@@ -318,6 +320,157 @@ internal sealed partial class SelfTestRunner
             LookAtPoint(middle);
         yield return Wait(1.5f);
         yield return Shot("01c-item-room-table");
+    }
+
+    // ---------------------------------------------------------------- vr.617: the start orbs by hand
+
+    /// <summary>The quick pass's time from 0.3 m before the orb to 0.3 m past it: about 0.07 s inside its reach,
+    /// far under its 0.6 s dwell.</summary>
+    const float OrbPassSeconds = 0.25f;
+
+    /// <summary>
+    /// vr.617 (#220): the item room's Light fire orb (<see cref="TouchOrb"/>) fires for a resting hand, never for
+    /// one passing through. Standing 0.5 m behind it, the right hand first sweeps through it in
+    /// <see cref="OrbPassSeconds"/>, which must play no Notice cue at the orb, then rests in it, which must play one
+    /// within 2 s. A filtered run builds the room itself; <see cref="EndRoomLayout"/> closes it, fire included.
+    /// Restock all and Leave are not pressed: Leave closes the room and Restock reloads its tables.
+    /// </summary>
+    IEnumerator OrbPressStep()
+    {
+        var room = ItemRoom.Current;
+        if (room == null)
+        {
+            ItemRoom.Toggle(Character.localCharacter.Center, false);
+            room = ItemRoom.Current;
+            if (room == null)
+            {
+                Fail("the item room did not open (see the refusal in the log)");
+                yield break;
+            }
+            room.KeepAllLoaded = true;
+        }
+        float until = Now + 75f;
+        while (ItemRoom.Current == room && room.Placing && Now < until)
+            yield return null;
+        if (ItemRoom.Current != room || room.Placing)
+        {
+            Fail(
+                ItemRoom.Current != room
+                    ? "the item room closed while building"
+                    : "items still placing after 75 s"
+            );
+            yield break;
+        }
+        TouchOrb orb = null;
+        foreach (var mark in room.Marks)
+            if (
+                mark.Label != null
+                && mark.Label.text.StartsWith("Light fire", StringComparison.Ordinal)
+            )
+                orb = mark.Orb;
+        if (orb == null)
+        {
+            stepSkip = "no Light fire orb";
+            yield break;
+        }
+
+        var rig = VRRig.Instance;
+        var forward = room.Facing * Vector3.forward;
+        // The resting controllers reach 0.4 m ahead at the orbs' height, 0.15 m from the Restock all orb once the head
+        // stands behind Light fire: hang both hands at the sides first (tracking space, so the warp keeps them), as
+        // vr.127's grip at the side does. The drawn hands take a few frames; the settle below covers them.
+        HeadFrame(out var eye, out _, out var side);
+        SetHand(true, eye - side * 0.3f + Vector3.down * 0.6f);
+        SetHand(false, eye + side * 0.3f + Vector3.down * 0.6f);
+        // WarpTo places the body centre, but the view sits on the eye ahead of it (the way the body faced before) and
+        // FaceRoom turns about the head: shift by the level eye offset so the head lands 0.5 m behind the orb (as
+        // SelfTestRunner.Fades.cs places the eye). Unshifted, a filtered run stood 0.86 m off.
+        var eyeOffset = rig.Head.position - Character.localCharacter.Center;
+        eyeOffset.y = 0f;
+        yield return WarpTo(orb.Position - forward * 0.5f - eyeOffset);
+        FaceRoom(orb.Position + forward * 6f);
+        yield return Wait(0.5f);
+        float stood = FlatDistance(rig.Head.position, orb.Position);
+        if (stood > 0.8f)
+        {
+            Fail(F($"setup: stood {stood:0.00} m from the orb (flat), want 0.8"));
+            yield break;
+        }
+        foreach (var mark in room.Marks)
+            for (int h = 0; h < 2; h++)
+                if (Vector3.Distance(rig.Hand(h == 0).position, mark.Orb.Position) < 0.2f)
+                {
+                    string label = mark.Label != null ? mark.Label.text.Split('\n')[0] : "?";
+                    Fail(
+                        F(
+                            $"setup: the {(h == 0 ? "left" : "right")} hand starts in the {label} orb: hand {rig.Hand(h == 0).position}, orb {mark.Orb.Position}, head {rig.Head.position}, Light fire {orb.Position}"
+                        )
+                    );
+                    yield break;
+                }
+
+        // The pass runs along the room's facing; the other orbs stand 0.44 m and 0.88 m to the side of it.
+        var o = rig.Origin.InverseTransformPoint(orb.Position);
+        // A vector, not a direction: the origin carries the world scale, and the pass is in world metres.
+        var axis = rig.Origin.InverseTransformVector(forward);
+        for (int end = 0; end < 2; end++)
+        {
+            var want = o + axis * (end == 0 ? -0.3f : 0.3f);
+            SetHand(false, want);
+            // The scripted pose reaches rig.Hand a frame or two later (one frame read the old pose, 0.45 m off).
+            yield return WaitFor(
+                () =>
+                    Vector3.Distance(rig.Hand(false).position, rig.Origin.TransformPoint(want))
+                    <= 0.01f,
+                0.5f
+            );
+            float off = Vector3.Distance(rig.Hand(false).position, rig.Origin.TransformPoint(want));
+            if (off > 0.01f)
+            {
+                Fail(
+                    F($"setup: the scripted hand does not reach the orb's line (off {off:0.000} m)")
+                );
+                yield break;
+            }
+        }
+
+        bool Fired(float since)
+        {
+            var s = CueLog.Capture.LastSound(CueSound.Notice);
+            return s.At >= since && Vector3.Distance(s.Position.U(), orb.Position) <= 0.1f;
+        }
+
+        // (a) A quick pass fires nothing.
+        float passed = CueMark();
+        float start = Time.unscaledTime;
+        for (float u = 0f; u < 1f; u = (Time.unscaledTime - start) / OrbPassSeconds)
+        {
+            SetHand(false, o + axis * Mathf.Lerp(-0.3f, 0.3f, u));
+            yield return null;
+        }
+        SetHand(false, o + axis * 0.3f);
+        yield return Wait(0.3f);
+        if (Fired(passed))
+        {
+            Fail("a hand passing through the orb fired it");
+            yield break;
+        }
+
+        // (b) A resting hand fires it.
+        float rested = CueMark();
+        SetHand(false, o);
+        yield return Until(
+            () => Fired(rested),
+            2f,
+            "resting a hand in the Light fire orb fired nothing"
+        );
+        if (!stepOk)
+            yield break;
+        float dwell = CueLog.Capture.LastSound(CueSound.Notice).At - rested;
+        stepNote = F(
+            $"rest fired after {dwell:0.00} s, a {OrbPassSeconds:0.00} s pass fired nothing; stood {stood:0.00} m from the orb (flat); fire {(room.FireLit ? "lit" : "out")}"
+        );
+        yield return ShotAt("vr-617-orb", orb.Position);
     }
 
     /// <summary>Turns the view toward <paramref name="world"/>: the rig in VR, the character's look flat.</summary>

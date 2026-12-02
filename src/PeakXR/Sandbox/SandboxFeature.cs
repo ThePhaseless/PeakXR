@@ -7,7 +7,7 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// Creative/test mode (feature id <c>sandbox</c>): unlocks the game's built-in console, adds sandbox
-/// console commands, god mode, item and entity spawning, and a flat IMGUI window, so every item,
+/// console commands (<see cref="SandboxCommands"/>), god mode and item and entity spawning, so every item,
 /// interaction and mob can be exercised in VR and flat. Opt-in via <c>Sandbox.Enabled</c>, and it only acts
 /// offline (see <see cref="SandboxActions.Active"/>). Runs in flat play too.
 /// The actions live in <see cref="SandboxActions"/> so the VR panel can call them later.
@@ -15,7 +15,6 @@ namespace PeakXR.Sandbox;
 public sealed class SandboxFeature : Feature
 {
     internal static ConfigEntry<bool> EnabledEntry;
-    internal static ConfigEntry<KeyCode> WindowKeyEntry;
     internal static ConfigEntry<float> SpawnDistanceEntry;
 
     internal static SandboxDriver Driver { get; private set; }
@@ -37,14 +36,8 @@ public sealed class SandboxFeature : Feature
                     + "Only active offline (Play Solo)."
             )
         );
-        WindowKeyEntry = Plugin.Settings.Bind(
-            "Sandbox",
-            "WindowKey",
-            KeyCode.F7,
-            new ConfigDescription(
-                "Key that toggles the flat sandbox window. Avoid F1 (console), F5 and Insert (other mods)."
-            )
-        );
+        // The flat sandbox window is gone (the game's console covers it): drop its saved key.
+        ConfigMigration.Removed(Plugin.Settings, "Sandbox", "WindowKey");
         SpawnDistanceEntry = Plugin.Settings.Bind(
             "Sandbox",
             "SpawnDistance",
@@ -67,9 +60,6 @@ public sealed class SandboxFeature : Feature
         // (SandboxActions.RunMark); the guards let everything through in a normal run.
         SelfTestProgressGuard.PatchOnce();
 
-        // Optional: the window still works without them, it just cannot free the mouse or block game input.
-        TryPatch(typeof(WindowInputPatch));
-        TryPatch(typeof(WindowCursorPatch));
         // Optional: without it a jump back to a visited segment throws midway (see RespawnPatch).
         try
         {

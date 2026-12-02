@@ -3,7 +3,6 @@ using System.Reflection;
 using HarmonyLib;
 using PeakXR.Framework;
 using Photon.Pun;
-using UnityEngine;
 
 namespace PeakXR.Sandbox;
 
@@ -64,42 +63,5 @@ static class RespawnPatch
             return true;
         __result = new List<PhotonView>();
         return false;
-    }
-}
-
-/// <summary>
-/// While the sandbox window is open the local character gets no input, the way the game's own menus do it.
-/// Target: <c>Character.CanDoInput()</c> (internal, bool), decomp Assembly-CSharp/Character.cs:1754, which feeds
-/// <c>character.input.Sample(...)</c> at CharacterMovement.cs:198.
-/// </summary>
-[HarmonyPatch]
-static class WindowInputPatch
-{
-    static MethodBase TargetMethod() =>
-        GameMember.Method(typeof(Character), "CanDoInput", System.Type.EmptyTypes);
-
-    static void Postfix(Character __instance, ref bool __result)
-    {
-        if (SandboxWindow.IsOpen && __instance.IsLocal)
-            __result = false;
-    }
-}
-
-/// <summary>
-/// Frees the mouse while the sandbox window is open. The game's <c>CursorHandler.Update</c> (decomp
-/// Assembly-CSharp/CursorHandler.cs:11) re-locks the cursor every frame unless one of its own windows is open.
-/// </summary>
-[HarmonyPatch]
-static class WindowCursorPatch
-{
-    static MethodBase TargetMethod() =>
-        GameMember.Method(typeof(CursorHandler), "Update", System.Type.EmptyTypes);
-
-    static void Postfix()
-    {
-        if (!SandboxWindow.IsOpen)
-            return;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
     }
 }

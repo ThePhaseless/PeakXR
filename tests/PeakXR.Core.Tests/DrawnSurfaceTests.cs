@@ -10,12 +10,13 @@ public class DrawnSurfaceTests(ITestOutputHelper output)
     // ---------- synthetic table ----------
 
     /// <summary>A one-item table: a meshless text part, a stick of three spheres on part 1 and an unfitted lid on
-    /// part 2, with the given corruptions.</summary>
+    /// part 2, far-end only when asked, with the given corruptions.</summary>
     static byte[] Table(
         string magic = "PXDS",
-        ushort version = 1,
+        ushort version = 2,
         byte stickRenderer = 1,
-        byte lidRenderer = 2
+        byte lidRenderer = 2,
+        bool farEndOnly = false
     )
     {
         using var ms = new MemoryStream();
@@ -24,6 +25,7 @@ public class DrawnSurfaceTests(ITestOutputHelper output)
         w.Write(version);
         w.Write((ushort)1);
         Str(w, "Stick");
+        w.Write((byte)(farEndOnly ? 1 : 0));
         w.Write((byte)1);
         Floats(w, 0.01f, 0.02f, 0.03f, 0f, 0f, 0f, 1f);
         w.Write((byte)3);
@@ -84,6 +86,7 @@ public class DrawnSurfaceTests(ITestOutputHelper output)
     {
         var e = Assert.Single(Parse(Table())).Value;
         Assert.Equal("Stick", e.Name);
+        Assert.False(e.FarEndOnly);
         Assert.True(e.HasHandR);
         Assert.Equal(new Vector3(0.01f, 0.02f, 0.03f), e.HandRPosition);
         Assert.Equal(Quaternion.Identity, e.HandRRotation);
@@ -117,11 +120,23 @@ public class DrawnSurfaceTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Parse_RejectsBadMagicAndVersion()
+    public void Parse_ReadsAFarEndOnlyEntryWithItsSpheres()
     {
-        Assert.Throws<InvalidDataException>(() => Parse(Table(magic: "PXDT")));
-        Assert.Throws<InvalidDataException>(() => Parse(Table(version: 2)));
+        var e = Assert.Single(Parse(Table(farEndOnly: true))).Value;
+        Assert.True(e.FarEndOnly);
+        Assert.Equal(2, e.Groups.Length);
+        Assert.Equal(3, e.SphereCount);
     }
+
+    [Theory]
+    [InlineData((ushort)1)]
+    [InlineData((ushort)3)]
+    public void Parse_RejectsOtherVersions(ushort version) =>
+        Assert.Throws<InvalidDataException>(() => Parse(Table(version: version)));
+
+    [Fact]
+    public void Parse_RejectsBadMagic() =>
+        Assert.Throws<InvalidDataException>(() => Parse(Table(magic: "PXDT")));
 
     [Fact]
     public void Parse_RejectsEveryTruncationAndTrailingBytes()
@@ -190,16 +205,51 @@ public class DrawnSurfaceTests(ITestOutputHelper output)
 
     // vr.504 judges the knights in full only because they read the table (KnownLeft removed, #254): a table without
     // their spheres brings back the collider's 0.06 m left forearm. The BalloonBunch's move keeps clear of the
-    // forearm limit with no allowance only on the table (item-left-holds.md).
+    // forearm limit with no allowance only on the table (item-left-holds.md). The box chess pieces read their figure,
+    // not the box narrower than it, only with a full entry (#254: on the colliders the shift pulled the left fist into
+    // the figure).
     [Theory]
     [InlineData("C_Knight B")]
     [InlineData("C_Knight W")]
     [InlineData("C_Knight Variant")]
     [InlineData("BalloonBunch")]
+    [InlineData("C_Bishop_m")]
+    [InlineData("C_Bishop_m Variant")]
+    [InlineData("C_Pawn_f")]
+    [InlineData("C_Pawn_f Variant")]
+    [InlineData("C_Queen")]
     public void EmbeddedTable_HasSpheresForEveryItemARemovalReliesOn(string name)
     {
         Assert.True(DrawnSurface.TryGet(name, out var entry), name);
         Assert.True(entry.SphereCount > 0, $"{name}: fingerprint only");
+        Assert.False(entry.FarEndOnly, $"{name}: far end only");
+    }
+
+    // surfaces.py's FAR_END_ONLY: the long items with no full entry whose left hold reads the far end on their spheres
+    // (#263), five ItemMirror items and the two parasols. Any other far-end-only entry would move a far end nothing
+    // measured.
+    [Fact]
+    public void EmbeddedTable_FarEndOnlyNamesAreTheListed()
+    {
+        var listed = new SortedSet<string>(StringComparer.Ordinal)
+        {
+            "C_Knight",
+            "FireWood",
+            "Flag_Plantable_Checkpoint",
+            "Parasol",
+            "Parasol_Roots Variant",
+            "Pepper Berry",
+            "RitualDagger",
+        };
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var e in DrawnSurface.Entries)
+        {
+            if (!e.FarEndOnly)
+                continue;
+            found.Add(e.Name);
+            Assert.True(e.SphereCount > 0, $"{e.Name}: far end only with no spheres");
+        }
+        Assert.Equal(listed, found);
     }
 
     [Fact]
@@ -570,6 +620,26 @@ public class DrawnSurfaceTests(ITestOutputHelper output)
             c[1] + new Vector3(0.05f, 0f, 0f),
             DrawnSurface.FarEnd(c, r, 2, min, max, Vector3.Zero)
         );
+    }
+
+    [Fact]
+    public void FarEnd_ReadsAFarEndOnlyEntrysSpheres()
+    {
+        // The stick's spheres run up y to 1.0 with radius 0.05; its box is wider than the spheres reach.
+        var e = Assert.Single(Parse(Table(farEndOnly: true))).Value;
+        var spheres = e.Groups[0].Spheres;
+        var c = new Vector3[spheres.Length];
+        var r = new float[spheres.Length];
+        for (var i = 0; i < spheres.Length; i++)
+        {
+            c[i] = new Vector3(spheres[i].X, spheres[i].Y, spheres[i].Z);
+            r[i] = spheres[i].W;
+        }
+        var min = new Vector3(-0.1f, -0.1f, -0.1f);
+        var max = new Vector3(0.1f, 1.3f, 0.1f);
+        var end = DrawnSurface.FarEnd(c, r, c.Length, min, max, Vector3.Zero);
+        Assert.Equal(1.05f, end.Y, 1e-3f);
+        Assert.NotEqual(HeldItemShape.FarEnd(min, max, Vector3.Zero), end);
     }
 
     [Fact]

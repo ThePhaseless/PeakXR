@@ -443,6 +443,26 @@ public class BodyPivotTests
     public void TheHeldTwist_OfNoHeading_IsZero(float hips, float torso) =>
         Assert.Equal(Vector2.Zero, BodyPivot.HeldTwist(hips, torso, 0.155f));
 
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void ARigShift_OfNoAngle_IsZero(float turn) =>
+        Assert.Equal(
+            Vector2.Zero,
+            BodyPivot.RigShift(turn, new Vector2(0.3f, 0.1f), Vector2.Zero, Vector2.Zero, Start)
+        );
+
+    [Theory]
+    [InlineData(float.NaN, 10f)]
+    [InlineData(float.PositiveInfinity, 10f)]
+    [InlineData(float.NegativeInfinity, 10f)]
+    [InlineData(10f, float.NaN)]
+    [InlineData(10f, float.PositiveInfinity)]
+    [InlineData(10f, float.NegativeInfinity)]
+    public void ABodyShift_OfNoAngle_IsZero(float delta, float after) =>
+        Assert.Equal(Vector2.Zero, BodyPivot.BodyShift(delta, after, 0.155f));
+
     [Fact]
     public void AStepShift_FromNoHips_IsZero() =>
         Assert.Equal(

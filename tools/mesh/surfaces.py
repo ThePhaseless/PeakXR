@@ -57,6 +57,10 @@ EXCLUDE = {
     "FireWood": "at x1 the table's left forearm reads -0.009 against the right's -0.047 and the wrist 0.080 against 0.115 (mesh alike): vr.504 mirror clauses",
 }
 
+# Item name -> (near p90, near max) gates in place of GATE_NEAR_P90 and GATE_NEAR_MAX: the box chess pieces miss the
+# near gate by under 1 mm at p90 (#254), and on the table their left fist reads the figure the box is narrower than.
+NEAR_GATE_ALLOW = {n: (0.006, 0.026) for n in ("C_Bishop_m", "C_Bishop_m Variant", "C_Pawn_f", "C_Pawn_f Variant", "C_Queen")}
+
 # Item name -> item-frame points added to the near region by the coverage check (U3).
 EXTRA_ANCHORS = {
     # Round 1 (surface_check.py): hold points of the walked main line, drawn at x0.75, beyond 0.35 m of the anchors.
@@ -92,7 +96,15 @@ EXTRA_ANCHORS = {
 
 # Items whose ItemMirror plane comes from the drawn mesh: they always get an entry, fingerprint only when they miss a
 # gate. Must equal Core ItemMirror.FromMesh (src/PeakXR.Core/ItemMirror.cs), which cites this list.
-FROM_MESH = ["Amulet_Clone", "Pepper Berry", "Mushroom Glow", "Shell Big", "C_Knight", "C_Knight B", "C_Knight W", "C_Knight Variant"]
+FROM_MESH = ["Amulet_Clone", "Pepper Berry", "Mushroom Glow", "Shell Big", "C_Knight", "C_Knight B", "C_Knight W", "C_Knight Variant",
+             "Parasol", "Parasol_Roots Variant"]
+
+# Long-axis items with no full entry whose far end the left hold checks (#263), each with a Core ItemMirror plane (the
+# parasols' was listed again after vr.244 read the plain mirror's tip leaning across the hand on these spheres). They
+# keep their spheres in a far-end-only entry, which the runtime reads only for the far end (its gaps read the
+# colliders). Each must be in MIRROR_PLANES; DrawnSurfaceTests pins the set.
+FAR_END_ONLY = ["RitualDagger", "Flag_Plantable_Checkpoint", "FireWood", "C_Knight", "Pepper Berry", "Parasol",
+                "Parasol_Roots Variant"]
 
 # Grow-only: per item, the planes the left hold may mirror across, beyond the three axis planes every item gets
 # (Origin, CentreX, CentreZ as runtime.axis_plane builds them). (normal, d) with n.q = d, item frame, game size.
@@ -118,6 +130,7 @@ MIRROR_PLANES = {
     "Parasol": [_PARASOL_263], "Parasol_Roots Variant": [_PARASOL_263],
     "Backpack": [_PACK_X], "Fannypack": [_PACK_X], "Jetpack": [_PACK_X], "Rocketpack": [_PACK_X],
 }
+assert all(n in MIRROR_PLANES for n in FAR_END_ONLY), "FAR_END_ONLY names a plane MIRROR_PLANES lacks"
 
 # ---------- grip tables, copied at 9681e3e5: re-copy when the Core tables change ----------
 
@@ -470,7 +483,8 @@ def build(args):
                 prot.append(np.where(sh, R, np.where(inside, np.maximum(0.0, R - d), R + d)))
             stats.append(st)
             leaf = "/".join(rends[fitted[k]]["names"]) or name
-            if st["near_p90"] > GATE_NEAR_P90 or st["near_max"] > GATE_NEAR_MAX or st["far_p90"] > GATE_FAR_P90:
+            near_p90, near_max = NEAR_GATE_ALLOW.get(name, (GATE_NEAR_P90, GATE_NEAR_MAX))
+            if st["near_p90"] > near_p90 or st["near_max"] > near_max or st["far_p90"] > GATE_FAR_P90:
                 reasons.append(f"underfill {leaf}: near p90 {mm(st['near_p90'])} max {mm(st['near_max'])}, far p90 {mm(st['far_p90'])} mm")
         for key in ("near_p90", "near_max", "far_p90", "far_max", "int_near_p90", "int_near_max", "int_far_p90", "int_far_max"):
             vals = [s[key] for s in stats if key in s]
@@ -493,7 +507,10 @@ def build(args):
     row["groups"] = len(entry["groups"])
     if reasons:
         row["reason"] = "; ".join(reasons)
-        if name in FROM_MESH:
+        if name in FAR_END_ONLY and fitted_groups and len(entry["groups"]) <= MAX_GROUPS:
+            row["entry"] = "far end only"
+            entry["far_end_only"] = True
+        elif name in FROM_MESH:
             row["entry"] = "fingerprint only"
             entry["groups"] = []
         else:
@@ -619,7 +636,7 @@ def frame_group(i, path, names, M, C, R):
     return {"renderer": i, "path": list(path), "names": list(names), "M": M.tolist(), "unit": unit, "q": q, "s0": s0}
 
 
-# ---------- byte format v1 (DrawnSurface.Parse) ----------
+# ---------- byte format v2 (DrawnSurface.Parse) ----------
 
 def u8(v):
     assert 0 <= v <= 255, v
@@ -640,10 +657,10 @@ def leaf_of(names, item):
 
 
 def encode(entries):
-    out = [b"PXDS", struct.pack("<HH", 1, len(entries))]
+    out = [b"PXDS", struct.pack("<HH", 2, len(entries))]
     assert len(entries) <= 0xFFFF
     for e in entries:
-        out.append(text(e["name"]))
+        out.append(text(e["name"]) + u8(1 if e.get("far_end_only") else 0))
         h = e["hand_r"]
         out.append(u8(1) + struct.pack("<7f", *h["pos"], *h["rot"]) if h else u8(0) + struct.pack("<7f", *[0.0] * 7))
         out.append(u8(len(e["renderers"])))
@@ -692,11 +709,13 @@ def decode(data):
         raise ValueError("bad magic")
     pos = 4
     version, count = take("<HH")
-    if version != 1:
+    if version != 2:
         raise ValueError(f"version {version}")
     entries = []
     for _ in range(count):
         e = {"name": string()}
+        (fo,) = take("<B")
+        e["far_end_only"] = bool(fo)
         has, *pose = take("<B7f")
         e["hand_r"] = {"pos": pose[:3], "rot": pose[3:]} if has else None
         (nr,) = take("<B")
@@ -854,8 +873,12 @@ def main(dump):
                 save_dump(res)
     yes = sum(r["row"]["entry"] == "yes" for r in results)
     fp_only = [r["name"] for r in results if r["row"]["entry"] == "fingerprint only"]
+    far_only = [r["name"] for r in results if r["row"]["entry"] == "far end only"]
     out = [(r["name"], r["row"]["reason"]) for r in results if r["row"]["entry"] == "no"]
-    print(f"{len(entries)} entries ({yes} with spheres, {len(fp_only)} fingerprint only), {len(out)} left out, {len(data)} bytes")
+    print(f"{len(entries)} entries ({yes} with spheres, {len(far_only)} far end only, {len(fp_only)} fingerprint only),"
+          f" {len(out)} left out, {len(data)} bytes")
+    for n in far_only:
+        print(f"  far end only: {n}")
     for n in fp_only:
         print(f"  fingerprint only: {n}")
     for n, why in out:

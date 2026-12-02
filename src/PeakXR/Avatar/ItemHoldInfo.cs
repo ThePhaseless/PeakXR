@@ -646,11 +646,12 @@ internal sealed class ItemHoldInfo
     }
 
     /// <summary>The bound item's end away from <paramref name="from"/> (item frame): on the drawn surface's spheres
-    /// (Core <see cref="DrawnSurface.FarEnd"/>), the drawn box's end when the table cannot be read.</summary>
+    /// (Core <see cref="DrawnSurface.FarEnd"/>), a full entry's or a far-end-only one's (#263: the parasols' and the
+    /// checkpoint flag's box face lies about 0.2 m off the tip), the drawn box's end when the table cannot be read.</summary>
     internal Vector3 FarEndLocal(Vector3 from)
     {
         surface ??= new ItemSurface();
-        return surface.Ready(item)
+        return surface.Ready(item) || surface.FarEndReady(item)
             ? surface.FarEnd(BoundsMin, BoundsMax, from)
             : HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), from.N()).U();
     }

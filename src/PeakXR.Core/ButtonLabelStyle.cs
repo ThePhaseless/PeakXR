@@ -8,8 +8,9 @@ namespace PeakXR.Core;
 /// </summary>
 public static class ButtonLabelStyle
 {
-    /// <summary>Plate opacity behind a label; 0.85 (the menu plate) leaves the cyan name near 3.3:1 over snow.</summary>
-    public const float PlateOpacity = 0.92f;
+    /// <summary>Plate opacity behind a label; on the navy plate 0.85 (the menu plate) leaves the cyan name near 3:1
+    /// over snow, and 0.92 near 4.3:1.</summary>
+    public const float PlateOpacity = 0.95f;
 
     /// <summary>The button name's size relative to its label text.</summary>
     public const float GlyphScale = 1f;

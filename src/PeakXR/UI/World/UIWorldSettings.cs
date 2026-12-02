@@ -180,10 +180,10 @@ internal sealed class UIWorldSettings
             MenuPanels = cfg.Bind(
                 ui,
                 "MenuPanels",
-                false,
-                "Show the game's flat panel backgrounds behind menus (full-screen dimmers stay hidden). Off: "
-                    + "buttons, text and icons float in the world on their own, and text gets a thin outline to stay "
-                    + "readable."
+                true,
+                "Show the game's own panel backgrounds behind menus (full-screen dimmers stay hidden); menus without a "
+                    + "game panel get the PeakXR plate. Off: buttons, text and icons float in the world on their own, "
+                    + "on the plate or with a thin outline."
             ),
             MenuBackplate = cfg.Bind(
                 ui,
@@ -300,8 +300,9 @@ internal sealed class UIWorldSettings
                 "Reticle",
                 ReticleMode.Hand,
                 "Where the aiming reticle is shown. Hand: where your aiming hand points, in the game's shape for what "
-                    + "you can do there (climb, rope, vine, shoot), hidden while a laser, aim line, throw arc or ping "
-                    + "preview shows. Head pins it to your view; Hidden turns it off."
+                    + "you can do there (climb, rope, vine, shoot), at the end of an aim line, throw arc or ping preview while "
+                    + "one shows; hidden while the menu laser or a refused aim shows. Head pins it to your view; "
+                    + "Hidden turns it off."
             ),
 
             PointerHand = cfg.Bind(

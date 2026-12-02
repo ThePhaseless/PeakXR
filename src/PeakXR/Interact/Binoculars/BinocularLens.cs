@@ -15,7 +15,8 @@ namespace PeakXR.Interact.Binoculars;
 /// here a separate camera at the holding hand renders the zoom into a render texture, shown on an unlit quad at
 /// the eyepiece, in front of the eyes once the binoculars are raised to the face, or on a world panel. The
 /// image always comes from the hand-stable camera, never from moving the headset view. Resources exist only
-/// while the local player holds active binoculars in VR. One instance, on a hidden DontDestroyOnLoad host.
+/// while the local player holds active binoculars in VR. The game's binocular overlay feature draws on the lens
+/// image only, never on the eyes. One instance, on a hidden DontDestroyOnLoad host.
 /// </summary>
 [DefaultExecutionOrder(10000)]
 internal sealed class BinocularLens : MonoBehaviour
@@ -79,6 +80,10 @@ internal sealed class BinocularLens : MonoBehaviour
 
     private Action_ShowBinocularOverlay overlay;
     private Item item;
+
+    /// <summary>The game's overlay renderer feature for these binoculars (<see cref="OverlayFeature"/>); on only while
+    /// the lens camera renders.</summary>
+    private ScriptableRendererFeature lensFeature;
 
     /// <summary>The eye end of the binoculars' model in the item's frame (<see cref="EyeEnd"/>).</summary>
     private Vector3 eyeLocal;
@@ -189,11 +194,27 @@ internal sealed class BinocularLens : MonoBehaviour
             main.SetCameraOverride(null);
     }
 
+    /// <summary>The feature the game's manager toggles, found the same way (ItemRenderFeatureManager.cs:31-40). It is
+    /// switched directly: <c>setFeatureActive</c> prints every call (:45), and the lens switches it twice a frame.</summary>
+    private static ScriptableRendererFeature OverlayFeature(ItemRenderFeatureManager manager)
+    {
+        if (manager == null || manager.rend == null)
+            return null;
+        ScriptableRendererFeature found = null;
+        foreach (var feature in manager.rend.rendererFeatures)
+        {
+            if (feature != null && feature.name == manager.featureName)
+                found = feature;
+        }
+        return found;
+    }
+
     private void Track(Action_ShowBinocularOverlay binoculars)
     {
         overlay = binoculars;
         item = ItemOf(binoculars);
         eyeLocal = item != null ? EyeEnd(item) : Vector3.zero;
+        lensFeature = binoculars.isProp ? null : OverlayFeature(binoculars.featureManager);
         placement = Placement.None;
         twistValid = false;
         aimValid = false;
@@ -205,6 +226,9 @@ internal sealed class BinocularLens : MonoBehaviour
     private void Stop()
     {
         Release();
+        if (lensFeature != null)
+            lensFeature.SetActive(false);
+        lensFeature = null;
         overlay = null;
         item = null;
         twistValid = false;
@@ -666,19 +690,28 @@ internal sealed class BinocularLens : MonoBehaviour
         placement = Placement.None;
     }
 
-    // The lens camera must not see its own output (the near-eye quad can sit inside its frustum).
+    // The lens camera must not see its own output (the near-eye quad can sit inside its frustum). The game's overlay
+    // feature is on for this camera only: URP reads isActive when it builds each camera's passes, so the eyes stay clear.
     private static void OnBeginCamera(ScriptableRenderContext context, Camera camera)
     {
         var lens = instance;
-        if (lens != null && lens.quadRenderer != null && camera == lens.lensCam)
+        if (lens == null || camera != lens.lensCam)
+            return;
+        if (lens.quadRenderer != null)
             lens.quadRenderer.enabled = false;
+        if (lens.lensFeature != null)
+            lens.lensFeature.SetActive(true);
     }
 
     private static void OnEndCamera(ScriptableRenderContext context, Camera camera)
     {
         var lens = instance;
-        if (lens != null && lens.quadRenderer != null && camera == lens.lensCam)
+        if (lens == null || camera != lens.lensCam)
+            return;
+        if (lens.quadRenderer != null)
             lens.quadRenderer.enabled = true;
+        if (lens.lensFeature != null)
+            lens.lensFeature.SetActive(false);
     }
 
     private void OnDestroy()

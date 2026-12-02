@@ -47,6 +47,12 @@ internal sealed partial class SelfTestRunner
     int splashShots;
     int splashCamMask = -1;
     float splashLuma = -1f;
+    float splashRingDegrees;
+    float splashRingClear = float.MaxValue,
+        splashArtDeg = -90f,
+        splashRingTopDeg,
+        splashArtClip;
+    string splashArtName = "none";
     bool splashInkReleased;
     ParticleSystemRenderer[] splashRenderers;
     int[] splashVisible;
@@ -118,6 +124,25 @@ internal sealed partial class SelfTestRunner
             if (vr && space != null && space.Shown && space.Look == LoadingLook.Splash)
             {
                 splashShownFrames++;
+                var eye = space.Camera.transform.position;
+                var ringDeg = space.RingDegrees(eye, skip: true);
+                splashRingDegrees = Mathf.Max(splashRingDegrees, ringDeg);
+                // The resting logo, from 5 s on: the burst before it flashes a big star glow for a moment.
+                if (ringDeg > 0f && clip >= SplashRestSeconds)
+                {
+                    space.SkipRingClearance(eye, out var art, out var top, out var lowest);
+                    splashRingClear = Mathf.Min(splashRingClear, top - art);
+                    splashRingTopDeg = top;
+                    if (art > splashArtDeg)
+                    {
+                        splashArtDeg = art;
+                        splashArtClip = clip;
+                        splashArtName =
+                            lowest != null
+                                ? $"'{lowest.name}' {lowest.GetType().Name} rect {lowest.rectTransform.rect.size} a {lowest.color.a * lowest.canvasRenderer.GetInheritedAlpha():0.00} sprite '{(lowest is Image { sprite: { } sp } ? sp.name : "-")}'"
+                                : "none";
+                    }
+                }
                 if (splashCam != null)
                     splashCamMask = splashCam.cullingMask;
                 int mask = space.Camera.cullingMask;
@@ -180,7 +205,14 @@ internal sealed partial class SelfTestRunner
             + $"{(per.Length > 0 ? per.ToString() : "no particle systems")}; splash camera mask {splashCamMask}; "
             + $"shots {splashShots} (filed under the step running then); clock {splashClock ?? "none"}; "
             + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
-            + $"ink released {splashInkReleased}";
+            + $"ink released {splashInkReleased}; game ring {LoadingSpace.GameRing}, "
+            + F(
+                $"skip ring {splashRingDegrees:0.0} deg, its top {splashRingTopDeg:0.0} deg under the eye, "
+            )
+            + F(
+                $"visible art down to {splashArtDeg:0.0} deg at {splashArtClip:0.0} s ({splashArtName}), "
+            )
+            + F($"least clearance {splashRingClear:0.0} deg");
         if (!splashFound)
             SetupSkip("the boot splash was over before the watch started");
         else if (!Setting("UI.Loading", "LoadingSpace", true))
@@ -193,6 +225,12 @@ internal sealed partial class SelfTestRunner
             Fail("the loading space never showed the splash look: " + note);
         else if (total == 0)
             Fail("no splash particle rendered through the loading camera: " + note);
+        else if (!LoadingSpace.GameRing)
+            Fail("the skip ring draws the generated ring, not the game's UI_Ring_Thin: " + note);
+        else if (splashRingDegrees < MinRingDegrees)
+            Fail(F($"the skip ring is under {MinRingDegrees:0.0} deg from the eye: ") + note);
+        else if (splashRingClear < 0f)
+            Fail("the skip ring covers the splash logo: " + note);
         else
             stepNote = note;
     }
@@ -269,6 +307,10 @@ internal sealed partial class SelfTestRunner
             fails,
             notes
         );
+        // The progress ring takes the game's UI_Ring_Thin; the generated ring is only the fallback.
+        notes.Add($"game ring {LoadingSpace.GameRing}");
+        if (!LoadingSpace.GameRing)
+            fails.Add("the progress ring draws the generated ring, not the game's UI_Ring_Thin");
         Conclude(fails, notes);
     }
 
@@ -327,6 +369,11 @@ internal sealed partial class SelfTestRunner
             fails.Add($"{type}: load or loading space still up 15 s after the hold");
     }
 
+    /// <summary>Least a loading ring may cover from the eye: most of <see cref="LoadingLayout.RingDegrees"/>, which it
+    /// misses only by sitting below the eye. The thin ring at 0.12 m drew 2.3 deg, a dot at the horizon.</summary>
+    const float MinRingDegrees = LoadingLayout.RingDegrees * 0.8f;
+    const float SplashRestSeconds = 5f;
+
     static void JudgeLook(
         LoadingSpace space,
         LoadingScreen.LoadingScreenType type,
@@ -347,6 +394,12 @@ internal sealed partial class SelfTestRunner
         );
         if (space.Look != want)
             fails.Add($"{type}: look {space.Look}, expected {want}");
+        float ring = space.RingDegrees(space.Camera.transform.position, skip: false);
+        line.Append(F($", progress ring {ring:0.0} deg"));
+        if (ring < MinRingDegrees)
+            fails.Add(
+                F($"{type}: progress ring {ring:0.0} deg from the eye, under {MinRingDegrees:0.0}")
+            );
         if (want == LoadingLook.White ? luma <= 0.6f : luma >= 0.15f)
             fails.Add(F($"{type}: clear luma {luma:0.00}"));
         if (space.FloorShown != LoadingLooks.HasFloor(want))

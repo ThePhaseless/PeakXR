@@ -78,7 +78,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.258-stick-lunge", 30f, StickLungeStep());
         yield return Restoring("vr.47-climb-deny-reach", 30f, ClimbDenyReachStep());
         yield return Restoring("vr.47b-free-hand-pocket", 25f, FreeHandPocketStep());
-        yield return Restoring("vr.460-point-at-item", 25f, PointAtItemStep());
+        yield return Restoring("vr.460-point-at-item", 45f, PointAtItemStep());
         yield return Restoring("vr.602-point-pickup", 130f, PointPickupStep());
         yield return Restoring("vr.47e-arrive-in-closed-grip", 30f, ArriveInClosedGripStep());
         yield return Restoring("vr.238-grip-toggle-item", 25f, GripToggleItemStep());
@@ -111,7 +111,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.44b-handle-rest", 30f, HandleRestStep());
         yield return Restoring("vr.44d-hammer-spike", 40f, HammerSpikeStep());
         yield return Restoring("vr.267-piton-close-wall", 40f, PitonCloseWallStep());
-        yield return Restoring("vr.44f-spike-second-slot", 30f, SpikeSecondSlotStep());
+        yield return Restoring("vr.44f-spike-second-slot", 40f, SpikeSecondSlotStep());
         yield return Restoring("vr.44e-item-hand-no-hang", 35f, ItemHandNoHangStep());
         yield return Restoring("vr.55-handle-occupied", 30f, HandleOccupiedStep());
         yield return Restoring("vr.56-fragile-piton", 40f, FragilePitonStep());
@@ -1741,6 +1741,10 @@ internal sealed partial class SelfTestRunner
     /// on the ground, past the grab radius and inside the game's interact reach. Ping is a button now, so the pointed
     /// interact runs at once (no wait for a trigger squeeze, <c>GripIntent.DeferPointedInteract</c> is gone): the hand
     /// takes the Apple within 2 s and no ping goes out (<c>PointPinger._timeLastPinged</c>, PointPinger.cs:68-71).
+    /// Then it drops that Apple and takes a second one seated, staged as vr.239 is (the head 0.45 m below standing, the
+    /// seated height recalibrated), under the same rule (#128). The seated phase takes a pointed Apple on level ground
+    /// (<see cref="FaceOpenGround"/> needs ground within 0.4 m of the feet); a thin item on lower ground stays a
+    /// headset check on #128.
     /// </summary>
     IEnumerator PointAtItemStep()
     {
@@ -1778,113 +1782,198 @@ internal sealed partial class SelfTestRunner
             }
         }
         yield return Wait(0.6f);
-        // Past the grab radius, inside the game's 2 m interact reach: only a pointed interact could take it. Set
-        // on the ground, then held where it rests (issue #55: dropped from body height it rolled 1-3 m on before the
-        // aim, which then met the ground or the player's own body).
-        var spot = GroundAhead(PingAppleOut);
-        if (!SandboxActions.SpawnItemAt(apple, spot))
+        // Written by PointedTake: its verdict (the failure or the note), the ground under the rested Apple and the
+        // pointing hand in tracking space when the grip closed.
+        bool ok = false;
+        string verdict = null;
+        float groundY = float.NaN;
+        var handAt = Vector3.zero;
+        yield return PointedTake();
+        if (!ok)
         {
-            Fail(SandboxActions.LastMessage);
+            Fail("standing: " + verdict);
             yield break;
         }
-        var go = SandboxActions.LastSpawned;
-        spawned.Add(go);
-        var item = go != null ? go.GetComponent<Item>() : null;
-        yield return RestWithinReach(
-            item,
-            spot,
-            PingAppleOut - 0.3f,
-            PingAppleOut + 0.3f,
-            PingAppleOut
-        );
-        if (item == null)
+        string standing = verdict;
+        // The standing Apple goes before the seated take, so that one has a single candidate: the sweep removes the
+        // dropped Apple, which HandSetup's snapshot (Hands.cs:186) never saw.
+        yield return DropHeld();
+        if (!stepOk)
+            yield break;
+        Despawn();
+        SweepNewItems();
+        var setting = ComfortConfig.SeatedSetting;
+        if (setting == null || rig.SeatedMode)
         {
-            Fail("spawned Apple has no Item");
+            Note(
+                "standing: "
+                    + standing
+                    + "; seated phase not run: "
+                    + (setting == null ? "player.locomotion not installed" : "run already seated")
+            );
             yield break;
         }
-        bool left = false;
-        // Aim with the hand open first, then check the hand's own aim line meets the Apple before the grip closes: a
-        // line that meets the ground first (run 58, runs 65-66 "meets Ground") makes the game's interact and its
-        // sphere-cast fallback stop there (Interaction.cs:214-241). Once blocked, the hand rises 0.25 m and aims at
-        // the upper half instead.
-        var aim = CentreOf(item);
-        var firstAim = aim;
-        var originAtAim = rig.Origin.position;
-        yield return PingCooldownOver(pinger);
-        Script(left).TriggerTouch = false;
-        Script(left).Trigger = 0f;
-        HandBesideHead(left);
-        for (float until = Now + 0.5f; Now < until; )
+        // vr.239's staging (Body.cs SeatedReachStep): the head 0.45 m below standing, then seated mode recalibrates.
+        float eye = RigMath.TrackedEyeHeight(rig.HeightOffset);
+        HeadFrame(out var head, out _, out _);
+        var rot = VRInput.HeadRotation;
+        OnRestore(() =>
         {
-            AimHand(rig, left, aim);
-            yield return null;
-        }
-        float raise = 0f;
-        string lineMeets = AimLineMeets(rig, left, item, aim);
-        if (lineMeets != null)
+            setting.Value = false;
+            ReleaseHead();
+        });
+        ScriptHead(new Vector3(head.x, eye - 0.45f, head.z), rot);
+        yield return null;
+        float before = rig.HeightOffset;
+        setting.Value = true;
+        yield return WaitFor(() => rig.HeightOffset > before + 0.3f, 3f);
+        if (rig.HeightOffset <= before + 0.3f)
         {
-            aim = TopOf(item);
-            raise = 0.25f;
-            Script(left).Position += Vector3.up * raise;
-            for (float until = Now + 0.4f; Now < until; )
-            {
-                AimHand(rig, left, aim);
-                yield return null;
-            }
-            string again = AimLineMeets(rig, left, item, aim);
-            if (again != null)
-            {
-                Fail(
-                    // Issue #55: an Apple that rolled after it was aimed at, or a view that moved, shows here.
-                    F(
-                        $"the pointing hand's aim line never met the Apple (centre: {lineMeets}; raised, at its top: {again}; the Apple moved {Vector3.Distance(CentreOf(item), firstAim):0.00} m since first aimed at, the view {Vector3.Distance(rig.Origin.position, originAtAim):0.00} m, the aim line {Vector3.Angle(rig.Aim(left).forward, aim - rig.Aim(left).position):0.0} deg off the aim point; {StanceNote()}): the step would prove nothing"
-                    )
-                );
-                yield break;
-            }
-        }
-        // The precondition that makes the step mean something: a pointed interact could reach the Apple. The hand's
-        // ray is the game's distance less the hand's offset from the head (InteractPatches.Raycasts), and the sphere
-        // cast behind it starts half its area out and reaches its area past the end (Interaction.cs:241).
-        var pointFrom = rig.Aim(left);
-        var interaction = Interaction.instance;
-        float rayReach =
-            pointFrom != null && interaction != null
-                ? interaction.distance
-                    - Vector3.Distance(EyeNow(), pointFrom.position)
-                    + 1.5f * interaction.area
-                : 0f;
-        float toApple =
-            pointFrom != null ? Vector3.Distance(pointFrom.position, aim) : float.MaxValue;
-        if (toApple >= rayReach)
-        {
+            // A take at standing height would pass as seated and prove nothing for #128.
             Fail(
                 F(
-                    $"the Apple lies {toApple:0.00} m from the pointing hand, past the pointed interact's {rayReach:0.00} m: nothing could pick it up, the step would prove nothing"
+                    $"seated: setup: seated height did not recalibrate in 3 s (offset {before:0.00} -> {rig.HeightOffset:0.00} m)"
                 )
             );
             yield break;
         }
-        float pingBefore = Interact.Ping.PingInput.LastPinged(pinger);
-        float closedAt = Now;
-        yield return GripTo(left, 1f, 0.1f);
-        // Still pointing at it while the interact lands, as a player does.
-        for (float until = Now + 2f; Now < until && !Holding(apple); )
+        float seatedEye = RigMath.TrackedEyeHeight(rig.HeightOffset);
+        float virtualFloor = seatedEye - HeightCalibration.DefaultStandingEyeHeight;
+        if (!FaceOpenGround(c, rig))
         {
-            AimHand(rig, left, aim);
-            yield return null;
+            Fail("seated: no open, level ground 1.2 m ahead in any direction");
+            yield break;
         }
-        bool taken = Holding(apple);
-        float tookFor = Now - closedAt;
-        bool pinged = Interact.Ping.PingInput.LastPinged(pinger) != pingBefore;
-        var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
-        var note = F(
-            $"Apple {toApple:0.00} m from the pointing hand (ray {rayReach:0.00} m): taken {taken} {tookFor:0.00} s after the grip closed, pinged {pinged}, hovered {(hovered is UnityEngine.Object o && o != null ? o.name : "nothing")}, aim hand {PeakXR.Interact.PhysicalInteraction.AimHand}, {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
-        );
-        if (!taken || pinged)
-            Fail("a pointed grip with the thumb lifted did not interact cleanly: " + note);
+        yield return Wait(0.6f);
+        yield return PointedTake();
+        // groundY and handAt are only set once the Apple rested and the grip closed: an early failure has no figure.
+        string over = float.IsNaN(groundY)
+            ? ""
+            : F(
+                $", the ground at the Apple {groundY - rig.Origin.TransformPoint(new Vector3(handAt.x, virtualFloor, handAt.z)).y:0.00} m over the virtual floor"
+            );
+        string seated = F($"seated eye {seatedEye:0.00} m{over}; {verdict}");
+        if (!ok)
+            Fail("seated: " + seated);
         else
-            Note(note);
+            Note("standing: " + standing + "; seated: " + seated);
+
+        // Spawns an Apple 1.2 m out, rests it, aims the right hand at it, checks the aim can reach it, then closes the
+        // pointing grip. Sets ok and verdict (the failure, or the note) instead of failing the step itself.
+        IEnumerator PointedTake()
+        {
+            ok = false;
+            groundY = float.NaN;
+            // Past the grab radius, inside the game's 2 m interact reach: only a pointed interact could take it. Set
+            // on the ground, then held where it rests (issue #55: dropped from body height it rolled 1-3 m on before
+            // the aim, which then met the ground or the player's own body).
+            var spot = GroundAhead(PingAppleOut);
+            if (!SandboxActions.SpawnItemAt(apple, spot))
+            {
+                verdict = SandboxActions.LastMessage;
+                yield break;
+            }
+            var go = SandboxActions.LastSpawned;
+            spawned.Add(go);
+            var item = go != null ? go.GetComponent<Item>() : null;
+            yield return RestWithinReach(
+                item,
+                spot,
+                PingAppleOut - 0.3f,
+                PingAppleOut + 0.3f,
+                PingAppleOut
+            );
+            if (item == null)
+            {
+                verdict = "spawned Apple has no Item";
+                yield break;
+            }
+            bool left = false;
+            // Aim with the hand open first, then check the hand's own aim line meets the Apple before the grip
+            // closes: a line that meets the ground first (run 58, runs 65-66 "meets Ground") makes the game's
+            // interact and its sphere-cast fallback stop there (Interaction.cs:214-241). Once blocked, the hand rises
+            // 0.25 m and aims at the upper half instead.
+            var aim = CentreOf(item);
+            var firstAim = aim;
+            var originAtAim = rig.Origin.position;
+            yield return PingCooldownOver(pinger);
+            Script(left).TriggerTouch = false;
+            Script(left).Trigger = 0f;
+            // The standing take leaves this grip closed: open it, or the close below makes no press edge.
+            yield return GripTo(left, 0f, 0.1f);
+            yield return null;
+            HandBesideHead(left);
+            for (float until = Now + 0.5f; Now < until; )
+            {
+                AimHand(rig, left, aim);
+                yield return null;
+            }
+            float raise = 0f;
+            string lineMeets = AimLineMeets(rig, left, item, aim);
+            if (lineMeets != null)
+            {
+                aim = TopOf(item);
+                raise = 0.25f;
+                Script(left).Position += Vector3.up * raise;
+                for (float until = Now + 0.4f; Now < until; )
+                {
+                    AimHand(rig, left, aim);
+                    yield return null;
+                }
+                string again = AimLineMeets(rig, left, item, aim);
+                if (again != null)
+                {
+                    // Issue #55: an Apple that rolled after it was aimed at, or a view that moved, shows here.
+                    verdict = F(
+                        $"the pointing hand's aim line never met the Apple (centre: {lineMeets}; raised, at its top: {again}; the Apple moved {Vector3.Distance(CentreOf(item), firstAim):0.00} m since first aimed at, the view {Vector3.Distance(rig.Origin.position, originAtAim):0.00} m, the aim line {Vector3.Angle(rig.Aim(left).forward, aim - rig.Aim(left).position):0.0} deg off the aim point; {StanceNote()}): the step would prove nothing"
+                    );
+                    yield break;
+                }
+            }
+            // The precondition that makes the step mean something: a pointed interact could reach the Apple. The
+            // hand's ray is the game's distance less the hand's offset from the head (InteractPatches.Raycasts), and
+            // the sphere cast behind it starts half its area out and reaches its area past the end
+            // (Interaction.cs:241).
+            var pointFrom = rig.Aim(left);
+            var interaction = Interaction.instance;
+            float rayReach =
+                pointFrom != null && interaction != null
+                    ? interaction.distance
+                        - Vector3.Distance(EyeNow(), pointFrom.position)
+                        + 1.5f * interaction.area
+                    : 0f;
+            float toApple =
+                pointFrom != null ? Vector3.Distance(pointFrom.position, aim) : float.MaxValue;
+            if (toApple >= rayReach)
+            {
+                verdict = F(
+                    $"the Apple lies {toApple:0.00} m from the pointing hand, past the pointed interact's {rayReach:0.00} m: nothing could pick it up, the step would prove nothing"
+                );
+                yield break;
+            }
+            float pingBefore = Interact.Ping.PingInput.LastPinged(pinger);
+            float closedAt = Now;
+            groundY = SolidBottom(item);
+            handAt = rig.Hand(left).localPosition;
+            yield return GripTo(left, 1f, 0.1f);
+            // Still pointing at it while the interact lands, as a player does.
+            for (float until = Now + 2f; Now < until && !Holding(apple); )
+            {
+                AimHand(rig, left, aim);
+                yield return null;
+            }
+            bool taken = Holding(apple);
+            float tookFor = Now - closedAt;
+            bool pinged = Interact.Ping.PingInput.LastPinged(pinger) != pingBefore;
+            var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+            var note = F(
+                $"Apple {toApple:0.00} m from the pointing hand (ray {rayReach:0.00} m): taken {taken} {tookFor:0.00} s after the grip closed, pinged {pinged}, hovered {(hovered is UnityEngine.Object o && o != null ? o.name : "nothing")}, aim hand {PeakXR.Interact.PhysicalInteraction.AimHand}, {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+            );
+            ok = taken && !pinged;
+            verdict = ok
+                ? note
+                : "a pointed grip with the thumb lifted did not interact cleanly: " + note;
+        }
     }
 
     /// <summary>The centre of an item's first solid collider's bounds (its pivot when it has none).</summary>
@@ -2107,9 +2196,11 @@ internal sealed partial class SelfTestRunner
     /// vr.44d (external review #7): hammering a climbing spike is faster than holding. Holding the use button with the
     /// spike aimed at the test wall starts the game's cast; the free hand strikes the preview <c>HammerStrikes</c>
     /// times. The spike goes in sooner than the item's hold time, but no sooner than the cap
-    /// (<see cref="HammerCast.MaxSpeedup"/>). With every strike in before the cap, the striking hand shows the white
-    /// KeepHolding hold ring until the spike goes in (<see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason, out Vector3)"/>),
-    /// and that hand stays quiet since the cast began: no refusal reason, ring or pulse.
+    /// (<see cref="HammerCast.MaxSpeedup"/>). While the cast fills, the game's own cast ring shows over a hand
+    /// (<see cref="UI.HandWidgets.HandWidgetsRuntime.RingHand"/> 0 or 1 with <c>climbingSpikeCastProgress</c> &gt; 0;
+    /// not checked when <c>HandWidgets.ProgressRing</c> is not Hand), the striking hand draws no PeakXR hover cue
+    /// (<see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason)"/>), and that hand stays quiet since the cast
+    /// began: no refusal reason, ring or pulse.
     /// </summary>
     IEnumerator HammerSpikeStep()
     {
@@ -2233,8 +2324,32 @@ internal sealed partial class SelfTestRunner
             yield return LetGoAll(c);
             yield break;
         }
+        // Until the spike goes in, the game's cast ring fills over a hand (HandWidgets moves it there) and the
+        // striking hand draws no PeakXR hover cue of its own. Sampled from the cast's start: a spike that goes in
+        // during the strikes leaves the wait below no frame. RingHand 2 (on the HUD) counts as missing: the ring
+        // widget was not found or not moved, and the hand shows nothing.
+        var ringSettings = UI.HandWidgets.HandWidgetsFeature.Settings;
+        bool ringDue =
+            ringSettings != null && ringSettings.Ring.Value == UI.HandWidgets.RingPlacement.Hand;
+        bool sawCastRing = false;
+        int ringSeen = -1;
+        var hoverSeen = DenyReason.None;
+        bool sawHover = false;
+        void SampleCast()
+        {
+            int ring = UI.HandWidgets.HandWidgetsRuntime.RingHand;
+            if (ring >= 0)
+                ringSeen = ring;
+            sawCastRing |= ring is 0 or 1 && c.refs.items.climbingSpikeCastProgress > 0f;
+            if (!sawHover && AffordanceRuntime.HoverDrawn(free, out var hover))
+            {
+                sawHover = true;
+                hoverSeen = hover;
+            }
+        }
         // The aim line should leave the drawn piton's blade and end on the ghost (tester: "not where I aim").
         yield return Shot("vr-44d-piton-blade");
+        SampleCast();
         int needed = tools.HammerStrikes;
         for (int i = 0; i < needed && Interact.Tools.SpikeHammer.Casting; i++)
         {
@@ -2246,14 +2361,13 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.05f);
             // 0.45 m in 0.12 s: a strike at about 3.7 m/s into the wall.
             yield return MoveTo(free, () => point, 0.12f);
+            SampleCast();
             yield return null;
+            SampleCast();
         }
         int strikes = Interact.Tools.SpikeHammer.Strikes;
         string swing = Interact.Tools.SpikeHammer.LastSwing;
         float earliest = castTime / HammerCast.MaxSpeedup;
-        // KeepHolding is due only when the strikes beat the cap: the cast still fills, at the capped pace.
-        bool holdDue = strikes >= needed && Now - started < earliest - 0.2f;
-        bool sawHold = false;
         for (
             float until = Now + castTime + 1f;
             Now < until
@@ -2261,9 +2375,7 @@ internal sealed partial class SelfTestRunner
 
         )
         {
-            sawHold |=
-                AffordanceRuntime.HoverDrawn(free, out var hover, out _)
-                && hover == DenyReason.KeepHolding;
+            SampleCast();
             yield return null;
         }
         float took = Now - started;
@@ -2282,7 +2394,7 @@ internal sealed partial class SelfTestRunner
         Script(holdLeft).Trigger = 0f;
         var note =
             F(
-                $"{strikes} of {needed} strikes: placed {placed} after {took:0.00} s (hold {castTime:0.00} s, cap {earliest:0.00} s); hold ring {(holdDue ? (sawHold ? "shown" : "missing") : "not due")}; last {swing};"
+                $"{strikes} of {needed} strikes: placed {placed} after {took:0.00} s (hold {castTime:0.00} s, cap {earliest:0.00} s); cast ring {(!ringDue ? "not on a hand by setting" : sawCastRing ? "shown" : "missing")} (RingHand {ringSeen}); hover cue {(sawHover ? hoverSeen.ToString() : "none")}; last {swing};"
             ) + press;
         if (!placed)
             Fail("the hammered spike was not placed: " + note);
@@ -2290,8 +2402,12 @@ internal sealed partial class SelfTestRunner
             Fail("hammering was not faster than holding: " + note);
         else if (took < earliest - 0.15f)
             Fail("hammering beat the cap: " + note);
-        else if (holdDue && !sawHold)
-            Fail("no white KeepHolding ring on the striking hand while the cast filled: " + note);
+        else if (ringDue && !sawCastRing)
+            Fail(
+                "the game's cast ring did not show over a hand while the spike cast filled: " + note
+            );
+        else if (sawHover)
+            Fail("the striking hand drew a PeakXR hover cue during the cast: " + note);
         else if (!quiet)
             Fail($"the striking hand got a refusal during the cast ({loud}): " + note);
         else
@@ -2303,7 +2419,9 @@ internal sealed partial class SelfTestRunner
     /// vr.44f: spikes in two slots and the second one drawn. Vanilla places only from the first spike slot
     /// (climbingSpikeSelected, CharacterItems.cs:102-112, :935-946), so the press at a wall in range does nothing;
     /// SpikeCue refuses it as <see cref="DenyReason.CantUse"/> (a kept refusal, no tint) with the ring on the first spike's
-    /// belt slot. No cast starts and both spikes stay.
+    /// belt slot. No cast starts and both spikes stay. Then the slide (#129): one shove along the wall and one raw press
+    /// once the body moves at 1 m/s. A NoWall with the hold pose on and the wall in reach, a silent press with the hold
+    /// pose on, or a cast fails; a shove too weak or a body that fell notes "not run"/"not judged" and leaves #129 open.
     /// </summary>
     IEnumerator SpikeSecondSlotStep()
     {
@@ -2428,9 +2546,129 @@ internal sealed partial class SelfTestRunner
         else if (cast || spikesAfter != spikesBefore)
             Fail("the refused press still cast or spent a spike: " + note);
         else
+        {
             Note(note);
+            yield return Slide();
+        }
         yield return LetGoAll(c);
+
+        // #129's own stance: one shove along the wall, one raw press once the body slides at SlideSpeed or more.
+        IEnumerator Slide()
+        {
+            for (float until = Now + 0.4f; Now < until; )
+            {
+                AimHeldAt(rig, left, face);
+                yield return null;
+            }
+            int spikes = c.data.climbingSpikeCount;
+            var along = Vector3.Cross(Vector3.up, wallFace.normal).normalized;
+            c.RPCA_AddForceAtPosition(along * SlideShove, c.Center, 2f);
+            float peak = 0f;
+            bool pressed = false;
+            for (float until = Now + 1f; Now < until && !pressed; )
+            {
+                AimHeldAt(rig, left, face);
+                yield return null;
+                peak = Mathf.Max(peak, c.data.avarageVelocity.magnitude);
+                pressed = c.data.avarageVelocity.magnitude >= SlideSpeed;
+            }
+            int before = Affordance.Count;
+            float speed = c.data.avarageVelocity.magnitude;
+            float control = c.data.currentRagdollControll;
+            bool grounded = c.data.isGrounded;
+            float falling = c.data.fallSeconds;
+            bool pose = Interact.HandAim.HoldPoseOn(c);
+            var arms = AvatarPoseDriver.Of(c);
+            float weight = arms != null ? arms.ArmWeight : 0f;
+            HeldRay(rig, left, out var from, out var dir);
+            bool slideCast = false;
+            if (pressed)
+            {
+                StartCoroutine(TrackPressAim(rig, left, before));
+                Affordance.ResetGate();
+                Script(left).TriggerTouch = true;
+                Script(left).Trigger = 1f;
+                for (float until = Now + 0.6f; Now < until; )
+                {
+                    AimHeldAt(rig, left, face);
+                    yield return null;
+                    slideCast |= Interact.Tools.SpikeHammer.Casting;
+                    peak = Mathf.Max(peak, c.data.avarageVelocity.magnitude);
+                }
+                Script(left).Trigger = 0f;
+                Script(left).TriggerTouch = false;
+            }
+            bool refused = pressed && Affordance.Count > before && Affordance.LastLeft == left;
+            var reason = Affordance.LastReason;
+            if (refused)
+            {
+                // TrackPressAim's sample is the refused frame's.
+                (pose, weight, from, dir) = (pressHoldPose, pressArmWeight, pressFrom, pressDir);
+            }
+            float wall = wallCollider.Raycast(new Ray(from, dir), out var wallHit, 3f)
+                ? wallHit.distance
+                : float.PositiveInfinity;
+            yield return WaitFor(() => c.data.currentRagdollControll > 0.9f, 4f);
+            yield return Wait(0.5f);
+            slideCast |= Interact.Tools.SpikeHammer.Casting;
+            int spikesLeft = c.data.climbingSpikeCount;
+            string detail = F(
+                $"shove {SlideShove:0} along {along}, peak {peak:0.00} m/s; at the press {speed:0.00} m/s, control {control:0.00}, grounded {grounded}, falling {falling:0.00} s, hold pose {pose}, arm weight {weight:0.00}, from {from} along {dir}, wall {wall:0.00} m (reach {range:0.00} m); refusal {(refused ? reason.ToString() : "none")}, spikes {spikes} then {spikesLeft}, cast {slideCast}"
+            );
+            if (slideCast || spikesLeft != spikes)
+                Fail("slide: the press cast or spent a spike: " + detail);
+            else if (!pressed)
+                Note(
+                    note
+                        + F(
+                            $"; slide phase not run: shove reached {peak:0.00} m/s (#129 still open)"
+                        )
+                );
+            else if (control < 0.9f)
+                Note(
+                    note
+                        + F(
+                            $"; slide not judged: body fell (control {control:0.00}) (#129 still open)"
+                        )
+                );
+            else if (refused && reason == DenyReason.NoWall && pose && wall <= range)
+                Fail(
+                    F(
+                        $"slide: NoWall at a wall {wall:0.00} m away while sliding {speed:0.00} m/s, hold pose True (#129): "
+                    ) + detail
+                );
+            else if (refused && reason == DenyReason.NoWall)
+                Note(
+                    note
+                        + F(
+                            $"; slide: NoWall with hold pose {pose} / wall {wall:0.00} m: the rule working; "
+                        )
+                        + detail
+                );
+            else if (refused && reason == DenyReason.CantUse)
+                Note(
+                    note
+                        + F(
+                            $"; slide: CantUse at {speed:0.00} m/s (hold pose {pose}, arms {weight:0.00}): the NoWall cue ruled out for a slide; "
+                        )
+                        + detail
+                );
+            else if (!refused && pose)
+                Fail("slide: the press gave no cue: " + detail);
+            else if (!refused)
+                Note(note + "; slide: no cue, hold pose False; " + detail);
+            else
+                Note(
+                    note + F($"; slide: {reason} at {speed:0.00} m/s (hold pose {pose}); ") + detail
+                );
+        }
     }
+
+    /// <summary>vr.44f's slide shove: vr.149's heavy knock (Body.cs:1245).</summary>
+    const float SlideShove = 450f;
+
+    /// <summary>The body speed at which vr.44f's slide phase presses (#129's NoWall came at about 2 m/s).</summary>
+    const float SlideSpeed = 1f;
 
     /// <summary>How long vr.44f's stance must stay <see cref="Settled"/> before the press.</summary>
     const float SettledFor = 0.25f;
@@ -3319,11 +3557,19 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(left, () => hold, 0.5f);
         yield return WaitFor(() => ClimbHover.Drawn(left), 1f);
         bool drawn = ClimbHover.Drawn(left);
+        // The ring is the game's own reticle sprite while a HUD exists (ClimbHover.GameLook).
+        var gui = GUIManager.instance;
+        var reticle =
+            gui != null && gui.reticleDefaultImage != null && gui.reticleDefaultImage.sprite != null
+                ? gui.reticleDefaultImage.sprite.texture
+                : null;
+        var ringTexture = ClimbHover.GameTexture(left);
+        bool gameLook = reticle != null && ringTexture == reticle;
         // Height of the ring over the wall's plane: lifted clear of rough rock (ClimbHover.Lift).
         float lift = Vector3.Dot(ClimbHover.Position(left) - wallFace.point, wallFace.normal);
         yield return Feel(left, CueFeel.Contact, mark, 0.5f);
         string contact =
-            $"{cueNote} (ring off the wall {drawnBefore}, lifted {lift * 100f:0.0} cm)";
+            $"{cueNote} (ring off the wall {drawnBefore}, lifted {lift * 100f:0.0} cm, texture {(ringTexture != null ? ringTexture.name : "none")} vs reticle {(reticle != null ? reticle.name : "none")})";
         yield return ExpectNoCue(left, mark, 0f);
         yield return GripTo(left, 1f, 0.1f);
         yield return WaitFor(() => c.data.isClimbing, 2f);
@@ -3342,6 +3588,8 @@ internal sealed partial class SelfTestRunner
             Fail("no chalk ring under the open hand: " + note);
         else if (lift < ClimbHover.Lift - 0.005f)
             Fail("the chalk ring sits too close to the rock: " + note);
+        else if (!gameLook)
+            Fail("the climb ring is not drawn with the game reticle sprite: " + note);
         else if (!climbed)
             Fail($"grip did not climb: {note}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}");
         else if (!gone)

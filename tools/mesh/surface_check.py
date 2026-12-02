@@ -301,7 +301,8 @@ def one(name):
         row[f"mesh_fails_{tag}"] = "; ".join(f"{k} +{v:.3f}" for k, v in h["excess"].items() if v > 0)
     extra = None
     if entry != "yes":
-        row["action"] = "colliders (" + ("fingerprint only" if entry == "fingerprint only" else "no entry") + "): unchanged"
+        row["action"] = ("colliders, far end on the table (far end only)" if entry == "far end only" else
+                         "colliders (" + ("fingerprint only" if entry == "fingerprint only" else "no entry") + ")") + ": unchanged"
         for k in ("shift_across", "depth_across"):
             c["it"].__dict__.pop(k, None)
         return row, {"c": c, "t": t}
@@ -565,7 +566,7 @@ def main(names):
         src = "table" if r.get("entry") == "yes" else "colliders"
         it = runtime.load(n, src)
         m, sh, info = it.fit(named=PARASOL_263)
-        sph = it.sph if src == "table" else None
+        sph = it.sph if src == "table" or it.far_only else None
         end_rt = far_end_spheres(sph, it.lo, it.hi, it.gripR)
         rt = dict(turns=runtime.turns_end(PARASOL_263, it.gripR, end_rt), deep=info["col_depth_left"] > info["limit"],
                   flips=flips(it, m, sh, end_rt))
@@ -573,10 +574,13 @@ def main(names):
         dp = os.path.join(DATA, "surfaces", n + ".npz")
         end_d = far_end_spheres(np.load(dp)["spheres"] if os.path.exists(dp) else None, it.lo, it.hi, it.gripR)
         hyp = dict(turns=runtime.turns_end(PARASOL_263, it.gripR, end_d), flips=flips(it, m, sh, end_d))
-        un = res["c"] if src == "colliders" else res["t"]
+        un = hold(n, src, unlisted=True)  # once listed, res["c"] is the named fit, not the rule
         un_ok = not un["clauses"] and not flips(un["it"], un["mirror"], un["shift"], end_rt)
         add = not un_ok and not rt["turns"] and not rt["deep"] and not rt["flips"]
-        v = (f"{'STAYS UNLISTED' if not add else 'ADD'} ({src}): unlisted rule {un['info']['kind']} vr.504 {list(un['clauses'].values()) or 'ok'};"
+        # Listed after the in-game vr.244 (#263): its sideways read of the plain mirror's tip crosses the hand, which
+        # flips() (grip-frame signs) does not see.
+        verdict = "LISTED" if n in runtime.NAMED else "ADD" if add else "STAYS UNLISTED"
+        v = (f"{verdict} ({src}): unlisted rule {un['info']['kind']} vr.504 {list(un['clauses'].values()) or 'ok'};"
              f" #263 plane far end {np.round(end_rt, 3)} turns {rt['turns']} deep {rt['deep']} ({info['col_depth_left']:.3f}/{info['limit']:.3f}) flips {rt['flips'] or 'none'};"
              f" with the gate-failed spheres the far end would be {np.round(end_d, 3)}, turns {hyp['turns']}, flips {hyp['flips'] or 'none'}")
         r["parasol"] = v
@@ -585,7 +589,7 @@ def main(names):
     say("far ends (vr.244 on the final plane, box face against the table's far point):")
     added = []
     for n, (r, res) in by.items():
-        if res is None or r.get("entry") != "yes" or n in excluded:
+        if res is None or r.get("entry") not in ("yes", "far end only") or n in excluded:
             continue
         h = final[n][0] if n in final else res["t"]
         it = h["it"]
@@ -603,10 +607,10 @@ def main(names):
         if n not in by or by[n][1] is None:
             continue
         r, res = by[n]
-        if r.get("entry") != "yes":
+        if r.get("entry") not in ("yes", "far end only"):
             v = "no entry: unchanged"
         else:
-            it = runtime.load(n, "table")
+            it = runtime.load(n, "table" if r.get("entry") == "yes" else "colliders")
             it.fit()
             lost = []
             for k in ("Origin", "CentreX", "CentreZ"):

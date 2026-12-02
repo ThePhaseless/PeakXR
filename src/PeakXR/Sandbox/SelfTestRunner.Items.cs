@@ -3173,8 +3173,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.595: the ritual dagger (<c>rightHandOnly</c>, Item.cs:115) in each hand as the holding hand. The game
     /// joins only its right hand to it (CharacterItems.cs:648, CharacterAnimations.cs:353); PeakXR's weld takes the
     /// holding hand whichever it is. In each hand: a first-person shot of the hold for the side-by-side check, then the
-    /// bare trigger of that hand refused with the whole CantUse cue on that hand (3.1.0 gives the dagger no main use,
-    /// <c>Item.CanUsePrimary</c>, Item.cs:797-817), the dagger kept with nothing spent.</summary>
+    /// bare trigger of that hand refused with the CantUse buzz (CantUse is haptic-only, CueBudget.HapticOnly) on that
+    /// hand (3.1.0 gives the dagger no main use, <c>Item.CanUsePrimary</c>, Item.cs:797-817), the dagger kept with
+    /// nothing spent.</summary>
     IEnumerator DaggerBothHandsStep()
     {
         var prefab = FindItem(new List<Item>(SandboxActions.Items), "RitualDagger");
@@ -3202,7 +3203,7 @@ internal sealed partial class SelfTestRunner
             LookAtHand(left);
             yield return GlanceSettled(1f);
             yield return ShotNow($"vr-595-dagger-{(left ? "left" : "right")}");
-            yield return PressAndExpect(left, DenyReason.CantUse);
+            yield return PressAndExpect(left, DenyReason.CantUse, buzz: true);
             if (!stepOk)
             {
                 failNote = $"{(left ? "left" : "right")} hand: {failNote}";

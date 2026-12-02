@@ -296,7 +296,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         string note =
-            $"{pulses} of {pattern.Length} refusal pulses delivered, {Interact.Haptics.Dropped} dropped by priority in all";
+            $"{pulses} of {pattern.Length} refusal pulses delivered, {Interact.Haptics.Dropped} dropped (priority or same-frame merge) in all";
         if (cut != null)
             Fail(cut + "; " + note);
         else if (pulses != pattern.Length)

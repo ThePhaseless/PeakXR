@@ -46,7 +46,7 @@ internal static class HeldItemScale
     }
 
     /// <summary>True while <paramref name="item"/>'s parts are drawn smaller (between the headset render's begin and
-    /// end): its colliders are scaled then, so nothing should measure it.</summary>
+    /// end): its parts (colliders and drawn surface) are scaled then, so nothing should measure it.</summary>
     internal static bool Scaled(Item item) => applied && ReferenceEquals(item, bound);
 
     /// <summary>Where a world point on <paramref name="item"/> is drawn: pulled toward its grip by
@@ -61,7 +61,7 @@ internal static class HeldItemScale
     }
 
     /// <summary>The inverse of <see cref="ToVisual"/>: where on the item at game size a point by its drawn shape
-    /// lies, so a test against its colliders matches what is drawn.</summary>
+    /// lies, so a test against the drawn surface at game size matches what is drawn.</summary>
     public static Vector3 FromVisual(Item item, Vector3 world)
     {
         float f = Factor(item);

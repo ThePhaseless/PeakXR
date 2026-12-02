@@ -18,6 +18,8 @@ public sealed class UIWorldFeature : Feature
     protected internal override void Install()
     {
         Settings = UIWorldSettings.Bind(Plugin.Settings);
+        // Menus show the game's own panels now; a config saved with the old default moves once.
+        ConfigMigration.FromOldDefault(Settings.MenuPanels, false);
         Settings.MenuPanels.SettingChanged += (_, _) => WorldCanvases.OnMenuPanelsChanged();
         Settings.MenuBackplate.SettingChanged += (_, _) =>
         {

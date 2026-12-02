@@ -192,3 +192,73 @@ public class HoldToConfirmTests
         Assert.True(h.Update(0.3f, held: true));
     }
 }
+
+public class LoadingRingTests
+{
+    static readonly LoadingLayout Art = new(0.001f, 1.6f, 1.5f);
+
+    [Fact]
+    public void OldSizedRing_SitsWhereTheOldOneDid()
+    {
+        Assert.Equal(1.4f, Art.RingCenter(0.12f), 4);
+        Assert.Equal(0.15f, new LoadingLayout(0.001f, 0.4f, 0.1f).RingCenter(0.12f), 4);
+    }
+
+    [Theory]
+    [InlineData(0.12f)]
+    [InlineData(0.42f)]
+    public void Ring_StaysUnderTheArt(float size) =>
+        Assert.True(Art.RingCenter(size) + size * 0.5f <= Art.ContentBottom - 0.04f + 1e-4f);
+
+    [Fact]
+    public void BigRing_StaysClearOfTheFloor()
+    {
+        var low = new LoadingLayout(0.001f, 0.6f, 0.3f);
+        Assert.True(low.RingCenter(0.42f) - 0.21f >= 0.09f - 1e-4f);
+    }
+
+    static float RingSize(float distance) =>
+        2f * distance * MathF.Tan(LoadingLayout.RingDegrees * 0.5f * MathF.PI / 180f);
+
+    static LoadingLayout UnderLogo(float eye, float distance) =>
+        new(0.001f, eye, LoadingLayout.UnderEye(eye, LoadingLayout.SplashLogoDegrees, distance));
+
+    [Fact]
+    public void SplashLogo_CoversTheMeasuredRestingLogo() =>
+        // vr.05c on 2026-12-02: the resting LandCrab rect ends 18.8 deg under the eye.
+        Assert.True(LoadingLayout.SplashLogoDegrees >= 18.8f);
+
+    [Theory]
+    [InlineData(1.7f)]
+    [InlineData(1.6f)]
+    [InlineData(1.2f)]
+    public void SplashRing_SitsUnderTheLogoAndOverTheFloor(float eye)
+    {
+        var size = RingSize(LoadingLayout.SplashRingDistance);
+        var layout = UnderLogo(eye, LoadingLayout.SplashRingDistance);
+        var centre = layout.RingCenter(size);
+        Assert.True(centre + size * 0.5f <= layout.ContentBottom + 1e-4f);
+        Assert.True(centre - size * 0.5f >= 0.09f - 1e-4f);
+    }
+
+    [Fact]
+    public void SplashRing_AtThePanelDistance_WouldCoverTheLogoForASeatedEye()
+    {
+        const float panel = 2.95f;
+        var size = RingSize(panel);
+        var layout = UnderLogo(1.2f, panel);
+        Assert.True(layout.RingCenter(size) + size * 0.5f > layout.ContentBottom);
+    }
+
+    [Fact]
+    public void UnderEye_AtTheEyesLevel_IsTheEye() =>
+        Assert.Equal(1.6f, LoadingLayout.UnderEye(1.6f, 0f, 1.5f), 4);
+
+    [Fact]
+    public void ProgressRing_ReadsAtThePanelDistance()
+    {
+        // HEAD drew a 0.12 m ring at ~2.95 m: 2.3 deg, about 12 px in the eye shot. The floor is over three times that.
+        Assert.True(LoadingLayout.RingDegrees >= 7f);
+        Assert.True(LoadingLayout.RingDegrees <= 10f);
+    }
+}

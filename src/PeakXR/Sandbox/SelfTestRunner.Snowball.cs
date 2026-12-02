@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using HarmonyLib;
+using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
@@ -28,6 +29,7 @@ internal sealed partial class SelfTestRunner
             60f,
             GripRingShotsStep("vr.580b-grip-ring-shots-snow", "snow")
         );
+        yield return VRStep("vr.580c-menu-panels-snow", 45f, MenuPanelsSnowCheck());
         yield return WarpBack();
     }
 
@@ -225,9 +227,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.581: a ground snowball grown past <c>maxScaleToPickUp</c> (Snowball.cs:70) blocks interaction
-    /// (<c>item.blockInteraction</c>, Snowball.cs:176-177), so the grip is refused as in vanilla, and PeakXR adds no
-    /// cue on that hand (TooHeavy is retired by the cue audit: the ball that stays put is the answer). The scale is set
-    /// once <c>ItemScaleSyncer.InitScale</c> has run from both Starts
+    /// (<c>item.blockInteraction</c>, Snowball.cs:176-177), so the grip is refused as in vanilla, and that hand
+    /// gets the haptic-only Too heavy deny (#211: before, the grab search skipped the ball and said nothing). The
+    /// scale is set once <c>ItemScaleSyncer.InitScale</c> has run from both Starts
     /// (ItemScaleSyncer.cs:21-42, Snowball.cs:124-148), which would overwrite an earlier value; the syncer's Update
     /// applies it to the transform (ItemScaleSyncer.cs:44-70), which grows the physics sphere. The mass stays light:
     /// <c>UpdateMass</c> runs only on a state change or a snowy growth (Snowball.cs:234-265, :303-304). A Character-layer
@@ -360,7 +362,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         // The window counts from the mark, which is before the reach and the 1 s hold check.
-        yield return ExpectNoCue(left, mark, 0f);
+        yield return ExpectBuzz(left, DenyReason.TooHeavy, mark);
         Note(note);
     }
 }

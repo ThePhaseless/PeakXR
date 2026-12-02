@@ -10,8 +10,9 @@ namespace PeakXR.UI.World;
 /// game's crosshair is hidden in VR, and testers missed what it told them (the default aim point, spike, rope, vine,
 /// ladder, reach, grasp, boost, kick, climb jump, a shootable item's aim). The aiming hand is the one that uses: the
 /// held item's (along its barrel or two-hand axis, <see cref="HandAim.TryHeld"/>), else the primary use hand
-/// (<see cref="PhysicalInteraction.UseHandLeft"/>). It stands aside while another VR aim cue shows, so the hand
-/// never carries two.
+/// (<see cref="PhysicalInteraction.UseHandLeft"/>). An aimed tool's line, a throw arc and the ping preview feed it
+/// their end point (<see cref="Feed"/>), so the game's own reticle marks where they end instead of a PeakXR dot. It
+/// stands aside for the menu laser and for a refused aim, whose red end dot says "can't".
 /// </summary>
 internal static class HandReticle
 {
@@ -20,22 +21,38 @@ internal static class HandReticle
 
     private static readonly RaycastHit[] hits = new RaycastHit[16];
 
-    /// <summary>The menu laser, an aimed tool's line, a throw arc or the ping preview is drawn now.</summary>
-    public static bool OtherCue =>
-        LaserPointer.Showing
-        || AimReticle.Showing
-        || ThrowAimCue.Dots > 0
-        || PingPreview.DotShown
-        || PingPreview.RayDots > 0;
+    private static Vector3 fed;
+    private static int fedFrame = -10;
 
-    /// <summary>The aimed point this frame. False with no local character, an untracked aiming hand or another aim
-    /// cue on show. Allocation-free.</summary>
+    /// <summary>The menu laser or a refused aim's red end dot is drawn now.</summary>
+    public static bool OtherCue => LaserPointer.Showing || AimReticle.Red || PingPreview.DotRed;
+
+    /// <summary>The game reticle stands at the hand (UI.HUD.Reticle Hand, applied to a HUD), so an aim cue feeds it its
+    /// end point and leaves out its own dot.</summary>
+    public static bool Takes =>
+        HudSplit.ReticleRoot != null && UIWorldFeature.Settings.Reticle.Value == ReticleMode.Hand;
+
+    /// <summary>An aim cue's end point this frame. The cues and the reticle all pose in LateUpdate in no set order,
+    /// so a point fed last frame still counts.</summary>
+    public static void Feed(Vector3 end)
+    {
+        fed = end;
+        fedFrame = Time.frameCount;
+    }
+
+    /// <summary>The aimed point this frame: a fed aim end, else the aiming hand's ray. False with no local character,
+    /// an untracked aiming hand or another aim cue on show. Allocation-free.</summary>
     public static bool TryPoint(out Vector3 point)
     {
         point = default;
         var c = Character.localCharacter;
         if (c == null || OtherCue)
             return false;
+        if (Time.frameCount - fedFrame <= 1)
+        {
+            point = fed;
+            return true;
+        }
         var held = c.data.currentItem;
         Vector3 origin;
         Quaternion rotation;

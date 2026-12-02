@@ -60,6 +60,9 @@ internal static class TextHalo
     // nothing; at most four clones per game font material, so it never needs pruning.
     private static readonly HashSet<int> cloneIds = new();
 
+    // The game's own "SDF Shadow" preset per source material id (null: none loaded when first asked).
+    private static readonly Dictionary<int, Material> presets = new();
+
     /// <summary>Gives <paramref name="text"/> a halo material. Returns the material it had, or null when
     /// nothing changed (no SDF underlay support, or already outlined or underlaid).</summary>
     public static Material Apply(TMP_Text text)
@@ -74,6 +77,13 @@ internal static class TextHalo
             return null;
         var c = text.color;
         var light = BackdropRules.NeedsLightHalo(c.r, c.g, c.b);
+        // Light text takes the game's own shadow preset where its font has one; Unity's == also sees a destroyed one.
+        var preset = light ? null : GamePreset(source);
+        if (preset != null)
+        {
+            text.fontSharedMaterial = preset;
+            return source;
+        }
         var tight = text.fontSize < TightFontSize || text.characterSpacing < 0f;
         var key = (source.GetInstanceID(), light, tight);
         if (!clones.TryGetValue(key, out var halo) || halo == null)
@@ -89,6 +99,42 @@ internal static class TextHalo
         }
         text.fontSharedMaterial = halo;
         return source;
+    }
+
+    /// <summary>The game's own dark underlay for light text: a loaded material named "SDF Shadow" on the same font
+    /// atlas with the underlay on. Searched once per source material (FindObjectsOfTypeAll walks every material), and
+    /// the result, found or not, is cached and logged.</summary>
+    /// <remarks>shortcut: a preset not loaded at the first ask stays unused for that font; search again per scene if
+    /// the title's text misses it.</remarks>
+    private static Material GamePreset(Material source)
+    {
+        var id = source.GetInstanceID();
+        if (presets.TryGetValue(id, out var cached))
+            return cached;
+        Material found = null;
+        var atlas = source.HasProperty(ShaderUtilities.ID_MainTex) ? source.mainTexture : null;
+        if (atlas != null)
+            foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+                if (
+                    // The asset itself: TMP's per-text "(Instance)" and hidden stencil ("Masking ID") copies
+                    // share its name start, atlas and keyword, and come and go with their texts.
+                    m.hideFlags == HideFlags.None
+                    && m.name.EndsWith("SDF Shadow", System.StringComparison.Ordinal)
+                    && m.HasProperty(ShaderUtilities.ID_MainTex)
+                    && m.mainTexture == atlas
+                    && m.IsKeywordEnabled(UnderlayOn)
+                )
+                {
+                    found = m;
+                    break;
+                }
+        presets[id] = found;
+        Plugin.Log.LogInfo(
+            found != null
+                ? $"[ui] text halo: {source.name} uses the game's {found.name}"
+                : $"[ui] text halo: no game SDF Shadow preset for {source.name}, PeakXR halo instead"
+        );
+        return found;
     }
 
     /// <summary>Gives a material this mod owns the halo, in place: the underlay where the shader declares it, else

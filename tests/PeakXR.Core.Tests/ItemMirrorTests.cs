@@ -44,6 +44,20 @@ public class ItemMirrorTests
     }
 
     [Fact]
+    public void TheParasol_MirrorsAcrossItsStemAndHook()
+    {
+        // The plain mirror tilts the stem across the hand (vr.244 on the table's far end, #263) and curls the hook the
+        // other way: the plane holds the stem (the mesh's long axis) and the hook.
+        var stem = Vector3.Normalize(new Vector3(0.108f, 0.951f, -0.290f));
+        foreach (var name in new[] { "Parasol", "Parasol_Roots Variant" })
+        {
+            Assert.True(ItemMirror.TryGet(name, out var plane));
+            Assert.True(MathF.Abs(Vector3.Dot(plane.Normal, stem)) < 0.02f, name);
+            Assert.True(ItemMirror.FromMesh(name), name);
+        }
+    }
+
+    [Fact]
     public void EveryListedPlane_KeepsTheItemsFront()
     {
         // A plane across the front would show the player another side in the left hand (#254: Amulet_Clone's earlier
@@ -64,10 +78,6 @@ public class ItemMirrorTests
     [InlineData("Napberry")]
     [InlineData("Winterberry Yellow")]
     [InlineData("Compass")]
-    // Its mesh plane through the stem and hook moved vr.244's far-end box point across the hand, and no shot showed the
-    // hook (item-left-holds.md).
-    [InlineData("Parasol")]
-    [InlineData("Parasol_Roots Variant")]
     public void ItemsALeanShowedOtherwise_AreLeftToTheColliders(string name) =>
         // Their collider-measured leaning planes showed the profile or hid the leaf in the left hand (review sheets,
         // #254); Amulet_Clone now has its mesh plane, which holds its face in the plane.
@@ -109,6 +119,7 @@ public class ItemMirrorRulesTests
     [InlineData("FireWood", -0.20f, -0.45f, -0.17f, 0.34f, 0.47f, 0.12f, 0.20f, 0.08f, -0.08f)]
     // The mesh-measured planes, with the prefab's drawn box and Hand_R from the UnityPy extraction (tools/mesh/extract.py;
     // item-grab-shapes.csv has the same Hand_R and the vertex bounds).
+    [InlineData("Parasol", -0.31f, -0.27f, -0.56f, 0.26f, 1.54f, 0.17f, 0.10f, 0.11f, -0.12f)]
     [InlineData("Pepper Berry", -0.23f, -0.61f, -0.34f, 0.28f, 0.14f, 0.22f, 0.14f, -0.34f, -0.27f)]
     [InlineData(
         "Mushroom Glow",

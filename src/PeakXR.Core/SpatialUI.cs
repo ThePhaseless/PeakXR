@@ -460,6 +460,14 @@ public static class ControllerLabels
             _ => "STICK",
         };
 
+    /// <summary>The main prompt's button name: a trigger that routes to the mouth or face says so, because the bare
+    /// press is refused there and the label must not promise it.</summary>
+    public static string MainGlyph(VRControl control, TriggerUse route) =>
+        control != VRControl.Trigger ? Glyph(control)
+        : route == TriggerUse.Mouth ? "TO MOUTH"
+        : route == TriggerUse.Gesture ? "TO FACE"
+        : Glyph(control);
+
     /// <summary>The finger rests on <paramref name="control"/> (capacitive touch). Never the grip: the fingers wrap
     /// it whenever an item is held.</summary>
     public static bool Touched(VRControl control, ControlTouch touch) =>

@@ -18,6 +18,25 @@ public readonly struct LoadingLayout
     /// <summary>Lowest the art may come to the room floor, in metres.</summary>
     public const float FloorMargin = 0.25f;
 
+    /// <summary>The progress and skip rings' size from the eye. The game's thin ring at the old 0.12 m drew 2.3 degrees
+    /// (about 12 px of the eye shot, where the bar it replaced ran 100 px): too small to tell a load is running.</summary>
+    public const float RingDegrees = 8f;
+
+    /// <summary>Gap between the art's bottom and the ring's top, and least room under the ring, in metres: the old
+    /// 0.12 m ring sat 0.1 m under the art and never lower than 0.15 m.</summary>
+    private const float RingGap = 0.04f;
+    private const float RingFloor = 0.09f;
+
+    /// <summary>How far out the splash's skip ring stands, in metres. The splash logo reaches about 19 degrees under
+    /// the eye; at the panel distance a ring that far down would hit the floor limit and ride back up into the logo,
+    /// while this near the same angular ring fits between the logo and the floor.</summary>
+    public const float SplashRingDistance = 1.5f;
+
+    /// <summary>Degrees under the eye's level of the resting splash logo's bottom (its LandCrab image rect, measured by
+    /// vr.05c at 18.8 on 2026-12-02). The canvas is centred on the eye, so this holds at any eye height; the logo
+    /// grows to it after the splash is adopted, so it cannot be measured then.</summary>
+    public const float SplashLogoDegrees = 19f;
+
     /// <summary>Panel scale: metres per canvas unit.</summary>
     public readonly float MetersPerUnit;
 
@@ -43,6 +62,16 @@ public readonly struct LoadingLayout
         ContentBottom = contentBottom;
         CenterX = centerX;
     }
+
+    /// <summary>Height above the floor of the centre of a ring <paramref name="size"/> metres across: its top just under
+    /// the art, its bottom clear of the floor.</summary>
+    public float RingCenter(float size) =>
+        MathF.Max(ContentBottom - RingGap - size * 0.5f, RingFloor + size * 0.5f);
+
+    /// <summary>Height above the floor of the point <paramref name="degrees"/> under the eye's level,
+    /// <paramref name="distance"/> out.</summary>
+    public static float UnderEye(float eyeHeight, float degrees, float distance) =>
+        eyeHeight - distance * MathF.Tan(degrees * MathF.PI / 180f);
 
     /// <summary>Canvas point (<paramref name="x"/>, <paramref name="y"/>) straight ahead at
     /// <paramref name="eyeHeight"/>: the flight screen centres its globe, not its art, so the globe and the sky behind

@@ -349,7 +349,12 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
         else
             VRFade.Clear(fadeOwner);
         RigDriver.EventDetach = pulses.Detached;
-        ShowHaze(ComfortPolicy.BlindHaze(ComfortEventsPatches.BlindWash.Strength));
+        // The game's quad draws the capped wash itself on its path; a haze already showing eases out.
+        ShowHaze(
+            ComfortEventsPatches.BlindWash.GameQuad
+                ? 0f
+                : ComfortPolicy.BlindHaze(ComfortEventsPatches.BlindWash.Strength)
+        );
         // ComfortPulses lets one rumble out at the onset of an episode of events.
         if (pulses.HapticAmplitude > 0f)
         {

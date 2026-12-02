@@ -26,6 +26,10 @@ public static class ItemMirror
     /// 0.087 m into them (run 7), this one 0.060-0.061 (run 5), with the muzzle mirrored in both.</summary>
     private static readonly MirrorPlane KnightMesh = new(Vector3.UnitX, 0.018f);
 
+    /// <summary>The parasol's plane, through its stem and hook (mesh): the plain mirror tilts the stem across the hand
+    /// (vr.244, on the drawn-surface far end, #263) and curls the hook the other way.</summary>
+    private static readonly MirrorPlane Parasol = new(new Vector3(-0.056f, 0.297f, 0.953f), 0.040f);
+
     private static readonly Dictionary<string, MirrorPlane> Planes = new(StringComparer.Ordinal)
     {
         ["RitualDagger"] = new(new Vector3(0.779268f, -0.061321f, -0.623684f), -0.035f),
@@ -48,6 +52,8 @@ public static class ItemMirror
         ["Amulet_Clone"] = new(new Vector3(0.699f, 0.460f, 0.547f), 0.156f),
         // The plain mirror sank the fist into the pepper and turned its curve round.
         ["Pepper Berry"] = new(new Vector3(0.142f, -0.263f, 0.954f), 0.013f),
+        ["Parasol"] = Parasol,
+        ["Parasol_Roots Variant"] = Parasol,
         // The half turn showed the cluster from behind and brought the forearm 0.03 m nearer the caps.
         ["Mushroom Glow"] = new(new Vector3(-0.838f, -0.086f, 0.539f), 0.024f),
         // A spiral shell has no mirror plane: this one keeps its point the way it faces in the right hand, the x plane
@@ -68,6 +74,8 @@ public static class ItemMirror
         "C_Knight B",
         "C_Knight W",
         "C_Knight Variant",
+        "Parasol",
+        "Parasol_Roots Variant",
     };
 
     /// <summary>The prefab names that have a listed plane.</summary>

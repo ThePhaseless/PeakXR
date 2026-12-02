@@ -12,7 +12,8 @@ namespace PeakXR.Interact;
 /// (CharacterItems.cs:299-306), which the game marks with its throw reticle (GUIManager.cs:716). VR hides that
 /// reticle, and the throw leaves along the holding hand's aim (<see cref="InteractPatches.Dropping"/>), so a
 /// dotted arc from the held item follows the flight the release would give now (<see cref="ThrowPath"/>) to a dot
-/// where it first meets the ground, in the ping preview's colours. Local only.
+/// where it first meets the ground, in the ping preview's colours. Where the game reticle stands at the hand
+/// (<see cref="UI.World.HandReticle.Takes"/>) it marks the arc's end instead of that dot. Local only.
 /// </summary>
 [DefaultExecutionOrder(31000)]
 internal sealed class ThrowAimCue : MonoBehaviour
@@ -158,13 +159,18 @@ internal sealed class ThrowAimCue : MonoBehaviour
         }
         var eye = rig.Head.position;
         Draw(count, eye);
-        if (hit)
+        // The game reticle marks the arc's last point: the landing, or where the trace ends short of one.
+        bool game = UI.World.HandReticle.Takes;
+        if (game)
+            UI.World.HandReticle.Feed(path[count - 1]);
+        bool landing = hit && !game;
+        if (landing)
         {
             float size = VoiceIndicator.WorldSize(Vector3.Distance(eye, info.point), LandDegrees);
             land.transform.position = info.point;
             land.transform.localScale = new Vector3(size, size, size);
         }
-        Show(shown, hit);
+        Show(shown, landing);
     }
 
     /// <summary>Dots spread evenly along the path's points, each the same size in view.</summary>

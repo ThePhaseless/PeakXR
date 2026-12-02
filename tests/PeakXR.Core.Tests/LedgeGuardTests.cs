@@ -132,7 +132,38 @@ public class LedgeGuardTests
     {
         // The feet stand on the steep plane too, so only the slope can refuse.
         Assert.False(Stand(Plane(55f), PlaneNormal(55f), new Vector2(0.3f, 0f), out var why));
-        Assert.NotNull(why);
+        Assert.Equal("slope past maxAngle", why);
+    }
+
+    /// <summary><paramref name="g"/> raised by <paramref name="by"/> only at the level offset
+    /// (<paramref name="dx"/>, <paramref name="dz"/>), so just the corner ray cast there sees the bump.</summary>
+    static Ground Bump(Ground g, float dx, float dz, float by) =>
+        (x, z) => g(x, z) + (MathF.Abs(x - dx) < 1e-3f && MathF.Abs(z - dz) < 1e-3f ? by : 0f);
+
+    // Corner 0 of a 0.3 m move along x: StandPoint 0.45 plus Corner 0.1.
+    const float Corner0 = 0.55f;
+
+    [Fact]
+    public void OneCornerOffAWalkablePlane_RefusedAsUneven()
+    {
+        var ground = Bump(Plane(40f), Corner0, 0f, 0.1f);
+        Assert.False(Stand(ground, PlaneNormal(40f), new Vector2(0.3f, 0f), out var why));
+        Assert.Equal("uneven ground: one corner is off the plane of the other three", why);
+    }
+
+    [Fact]
+    public void OneCornerSlightlyOffAWalkablePlane_Allowed()
+    {
+        var ground = Bump(Plane(40f), Corner0, 0f, 0.07f);
+        Assert.True(Stand(ground, PlaneNormal(40f), new Vector2(0.3f, 0f), out var why), why);
+    }
+
+    [Fact]
+    public void SteepPlaneWithItsUphillCornerProud_RefusedAsSlope()
+    {
+        var ground = Bump(Plane(55f), Corner0, 0f, 0.03f);
+        Assert.False(Stand(ground, PlaneNormal(55f), new Vector2(0.3f, 0f), out var why));
+        Assert.Equal("slope past maxAngle", why);
     }
 
     [Fact]

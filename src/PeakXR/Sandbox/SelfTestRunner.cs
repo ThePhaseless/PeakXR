@@ -228,6 +228,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return Run("01b-item-room-props", 15f, RoomPropsCheck());
         EndRoomProps();
         yield return Run("01c-item-room-layout", 120f, RoomLayoutCheck());
+        // #220: the start orbs by hand, in the room 01c built (or its own in a filtered run); scripted hands only.
+        if (VRRun && !hold)
+            yield return ScreenHandStep("vr.617-touch-orbs", 90f, OrbPressStep());
         yield return EndRoomLayout();
         // Early, so a filtered run ends in the airport; the real controllers stand in for the scripted hands here.
         // Not in hold mode: a person holding the controllers would fail its rest check.
@@ -243,7 +246,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         {
             yield return Run("02-settings-vr", 30f, SettingsVR());
             ClosePause();
-            yield return VRStep("vr.04-settings-panel", 60f, SettingsPanel());
+            yield return VRStep("vr.04-settings-panel", 70f, SettingsPanel());
             ClosePause();
             yield return VRStep("vr.222-menu-backplate", 30f, BackplateCheck());
             ClosePause();
@@ -284,10 +287,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.470-eye-shadow-cascades", 5f, EyeShadowCheck());
             if (!hold)
             {
-                yield return EyeStep("vr.480-eye-overlays", 45f, EyeOverlaysStep());
+                yield return EyeStep("vr.480-eye-overlays", 50f, EyeOverlaysStep());
                 yield return EyeStep("vr.481-eye-mono-diff", 45f, EyeMonoDiffStep());
                 yield return EyeStep("vr.482-eye-effects", 120f, EyeEffectsStep());
                 yield return VRStep("vr.483-eye-state", 10f, EyeStateStep());
+                yield return EyeStep("vr.611-post-effects-off", 60f, PostFxOffStep());
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
             yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
@@ -298,7 +302,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 PerfSweepStep(PerfBeachId, "beach", false)
             );
             yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
-            yield return Run("04b-bug-report", 30f, BugReportCheck());
+            yield return Run("04b-bug-report", 35f, BugReportCheck());
             if (FlatRun)
             {
                 yield return Run("04c-flat-pack-wheel", 30f, FlatPackWheelStep());
@@ -334,7 +338,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return Mobs();
             yield return VRStep("vr.07-comfort", 100f, ComfortCheck());
             yield return VRStep("vr.235-ragdoll-vignette", 15f, RagdollVignetteCheck());
-            yield return VRStep("vr.34-blind", 15f, BlindCheck());
+            yield return VRStep("vr.34-blind", 30f, BlindCheck());
             yield return Restoring("vr.560-warp-fade", 30f, WarpFadeStep());
             yield return WarpBack();
             yield return Restoring("vr.562-portal-fade", 25f, PortalFadeStep());
@@ -547,13 +551,15 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             int n = RowsOutside(settings);
             if (n > 0)
                 outside.Add($"{group.Title} {n}");
-            CutCaptions(settings, group.Title, cut);
+            CutCaptions(settings, group.Title, "PeakXR_Action", cut);
             if (group.Rows.Count > most)
             {
                 most = group.Rows.Count;
                 longest = group.Title;
             }
         }
+        // Every fill rebuilds the rail with the same chips, so one look at them is enough.
+        CutCaptions(settings, "rail", "PeakXR_Chip_", cut);
         VRTabGrid.Select(settings, "PEAKXR_GROUP_Comfort");
         yield return Wait(0.8f);
         yield return ShotAt("02-settings-vr-comfort", CentreOf(settings.transform));
@@ -610,14 +616,23 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (outside.Count > 0)
             Fail($"rows outside the settings window: {string.Join(", ", outside)}; {note}");
         else if (cut.Count > 0)
-            Fail($"action button captions cut short: {string.Join(", ", cut)}; {note}");
+            Fail(
+                $"button captions cut short or wider than their button: {string.Join(", ", cut)}; {note}"
+            );
         else
             stepNote = note;
     }
 
-    /// <summary>Action buttons of the page on show (<c>InfoCell</c> clones, "PeakXR_Action") whose caption ends in an
-    /// ellipsis: the Sandbox page's Item room button read "ENTE~" in the headset.</summary>
-    static void CutCaptions(SharedSettingsMenu settings, string page, List<string> cut)
+    /// <summary>Buttons of the window on show whose name starts with <paramref name="namePrefix"/> ("PeakXR_Action"
+    /// for <c>InfoCell</c> clones, "PeakXR_Chip_" for rail chips) whose caption ends in an ellipsis or is drawn wider
+    /// than the button: the Sandbox page's Item room button read "ENTE~" in the headset, and a NoWrap chip caption
+    /// spills past its chip without any ellipsis (#19).</summary>
+    static void CutCaptions(
+        SharedSettingsMenu settings,
+        string page,
+        string namePrefix,
+        List<string> cut
+    )
     {
         foreach (
             var button in settings.m_settingsContentParent.GetComponentsInChildren<UnityEngine.UI.Button>(
@@ -625,17 +640,24 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             )
         )
         {
-            if (button.name != "PeakXR_Action")
+            if (!button.name.StartsWith(namePrefix, StringComparison.Ordinal))
                 continue;
             var text = button.GetComponentInChildren<TMPro.TMP_Text>(false);
             if (text == null)
                 continue;
             text.ForceMeshUpdate();
-            if (text.isTextTruncated)
+            float scale = button.transform.lossyScale.x;
+            float buttonWidth = ((RectTransform)button.transform).rect.width;
+            // The drawn caption in pixels of the button's own rect.
+            float drawn =
+                text.GetRenderedValues(true).x
+                * text.transform.lossyScale.x
+                / (scale > 0f ? scale : 1f);
+            if (text.isTextTruncated || drawn - buttonWidth > 1f)
                 // Which side cut it: the caption's own width, its text rect, or the button (the control area).
                 cut.Add(
                     F(
-                        $"{page} \"{text.text}\" (needs {text.preferredWidth:0} px, text {text.rectTransform.rect.width:0}, button {((RectTransform)button.transform).rect.width:0})"
+                        $"{page} \"{text.text}\" (needs {text.preferredWidth:0} px, drawn {drawn:0} px, text {text.rectTransform.rect.width:0}, button {buttonWidth:0}{(text.isTextOverflowing ? ", overflowing" : "")})"
                     )
                 );
         }
@@ -1056,19 +1078,66 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         return effect != null ? effect.GetComponent<MeshRenderer>() : null;
     }
 
-    /// <summary>Read after this frame's Updates, so it is what renders: the game's white-out quad is on and not held
-    /// off, or the haze replacing it went over <see cref="ComfortPolicy.MaxWashAlpha"/>.</summary>
-    static bool BlindWashedOut(MeshRenderer wash) =>
-        (wash != null && wash.enabled && !wash.forceRenderingOff)
-        || Comfort.ComfortEventsRuntime.HazeAlpha > ComfortPolicy.MaxWashAlpha + 0.001f;
+    static readonly MaterialPropertyBlock washProbe = new();
+
+    /// <summary>Read after this frame's Updates, so it is what renders: the haze went over
+    /// <see cref="ComfortPolicy.MaxWashAlpha"/>, or the game's quad draws without the capped white property block
+    /// (the game's HDR cyan) or with a block over the cap or brighter than white.</summary>
+    static bool BlindWashedOut(MeshRenderer wash)
+    {
+        if (Comfort.ComfortEventsRuntime.HazeAlpha > ComfortPolicy.MaxWashAlpha + 0.001f)
+            return true;
+        if (wash == null || !wash.enabled || wash.forceRenderingOff)
+            return false;
+        if (!wash.HasPropertyBlock())
+            return true; // drawn with the game's HDR cyan
+        wash.GetPropertyBlock(washProbe);
+        return washProbe.GetFloat("_Alpha") > ComfortPolicy.MaxWashAlpha + 0.001f
+            || MaxChannel(washProbe.GetColor("_Color1")) > 1f
+            || MaxChannel(washProbe.GetColor("_Color2")) > 1f;
+    }
+
+    static float MaxChannel(Color c) => Mathf.Max(c.r, Mathf.Max(c.g, c.b));
 
     /// <summary>
     /// vr.34: BLIND (Character.illegalStatusAction, Character.cs:191, handled by IllegalScreenEffect.AddStatus
-    /// IllegalScreenEffect.cs:65) reads as blindness without washing the view out: the game's white quad is not
-    /// drawn and the haze that replaces it peaks above zero but at most at the cap.
+    /// IllegalScreenEffect.cs:65) reads as blindness without washing the view out: the game's quad draws white and
+    /// capped, or the haze replaces it, and what shows peaks above zero but at most at the cap. A second pass with
+    /// <c>UI.StatusOverlays</c> Off (the run pins it to its default, so the step sets it) must take the haze path:
+    /// no game quad, and the haze alone shows the blindness.
     /// </summary>
     IEnumerator BlindCheck()
     {
+        var overlays = UI.World.UIWorldFeature.Settings.StatusOverlays;
+        var was = overlays.Value;
+        try
+        {
+            yield return BlindPass("vr-34-blind", gameQuadAllowed: true);
+            if (!stepOk || was == UI.World.StatusOverlayMode.Off)
+                yield break;
+            string first = stepNote;
+            overlays.Value = UI.World.StatusOverlayMode.Off;
+            yield return null;
+            yield return BlindPass("vr-34-blind-overlays-off", gameQuadAllowed: false);
+            stepNote = first + "; StatusOverlays Off: " + stepNote;
+        }
+        finally
+        {
+            overlays.Value = was;
+        }
+    }
+
+    /// <summary>One BLIND of <see cref="BlindCheck"/>; <paramref name="gameQuadAllowed"/> false fails a frame that
+    /// draws the game's quad.</summary>
+    IEnumerator BlindPass(string shot, bool gameQuadAllowed)
+    {
+        // What shows of blindness: the haze, or the game's capped quad drawing in its place.
+        static float BlindShown() =>
+            Mathf.Max(
+                Comfort.ComfortEventsRuntime.HazeAlpha,
+                Comfort.ComfortEventsPatches.BlindWash.ShownAlpha
+            );
+
         var c = Character.localCharacter;
         if (c == null || c.illegalStatusAction == null)
         {
@@ -1087,20 +1156,24 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         float peak = 0f;
         float strength = 0f;
         bool washed = false;
+        bool quadSeen = false;
         for (float until = Now + 3f; Now < until; )
         {
-            peak = Mathf.Max(peak, Comfort.ComfortEventsRuntime.HazeAlpha);
+            peak = Mathf.Max(peak, BlindShown());
             strength = Mathf.Max(strength, Comfort.ComfortEventsPatches.BlindWash.Strength);
             washed |= BlindWashedOut(wash);
+            quadSeen |= Comfort.ComfortEventsPatches.BlindWash.GameQuad;
             yield return null;
         }
         bool blind = c.data.isBlind;
-        yield return Shot("vr-34-blind");
+        yield return Shot(shot);
         stepNote = F(
-            $"blind {blind}, game wash {strength:0.00}, haze peak {peak:0.00} (cap {ComfortPolicy.MaxWashAlpha:0.00})"
+            $"blind {blind}, game wash {strength:0.00}, haze peak {peak:0.00} (cap {ComfortPolicy.MaxWashAlpha:0.00}), game quad {Comfort.ComfortEventsPatches.BlindWash.GameQuad}"
         );
         if (!blind)
             Fail("BLIND did not apply");
+        else if (quadSeen && !gameQuadAllowed)
+            Fail("the game's quad drew with UI.StatusOverlays Off");
         else if (washed)
             Fail("the view was washed out");
         else if (peak < 0.1f)
@@ -1111,15 +1184,16 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return WaitFor(
             () =>
                 !c.data.isBlind
-                && Comfort.ComfortEventsRuntime.HazeAlpha <= 0.01f
+                && BlindShown() <= 0.01f
                 && Comfort.ComfortEventsPatches.BlindWash.Strength <= 0.01f,
             1f
         );
         var left = new List<string>();
         if (c.data.isBlind)
             left.Add("still blind");
-        if (Comfort.ComfortEventsRuntime.HazeAlpha > 0.01f)
-            left.Add(F($"haze {Comfort.ComfortEventsRuntime.HazeAlpha:0.00}"));
+        float shown = BlindShown();
+        if (shown > 0.01f)
+            left.Add(F($"haze {shown:0.00}"));
         if (Comfort.ComfortEventsPatches.BlindWash.Strength > 0.01f)
             left.Add(F($"game wash {Comfort.ComfortEventsPatches.BlindWash.Strength:0.00}"));
         if (left.Count > 0)
@@ -1678,7 +1752,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     void Record(int index)
     {
-        var line = report.Line(index);
+        // A note may carry a path under the home folder (#155): the account name never reaches either log.
+        var line = UserPath.Redact(report.Line(index));
         Plugin.Log.LogInfo("[selftest] " + line);
         try
         {

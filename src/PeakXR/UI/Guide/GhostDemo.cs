@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.Sandbox;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
@@ -34,6 +35,7 @@ internal sealed class GhostDemo
     private static readonly Vector3 ShoulderR = new(0.18f, -0.22f, 0f);
     private static Mesh sphere,
         cube;
+    private static readonly HashSet<string> missingItems = new(System.StringComparer.Ordinal);
 
     private sealed class Pad
     {
@@ -445,6 +447,12 @@ internal sealed class GhostDemo
     {
         var view = new PropView { Prop = p };
         var s = p.Size;
+        view.Mesh = p.Item != null ? ItemProp(p) : null;
+        if (view.Mesh != null)
+        {
+            SetActive(view, false);
+            return view;
+        }
         switch (p.Shape)
         {
             case GuideShape.Ball:
@@ -505,6 +513,61 @@ internal sealed class GhostDemo
         }
         SetActive(view, false);
         return view;
+    }
+
+    /// <summary>
+    /// The game item's own mesh for a prop that stands for one (<see cref="GuideProp.Item"/>), in the ghost material so
+    /// it still reads as part of the ghost demo: centred on the prop's point, its largest extent the prop's size, and a
+    /// rod's longest axis along the hand's forward like the primitive rod. Null when the item or its mesh is missing.
+    /// </summary>
+    private Transform ItemProp(GuideProp p)
+    {
+        var mesh = ItemMesh(p.Item);
+        if (mesh == null)
+            return null;
+        var b = mesh.bounds;
+        float k = p.Size / Mathf.Max(Mathf.Max(b.size.x, b.size.y), Mathf.Max(b.size.z, 1e-4f));
+        var holder = new GameObject(p.Item).transform;
+        holder.SetParent(root, false);
+        var model = MeshChild("Mesh", mesh, ghost, holder, Vector3.one * k);
+        var slots = model.GetComponent<MeshRenderer>();
+        if (mesh.subMeshCount > 1)
+        {
+            var mats = new Material[mesh.subMeshCount];
+            for (int i = 0; i < mats.Length; i++)
+                mats[i] = ghost;
+            slots.sharedMaterials = mats;
+        }
+        if (p.Shape == GuideShape.Rod)
+        {
+            var size = b.size;
+            var along =
+                size.x >= size.y && size.x >= size.z ? Vector3.right
+                : size.y >= size.z ? Vector3.up
+                : Vector3.forward;
+            model.localRotation = Quaternion.FromToRotation(along, Vector3.forward);
+        }
+        model.localPosition = -(model.localRotation * (b.center * k));
+        return holder;
+    }
+
+    /// <summary>The first mesh on the item prefab whose name matches <paramref name="item"/>; null (logged once per
+    /// name) when the item database has no such item or the prefab has no mesh filter.</summary>
+    private static Mesh ItemMesh(string item)
+    {
+        var terms = NameFilter.Parse(item);
+        foreach (var candidate in SandboxActions.Items)
+        {
+            if (candidate == null || !NameFilter.Matches(candidate.name, terms))
+                continue;
+            foreach (var filter in candidate.GetComponentsInChildren<MeshFilter>(true))
+                if (filter.sharedMesh != null)
+                    return filter.sharedMesh;
+            break;
+        }
+        if (missingItems.Add(item))
+            Plugin.Log.LogWarning($"[ui.guide] no mesh for the {item} prop; drawing its primitive");
+        return null;
     }
 
     private Pad NewPad(string name, bool isLeft)
