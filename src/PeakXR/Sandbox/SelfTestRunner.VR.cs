@@ -1737,6 +1737,18 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return Wait(1f);
+            // The text a player reads over the snow, as vr.04 measures it on the VR tab (4.60 deg on master).
+            var readFails = new List<string>();
+            var head = VRRig.Instance.Head;
+            var label = RowLabelNearView(root, head);
+            string read =
+                label != null
+                    ? Readable("row label", label, head.forward, readFails)
+                    : "no row label";
+            if (label == null)
+                readFails.Add("no settings row label drawn");
+            if (readFails.Count > 0)
+                Fail(string.Join("; ", readFails) + ": " + read);
             // The settings page keeps no game window panel (only dimmers and row boxes): the plate backs it then.
             bool gamePanel = KeptPanelDrawn(root);
             if (!gamePanel && !PlateDrawn(root))
@@ -1750,7 +1762,7 @@ internal sealed partial class SelfTestRunner
             yield return ShotAt("vr-580c-menu-plate-snow", CentreOf(root.transform));
             float needed = PlateTargetOf(root);
             stepNote = F(
-                $"needed plate opacity {needed:0.00}; panels on: backed by {(gamePanel ? "a game panel" : "the PeakXR plate")}"
+                $"needed plate opacity {needed:0.00}; panels on: backed by {(gamePanel ? "a game panel" : "the PeakXR plate")}, {read}"
             );
             if (needed < 0f)
                 Fail("plate never measured");
