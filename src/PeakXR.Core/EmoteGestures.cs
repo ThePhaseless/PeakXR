@@ -65,6 +65,28 @@ public static class EmoteGestures
     /// on a controller that has reported no thumb touch: without the sensor every fist reads as a lifted thumb.</summary>
     public static bool ThumbJustLifted(float sinceTouch) => sinceTouch <= ThumbLiftWindow;
 
+    /// <summary>The thumb came off a button long ago (past <see cref="ThumbLiftWindow"/>) on a controller that has
+    /// reported a touch. A never-touched controller has no thumb sensor, so a lift cannot be asked of it (#146).</summary>
+    public static bool ThumbLongOff(float sinceTouch) =>
+        sinceTouch > ThumbLiftWindow && !float.IsPositiveInfinity(sinceTouch);
+
+    /// <summary>How long (s) the "touch and lift thumb" coach shows once it is due.</summary>
+    public const float ThumbCoachFor = 2f;
+
+    /// <summary>The lift-free thumbs-up pose held <paramref name="held"/> s, past its <paramref name="dwell"/>, with
+    /// the thumb <see cref="ThumbLongOff"/> and no emote fired on this lift: the player meant a thumbs-up the lift
+    /// window refused, so coach the lift (#146). Shown for <see cref="ThumbCoachFor"/> s.</summary>
+    public static bool ThumbCoach(
+        float sinceTouch,
+        float held,
+        float dwell,
+        bool firedSinceTouch
+    ) =>
+        !firedSinceTouch
+        && ThumbLongOff(sinceTouch)
+        && held >= dwell
+        && held < dwell + ThumbCoachFor;
+
     /// <summary>
     /// The body is doing something with its hands (climbing, on a rope or vine, carrying a friend, a grip that took or
     /// started something, struggling free of a web or fly trap): any hand pose now is part of that, not an emote.

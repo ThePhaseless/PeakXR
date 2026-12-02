@@ -50,6 +50,12 @@ internal sealed class GestureEmotes : MonoBehaviour
     private static readonly float[] playedAt = { float.NegativeInfinity, float.NegativeInfinity };
     private static readonly float[] tookAt = { float.NegativeInfinity, float.NegativeInfinity };
 
+    /// <summary>Per hand: when the lift-free thumbs-up pose began (<c>Time.unscaledTime</c>), -inf while it is not
+    /// held. Times the "touch and lift thumb" coach (<see cref="EmoteGestures.ThumbCoach"/>, #146).</summary>
+    private static readonly float[] poseAt = { float.NegativeInfinity, float.NegativeInfinity };
+
+    private const string CoachText = "Touch and lift thumb";
+
     /// <summary>
     /// This empty hand's grip may be the thumbs-up's fist, not a grab (interact.physical, #82): gestures are tracked,
     /// nothing is held, the hand is out in front and short of a reach (<see cref="EmoteGestures.ThumbOutFront"/>) and the thumb is lifted
@@ -205,18 +211,17 @@ internal sealed class GestureEmotes : MonoBehaviour
         var forward = rig.Head.forward;
         leftThumb.Dwell = EmoteGestures.ThumbDwellAt(Stretch(true));
         rightThumb.Dwell = EmoteGestures.ThumbDwellAt(Stretch(false));
-        bool thumbLeft = leftThumb.Update(
-            Thumb(true, rig.LeftHand, head, forward, holding, leftBusy),
-            dt
-        );
-        bool thumbRight = rightThumb.Update(
-            Thumb(false, rig.RightHand, head, forward, holding, rightBusy),
-            dt
-        );
+        bool poseLeft = Thumb(true, rig.LeftHand, head, forward, holding, leftBusy);
+        bool poseRight = Thumb(false, rig.RightHand, head, forward, holding, rightBusy);
+        bool thumbLeft = leftThumb.Update(poseLeft && ThumbJustLifted(true), dt);
+        bool thumbRight = rightThumb.Update(poseRight && ThumbJustLifted(false), dt);
         if (thumbLeft)
             tookAt[0] = Time.unscaledTime;
         if (thumbRight)
             tookAt[1] = Time.unscaledTime;
+        // Before the cooldown return: the coach answers a thumb the lift window refused, not the cooldown.
+        Coach(true, poseLeft, leftThumb.Dwell, rig.LeftHand.position);
+        Coach(false, poseRight, rightThumb.Dwell, rig.RightHand.position);
         if (Time.time < nextAt)
         {
             // A dwell gesture fires once per hold: one buzz that the cooldown held it back, never silence.
@@ -230,8 +235,9 @@ internal sealed class GestureEmotes : MonoBehaviour
             Play(c, thumbsUp, thumbLeft);
     }
 
-    /// <summary>A deliberate thumbs-up (EmoteGestures.ThumbIntent): a tracked fist, thumb lifted and up, held still out
-    /// in front and short of a reach, empty-handed and not busy, the thumb just lifted off a button.</summary>
+    /// <summary>The thumbs-up pose (EmoteGestures.ThumbIntent) without its lift term: a tracked fist, thumb lifted and
+    /// up, held still out in front and short of a reach, empty-handed and not busy. The callers add
+    /// <see cref="ThumbJustLifted"/> for the emote; the pose alone times the coach (#146).</summary>
     private static bool Thumb(
         bool left,
         Transform hand,
@@ -253,7 +259,7 @@ internal sealed class GestureEmotes : MonoBehaviour
                 LocalAvatar.ControllerCurls(left),
                 Vector3.Dot(hand.ThumbSide(), Vector3.up)
             ),
-            ThumbJustLifted(left),
+            true,
             holding,
             busy,
             Vector3.Dot(p - head, flat),
@@ -261,6 +267,30 @@ internal sealed class GestureEmotes : MonoBehaviour
             state.Velocity.magnitude,
             Stretch(left)
         );
+    }
+
+    /// <summary>A teal "touch and lift thumb" ring on a hand whose thumbs-up pose is held past its dwell with the
+    /// thumb long off, and no emote fired on this lift (<see cref="EmoteGestures.ThumbCoach"/>, #146).</summary>
+    private static void Coach(bool left, bool posed, float dwell, Vector3 handPos)
+    {
+        int i = left ? 0 : 1;
+        if (!posed)
+        {
+            poseAt[i] = float.NegativeInfinity;
+            return;
+        }
+        float now = Time.unscaledTime;
+        if (float.IsNegativeInfinity(poseAt[i]))
+            poseAt[i] = now;
+        if (
+            EmoteGestures.ThumbCoach(
+                now - thumbOnAt[i],
+                now - poseAt[i],
+                dwell,
+                tookAt[i] > thumbOnAt[i]
+            )
+        )
+            Affordance.Mark(left, handPos, DenyHint.At(handPos), CoachText);
     }
 
     private static void NoteThumb(bool left)
@@ -380,5 +410,6 @@ internal sealed class GestureEmotes : MonoBehaviour
         rightWave.Reset();
         leftThumb.Reset();
         rightThumb.Reset();
+        poseAt[0] = poseAt[1] = float.NegativeInfinity;
     }
 }

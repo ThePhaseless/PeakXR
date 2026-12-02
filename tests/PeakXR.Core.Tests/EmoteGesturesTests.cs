@@ -314,4 +314,41 @@ public class EmoteGesturesTests
         Assert.True(EmoteGestures.HandBusy(false, false, climbRing: true, false));
         Assert.True(EmoteGestures.HandBusy(false, false, false, grabGlow: true));
     }
+
+    [Fact]
+    public void ThumbLongOff_OnlyPastTheWindowOnAControllerThatSensedTheThumb()
+    {
+        const float W = EmoteGestures.ThumbLiftWindow;
+        // Issue #146: a controller with no thumb sensor never reported a touch, so it cannot be asked for a lift.
+        Assert.False(EmoteGestures.ThumbLongOff(float.PositiveInfinity));
+        Assert.True(EmoteGestures.ThumbLongOff(W + 0.1f));
+        Assert.False(EmoteGestures.ThumbLongOff(W));
+        Assert.False(EmoteGestures.ThumbLongOff(1f));
+    }
+
+    [Fact]
+    public void ThumbCoach_PoseHeldPastItsDwellWithTheThumbLongOff()
+    {
+        const float d = EmoteGestures.ThumbFarDwell;
+        // Never touched: no thumb sensor.
+        Assert.False(EmoteGestures.ThumbCoach(float.PositiveInfinity, d, d, false));
+        // Begun 0.5 s after a touch and held 3 s: its thumbs-up fired on this lift.
+        Assert.False(EmoteGestures.ThumbCoach(3.5f, 3f, d, true));
+        // Begun 2.7 s after a touch, held its dwell.
+        Assert.True(EmoteGestures.ThumbCoach(2.7f + d, d, d, false));
+        // Begun 2.3 s after a touch: the lift window lapsed mid-dwell and nothing fired.
+        Assert.True(EmoteGestures.ThumbCoach(2.3f + d, d, d, false));
+        // The thumb is not long off.
+        Assert.False(EmoteGestures.ThumbCoach(1f, d, d, false));
+    }
+
+    [Fact]
+    public void ThumbCoach_ShowsForTwoSecondsFromTheDwell()
+    {
+        const float d = EmoteGestures.ThumbFarDwell;
+        static bool At(float held) => EmoteGestures.ThumbCoach(3f + held, held, d, false);
+        Assert.False(At(d - 0.01f));
+        Assert.True(At(d + EmoteGestures.ThumbCoachFor - 0.01f));
+        Assert.False(At(d + EmoteGestures.ThumbCoachFor));
+    }
 }
