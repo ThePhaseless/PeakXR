@@ -29,7 +29,7 @@ public class MarkSizeTests
     }
 
     [Theory]
-    [InlineData(1.86f)]
+    [InlineData(5f)]
     [InlineData(MarkSize.ReticleRectDegrees)]
     [InlineData(0f)]
     [InlineData(-1f)]
