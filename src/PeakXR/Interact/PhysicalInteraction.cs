@@ -4063,10 +4063,17 @@ internal static class PhysicalInteraction
             // Food carried past the mouth does not eat: the hand has to stop there, and a slot or pack that would take
             // it wins (an apple is big enough to reach the mouth from the shoulder slot), #147. Dwells are the
             // player's, in real seconds. The hand has to be at the mouth too: big food reached it from the chest (#229).
+            // Food too big for that rule goes by its edge nearest the mouth instead (#258).
             float realDt = Time.unscaledDeltaTime;
             var use = Physical.ItemGestures.UseOf(c.data.currentItem);
             var rest = Physical.HeldGestures.RestPoint(primaryHand.Left);
-            float handEyes = Physical.HeldGestures.HandToEyes(primaryHand.Left);
+            float handEyes = Physical.HeldGestures.EatHandToEyes(
+                rig,
+                mouthHand,
+                primaryHand.Left,
+                c.data.currentItem,
+                mouth
+            );
             bool putAway = Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left);
             bool contact = Mouth.Update(
                 head.N(),

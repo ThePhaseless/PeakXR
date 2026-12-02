@@ -16,12 +16,24 @@ public static class HeadUseReach
     public const float Exit = 0.45f;
 
     /// <summary>Hand to eyes to start eating or a balloon, m. Looser than <see cref="Enter"/>, which guards the
-    /// lethal read and commune: big food held the natural way, its far end at the lips, puts the hand about 0.45 m
-    /// out, and an eat by mistake costs a meal, not a life. Still under the chest-high 0.527 hold.</summary>
+    /// lethal read and commune: an eat by mistake costs a meal, not a life. Still under the chest-high 0.527 hold.
+    /// Food too big to reach the mouth by its middle from here is measured by its edge instead (<see cref="ByEdge"/>,
+    /// #258).</summary>
     public const float FoodEnter = 0.48f;
 
     /// <summary>Hand to eyes to keep eating, m: still short of the chest-high hold.</summary>
     public const float FoodExit = 0.52f;
+
+    /// <summary>Eyes to the mouth point, m (<see cref="MouthGesture.DefaultOffset"/>).</summary>
+    public static readonly float EyesToMouth = MouthGesture.DefaultOffset.Length();
+
+    /// <summary>Food whose drawn middle sits too far from the grip to reach the mouth from a hand within
+    /// <see cref="FoodEnter"/> (the half coconut and turkey egg at game size, #258) is measured from its edge nearest
+    /// the mouth, not the hand (decision 2026-12-02). That measure is under <see cref="FoodExit"/> whenever the edge
+    /// touches the mouth zone, so its edge at the lips alone decides. Smaller food keeps the hand rule, so a chest-high
+    /// hold never eats it (#229); by the triangle inequality it can always eat with its middle at the mouth.</summary>
+    /// <param name="leadToMiddle">Grip to the drawn middle, real metres.</param>
+    public static bool ByEdge(float leadToMiddle) => leadToMiddle + EyesToMouth > FoodEnter;
 
     /// <summary>Measured by the item's box or middle. Drinks go by their opening, the bugle by its mouthpiece, and the
     /// body press has its own hand rule.</summary>

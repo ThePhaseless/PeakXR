@@ -276,6 +276,59 @@ public class HeadUseReachTests
     }
 
     [Fact]
+    public void ByEdge_OnlyFoodThatCannotEatByItsMiddle()
+    {
+        // The half coconut and turkey egg at game size lead about 0.5 m from the grip (vr.12, #258); an apple 0.26 m.
+        Assert.True(HeadUseReach.ByEdge(0.52f));
+        Assert.True(HeadUseReach.ByEdge(0.44f));
+        Assert.False(HeadUseReach.ByEdge(0.20f));
+        float limit = HeadUseReach.FoodEnter - HeadUseReach.EyesToMouth;
+        Assert.False(HeadUseReach.ByEdge(limit - 0.001f));
+        Assert.True(HeadUseReach.ByEdge(limit + 0.001f));
+    }
+
+    /// <summary>Food the hand rule keeps (#229) can always eat with its middle at the mouth, from any side.</summary>
+    [Fact]
+    public void SmallFoodAlwaysEatsWithItsMiddleAtTheMouth()
+    {
+        float limit = HeadUseReach.FoodEnter - HeadUseReach.EyesToMouth;
+        for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++)
+        for (int z = -1; z <= 1; z++)
+        {
+            if (x == 0 && y == 0 && z == 0)
+                continue;
+            var dir = Vector3.Normalize(new Vector3(x, y, z));
+            for (float lead = 0f; lead <= limit; lead += 0.01f)
+            {
+                Assert.False(HeadUseReach.ByEdge(lead));
+                float hand = (MouthGesture.DefaultOffset - lead * dir).Length();
+                Assert.True(
+                    HeadUseReach.HandReaches(UseGesture.Eat, hand, false),
+                    $"lead {lead:0.00} along {dir}: hand {hand:0.000} m"
+                );
+            }
+        }
+    }
+
+    /// <summary>A big food measured by its edge: in the eat gate's mouth zone (enter <see cref="MouthGesture.Radius"/>,
+    /// keep <see cref="MouthGesture.ExitRadius"/>) the edge is never farther from the eyes than the zone's far side, so
+    /// its edge at the lips alone decides; by the hand the half coconut read 0.738 m there (vr.12, #258).</summary>
+    [Fact]
+    public void BigFoodEatsWithItsEdgeAtTheLips()
+    {
+        var zone = new MouthGesture();
+        float enter = HeadUseReach.EyesToMouth + zone.Radius;
+        float keep = HeadUseReach.EyesToMouth + zone.ExitRadius;
+        Assert.InRange(keep, 0.26f, 0.27f);
+        Assert.True(HeadUseReach.HandReaches(UseGesture.Eat, enter, false));
+        Assert.True(HeadUseReach.HandReaches(UseGesture.Eat, keep, false));
+        Assert.True(HeadUseReach.HandReaches(UseGesture.Eat, keep, true));
+        Assert.True(HeadUseReach.HandReaches(UseGesture.Eat, 0.27f, false));
+        Assert.False(HeadUseReach.HandReaches(UseGesture.Eat, 0.738f, false));
+    }
+
+    [Fact]
     public void Beside_DropsTheSideOfAnEdgeHeldBook() =>
         // Half a spread to the side and 0.3 m ahead reads as 0.3 m.
         Assert.Equal(0.3f, HeadUseReach.Beside(new Vector3(0.45f, 0f, 0.3f), Right), 4);

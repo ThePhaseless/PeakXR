@@ -203,11 +203,18 @@ internal sealed partial class SelfTestRunner
         bool other = GestureRequests.PrimaryHeld && !face;
         bool trigger = PhysicalInteraction.PrimaryDown;
         var use = ItemGestures.UseOf(item);
-        // The read's own reach: an edge-held book's runs to its middle, beside or in front of the hand.
+        // The read's own reach: an edge-held book's runs to its middle, beside or in front of the hand. The eat's:
+        // big food goes by its edge (#258).
         float handEyes =
             use == UseGesture.Read
                 ? HeldGestures.ReadHandToEyes(rig, left, item)
-                : HeldGestures.HandToEyes(left);
+                : HeldGestures.EatHandToEyes(
+                    rig,
+                    hand,
+                    left,
+                    item,
+                    HeldGestures.OwnMouth(rig.Head)
+                );
         bool reach = HeadUseReach.HandReaches(use, handEyes, false);
         sweepGesture.Mouth |= mouth;
         sweepGesture.Face |= face;
@@ -444,6 +451,7 @@ internal sealed partial class SelfTestRunner
                 + (atRest.Count > 0 ? string.Join("; ", atRest) : "none")
         );
         // Not a failure: a rest here would start the use, so a hand that moves once and rests here again starts it.
+        // Big food measured by its edge (#258) lands here from the chest-high hold: its edge at the lips decides.
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 in a use zone at rest ({inZone.Count}): ")
                 + (inZone.Count > 0 ? string.Join("; ", inZone) : "none")

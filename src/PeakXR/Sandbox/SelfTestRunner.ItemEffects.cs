@@ -286,7 +286,13 @@ internal sealed partial class SelfTestRunner
                     if (gap < mouthGap)
                     {
                         mouthGap = gap;
-                        mouthHandEyes = HeldGestures.HandToEyes(left);
+                        mouthHandEyes = HeldGestures.EatHandToEyes(
+                            rigNow,
+                            rigNow.Hand(left),
+                            left,
+                            held,
+                            HeldGestures.OwnMouth(rigNow.Head)
+                        );
                     }
                     mouthPutAway |= Inventory.BodyInventory.Instance.TakesHeld(c, left);
                     mouthSeen |= Interact.PhysicalInteraction.PrimaryAtMouth;
