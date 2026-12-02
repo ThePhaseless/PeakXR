@@ -517,6 +517,9 @@ internal sealed partial class SelfTestRunner
             yield return VRTabStrips(root);
             yield return GameTabStrips(root);
         }
+        // #178 picture check: one shot per settings tab, independent of the row-strip checks above.
+        if (root != null)
+            yield return TabShots(root);
         ClosePause();
         yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
     }
@@ -963,6 +966,38 @@ internal sealed partial class SelfTestRunner
             Fail("row strips drawn after a tab change" + note);
         else
             stepNote += note;
+    }
+
+    /// <summary>vr.04: a shot of every settings tab for the picture checklist (#178: tab chip colours, rows on each game
+    /// tab), then the VR tab again. Shots only, nothing judged.</summary>
+    IEnumerator TabShots(Canvas root)
+    {
+        var menu = root.GetComponentInChildren<SharedSettingsMenu>();
+        var tabs = menu != null ? UISettingsFeature.TabsRef(menu) : null;
+        if (tabs == null)
+        {
+            stepNote += "; no settings tabs to shoot";
+            yield break;
+        }
+        var shot = new List<string>();
+        SettingsTABSButton vr = null;
+        foreach (var b in tabs.buttons)
+        {
+            if (b == null)
+                continue;
+            if (b.category == VRTab.Category)
+                vr = b;
+            tabs.Select(b);
+            yield return Wait(0.6f);
+            yield return ShotAt($"vr-04-tab-{b.category}", CentreOf(root.transform));
+            shot.Add(b.category.ToString());
+        }
+        if (vr != null)
+        {
+            tabs.Select(vr);
+            yield return Wait(0.5f);
+        }
+        stepNote += $"; shot {shot.Count} settings tabs ({string.Join(", ", shot)})";
     }
 
     /// <summary>The game's settings tab with the most settings, and the VR tab. False with no settings.</summary>
