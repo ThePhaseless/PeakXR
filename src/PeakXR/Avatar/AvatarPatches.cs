@@ -1092,7 +1092,7 @@ internal static class AvatarPatches
             lower =
                 lowerDegrees != 0f
                 && !snap
-                && TurnLower(c, item, rigid ? Vector3.zero : move, lowerDegrees, game, grounded);
+                && TurnLower(c, rigid ? Vector3.zero : move, lowerDegrees, game, grounded);
             if (lower)
                 LowerTurns++;
             if (trace)
@@ -1257,12 +1257,12 @@ internal static class AvatarPatches
         /// (<c>AvatarPoseDriver</c>) takes up the rest. The parts' follow (Bodypart.cs:175-211) then reads the turned
         /// legs on the same step, as for the rigid turn. Heights come from <see cref="TurnHeights"/> with no snap, so
         /// no leg is booked for <see cref="PoseLegs"/>: the legs are left to the game's follow. <paramref name="move"/>,
-        /// the step's piece when no rigid turn carried it, lands on every part and the item: the lower parts turn and
-        /// move, the upper ones only move, written straight to their pose like the turn (no <c>MovePosition</c>).</summary>
+        /// the step's piece when no rigid turn carried it, lands on every part but the held item: the lower parts turn
+        /// and move, the upper ones only move, written straight to their pose like the turn (no <c>MovePosition</c>),
+        /// and the item stays on its controller (#265).</summary>
         /// <returns>False when the lower parts have no mass.</returns>
         private static bool TurnLower(
             Character c,
-            Rigidbody item,
             Vector3 move,
             float degrees,
             System.Numerics.Vector3 groundNormal,
@@ -1304,8 +1304,10 @@ internal static class AvatarPatches
                 if (body != null && System.Array.IndexOf(LowerBodies, body) < 0)
                     MoveBody(body, move);
             }
-            if (item != null)
-                MoveBody(item, move);
+            // The held item stays: its place is its controller's, which the piece does not move. Moved with the
+            // body, each 12 degree catch-up step put it 2E sin 6 deg (0.031 m at world scale 0.97, 0.046 m at the
+            // measured 1.10, E = BodyPivot's eye less neck) off its controller-held pose, and the walk-turn's gap
+            // peaked at 0.08-0.10 m (vr.311-walk-turn, #265). The weld takes the hand's share back to it.
             return true;
         }
 
