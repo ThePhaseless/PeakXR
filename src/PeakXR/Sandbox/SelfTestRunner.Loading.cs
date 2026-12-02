@@ -52,6 +52,7 @@ internal sealed partial class SelfTestRunner
         splashArtDeg = -90f,
         splashRingTopDeg,
         splashArtClip;
+    string splashArtName = "none";
     bool splashInkReleased;
     ParticleSystemRenderer[] splashRenderers;
     int[] splashVisible;
@@ -128,13 +129,17 @@ internal sealed partial class SelfTestRunner
                 splashRingDegrees = Mathf.Max(splashRingDegrees, ringDeg);
                 if (ringDeg > 0f)
                 {
-                    space.SkipRingClearance(eye, out var art, out var top);
+                    space.SkipRingClearance(eye, out var art, out var top, out var lowest);
                     splashRingClear = Mathf.Min(splashRingClear, top - art);
                     splashRingTopDeg = top;
                     if (art > splashArtDeg)
                     {
                         splashArtDeg = art;
                         splashArtClip = clip;
+                        splashArtName =
+                            lowest != null
+                                ? $"'{lowest.name}' {lowest.GetType().Name} rect {lowest.rectTransform.rect.size} a {lowest.color.a * lowest.canvasRenderer.GetInheritedAlpha():0.00} sprite '{(lowest is Image { sprite: { } sp } ? sp.name : "-")}'"
+                                : "none";
                     }
                 }
                 if (splashCam != null)
@@ -203,7 +208,9 @@ internal sealed partial class SelfTestRunner
             + F(
                 $"skip ring {splashRingDegrees:0.0} deg, its top {splashRingTopDeg:0.0} deg under the eye, "
             )
-            + F($"visible art down to {splashArtDeg:0.0} deg at {splashArtClip:0.0} s, ")
+            + F(
+                $"visible art down to {splashArtDeg:0.0} deg at {splashArtClip:0.0} s ({splashArtName}), "
+            )
             + F($"least clearance {splashRingClear:0.0} deg");
         if (!splashFound)
             SetupSkip("the boot splash was over before the watch started");

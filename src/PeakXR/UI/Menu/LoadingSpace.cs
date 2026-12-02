@@ -965,9 +965,15 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>Degrees under the eye's level of the lowest drawn corner of the visible kept art
     /// (<paramref name="art"/>, -90 when none shows) and of the skip ring's top (<paramref name="ringTop"/>), seen from
     /// <paramref name="eye"/> (self-test).</summary>
-    internal void SkipRingClearance(Vector3 eye, out float art, out float ringTop)
+    internal void SkipRingClearance(
+        Vector3 eye,
+        out float art,
+        out float ringTop,
+        out Graphic lowest
+    )
     {
         art = -90f;
+        lowest = null;
         foreach (var g in kept)
         {
             // Faded art (a logo's group at alpha 0 before or after its turn) covers nothing.
@@ -982,7 +988,14 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             Corners[0] = new Vector3(r.xMin, r.yMin);
             Corners[1] = new Vector3(r.xMax, r.yMin);
             for (int i = 0; i < 2; i++)
-                art = Mathf.Max(art, DegreesUnder(eye, rt.TransformPoint(Corners[i])));
+            {
+                var a = DegreesUnder(eye, rt.TransformPoint(Corners[i]));
+                if (a > art)
+                {
+                    art = a;
+                    lowest = g;
+                }
+            }
         }
         var ring = (RectTransform)skipRing;
         ringTop = DegreesUnder(eye, ring.TransformPoint(new Vector3(0f, ring.rect.yMax)));
