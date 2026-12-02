@@ -136,6 +136,12 @@ internal sealed class SlotGhosts : MonoBehaviour
         return instance.uses[i].Transform;
     }
 
+    /// <summary>Self-test: the tint on ghost <paramref name="i"/>'s item icon while it is drawn, else clear.</summary>
+    internal static Color IconTint(int i) =>
+        instance != null && i >= 0 && i < Max && instance.icons[i].enabled
+            ? instance.iconMats[i].color
+            : Color.clear;
+
     /// <summary>Creates the slots under the rig origin once it exists; cheap to call every frame.</summary>
     public static void Ensure()
     {

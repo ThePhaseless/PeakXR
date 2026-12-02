@@ -755,6 +755,7 @@ internal sealed partial class SelfTestRunner
             var down = JudgeBelt(c, cam, scripted, fails, notes);
             JudgeOwnBody(c, cam.transform.position, fails, notes);
             yield return ShotAt("vr-09-belt-view", cam.transform.position + down);
+            yield return BeltCookCheck(c, fails, notes);
         }
         finally
         {
@@ -762,6 +763,92 @@ internal sealed partial class SelfTestRunner
                 VRInput.TestOverride = IdleHands;
         }
         Conclude(fails, notes);
+    }
+
+    /// <summary>
+    /// <see cref="BeltViewCheck"/>'s cook verdict: a cooked apple on the belt shows the flat hotbar's cook tint
+    /// (<c>ItemCooking.GetCookColor</c>, InventoryItemUI.cs:61-75), not a white icon. The apple is given, holstered
+    /// into a free hotbar slot, marked cooked once on its slot data and emptied out again. RGB only: the icon's
+    /// alpha is 0.35 while its slot is selected.
+    /// </summary>
+    IEnumerator BeltCookCheck(Character c, List<string> fails, List<string> notes)
+    {
+        var slots = c.player.itemSlots;
+        int free = Array.FindIndex(slots, s => s.IsEmpty());
+        if (free < 0)
+            c.player.EmptySlot(Zorro.Core.Optionable<byte>.Some((byte)(slots.Length - 1)));
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+        if (apple == null || !SandboxActions.GiveItem(apple))
+        {
+            fails.Add("cook: no apple given");
+            yield break;
+        }
+        int k = -1;
+        try
+        {
+            yield return WaitFor(() => Holding(apple), 2f);
+            c.refs.items.EquipSlot(Zorro.Core.Optionable<byte>.None);
+            yield return Until(
+                () => (k = AppleSlot(c, apple)) >= 0,
+                1f,
+                "apple not in a hotbar slot"
+            );
+            if (!stepOk)
+                yield break;
+            var inv = BodyInventory.Instance;
+            int i = -1;
+            for (int g = 0; g < inv.Count; g++)
+            {
+                if (inv.Slot(g).GameSlot == k)
+                    i = g;
+            }
+            var data = slots[k].data;
+            if (i < 0 || data == null)
+            {
+                fails.Add(F($"cook: hotbar slot {k} has no belt ghost or no item data"));
+                yield break;
+            }
+            if (!data.TryGetDataEntry<IntItemData>(DataEntryKey.CookedAmount, out var cooked))
+                cooked = data.RegisterNewEntry<IntItemData>(DataEntryKey.CookedAmount);
+            cooked.Value = 1;
+            yield return Until(() => SlotGhosts.IconTint(i).a > 0f, 2f, "belt icon not drawn");
+            if (!stepOk)
+                yield break;
+            yield return null;
+            yield return null;
+            var tint = SlotGhosts.IconTint(i);
+            var want = ItemCooking.GetCookColor(1);
+            notes.Add(F($"cook: belt icon {tint.r:0.00} {tint.g:0.00} {tint.b:0.00}"));
+            if (
+                Mathf.Abs(tint.r - want.r) > 0.02f
+                || Mathf.Abs(tint.g - want.g) > 0.02f
+                || Mathf.Abs(tint.b - want.b) > 0.02f
+            )
+                fails.Add(
+                    F(
+                        $"cook: cooked apple's belt icon RGB ({tint.r:0.00}, {tint.g:0.00}, {tint.b:0.00}), not the cook tint ({want.r:0.00}, {want.g:0.00}, {want.b:0.00})"
+                    )
+                );
+        }
+        finally
+        {
+            if (k >= 0)
+                c.player.EmptySlot(Zorro.Core.Optionable<byte>.Some((byte)k));
+        }
+    }
+
+    /// <summary>The hotbar slot holding <paramref name="apple"/>'s id while no item is in hand, else -1.</summary>
+    static int AppleSlot(Character c, Item apple)
+    {
+        if (c.data.currentItem != null)
+            return -1;
+        var slots = c.player.itemSlots;
+        for (int k = 0; k < slots.Length; k++)
+        {
+            if (!slots[k].IsEmpty() && slots[k].prefab.itemID == apple.itemID)
+                return k;
+        }
+        return -1;
     }
 
     static readonly int VertexGhostId = Shader.PropertyToID("_VertexGhost");
