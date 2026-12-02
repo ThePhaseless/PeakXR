@@ -402,6 +402,7 @@ public static class SelfTestIds
         "vr.615-lobby-options-dock",
         "vr.616-world-scale-auto",
         "vr.617-touch-orbs",
+        "vr.618-feed-front",
         "vr.61b-two-hands-optional",
         "vr.62-deny-unusable",
         "vr.63-sticky-throw",
