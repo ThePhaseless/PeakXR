@@ -5,6 +5,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Interact.Physical;
+using PeakXR.Locomotion;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Passport;
 using PeakXR.VR;
@@ -116,6 +117,19 @@ internal sealed partial class SelfTestRunner
         bool wasBlock = SelfTestInputPatch.BlockUse;
         OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
         SelfTestInputPatch.BlockUse = true;
+        // #269: no room-scale walk while the book is posed. The scripted looks swing the eyes up to 0.29 m off the
+        // body, and a push past StanceWalk.Start (0.15 m, BodyStance.cs:319) stepped the body and squared it to the
+        // head under the held book: the next look then turned it 115 degrees, the main bone left its tracked place
+        // and the reach carries stopped short. Every such red followed a push; runs with none converged. With it off
+        // the lean still takes the head's offset (LocomotionInput.cs:643-646) and no far warning fires under 0.8 m
+        // (LocomotionInput.cs:1078-1091).
+        var walk = LocomotionConfig.RoomScaleSetting;
+        if (walk != null)
+        {
+            bool walkWas = walk.Value;
+            OnRestore(() => walk.Value = walkWas);
+            walk.Value = false;
+        }
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
         var failures = new List<string>();
