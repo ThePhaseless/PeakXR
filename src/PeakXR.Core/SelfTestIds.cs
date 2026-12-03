@@ -46,6 +46,8 @@ public static class SelfTestIds
         "05-mob-scan",
         "06-segment-",
         "06-segment-Peak",
+        "08-alpine-Alpine",
+        "08-alpine-level",
         "08-mesa-",
         "08-mesa-level",
         "99-save-untouched",

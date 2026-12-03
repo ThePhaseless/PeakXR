@@ -1718,7 +1718,10 @@ internal sealed partial class SelfTestRunner
         // Level snow is the snowball's need, not the menu's. The Alpine segment starts on the green edge below the
         // snow, so stand on the nearest walkable snow slope within 150 m when no level snow is near.
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (SnowGround(c.Center, out var snow) || SnowSlope(c.Center, seen, out snow))
+        if (
+            SnowGround(c.Center, SnowSearch, 2f, out var snow)
+            || SnowSlope(c.Center, seen, out snow)
+        )
             yield return WarpFacing(snow.point, 0.7f);
         // The menu opens along the view, so turn until snow lies ahead to sit behind it.
         var rig = VRRig.Instance;

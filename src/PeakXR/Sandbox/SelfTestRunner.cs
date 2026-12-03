@@ -377,7 +377,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return DeathSteps();
             if (System.Array.IndexOf(SandboxActions.Segments, Segment.Peak) >= 0)
                 yield return Run("06-segment-Peak", 120f, Jump(Segment.Peak));
-            // Loads another level when this one had no tornado spawner, so it goes last.
+            // Each loads another level when this one lacked what its steps need (snow, a tornado spawner), so they
+            // go last.
+            yield return SnowTrip();
             yield return TornadoTrip();
             // End-of-run slot (WP5): steps that advance the segment or end the run, ending at the airport.
             yield return EndOfRunSteps();
@@ -1310,6 +1312,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         ["vr.93b-summit-countdown"] = new[] { "vr.93-summit-flare" },
         ["vr.25b-cook-danger"] = new[] { "vr.25-cook-over-fire" },
         ["vr.86b-no-flat-screens"] = EndOfRunIds,
+        ["vr.580-snowball-roll"] = SnowTripIds,
+        ["vr.580b-grip-ring-shots-snow"] = SnowTripIds,
+        ["vr.580c-menu-panels-snow"] = SnowTripIds,
     };
 
     HashSet<string> neededByFilter;
