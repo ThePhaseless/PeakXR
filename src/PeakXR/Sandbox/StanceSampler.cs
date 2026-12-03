@@ -376,6 +376,12 @@ internal static class StanceSampler
 
     internal static Vector3 Drawn { get; private set; }
 
+    /// <summary>The welded item's level shift of <see cref="Root"/> and its mass, 0 with none welded
+    /// (<see cref="RigDriver.RootItemShift"/>): I15's equip snap reads the root without it (#264).</summary>
+    internal static Vector3 ItemShift { get; private set; }
+
+    internal static float ItemMass { get; private set; }
+
     /// <summary>Resets every record and subscribes to <see cref="RigDriver.ViewPlaced"/>.</summary>
     internal static void Start()
     {
@@ -569,6 +575,8 @@ internal static class StanceSampler
     static void ReadBody(Character c)
     {
         Root = RigDriver.ViewRoot(c);
+        ItemShift = RigDriver.RootItemShift;
+        ItemMass = RigDriver.RootItem != null ? RigDriver.RootItem.mass : 0f;
         Feet = RigDriver.FeetMid(c);
         Ground = Probe(Feet, out feetHit, out feetDist);
         Debt = RigDriver.HeadOffBody;
@@ -1274,6 +1282,7 @@ internal sealed class StanceWindow
     readonly float footR0;
     readonly Vector3 applied0;
     readonly Vector3 drawn0;
+    readonly Vector3 itemShift0 = StanceSampler.ItemShift;
     readonly int pieces0 = StanceCounters.Pieces;
     readonly int pieceRepeats0 = StanceCounters.PieceRepeats;
     readonly int holdSteps0 = StanceCounters.HoldSteps;
@@ -1358,6 +1367,16 @@ internal sealed class StanceWindow
     internal float RootOffPiecesMost { get; private set; }
 
     internal float RootOffPieces { get; private set; }
+
+    /// <summary>#264: <see cref="RootOffPieces"/> on the root less the welded item (the body's parts alone), and the
+    /// item's level shift of the root at the open and on the last frame, with its mass then (0 with none welded).</summary>
+    internal float RootOffPiecesBare { get; private set; }
+
+    internal Vector3 ItemShift0 => itemShift0;
+
+    internal Vector3 ItemShiftEnd { get; private set; }
+
+    internal float ItemMassEnd { get; private set; }
 
     /// <summary>vr.45b-arm-drag: the largest level change of <see cref="StanceSampler.HipRoot"/> from the window's first
     /// frame (m): hands swinging round a body that has not turned push its hip off the still mass centre (#183).</summary>
@@ -1603,6 +1622,14 @@ internal sealed class StanceWindow
             Level(StanceSampler.Root - root0 - (StanceSampler.Drawn - drawn0))
         );
         RootOffPieces = Level(StanceSampler.Root - root0 - (StanceSampler.Applied - applied0));
+        ItemShiftEnd = StanceSampler.ItemShift;
+        ItemMassEnd = StanceSampler.ItemMass;
+        RootOffPiecesBare = Level(
+            StanceSampler.Root
+                - ItemShiftEnd
+                - (root0 - itemShift0)
+                - (StanceSampler.Applied - applied0)
+        );
         FeetMost = Mathf.Max(FeetMost, Level(StanceSampler.Feet - feet0));
         float liftL = StanceSampler.FootRelL(StanceSampler.FootL) - footL0;
         float liftR = StanceSampler.FootRelR(StanceSampler.FootR) - footR0;

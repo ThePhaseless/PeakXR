@@ -2540,6 +2540,12 @@ internal sealed class RigDriver : MonoBehaviour
     private static Rigidbody rootItem;
     private static Vector3 rootItemShift;
 
+    /// <summary>The welded item <see cref="ViewRoot"/> last counted (null for none), and its level shift of that root:
+    /// the self-test's I15 reads the root with and without it (#264).</summary>
+    internal static Rigidbody RootItem => rootItem;
+
+    internal static Vector3 RootItemShift => rootItemShift;
+
     /// <summary>
     /// The point the first-person view rides: the ragdoll's level mass centre at hip height (<see cref="MassCentre"/>).
     /// Under control the parts are slippery (CharacterRagdoll.cs:93-100) and only pull on each other, with half of each
