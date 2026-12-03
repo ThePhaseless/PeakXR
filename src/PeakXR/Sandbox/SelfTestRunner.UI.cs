@@ -917,6 +917,14 @@ internal sealed partial class SelfTestRunner
         // on the trigger, so ItemGestures.TriggerRefused is false. Lantern.cs:150-152 sets its prompt and keeps it
         // usable while it has fuel (Item.CanUsePrimary, Item.cs:797-817; GUIManager.cs:1205 shows the prompt).
         yield return DropHeld();
+        // Let the Apple's model hide first: the Lantern's lit trigger is then read on a fresh fade-in, never on the
+        // frame its label appears, before ControllerGhosts' LateUpdate has taken the label's mark.
+        yield return WaitFor(
+            () =>
+                ControllerGhosts.TryState(left, out _, out appleAlpha, out _)
+                && appleAlpha <= 0.01f,
+            2f
+        );
         yield return GiveAndHold(FindItem(SandboxActions.Items, PlainUseItem));
         if (!stepOk)
             yield break;
