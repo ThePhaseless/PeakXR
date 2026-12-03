@@ -3512,6 +3512,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var notes = new List<string>();
+        // Compared with vr.598's end line: vr.594 failed only right after it (#269, #257).
+        Plugin.Log.LogInfo("[selftest] vr.594 body at the start: " + BodyCarryOver(c));
         var timed = AvatarPoseDriver.Of(c);
         if (timed != null)
             timed.ResetStrapSolveTime();
