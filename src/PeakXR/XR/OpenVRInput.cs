@@ -64,10 +64,7 @@ internal static class OpenVRInput
             );
             OpenVREvents.AddListener(
                 EVREventType.VREvent_Input_BindingLoadFailed,
-                e =>
-                    Plugin.Log.LogWarning(
-                        $"[xr.input] SteamVR could not load PeakXR's bindings for device {e.trackedDeviceIndex}"
-                    )
+                _ => LogBindingFail()
             );
             ulong set = 0;
             Check(input.GetActionSetHandle(OpenVRActions.Set, ref set), OpenVRActions.Set);
@@ -94,6 +91,37 @@ internal static class OpenVRInput
                 )
             );
         }
+    }
+
+    /// <summary>The event names no device (#284): name the connected input types that have no PeakXR file.</summary>
+    private static void LogBindingFail()
+    {
+        var devices = new System.Collections.Generic.List<(string, bool)>();
+        var system = OpenVR.System;
+        var type = new System.Text.StringBuilder(64);
+        for (uint i = 0; system != null && i < OpenVR.k_unMaxTrackedDeviceCount; i++)
+        {
+            if (!system.IsTrackedDeviceConnected(i))
+                continue;
+            var error = ETrackedPropertyError.TrackedProp_Success;
+            type.Clear();
+            system.GetStringTrackedDeviceProperty(
+                i,
+                ETrackedDeviceProperty.Prop_ControllerType_String,
+                type,
+                (uint)type.Capacity,
+                ref error
+            );
+            if (error == ETrackedPropertyError.TrackedProp_Success)
+                devices.Add(
+                    (type.ToString(), system.GetTrackedDeviceClass(i) == ETrackedDeviceClass.HMD)
+                );
+        }
+        string note = "[xr.input] " + OpenVRActions.BindingFailNote(devices, out bool expected);
+        if (expected)
+            Plugin.Log.LogInfo(note);
+        else
+            Plugin.Log.LogWarning(note);
     }
 
     private static void WriteIfChanged(string path, string text)

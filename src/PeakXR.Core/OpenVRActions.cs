@@ -158,6 +158,41 @@ public static class OpenVRActions
     public static string BindingFile(string controllerType) =>
         "bindings_" + controllerType + ".json";
 
+    /// <summary>
+    /// What to log for SteamVR's VREvent_Input_BindingLoadFailed (#284). The event names no device (its index is
+    /// k_unTrackedDeviceIndexInvalid; the binding comes as path handles), so the note lists the connected devices'
+    /// input types (<paramref name="devices"/>: each one's Prop_ControllerType_String and whether it is the headset)
+    /// that have no file here. <paramref name="expected"/> when only a headset's type lacks one: PeakXR binds no
+    /// headset input, and SteamVR reports that type on every launch (ALVR's <c>oculus_hmd</c>).
+    /// </summary>
+    public static string BindingFailNote(
+        IReadOnlyList<(string Type, bool Headset)> devices,
+        out bool expected
+    )
+    {
+        var headset = new List<string>();
+        var other = new List<string>();
+        var bound = new List<string>();
+        foreach (var (type, isHeadset) in devices)
+        {
+            if (string.IsNullOrEmpty(type))
+                continue;
+            var list =
+                Array.IndexOf(ControllerTypes, type) >= 0 ? bound
+                : isHeadset ? headset
+                : other;
+            if (!list.Contains(type))
+                list.Add(type);
+        }
+        expected = headset.Count > 0 && other.Count == 0;
+        if (expected)
+            return $"SteamVR has no PeakXR binding for the headset's input type '{string.Join("', '", headset)}': expected, PeakXR binds no headset input";
+        if (other.Count > 0)
+            return $"SteamVR could not load a PeakXR binding: no PeakXR file for input type '{string.Join("', '", other)}'"
+                + (headset.Count > 0 ? $" or the headset's '{string.Join("', '", headset)}'" : "");
+        return $"SteamVR could not load a PeakXR binding, though every connected input type has a file ({string.Join(", ", bound)}): see SteamVR's vrserver log";
+    }
+
     /// <summary>The action manifest (SteamVR Input format, version 1) with every action and default binding.</summary>
     public static string Manifest()
     {

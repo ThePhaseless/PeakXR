@@ -289,8 +289,9 @@ sealed class XRBootstrapDriver : MonoBehaviour
         }
         catch (Exception e)
         {
+            // With the stack: the message alone could not name the line of the exit NRE seen once on OpenVR (#284).
             Plugin.Log.LogWarning(
-                $"{Tag} {candidate.Runtime} shutdown threw: {e.GetBaseException().Message}"
+                UserPath.Redact($"{Tag} {candidate.Runtime} shutdown threw: {e.GetBaseException()}")
             );
         }
     }

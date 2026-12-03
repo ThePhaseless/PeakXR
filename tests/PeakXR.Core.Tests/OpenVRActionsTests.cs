@@ -207,4 +207,54 @@ public class OpenVRActionsTests
             Assert.NotEqual(default, one);
         }
     }
+
+    // #284: VREvent_Input_BindingLoadFailed names no device (k_unTrackedDeviceIndexInvalid); on ALVR it fires twice per
+    // launch for the headset's own input type, which the manifest does not bind.
+    [Fact]
+    public void BindingFailNote_HeadsetTypeAloneIsExpected()
+    {
+        var note = OpenVRActions.BindingFailNote(
+            new[] { ("oculus_hmd", true), ("knuckles", false), ("knuckles", false) },
+            out bool expected
+        );
+        Assert.True(expected);
+        Assert.Contains("'oculus_hmd'", note, StringComparison.Ordinal);
+        Assert.Contains("headset", note, StringComparison.Ordinal);
+        Assert.DoesNotContain("knuckles", note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BindingFailNote_UnboundControllerTypeIsNamed()
+    {
+        var note = OpenVRActions.BindingFailNote(
+            new[]
+            {
+                ("oculus_hmd", true),
+                ("frame_controller", false),
+                ("frame_controller", false),
+            },
+            out bool expected
+        );
+        Assert.False(expected);
+        Assert.Contains("'frame_controller'", note, StringComparison.Ordinal);
+        Assert.Contains("'oculus_hmd'", note, StringComparison.Ordinal);
+        // Each type once.
+        Assert.Equal(
+            note.IndexOf("frame_controller", StringComparison.Ordinal),
+            note.LastIndexOf("frame_controller", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public void BindingFailNote_EveryTypeBoundPointsAtSteamVrLog()
+    {
+        var note = OpenVRActions.BindingFailNote(
+            new[] { ("", true), ("knuckles", false), ("oculus_touch", false) },
+            out bool expected
+        );
+        Assert.False(expected);
+        Assert.Contains("knuckles", note, StringComparison.Ordinal);
+        Assert.Contains("oculus_touch", note, StringComparison.Ordinal);
+        Assert.Contains("vrserver", note, StringComparison.Ordinal);
+    }
 }
