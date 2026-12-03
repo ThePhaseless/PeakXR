@@ -253,9 +253,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Every pack this step left on the ground removed (a pass starts with none lying near): those not there
     /// when the step began (<see cref="SnapshotItems"/> in the hand setup).</summary>
-    void ClearGroundPacks()
+    void ClearGroundPacks() => ClearGround<Backpack>();
+
+    /// <summary>Every <typeparamref name="T"/> this step left on the ground removed, as <see cref="ClearGroundPacks"/>.</summary>
+    void ClearGround<T>()
+        where T : Item
     {
-        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+        foreach (var b in Object.FindObjectsByType<T>(FindObjectsSortMode.None))
         {
             if (
                 b == null
@@ -2977,8 +2981,9 @@ internal sealed partial class SelfTestRunner
 
             // Pass-out in Worn, and a Worn release in front: the pack drops by the stand-in (solo only), clear of the
             // body and the ground, and rests near where it was let go (#257). The held-X drop's pack still lies where
-            // these drop, and a pack spawned into it was thrown out at 2.9-4.5 m/s: it goes first.
-            ClearGroundPacks();
+            // these drop, and a pack spawned into it was thrown out at 2.9-4.5 m/s: it goes first. So do the Apples
+            // the earlier drops left: a pass-out drops its Apple too, and one lay 0.7-1.1 m from each later spawn.
+            ClearGround<Item>();
             string passNote = "pass-out skipped (not solo)";
             string passWhy = null;
             if (Photon.Pun.PhotonNetwork.PlayerList.Length <= 1)
@@ -3021,7 +3026,7 @@ internal sealed partial class SelfTestRunner
                     Plugin.Log.LogInfo($"[selftest] vr.590 drop {passNote}");
                 }
                 yield return ClearBack();
-                ClearGroundPacks();
+                ClearGround<Item>();
                 yield return StandUp(a);
 
                 // The normal release: a Worn carry let go in front of the chest drops the pack (CarryAct.Drop).
@@ -3059,7 +3064,7 @@ internal sealed partial class SelfTestRunner
                     yield break;
                 }
                 yield return DropHeld();
-                ClearGroundPacks();
+                ClearGround<Item>();
                 // Both hands open and at rest, as the pass-out part leaves them: the Apple's hand was still closed and
                 // the carrying one at the chest.
                 yield return OpenHands();
