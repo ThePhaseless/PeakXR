@@ -69,7 +69,7 @@ internal sealed partial class SelfTestRunner
     /// (<c>isUsingPrimary</c>, Item.cs:849-855) and stop within 0.3 s of the release (<c>CancelUsePrimary</c>,
     /// CharacterItems.cs:209-211; Item.cs:918-929).
     /// </summary>
-    IEnumerator EffectUse(Item item)
+    IEnumerator EffectUse(Item item, bool cook = false)
     {
         yield return DropHeld();
         yield return GiveAndHold(item);
@@ -96,6 +96,13 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        string cookedNote = null;
+        if (cook)
+        {
+            yield return EffectCook(held, note => cookedNote = note);
+            if (!stepOk || stepSkip != null)
+                yield break;
+        }
         // No use to make: it acts while held.
         if (held.GetComponentInChildren<BingBongShieldWhileHolding>(true) != null)
         {
@@ -121,6 +128,8 @@ internal sealed partial class SelfTestRunner
         string wayText = chest ? "the item pressed to the chest" : UseWayText(way);
         if (cookedFirst)
             wayText += " (cooked once first: the game refuses a raw one)";
+        if (cookedNote != null)
+            wayText += " (" + cookedNote + ")";
         // Said in the row: the hand cannot let go of it (ui.affordance cues CantDrop on the try).
         if (!held.UIData.canDrop)
             wayText += " (the game never drops this item: UIData.canDrop is off)";
@@ -706,6 +715,97 @@ internal sealed partial class SelfTestRunner
             );
         }
         return null;
+    }
+
+    /// <summary>Most cooks <see cref="EffectCook"/> makes: a behaviour may ask for more than one
+    /// (<c>cookedAmountToTrigger</c>, AdditionalCookingBehavior.cs:5-22).</summary>
+    const int CookTries = 3;
+
+    /// <summary>
+    /// A cooked row's cook (#280): the hooked actions off on the held item that a <c>CookingBehavior_EnableScripts</c>
+    /// on it lists (CookingBehavior_EnableScripts.cs:9-19), then cooked through the game's own call
+    /// (<c>ItemCooking.FinishCooking</c>, ItemCooking.cs:264; each adds one cooked amount, :175-188, and runs the
+    /// behaviours, :112-119) until every one is enabled, at most <see cref="CookTries"/> times. Fails when the item has
+    /// none, or when they are still off after the cooks; skips an item the cook wrecks (<c>wreckWhenCooked</c> destroys
+    /// its actions, :213-218). The note names the cooks and the actions enabled.
+    /// </summary>
+    IEnumerator EffectCook(Item held, Action<string> note)
+    {
+        var cooking = held.cooking;
+        if (cooking == null)
+        {
+            Fail($"could not set up: the given {held.name} has no ItemCooking");
+            yield break;
+        }
+        if (cooking.wreckWhenCooked)
+        {
+            SetupSkip(
+                $"{held.name} is wrecked by a cook (ItemCooking.wreckWhenCooked): no cooked use to judge"
+            );
+            yield break;
+        }
+        var off = new List<ItemAction>();
+        foreach (var behaviour in cooking.additionalCookingBehaviors)
+        {
+            if (
+                behaviour is not CookingBehavior_EnableScripts enable
+                || enable.scriptsToEnable == null
+            )
+                continue;
+            foreach (var script in enable.scriptsToEnable)
+            {
+                if (
+                    script is ItemAction a
+                    && a != null
+                    && !a.enabled
+                    && EffectHooked(a)
+                    && !off.Contains(a)
+                )
+                    off.Add(a);
+            }
+        }
+        if (off.Count == 0)
+        {
+            Fail(
+                $"could not set up: no hooked action on the given {held.name} waits for a cook (CookingBehavior_EnableScripts): "
+                    + UseRowComponents(held)
+            );
+            yield break;
+        }
+        bool AllOn()
+        {
+            foreach (var a in off)
+            {
+                if (a == null || !a.enabled)
+                    return false;
+            }
+            return true;
+        }
+        int cooks = 0;
+        for (; cooks < CookTries && !AllOn(); cooks++)
+        {
+            cooking.FinishCooking();
+            yield return Wait(0.3f);
+        }
+        var names = new List<string>();
+        var still = new List<string>();
+        foreach (var a in off)
+        {
+            string n = a != null ? a.GetType().Name : "(destroyed)";
+            names.Add(n);
+            if (a == null || !a.enabled)
+                still.Add(n);
+        }
+        if (still.Count > 0)
+        {
+            Fail(
+                F(
+                    $"{cooks} cook(s) of the given {held.name} (cooked amount {cooking.timesCookedLocal}) left these actions off: {string.Join(", ", still)}"
+                )
+            );
+            yield break;
+        }
+        note(F($"cooked {cooks} time(s) first, enabling {string.Join(", ", names)}"));
     }
 
     /// <summary>The action runs on a normal use: Subscribe hooks only these (ItemAction.cs:31-78). A release cancels
