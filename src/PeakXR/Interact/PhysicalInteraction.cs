@@ -922,6 +922,13 @@ internal static class PhysicalInteraction
         /// <summary>The pointed pack was dropped as this hand's grab target: its laser is on a take or wear slice of the
         /// wheel drawn over that pack (#257).</summary>
         public bool SkippedPackBehindSlice;
+
+        /// <summary>The free hand's gap (metres, as drawn) to the held item's surface, infinite when no item is held
+        /// or this hand holds it; logged with the press, since it decides a body join (#255).</summary>
+        public float HeldGap;
+
+        /// <summary>The game-size point of the held item <see cref="HeldGap"/> is measured to.</summary>
+        public Vector3 HeldGapPoint;
     }
 
     /// <summary>
@@ -1000,6 +1007,10 @@ internal static class PhysicalInteraction
         bool holding = Holding(c, out var item);
         bool thisHolds = holding && LocalHold.ItemInLeftHand == hand.Left;
         d.Held = holding ? item : null;
+        d.HeldGap =
+            holding && !thisHolds
+                ? HeldSurfaceGap(item, pos, out d.HeldGapPoint)
+                : float.PositiveInfinity;
         var ctx = new GripContext
         {
             PhysicalGrab = cfg.PhysicalGrab,
@@ -1023,7 +1034,7 @@ internal static class PhysicalInteraction
                 && Inventory.PackPanel.Instance.HandAct(hand.Left)
                     is Inventory.RowAct.Take
                         or Inventory.RowAct.Wear,
-            NearHeldItem = holding && !thisHolds && NearItem(item, pos, HeldSurfaceReach),
+            NearHeldItem = d.HeldGap <= HeldSurfaceReach,
             AtSecondGrip = holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t)),
             BodyClimbing =
                 c.data.isClimbing || !GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded),
@@ -1200,6 +1211,10 @@ internal static class PhysicalInteraction
         LastGripNote = System.FormattableString.Invariant(
             $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}"
         );
+        if (!float.IsPositiveInfinity(d.HeldGap))
+            LastGripNote += System.FormattableString.Invariant(
+                $", held surface {d.HeldGap:0.000} m as drawn (joins within {HeldSurfaceReach:0.00}), measured to {HeldItemScale.ToVisual(item, d.HeldGapPoint):F3} (game size {d.HeldGapPoint:F3}) from the controller {pos:F3}, item at {item.transform.position:F3} turned {item.transform.eulerAngles:F1} drawn x{HeldItemScale.Factor(item):0.00} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand"
+            );
         Diagnostics.DebugLog.GripNote(hand.Left, LastGripNote);
         if (d.Pointed && target is Item pointed)
             Plugin.Log.LogInfo(
@@ -2400,8 +2415,13 @@ internal static class PhysicalInteraction
     /// measured against the item as drawn.
     /// </summary>
     private static bool NearItem(Item item, Vector3 pos, float radius) =>
-        ItemGrabShape.Distance(item, HeldItemScale.FromVisual(item, pos), out _)
-        <= radius / HeldItemScale.Factor(item);
+        HeldSurfaceGap(item, pos, out _) <= radius;
+
+    /// <summary>The hand's gap to <paramref name="item"/> as drawn (<see cref="NearItem"/>'s measure), and the
+    /// game-size point it is measured to.</summary>
+    private static float HeldSurfaceGap(Item item, Vector3 pos, out Vector3 point) =>
+        ItemGrabShape.Distance(item, HeldItemScale.FromVisual(item, pos), out point)
+        * HeldItemScale.Factor(item);
 
     /// <summary>The free (secondary) hand is at the held item's grip for it: <c>Hand_L</c> under a right-primary
     /// hold, its mirror under a left-primary one, never the primary's own grip; on a stick or pole anywhere along its
