@@ -776,6 +776,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 continue;
             // Setup (drop, give, settle) plus the item's own use time; a spool also aims twice and ties off.
             var tier = item.GetComponent<RopeTier>();
+            linesBefore = LineIds();
             yield return Run(
                 "use." + item.name,
                 10f
@@ -797,6 +798,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             }
             Interact.Binoculars.BinocularsConfig.ForceHold = false;
             Safe("use.despawn", Despawn);
+            Safe("use.lines", () => ClearFreshLines("use." + item.name));
         }
     }
 

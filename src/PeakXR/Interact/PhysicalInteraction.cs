@@ -253,8 +253,18 @@ internal static class PhysicalInteraction
     /// <summary>A grip is acting as the interact button (nothing grabbable was in reach).</summary>
     public static bool GripInteractActive { get; private set; }
 
+    /// <summary>The interactibles whose Interact starts a climb: a rope (GrabRopeRpc, RopeSegment.cs:41-48), a vine
+    /// (GrabVineRpc, JungleVine.cs:110-118) and a piton or handle (RPCA_Hang, ClimbHandle.cs:54-67) (#281).</summary>
+    internal static bool Climbable(IInteractible t) =>
+        t is RopeSegment or JungleVine or ClimbHandle;
+
     /// <summary>Hand whose aim ray replaces the head for interaction this frame: -1 none, 0 left, 1 right.</summary>
     public static int AimHand { get; private set; } = -1;
+
+    /// <summary>The aiming hand is the one whose grip runs the fallback interact: another hand's pointed ray (one holding
+    /// an item with its finger off the trigger reads as pointing, <see cref="UpdateAim"/>) is no aim of this fist (#281).</summary>
+    internal static bool AimRunsGripInteract =>
+        AimHand >= 0 && (AimHand == 0 ? LeftHand : RightHand).Action == GripPressAction.Interact;
     public static bool ThrowPending => Time.frameCount - throwFrame <= 2;
 
     /// <summary>The pending hand throw's release velocity relative to the body (world axes), times
@@ -1223,6 +1233,26 @@ internal static class PhysicalInteraction
                 $", held surface {d.HeldGap:0.000} m as drawn (joins within {HeldBodyJoinReach:0.00}), measured to {HeldItemScale.ToVisual(item, d.HeldGapPoint):F3} (game size {d.HeldGapPoint:F3}) from the controller {pos:F3}, item at {item.transform.position:F3} turned {item.transform.eulerAngles:F1} drawn x{HeldItemScale.Factor(item):0.00} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand"
             );
         Diagnostics.DebugLog.GripNote(hand.Left, LastGripNote);
+        // The game hovers a rope, vine or handle the fallback interact will not take (InteractPatches.Raycasts, #281):
+        // "Too far" at the hand, not a silent fist. Only this hand pointing makes the pick its own aim, the rule the
+        // filter keeps (UpdateAim gives a pointing Interact hand the aim). A fist posed for a gesture stays quiet.
+        if (
+            action == GripPressAction.Interact
+            && !GesturePosed(hand)
+            && Climbable(hovered)
+            && hovered is Component far
+            && far != null
+            && !GripIntent.FallbackTakesClimbable(
+                cfg.PhysicalGrab,
+                cfg.HandAimedInteract && ctx.Pointing
+            )
+        )
+            Affordance.Deny(
+                hand.Left,
+                hovered.Center(),
+                DenyReason.OutOfReach,
+                Affordance.Hints ? DenyHint.Range(pos, hovered.Center(), cfg.GrabRadius) : default
+            );
         if (d.Pointed && target is Item pointed)
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(

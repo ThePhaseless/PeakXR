@@ -41,6 +41,52 @@ internal sealed partial class SelfTestRunner
 
     HashSet<int> aoeBefore = new();
     HashSet<int> fieldsBefore = new();
+    HashSet<int> linesBefore = new();
+
+    /// <summary>The ropes, rope anchors and vines (the chain shooter's chain) in the world, for <see cref="ClearFreshLines"/>.</summary>
+    static HashSet<int> LineIds()
+    {
+        var ids = Ids<Rope>();
+        ids.UnionWith(Ids<RopeAnchor>());
+        ids.UnionWith(Ids<JungleVine>());
+        return ids;
+    }
+
+    /// <summary>
+    /// After a use row: the ropes, anchors and chains it made that never reached <c>spawned</c>. They are Photon objects
+    /// of their own (RopeShooter.cs:104 instantiates the anchor, RopeAnchorWithRope.cs:31 its rope as a root of its own,
+    /// VineShooter.cs:61 the chain). Left hanging ahead of the home spot, a later empty fist could grab one (#281). A
+    /// rope still in its spool is skipped: the spool clears it (RopeSpool.cs:85-90). The ropes a row kept in <c>spawned</c>
+    /// (KeepRope, SpoolUse) are skipped too: <c>PhotonNetwork.Destroy</c> deactivates what it removes at once, and
+    /// <c>FindObjectsByType</c> finds no inactive object. Logged, since which row left one is unproven.
+    /// </summary>
+    void ClearFreshLines(string row)
+    {
+        int n = 0;
+        foreach (var rope in FindObjectsByType<Rope>(FindObjectsSortMode.None))
+            if (
+                !linesBefore.Contains(rope.GetInstanceID())
+                && rope.attachmenState != Rope.ATTACHMENT.inSpool
+            )
+            {
+                DespawnOne(rope.gameObject);
+                n++;
+            }
+        foreach (var anchor in FindObjectsByType<RopeAnchor>(FindObjectsSortMode.None))
+            if (!linesBefore.Contains(anchor.GetInstanceID()))
+            {
+                DespawnOne(anchor.gameObject);
+                n++;
+            }
+        foreach (var vine in FindObjectsByType<JungleVine>(FindObjectsSortMode.None))
+            if (!linesBefore.Contains(vine.GetInstanceID()))
+            {
+                DespawnOne(vine.gameObject);
+                n++;
+            }
+        if (n > 0)
+            Plugin.Log.LogInfo($"[selftest] {row}: removed {n} rope(s) and chain(s) it left");
+    }
 
     /// <summary>Clears the player's statuses, afflictions and screen statuses, then fails the step if the player is
     /// still blinded when it starts.</summary>

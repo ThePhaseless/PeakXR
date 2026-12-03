@@ -238,6 +238,7 @@ public static class SelfTestIds
         "vr.625-arm-on-post",
         "vr.626-set-neck",
         "vr.627-rocket-weld-diag",
+        "vr.629-far-rope-fist",
         "vr.231-frame-budget",
         "vr.232-deny-retry-haptic",
         "vr.233-haptic-detail",

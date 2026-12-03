@@ -220,12 +220,13 @@ internal sealed partial class SelfTestRunner
             // ClearLeftovers would then sweep against an older step's snapshot.
             aoeBefore = Ids<AOE>();
             fieldsBefore = Ids<GhostBallExplosionField>();
+            linesBefore = LineIds();
             SnapshotItems();
             if (VRRun)
                 yield return HandStep(id, budget, Isolated(UseRowBody(item, shape)));
             else
                 yield return Run(id, budget, Isolated(UseRowBody(item, shape)));
-            yield return UseRowTeardown(home);
+            yield return UseRowTeardown(home, id);
         }
         // The cooked rows (#280): the Effect shape always, as the cooked item is used (a raw one may sort as Thrown).
         foreach (var itemName in CookedUseItems)
@@ -243,6 +244,7 @@ internal sealed partial class SelfTestRunner
             float budget = UseRowBudget(item, UseRowShape.Effect) + 2f;
             aoeBefore = Ids<AOE>();
             fieldsBefore = Ids<GhostBallExplosionField>();
+            linesBefore = LineIds();
             SnapshotItems();
             if (VRRun)
                 yield return HandStep(
@@ -256,7 +258,7 @@ internal sealed partial class SelfTestRunner
                     budget,
                     Isolated(UseRowBody(item, UseRowShape.Effect, cook: true))
                 );
-            yield return UseRowTeardown(home);
+            yield return UseRowTeardown(home, id);
         }
         // #250's diagnostics for the worn Rocketpack: VR only, a PASS with what they saw.
         if (!Filtered("vr.627-rocket-weld-diag"))
@@ -268,13 +270,14 @@ internal sealed partial class SelfTestRunner
             }
             else
             {
+                linesBefore = LineIds();
                 SnapshotItems();
                 yield return HandStep(
                     "vr.627-rocket-weld-diag",
                     150f,
                     Isolated(RocketWeldDiag(UseRowFind("Rocketpack")))
                 );
-                yield return UseRowTeardown(home);
+                yield return UseRowTeardown(home, "vr.627-rocket-weld-diag");
             }
         }
         // Restoring: the step lays a level pad under the ball, which must go after it.
@@ -344,7 +347,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>After each row, outside its guarded run, so a pass, fail, throw or timeout all end the same way: the
     /// player back home, alive, cleared and in god mode, with nothing the row made left in the world.</summary>
-    IEnumerator UseRowTeardown(Vector3 home)
+    IEnumerator UseRowTeardown(Vector3 home, string row)
     {
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
@@ -369,6 +372,7 @@ internal sealed partial class SelfTestRunner
         }
         yield return WarpBack();
         Safe("use.despawn", Despawn);
+        Safe("use.lines", () => ClearFreshLines(row));
         Safe("use.leftovers", ClearLeftovers);
         yield return ReviveIfDead(home);
         var c = Character.localCharacter;

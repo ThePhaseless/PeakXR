@@ -128,6 +128,8 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return Restoring("vr.58-rope-deny-unanchored", 40f, RopeUnanchoredStep());
         yield return WarpBack();
+        yield return HandStep("vr.629-far-rope-fist", 40f, FarRopeFistStep());
+        yield return WarpBack();
         yield return Restoring("vr.58b-breakable-anchor", 45f, BreakableAnchorStep());
         yield return WarpBack();
         yield return Restoring("vr.261-vr-restart-mid-hang", 45f, VRRestartHangStep());
@@ -928,9 +930,10 @@ internal sealed partial class SelfTestRunner
     /// <see cref="testRope"/> once it has spooled out and settled, else null with the step skipped or failed. The
     /// local player owns it, so it simulates here (Rope.cs:155). A warp to open sky sets <see cref="WarpBack"/>.
     /// <paramref name="height"/> and <paramref name="segments"/> (0.25 m each, Rope.cs:291-294; 0 for the shooter's
-    /// own length) hang a shorter rope higher, clear of the ground, so it can swing.
+    /// own length) hang a shorter rope higher, clear of the ground, so it can swing. <paramref name="ahead"/> hangs it
+    /// farther out, past the hand's reach (vr.629).
     /// </summary>
-    IEnumerator HangRope(float height = 2.6f, float segments = 0f)
+    IEnumerator HangRope(float height = 2.6f, float segments = 0f, float ahead = 0.7f)
     {
         testRope = null;
         testAnchor = null;
@@ -943,22 +946,22 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var forward = Flat(rig.Head.forward);
-        if (!RopeRoom(c.Center, forward))
+        if (!RopeRoom(c.Center, forward, ahead))
         {
             // The spawn is often under a wing or a palm: hang the rope under open sky nearby (WarpBack returns).
-            if (!OpenSkyNear(c.Center, forward, out var ground))
+            if (!OpenSkyNear(c.Center, forward, ahead, out var ground))
             {
                 SetupSkip("no clear space for a hanging rope within 15 m of the spawn");
                 yield break;
             }
             yield return WarpTo(ground);
-            if (!RopeRoom(c.Center, forward))
+            if (!RopeRoom(c.Center, forward, ahead))
             {
                 SetupSkip($"no clear space for a hanging rope after warping to {ground}");
                 yield break;
             }
         }
-        var top = c.Center + forward * 0.7f + Vector3.up * height;
+        var top = c.Center + forward * ahead + Vector3.up * height;
         var go = PhotonNetwork.Instantiate(
             shooter.ropeAnchorWithRopePref.name,
             top,
@@ -1081,12 +1084,12 @@ internal sealed partial class SelfTestRunner
         return segment;
     }
 
-    /// <summary>Nothing solid between the body centre and the rope's anchor point, 0.7 m ahead and 2.6 m up, nor
+    /// <summary>Nothing solid between the body centre and the rope's anchor point, <paramref name="ahead"/> (0.7 m) ahead and 2.6 m up, nor
     /// along the line the rope hangs down from it to the body's height: run 26 hung it after vr.45 near the crashed
     /// plane, where it caught 2.7 m up and the reach found no segment within arm's length.</summary>
-    static bool RopeRoom(Vector3 center, Vector3 forward)
+    static bool RopeRoom(Vector3 center, Vector3 forward, float ahead = 0.7f)
     {
-        var top = center + forward * 0.7f + Vector3.up * 2.6f;
+        var top = center + forward * ahead + Vector3.up * 2.6f;
         return !Physics.Linecast(
                 center,
                 top,
@@ -1106,7 +1109,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Flat open ground within 15 m (rings of 12 points every 3 m, nearest first) with room for a hanging
     /// rope over a body standing on it; <paramref name="ground"/> is the point to warp to.</summary>
-    static bool OpenSkyNear(Vector3 center, Vector3 forward, out Vector3 ground)
+    static bool OpenSkyNear(Vector3 center, Vector3 forward, float ahead, out Vector3 ground)
     {
         for (float r = 3f; r <= 15f; r += 3f)
         {
@@ -1126,7 +1129,7 @@ internal sealed partial class SelfTestRunner
                         0.4f,
                         HelperFunctions.terrainMapMask,
                         QueryTriggerInteraction.Ignore
-                    ) || !RopeRoom(body, forward)
+                    ) || !RopeRoom(body, forward, ahead)
                 )
                     continue;
                 ground = hit.point;
