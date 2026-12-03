@@ -51,3 +51,32 @@ public sealed class StickShareNet
     /// <summary>A new walk: nothing behind.</summary>
     public void Reset() => _behind = 0f;
 }
+
+/// <summary>The debt the stick share closed, frame by frame along each frame's own share direction (vr.309d, #196):
+/// the share's heading follows the body's travel and turns as it slides along a wall, so one direction over the window
+/// reads less than the share closed. A frame with no share reads its debt change along the last share's direction, so
+/// a bounce's regrowth counts against the share.</summary>
+public sealed class ShareClosedTally
+{
+    private Vector2 _dir;
+
+    /// <summary>The debt closed so far (m), negative when it grew along the share.</summary>
+    public float Closed { get; private set; }
+
+    /// <summary>One frame: the debt went from <paramref name="debtFrom"/> to <paramref name="debtTo"/> while the share
+    /// took <paramref name="shareStep"/>.</summary>
+    public void Add(Vector2 debtFrom, Vector2 debtTo, Vector2 shareStep)
+    {
+        float s = shareStep.Length();
+        if (s > 1e-6f)
+            _dir = shareStep / s;
+        Closed += Vector2.Dot(debtFrom - debtTo, _dir);
+    }
+
+    /// <summary>A new window: nothing closed, no direction.</summary>
+    public void Reset()
+    {
+        _dir = Vector2.Zero;
+        Closed = 0f;
+    }
+}
