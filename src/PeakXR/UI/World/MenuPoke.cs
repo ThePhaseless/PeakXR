@@ -19,11 +19,15 @@ namespace PeakXR.UI.World;
 /// menu's poke: arm in front, press through (<see cref="PokeButton"/>), then a vanilla pointer click. Picks
 /// controls the way GraphicRaycaster would for the laser: drawn, inside every scroll viewport that clips them, and
 /// a cover drawn over a control takes the click. Panels with their own poke (keyboard, hand-held passport) opt out
-/// through <see cref="OwnPoke"/>.
+/// through <see cref="OwnPoke"/>; the hand holding the boarding pass card never pokes it (<see cref="HeldBy"/>).
 /// </summary>
 internal sealed class MenuPoke
 {
     private static readonly HashSet<int> ownPoke = new();
+
+    // The canvas held in a hand (the boarding pass card) and that hand, 0 left, 1 right, -1 none.
+    private static int heldRoot;
+    private static int heldHand = -1;
 
     /// <summary>A hand has a poke target this frame: lazily following menus stay put (<see cref="LaserPointer.Engaged"/>).</summary>
     public static bool Engaged { get; private set; }
@@ -66,6 +70,14 @@ internal sealed class MenuPoke
     {
         if (root != null)
             ownPoke.Add(root.rootCanvas.GetInstanceID());
+    }
+
+    /// <summary>The hand holding <paramref name="root"/> (0 left, 1 right; -1 or a null root for none) does not poke it,
+    /// so the fist by its edge cannot press what it holds; the other hand's fingertip still does.</summary>
+    internal static void HeldBy(Canvas root, int hand)
+    {
+        heldRoot = root != null ? root.rootCanvas.GetInstanceID() : 0;
+        heldHand = root != null ? hand : -1;
     }
 
     /// <summary>Called every frame after <see cref="WorldCanvases.Update"/>; <paramref name="show"/> is false with no
@@ -139,7 +151,10 @@ internal sealed class MenuPoke
 
         // Ranked before the canvas filter on purpose: an excluded panel nearer the fingertip (the keyboard over a settings field) shadows the menu behind it.
         // Every frame: a canvas can start taking the poke while the finger rests on the same control.
-        h.Allowed = best != null && Allowed(best, out h.Root);
+        h.Allowed =
+            best != null
+            && Allowed(best, out h.Root)
+            && !(heldHand == (left ? 0 : 1) && h.Root.GetInstanceID() == heldRoot);
         var target = h.Allowed ? best : null;
 
         if (target != h.Hover)
