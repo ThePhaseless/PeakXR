@@ -831,4 +831,17 @@ public class GestureInteractTests
         // OnGripRelease (PhysicalInteraction.cs:1858) asks the held-release hooks only for its own grip that does not throw.
         Assert.Equal(offers, GripIntent.ReleaseOffersHooks(action, throws));
     }
+
+    [Theory]
+    [InlineData(true, false, false)] // hands take climbables by reach, the head aims: no
+    [InlineData(true, true, true)] // a pointed pick: yes
+    [InlineData(false, false, true)] // PhysicalGrab off: the gaze grab is the rope grab
+    [InlineData(false, true, true)]
+    public void FallbackTakesClimbable_OnlyWhenPointedOrHandsDoNotReach(
+        bool physicalGrab,
+        bool handAimed,
+        bool takes
+    ) =>
+        // An empty fist climbed a rope 2.6 m off that only the head ray hovered (#281).
+        Assert.Equal(takes, GripIntent.FallbackTakesClimbable(physicalGrab, handAimed));
 }

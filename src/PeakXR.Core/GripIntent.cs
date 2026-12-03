@@ -299,6 +299,13 @@ public static class GripIntent
             : GripPressAction.Interact;
     }
 
+    /// <summary>Whether a grip's fallback interact may take a rope, vine or climb handle. While hands take climbables by
+    /// reach (PhysicalGrab on), one only the head ray hovers is out of reach and stays untaken; a pointed pick is a
+    /// deliberate aim and still takes it, and with PhysicalGrab off the gaze grab is the only rope grab (#281: an empty
+    /// fist climbed a rope 2.6 m off that the head looked at).</summary>
+    public static bool FallbackTakesClimbable(bool physicalGrab, bool handAimed) =>
+        !physicalGrab || handAimed;
+
     /// <summary>A release this fast is a throw the game takes (hand throws on, an item that may be dropped and
     /// thrown): the extensions are not asked for it, since holstering or stashing is a slow, placed release (issue #83:
     /// an underhand toss let go over the front belt slot was holstered). Their release hook acts as it claims, so the

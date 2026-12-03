@@ -239,11 +239,25 @@ public static class LeftHold
     /// moves it, metres: the mirror judge's own gap limit (vr.504, <c>HoldSweep.MirrorGap</c>).</summary>
     public const float ClearGapSlack = 0.02f;
 
+    /// <summary>How much deeper into the item than the right forearm the left one may read before <see cref="Clear"/>
+    /// moves it, metres: half of vr.504's mirror depth limit (<c>HoldSweep.MirrorDepth</c>), the rest left for the
+    /// drawn arm's own spread. Bandages' plain mirror put the left forearm 0.029 m deeper than the right at x1 (#254).</summary>
+    public const float ForearmMatch = 0.015f;
+
+    /// <summary>The depth <see cref="Clear"/> brings a left hold within: the lower of the hold guard's
+    /// <paramref name="guardLimit"/> and the right hold's own depth <paramref name="rightDepth"/> plus
+    /// <see cref="ForearmMatch"/>. A NaN on either side (unmeasured) keeps the guard limit.</summary>
+    public static float ClearLimit(float guardLimit, float rightDepth) =>
+        float.IsNaN(guardLimit) || float.IsNaN(rightDepth)
+            ? guardLimit
+            : Math.Min(guardLimit, rightDepth + ForearmMatch);
+
     /// <summary>
     /// A left hold whose mirror plane puts the item into the forearm (a knight on its mirrored plane, 0.062 m against the
     /// right hand's 0.017, #254): <paramref name="shift"/> moved along <paramref name="away"/> (unit, the item frame's
     /// way from the item to the forearm) by the least distance, in <see cref="ClearStep"/> steps up to
-    /// <see cref="ClearMax"/>, that brings <paramref name="depthAt"/> within <paramref name="limit"/> while
+    /// <see cref="ClearMax"/>, that brings <paramref name="depthAt"/> within <paramref name="limit"/> (the caller passes
+    /// <see cref="ClearLimit"/>) while
     /// <paramref name="gapAt"/> stays within <see cref="ClearGapSlack"/> of <paramref name="rightGap"/>. The plane
     /// stays, so the item still looks mirrored. <paramref name="met"/> false and <paramref name="shift"/> back when
     /// none does.

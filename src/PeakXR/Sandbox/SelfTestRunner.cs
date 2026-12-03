@@ -176,6 +176,15 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 $"[selftest] only {string.Join(", ", parsed.Patterns)}, setup still runs"
             );
         }
+        if (SelfTestFeature.HeldScaleSpec is { } heldSpec)
+        {
+            if (!SelfTestHeldScale.TryParse(heldSpec, out float scale, out var bad))
+            {
+                Abort($"{SelfTestFeature.HeldScaleFlag}: {bad}");
+                return;
+            }
+            heldScale = scale;
+        }
         // The boot splash is over before the script's first step: vr.05c watches it from here.
         if (VRRun && !Filtered("vr.05c-splash"))
             StartSplashWatch();
@@ -377,7 +386,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return DeathSteps();
             if (System.Array.IndexOf(SandboxActions.Segments, Segment.Peak) >= 0)
                 yield return Run("06-segment-Peak", 120f, Jump(Segment.Peak));
-            // Loads another level when this one had no tornado spawner, so it goes last.
+            // Each loads another level when this one lacked what its steps need (snow, a tornado spawner), so they
+            // go last.
+            yield return SnowTrip();
             yield return TornadoTrip();
             // End-of-run slot (WP5): steps that advance the segment or end the run, ending at the airport.
             yield return EndOfRunSteps();
@@ -765,6 +776,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 continue;
             // Setup (drop, give, settle) plus the item's own use time; a spool also aims twice and ties off.
             var tier = item.GetComponent<RopeTier>();
+            linesBefore = LineIds();
             yield return Run(
                 "use." + item.name,
                 10f
@@ -786,6 +798,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             }
             Interact.Binoculars.BinocularsConfig.ForceHold = false;
             Safe("use.despawn", Despawn);
+            Safe("use.lines", () => ClearFreshLines("use." + item.name));
         }
     }
 
@@ -1297,6 +1310,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// <summary>The <c>-peakxr-selftest-only</c> filter, or null for a full run.</summary>
     StepFilter filter;
 
+    /// <summary>The <c>-peakxr-selftest-held-scale</c> size, or null for the default (#254).</summary>
+    float? heldScale;
+
     /// <summary>Steps a filtered run left out, for the summary.</summary>
     readonly HashSet<string> filteredIds = new(StringComparer.Ordinal);
 
@@ -1310,6 +1326,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         ["vr.93b-summit-countdown"] = new[] { "vr.93-summit-flare" },
         ["vr.25b-cook-danger"] = new[] { "vr.25-cook-over-fire" },
         ["vr.86b-no-flat-screens"] = EndOfRunIds,
+        ["vr.580-snowball-roll"] = SnowTripIds,
+        ["vr.580b-grip-ring-shots-snow"] = SnowTripIds,
+        ["vr.580c-menu-panels-snow"] = SnowTripIds,
     };
 
     HashSet<string> neededByFilter;
@@ -1796,6 +1815,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Pin("Interaction.Binoculars", "Mode", "Lens");
         if (!SelfTestFeature.Hold)
             PinDefaults();
+        // After PinDefaults, which would put it back to the default.
+        if (heldScale is { } scale)
+            Pin("Interaction", "HeldItemScale", scale);
     }
 
     static void Pin<T>(string section, string key, T value)

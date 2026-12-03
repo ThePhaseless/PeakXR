@@ -77,6 +77,11 @@ internal static class InteractPatches
                 return CameraSwap.Restore(exception, state.Swap);
             }
 
+            /// <summary>The pick this call makes is the aim of the hand whose grip runs the interact, the camera at its
+            /// aim (Prefix); the other hand's ray is not this fist's aim (#281).</summary>
+            public static bool HandAimed(State state) =>
+                state.Swap.Active && PhysicalInteraction.AimRunsGripInteract;
+
             private static readonly HoldGrace PointedHold = new();
 
             /// <summary>
@@ -178,6 +183,21 @@ internal static class InteractPatches
             }
             if (interactableResult == null && c.input.interactWasPressed)
                 State.ReportTooFar(__instance, c, __state);
+            // A grip's fallback interact on the head ray takes no rope, vine or handle while hands take them by reach:
+            // the game keeps readyToInteract through a held interact that finds nothing (Interaction.cs:107-125), so a
+            // closed fist grabbed whatever line the head crossed, 2.6 m off, and the climb pulled the body onto it
+            // (RopeSegment.cs:41-48, #281). The gripping hand's own pointed pick (the camera at its aim) still takes it.
+            if (
+                c.input.interactIsPressed
+                && __instance.readyToInteract
+                && PhysicalInteraction.GripInteractActive
+                && PhysicalInteraction.Climbable(interactableResult)
+                && !GripIntent.FallbackTakesClimbable(
+                    InteractConfig.Instance.PhysicalGrab,
+                    State.HandAimed(__state)
+                )
+            )
+                interactableResult = null;
             // One held item at a time: the free hand's fallback grip pockets a second item, as its grab would, the frame
             // DoInteraction acts on it (Interaction.cs:108-125), or nothing (a refusal cue when pockets are full, or
             // when the grip aimed at a taker). For a grip aimed at a taker an item taker behind the item comes first:

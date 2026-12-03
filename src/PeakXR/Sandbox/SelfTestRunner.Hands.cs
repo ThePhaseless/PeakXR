@@ -115,7 +115,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.32-shoulder-stash", 70f, ShoulderStashStep());
         yield return HandStep("vr.284-ground-pack-stash", 35f, GroundPackStashStep());
         yield return Restoring("vr.588-pack-carried-panel", 150f, CarriedPanelStep());
-        yield return HandStep("vr.589-pack-ground-panel", 140f, GroundPanelStep());
+        // Restoring: its #253 part turns Inventory.PackPanel off, which goes back after it.
+        yield return Restoring("vr.589-pack-ground-panel", 160f, GroundPanelStep());
         yield return Restoring("vr.590-pack-panel-refusals", 260f, PanelRefusalsStep());
         yield return HandStep("vr.591-pack-swap", 50f, PackSwapStep());
         yield return HandStep("vr.594-pack-strap-hold", 120f, StrapHoldStep());
@@ -2516,11 +2517,39 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return Until(() => Holding(item), 5f, "given item not in hand");
+        if (!stepOk)
+        {
+            // Name the body's state and where the item went (#281: a thrown body never got the give).
+            failNote += "; " + GiveMissState(item);
+            yield break;
+        }
         // As master the give equips synchronously, so Until can pass before CharacterInput.Sample's
         // PhysicalInteraction.TrackHeldItem picks the holding hand: wait one Update so LocalHold.ItemInLeftHand is current.
         yield return null;
         if (stepOk)
             spawned.Add(HeldItem().gameObject);
+    }
+
+    /// <summary>Why a give may not have reached the hand: the body's state, what the game's interact hovers and
+    /// where items with the given id are (a pocket slot, the ground).</summary>
+    static string GiveMissState(Item item)
+    {
+        var c = Character.localCharacter;
+        if (c == null)
+            return "no local character";
+        var slots = new List<string>();
+        if (c.player != null)
+            foreach (var slot in c.player.itemSlots)
+                if (!slot.IsEmpty() && slot.prefab != null && slot.prefab.itemID == item.itemID)
+                    slots.Add(F($"{slot.itemSlotID}"));
+        int ground = 0;
+        foreach (var it in FindObjectsByType<Item>(FindObjectsSortMode.None))
+            if (it.itemID == item.itemID && it.itemState == ItemState.Ground)
+                ground++;
+        var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+        return F(
+            $"give missed: in hand {Name(HeldItem())}, in pocket slot {(slots.Count > 0 ? string.Join(",", slots) : "none")}, on the ground {ground}; grounded {c.data.isGrounded}, fallen {c.data.fallSeconds:0.0} s, climbing {c.data.isClimbingAnything}, passed out {c.data.passedOut}; game hovers {(hovered is Component h && h != null ? h.name : hovered == null ? "nothing" : hovered.GetType().Name)}"
+        );
     }
 
     static AvatarPose PoseOf(Character c)

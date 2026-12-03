@@ -5,6 +5,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Interact.Physical;
+using PeakXR.Locomotion;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Passport;
 using PeakXR.VR;
@@ -116,6 +117,19 @@ internal sealed partial class SelfTestRunner
         bool wasBlock = SelfTestInputPatch.BlockUse;
         OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
         SelfTestInputPatch.BlockUse = true;
+        // #269: no room-scale walk while the book is posed. The scripted looks swing the eyes up to 0.29 m off the
+        // body, and a push past StanceWalk.Start (0.15 m, BodyStance.cs:319) stepped the body and squared it to the
+        // head under the held book: the next look then turned it 115 degrees, the main bone left its tracked place
+        // and the reach carries stopped short. Every such red followed a push; runs with none converged. With it off
+        // the lean still takes the head's offset (LocomotionInput.cs:643-646) and no far warning fires under 0.8 m
+        // (LocomotionInput.cs:1078-1091).
+        var walk = LocomotionConfig.RoomScaleSetting;
+        if (walk != null)
+        {
+            bool walkWas = walk.Value;
+            OnRestore(() => walk.Value = walkWas);
+            walk.Value = false;
+        }
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
         var failures = new List<string>();
@@ -149,6 +163,9 @@ internal sealed partial class SelfTestRunner
         }
         if (!Affordance.Enabled)
             notes.Add("ui.affordance not installed: the refusals' reasons not judged");
+        Plugin.Log.LogInfo(
+            "[selftest] vr.598 body at the end: " + BodyCarryOver(Character.localCharacter)
+        );
         if (failures.Count > 0)
             Fail(string.Join("; ", failures) + "; all: " + string.Join("; ", notes));
         else
@@ -1517,6 +1534,16 @@ internal sealed partial class SelfTestRunner
     /// from its shoulder shows the ghost instead of the drawn hand.</summary>
     const float BookTwoHandReach = 0.6f;
 
+    /// <summary>The share of the way to the centred pose each reach carry of <see cref="BookHandsInReach"/> goes: the
+    /// body follows the hands, so a full carry overshot (#269).</summary>
+    const float BookCarryGain = 0.5f;
+
+    /// <summary>Most carries <see cref="BookHandsInReach"/> makes: a part-way carry needs more of them.</summary>
+    const int BookReachCarries = 5;
+
+    /// <summary>Most seconds <see cref="BookHandsInReach"/> waits for the shoulders to stop before its read.</summary>
+    const float BookShoulderSettle = 2f;
+
     /// <summary>How far before the shoulders' middle <see cref="BookBeforeChest"/> carries the book, metres: near enough
     /// that a Book of Bones opened at drawn size 1 keeps both edges within <see cref="BookChestReach"/>.</summary>
     const float BookChestAhead = 0.25f;
@@ -1586,6 +1613,62 @@ internal sealed partial class SelfTestRunner
             : F(
                 $" (ghost on {ghost.Frames} frames, worst gap {ghost.Gap:0.000} m with the controller bone {ghost.Far:0.00} m from the shoulder, reach {ghost.Arm:0.00} m: the drawn free hand out of reach)"
             );
+
+    /// <summary>Waits until both shoulders, as the ghost judges reach (<see cref="ReachShoulder"/>), have stayed within
+    /// 0.01 m for 0.3 s, at most <paramref name="seconds"/>; <paramref name="done"/> gets the seconds it took, or -1
+    /// when they were still moving.</summary>
+    static IEnumerator ShouldersStill(
+        Character c,
+        AvatarPoseDriver driver,
+        float seconds,
+        Action<float> done
+    )
+    {
+        float start = Now,
+            since = Now;
+        var l = ReachShoulder(c, driver, true);
+        var r = ReachShoulder(c, driver, false);
+        while (Now - start < seconds)
+        {
+            yield return null;
+            var nl = ReachShoulder(c, driver, true);
+            var nr = ReachShoulder(c, driver, false);
+            if (Vector3.Distance(nl, l) > 0.01f || Vector3.Distance(nr, r) > 0.01f)
+            {
+                l = nl;
+                r = nr;
+                since = Now;
+            }
+            else if (Now - since >= 0.3f)
+            {
+                done(Now - start);
+                yield break;
+            }
+        }
+        done(-1f);
+    }
+
+    /// <summary>A level direction's heading, degrees about world up from +z.</summary>
+    static float Yaw(Vector3 dir) => Vector3.SignedAngle(Vector3.forward, Flat(dir), Vector3.up);
+
+    /// <summary>What a step can leave in the body that the next step's settle does not reset, for a log line: vr.594
+    /// failed only right after vr.598 (#269, #257), its stand-in 0.036-0.052 m off its held pose. Logged at vr.598's
+    /// end and at vr.594's start, so a run that has both shows what differs.</summary>
+    static string BodyCarryOver(Character c)
+    {
+        var driver = c != null ? AvatarPoseDriver.Of(c) : null;
+        var rig = VRRig.Instance;
+        if (c == null || driver == null || rig == null || rig.Head == null)
+            return "no character, driver or rig";
+        var head = rig.Head;
+        var line = ReachShoulder(c, driver, false) - ReachShoulder(c, driver, true);
+        line.y = 0f;
+        var gap = driver.BodyToHead();
+        var torso = c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var t) ? t : null;
+        return F(
+            $"head yaw {Yaw(head.forward):0}, shoulder facing yaw {Yaw(Vector3.Cross(line, Vector3.up)):0}, torso yaw {(torso != null ? Yaw(torso.transform.forward) : float.NaN):0}, body to head {gap.magnitude:0.000} m ({gap.x:0.000}, {gap.y:0.000}, {gap.z:0.000}), shoulders from the head {Vector3.Distance(ReachShoulder(c, driver, true), head.position):0.000} / {Vector3.Distance(ReachShoulder(c, driver, false), head.position):0.000} m (L/R), held {(c.data.currentItem != null ? c.data.currentItem.name : "nothing")}, two-hand {LocalHold.TwoHand}, grip choice {LocalHold.GripChoice}, held released {driver.HeldReleased}, hips {Vector3.Distance(c.Center, head.position):0.000} m from the head"
+        );
+    }
 
     /// <summary>The <paramref name="hand"/>'s shoulder as the ghost judges reach (AvatarPoseDriver.ReachGap: the
     /// physics shoulder moved by the body-to-head gap), else the ragdoll's.</summary>
@@ -1757,7 +1840,7 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="BookOpenGrowth"/>): each within <see cref="BookChestReach"/>, a failure past it. The body follows a
     /// turned head, so a book posed within reach before the chest sat 0.71-0.84 m from a shoulder once the free hand
     /// reached for its point (run 5): while over, the book is carried again so both bones and the opened point sit
-    /// about the chest (<see cref="BookChestAhead"/> along the view), up to three passes, the free hand following its point. Only a
+    /// about the chest (<see cref="BookChestAhead"/> along the view), <see cref="BookCarryGain"/> of the way each time, up to <see cref="BookReachCarries"/> times, the free hand following its point. Only a
     /// step that <paramref name="opens"/> the book in both hands adds the open's growth: the tray hand change never
     /// opens it, and the growth on its tray left the opened point over reach on every pass (run 6: 0.53-0.61 m). The
     /// pass with the nearest worst hand is kept: a later carry that ended farther (run 6: a left bone 0.93-1.09 m after
@@ -1799,13 +1882,19 @@ internal sealed partial class SelfTestRunner
             LookAtPoint((BoneNow(left) + aim()) * 0.5f);
             yield return GlanceSettled(1f);
             yield return MoveTo(free, () => ControllerFor(free, aim()), CloseApproach);
-            yield return Wait(0.6f);
+            yield return Wait(0.3f);
+            // Read from the shoulders once they have stopped moving: the body turns and leans after the hands and the
+            // head, and a read 0.6 s after the reach took shoulders still on their way (#269).
+            float still = 0f;
+            yield return ShouldersStill(c, driver, BookShoulderSettle, t => still = t);
             main = Vector3.Distance(BoneNow(left), Shoulder(left));
             other = Vector3.Distance(BoneNow(free), Shoulder(free));
             opened = Vector3.Distance(Opened(), Shoulder(free));
+            var line = Shoulder(false) - Shoulder(true);
+            line.y = 0f;
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.598 reach {what} pass {passes}: main bone {main:0.00} m, free bone {other:0.00} m ({opened:0.00} m opened) from their shoulders"
+                    $"[selftest] vr.598 reach {what} pass {passes}: main bone {main:0.00} m, free bone {other:0.00} m ({opened:0.00} m opened) from their shoulders; shoulders {(still >= 0f ? $"still after {still:0.00} s" : $"still moving after {BookShoulderSettle:0.0} s")}, facing yaw {Yaw(Vector3.Cross(line, Vector3.up)):0}, head yaw {Yaw(VRRig.Instance.Head.forward):0}, body to head {(driver != null ? driver.BodyToHead().magnitude : -1f):0.000} m"
                 )
             );
         }
@@ -1820,14 +1909,19 @@ internal sealed partial class SelfTestRunner
                 bestTurn = Script(left).Rotation;
                 bestPass = passes;
             }
-            if (worst <= BookChestReach || passes == 3)
+            if (worst <= BookChestReach || passes == BookReachCarries)
                 break;
             // Ahead of the shoulders along the view, which looks at the hands' middle: the carried pair then lies
             // where the next look goes, so the body does not turn away under it.
             var ahead = Flat(VRRig.Instance.Head.forward);
             var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead;
             var lift = (BoneNow(left) + Opened()) * 0.5f - BoneNow(left);
-            yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
+            // Part of the way only (#269): the body turns after the carried hands, so a full carry overshot and the
+            // passes swung between the bones in reach with the opened point out and the opened point in reach with
+            // the bones out (0.33/0.36/0.54 m, then 0.52/0.61/0.40 m, every Book of Bones join).
+            var bone = BoneNow(left);
+            var to = bone + (chest - lift - bone) * BookCarryGain;
+            yield return MoveTo(left, () => ControllerFor(left, to), 0.4f);
         }
         string carried = F($"the book carried again {passes} time(s)");
         if (Mathf.Max(main, Mathf.Max(other, opened)) > best + 0.01f)

@@ -601,28 +601,15 @@ internal sealed partial class SelfTestRunner
             TornadoNotFound("this map");
             yield break;
         }
-        var baker = SingletonAsset<MapBaker>.Instance;
-        var service = GameHandler.GetService<NextLevelService>();
-        int count = baker != null ? baker.ScenePaths.Length : 0;
-        int current =
-            count > 0
-                ? (service.NextLevelIndexOrFallback + NextLevelService.debugLevelIndexOffset)
-                    % count
-                : -1;
-        int level = -1;
-        for (int i = 0; i < count && i < baker.BiomeIDs.Count && level < 0; i++)
-        {
-            if (i != current && baker.BiomeIDs[i].Contains('M', StringComparison.Ordinal))
-                level = i;
-        }
+        int level = LevelWithBiome('M', out string where);
         if (level < 0)
         {
             TornadoNotFound("this map, and no other level has the Mesa biome (MapBaker.BiomeIDs)");
             yield break;
         }
-        var where = $"Mesa level {level} {baker.GetLevel(level)} ({baker.BiomeIDs[level]})";
+        where = "Mesa " + where;
         int offset = NextLevelService.debugLevelIndexOffset;
-        yield return Run("08-mesa-level", 480f, MesaLevel(level, where));
+        yield return Run("08-mesa-level", 480f, BiomeLevel(level, "08-mesa-level", where));
         NextLevelService.debugLevelIndexOffset = offset;
         if (!Ready || Singleton<MapHandler>.Instance == null)
         {
@@ -642,7 +629,34 @@ internal sealed partial class SelfTestRunner
         TornadoNotFound(where);
     }
 
-    IEnumerator MesaLevel(int level, string where)
+    /// <summary>A level other than the loaded one whose biome ids (<c>MapBaker.BiomeIDs</c>, the letters TodaysBiomes.cs:47-66
+    /// reads: 'A' Alpine, 'M' Mesa) contain <paramref name="letter"/>, with <paramref name="where"/> naming it; -1 when
+    /// none does.</summary>
+    static int LevelWithBiome(char letter, out string where)
+    {
+        where = null;
+        var baker = SingletonAsset<MapBaker>.Instance;
+        var service = GameHandler.GetService<NextLevelService>();
+        int count = baker != null ? baker.ScenePaths.Length : 0;
+        int current =
+            count > 0
+                ? (service.NextLevelIndexOrFallback + NextLevelService.debugLevelIndexOffset)
+                    % count
+                : -1;
+        for (int i = 0; i < count && i < baker.BiomeIDs.Count; i++)
+        {
+            if (i != current && baker.BiomeIDs[i].Contains(letter, StringComparison.Ordinal))
+            {
+                where = $"level {i} {baker.GetLevel(i)} ({baker.BiomeIDs[i]})";
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>Loads level <paramref name="level"/> the game's way (see <see cref="TornadoTrip"/>) as step
+    /// <paramref name="id"/>, its shot named after it. The caller puts <c>debugLevelIndexOffset</c> back.</summary>
+    IEnumerator BiomeLevel(int level, string id, string where)
     {
         GameHandler.AddStatus<SceneSwitchingStatus>(new SceneSwitchingStatus());
         var loading = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
@@ -656,7 +670,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return Wait(4f);
         MapDebugUI.SetMapNumber(level);
-        yield return Level("08-mesa-level");
+        yield return Level(id);
         Note(where);
     }
 

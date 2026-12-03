@@ -68,7 +68,9 @@ sealed class OpenVRBackend : ManagedXRBackend
             );
             Listen(EVREventType.VREvent_Quit, _ => XRSessionState.ExitRequested = true);
             // Proximity sensor: interaction ends when the headset comes off (only the HMD's counts) and starts again
-            // when it is worn; standby follows after SteamVR's idle timeout.
+            // when it is worn; standby follows after SteamVR's idle timeout. Standby events carry the device that
+            // changed too (a controller's own index when it sleeps, #283), so only the headset's, or one naming no
+            // device, idles input.
             Listen(
                 EVREventType.VREvent_TrackedDeviceUserInteractionEnded,
                 e => XRSessionState.OpenVRIdle |= e.trackedDeviceIndex == Hmd
@@ -77,8 +79,14 @@ sealed class OpenVRBackend : ManagedXRBackend
                 EVREventType.VREvent_TrackedDeviceUserInteractionStarted,
                 e => XRSessionState.OpenVRIdle &= e.trackedDeviceIndex != Hmd
             );
-            Listen(EVREventType.VREvent_EnterStandbyMode, _ => XRSessionState.OpenVRIdle = true);
-            Listen(EVREventType.VREvent_LeaveStandbyMode, _ => XRSessionState.OpenVRIdle = false);
+            Listen(
+                EVREventType.VREvent_EnterStandbyMode,
+                e => XRSessionState.OpenVRIdle |= HeadsetOrSystem(e.trackedDeviceIndex)
+            );
+            Listen(
+                EVREventType.VREvent_LeaveStandbyMode,
+                e => XRSessionState.OpenVRIdle &= !HeadsetOrSystem(e.trackedDeviceIndex)
+            );
         }
         catch (Exception e)
         {
@@ -89,6 +97,9 @@ sealed class OpenVRBackend : ManagedXRBackend
     }
 
     const uint Hmd = Valve.VR.OpenVR.k_unTrackedDeviceIndex_Hmd;
+
+    static bool HeadsetOrSystem(uint device) =>
+        device is Hmd or Valve.VR.OpenVR.k_unTrackedDeviceIndexInvalid;
 
     static void Listen(EVREventType type, Action<VREvent_t> apply) =>
         OpenVREvents.AddListener(

@@ -481,6 +481,38 @@ public class LeftHoldTests
     }
 
     [Fact]
+    public void ClearLimit_MatchesTheRightForearm_BelowTheGuard() =>
+        Assert.Equal(-0.042f, LeftHold.ClearLimit(0.05f, -0.057f), 4); // Bandages x1: right -0.057
+
+    [Fact]
+    public void ClearLimit_KeepsTheGuard_WhenTheRightHoldIsDeeper() =>
+        Assert.Equal(0.02f, LeftHold.ClearLimit(0.02f, 0.03f));
+
+    [Fact]
+    public void ClearLimit_KeepsTheGuard_WhenEitherIsUnmeasured()
+    {
+        Assert.Equal(0.02f, LeftHold.ClearLimit(0.02f, float.NaN));
+        Assert.True(float.IsNaN(LeftHold.ClearLimit(float.NaN, -0.05f)));
+    }
+
+    [Fact]
+    public void Clear_MovesALeftHoldNearerTheForearmThanTheRight_OffIt()
+    {
+        // Bandages-like: left -0.028, right -0.057; depth falls 0.9 m per m moved, the fist gap grows 0.5 m per m.
+        var v = LeftHold.Clear(
+            Vector3.Zero,
+            Vector3.UnitX,
+            s => -0.028f - 0.9f * s.X,
+            s => 0.075f + 0.5f * s.X,
+            0.083f,
+            LeftHold.ClearLimit(0.05f, -0.057f),
+            out bool met
+        );
+        Assert.True(met);
+        Assert.InRange(v.X, 0.015f, 0.0201f);
+    }
+
+    [Fact]
     public void Probes_RingTheGrownBox_WithoutItsCentre()
     {
         var probes = new Vector3[LeftHold.ProbeCount];

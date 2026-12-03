@@ -281,17 +281,21 @@ sealed class XRBootstrapDriver : MonoBehaviour
         return false;
     }
 
-    static void SafeShutdown(XRBackend candidate)
+    /// <summary>False when <c>Shutdown</c> threw (logged with its stack).</summary>
+    static bool SafeShutdown(XRBackend candidate)
     {
         try
         {
             candidate.Shutdown();
+            return true;
         }
         catch (Exception e)
         {
+            // With the stack: the message alone could not name the line of the exit NRE seen once on OpenVR (#284).
             Plugin.Log.LogWarning(
-                $"{Tag} {candidate.Runtime} shutdown threw: {e.GetBaseException().Message}"
+                UserPath.Redact($"{Tag} {candidate.Runtime} shutdown threw: {e.GetBaseException()}")
             );
+            return false;
         }
     }
 
@@ -549,8 +553,29 @@ sealed class XRBootstrapDriver : MonoBehaviour
 
     static void OnDeviceConnected(InputDevice device) => XRDeviceDump.Dump(device);
 
+    /// <summary>Shuts the loader down at quit, as XR Management does for the manager it owns
+    /// (com.unity.xr.management-4.5.4 Runtime/XRGeneralSettings.cs:87-92). By the time <see cref="OnDestroy"/> runs
+    /// at quit, Unity has zeroed the subsystems' native pointers and OpenVR's <c>IntegratedSubsystem.Stop</c> throws a
+    /// null reference (#284). The package's own quit hook skips PeakXR's manager, which never went through
+    /// <c>InitXRSDK</c>, so this cannot shut it down twice.</summary>
+    void Awake() => Application.quitting += OnQuitting;
+
+    void OnQuitting()
+    {
+        EndGuard();
+        InputDevices.deviceConnected -= OnDeviceConnected;
+        var running = backend;
+        // Cleared first: Update stops watching, so the stopped display does not flip VRSession during the quit.
+        backend = null;
+        started = false;
+        if (running != null && SafeShutdown(running))
+            Plugin.Log.LogInfo($"{Tag} {running.Runtime} shut down at quit");
+    }
+
+    /// <summary>The fallback for a destroy that is not a quit; at quit <see cref="OnQuitting"/> has already run.</summary>
     void OnDestroy()
     {
+        Application.quitting -= OnQuitting;
         EndGuard();
         InputDevices.deviceConnected -= OnDeviceConnected;
         if (backend != null)

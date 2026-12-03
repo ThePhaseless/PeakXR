@@ -11,6 +11,7 @@ For each item:
 1. Today's left hold: an offline copy of `ItemHoldInfo.MeasureFit`, run on the prefab's colliders:
    - the close-in shift, the probes and `LeftHold.Choose`;
    - the named planes in `ItemMirror`, `ShiftAcross` and `LeftHold.Clear`;
+   - `LeftHold.Clear` clears to the lower of the guard limit and the right hold's own depth plus 0.015 m (`LeftHold.ClearLimit`, batch 7, #254);
    - the straight forearm (`HoldGuard`, 9 samples, radius 0.10 m);
    - drawn scale 0.75 about the grip, or 1 for items that keep their size.
 

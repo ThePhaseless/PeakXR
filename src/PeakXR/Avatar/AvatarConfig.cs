@@ -181,7 +181,10 @@ internal sealed class AvatarConfig
                 new ConfigDescription(
                     "Draws the item in your hand smaller, about where your hand holds it, so it blocks less of the view. "
                         + "Only what you see: its physics and what other players see keep the game's size. 1 = game size.",
-                    new AcceptableValueRange<float>(0.4f, 1f)
+                    new AcceptableValueRange<float>(
+                        Core.SelfTestHeldScale.Min,
+                        Core.SelfTestHeldScale.Max
+                    )
                 )
             ),
             aimHoldAlignment = file.Bind(

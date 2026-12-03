@@ -1026,7 +1026,8 @@ internal static class AvatarPatches
         /// did not show (vr.309d: 0.166 m dropped, 0.149 m walked off by the stick share); the lower turn still runs,
         /// as it moves nothing a controller holds. A queue held for a stance push lands no piece, so it is left as it
         /// is. While <c>RigDriver.TraceEveryStepUntil</c> is live, each call logs a <c>pivot-ground</c> line with the
-        /// game's normal, the guard's hits and the heights the piece and the rigid turn give the feet.</summary>
+        /// game's normal, the guard's hits, the heights the piece and the rigid turn give the feet, and the piece
+        /// sweep's hits (#196).</summary>
         /// <param name="snap">The rig snapped on this step (<see cref="BodyPivot.PosesLegs"/>): on a slope the legs
         /// take the new facing's shape, and the lower turn is skipped.</param>
         /// <param name="rigid">The rigid turn wrote the pose on this step, the piece with it.</param>
@@ -1055,6 +1056,7 @@ internal static class AvatarPatches
             bool guarded = landed;
             var hits = landed ? LedgeRays(feet, piece, maxAngle) : default;
             string why = null;
+            sweepCount = -1;
             if (landed && !LedgeGuard.CanStand(feet.N(), game, piece, hits, maxAngle, out why))
             {
                 StanceCounters.CountLedgeRefusal();
@@ -1071,6 +1073,9 @@ internal static class AvatarPatches
                         : "the sweep hit " + BlockerText(SweepBackoff);
                 StanceCounters.CountSweepRefusal();
             }
+            // Read before the turn's own sweep reuses the buffer (#196: vr.309d drew pieces into its wall with no
+            // sweep refusal).
+            string sweep = trace ? SweepText(c) : null;
             if (why != null)
             {
                 var refused0 = Queue.Refused;
@@ -1187,7 +1192,7 @@ internal static class AvatarPatches
                     : "turn-y -";
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {rigDegrees:0.00} lower {lowerDegrees:0.00} grounded {grounded} landed {landed} turned {rigid} lowered {lower} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} feet-y {feet.y:0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} {turnY} floor-lean {LeanText(c)}"
+                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {rigDegrees:0.00} lower {lowerDegrees:0.00} grounded {grounded} landed {landed} turned {rigid} lowered {lower} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} feet-y {feet.y:0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} {turnY} floor-lean {LeanText(c)} {sweep}"
                     )
                 );
             }
@@ -1963,7 +1968,59 @@ internal static class AvatarPatches
                 HelperFunctions.AllPhysicalExceptCharacter,
                 QueryTriggerInteraction.Ignore
             );
+            sweepCount = count;
+            sweepLength = distance + 0.02f;
             return Blocks(count, item);
+        }
+
+        /// <summary>The piece sweep's hit count from this step's <see cref="Swept"/>, -1 when it cast nothing (no
+        /// piece, the ledge guard refused, no hip or torso).</summary>
+        private static int sweepCount = -1;
+
+        /// <summary>How far past the body the last piece sweep reached (m): a 0-hit sweep shorter than the gap to a wall
+        /// could not have seen it.</summary>
+        private static float sweepLength;
+
+        /// <summary>The piece sweep's hits for the <c>pivot-ground</c> trace (#196): its reach past the body, then
+        /// every collider (a cast's hits come unordered) with its layer and how far along the move it lies from the
+        /// body, <c>inside</c> for one the cast starts in (never in the way), the held item marked, and the hit that
+        /// refused the piece.</summary>
+        private static string SweepText(Character c)
+        {
+            if (sweepCount < 0)
+                return "sweep -";
+            if (sweepCount == SweepHits.Length)
+                return "sweep full";
+            var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
+            var text = new System.Text.StringBuilder(
+                System.FormattableString.Invariant(
+                    $"sweep {sweepCount} hits over {sweepLength:0.000} m"
+                )
+            );
+            for (int i = 0; i < sweepCount; i++)
+            {
+                var hit = SweepHits[i];
+                text.Append(i == 0 ? ": " : ", ");
+                text.Append(
+                    hit.collider == null
+                        ? "?"
+                        : hit.collider.name
+                            + " on "
+                            + LayerMask.LayerToName(hit.collider.gameObject.layer)
+                );
+                text.Append(
+                    hit.distance <= 0f
+                        ? " inside"
+                        : System.FormattableString.Invariant(
+                            $" {hit.distance - SweepBackoff:0.000} m"
+                        )
+                );
+                if (item != null && hit.rigidbody == item)
+                    text.Append(" (item)");
+            }
+            if (blocker >= 0)
+                text.Append(System.FormattableString.Invariant($"; refused on hit {blocker}"));
+            return text.ToString();
         }
 
         /// <summary>Whether the cast's <paramref name="count"/> hits in <see cref="SweepHits"/> hold something in the

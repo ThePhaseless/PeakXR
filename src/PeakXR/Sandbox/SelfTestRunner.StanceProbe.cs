@@ -562,7 +562,7 @@ internal sealed partial class SelfTestRunner
             watch.On = false;
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.315 real {at}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off the pieces, ledger dropped {w.Dropped:0.000} m, {w.LedgeRefusals} ledge and {w.SweepRefusals} sweep refusals, {w.HoldSteps} hold steps, repeats {w.PieceRepeats} pieces / {w.HoldRepeats} hold steps, item {watch.GapOff:0.000} m off its controller-held pose ({watch.SnapGapOff:0.000} m before {SnapItemGrace:0.00} s after the last piece; {watch.GapAt025:0.000} / {watch.GapAt05:0.000} / {watch.GapAt10:0.000} m at 0.25 / 0.5 / 1 s after it), {watch.ItemOff:0.000} m off its hand, feet {watch.Depth:0.000} m below their stand ({watch.DepthPeak:0.000} m during the pieces; over the ground L {watch.StandL:0.000} R {watch.StandR:0.000} m before, L {watch.OverL:0.000} R {watch.OverR:0.000} m after, peak L {watch.PeakL:0.000} R {watch.PeakR:0.000} m; hip up ({watch.HipUp0.x:0.000},{watch.HipUp0.y:0.000}) before, ({watch.HipUp.x:0.000},{watch.HipUp.y:0.000}) after), queued {AvatarPatches.BodyFacing.Pending.magnitude:0.000} m"
+                    $"[selftest] vr.315 real {at}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off the pieces, ledger dropped {w.Dropped:0.000} m, {w.LedgeRefusals} ledge and {w.SweepRefusals} sweep refusals, {w.HoldSteps} hold steps, repeats {w.PieceRepeats} pieces / {w.HoldRepeats} hold steps, item {watch.GapOff:0.000} m off its controller-held pose ({watch.SnapGapOff:0.000} m before {SnapItemGrace:0.00} s after the last piece; {watch.GapAt025:0.000} / {watch.GapAt05:0.000} / {watch.GapAt10:0.000} m at 0.25 / 0.5 / 1 s after it), {watch.ItemOff:0.000} m off its hand, feet {watch.Depth:0.000} m below their stand ({watch.DepthPeak:0.000} m during the pieces; over the ground L {watch.StandL:0.000} R {watch.StandR:0.000} m before, L {watch.OverL:0.000} R {watch.OverR:0.000} m after, peak L {watch.PeakL:0.000} R {watch.PeakR:0.000} m; hip up ({watch.HipUp0.x:0.000},{watch.HipUp0.y:0.000}) before, ({watch.HipUp.x:0.000},{watch.HipUp.y:0.000}) after), queued {AvatarPatches.BodyFacing.Pending.magnitude:0.000} m; without the welded item the root is {w.RootOffPiecesBare:0.000} m off the pieces (the item's shift of the root {LevelOf(w.ItemShift0):0.000} m at the open, {LevelOf(w.ItemShiftEnd):0.000} m on the judged frame, {LevelOf(w.ItemShiftEnd - w.ItemShift0):0.000} m apart; {w.ItemMassEnd:0.000} kg welded then)"
                 )
             );
             bool hasItem = item != null && hand != null;
@@ -584,14 +584,25 @@ internal sealed partial class SelfTestRunner
                 itemText = F(
                     $", the item {watch.ItemOff:0.000} m off its hand (item not hand-carried)"
                 );
+            // #264: an equip that lands during the window is judged on the root less the welded item, the body's parts
+            // alone (RigDriver.ViewRoot, RigDriver.cs:2585-2590): the 5 kg item arriving on the hand moved the view
+            // root 0.011 m by its own mass while the parts kept to the pieces (0.002 m). An item welded from the open
+            // turns with the body and stays in the root (the apple's snaps read 0.000-0.004 m with it, 0.009-0.024 m
+            // without).
+            float offPieces = equipped ? w.RootOffPiecesBare : w.RootOffPieces;
+            string rootText = equipped
+                ? F(
+                    $"the drawn root without the equipped item {w.RootOffPiecesBare:0.000} m off {w.Pieces} pieces ({w.RootOffPieces:0.000} m with it, {w.ItemMassEnd:0.000} kg)"
+                )
+                : F($"the drawn root {w.RootOffPieces:0.000} m off {w.Pieces} pieces");
             StanceJudges.Judge(
                 "I15@vr.315-pivot-probe",
-                w.RootOffPieces <= StanceJudges.I15OffPieces
+                offPieces <= StanceJudges.I15OffPieces
                     && w.Dropped < 0.01f
                     && (degrees < 180f || w.RootMost <= StanceJudges.I15HalfTurn)
                     && (!hasItem || (gapSeen ? watch.GapOff <= 0.02f : watch.ItemOff <= 0.02f)),
                 F(
-                    $"{at}: the drawn root {w.RootOffPieces:0.000} m off {w.Pieces} pieces, moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{itemText}"
+                    $"{at}: {rootText}, moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{itemText}"
                 ),
                 F(
                     $"{StanceJudges.I15OffPieces:0.000} m off the pieces, {StanceJudges.I15HalfTurn:0.000} m for the 180, under 0.01 m dropped, item 0.02 m"

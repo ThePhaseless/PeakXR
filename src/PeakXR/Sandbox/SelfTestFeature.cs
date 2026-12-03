@@ -41,6 +41,23 @@ public sealed class SelfTestFeature : Feature
         }
     }
 
+    /// <summary>Draw held items at this size for the run (<see cref="Core.SelfTestHeldScale"/>): the next argument,
+    /// 0.4 to 1. Without it the run pins <c>Interaction.HeldItemScale</c> to its default like every other setting.</summary>
+    public const string HeldScaleFlag = "-peakxr-selftest-held-scale";
+
+    /// <summary>The value after <see cref="HeldScaleFlag"/>, empty when the flag has none, null without the flag.</summary>
+    internal static string HeldScaleSpec
+    {
+        get
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, HeldScaleFlag);
+            if (i < 0)
+                return null;
+            return i + 1 < args.Length ? args[i + 1] : "";
+        }
+    }
+
     public override string Id => "sandbox.selftest";
 
     // After sandbox (Order 0), which it drives.

@@ -253,8 +253,18 @@ internal static class PhysicalInteraction
     /// <summary>A grip is acting as the interact button (nothing grabbable was in reach).</summary>
     public static bool GripInteractActive { get; private set; }
 
+    /// <summary>The interactibles whose Interact starts a climb: a rope (GrabRopeRpc, RopeSegment.cs:41-48), a vine
+    /// (GrabVineRpc, JungleVine.cs:110-118) and a piton or handle (RPCA_Hang, ClimbHandle.cs:54-67) (#281).</summary>
+    internal static bool Climbable(IInteractible t) =>
+        t is RopeSegment or JungleVine or ClimbHandle;
+
     /// <summary>Hand whose aim ray replaces the head for interaction this frame: -1 none, 0 left, 1 right.</summary>
     public static int AimHand { get; private set; } = -1;
+
+    /// <summary>The aiming hand is the one whose grip runs the fallback interact: another hand's pointed ray (one holding
+    /// an item with its finger off the trigger reads as pointing, <see cref="UpdateAim"/>) is no aim of this fist (#281).</summary>
+    internal static bool AimRunsGripInteract =>
+        AimHand >= 0 && (AimHand == 0 ? LeftHand : RightHand).Action == GripPressAction.Interact;
     public static bool ThrowPending => Time.frameCount - throwFrame <= 2;
 
     /// <summary>The pending hand throw's release velocity relative to the body (world axes), times
@@ -1034,7 +1044,7 @@ internal static class PhysicalInteraction
                 && Inventory.PackPanel.Instance.HandAct(hand.Left)
                     is Inventory.RowAct.Take
                         or Inventory.RowAct.Wear,
-            NearHeldItem = d.HeldGap <= HeldSurfaceReach,
+            NearHeldItem = d.HeldGap <= HeldBodyJoinReach,
             AtSecondGrip = holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t)),
             BodyClimbing =
                 c.data.isClimbing || !GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded),
@@ -1207,15 +1217,42 @@ internal static class PhysicalInteraction
         var hook = new GripHookContext(c, hand.Left, pos, item, thisHolds);
         // The curls the grip's intent read (point, thumb), so a pose left over from another step shows.
         var curls = LocalAvatar.ControllerCurls(hand.Left);
-        bool hovers = Interaction.instance != null && Interaction.instance.currentHovered != null;
+        // What the game's interact would act on, by name: a grip with no candidate presses it (#281).
+        var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+        string hovers = hovered switch
+        {
+            null => "nothing",
+            Component h when h != null => h.name,
+            _ => hovered.GetType().Name,
+        };
         LastGripNote = System.FormattableString.Invariant(
             $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}"
         );
         if (!float.IsPositiveInfinity(d.HeldGap))
             LastGripNote += System.FormattableString.Invariant(
-                $", held surface {d.HeldGap:0.000} m as drawn (joins within {HeldSurfaceReach:0.00}), measured to {HeldItemScale.ToVisual(item, d.HeldGapPoint):F3} (game size {d.HeldGapPoint:F3}) from the controller {pos:F3}, item at {item.transform.position:F3} turned {item.transform.eulerAngles:F1} drawn x{HeldItemScale.Factor(item):0.00} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand"
+                $", held surface {d.HeldGap:0.000} m as drawn (joins within {HeldBodyJoinReach:0.00}), measured to {HeldItemScale.ToVisual(item, d.HeldGapPoint):F3} (game size {d.HeldGapPoint:F3}) from the controller {pos:F3}, item at {item.transform.position:F3} turned {item.transform.eulerAngles:F1} drawn x{HeldItemScale.Factor(item):0.00} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand"
             );
         Diagnostics.DebugLog.GripNote(hand.Left, LastGripNote);
+        // The game hovers a rope, vine or handle the fallback interact will not take (InteractPatches.Raycasts, #281):
+        // "Too far" at the hand, not a silent fist. Only this hand pointing makes the pick its own aim, the rule the
+        // filter keeps (UpdateAim gives a pointing Interact hand the aim). A fist posed for a gesture stays quiet.
+        if (
+            action == GripPressAction.Interact
+            && !GesturePosed(hand)
+            && Climbable(hovered)
+            && hovered is Component far
+            && far != null
+            && !GripIntent.FallbackTakesClimbable(
+                cfg.PhysicalGrab,
+                cfg.HandAimedInteract && ctx.Pointing
+            )
+        )
+            Affordance.Deny(
+                hand.Left,
+                hovered.Center(),
+                DenyReason.OutOfReach,
+                Affordance.Hints ? DenyHint.Range(pos, hovered.Center(), cfg.GrabRadius) : default
+            );
         if (d.Pointed && target is Item pointed)
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
@@ -2403,6 +2440,11 @@ internal static class PhysicalInteraction
 
     /// <summary>How close (metres) to the held item's surface a free hand counts as on it.</summary>
     private const float HeldSurfaceReach = 0.2f;
+
+    /// <summary>How close (metres, as drawn) to the held item's body a closing free hand joins it: the controller
+    /// must be at the surface, not just near it, or a relaxed fist beside a big item (BingBong, 0.18 m off) joined
+    /// it (#255, owner's call).</summary>
+    private const float HeldBodyJoinReach = 0.1f;
 
     /// <summary>How close (metres) to the held item's off-hand grip a free hand takes it.</summary>
     private const float SecondGripReach = 0.25f;

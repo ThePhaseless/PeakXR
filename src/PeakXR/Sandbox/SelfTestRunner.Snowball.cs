@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -14,15 +15,42 @@ namespace PeakXR.Sandbox;
 /// ground with no PeakXR cue.</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>How far (m) out from the player <see cref="SnowRollStep"/> looks for snow.</summary>
+    /// <summary>How far (m) out from the player <see cref="SnowRollStep"/> looks for snow on a 2 m grid first.</summary>
     const float SnowSearch = 30f;
+
+    /// <summary>How far (m) it then looks on a 5 m grid: the one Alpine run that reached the step found no level snow
+    /// within 30 m of the segment's start (#211).</summary>
+    const float SnowSearchWide = 150f;
+
+    /// <summary>The segment loop's Alpine segment sat on another biome (Mesa): the snow steps wait for
+    /// <see cref="SnowTrip"/>.</summary>
+    bool snowPending;
+
+    /// <summary>How many snow spots <see cref="SnowRollStep"/> tries for one where the ball comes to rest.</summary>
+    const int SnowSpotTries = 3;
+
+    /// <summary>How far (m) a new spot must lie from one where the ball rolled on: the same slab or slope.</summary>
+    const float SnowSpotGap = 10f;
 
     /// <summary>Least the pushed ball must roll (m) for the hand to count as pushing it.</summary>
     const float SnowMinRoll = 0.5f;
 
-    /// <summary>Run in the segment loop at the Alpine segment, where the snow is.</summary>
-    IEnumerator SnowSteps()
+    /// <summary>Run in the segment loop at the Alpine segment, where the snow is. When that segment is not on the
+    /// Alpine biome (<c>MapHandler.GetCurrentBiome</c>, MapHandler.cs:1147: today's map put Mesa there) the steps wait
+    /// for <see cref="SnowTrip"/> at the end of the run, unless <paramref name="last"/>: then they run here and skip
+    /// with the biome.</summary>
+    IEnumerator SnowSteps(bool last = false)
     {
+        var map = Singleton<MapHandler>.Instance;
+        // A flat run lists none of them (VRStepRuns): it keeps its skips here, with no level load.
+        if (!last && VRRun && map != null && map.GetCurrentBiome() != Biome.BiomeType.Alpine)
+        {
+            snowPending = true;
+            Plugin.Log.LogInfo(
+                $"[selftest] snow steps: this map's Alpine segment is {map.GetCurrentBiome()}; they run on an Alpine level at the end"
+            );
+            yield break;
+        }
         yield return HandStep("vr.580-snowball-roll", 60f, SnowRollStep());
         yield return HandStep(
             "vr.580b-grip-ring-shots-snow",
@@ -31,6 +59,53 @@ internal sealed partial class SelfTestRunner
         );
         yield return VRStep("vr.580c-menu-panels-snow", 45f, MenuPanelsSnowCheck());
         yield return WarpBack();
+    }
+
+    /// <summary>The snow steps' ids: a filtered run that selects one loads the Alpine level for it (Needs).</summary>
+    static readonly string[] SnowTripIds = { "08-alpine-level", "08-alpine-Alpine" };
+
+    /// <summary>
+    /// The snow steps (#211) when today's map had no Alpine biome (<see cref="snowPending"/>): a level whose biome ids
+    /// have 'A' (<see cref="LevelWithBiome"/>) is loaded as the Mesa trip loads one (<see cref="BiomeLevel"/>), then
+    /// the Alpine segment is jumped to and <see cref="SnowSteps"/> run there. The run ends on that level, so the old
+    /// map is not needed back; the level offset is restored, and the old map's settle spots dropped. With no such
+    /// level, or a load that failed, the steps still run and skip with the biome.
+    /// </summary>
+    IEnumerator SnowTrip()
+    {
+        if (!snowPending)
+            yield break;
+        snowPending = false;
+        // A filtered run that names none of them loads nothing and leaves the map as it is.
+        if (Filtered("08-alpine-level"))
+            yield break;
+        int level = LevelWithBiome('A', out string where);
+        if (level >= 0)
+        {
+            where = "Alpine " + where;
+            int offset = NextLevelService.debugLevelIndexOffset;
+            yield return Run("08-alpine-level", 480f, BiomeLevel(level, "08-alpine-level", where));
+            NextLevelService.debugLevelIndexOffset = offset;
+            var map = Singleton<MapHandler>.Instance;
+            if (Ready && map != null)
+            {
+                settleHome.Clear();
+                if (VRSession.Active && VRRig.Instance != null && VRRig.Instance.Head != null)
+                    levelFacing = Flat(VRRig.Instance.Head.forward);
+                SandboxActions.SetGodMode(true);
+                if (map.GetCurrentSegment() != Segment.Alpine)
+                    yield return Run(
+                        "08-alpine-Alpine",
+                        120f,
+                        Jump(Segment.Alpine, "08-alpine-Alpine")
+                    );
+            }
+        }
+        else
+            Plugin.Log.LogInfo(
+                "[selftest] snow steps: no other level has the Alpine biome (MapBaker.BiomeIDs)"
+            );
+        yield return SnowSteps(last: true);
     }
 
     /// <summary>
@@ -50,41 +125,70 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var c = Character.localCharacter;
-        if (!SnowGround(c.Center, out var snow))
+        // Ice counts as snow to the game (Snowball.cs:311-318), so an icy rock slab passes the snow test, but a ball
+        // rolls on there and the game's braking restarts while it moves at minimumSpeedToGrow (Snowball.cs:183-198):
+        // a spot where the ball does not come to rest is dropped and the next nearest one tried.
+        var tried = new List<Vector3>();
+        string rolled = "";
+        Item ball = null;
+        ItemScaleSyncer scaler = null;
+        string on = "";
+        while (ball == null && tried.Count < SnowSpotTries)
         {
-            SetupSkip("no level snow or ice terrain within 30 m (biome Alpine)");
-            yield break;
+            if (
+                !SnowGround(c.Center, SnowSearch, 2f, out var snow, tried)
+                && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried)
+            )
+                break;
+            tried.Add(snow.point);
+            on = F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
+            yield return WarpFacing(snow.point, 0.7f);
+            ball = SpawnTestItem("Snowball", snow.point + Vector3.up * PropDrop);
+            if (ball == null)
+                yield break;
+            // SpawnTestItem holds it still; this ball must roll.
+            ball.rig.isKinematic = false;
+            scaler = ball.GetComponent<ItemScaleSyncer>();
+            if (scaler == null)
+            {
+                Fail("could not set up: the Snowball has no ItemScaleSyncer");
+                yield break;
+            }
+            // Past the 0.2 s start grace and the 1 s on-ground rule before a contact can grow it (Snowball.cs:162-200),
+            // then up to 1.5 s more until it has stayed under 0.1 m/s for 0.3 s.
+            yield return Wait(1.5f);
+            float until = Time.time + 1.5f,
+                still = Time.time;
+            while (ball != null && Time.time < until && Time.time - still < 0.3f)
+            {
+                if (ball.rig.linearVelocity.magnitude > 0.1f)
+                    still = Time.time;
+                yield return null;
+            }
+            if (ball == null)
+            {
+                Fail("could not set up: the snowball vanished before the push");
+                yield break;
+            }
+            float speed = ball.rig.linearVelocity.magnitude;
+            if (Time.time - still >= 0.3f)
+                break;
+            rolled += F($"{(rolled.Length > 0 ? "; " : "")}{speed:0.00} m/s on {on}");
+            DespawnOne(ball.gameObject);
+            ball = null;
         }
-        string on = F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
-        yield return WarpFacing(snow.point, 0.7f);
-        var ball = SpawnTestItem("Snowball", snow.point + Vector3.up * PropDrop);
         if (ball == null)
-            yield break;
-        // SpawnTestItem holds it still; this ball must roll.
-        ball.rig.isKinematic = false;
-        ushort id = ball.itemID;
-        var scaler = ball.GetComponent<ItemScaleSyncer>();
-        if (scaler == null)
         {
-            Fail("could not set up: the Snowball has no ItemScaleSyncer");
-            yield break;
-        }
-        // Past the 0.2 s start grace and the 1 s on-ground rule before a contact can grow it (Snowball.cs:162-200).
-        yield return Wait(1.5f);
-        if (ball == null)
-        {
-            Fail("could not set up: the snowball vanished before the push");
-            yield break;
-        }
-        if (ball.rig.linearVelocity.magnitude > 0.1f)
-        {
-            Fail(
-                F(
-                    $"could not set up: the snowball still rolled at {ball.rig.linearVelocity.magnitude:0.00} m/s before the push, on {on}"
-                )
+            SetupSkip(
+                tried.Count == 0
+                    ? F($"no level snow or ice terrain within {SnowSearchWide:0} m (biome Alpine)")
+                    : F(
+                        $"no snow or ice spot where a snowball rests: the {tried.Count} nearest within {SnowSearchWide:0} m rolled it at {rolled}"
+                    )
             );
             yield break;
         }
+        ushort id = ball.itemID;
         float scale0 = scaler.currentScale;
         var start = ball.transform.position;
         const bool free = false;
@@ -144,30 +248,52 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>The nearest near-level snow or ice hit on a 2 m grid within <see cref="SnowSearch"/> of
-    /// <paramref name="from"/>, by the game's own snow test (Snowball.cs:308-325).</summary>
-    static bool SnowGround(Vector3 from, out RaycastHit snow)
+    /// <summary>The nearest near-level snow or ice hit on a <paramref name="grid"/> m grid within
+    /// <paramref name="radius"/> m of <paramref name="from"/>, by the game's own snow test (Snowball.cs:308-325). Past
+    /// <see cref="SnowSearch"/> it casts from 200 m up, as <see cref="SnowSlope"/> does: Alpine ground that far off
+    /// rises well above the 20 m a near cast starts from.</summary>
+    static bool SnowGround(
+        Vector3 from,
+        float radius,
+        float grid,
+        out RaycastHit snow,
+        List<Vector3> skip = null
+    )
     {
         snow = default;
         float best = float.MaxValue;
-        int steps = (int)(SnowSearch / 2f);
+        int steps = (int)(radius / grid);
+        bool far = radius > SnowSearch;
+        float up = far ? 200f : 20f;
         for (int x = -steps; x <= steps; x++)
         for (int z = -steps; z <= steps; z++)
         {
-            var top = from + new Vector3(x * 2f, 20f, z * 2f);
+            var top = from + new Vector3(x * grid, up, z * grid);
             float d = new Vector2(x, z).sqrMagnitude;
             if (
                 d > steps * steps
                 || d >= best
-                || !Terrain(top, Vector3.down, 50f, out var hit)
+                || !Terrain(top, Vector3.down, far ? 400f : 50f, out var hit)
                 || hit.normal.y < 0.96f
                 || SnowMaterial(hit.collider) == null
+                || Near(skip, hit.point)
             )
                 continue;
             best = d;
             snow = hit;
         }
         return best < float.MaxValue;
+    }
+
+    /// <summary>Whether <paramref name="p"/> lies within <see cref="SnowSpotGap"/> of one of <paramref name="spots"/>.</summary>
+    static bool Near(List<Vector3> spots, Vector3 p)
+    {
+        if (spots == null)
+            return false;
+        foreach (var s in spots)
+            if (Vector3.Distance(s, p) < SnowSpotGap)
+                return true;
+        return false;
     }
 
     /// <summary>The material name when <paramref name="col"/> counts as snow to the game (Snowball.cs:308-325),
