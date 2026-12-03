@@ -58,9 +58,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.623: opened by hand, the pass is a card in the expected hand (the opener, else the other when the opener
-    /// holds the item or is the fixed laser hand), near that hand, in view and readable. The free hand's laser steps
-    /// the ascent on the card, the slot ring shows on the card hand, the card on the pad reaches the kiosk's
-    /// <c>StartGame</c> once with the pass's ascent (A/BoardingPass.cs:228-235), and the card's Start still works by laser.
+    /// holds the item or is the fixed laser hand), near that hand, in view and readable, and with the free hand parked
+    /// at its side no more hidden by the arms than the Guidebook cover (<see cref="MasterGuidebookCoverVisible"/>).
+    /// The free hand's laser steps the ascent on the card, the slot ring shows on the card hand, the card on the pad
+    /// reaches the kiosk's <c>StartGame</c> once with the pass's ascent (A/BoardingPass.cs:228-235), taken back out it
+    /// does not arm again in the same open, and the card's Start still works by laser.
     /// </summary>
     IEnumerator PassCardStep()
     {
@@ -73,6 +75,8 @@ internal sealed partial class SelfTestRunner
         bool free = !cardLeft;
         var rig = VRRig.Instance;
 
+        // Otherwise the free hand rests where the kiosk open left it, in front of the card (run d1: 0.75 visible).
+        yield return ParkFreeHand(cardLeft);
         yield return CardReadPose(cardLeft);
         var centre = CentreOf(card.CardRect);
         var eye = rig.Head.position;
@@ -87,12 +91,28 @@ internal sealed partial class SelfTestRunner
             $"card in the {(cardLeft ? "left" : "right")} hand, centre {fromHand:0.00} m from it and {Vector3.Distance(eye, centre):0.00} m from the eye, {off:0} deg off the view, ascent text {descDeg:0.00} deg"
         );
         yield return ShotAt("vr-623-pass-card", centre);
+        card.CardRect.GetWorldCorners(pageCorners);
+        // The arms may hide no more of the card than of the Guidebook cover (0.99): the eye must read all of it.
+        var coverWhy = PageViewJudge(
+            "boarding card",
+            cardLeft,
+            pageCorners,
+            card.CardRect,
+            float.NaN,
+            MasterGuidebookCoverVisible,
+            "the read pose (vr.623)",
+            out var view,
+            out _
+        );
+        seen += view;
         if (fromHand > 0.35f)
             Fail("the card is not at its hand: " + seen);
         else if (off > Legibility.MaxOffViewDegrees)
             Fail("the card is out of view: " + seen);
         else if (descDeg < ReadableText.MinMenuDegrees)
             Fail($"the card's text is under {ReadableText.MinMenuDegrees:0.0} deg: " + seen);
+        else if (coverWhy != null)
+            Fail("the arms hide part of the card from the eye: " + coverWhy);
         if (!stepOk)
             yield break;
 
@@ -180,6 +200,44 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
 
+        // One start per open (#275): taken back out after the start, the card must not arm again (CardInsert.Spend).
+        yield return ArmCard(cardLeft);
+        if (card.Armed)
+        {
+            Fail("the card re-armed after a start in the same open");
+            yield break;
+        }
+        // A card that never got back past the arm distance would not arm unspent either: the check would prove nothing.
+        if (
+            card.Hand != (cardLeft ? 0 : 1)
+            || card.CardRect == null
+            || card.NearestDistance < RealScale.World(BoardingCard.ArmDistance)
+        )
+        {
+            Fail(
+                "the card did not get back past the arm distance for the re-arm check: " + cardMiss
+            );
+            yield break;
+        }
+        // The pad's ring, drawn at this distance before the start, must fade: it would invite an insert the spent
+        // latch ignores.
+        bool ringLeft = true;
+        for (float until = Now + 0.8f; ringLeft && Now < until; )
+        {
+            yield return null;
+            ringLeft =
+                AffordanceRuntime.HoverDrawn(cardLeft, out reason, out ringAt)
+                && reason == DenyReason.Coach;
+        }
+        if (ringLeft)
+        {
+            Fail(F($"the slot ring stayed on the spent card's hand (at {ringAt})"));
+            yield break;
+        }
+        string spentNote = F(
+            $"taken back {card.NearestDistance:0.00} m from the slot, the spent card stayed disarmed with no slot ring"
+        );
+
         // The card's own Start, by the free hand's laser, still starts (Start's onClick, BoardingPass.cs:111).
         yield return CardReadPose(cardLeft);
         for (int i = 0; i < 2 && SelfTestStartGamePatch.Calls == 1 && stepOk; i++)
@@ -197,7 +255,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         stepNote =
-            $"{seen}; {ascentNote}; slot ring on the card hand; the card on the {(card.SlotValid ? "counter pad" : "top-centre fallback slot")} started ascent {expectAscent} once; laser on Start started it again; {kioskNote}";
+            $"{seen}; {ascentNote}; slot ring on the card hand; the card on the {(card.SlotValid ? "counter pad" : "top-centre fallback slot")} started ascent {expectAscent} once; {spentNote}; laser on Start started it again; {kioskNote}";
     }
 
     /// <summary>
@@ -329,15 +387,63 @@ internal sealed partial class SelfTestRunner
         yield return GlanceSettled(0.5f);
     }
 
-    /// <summary>One hand's laser on a button of the card (the card hand stays put), re-aimed until it hovers the
-    /// button (the look turns the head, which turns the card), then a pull. In last-used pointer mode the laser may
-    /// still be on the card hand; the pull moves it and clicks (PointerHands).</summary>
+    static readonly Vector3[] cardCorners = new Vector3[4];
+
+    /// <summary>One hand's laser (<paramref name="left"/>) on a button of the card (the card hand stays put), aimed
+    /// from 0.15 m in front of the card, under its lower edge and past its free-side edge, so the laser arm stays
+    /// outside the card as the eye sees it (run d1: aimed from beside the head, the hand hid Start, 0.61 visible). On
+    /// the first aim the card's cover is judged as at the read pose. Re-aimed until it hovers the button (the look
+    /// turns the head, which turns the card), then a pull. In last-used pointer mode the laser may still be on the card
+    /// hand; the pull moves it and clicks (PointerHands).</summary>
     IEnumerator CardLaserClick(bool left, Button button)
     {
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            AimLaser(left, CentreOf(button.transform));
+            var rect = PassCard.Instance != null ? PassCard.Instance.CardRect : null;
+            if (rect == null)
+                AimLaser(left, CentreOf(button.transform));
+            else
+            {
+                rect.GetWorldCorners(cardCorners);
+                var mid = (cardCorners[0] + cardCorners[2]) * 0.5f;
+                var across = cardCorners[3] - cardCorners[0];
+                var up = cardCorners[1] - cardCorners[0];
+                var n = Vector3.Cross(across, up).normalized;
+                if (Vector3.Dot(n, VRRig.Instance.Head.position - mid) < 0f)
+                    n = -n;
+                var from =
+                    mid
+                    + (left ? -across.normalized : across.normalized)
+                        * (across.magnitude * 0.5f + 0.1f)
+                    - up.normalized * (up.magnitude * 0.5f + 0.08f)
+                    + n * 0.15f;
+                AimLaserFrom(
+                    left,
+                    VRRig.Instance.Origin.InverseTransformPoint(from),
+                    CentreOf(button.transform)
+                );
+            }
             yield return Wait(0.3f);
+            if (attempt == 0 && rect != null)
+            {
+                rect.GetWorldCorners(cardCorners); // the look turned the head, and the card follows the eyes
+                var aimWhy = PageViewJudge(
+                    "boarding card (aiming)",
+                    !left,
+                    cardCorners,
+                    rect,
+                    float.NaN,
+                    MasterGuidebookCoverVisible,
+                    "the laser aim (vr.623)",
+                    out _,
+                    out _
+                );
+                if (aimWhy != null)
+                {
+                    Fail("the laser arm hides part of the card from the eye: " + aimWhy);
+                    yield break;
+                }
+            }
             var over = LaserPointer.Over;
             if (
                 LaserPointer.OverLeft == left

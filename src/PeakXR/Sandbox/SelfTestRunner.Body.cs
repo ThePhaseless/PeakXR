@@ -93,6 +93,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.153-spectate-single", Budget(15f), SpectateSingleStep());
         yield return Restoring("vr.157-spectate-point", Budget(15f), SpectatePointStep());
         yield return Restoring("vr.230-stoop-reach", Budget(10f), StoopReachStep());
+        yield return Restoring("vr.625-arm-on-post", Budget(16f), ArmOnPostStep());
         yield return Restoring("vr.246-walk-held-weld", Budget(15f), WalkHeldStep());
         yield return Restoring("vr.239-seated-floor-reach", Budget(10f), SeatedReachStep());
         yield return Restoring("vr.616-world-scale-auto", Budget(25f), ScaleAutoStep());
@@ -2530,6 +2531,177 @@ internal sealed partial class SelfTestRunner
             Fail("the apple left its hand weld: " + note);
         else
             stepNote = note;
+    }
+
+    /// <summary>
+    /// vr.625 (#277): the hand without the item rests on a waist-high static post, and the body stays down.
+    /// CharacterMovement.OnCollision (CharacterMovement.cs:942-976) makes any body part's contact a ground sample;
+    /// EvaluateGroundChecks (:722-760) stands on the highest, else on IsLodged's (:763-793), and Stand (:711-720)
+    /// lifts the body there (run d1: feet up 0.313 m, ground at the post top 1.566 over a 0.555 floor).
+    /// <see cref="AvatarPatches.ArmGround"/> drops those arm samples; the jump after checks the lodged path, which
+    /// grounds on them while no walkable sample is left. The hand hovers before the post exists (a straight move from
+    /// the idle pose would cross its side face) and is re-targeted from the world point every frame: the rig origin
+    /// follows the body (RigDriver.cs:1441-1449), so a fixed tracking target would rise with it.
+    /// </summary>
+    IEnumerator ArmOnPostStep()
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (rig.SeatedMode)
+        {
+            stepSkip = "seated mode";
+            yield break;
+        }
+        bool left = !(HeldItem() != null && LocalHold.ItemInLeftHand);
+        yield return GripTo(left, 0f, 0.1f);
+        bool InControl() =>
+            c.data.isGrounded
+            && c.data.sinceClimb >= MantleWalk.Deadline
+            && c.data.fullyConscious
+            && c.data.currentRagdollControll >= 0.9f;
+        yield return WaitFor(InControl, 3f);
+        if (!InControl())
+        {
+            stepSkip = "not standing in control (grounded, 1.5 s off any climb, conscious)";
+            yield break;
+        }
+        float floor = c.data.groundPos.y;
+        float feet0 = LowerFoot(c);
+        if (float.IsNaN(feet0))
+        {
+            Fail("no foot parts");
+            yield break;
+        }
+        float top = floor + 0.85f * c.data.targetHeadHeight;
+        if (top - feet0 < AvatarPatches.ArmGround.AboveFeet + 0.2f)
+        {
+            stepSkip = F($"post top under 0.7 m over the feet ({top - feet0:0.00} m)");
+            yield break;
+        }
+        HeadFrame(out var head, out var forward, out var right);
+        var headW = rig.Origin.TransformPoint(head);
+        var fwdW = Flat(rig.Origin.rotation * forward);
+        var sideW = Flat(rig.Origin.rotation * (left ? -right : right));
+        var spot = new Vector3(headW.x, top, headW.z) + fwdW * 0.45f + sideW * 0.15f;
+        var from = Script(left).Position;
+        yield return MoveTrack(
+            left,
+            rig.Origin.InverseTransformPoint(spot + Vector3.up * 0.15f),
+            0.6f
+        );
+
+        var post = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        bodyRestore = () =>
+        {
+            if (post != null)
+                UnityEngine.Object.Destroy(post);
+        };
+        post.name = "PeakXR_TestPost";
+        post.layer = LayerMask.NameToLayer("Map");
+        post.transform.SetPositionAndRotation(
+            spot - Vector3.up * 0.5f,
+            Quaternion.LookRotation(fwdW)
+        );
+        post.transform.localScale = new Vector3(0.25f, 1f, 0.25f);
+        Physics.SyncTransforms();
+
+        // 3 cm into the top, so the palm keeps pressing on it.
+        var press = spot - Vector3.up * 0.03f;
+        int dropped0 = AvatarPatches.ArmGround.Dropped;
+        yield return MoveTrack(left, rig.Origin.InverseTransformPoint(press), 0.4f);
+        float lift = 0f,
+            rise = 0f;
+        int airborne = 0;
+        for (float until = Now + 3f; Now < until; )
+        {
+            SetHand(left, rig.Origin.InverseTransformPoint(press));
+            yield return null;
+            float feet = LowerFoot(c);
+            if (!float.IsNaN(feet))
+                lift = Mathf.Max(lift, feet - feet0);
+            if (c.data.isGrounded)
+                rise = Mathf.Max(rise, c.data.groundPos.y - floor);
+            else
+                airborne++;
+        }
+        int dropped = AvatarPatches.ArmGround.Dropped - dropped0;
+        string why =
+            dropped == 0
+                ? "no arm ground sample dropped: the hand never rested on the post top, or the OnCollision patch did not run"
+            : lift > 0.15f || rise > 0.2f ? "the body rose onto the post"
+            : null;
+
+        // The lodged path (#277): the jump leaves no walkable sample, so the game grounds on IsLodged's points. The
+        // jump raises the feet, so the gate holds only while the top stays AboveFeet over the lower foot; below that,
+        // vanilla grounding applies by design, and only grounded points over the gate count.
+        string jumpNote = "not run";
+        if (why == null)
+        {
+            int takeOffs0 = BodyFeedback.TakeOffs;
+            int airDrops = 0;
+            float lodged = 0f;
+            yield return PressJump();
+            // Counted from here, frame by frame: drops while still grounded are not the lodged path's.
+            int last = AvatarPatches.ArmGround.Dropped;
+            for (float t0 = Now; Now - t0 < 2f; )
+            {
+                SetHand(left, rig.Origin.InverseTransformPoint(press));
+                yield return null;
+                int now = AvatarPatches.ArmGround.Dropped;
+                bool tookOff = BodyFeedback.TakeOffs != takeOffs0;
+                if (tookOff && !c.data.isGrounded && now > last)
+                    airDrops += now - last;
+                last = now;
+                if (!tookOff)
+                {
+                    if (Now - t0 > 0.5f)
+                        break;
+                    continue;
+                }
+                // CanStand's window (CharacterMovement.cs:795-797): before it the game does not ground at all.
+                if (c.data.isGrounded && c.data.sinceJump > 0.3f)
+                {
+                    if (c.data.groundPos.y > LowerFoot(c) + AvatarPatches.ArmGround.AboveFeet)
+                        lodged = Mathf.Max(lodged, c.data.groundPos.y - floor);
+                    if (c.data.sinceJump > 0.6f)
+                        break;
+                }
+            }
+            jumpNote = F(
+                $"took off {BodyFeedback.TakeOffs != takeOffs0}, {airDrops} arm samples dropped in the air, grounded at most {lodged:0.00} m over the floor above the gate"
+            );
+            if (BodyFeedback.TakeOffs == takeOffs0)
+                jumpNote += " (jump did not take off: lodged path not checked)";
+            else if (lodged > 0.2f)
+                why = "after the jump the body grounded on the post (lodged, #277)";
+            else if (airDrops == 0)
+                jumpNote += " (lodged path not exercised: no arm sample dropped in the air)";
+        }
+
+        // The post goes before the hand leaves: a straight move back would drag the arm through its side face.
+        UnityEngine.Object.Destroy(post);
+        yield return MoveTrack(left, from, 0.4f);
+        string note = F(
+            $"{(left ? "left" : "right")} hand on a post {top - floor:0.00} m over the floor, {dropped} arm samples dropped, feet rose {lift:0.00} m, ground rose {rise:0.00} m, {airborne} frames off the ground; jump: {jumpNote}"
+        );
+        if (why != null)
+            Fail(why + ": " + note);
+        else
+            stepNote = note;
+        yield return WaitFor(() => c.data.isGrounded, 4f);
+    }
+
+    /// <summary>The lower foot's rig height (as AvatarPatches reads the feet), NaN when a foot part is missing.</summary>
+    static float LowerFoot(Character c)
+    {
+        var parts = c.refs.ragdoll.partDict;
+        return
+            parts.TryGetValue(BodypartType.Foot_L, out var fl)
+            && fl != null
+            && parts.TryGetValue(BodypartType.Foot_R, out var fr)
+            && fr != null
+            ? Mathf.Min(fl.Rig.position.y, fr.Rig.position.y)
+            : float.NaN;
     }
 
     /// <summary>

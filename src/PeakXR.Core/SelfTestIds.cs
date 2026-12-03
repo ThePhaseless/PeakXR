@@ -233,6 +233,7 @@ public static class SelfTestIds
         "vr.495c-bandage-to-pack",
         "vr.23-parasol",
         "vr.230-stoop-reach",
+        "vr.625-arm-on-post",
         "vr.231-frame-budget",
         "vr.232-deny-retry-haptic",
         "vr.233-haptic-detail",

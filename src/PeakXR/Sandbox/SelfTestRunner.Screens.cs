@@ -129,11 +129,23 @@ internal sealed partial class SelfTestRunner
     /// hold the passport, which moves with it).</summary>
     void AimLaser(bool left, Vector3 target)
     {
-        var rig = VRRig.Instance;
         HeadFrame(out var head, out var forward, out var right);
-        var p = head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f;
-        var dir = rig.Origin.InverseTransformDirection(target - rig.Origin.TransformPoint(p));
-        Script(left).Position = p;
+        AimLaserFrom(
+            left,
+            head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f,
+            target
+        );
+    }
+
+    /// <summary>Aims one laser from <paramref name="tracking"/> (tracking space) at <paramref name="target"/>
+    /// (world), and the eyes on the target; the other hand stays put.</summary>
+    void AimLaserFrom(bool left, Vector3 tracking, Vector3 target)
+    {
+        var rig = VRRig.Instance;
+        var dir = rig.Origin.InverseTransformDirection(
+            target - rig.Origin.TransformPoint(tracking)
+        );
+        Script(left).Position = tracking;
         Script(left).Rotation = HandLook(dir, Vector3.up);
         // A player looks at the control they point at.
         LookAtPoint(target);
@@ -1422,7 +1434,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.71: the boarding pass opened by hand at the check-in kiosk (<see cref="OpenKioskByHand"/>); ui.lobby
-    /// docks it at the kiosk (KioskDock), where the eyes must see all of it: a corner hidden by geometry fails.</summary>
+    /// docks it at the kiosk (KioskDock), where the eyes must see all of it: a corner hidden by geometry fails. With
+    /// <c>DockAtKiosk</c> on, the docked open pass must be all drawn on top, its late menu backplate included (#114:
+    /// KioskDock re-marks a child added after docking on the next frame, inside the 0.8 s fade wait).</summary>
     IEnumerator KioskShot()
     {
         var kiosk = FindAnyObjectByType<AirportCheckInKiosk>();
@@ -1452,7 +1466,12 @@ internal sealed partial class SelfTestRunner
         stepNote =
             $"{kioskNote}; boarding pass {Vector3.Distance(eye, at):0.0} m from the eye, drawn on top {onTop}, {hidden}/4 corners hidden by geometry";
         yield return ShotAt("vr-71-kiosk", at);
-        if (hidden > 0)
+        bool docked = UILobbyFeature.Settings?.DockAtKiosk.Value == true;
+        if (!docked)
+            stepNote += "; DockAtKiosk off: on-top not judged";
+        if (docked && !onTop)
+            Fail($"the docked boarding pass is not all drawn over the kiosk (#114): {stepNote}");
+        else if (hidden > 0)
             Fail($"the docked boarding pass is partly hidden: {stepNote}");
         MenuWindow.CloseAllWindows();
         yield return Until(() => !pass.isOpen, 2f, "boarding pass did not close");

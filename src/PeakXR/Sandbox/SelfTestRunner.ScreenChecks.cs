@@ -207,11 +207,17 @@ internal sealed partial class SelfTestRunner
         MenuWindow.CloseAllWindows();
     }
 
-    /// <summary>A laser click on <paramref name="control"/>'s centre, after the scripted pose has landed.</summary>
+    /// <summary>A laser click on <paramref name="control"/>'s centre: the eyes on it, then <see cref="LaserPress"/>,
+    /// which re-aims until a laser hovers it (run4 pressed the pass's Panel 3-5 cm off a 4.3 cm toggle) and pulls
+    /// both triggers. A miss is logged there and fails at the caller's own effect check. The airport hands the
+    /// passport to the right hand: the pull must not open it (as <see cref="LaserClick"/>).</summary>
     IEnumerator OptionsDockPress(Selectable control)
     {
-        AimLasers(CentreOf(control.transform));
-        yield return Wait(0.2f);
-        yield return PullRight();
+        LookAtPoint(CentreOf(control.transform));
+        bool passportShut = PassportManager.instance == null || !PassportManager.instance.isOpen;
+        yield return LaserPress(control);
+        yield return Wait(0.1f);
+        if (passportShut && PassportManager.instance != null && PassportManager.instance.isOpen)
+            Fail("the laser press also used the held passport");
     }
 }
