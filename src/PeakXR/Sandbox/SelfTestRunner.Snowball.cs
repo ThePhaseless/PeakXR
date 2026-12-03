@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -24,6 +25,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>The segment loop's Alpine segment sat on another biome (Mesa): the snow steps wait for
     /// <see cref="SnowTrip"/>.</summary>
     bool snowPending;
+
+    /// <summary>How many snow spots <see cref="SnowRollStep"/> tries for one where the ball comes to rest.</summary>
+    const int SnowSpotTries = 3;
+
+    /// <summary>How far (m) a new spot must lie from one where the ball rolled on: the same slab or slope.</summary>
+    const float SnowSpotGap = 10f;
 
     /// <summary>Least the pushed ball must roll (m) for the hand to count as pushing it.</summary>
     const float SnowMinRoll = 0.5f;
@@ -118,46 +125,65 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var c = Character.localCharacter;
-        if (
-            !SnowGround(c.Center, SnowSearch, 2f, out var snow)
-            && !SnowGround(c.Center, SnowSearchWide, 5f, out snow)
-        )
+        // Ice counts as snow to the game (Snowball.cs:311-318), so an icy rock slab passes the snow test, but a ball
+        // rolls on there and the game's braking restarts while it moves at minimumSpeedToGrow (Snowball.cs:183-198):
+        // a spot where the ball does not come to rest is dropped and the next nearest one tried.
+        var tried = new List<Vector3>();
+        string rolled = "";
+        Item ball = null;
+        ItemScaleSyncer scaler = null;
+        string on = "";
+        while (ball == null && tried.Count < SnowSpotTries)
+        {
+            if (
+                !SnowGround(c.Center, SnowSearch, 2f, out var snow, tried)
+                && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried)
+            )
+                break;
+            tried.Add(snow.point);
+            on = F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
+            yield return WarpFacing(snow.point, 0.7f);
+            ball = SpawnTestItem("Snowball", snow.point + Vector3.up * PropDrop);
+            if (ball == null)
+                yield break;
+            // SpawnTestItem holds it still; this ball must roll.
+            ball.rig.isKinematic = false;
+            scaler = ball.GetComponent<ItemScaleSyncer>();
+            if (scaler == null)
+            {
+                Fail("could not set up: the Snowball has no ItemScaleSyncer");
+                yield break;
+            }
+            // Past the 0.2 s start grace and the 1 s on-ground rule before a contact can grow it (Snowball.cs:162-200),
+            // then up to 1.5 s more for the drop's bounce to die out.
+            yield return Wait(1.5f);
+            float until = Time.time + 1.5f;
+            while (ball != null && ball.rig.linearVelocity.magnitude > 0.1f && Time.time < until)
+                yield return null;
+            if (ball == null)
+            {
+                Fail("could not set up: the snowball vanished before the push");
+                yield break;
+            }
+            float speed = ball.rig.linearVelocity.magnitude;
+            if (speed <= 0.1f)
+                break;
+            rolled += F($"{(rolled.Length > 0 ? "; " : "")}{speed:0.00} m/s on {on}");
+            DespawnOne(ball.gameObject);
+            ball = null;
+        }
+        if (ball == null)
         {
             SetupSkip(
-                F($"no level snow or ice terrain within {SnowSearchWide:0} m (biome Alpine)")
+                tried.Count == 0
+                    ? F($"no level snow or ice terrain within {SnowSearchWide:0} m (biome Alpine)")
+                    : F(
+                        $"no snow or ice within {SnowSearchWide:0} m where a snowball rests: it still rolled at {rolled}"
+                    )
             );
             yield break;
         }
-        string on = F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
-        yield return WarpFacing(snow.point, 0.7f);
-        var ball = SpawnTestItem("Snowball", snow.point + Vector3.up * PropDrop);
-        if (ball == null)
-            yield break;
-        // SpawnTestItem holds it still; this ball must roll.
-        ball.rig.isKinematic = false;
         ushort id = ball.itemID;
-        var scaler = ball.GetComponent<ItemScaleSyncer>();
-        if (scaler == null)
-        {
-            Fail("could not set up: the Snowball has no ItemScaleSyncer");
-            yield break;
-        }
-        // Past the 0.2 s start grace and the 1 s on-ground rule before a contact can grow it (Snowball.cs:162-200).
-        yield return Wait(1.5f);
-        if (ball == null)
-        {
-            Fail("could not set up: the snowball vanished before the push");
-            yield break;
-        }
-        if (ball.rig.linearVelocity.magnitude > 0.1f)
-        {
-            Fail(
-                F(
-                    $"could not set up: the snowball still rolled at {ball.rig.linearVelocity.magnitude:0.00} m/s before the push, on {on}"
-                )
-            );
-            yield break;
-        }
         float scale0 = scaler.currentScale;
         var start = ball.transform.position;
         const bool free = false;
@@ -221,7 +247,13 @@ internal sealed partial class SelfTestRunner
     /// <paramref name="radius"/> m of <paramref name="from"/>, by the game's own snow test (Snowball.cs:308-325). Past
     /// <see cref="SnowSearch"/> it casts from 200 m up, as <see cref="SnowSlope"/> does: Alpine ground that far off
     /// rises well above the 20 m a near cast starts from.</summary>
-    static bool SnowGround(Vector3 from, float radius, float grid, out RaycastHit snow)
+    static bool SnowGround(
+        Vector3 from,
+        float radius,
+        float grid,
+        out RaycastHit snow,
+        List<Vector3> skip = null
+    )
     {
         snow = default;
         float best = float.MaxValue;
@@ -239,12 +271,24 @@ internal sealed partial class SelfTestRunner
                 || !Terrain(top, Vector3.down, far ? 400f : 50f, out var hit)
                 || hit.normal.y < 0.96f
                 || SnowMaterial(hit.collider) == null
+                || Near(skip, hit.point)
             )
                 continue;
             best = d;
             snow = hit;
         }
         return best < float.MaxValue;
+    }
+
+    /// <summary>Whether <paramref name="p"/> lies within <see cref="SnowSpotGap"/> of one of <paramref name="spots"/>.</summary>
+    static bool Near(List<Vector3> spots, Vector3 p)
+    {
+        if (spots == null)
+            return false;
+        foreach (var s in spots)
+            if (Vector3.Distance(s, p) < SnowSpotGap)
+                return true;
+        return false;
     }
 
     /// <summary>The material name when <paramref name="col"/> counts as snow to the game (Snowball.cs:308-325),
