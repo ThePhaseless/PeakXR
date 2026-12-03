@@ -10,6 +10,9 @@ jq = "1.8"
 [env]
 # ilspycmd targets net8; let it run on the newer mise-managed runtime
 DOTNET_ROLL_FORWARD = "Major"
+# Build and test tasks run niced on their own compiler server (peakxr-nice) so SteamVR keeps its cores;
+# no node reuse, so a leftover un-niced MSBuild node never starts that server un-niced.
+MSBUILDDISABLENODEREUSE = "1"
 # An outer PEAK_DIR wins (a Steam library elsewhere).
 PEAK_DIR = "{{ get_env(name='PEAK_DIR', default=env.HOME ~ '/.local/share/Steam/steamapps/common/PEAK') }}"
 
@@ -28,12 +31,12 @@ run = "bash tools/update-controller-models.sh"
 [tasks.build]
 description = "Build the solution (Release)"
 depends = ["deps"]
-run = "dotnet build PeakXR.sln -c Release"
+run = "nice -n 19 dotnet build PeakXR.sln -c Release -p:SharedCompilationId=peakxr-nice"
 
 [tasks.build-observer]
 description = "Build the vanilla peer's MpObserver plugin into dist/MpObserver/ (two-client test; not packaged)"
 run = """
-dotnet build tools/MpObserver/MpObserver.csproj -c Release
+nice -n 19 dotnet build tools/MpObserver/MpObserver.csproj -c Release -p:SharedCompilationId=peakxr-nice
 mkdir -p dist/MpObserver
 cp tools/MpObserver/bin/Release/netstandard2.1/MpObserver.dll dist/MpObserver/
 echo "dist/MpObserver/MpObserver.dll"
@@ -41,15 +44,15 @@ echo "dist/MpObserver/MpObserver.dll"
 
 [tasks.test]
 description = "Run the unit tests (Release)"
-run = "dotnet test PeakXR.sln -c Release"
+run = "nice -n 19 dotnet test PeakXR.sln -c Release -p:SharedCompilationId=peakxr-nice"
 
 [tasks.test-core]
 description = "Run the Core unit tests only; needs no game install (what GitHub CI runs)"
-run = "dotnet test tests/PeakXR.Core.Tests -c Release"
+run = "nice -n 19 dotnet test tests/PeakXR.Core.Tests -c Release -p:SharedCompilationId=peakxr-nice"
 
 [tasks.coverage]
 description = "Run the unit tests with coverlet coverage (cobertura XML in TestResults/)"
-run = 'dotnet test PeakXR.sln -c Release --coverlet --coverlet-output-format cobertura --coverlet-include "[PeakXR.Core]*"'
+run = 'nice -n 19 dotnet test PeakXR.sln -c Release -p:SharedCompilationId=peakxr-nice --coverlet --coverlet-output-format cobertura --coverlet-include "[PeakXR.Core]*"'
 
 [tasks.format]
 description = "Format all C# with CSharpier"
