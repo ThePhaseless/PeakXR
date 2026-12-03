@@ -20,7 +20,7 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// Airport UI that the rest of the run never opens, so the screenshots show it: the passport, the boarding pass
-/// at the check-in kiosk and the VR keyboard. Each step opens the window through the game's own call, shoots it
+/// docked at the check-in kiosk (card off) and as a card in the hand, and the VR keyboard. Each step opens the window through the game's own call, shoots it
 /// aimed at the panel and closes it again, so 04-beach still boards from a clean airport.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -33,6 +33,10 @@ internal sealed partial class SelfTestRunner
         yield return ScreenHandStep("vr.70-passport", 30f, PassportShot());
         MenuWindow.CloseAllWindows();
         // The kiosk steps stand at the check-in kiosk, each opening it by hand as a player does; back to spawn after.
+        // vr.71 to vr.130 judge the pass docked at the kiosk (also the card's no-free-hand fallback) and drive both
+        // hands, which would move a card: they run with the card off. vr.623 and vr.624 cover the card. The run's
+        // settings snapshot puts the player's value back even if the run dies in between.
+        PinPassInHand(false);
         yield return ScreenHandStep("vr.71-kiosk", 25f, KioskShot());
         MenuWindow.CloseAllWindows();
         var customRun = RunSettings.IsCustomRun;
@@ -49,6 +53,12 @@ internal sealed partial class SelfTestRunner
         if (fakeLoading)
             LoadingFlag(false);
         MenuWindow.CloseAllWindows();
+        UnpinPassInHand();
+        // #275: the pass as a card in the free hand, boarded on the kiosk's card pad (the kiosk's start stubbed).
+        yield return ScreenHandStep("vr.623-pass-card", 45f, PassCardStep());
+        EndCardStep();
+        yield return ScreenHandStep("vr.624-pass-card-deny", 30f, PassCardDenyStep());
+        EndCardStep();
         yield return WarpBack();
         yield return VRStep("vr.72-keyboard", 10f, KeyboardShot());
         VRKeyboard.CancelDialog();
@@ -119,11 +129,23 @@ internal sealed partial class SelfTestRunner
     /// hold the passport, which moves with it).</summary>
     void AimLaser(bool left, Vector3 target)
     {
-        var rig = VRRig.Instance;
         HeadFrame(out var head, out var forward, out var right);
-        var p = head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f;
-        var dir = rig.Origin.InverseTransformDirection(target - rig.Origin.TransformPoint(p));
-        Script(left).Position = p;
+        AimLaserFrom(
+            left,
+            head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f,
+            target
+        );
+    }
+
+    /// <summary>Aims one laser from <paramref name="tracking"/> (tracking space) at <paramref name="target"/>
+    /// (world), and the eyes on the target; the other hand stays put.</summary>
+    void AimLaserFrom(bool left, Vector3 tracking, Vector3 target)
+    {
+        var rig = VRRig.Instance;
+        var dir = rig.Origin.InverseTransformDirection(
+            target - rig.Origin.TransformPoint(tracking)
+        );
+        Script(left).Position = tracking;
         Script(left).Rotation = HandLook(dir, Vector3.up);
         // A player looks at the control they point at.
         LookAtPoint(target);
@@ -1412,7 +1434,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.71: the boarding pass opened by hand at the check-in kiosk (<see cref="OpenKioskByHand"/>); ui.lobby
-    /// docks it at the kiosk (KioskDock), where the eyes must see all of it: a corner hidden by geometry fails.</summary>
+    /// docks it at the kiosk (KioskDock), where the eyes must see all of it: a corner hidden by geometry fails. With
+    /// <c>DockAtKiosk</c> on, the docked open pass must be all drawn on top, its late menu backplate included (#114:
+    /// KioskDock re-marks a child added after docking on the next frame, inside the 0.8 s fade wait).</summary>
     IEnumerator KioskShot()
     {
         var kiosk = FindAnyObjectByType<AirportCheckInKiosk>();
@@ -1442,7 +1466,12 @@ internal sealed partial class SelfTestRunner
         stepNote =
             $"{kioskNote}; boarding pass {Vector3.Distance(eye, at):0.0} m from the eye, drawn on top {onTop}, {hidden}/4 corners hidden by geometry";
         yield return ShotAt("vr-71-kiosk", at);
-        if (hidden > 0)
+        bool docked = UILobbyFeature.Settings?.DockAtKiosk.Value == true;
+        if (!docked)
+            stepNote += "; DockAtKiosk off: on-top not judged";
+        if (docked && !onTop)
+            Fail($"the docked boarding pass is not all drawn over the kiosk (#114): {stepNote}");
+        else if (hidden > 0)
             Fail($"the docked boarding pass is partly hidden: {stepNote}");
         MenuWindow.CloseAllWindows();
         yield return Until(() => !pass.isOpen, 2f, "boarding pass did not close");

@@ -4201,12 +4201,12 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.1f);
     }
 
-    /// <summary>Both aim rays on <paramref name="button"/> and a trigger pull on each (LastUsed pointer mode keeps
+    /// <summary>Both aim rays on <paramref name="control"/> and a trigger pull on each (LastUsed pointer mode keeps
     /// whichever is active), as vr.19 does on the pause menu.</summary>
-    IEnumerator LaserPress(Button button)
+    IEnumerator LaserPress(Selectable control)
     {
         var rig = VRRig.Instance;
-        var rect = (RectTransform)button.transform;
+        var rect = (RectTransform)control.transform;
         // Re-aim until a ray hovers the button: a panel still moving after the first aim left all three of vr.86's
         // presses 2-3 cm off Next on its backdrop in one full run.
         for (int attempt = 0; attempt < 3; attempt++)
@@ -4226,11 +4226,11 @@ internal sealed partial class SelfTestRunner
             }
             yield return Wait(0.3f);
             var over = UI.World.LaserPointer.Over;
-            if (over != null && over.transform.IsChildOf(button.transform))
+            if (over != null && over.transform.IsChildOf(control.transform))
                 break;
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] laser aim on '{button.name}' hovers '{(over != null ? over.name : "nothing")}' (target {target}, attempt {attempt + 1})"
+                    $"[selftest] laser aim on '{control.name}' hovers '{(over != null ? over.name : "nothing")}' (target {target}, attempt {attempt + 1})"
                 )
             );
         }

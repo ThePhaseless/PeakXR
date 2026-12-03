@@ -1,0 +1,529 @@
+using System.Collections;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Rig;
+using PeakXR.UI.Affordances;
+using PeakXR.UI.Lobby;
+using PeakXR.UI.World;
+using PeakXR.VR;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// vr.623 and vr.624 (#275): the boarding pass rides in the free hand as a card (<see cref="PassCard"/>) and boards
+/// when it goes onto the kiosk's card pad. The kiosk's start is stubbed (<see cref="SelfTestStartGamePatch"/>), so a
+/// passing insert stays in the airport. The card moves are open loop, then corrected (the card pose lags the scripted
+/// hand by two frames and re-faces the eye as it moves, see <see cref="MeasureTip"/>), and they never fail the step
+/// themselves: they leave <see cref="cardMiss"/>, so the MP board can fall back to its laser shortcut.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>Why the last card move fell short (no card, past arm's reach, not armed), null when it got there.</summary>
+    string cardMiss;
+
+    /// <summary>The player's <c>UI.Lobby.PassInHand</c> while the airport steps pin it, null when not pinned.</summary>
+    bool? passInHandWas;
+
+    /// <summary>Pins <c>PassInHand</c> for the airport steps (off for the docked kiosk steps, on for the card steps);
+    /// hold mode skips <see cref="PinDefaults"/>, so a player's off would leave the card steps no card.</summary>
+    void PinPassInHand(bool on)
+    {
+        var entry = UILobbyFeature.Settings?.PassInHand;
+        if (entry == null)
+            return;
+        passInHandWas ??= entry.Value;
+        entry.Value = on;
+    }
+
+    void UnpinPassInHand()
+    {
+        var entry = UILobbyFeature.Settings?.PassInHand;
+        if (entry != null && passInHandWas is { } was)
+            entry.Value = was;
+        passInHandWas = null;
+    }
+
+    /// <summary>After each card step, whatever its verdict: no stub left for 04-beach's boarding, no fake load, the
+    /// pass shut and the player's setting back.</summary>
+    void EndCardStep()
+    {
+        SelfTestStartGamePatch.Stub = false;
+        if (fakeLoading)
+            LoadingFlag(false);
+        MenuWindow.CloseAllWindows();
+        UnpinPassInHand();
+    }
+
+    /// <summary>
+    /// vr.623: opened by hand, the pass is a card in the expected hand (the opener, else the other when the opener
+    /// holds the item or is the fixed laser hand), near that hand, in view and readable, and with the free hand parked
+    /// at its side no more hidden by the arms than the Guidebook cover (<see cref="MasterGuidebookCoverVisible"/>).
+    /// The free hand's laser steps the ascent on the card, the slot ring shows on the card hand, the card on the pad
+    /// reaches the kiosk's <c>StartGame</c> once with the pass's ascent (A/BoardingPass.cs:228-235), taken back out it
+    /// does not arm again in the same open, and the card's Start still works by laser.
+    /// </summary>
+    IEnumerator PassCardStep()
+    {
+        yield return OpenCard();
+        var card = PassCard.Instance;
+        var pass = GUIManager.instance != null ? GUIManager.instance.boardingPass : null;
+        if (!stepOk || stepSkip != null || card == null || pass == null)
+            yield break;
+        bool cardLeft = card.Hand == 0;
+        bool free = !cardLeft;
+        var rig = VRRig.Instance;
+
+        // Otherwise the free hand rests where the kiosk open left it, in front of the card (run d1: 0.75 visible).
+        yield return ParkFreeHand(cardLeft);
+        yield return CardReadPose(cardLeft);
+        var centre = CentreOf(card.CardRect);
+        var eye = rig.Head.position;
+        float fromHand = Vector3.Distance(centre, rig.Hand(cardLeft).position);
+        float off = Vector3.Angle(rig.Head.forward, centre - eye);
+        var desc = pass.ascentDesc;
+        float descDeg = ReadableText.Degrees(
+            desc.fontSize * Mathf.Abs(desc.transform.lossyScale.y),
+            Vector3.Distance(eye, desc.transform.position)
+        );
+        string seen = F(
+            $"card in the {(cardLeft ? "left" : "right")} hand, centre {fromHand:0.00} m from it and {Vector3.Distance(eye, centre):0.00} m from the eye, {off:0} deg off the view, ascent text {descDeg:0.00} deg"
+        );
+        yield return ShotAt("vr-623-pass-card", centre);
+        card.CardRect.GetWorldCorners(pageCorners);
+        // The arms may hide no more of the card than of the Guidebook cover (0.99): the eye must read all of it.
+        var coverWhy = PageViewJudge(
+            "boarding card",
+            cardLeft,
+            pageCorners,
+            card.CardRect,
+            float.NaN,
+            MasterGuidebookCoverVisible,
+            "the read pose (vr.623)",
+            out var view,
+            out _
+        );
+        seen += view;
+        if (fromHand > 0.35f)
+            Fail("the card is not at its hand: " + seen);
+        else if (off > Legibility.MaxOffViewDegrees)
+            Fail("the card is out of view: " + seen);
+        else if (descDeg < ReadableText.MinMenuDegrees)
+            Fail($"the card's text is under {ReadableText.MinMenuDegrees:0.0} deg: " + seen);
+        else if (coverWhy != null)
+            Fail("the arms hide part of the card from the eye: " + coverWhy);
+        if (!stepOk)
+            yield break;
+
+        // The free hand's laser on the card: one ascent step (BoardingPass.cs:107-108).
+        string ascentNote;
+        var arrow =
+            pass.incrementAscentButton != null && pass.incrementAscentButton.interactable
+                ? pass.incrementAscentButton
+            : pass.decrementAscentButton != null && pass.decrementAscentButton.interactable
+                ? pass.decrementAscentButton
+            : null;
+        if (arrow == null)
+            ascentNote = "both ascent arrows off (custom run): laser ascent not checked";
+        else
+        {
+            int before = pass.ascentIndex;
+            yield return CardLaserClick(free, arrow);
+            yield return Wait(0.2f);
+            if (!stepOk)
+                yield break;
+            if (pass.ascentIndex == before)
+            {
+                Fail(
+                    $"the {(free ? "left" : "right")} laser on the card's '{arrow.name}' left the ascent at {before}; {seen}"
+                );
+                yield break;
+            }
+            ascentNote = $"laser stepped the ascent {before} to {pass.ascentIndex}";
+        }
+
+        SelfTestStartGamePatch.Calls = 0;
+        SelfTestStartGamePatch.Stub = true;
+        yield return ArmCard(cardLeft);
+        if (cardMiss != null)
+        {
+            Fail("arming the card: " + cardMiss);
+            yield break;
+        }
+        // The mark fades in, and its ring is lifted toward the eye off the counter (AffordanceRuntime.PoseRing, by
+        // about the ring's radius), so it is judged near the slot, not on it.
+        bool ring = false;
+        var reason = DenyReason.None;
+        var ringAt = Vector3.zero;
+        for (float until = Now + 0.8f; !ring && Now < until; )
+        {
+            yield return null;
+            ring =
+                AffordanceRuntime.HoverDrawn(cardLeft, out reason, out ringAt)
+                && reason == DenyReason.Coach
+                && Vector3.Distance(ringAt, card.Slot) <= 0.12f;
+        }
+        if (!ring)
+        {
+            Fail(
+                F(
+                    $"no slot ring on the card hand ({reason} at {ringAt}, slot {card.Slot}, card {card.NearestDistance:0.00} m from it)"
+                )
+            );
+            yield break;
+        }
+
+        yield return InsertCard(cardLeft);
+        if (cardMiss != null)
+        {
+            Fail("inserting the card: " + cardMiss);
+            yield break;
+        }
+        yield return Until(
+            () => SelfTestStartGamePatch.Calls >= 1,
+            2f,
+            F(
+                $"the card on the pad did not reach the kiosk's StartGame (card {card.NearestDistance:0.00} m from the slot, armed {card.Armed}, refusals {card.Refusals})"
+            )
+        );
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.3f);
+        int expectAscent = RunSettings.IsCustomRun ? 0 : pass.ascentIndex;
+        if (SelfTestStartGamePatch.Calls != 1)
+            Fail($"one insert reached StartGame {SelfTestStartGamePatch.Calls} times");
+        else if (SelfTestStartGamePatch.LastAscent != expectAscent)
+            Fail(
+                $"the insert started ascent {SelfTestStartGamePatch.LastAscent}, the pass shows {expectAscent}"
+            );
+        if (!stepOk)
+            yield break;
+
+        // One start per open (#275): taken back out after the start, the card must not arm again (CardInsert.Spend).
+        yield return ArmCard(cardLeft);
+        if (card.Armed)
+        {
+            Fail("the card re-armed after a start in the same open");
+            yield break;
+        }
+        // A card that never got back past the arm distance would not arm unspent either: the check would prove nothing.
+        if (
+            card.Hand != (cardLeft ? 0 : 1)
+            || card.CardRect == null
+            || card.NearestDistance < RealScale.World(BoardingCard.ArmDistance)
+        )
+        {
+            Fail(
+                "the card did not get back past the arm distance for the re-arm check: " + cardMiss
+            );
+            yield break;
+        }
+        // The pad's ring, drawn at this distance before the start, must fade: it would invite an insert the spent
+        // latch ignores.
+        bool ringLeft = true;
+        for (float until = Now + 0.8f; ringLeft && Now < until; )
+        {
+            yield return null;
+            ringLeft =
+                AffordanceRuntime.HoverDrawn(cardLeft, out reason, out ringAt)
+                && reason == DenyReason.Coach;
+        }
+        if (ringLeft)
+        {
+            Fail(F($"the slot ring stayed on the spent card's hand (at {ringAt})"));
+            yield break;
+        }
+        string spentNote = F(
+            $"taken back {card.NearestDistance:0.00} m from the slot, the spent card stayed disarmed with no slot ring"
+        );
+
+        // The card's own Start, by the free hand's laser, still starts (Start's onClick, BoardingPass.cs:111).
+        yield return CardReadPose(cardLeft);
+        for (int i = 0; i < 2 && SelfTestStartGamePatch.Calls == 1 && stepOk; i++)
+        {
+            yield return CardLaserClick(free, pass.startGameButton);
+            yield return Wait(0.3f);
+        }
+        if (!stepOk)
+            yield break;
+        if (SelfTestStartGamePatch.Calls != 2)
+        {
+            Fail(
+                $"the laser on the card's Start reached StartGame {SelfTestStartGamePatch.Calls - 1} times, not once"
+            );
+            yield break;
+        }
+        stepNote =
+            $"{seen}; {ascentNote}; slot ring on the card hand; the card on the {(card.SlotValid ? "counter pad" : "top-centre fallback slot")} started ascent {expectAscent} once; {spentNote}; laser on Start started it again; {kioskNote}";
+    }
+
+    /// <summary>
+    /// vr.624: the card on the pad while a load runs refuses at the card hand with a kept NotNow cue (ring in view,
+    /// sound, haptic), never calls the kiosk's <c>StartGame</c> (so ui.menu's laser wait stays quiet), and the other
+    /// hand gets nothing.
+    /// </summary>
+    IEnumerator PassCardDenyStep()
+    {
+        yield return OpenCard();
+        var card = PassCard.Instance;
+        if (!stepOk || stepSkip != null || card == null)
+            yield break;
+        bool cardLeft = card.Hand == 0;
+        // The other hand rests low and out of the way: its laser over the card would tick it.
+        HeadFrame(out var head, out _, out var right);
+        yield return MoveTrack(
+            !cardLeft,
+            head + Vector3.down * 0.6f + (cardLeft ? right : -right) * 0.25f,
+            0.3f
+        );
+        SelfTestStartGamePatch.Calls = 0;
+        SelfTestStartGamePatch.Stub = true;
+        yield return ArmCard(cardLeft);
+        if (cardMiss == null)
+            yield return CardOverSlot(cardLeft);
+        if (cardMiss != null)
+        {
+            Fail("bringing the card to the slot: " + cardMiss);
+            yield break;
+        }
+        // The fake flag goes up only for the final push.
+        int refused = card.Refusals;
+        LoadingFlag(true);
+        float since = CueMark();
+        yield return PushCard(cardLeft);
+        // The insert fired during the push (PassCard reads the flag then).
+        LoadingFlag(false);
+        if (cardMiss != null)
+        {
+            Fail("pushing the card onto the pad: " + cardMiss);
+            yield break;
+        }
+        if (card.Refusals == refused)
+        {
+            Fail(
+                F(
+                    $"the card on the pad was never refused (card {card.NearestDistance:0.00} m from the slot, armed {card.Armed}, StartGame calls {SelfTestStartGamePatch.Calls})"
+                )
+            );
+            yield break;
+        }
+        yield return ExpectCue(cardLeft, DenyReason.NotNow, since);
+        if (!stepOk)
+            yield break;
+        string denied = cueNote;
+        if (SelfTestStartGamePatch.Calls != 0)
+        {
+            Fail($"the refused card still reached StartGame {SelfTestStartGamePatch.Calls} times");
+            yield break;
+        }
+        yield return ExpectNoCue(!cardLeft, since, 0f);
+        if (stepOk)
+            stepNote =
+                $"{denied}; StartGame not called, the {(cardLeft ? "right" : "left")} hand quiet; shortcut: the load flag is set by the test (LoadingScreenHandler._loading), no real load runs";
+    }
+
+    /// <summary>Opens the kiosk by hand with the card on, and checks the card went where the hand rule says: skips
+    /// when no hand may take it, fails when another hand did.</summary>
+    IEnumerator OpenCard()
+    {
+        var kiosk = FindAnyObjectByType<AirportCheckInKiosk>();
+        var pass = GUIManager.instance != null ? GUIManager.instance.boardingPass : null;
+        if (kiosk == null || pass == null || Character.localCharacter == null)
+        {
+            stepSkip = "no kiosk or boarding pass here";
+            yield break;
+        }
+        if (UILobbyFeature.Settings == null || PassCard.Instance == null)
+        {
+            stepSkip = "ui.lobby is not active: no boarding card";
+            yield break;
+        }
+        // Before the open: the hand is picked on the pass's open edge.
+        PinPassInHand(true);
+        yield return OpenKioskByHand(kiosk, pass);
+        if (!stepOk)
+            yield break;
+        // BoardingPass.OnOpen fades it in over 0.5 s (BoardingPass.cs:147).
+        yield return Wait(0.8f);
+        // The hand rule written out (PassCard picks it with Core BoardingCard.PickHand): OpenKioskByHand grips with
+        // the dominant hand, which takes the card unless it holds the item or is the fixed laser hand.
+        var pointer = UIWorldFeature.Settings?.PointerHand.Value ?? PointerHandMode.LastUsed;
+        var held = HeldItem();
+        bool Busy(bool left) =>
+            (held != null && LocalHold.ItemInLeftHand == left)
+            || pointer == (left ? PointerHandMode.Left : PointerHandMode.Right);
+        bool opener = VRInput.LeftHanded;
+        int expect =
+            !Busy(opener) ? (opener ? 0 : 1)
+            : !Busy(!opener) ? (opener ? 1 : 0)
+            : -1;
+        string why = F(
+            $"item {(held != null ? held.GetItemName() : "none")} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, laser {pointer}, opener {(opener ? "left" : "right")}"
+        );
+        int hand = PassCard.Instance.Hand;
+        if (expect < 0 && hand < 0)
+            stepSkip = "no hand free for the card (" + why + ")";
+        else if (hand != expect)
+            Fail($"the card went to hand {hand}, the hand rule gives {expect} ({why})");
+        else if (PassCard.Instance.CardRect == null)
+            Fail("the card has no pass rect: " + why);
+    }
+
+    /// <summary>The card hand held out to read, 0.35 m ahead of and below the eye, and the eyes on the card.</summary>
+    IEnumerator CardReadPose(bool left)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        yield return MoveTrack(
+            left,
+            head + forward * 0.35f + Vector3.down * 0.35f + (left ? -right : right) * 0.1f,
+            0.4f
+        );
+        yield return Wait(0.2f);
+        var card = PassCard.Instance;
+        if (card != null && card.CardRect != null)
+            LookAtPoint(CentreOf(card.CardRect));
+        yield return Wait(0.4f);
+        yield return GlanceSettled(0.5f);
+    }
+
+    static readonly Vector3[] cardCorners = new Vector3[4];
+
+    /// <summary>One hand's laser (<paramref name="left"/>) on a button of the card (the card hand stays put), aimed
+    /// from 0.15 m in front of the card, under its lower edge and past its free-side edge, so the laser arm stays
+    /// outside the card as the eye sees it (run d1: aimed from beside the head, the hand hid Start, 0.61 visible). On
+    /// the first aim the card's cover is judged as at the read pose. Re-aimed until it hovers the button (the look
+    /// turns the head, which turns the card), then a pull. In last-used pointer mode the laser may still be on the card
+    /// hand; the pull moves it and clicks (PointerHands).</summary>
+    IEnumerator CardLaserClick(bool left, Button button)
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            var rect = PassCard.Instance != null ? PassCard.Instance.CardRect : null;
+            if (rect == null)
+                AimLaser(left, CentreOf(button.transform));
+            else
+            {
+                rect.GetWorldCorners(cardCorners);
+                var mid = (cardCorners[0] + cardCorners[2]) * 0.5f;
+                var across = cardCorners[3] - cardCorners[0];
+                var up = cardCorners[1] - cardCorners[0];
+                var n = Vector3.Cross(across, up).normalized;
+                if (Vector3.Dot(n, VRRig.Instance.Head.position - mid) < 0f)
+                    n = -n;
+                var from =
+                    mid
+                    + (left ? -across.normalized : across.normalized)
+                        * (across.magnitude * 0.5f + 0.1f)
+                    - up.normalized * (up.magnitude * 0.5f + 0.08f)
+                    + n * 0.15f;
+                AimLaserFrom(
+                    left,
+                    VRRig.Instance.Origin.InverseTransformPoint(from),
+                    CentreOf(button.transform)
+                );
+            }
+            yield return Wait(0.3f);
+            if (attempt == 0 && rect != null)
+            {
+                rect.GetWorldCorners(cardCorners); // the look turned the head, and the card follows the eyes
+                var aimWhy = PageViewJudge(
+                    "boarding card (aiming)",
+                    !left,
+                    cardCorners,
+                    rect,
+                    float.NaN,
+                    MasterGuidebookCoverVisible,
+                    "the laser aim (vr.623)",
+                    out _,
+                    out _
+                );
+                if (aimWhy != null)
+                {
+                    Fail("the laser arm hides part of the card from the eye: " + aimWhy);
+                    yield break;
+                }
+            }
+            var over = LaserPointer.Over;
+            if (
+                LaserPointer.OverLeft == left
+                && over != null
+                && over.transform.IsChildOf(button.transform)
+            )
+                break;
+        }
+        yield return LaserClick(left);
+    }
+
+    /// <summary>Takes the card 0.45 m (real) from the slot toward the eye, which arms the insert, and looks at the
+    /// slot as a player does before putting the card in.</summary>
+    IEnumerator ArmCard(bool left)
+    {
+        cardMiss = null;
+        var card = PassCard.Instance;
+        if (card == null || card.Hand != (left ? 0 : 1) || card.CardRect == null)
+        {
+            cardMiss = "no card in that hand";
+            yield break;
+        }
+        LookAtPoint(card.Slot);
+        var slot = card.Slot;
+        var toEye = (VRRig.Instance.Head.position - slot).normalized;
+        yield return CardTo(left, slot + toEye * RealScale.World(0.45f), 0.5f);
+        if (cardMiss == null && !card.Armed)
+            cardMiss = F(
+                $"the insert did not arm (card {card.NearestDistance:0.00} m from the slot, arms past {RealScale.World(BoardingCard.ArmDistance):0.00} m)"
+            );
+    }
+
+    /// <summary><see cref="CardOverSlot"/> then <see cref="PushCard"/>: the whole insert after <see cref="ArmCard"/>.</summary>
+    IEnumerator InsertCard(bool left)
+    {
+        yield return CardOverSlot(left);
+        if (cardMiss == null)
+            yield return PushCard(left);
+    }
+
+    /// <summary>The card centre 0.2 m (real) above the slot along its outward axis: close, not yet touching.</summary>
+    IEnumerator CardOverSlot(bool left)
+    {
+        var card = PassCard.Instance;
+        yield return CardTo(left, card.Slot + card.SlotOut * RealScale.World(0.2f), 0.4f);
+    }
+
+    /// <summary>The card centre onto the slot (5 cm out along its axis): inside the touch radius and on the cone's
+    /// axis, whichever card point ends nearest.</summary>
+    IEnumerator PushCard(bool left)
+    {
+        var card = PassCard.Instance;
+        yield return CardTo(left, card.Slot + card.SlotOut * RealScale.World(0.05f), 0.4f);
+        for (int i = 0; i < 3; i++)
+            yield return null;
+    }
+
+    /// <summary>Moves the card hand so the card centre lands on <paramref name="target"/>: one eased move, then up to
+    /// two short corrections from a fresh measure. Sets <see cref="cardMiss"/> past arm's reach.</summary>
+    IEnumerator CardTo(bool left, Vector3 target, float seconds)
+    {
+        cardMiss = null;
+        var rig = VRRig.Instance;
+        for (int leg = 0; leg < 3; leg++)
+        {
+            var card = PassCard.Instance;
+            if (card == null || card.CardRect == null)
+            {
+                cardMiss = "the card is gone";
+                yield break;
+            }
+            var error = target - CentreOf(card.CardRect);
+            if (leg > 0 && error.magnitude < RealScale.World(0.02f))
+                break;
+            var goal = rig.Origin.TransformPoint(Script(left).Position) + error;
+            yield return MoveTo(left, () => goal, leg == 0 ? seconds : 0.15f);
+            for (int i = 0; i < 3; i++)
+                yield return null;
+        }
+        if (OverReach(left) is { } far)
+            cardMiss = far;
+    }
+}

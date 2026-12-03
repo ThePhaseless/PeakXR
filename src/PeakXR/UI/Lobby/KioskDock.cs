@@ -12,7 +12,8 @@ namespace PeakXR.UI.Lobby;
 /// a menu glued to the face. The pose is fixed when a window opens (world-locked, no swimming) and
 /// re-docked only on reopen, a different kiosk, or after the player ends up far away. Without a kiosk
 /// reference (A/BoardingPass.cs:35 <c>kiosk</c>, set by A/AirportCheckInKiosk.cs:114 after
-/// <c>Open()</c>) the canvas falls back to ui.world's default menu placement.
+/// <c>Open()</c>) the canvas falls back to ui.world's default menu placement. The pass itself rides in the free hand
+/// as a card when it can (<see cref="PassCard"/>); it docks here only when no hand can take it.
 /// </summary>
 internal sealed class KioskDock : ICanvasPlacement
 {
@@ -44,6 +45,10 @@ internal sealed class KioskDock : ICanvasPlacement
         /// airport visit brings a new canvas, which must get the state again.</summary>
         public bool OnTop;
         public Transform OnTopRoot;
+
+        /// <summary>The root's child count at the last mark: a child added later (the menu backplate,
+        /// BackplateView.Create; a dropdown list) is marked too (#114).</summary>
+        public int OnTopChildren;
     }
 
     /// <summary>BoardingPass.OnOpen fades the pass in over 0.5 s (A/BoardingPass.cs:147): measure until then.</summary>
@@ -90,8 +95,7 @@ internal sealed class KioskDock : ICanvasPlacement
         var gui = GUIManager.instance;
         var rig = VRRig.Instance;
         if (
-            !cfg.DockAtKiosk.Value
-            || canvas == null
+            canvas == null
             || gui == null
             || gui.boardingPass == null
             || rig == null
@@ -104,9 +108,29 @@ internal sealed class KioskDock : ICanvasPlacement
         }
 
         var pass = gui.boardingPass;
-        var options = pass.customOptionsWindow;
         var root = canvas.transform;
         bool hasPass = Holds(root, pass.transform);
+        // The pass as a card in the free hand; no hand free, or the setting off, docks it below.
+        if (
+            hasPass
+            && PassCard.Instance != null
+            && PassCard.Instance.TryPlace(canvas, pass, out position, out rotation, out widthMeters)
+        )
+        {
+            ClearOnTop(passSlot);
+            passSlot.Docked = false;
+            passSlot.WasOpen = pass.isOpen;
+            return PlacementResult.Placed;
+        }
+
+        if (!cfg.DockAtKiosk.Value)
+        {
+            ClearOnTop(passSlot);
+            ClearOnTop(optionsSlot);
+            return PlacementResult.Default;
+        }
+
+        var options = pass.customOptionsWindow;
         bool hasOptions = options != null && Holds(root, options.transform);
         if (!hasPass && !hasOptions)
             return PlacementResult.Default;
@@ -166,16 +190,21 @@ internal sealed class KioskDock : ICanvasPlacement
     }
 
     /// <summary>Draws <paramref name="root"/> over the kiosk or not, applying it again to a new canvas root and taking
-    /// it off the one it was on before.</summary>
+    /// it off the one it was on before, and again when the root gained or lost a direct child.</summary>
     private static void SetOnTop(Slot slot, Transform root, bool on)
     {
-        if (ReferenceEquals(slot.OnTopRoot, root) && slot.OnTop == on)
+        if (
+            ReferenceEquals(slot.OnTopRoot, root)
+            && slot.OnTop == on
+            && (!on || root == null || root.childCount == slot.OnTopChildren)
+        )
             return;
         if (slot.OnTop && slot.OnTopRoot != null && !ReferenceEquals(slot.OnTopRoot, root))
             OnTop.Set(slot.OnTopRoot, false);
         OnTop.Set(root, on);
         slot.OnTop = on;
         slot.OnTopRoot = root;
+        slot.OnTopChildren = root != null ? root.childCount : 0;
     }
 
     private static void ClearOnTop(Slot slot)

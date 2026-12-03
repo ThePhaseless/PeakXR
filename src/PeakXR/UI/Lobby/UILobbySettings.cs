@@ -2,12 +2,14 @@ using BepInEx.Configuration;
 
 namespace PeakXR.UI.Lobby;
 
-/// <summary>Config entries for the airport kiosks: where the boarding pass and run options dock, and
-/// the in-world note shown by the invite kiosk.</summary>
+/// <summary>Config entries for the airport kiosks: the boarding pass as a card in the free hand, where the pass and
+/// run options dock, and the in-world note shown by the invite kiosk.</summary>
 internal sealed class UILobbySettings
 {
     private const string Section = "UI.Lobby";
 
+    public ConfigEntry<bool> PassInHand;
+    public ConfigEntry<float> CardWidth;
     public ConfigEntry<bool> DockAtKiosk;
     public ConfigEntry<float> PassWidth;
     public ConfigEntry<float> OptionsWidth;
@@ -18,11 +20,26 @@ internal sealed class UILobbySettings
     public static UILobbySettings Bind(ConfigFile cfg) =>
         new()
         {
+            PassInHand = cfg.Bind(
+                Section,
+                "PassInHand",
+                true,
+                "Hold the boarding pass in your free hand as a card; put it on the kiosk's card pad to board. The Start button on it still works with the laser or a fingertip. Off, with both hands full, or with your fixed laser hand the only free one: the pass shows at the kiosk (DockAtKiosk)."
+            ),
+            CardWidth = cfg.Bind(
+                Section,
+                "CardWidth",
+                Core.BoardingCard.DefaultWidth,
+                new ConfigDescription(
+                    "Width of the boarding pass card in your hand, in metres. Below 0.34 its small text drops under the readable size at arm's length.",
+                    new AcceptableValueRange<float>(0.25f, 0.5f)
+                )
+            ),
             DockAtKiosk = cfg.Bind(
                 Section,
                 "DockAtKiosk",
                 true,
-                "Show the boarding pass and the custom run options at the check-in kiosk that opened them. Off: in front of your head like other menus."
+                "Show the custom run options, and the boarding pass when it is not in your hand (PassInHand off or no free hand), at the check-in kiosk that opened them. Off: in front of your head like other menus."
             ),
             PassWidth = cfg.Bind(
                 Section,

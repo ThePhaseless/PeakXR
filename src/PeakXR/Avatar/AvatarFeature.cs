@@ -49,6 +49,7 @@ public sealed class AvatarFeature : Feature
         Patch(typeof(AvatarPatches.ShowBodyWhenDetached));
         Patch(typeof(AvatarPatches.CharacterStart));
         Patch(typeof(AvatarPatches.FixedIdle));
+        Patch(typeof(AvatarPatches.ArmGround));
         VR.VRSession.Started -= AvatarPatches.FixedIdle.Send;
         VR.VRSession.Started += AvatarPatches.FixedIdle.Send;
         VR.VRSession.Started -= OnStarted;
