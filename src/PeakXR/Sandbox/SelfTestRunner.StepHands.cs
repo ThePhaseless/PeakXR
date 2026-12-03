@@ -1,0 +1,312 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using BepInEx.Configuration;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Locomotion;
+using PeakXR.Rig;
+using PeakXR.VR;
+using UnityEngine;
+using Vector3 = UnityEngine.Vector3;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>vr.628 (#269): a room-scale step under a book held in both hands. The stance push moves the body under
+/// controllers that stay still in the room, so anything that drags the ragdoll arm ends with the body (the game's walk
+/// force on every part, the push's own move input squaring the chest to the look) shows as the held book's hands
+/// leaving their controllers.</summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>How far the head turns on its neck toward the free hand's side before the step, degrees: under
+    /// <c>BodyTurn.NeckLimit</c> (75), so a standing chest stays on the hands.</summary>
+    const float StepHandsYaw = 60f;
+
+    /// <summary>Least the chest must sit off the look after the turn, degrees: less, and the chest already followed the
+    /// head, so the step would not test the turn.</summary>
+    const float StepHandsFacing = 40f;
+
+    /// <summary>How far the eye moves level toward the book, tracking metres: about 0.24 m of debt
+    /// (<see cref="DebtPerHeadMetre"/>), past the walk's 0.15 m start.</summary>
+    const float StepHandsMove = 0.2f;
+
+    /// <summary>Most the chest may turn from the push through the settle, degrees: a two-hand hold keeps the chest on the
+    /// hands through a stance step (#269, the user's choice A).</summary>
+    const float StepHandsTurn = 10f;
+
+    /// <summary>How long the head's turn and its move each ease in, seconds.</summary>
+    const float StepHandsEase = 0.5f;
+
+    /// <summary>
+    /// vr.628, with no use reaching the game (<see cref="SelfTestInputPatch.BlockUse"/>). The Book of Bones is picked up
+    /// at its edge and joined at the free hand's edge (vr.598's <see cref="BookPickup"/> and <see cref="BookJoin"/>,
+    /// with <c>Locomotion.RoomScaleWalking</c> off, as vr.598 holds it), in the right hand, then the left. Then the walk
+    /// is pinned on and allowed to rest, and the scripted head turns 60 degrees on its neck toward the free hand's side
+    /// (the chest must stay at least <see cref="StepHandsFacing"/> off it) and moves <see cref="StepHandsMove"/> level
+    /// toward the book, the controllers held still. From the first push through the settle and 0.5 s after, every frame:
+    /// <list type="bullet">
+    /// <item>each drawn hand bone in its controller's frame, against where it sat there before the move: past
+    /// <see cref="BookOnPoint"/> fails ("a hand left its controller through the step");</item>
+    /// <item>the chest heading against its value before the move: past <see cref="StepHandsTurn"/> fails;</item>
+    /// <item>the held item's gap to its controller-held place, both tracked bones' reach from their shoulders and the
+    /// frames with a ghost, noted.</item>
+    /// </list>
+    /// The walk must rest (<c>LocomotionInput.StanceRests</c> rises, not blocked). Setup failures: no pickup, no
+    /// two-hand hold, the chest following the head before the step, no push, a tracked bone past the ghost reach
+    /// (<see cref="BookTwoHandReach"/>). Each side logs <c>[selftest] vr.628 &lt;side&gt;</c>.
+    /// </summary>
+    IEnumerator StepHandsStep()
+    {
+        var walk = LocomotionConfig.RoomScaleSetting;
+        if (!VRSession.Active || VRRig.Instance == null || walk == null)
+        {
+            stepSkip = "flat play or player.locomotion missing";
+            yield break;
+        }
+        bool wasBlock = SelfTestInputPatch.BlockUse;
+        OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
+        SelfTestInputPatch.BlockUse = true;
+        bool walkWas = walk.Value;
+        OnRestore(() => walk.Value = walkWas);
+        OnRestore(ReleaseHead);
+        var book = FindItem(SandboxActions.Items, "BookOfBones");
+        if (book == null || !string.Equals(book.name, "BookOfBones", StringComparison.Ordinal))
+        {
+            Fail("BookOfBones not in the database");
+            yield break;
+        }
+        var notes = new List<string>();
+        var failures = new List<string>();
+        SnapshotItems();
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            // Off through the pickup and the join: vr.598's looks pushed the body and broke the join (#269).
+            walk.Value = false;
+            yield return StepHandsPass(book, left, walk, notes, failures);
+            walk.Value = false;
+            yield return BookLetGo(!left);
+            ReleaseHead();
+            yield return ReleaseHeld();
+            SweepNewItems();
+            yield return BookHandsOpen();
+            if (!stepOk)
+            {
+                AbortNote(failures);
+                yield break;
+            }
+        }
+        if (failures.Count > 0)
+            Fail(string.Join("; ", failures) + "; all: " + string.Join("; ", notes));
+        else
+            stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>One side of vr.628: the book in the <paramref name="left"/> hand, joined, the step, its clauses.</summary>
+    IEnumerator StepHandsPass(
+        Item prefab,
+        bool left,
+        ConfigEntry<bool> walk,
+        List<string> notes,
+        List<string> failures
+    )
+    {
+        var c = Character.localCharacter;
+        var driver = AvatarPoseDriver.Of(c);
+        var rig = VRRig.Instance;
+        string side = left ? "left" : "right";
+        string what = "vr.628 " + side;
+        var info = new ItemHoldInfo();
+        // vr.598 judges the pickup and the join; here they are setup, their clauses only named on a setup failure.
+        var setup = new List<string>();
+        string setupNote = "";
+        yield return BookPickup(prefab, left, BookHold.Edge, info, setup, s => setupNote += s);
+        if (!stepOk)
+            yield break;
+        if (!bookPicked)
+        {
+            failures.Add(what + ": could not set up: no pickup; " + string.Join("; ", setup));
+            yield break;
+        }
+        var held = HeldItem();
+        yield return BookJoin(held, info, left, 0f, setup, s => setupNote += s);
+        if (!stepOk)
+            yield break;
+        if (!bookJoined || !LocalHold.TwoHand)
+        {
+            failures.Add(
+                what + ": could not set up: no two-hand hold; " + string.Join("; ", setup)
+            );
+            yield break;
+        }
+        // The walk on, and whatever the join's reaches owe walked out before the step.
+        walk.Value = true;
+        yield return StanceSettle();
+        // A walk still pushing here would open the judged window and set the baselines mid-push.
+        if (stanceTimedOut)
+        {
+            failures.Add(what + ": could not set up: the walk the join owed was still running");
+            yield break;
+        }
+        if (!LocomotionConfig.RoomScale || !LocalHold.TwoHand)
+        {
+            failures.Add(
+                what
+                    + F(
+                        $": could not set up: room-scale walk {LocomotionConfig.RoomScale}, two-hand {LocalHold.TwoHand} after the walk rested"
+                    )
+            );
+            yield break;
+        }
+
+        // The head on its neck at its eye, level toward the chest, turned 60 degrees toward the free hand's side.
+        var headRot0 = VRInput.HeadRotation;
+        var eye0 = VRInput.HeadPosition;
+        float chestYaw = RigDriver.BodyHeading(c, 0f) - rig.Origin.eulerAngles.y;
+        var level = Quaternion.Euler(0f, chestYaw, 0f);
+        var turned = level * Quaternion.Euler(0f, left ? StepHandsYaw : -StepHandsYaw, 0f);
+        EndGlance();
+        for (float t0 = Now; Now - t0 < StepHandsEase; )
+        {
+            ScriptHead(eye0, level, Quaternion.Slerp(headRot0, turned, (Now - t0) / StepHandsEase));
+            yield return null;
+        }
+        ScriptHead(eye0, level, turned);
+        yield return Wait(1f);
+        float facing = Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f));
+        if (!(Mathf.Abs(facing) >= StepHandsFacing))
+        {
+            failures.Add(
+                what
+                    + F(
+                        $": could not set up: the chest followed the head before the step (facing-off {facing:0} degrees, needs {StepHandsFacing:0})"
+                    )
+            );
+            yield break;
+        }
+
+        // Toward the book: the body steps toward the hands, which keeps both in reach.
+        var mid = (Script(false).Position + Script(true).Position) * 0.5f;
+        var eye1 = eye0 + Flat(mid - eye0) * StepHandsMove;
+        var endOfFrame = new WaitForEndOfFrame();
+        yield return endOfFrame;
+        var handL = rig.Hand(true);
+        var handR = rig.Hand(false);
+        Vector3 InHand(Transform hand, bool h) =>
+            Quaternion.Inverse(hand.rotation) * (DrawnHandBone(c, h) - hand.position);
+        var startL = InHand(handL, true);
+        var startR = InHand(handR, false);
+        float heading0 = RigDriver.BodyHeading(c, 0f);
+        int pushes0 = StanceCounters.Pushes;
+        int rests0 = LocomotionInput.StanceRests;
+        float slideL = 0f,
+            slideR = 0f,
+            gap = 0f,
+            reachL = 0f,
+            reachR = 0f,
+            turn = 0f,
+            pushDebt = float.NaN,
+            maxDebt = 0f;
+        var ghostL = default(BookGhostPeak);
+        var ghostR = default(BookGhostPeak);
+        int frames = 0;
+        bool pushed = false;
+        float pushAt = float.NaN,
+            quietAt = float.NaN;
+        // One loop from the move: the eye eases in, the walk waits its delay, and from the first push's frame through
+        // the settle and 0.5 s after (its recovery in the logs) every frame is judged.
+        for (float t0 = Now; ; )
+        {
+            float since = Now - t0;
+            ScriptHead(
+                Vector3.Lerp(eye0, eye1, Mathf.SmoothStep(0f, 1f, since / StepHandsEase)),
+                level,
+                turned
+            );
+            yield return endOfFrame;
+            maxDebt = Mathf.Max(maxDebt, LocomotionInput.HeadOffBody);
+            if (!pushed)
+            {
+                if (StanceCounters.Pushes > pushes0)
+                {
+                    pushed = true;
+                    pushAt = Now;
+                    pushDebt = LocomotionInput.StancePushFrom;
+                }
+                else if (since > StepHandsEase + StanceDelay + 2.5f)
+                    break;
+                else
+                    continue;
+            }
+            if (float.IsNaN(quietAt) && (!RigDriver.StanceWalking || Now - pushAt > 3f))
+                quietAt = Now;
+            if (!float.IsNaN(quietAt) && Now - quietAt > 0.5f)
+                break;
+            frames++;
+            slideL = Mathf.Max(slideL, Vector3.Distance(InHand(handL, true), startL));
+            slideR = Mathf.Max(slideR, Vector3.Distance(InHand(handR, false), startR));
+            if (driver != null)
+                gap = Mathf.Max(gap, driver.HeldItemGap);
+            reachL = Mathf.Max(
+                reachL,
+                Vector3.Distance(BoneNow(true), ReachShoulder(c, driver, true))
+            );
+            reachR = Mathf.Max(
+                reachR,
+                Vector3.Distance(BoneNow(false), ReachShoulder(c, driver, false))
+            );
+            // A NaN heading is a chest keeping to the look: counted as turned.
+            float d = Mathf.Abs(Mathf.DeltaAngle(heading0, RigDriver.BodyHeading(c, float.NaN)));
+            turn = float.IsNaN(d) ? float.PositiveInfinity : Mathf.Max(turn, d);
+            _ = ghostL.Read(driver, true);
+            _ = ghostR.Read(driver, false);
+        }
+        // The walk judged once it is quiet, not at the frame StanceWalking drops.
+        yield return WaitFor(() => StanceQuiet, StanceWaitMax);
+        bool rested = LocomotionInput.StanceRests > rests0 && !LocomotionInput.StanceBlocked;
+        float mainSlide = left ? slideL : slideR;
+        float freeSlide = left ? slideR : slideL;
+        float reachFree = left ? reachR : reachL;
+        var line = F(
+            $"{side}: facing-off {facing:0} degrees before the step, {StanceCounters.Pushes - pushes0} pushes from {pushDebt:0.000} m of debt (most {maxDebt:0.000}), {frames} frames judged; slide in the controller's frame main {mainSlide:0.000} m, free {freeSlide:0.000} m (limit {BookOnPoint:0.00}); item gap {gap:0.000} m at most; chest turn {turn:0.0} degrees (limit {StepHandsTurn:0}); tracked bones from their shoulders L {reachL:0.00} R {reachR:0.00} m (ghost reach {BookTwoHandReach:0.00}); ghost frames L {ghostL.Frames} R {ghostR.Frames}; walk rested {rested} (blocked {LocomotionInput.StanceBlocked}); setup{setupNote}"
+        );
+        Plugin.Log.LogInfo("[selftest] vr.628 " + line);
+        notes.Add(line);
+        if (!pushed)
+        {
+            failures.Add(
+                what
+                    + F(
+                        $": could not set up: no step fired (head {LocomotionInput.HeadOffBody:0.000} m off the body, most {maxDebt:0.000})"
+                    )
+                    + "; "
+                    + line
+            );
+            yield break;
+        }
+        if (!(Mathf.Max(slideL, slideR) <= BookOnPoint))
+            failures.Add(what + ": a hand left its controller through the step; " + line);
+        if (!(turn <= StepHandsTurn))
+            failures.Add(what + ": the chest turned off the hands during the step; " + line);
+        if (!rested)
+            failures.Add(what + ": the walk did not rest; " + line);
+        if (!(reachFree <= BookTwoHandReach))
+            failures.Add(
+                what
+                    + F(
+                        $": could not set up: the free tracked bone went {reachFree:0.00} m from its shoulder, past the ghost reach"
+                    )
+                    + "; "
+                    + line
+            );
+        // Back level at the start eye; the walk that owes is walked out with the book still joined.
+        for (float t0 = Now; Now - t0 < StepHandsEase; )
+        {
+            float s = (Now - t0) / StepHandsEase;
+            ScriptHead(Vector3.Lerp(eye1, eye0, s), level, Quaternion.Slerp(turned, level, s));
+            yield return null;
+        }
+        ScriptHead(eye0, level, level);
+        yield return StanceSettle();
+    }
+}

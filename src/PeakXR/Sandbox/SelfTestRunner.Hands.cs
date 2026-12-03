@@ -95,6 +95,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.596-grip-choice", 450f, GripChoiceStep());
         // Restoring: it turns the use block on, which goes back after it, and closes any Book of Bones it opened.
         yield return Restoring("vr.598-book-grips", 420f, BookGripsStep());
+        // Restoring: it turns the use block and the room-scale walk on, which go back after it, and releases the head.
+        yield return Restoring("vr.628-step-hands", 120f, StepHandsStep());
         yield return HandStep("vr.15-climb", 40f, ClimbStep());
         yield return HandStep("vr.442-empty-trigger-no-climb", 10f, EmptyTriggerNoClimbStep());
         yield return HandStep("vr.16-snap-turn", 15f, SnapTurnStep());
