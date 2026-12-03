@@ -35,7 +35,8 @@ internal sealed partial class SelfTestRunner
     IEnumerator SnowSteps(bool last = false)
     {
         var map = Singleton<MapHandler>.Instance;
-        if (!last && map != null && map.GetCurrentBiome() != Biome.BiomeType.Alpine)
+        // A flat run lists none of them (VRStepRuns): it keeps its skips here, with no level load.
+        if (!last && VRRun && map != null && map.GetCurrentBiome() != Biome.BiomeType.Alpine)
         {
             snowPending = true;
             Plugin.Log.LogInfo(
@@ -68,9 +69,10 @@ internal sealed partial class SelfTestRunner
         if (!snowPending)
             yield break;
         snowPending = false;
-        // A flat run lists none of them (VRStepRuns): no level load for steps that cannot run.
-        string where = null;
-        int level = VRRun ? LevelWithBiome('A', out where) : -1;
+        // A filtered run that names none of them loads nothing and leaves the map as it is.
+        if (Filtered("08-alpine-level"))
+            yield break;
+        int level = LevelWithBiome('A', out string where);
         if (level >= 0)
         {
             where = "Alpine " + where;
@@ -92,7 +94,7 @@ internal sealed partial class SelfTestRunner
                     );
             }
         }
-        else if (VRRun)
+        else
             Plugin.Log.LogInfo(
                 "[selftest] snow steps: no other level has the Alpine biome (MapBaker.BiomeIDs)"
             );

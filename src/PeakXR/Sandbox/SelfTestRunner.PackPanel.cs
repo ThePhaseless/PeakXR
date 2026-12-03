@@ -2490,12 +2490,16 @@ internal sealed partial class SelfTestRunner
             yield return WearSlicePart(a, prefab);
             if (!stepOk)
                 yield break;
-            yield return PanelOffFallbackPart(a, prefab, apple, notes);
-            if (!stepOk)
-                yield break;
             notes.Add(
                 $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn; the Wear slice wore a ground pack with no carry, and refused PocketsFull with one worn"
             );
+        }
+        // Last, after both hands' panel-on parts, so they run as before: #253 with the panel off.
+        foreach (bool a in new[] { true, false })
+        {
+            yield return PanelOffFallbackPart(a, prefab, apple, notes);
+            if (!stepOk)
+                yield break;
         }
         yield return ClearBack();
         stepNote = string.Join("; ", notes);
