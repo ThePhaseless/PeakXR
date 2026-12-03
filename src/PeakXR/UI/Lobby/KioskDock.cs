@@ -12,7 +12,8 @@ namespace PeakXR.UI.Lobby;
 /// a menu glued to the face. The pose is fixed when a window opens (world-locked, no swimming) and
 /// re-docked only on reopen, a different kiosk, or after the player ends up far away. Without a kiosk
 /// reference (A/BoardingPass.cs:35 <c>kiosk</c>, set by A/AirportCheckInKiosk.cs:114 after
-/// <c>Open()</c>) the canvas falls back to ui.world's default menu placement.
+/// <c>Open()</c>) the canvas falls back to ui.world's default menu placement. The pass itself rides in the free hand
+/// as a card when it can (<see cref="PassCard"/>); it docks here only when no hand can take it.
 /// </summary>
 internal sealed class KioskDock : ICanvasPlacement
 {
@@ -90,8 +91,7 @@ internal sealed class KioskDock : ICanvasPlacement
         var gui = GUIManager.instance;
         var rig = VRRig.Instance;
         if (
-            !cfg.DockAtKiosk.Value
-            || canvas == null
+            canvas == null
             || gui == null
             || gui.boardingPass == null
             || rig == null
@@ -104,9 +104,29 @@ internal sealed class KioskDock : ICanvasPlacement
         }
 
         var pass = gui.boardingPass;
-        var options = pass.customOptionsWindow;
         var root = canvas.transform;
         bool hasPass = Holds(root, pass.transform);
+        // The pass as a card in the free hand; no hand free, or the setting off, docks it below.
+        if (
+            hasPass
+            && PassCard.Instance != null
+            && PassCard.Instance.TryPlace(canvas, pass, out position, out rotation, out widthMeters)
+        )
+        {
+            ClearOnTop(passSlot);
+            passSlot.Docked = false;
+            passSlot.WasOpen = pass.isOpen;
+            return PlacementResult.Placed;
+        }
+
+        if (!cfg.DockAtKiosk.Value)
+        {
+            ClearOnTop(passSlot);
+            ClearOnTop(optionsSlot);
+            return PlacementResult.Default;
+        }
+
+        var options = pass.customOptionsWindow;
         bool hasOptions = options != null && Holds(root, options.transform);
         if (!hasPass && !hasOptions)
             return PlacementResult.Default;
