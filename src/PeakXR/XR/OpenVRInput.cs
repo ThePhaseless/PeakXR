@@ -81,12 +81,17 @@ internal static class OpenVRInput
             Check(input.GetInputSourceHandle("/user/hand/right", ref Hands[1]), "/user/hand/right");
             ActiveSets[0] = new VRActiveActionSet_t { ulActionSet = set };
             Loaded = true;
-            Plugin.Log.LogInfo($"[xr.input] OpenVR action manifest set: {manifest}");
+            Plugin.Log.LogInfo(
+                UserPath.Redact($"[xr.input] OpenVR action manifest set: {manifest}")
+            );
         }
         catch (Exception e)
         {
+            // The message can carry the manifest path (Check's "SetActionManifestPath ..." or an IO error).
             Plugin.Log.LogWarning(
-                $"[xr.input] OpenVR action manifest failed, controllers give poses only: {e.GetBaseException().Message}"
+                UserPath.Redact(
+                    $"[xr.input] OpenVR action manifest failed, controllers give poses only: {e.GetBaseException().Message}"
+                )
             );
         }
     }
