@@ -142,6 +142,7 @@ public class BoardingCardTests
         Assert.False(latch.Update(0.05f, true, R, Arm));
     }
 
+    // The refusal path: no Spend, so the card re-arms once it leaves.
     [Fact]
     public void Insert_RearmsAfterLeaving()
     {
@@ -151,6 +152,28 @@ public class BoardingCardTests
         latch.Update(0.3f, true, R, Arm);
         Assert.True(latch.Armed);
         Assert.True(latch.Update(0.08f, true, R, Arm));
+    }
+
+    [Fact]
+    public void Insert_SpentStaysDisarmedUntilReset()
+    {
+        var latch = new CardInsert();
+        latch.Update(0.3f, true, R, Arm);
+        Assert.True(latch.Update(0.05f, true, R, Arm));
+        Assert.False(latch.Spent);
+        latch.Spend();
+        Assert.True(latch.Spent);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.False(latch.Update(0.3f, true, R, Arm));
+            Assert.False(latch.Armed);
+            Assert.False(latch.Update(0.05f, true, R, Arm));
+        }
+        latch.Reset();
+        Assert.False(latch.Spent);
+        latch.Update(0.3f, true, R, Arm);
+        Assert.True(latch.Armed);
+        Assert.True(latch.Update(0.05f, true, R, Arm));
     }
 
     [Fact]

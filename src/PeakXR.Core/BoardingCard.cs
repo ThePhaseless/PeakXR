@@ -123,17 +123,36 @@ public static class BoardingCard
 /// <summary>
 /// One insert per push of the card into the slot: disarmed at open, armed once the card is past the arm distance,
 /// fires on the next touch from the front, then disarmed until it leaves again. So a card resting in the slot never
-/// repeats the start (one RPC, one refusal per attempt).
+/// repeats the start (one RPC, one refusal per attempt). After a start (<see cref="Spend"/>), disarmed until the next
+/// open.
 /// </summary>
 public sealed class CardInsert
 {
     public bool Armed { get; private set; }
 
-    public void Reset() => Armed = false;
+    /// <summary>A start spent this open of the pass: the pad's coaching ring stays off, so it never invites an
+    /// insert the latch would ignore.</summary>
+    public bool Spent { get; private set; }
+
+    public void Reset()
+    {
+        Armed = false;
+        Spent = false;
+    }
+
+    /// <summary>The insert started the run: no more inserts until <see cref="Reset"/> (the pass opens again). A
+    /// refusal never calls it, so the card can retry.</summary>
+    public void Spend()
+    {
+        Spent = true;
+        Armed = false;
+    }
 
     /// <summary>True on the frame the card enters the slot while armed.</summary>
     public bool Update(float nearestDistance, bool fromFront, float radius, float armDistance)
     {
+        if (Spent)
+            return false;
         if (nearestDistance > armDistance)
         {
             Armed = true;

@@ -344,7 +344,7 @@ internal sealed class PassCard : MonoBehaviour
         NearestDistance = (Slot - nearest).magnitude;
 
         bool left = Hand == 0;
-        if (NearestDistance <= RealScale.World(BoardingCard.MarkDistance))
+        if (!insert.Spent && NearestDistance <= RealScale.World(BoardingCard.MarkDistance))
             Affordance.Mark(left, Slot, DenyHint.At(Slot));
         if (
             insert.Update(
@@ -376,7 +376,7 @@ internal sealed class PassCard : MonoBehaviour
     }
 
     /// <summary>The card went into the slot: start as the Start button does, or refuse at the card hand with a kept
-    /// cue (a VR-only gesture with no flat counterpart).</summary>
+    /// cue (a VR-only gesture with no flat counterpart). One start per open of the pass: a start spends the latch.</summary>
     private void Insert(BoardingPass pass, bool left)
     {
         if (LoadingScreenHandler.loading)
@@ -392,6 +392,7 @@ internal sealed class PassCard : MonoBehaviour
             return;
         }
         pass.StartGame();
+        insert.Spend();
         Inserts++;
         UIHaptics.Play(left, HapticVocabulary.Thunk());
         Plugin.Log.LogInfo(
