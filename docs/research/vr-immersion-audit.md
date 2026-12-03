@@ -42,7 +42,7 @@ Ranked by user impact per unit of effort. Every row is detailed further down.
 | 19 | U8 | Controls page replaced by a labelled controller model | M | Open |
 | 20 | G12 | Parasol opened by pushing the runner | S | Done: `src/PeakXR/Interact/Physical/ParasolRunner.cs` (`Interaction.ParasolRunner`) |
 | 21 | U9 | End-of-run timeline as a mountain diorama | L | Open |
-| 22 | U10 | Boarding pass as a ticket held in the hand | M | Open: the pass is still a docked panel (`src/PeakXR/UI/Lobby/KioskDock.cs`) |
+| 22 | U10 | Boarding pass as a ticket held in the hand | M | Done (#275): `src/PeakXR/UI/Lobby/PassCard.cs` (`UI.Lobby.PassInHand`) |
 
 ## Part 1. UI
 
@@ -125,6 +125,7 @@ Ranked by user impact per unit of effort. Every row is detailed further down.
 - PeakXR now: the panel is docked at the kiosk and used with the laser (`src/PeakXR/UI/Lobby/KioskDock.cs`).
 - VR treatment: the pass appears in the hand that triggered the kiosk, at ticket size (about 25 cm), and is used by poking (U5). Handing it back to the kiosk slot (within 15 cm) calls `StartGame`. Custom options stay a docked panel.
 - Multiplayer: Start goes through vanilla `LoadIslandMaster`.
+- Shipped (#275): the pass rides in the free hand as a card, and pushing it onto the recessed card pad on the counter, in front of the lower screen, calls `BoardingPass.StartGame`. The card is 0.34 m wide (`UI.Lobby.CardWidth`), not ticket size: at 25 cm the pass's smallest text is about 0.78° tall at arm's length, under the 1.0° menu floor, and at 34 cm it is 1.05°. With no free hand the pass stays docked at the kiosk.
 
 ### UI: no gap found
 
