@@ -1207,7 +1207,14 @@ internal static class PhysicalInteraction
         var hook = new GripHookContext(c, hand.Left, pos, item, thisHolds);
         // The curls the grip's intent read (point, thumb), so a pose left over from another step shows.
         var curls = LocalAvatar.ControllerCurls(hand.Left);
-        bool hovers = Interaction.instance != null && Interaction.instance.currentHovered != null;
+        // What the game's interact would act on, by name: a grip with no candidate presses it (#281).
+        var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+        string hovers = hovered switch
+        {
+            null => "nothing",
+            Component h when h != null => h.name,
+            _ => hovered.GetType().Name,
+        };
         LastGripNote = System.FormattableString.Invariant(
             $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}"
         );
