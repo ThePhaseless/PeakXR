@@ -234,6 +234,7 @@ public static class SelfTestIds
         "vr.23-parasol",
         "vr.230-stoop-reach",
         "vr.625-arm-on-post",
+        "vr.626-set-neck",
         "vr.231-frame-budget",
         "vr.232-deny-retry-haptic",
         "vr.233-haptic-detail",

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Interact;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using Vector3 = UnityEngine.Vector3;
@@ -249,13 +250,18 @@ internal sealed partial class SelfTestRunner
 
         // Busy: a hand closed 0.9 m out, clear of the item's body (run 1: closed at its rest beside the body, it
         // joined), and brought in shows nothing; open, it is free again. An item whose body still reaches 0.9 m out
-        // (run 2: BingBong in the left hand) takes that grip as a join, which is right: the case is then not judged.
+        // (run 2: BingBong in the left hand) takes that grip as a join. Whether its drawn body really is at the hand
+        // there is under study (#255): the case is not judged, and the press note and a shot record the join.
         yield return At(0.9f);
         yield return GripTo(free, 1f, 0.1f);
         yield return Wait(0.2f);
         if (LocalHold.TwoHand)
         {
-            line += "; closed hand: joined the item's body 0.9 m out, not judged";
+            Read();
+            line += F(
+                $"; closed hand: joined the item's body {gap:0.00} m from the grip, not judged ({PhysicalInteraction.LastGripNote})"
+            );
+            yield return ShotAt(shot + "closed", rig.Hand(free).position);
             yield return GripTo(free, 0f, 0.05f);
             yield return Wait(0.5f);
             yield return At(0.2f);

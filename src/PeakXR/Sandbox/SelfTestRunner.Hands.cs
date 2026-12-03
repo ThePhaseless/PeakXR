@@ -70,6 +70,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.445-regrip-fist-tick", 20f, RegripFistTickStep());
         yield return HandStep("vr.451-slot-yields-to-item", 25f, SlotYieldsToItemStep());
         yield return HandStep("vr.12-eat", 30f + EatReachBudget, EatStep());
+        // Restoring: it changes Avatar.NeckBack and Avatar.NeckDrop, which go back after it.
+        yield return Restoring("vr.626-set-neck", 15f, SetNeckStep());
         yield return HandStep("vr.13-throw", 25f, ThrowCheck());
         yield return HandStep("vr.249-button-throw-aim", 25f, ButtonThrowAimStep());
         yield return HandStep("vr.463-throw-pack", 25f, ThrowPackStep());

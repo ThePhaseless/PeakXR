@@ -86,7 +86,16 @@ internal sealed partial class SelfTestRunner
         }
         var c = Character.localCharacter;
         var afflictions = c.refs.afflictions;
-        bool usesSeeded = SeedUses(held);
+        // SandboxActions.GiveItem seeds the count (#248); one still empty here means that fix regressed.
+        if (SandboxActions.SeedUses(held))
+        {
+            Fail(
+                F(
+                    $"the given {held.name} reached the hand with no use count ({held.totalUses} uses): SandboxActions.GiveItem did not seed it (#248)"
+                )
+            );
+            yield break;
+        }
         // No use to make: it acts while held.
         if (held.GetComponentInChildren<BingBongShieldWhileHolding>(true) != null)
         {
@@ -115,8 +124,6 @@ internal sealed partial class SelfTestRunner
         // Said in the row: the hand cannot let go of it (ui.affordance cues CantDrop on the try).
         if (!held.UIData.canDrop)
             wayText += " (the game never drops this item: UIData.canDrop is off)";
-        if (usesSeeded)
-            wayText += F($" (use count {held.totalUses} seeded by the harness, #248)");
 
         // The judges, chosen before the use.
         var checks = new List<EffectCheck>();
@@ -699,26 +706,6 @@ internal sealed partial class SelfTestRunner
             );
         }
         return null;
-    }
-
-    /// <summary>
-    /// The use count a found item has. A given item (<c>GameUtils.InstantiateAndGrab</c>, GameUtils.cs:263-277) is
-    /// picked up before its <c>Start</c> runs and reaches the hand with an empty count (the 3-use Cure-All read no
-    /// count 0.5 s after the give): <c>CanUsePrimary</c> registers an empty entry (Item.cs:807, :1238), the game's
-    /// prompt calls it every LateUpdate (GUIManager.cs:1186), and <c>Start</c> skips an entry that exists
-    /// (Item.cs:460-469). Such an item never spends a use, so J1 never saw the Cure-All eaten (#235). Set here as
-    /// <c>Start</c> sets it. True when it set the count, which the row says.
-    /// </summary>
-    static bool SeedUses(Item item)
-    {
-        var uses = item.GetData<OptionableIntItemData>(DataEntryKey.ItemUses);
-        if (uses.HasData || item.totalUses == -1)
-            return false;
-        uses.HasData = true;
-        uses.Value = item.totalUses;
-        if (item.totalUses > 0)
-            item.SetUseRemainingPercentage(1f);
-        return true;
     }
 
     /// <summary>The action runs on a normal use: Subscribe hooks only these (ItemAction.cs:31-78). A release cancels
