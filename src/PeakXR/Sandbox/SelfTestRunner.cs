@@ -176,6 +176,15 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 $"[selftest] only {string.Join(", ", parsed.Patterns)}, setup still runs"
             );
         }
+        if (SelfTestFeature.HeldScaleSpec is { } heldSpec)
+        {
+            if (!SelfTestHeldScale.TryParse(heldSpec, out float scale, out var bad))
+            {
+                Abort($"{SelfTestFeature.HeldScaleFlag}: {bad}");
+                return;
+            }
+            heldScale = scale;
+        }
         // The boot splash is over before the script's first step: vr.05c watches it from here.
         if (VRRun && !Filtered("vr.05c-splash"))
             StartSplashWatch();
@@ -1299,6 +1308,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// <summary>The <c>-peakxr-selftest-only</c> filter, or null for a full run.</summary>
     StepFilter filter;
 
+    /// <summary>The <c>-peakxr-selftest-held-scale</c> size, or null for the default (#254).</summary>
+    float? heldScale;
+
     /// <summary>Steps a filtered run left out, for the summary.</summary>
     readonly HashSet<string> filteredIds = new(StringComparer.Ordinal);
 
@@ -1801,6 +1813,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Pin("Interaction.Binoculars", "Mode", "Lens");
         if (!SelfTestFeature.Hold)
             PinDefaults();
+        // After PinDefaults, which would put it back to the default.
+        if (heldScale is { } scale)
+            Pin("Interaction", "HeldItemScale", scale);
     }
 
     static void Pin<T>(string section, string key, T value)

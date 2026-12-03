@@ -155,6 +155,14 @@ Steps that are not selected are not run and not logged. The summary counts them,
 
 A filter that cannot match anything fails at once. A malformed list (an empty entry, or a `*` that does not end an entry) or an id or prefix that no step has fails the run before the title, naming the bad entry. The known ids are in `SelfTestIds.Known`; a Core test keeps that list in step with the runner. `-peakxr-selftest-only` is refused with `-peakxr-mptest`: each two-player step writes a checkpoint the other client answers, in order.
 
+Every run pins `Interaction.HeldItemScale` to its default (x0.75) like every other setting. To judge held items at another drawn size, add `-peakxr-selftest-held-scale` and a value from 0.4 to 1 (a dot for the decimal point), for example x1 for #254's vr.504 check:
+
+```
+-force-vulkan -peakxr-selftest -peakxr-selftest-only vr.504-hold-sweep -peakxr-selftest-held-scale 1
+```
+
+The value is pinned after the defaults (`[selftest] Interaction.HeldItemScale 0.75 -> 1 for the run`) and put back at the run's end, and vr.504's note opens with the scale it ran at (`at held-item scale x1.00:`). A value that is not a number in that range fails the run before the title, so a typo never passes as a run at the default.
+
 `-peakxr-arms-ignore-body` is for a confirmation run of `vr.500-arm-poses` only (#199). While an arm-pose sweep runs (`vr.500-arm-poses`, and `vr.501-arm-poses-held` too if selected), the arms' colliders stop colliding with Mid's and Hip's, and the step logs `[selftest] arm-collide ignoring Mid,Hip for N pairs (confirmation run)`. Only the pairs that were colliding are turned off, and exactly those are turned back on when the step ends. It tells whether the body is what pushes the own-back arm off its pose. Read a flag run on `own-back.*.ragdoll-follow` (both bones within 3 degrees) and `own-back.*.hand` (under 0.05 m) only: with the arms let through, `forearm-gap` can read an overlap and the step can fail on it. When a flag run fails either of the two, the body is not what holds the arm off. Keep the flag out of normal runs: during those steps the arms pass through Mid and Hip.
 
 In a VR run each step also writes a `[selftest] frames <step>:` line to `LogOutput.log`, measured over that step alone. It has the refresh rate and frame budget, the p50, p95 and p99 frame interval, how many frames took more than 1.5 budgets, the GPU time, the dropped and repeated frames the runtime reports (`n/a` where it reports none), and the game's day-cycle hour at the step's end (`day time <h> h`, `DayNightManager.timeOfDay`, where the level has one). `PeakXR-selftest.log` ends with a `frames:` line that counts the steps whose p95 frame ran over 1.1 budgets and names the worst one.

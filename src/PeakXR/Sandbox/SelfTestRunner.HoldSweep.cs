@@ -521,8 +521,9 @@ internal sealed partial class SelfTestRunner
                         : "none"
                 )
         );
+        Plugin.Settings.TryGetEntry<float>("Interaction", "HeldItemScale", out var drawn);
         string tally = F(
-            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground, {unlike.Count} left hold(s) unlike the right"
+            $"at held-item scale x{(drawn != null ? drawn.Value : AvatarConfig.DefaultHeldItemScale):0.00}: {rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground, {unlike.Count} left hold(s) unlike the right"
         );
         if (retimed.Count > 0)
             tally += "; over the fit budget once, timed again: " + string.Join("; ", retimed);
