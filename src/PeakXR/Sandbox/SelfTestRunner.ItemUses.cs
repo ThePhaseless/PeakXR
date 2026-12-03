@@ -258,6 +258,25 @@ internal sealed partial class SelfTestRunner
                 );
             yield return UseRowTeardown(home);
         }
+        // #250's diagnostics for the worn Rocketpack: VR only, a PASS with what they saw.
+        if (!Filtered("vr.627-rocket-weld-diag"))
+        {
+            if (!VRRun)
+            {
+                if (filter != null)
+                    Skip("vr.627-rocket-weld-diag", FlatSkip);
+            }
+            else
+            {
+                SnapshotItems();
+                yield return HandStep(
+                    "vr.627-rocket-weld-diag",
+                    150f,
+                    Isolated(RocketWeldDiag(UseRowFind("Rocketpack")))
+                );
+                yield return UseRowTeardown(home);
+            }
+        }
         // Restoring: the step lays a level pad under the ball, which must go after it.
         yield return Restoring("vr.581-snowball-too-heavy", 30f, SnowTooHeavyStep());
         yield return HandStep("vr.587-guidebook-at-hand", 30f, HandCheckGuidebookStep());
