@@ -45,6 +45,10 @@ internal sealed class KioskDock : ICanvasPlacement
         /// airport visit brings a new canvas, which must get the state again.</summary>
         public bool OnTop;
         public Transform OnTopRoot;
+
+        /// <summary>The root's child count at the last mark: a child added later (the menu backplate,
+        /// BackplateView.Create; a dropdown list) is marked too (#114).</summary>
+        public int OnTopChildren;
     }
 
     /// <summary>BoardingPass.OnOpen fades the pass in over 0.5 s (A/BoardingPass.cs:147): measure until then.</summary>
@@ -186,16 +190,21 @@ internal sealed class KioskDock : ICanvasPlacement
     }
 
     /// <summary>Draws <paramref name="root"/> over the kiosk or not, applying it again to a new canvas root and taking
-    /// it off the one it was on before.</summary>
+    /// it off the one it was on before, and again when the root gained or lost a direct child.</summary>
     private static void SetOnTop(Slot slot, Transform root, bool on)
     {
-        if (ReferenceEquals(slot.OnTopRoot, root) && slot.OnTop == on)
+        if (
+            ReferenceEquals(slot.OnTopRoot, root)
+            && slot.OnTop == on
+            && (!on || root == null || root.childCount == slot.OnTopChildren)
+        )
             return;
         if (slot.OnTop && slot.OnTopRoot != null && !ReferenceEquals(slot.OnTopRoot, root))
             OnTop.Set(slot.OnTopRoot, false);
         OnTop.Set(root, on);
         slot.OnTop = on;
         slot.OnTopRoot = root;
+        slot.OnTopChildren = root != null ? root.childCount : 0;
     }
 
     private static void ClearOnTop(Slot slot)
