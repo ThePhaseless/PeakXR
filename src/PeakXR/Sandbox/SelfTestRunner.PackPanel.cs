@@ -3000,6 +3000,14 @@ internal sealed partial class SelfTestRunner
                 // The carrying hand in front, where a player holds the pack while the other points at its panel.
                 yield return MoveTo(a, () => HandFront(a), 0.5f);
                 yield return Wait(0.3f);
+                // A full belt, so the pass-out also drops belt items the pack must spawn clear of (#257).
+                SelfTestPassOutDrop.Reading = null;
+                for (int i = 0; i < 3; i++)
+                {
+                    var s = c.player.GetItemSlot((byte)i);
+                    if (s != null && s.IsEmpty())
+                        c.player.AddItem(filler.itemID, null, out _);
+                }
                 OnRestore(() =>
                 {
                     if (c != null && c.data.fullyPassedOut)
@@ -3008,7 +3016,14 @@ internal sealed partial class SelfTestRunner
                 var passTrack = new DropTrack();
                 SandboxFeature.Driver.StartCoroutine(TrackDrop(PackIds(), passTrack, 6f));
                 if (!SandboxActions.PassOut())
+                {
                     passNote = "pass-out unavailable";
+                    // The release part starts with only the Apple, as before the fill.
+                    var selected = c.refs.items.currentSelectedSlot;
+                    for (byte i = 0; i < 3; i++)
+                        if (!selected.IsSome || selected.Value != i)
+                            c.player.EmptySlot(Optionable<byte>.Some(i));
+                }
                 else
                 {
                     yield return UntilPack(
@@ -3023,6 +3038,31 @@ internal sealed partial class SelfTestRunner
                     if (!stepOk)
                         yield break;
                     passWhy = DropVerdict(passTrack, passFrom, "pass-out", out passNote);
+                    // Before any physics step the pack sits in none of the items the same pass-out dropped (#257):
+                    // not in DropVerdict, since the release drop rightly spawns into the still-held Apple.
+                    var r = SelfTestPassOutDrop.Reading;
+                    var contact =
+                        passTrack.Pack != null
+                            ? passTrack.Pack.GetComponent<PackFirstContact>()
+                            : null;
+                    string spawnNote =
+                        r == null || !r.Pack
+                            ? "no pre-step reading of the pass-out drop"
+                            : F(
+                                $"in the {r.Items} other dropped items {r.Overlap:0.000} m at spawn{(r.Overlap > 0f ? " (" + r.With + ")" : "")}"
+                            );
+                    spawnNote += F(
+                        $", first touch {(contact != null && contact.First.Length > 0 ? contact.First : "none")}, first body or item {(contact != null && contact.FirstMoving.Length > 0 ? contact.FirstMoving : "none")}"
+                    );
+                    passNote += "; " + spawnNote;
+                    if (r == null || !r.Pack || r.Overlap > 0f)
+                        passWhy =
+                            (passWhy ?? passNote)
+                            + F(
+                                $"; the pack must spawn clear of the items the pass-out dropped ({spawnNote})"
+                            );
+                    else if (passWhy != null)
+                        passWhy += "; " + spawnNote;
                     Plugin.Log.LogInfo($"[selftest] vr.590 drop {passNote}");
                 }
                 yield return ClearBack();
