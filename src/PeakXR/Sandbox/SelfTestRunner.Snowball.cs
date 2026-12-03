@@ -135,8 +135,11 @@ internal sealed partial class SelfTestRunner
         string on = "";
         while (ball == null && tried.Count < SnowSpotTries)
         {
+            // Real snow first: every spot that rolled the ball on so far was an icy rock slab (#211).
             if (
-                !SnowGround(c.Center, SnowSearch, 2f, out var snow, tried)
+                !SnowGround(c.Center, SnowSearch, 2f, out var snow, tried, iceOk: false)
+                && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried, iceOk: false)
+                && !SnowGround(c.Center, SnowSearch, 2f, out snow, tried)
                 && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried)
             )
                 break;
@@ -155,9 +158,9 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             // Past the 0.2 s start grace and the 1 s on-ground rule before a contact can grow it (Snowball.cs:162-200),
-            // then up to 1.5 s more until it has stayed under 0.1 m/s for 0.3 s.
+            // then up to 3 s more until it has stayed under 0.1 m/s for 0.3 s (one ball read 0.09 m/s, still slowing, at 1.5 s).
             yield return Wait(1.5f);
-            float until = Time.time + 1.5f,
+            float until = Time.time + 3f,
                 still = Time.time;
             while (ball != null && Time.time < until && Time.time - still < 0.3f)
             {
@@ -251,13 +254,14 @@ internal sealed partial class SelfTestRunner
     /// <summary>The nearest near-level snow or ice hit on a <paramref name="grid"/> m grid within
     /// <paramref name="radius"/> m of <paramref name="from"/>, by the game's own snow test (Snowball.cs:308-325). Past
     /// <see cref="SnowSearch"/> it casts from 200 m up, as <see cref="SnowSlope"/> does: Alpine ground that far off
-    /// rises well above the 20 m a near cast starts from.</summary>
+    /// rises well above the 20 m a near cast starts from. <paramref name="iceOk"/> false takes only a snow material.</summary>
     static bool SnowGround(
         Vector3 from,
         float radius,
         float grid,
         out RaycastHit snow,
-        List<Vector3> skip = null
+        List<Vector3> skip = null,
+        bool iceOk = true
     )
     {
         snow = default;
@@ -275,7 +279,8 @@ internal sealed partial class SelfTestRunner
                 || d >= best
                 || !Terrain(top, Vector3.down, far ? 400f : 50f, out var hit)
                 || hit.normal.y < 0.96f
-                || SnowMaterial(hit.collider) == null
+                || SnowMaterial(hit.collider) is not { } mat
+                || (!iceOk && !mat.Contains("snow", StringComparison.OrdinalIgnoreCase))
                 || Near(skip, hit.point)
             )
                 continue;
