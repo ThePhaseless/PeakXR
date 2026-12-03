@@ -3283,6 +3283,53 @@ internal sealed class ItemHoldInfo
         }
     }
 
+    /// <summary>The box round <paramref name="prefab"/>'s solid colliders in its item frame, from the prefab itself (a
+    /// prefab has no physics bounds): where a belt slot's item sits once a pass-out spawns it upright at a point
+    /// (#257). Read as <c>ItemGrabShape.ColliderBox</c> reads a live item's; once a drop, not per frame.</summary>
+    internal static bool SpawnBox(Item prefab, out Bounds box)
+    {
+        box = default;
+        if (prefab == null)
+            return false;
+        var min = new Vector3(
+            float.PositiveInfinity,
+            float.PositiveInfinity,
+            float.PositiveInfinity
+        );
+        var max = -min;
+        var toItem = prefab.transform.worldToLocalMatrix;
+        foreach (var col in prefab.GetComponentsInChildren<Collider>(true))
+        {
+            Bounds local;
+            switch (col)
+            {
+                case { isTrigger: true }:
+                    continue;
+                case BoxCollider bc:
+                    local = new Bounds(bc.center, bc.size);
+                    break;
+                case SphereCollider sc:
+                    local = new Bounds(sc.center, Vector3.one * (2f * sc.radius));
+                    break;
+                case CapsuleCollider cc:
+                    var size = Vector3.one * (2f * cc.radius);
+                    size[cc.direction] = Mathf.Max(cc.height, 2f * cc.radius);
+                    local = new Bounds(cc.center, size);
+                    break;
+                case MeshCollider mc when mc.sharedMesh != null:
+                    local = mc.sharedMesh.bounds;
+                    break;
+                default:
+                    continue;
+            }
+            Add(toItem * col.transform.localToWorldMatrix, local, ref min, ref max);
+        }
+        if (min.x > max.x)
+            return false;
+        box = new Bounds((min + max) * 0.5f, max - min);
+        return true;
+    }
+
     private static void Add(Matrix4x4 m, Bounds b, ref Vector3 min, ref Vector3 max)
     {
         var c = b.center;

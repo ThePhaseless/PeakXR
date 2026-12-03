@@ -152,7 +152,7 @@ internal sealed class PackHold : IGripExtension
 
     /// <summary>Where the armed pass-out drop spawns (<see cref="DropPoint"/>): asked only once the drop is sent, so a
     /// refused one clears and logs nothing.</summary>
-    public Vector3 PassOutDropPoint() => DropPoint(0.25f);
+    public Vector3 PassOutDropPoint() => DropPoint(0.25f, true);
 
     /// <summary>Ends the carry with nothing sent and drops a pass-out arm (VR stop).</summary>
     public void End() => End(false);
@@ -320,10 +320,10 @@ internal sealed class PackHold : IGripExtension
                 Haptics.Play(left0, HapticVocabulary.Thunk());
                 break;
             case CarryAct.Drop:
-                DropFromSlot(c, DropPoint(0.25f));
+                DropFromSlot(c, DropPoint(0.25f, false));
                 break;
             case CarryAct.DropBelow:
-                DropFromSlot(c, DropPoint(-0.2f));
+                DropFromSlot(c, DropPoint(-0.2f, false));
                 break;
             case CarryAct.RefuseDrop:
                 Refuse(left0, DenyReason.CantDrop);
@@ -393,9 +393,10 @@ internal sealed class PackHold : IGripExtension
     /// stand-in laid over past the strap's cap is up to 0.8 m from its centre, and the pack spawned upright there
     /// filled another place, in the ground or the body (vr.590: no pack lay near the stand-in after a pass-out).
     /// Without a drawn stand-in, <paramref name="handRise"/> m over the hand as before. Either way it is then moved out
-    /// of the dropper's body and the ground (<see cref="Clear"/>). Once a drop, not per frame.
+    /// of the dropper's body and the ground (<see cref="Clear"/>); on a <paramref name="passOut"/> also off what that
+    /// drop spawns next. Once a drop, not per frame.
     /// </summary>
-    private Vector3 DropPoint(float handRise)
+    private Vector3 DropPoint(float handRise, bool passOut)
     {
         LastDropFrom = lastStandIn;
         LastDropBox = default;
@@ -410,7 +411,7 @@ internal sealed class PackHold : IGripExtension
         if (c == null || pack == null)
             return at;
         var from = LastDropFrom;
-        var placed = Clear(c, pack, at, ref from);
+        var placed = Clear(c, pack, at, ref from, passOut);
         LastDropFrom = from;
         return placed;
     }
@@ -452,7 +453,8 @@ internal sealed class PackHold : IGripExtension
         return at;
     }
 
-    // The dropper's body capsules for Clear, filled once a drop (nothing kept between drops).
+    // The shapes Clear keeps the pack off (the dropper's body, and on a pass-out the items it drops), filled once a
+    // drop (nothing kept between drops); grown by Append.
     private static readonly List<Collider> bodyColliders = new();
     private static BodyShape[] bodyShapes = new BodyShape[32];
 
@@ -463,16 +465,24 @@ internal sealed class PackHold : IGripExtension
     /// the dropper for 0.5 s instead, CharacterItems.cs:416, which holds only where the master simulates the pack). The
     /// box is every solid collider the pack spawns with (<see cref="ItemHoldInfo.PackDropFeet"/>), pushed flat the way out that
     /// needs the least push and leaves it clear of the world (<see cref="PackSpawn.Spawn{TGround, TWorld}"/>, <see cref="WorldProbe"/>),
-    /// then lifted over any corner's ground.
+    /// then lifted over any corner's ground. On a <paramref name="passOut"/> it is also kept off the held item and the
+    /// belt items that drop right after it (<see cref="PassOutItemShapes"/>).
     /// </summary>
     /// <param name="from">Set to the box's centre at <paramref name="at"/>, unpushed, when there is a box.</param>
-    private static Vector3 Clear(Character c, Backpack pack, Vector3 at, ref Vector3 from)
+    private static Vector3 Clear(
+        Character c,
+        Backpack pack,
+        Vector3 at,
+        ref Vector3 from,
+        bool passOut
+    )
     {
         var feet = ItemHoldInfo.PackDropFeet(pack);
         if (!BoxOf(feet, out var min, out var max))
             return at;
         from = at + ((min + max) * 0.5f);
-        int count = BodyShapes(c);
+        int body = BodyShapes(c);
+        int count = passOut ? PassOutItemShapes(c, body) : body;
         var ground = new AvatarPoseDriver.FeetProbe(feet);
         var world = default(WorldProbe);
         var placed = PackSpawn
@@ -498,7 +508,7 @@ internal sealed class PackHold : IGripExtension
         LastDropBox = new Bounds(placed + ((min + max) * 0.5f), max - min);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[inventory] pack drop cleared to {placed} from {at}: pushed {pushed:0.00} m off {count} body colliders ({searches} searches, {refused} ways in the world), lifted {lifted:0.00} m (box {min} to {max})"
+                $"[inventory] pack drop cleared to {placed} from {at}: pushed {pushed:0.00} m off {body} body colliders and {count - body} shapes the pass-out drops after it ({searches} searches, {refused} ways in the world), lifted {lifted:0.00} m (box {min} to {max})"
             )
         );
         return placed;
@@ -549,19 +559,77 @@ internal sealed class PackHold : IGripExtension
     }
 
     /// <summary>The local body's solid colliders as capsules in the world (spheres and boxes as their bounding
-    /// sphere); <see cref="bodyShapes"/> grows when a body has more.</summary>
-    private static int BodyShapes(Character c)
+    /// sphere), from the start of <see cref="bodyShapes"/>.</summary>
+    private static int BodyShapes(Character c) => AddShapes(c, 0);
+
+    /// <summary>Appends <paramref name="root"/>'s solid colliders as capsules (spheres and boxes as their bounding
+    /// sphere) after the first <paramref name="n"/> shapes.</summary>
+    private static int AddShapes(Component root, int n)
     {
         bodyColliders.Clear();
-        c.GetComponentsInChildren(false, bodyColliders);
-        int n = 0;
+        root.GetComponentsInChildren(false, bodyColliders);
         foreach (var col in bodyColliders)
+            if (!col.isTrigger && col.enabled)
+                Append(col is CapsuleCollider cap ? Capsule(cap) : Sphere(col.bounds), ref n);
+        return n;
+    }
+
+    /// <summary>Adds <paramref name="s"/> at <paramref name="n"/>; <see cref="bodyShapes"/> grows when full.</summary>
+    private static void Append(BodyShape s, ref int n)
+    {
+        if (n == bodyShapes.Length)
+            System.Array.Resize(ref bodyShapes, n * 2);
+        bodyShapes[n++] = s;
+    }
+
+    /// <summary>What the pass-out's <c>DropAllItems</c> spawns after the pack, as shapes after the body's (#257): the
+    /// held item at its held pose (DropItemRpc, CharacterItems.cs:327; it is no child of the body, and its colliders
+    /// stay solid while held, Item.cs:780), then each belt slot's item, upright, where vanilla puts it (Core
+    /// <see cref="PackSpawn.PassOutSlotSpawn"/>, CharacterItems.cs:315-339). A pack spawned in one was thrown out at
+    /// 4.2 m/s.</summary>
+    private static int PassOutItemShapes(Character c, int n)
+    {
+        var held = c.data.currentItem;
+        var sel = c.refs.items.currentSelectedSlot;
+        bool heldDrops = false;
+        if (held != null && sel.IsSome)
         {
-            if (col.isTrigger || !col.enabled)
+            var s = c.player.GetItemSlot(sel.Value);
+            heldDrops = s != null && (s.prefab == null || s.prefab.UIData.canDrop);
+        }
+        if (heldDrops)
+        {
+            // The pose driver may have moved the held item since the last physics sync; the RPC sends its transform.
+            Physics.SyncTransforms();
+            n = AddShapes(held, n);
+        }
+        // The Bodypart vanilla reads as GetBodypart(Hip) (Character.cs:501).
+        var hip = c.refs.hip;
+        if (hip == null)
+            return n;
+        var hipPos = hip.transform.position.N();
+        var hipForward = hip.transform.forward.N();
+        int sent = 0;
+        // Vanilla's order and skips: slots 2..0, a !canDrop item sends nothing, every other slot stacks the next.
+        for (int i = 2; i >= 0; i--)
+        {
+            var s = c.player.GetItemSlot((byte)i);
+            if (s == null || (s.prefab != null && !s.prefab.UIData.canDrop))
                 continue;
-            if (n == bodyShapes.Length)
-                System.Array.Resize(ref bodyShapes, n * 2);
-            bodyShapes[n++] = col is CapsuleCollider cap ? Capsule(cap) : Sphere(col.bounds);
+            // The held item's slot is emptied by its own drop (DropItemRpc, :435) before this loop.
+            bool spawns = !s.IsEmpty() && !(heldDrops && sel.Value == i);
+            if (spawns && ItemHoldInfo.SpawnBox(s.prefab, out var box))
+                Append(
+                    Sphere(
+                        new Bounds(
+                            PackSpawn.PassOutSlotSpawn(hipPos, hipForward, heldDrops, sent).U()
+                                + box.center,
+                            box.size
+                        )
+                    ),
+                    ref n
+                );
+            sent++;
         }
         return n;
     }

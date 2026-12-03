@@ -832,4 +832,38 @@ public class PackSpawnTests
             $"{searches} capsule searches, the plain march's bound {plain}"
         );
     }
+
+    [Fact]
+    public void APassOutSlotSpawnsAheadOfTheHip()
+    {
+        var hip = new Vector3(0f, 1f, 0f);
+        TestUtil.Near(
+            new Vector3(0f, 1f, 0.6f),
+            PackSpawn.PassOutSlotSpawn(hip, Vector3.UnitZ, heldDrops: false, sent: 0)
+        );
+    }
+
+    [Fact]
+    public void ADownwardHipForwardIsFlippedUp()
+    {
+        var hip = new Vector3(0f, 1f, 0f);
+        TestUtil.Near(
+            new Vector3(0f, 1.6f, 0f),
+            PackSpawn.PassOutSlotSpawn(hip, -Vector3.UnitY, heldDrops: false, sent: 0)
+        );
+        TestUtil.Near(
+            hip + new Vector3(0f, 0.36f, -0.48f),
+            PackSpawn.PassOutSlotSpawn(hip, new Vector3(0f, -0.6f, 0.8f), heldDrops: false, sent: 0)
+        );
+    }
+
+    [Fact]
+    public void EachSentSlotAndTheHeldDropStackHalfAMetreUp()
+    {
+        var hip = new Vector3(0f, 1f, 0f);
+        TestUtil.Near(
+            hip + new Vector3(0.6f, 1.5f, 0f),
+            PackSpawn.PassOutSlotSpawn(hip, Vector3.UnitX, heldDrops: true, sent: 2)
+        );
+    }
 }

@@ -21,6 +21,29 @@ public static class PackSpawn
     /// <summary>The push's march step (m): the push found is the least to this step.</summary>
     public const float PushStep = 0.01f;
 
+    /// <summary>How far (m) ahead of the hip vanilla's pass-out drop spawns the first belt slot
+    /// (CharacterItems.DropAllItems, CharacterItems.cs:315-339).</summary>
+    public const float SlotDropAhead = 0.6f;
+
+    /// <summary>How far (m) up each earlier drop of the same pass-out stacks the next belt slot's spawn.</summary>
+    public const float SlotDropStack = 0.5f;
+
+    /// <summary>Where vanilla's pass-out drop spawns a belt slot: <see cref="SlotDropAhead"/> along the hip's forward
+    /// (flipped up when it points down), then <see cref="SlotDropStack"/> up for the held item's drop and for each of the
+    /// <paramref name="sent"/> slot drops sent before it. The pass-out pack is kept clear of these (#257).</summary>
+    public static Vector3 PassOutSlotSpawn(
+        Vector3 hip,
+        Vector3 hipForward,
+        bool heldDrops,
+        int sent
+    )
+    {
+        var f = hipForward.Y < 0f ? -hipForward : hipForward;
+        return hip
+            + (f * SlotDropAhead)
+            + (Vector3.UnitY * (SlotDropStack * (sent + (heldDrops ? 1 : 0))));
+    }
+
     /// <summary>The least distance (m) from <paramref name="p"/> to the box <paramref name="min"/>-<paramref name="max"/>;
     /// 0 inside.</summary>
     public static float BoxDistance(Vector3 p, Vector3 min, Vector3 max) =>
