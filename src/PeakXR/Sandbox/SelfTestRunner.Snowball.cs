@@ -14,15 +14,36 @@ namespace PeakXR.Sandbox;
 /// ground with no PeakXR cue.</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>How far (m) out from the player <see cref="SnowRollStep"/> looks for snow.</summary>
+    /// <summary>How far (m) out from the player <see cref="SnowRollStep"/> looks for snow on a 2 m grid first.</summary>
     const float SnowSearch = 30f;
+
+    /// <summary>How far (m) it then looks on a 5 m grid: the one Alpine run that reached the step found no level snow
+    /// within 30 m of the segment's start (#211).</summary>
+    const float SnowSearchWide = 150f;
+
+    /// <summary>The segment loop's Alpine segment sat on another biome (Mesa): the snow steps wait for
+    /// <see cref="SnowTrip"/>.</summary>
+    bool snowPending;
 
     /// <summary>Least the pushed ball must roll (m) for the hand to count as pushing it.</summary>
     const float SnowMinRoll = 0.5f;
 
-    /// <summary>Run in the segment loop at the Alpine segment, where the snow is.</summary>
-    IEnumerator SnowSteps()
+    /// <summary>Run in the segment loop at the Alpine segment, where the snow is. When that segment is not on the
+    /// Alpine biome (<c>MapHandler.GetCurrentBiome</c>, MapHandler.cs:1147: today's map put Mesa there) the steps wait
+    /// for <see cref="SnowTrip"/> at the end of the run, unless <paramref name="last"/>: then they run here and skip
+    /// with the biome.</summary>
+    IEnumerator SnowSteps(bool last = false)
     {
+        var map = Singleton<MapHandler>.Instance;
+        // A flat run lists none of them (VRStepRuns): it keeps its skips here, with no level load.
+        if (!last && VRRun && map != null && map.GetCurrentBiome() != Biome.BiomeType.Alpine)
+        {
+            snowPending = true;
+            Plugin.Log.LogInfo(
+                $"[selftest] snow steps: this map's Alpine segment is {map.GetCurrentBiome()}; they run on an Alpine level at the end"
+            );
+            yield break;
+        }
         yield return HandStep("vr.580-snowball-roll", 60f, SnowRollStep());
         yield return HandStep(
             "vr.580b-grip-ring-shots-snow",
@@ -31,6 +52,53 @@ internal sealed partial class SelfTestRunner
         );
         yield return VRStep("vr.580c-menu-panels-snow", 45f, MenuPanelsSnowCheck());
         yield return WarpBack();
+    }
+
+    /// <summary>The snow steps' ids: a filtered run that selects one loads the Alpine level for it (Needs).</summary>
+    static readonly string[] SnowTripIds = { "08-alpine-level", "08-alpine-Alpine" };
+
+    /// <summary>
+    /// The snow steps (#211) when today's map had no Alpine biome (<see cref="snowPending"/>): a level whose biome ids
+    /// have 'A' (<see cref="LevelWithBiome"/>) is loaded as the Mesa trip loads one (<see cref="BiomeLevel"/>), then
+    /// the Alpine segment is jumped to and <see cref="SnowSteps"/> run there. The run ends on that level, so the old
+    /// map is not needed back; the level offset is restored, and the old map's settle spots dropped. With no such
+    /// level, or a load that failed, the steps still run and skip with the biome.
+    /// </summary>
+    IEnumerator SnowTrip()
+    {
+        if (!snowPending)
+            yield break;
+        snowPending = false;
+        // A filtered run that names none of them loads nothing and leaves the map as it is.
+        if (Filtered("08-alpine-level"))
+            yield break;
+        int level = LevelWithBiome('A', out string where);
+        if (level >= 0)
+        {
+            where = "Alpine " + where;
+            int offset = NextLevelService.debugLevelIndexOffset;
+            yield return Run("08-alpine-level", 480f, BiomeLevel(level, "08-alpine-level", where));
+            NextLevelService.debugLevelIndexOffset = offset;
+            var map = Singleton<MapHandler>.Instance;
+            if (Ready && map != null)
+            {
+                settleHome.Clear();
+                if (VRSession.Active && VRRig.Instance != null && VRRig.Instance.Head != null)
+                    levelFacing = Flat(VRRig.Instance.Head.forward);
+                SandboxActions.SetGodMode(true);
+                if (map.GetCurrentSegment() != Segment.Alpine)
+                    yield return Run(
+                        "08-alpine-Alpine",
+                        120f,
+                        Jump(Segment.Alpine, "08-alpine-Alpine")
+                    );
+            }
+        }
+        else
+            Plugin.Log.LogInfo(
+                "[selftest] snow steps: no other level has the Alpine biome (MapBaker.BiomeIDs)"
+            );
+        yield return SnowSteps(last: true);
     }
 
     /// <summary>
@@ -50,9 +118,14 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var c = Character.localCharacter;
-        if (!SnowGround(c.Center, out var snow))
+        if (
+            !SnowGround(c.Center, SnowSearch, 2f, out var snow)
+            && !SnowGround(c.Center, SnowSearchWide, 5f, out snow)
+        )
         {
-            SetupSkip("no level snow or ice terrain within 30 m (biome Alpine)");
+            SetupSkip(
+                F($"no level snow or ice terrain within {SnowSearchWide:0} m (biome Alpine)")
+            );
             yield break;
         }
         string on = F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
@@ -144,22 +217,26 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>The nearest near-level snow or ice hit on a 2 m grid within <see cref="SnowSearch"/> of
-    /// <paramref name="from"/>, by the game's own snow test (Snowball.cs:308-325).</summary>
-    static bool SnowGround(Vector3 from, out RaycastHit snow)
+    /// <summary>The nearest near-level snow or ice hit on a <paramref name="grid"/> m grid within
+    /// <paramref name="radius"/> m of <paramref name="from"/>, by the game's own snow test (Snowball.cs:308-325). Past
+    /// <see cref="SnowSearch"/> it casts from 200 m up, as <see cref="SnowSlope"/> does: Alpine ground that far off
+    /// rises well above the 20 m a near cast starts from.</summary>
+    static bool SnowGround(Vector3 from, float radius, float grid, out RaycastHit snow)
     {
         snow = default;
         float best = float.MaxValue;
-        int steps = (int)(SnowSearch / 2f);
+        int steps = (int)(radius / grid);
+        bool far = radius > SnowSearch;
+        float up = far ? 200f : 20f;
         for (int x = -steps; x <= steps; x++)
         for (int z = -steps; z <= steps; z++)
         {
-            var top = from + new Vector3(x * 2f, 20f, z * 2f);
+            var top = from + new Vector3(x * grid, up, z * grid);
             float d = new Vector2(x, z).sqrMagnitude;
             if (
                 d > steps * steps
                 || d >= best
-                || !Terrain(top, Vector3.down, 50f, out var hit)
+                || !Terrain(top, Vector3.down, far ? 400f : 50f, out var hit)
                 || hit.normal.y < 0.96f
                 || SnowMaterial(hit.collider) == null
             )

@@ -54,6 +54,18 @@ internal sealed partial class SelfTestRunner
         "Fannypack",
     };
 
+    /// <summary>Items with an action that stays off until a cook enables it (<c>CookingBehavior_EnableScripts</c>,
+    /// CookingBehavior_EnableScripts.cs:9-19), per the prefab sweep (#280): one use.(name)-cooked Effect row each,
+    /// after the plain rows.</summary>
+    static readonly string[] CookedUseItems =
+    {
+        "Mandrake",
+        "Energy Drink",
+        "Sports Drink",
+        "Lollipop",
+        "MedicinalRoot",
+    };
+
     /// <summary>How a row uses its item; the first match in <see cref="UseRowShapeOf"/> wins.</summary>
     enum UseRowShape
     {
@@ -215,15 +227,66 @@ internal sealed partial class SelfTestRunner
                 yield return Run(id, budget, Isolated(UseRowBody(item, shape)));
             yield return UseRowTeardown(home);
         }
+        // The cooked rows (#280): the Effect shape always, as the cooked item is used (a raw one may sort as Thrown).
+        foreach (var itemName in CookedUseItems)
+        {
+            var id = "use." + itemName + "-cooked";
+            if (Filtered(id))
+                continue;
+            var item = UseRowFind(itemName);
+            if (item == null)
+            {
+                yield return Run(id, 5f, MissingItem(itemName));
+                continue;
+            }
+            // The cooks (up to CookTries, 0.3 s each) on top of the Effect row's own budget.
+            float budget = UseRowBudget(item, UseRowShape.Effect) + 2f;
+            aoeBefore = Ids<AOE>();
+            fieldsBefore = Ids<GhostBallExplosionField>();
+            SnapshotItems();
+            if (VRRun)
+                yield return HandStep(
+                    id,
+                    budget,
+                    Isolated(UseRowBody(item, UseRowShape.Effect, cook: true))
+                );
+            else
+                yield return Run(
+                    id,
+                    budget,
+                    Isolated(UseRowBody(item, UseRowShape.Effect, cook: true))
+                );
+            yield return UseRowTeardown(home);
+        }
+        // #250's diagnostics for the worn Rocketpack: VR only, a PASS with what they saw.
+        if (!Filtered("vr.627-rocket-weld-diag"))
+        {
+            if (!VRRun)
+            {
+                if (filter != null)
+                    Skip("vr.627-rocket-weld-diag", FlatSkip);
+            }
+            else
+            {
+                SnapshotItems();
+                yield return HandStep(
+                    "vr.627-rocket-weld-diag",
+                    150f,
+                    Isolated(RocketWeldDiag(UseRowFind("Rocketpack")))
+                );
+                yield return UseRowTeardown(home);
+            }
+        }
         // Restoring: the step lays a level pad under the ball, which must go after it.
         yield return Restoring("vr.581-snowball-too-heavy", 30f, SnowTooHeavyStep());
         yield return HandStep("vr.587-guidebook-at-hand", 30f, HandCheckGuidebookStep());
     }
 
-    IEnumerator UseRowBody(Item item, UseRowShape shape)
+    IEnumerator UseRowBody(Item item, UseRowShape shape, bool cook = false)
     {
         yield return shape switch
         {
+            UseRowShape.Effect when cook => EffectUse(item, cook: true),
             UseRowShape.Build => EffectBuild(item),
             UseRowShape.Thrown => ThrownUse(item),
             UseRowShape.Glide => WornGlide(item),
@@ -232,7 +295,7 @@ internal sealed partial class SelfTestRunner
             _ => EffectUse(item),
         };
         // Said in the row: an action that is off until a cook (EffectFires) can move an item from Effect to Thrown.
-        string row = $"{shape} row";
+        string row = cook ? $"{shape} row, cooked" : $"{shape} row";
         if (!stepOk)
             failNote = $"{row}: {failNote}";
         else if (stepSkip != null)
