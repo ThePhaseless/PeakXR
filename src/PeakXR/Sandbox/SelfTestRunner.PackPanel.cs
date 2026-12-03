@@ -2490,12 +2490,109 @@ internal sealed partial class SelfTestRunner
             yield return WearSlicePart(a, prefab);
             if (!stepOk)
                 yield break;
+            yield return PanelOffFallbackPart(a, prefab, apple, notes);
+            if (!stepOk)
+                yield break;
             notes.Add(
                 $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn; the Wear slice wore a ground pack with no carry, and refused PocketsFull with one worn"
             );
         }
         yield return ClearBack();
         stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>
+    /// vr.589's panel-off part for hand <paramref name="a"/> (#253, d533764a): with <c>Inventory.PackPanel</c> off
+    /// (put back after the part, and after a timeout through <see cref="bodyRestore"/>), the back empty, an Apple in
+    /// B and a Backpack on the ground, A's fallback grip on it must open the game's own backpack wheel within 1.5 s
+    /// (<c>usingBackpackWheel</c>; Interaction.cs:111-124 calls Backpack.Interact, Backpack.cs:34-36), with no cue
+    /// at A, the pack still on the ground and the Apple still in B. Opening the grip must close the wheel within 1.5 s
+    /// (BackpackWheel.cs:96-100) with the Apple still in B: no slice was aimed at.
+    /// </summary>
+    IEnumerator PanelOffFallbackPart(bool a, Backpack prefab, Item apple, List<string> notes)
+    {
+        bool b = !a;
+        var c = Character.localCharacter;
+        if (!Plugin.Settings.TryGetEntry<bool>("Inventory", "PackPanel", out var panel))
+        {
+            Fail("no Inventory.PackPanel setting");
+            yield break;
+        }
+        bool was = panel.Value;
+        // Put back at the part's end, and after a failed or timed-out step (Restoring): Guard never runs its finally.
+        bodyRestore += () => panel.Value = was;
+        yield return ClearBack();
+        SweepNewItems();
+        EmptyHotbar(c);
+        panel.Value = false;
+        yield return null;
+        var pack = SpawnPack(prefab, PropSetOut + 0.3f);
+        if (pack == null)
+            yield break;
+        yield return Wait(0.8f);
+        yield return GiveTo(b, apple);
+        if (!stepOk)
+            yield break;
+        // B out wide on its own side, as for the #253 carry part: near A's grip it would join the Apple instead.
+        LookAtPoint(pack.Center());
+        yield return Wait(0.4f);
+        HeadFrame(out var head, out var forward, out var right);
+        yield return MoveTrack(
+            b,
+            head + ((b ? -right : right) * 0.45f) + (forward * 0.2f) + (Vector3.down * 0.3f),
+            0.4f
+        );
+        yield return FallbackGrip(a, pack, close: false);
+        if (!stepOk)
+            yield break;
+        float mark = CueMark();
+        yield return GripTo(a, 1f, 0.1f);
+        string State() =>
+            F(
+                $"panel off, wheel in use {c.data.usingBackpackWheel}, the pack {(pack != null ? pack.itemState.ToString() : "gone")}, the Apple held {Holding(apple)} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, back filled {BackFilled(c)}"
+            );
+        yield return WaitFor(() => c.data.usingBackpackWheel, 1.5f);
+        if (!c.data.usingBackpackWheel)
+            Fail(
+                "#253 panel off: the fallback grip on a ground pack did not open the game's backpack wheel within 1.5 s ("
+                    + State()
+                    + "): "
+                    + PackNote()
+            );
+        else
+            yield return ExpectNoCue(a, mark, 0f);
+        EndGlance();
+        string opened = State();
+        bool KeptApart() =>
+            pack != null
+            && pack.itemState == ItemState.Ground
+            && Holding(apple)
+            && LocalHold.ItemInLeftHand == b;
+        if (stepOk && !KeptApart())
+            Fail("#253 panel off: the wheel's grip moved the pack or the Apple (" + opened + ")");
+        Script(a).Grip = 0f;
+        if (stepOk)
+        {
+            yield return WaitFor(() => !c.data.usingBackpackWheel, 1.5f);
+            if (c.data.usingBackpackWheel)
+                Fail(
+                    "#253 panel off: the game's wheel did not close within 1.5 s of the grip opening ("
+                        + State()
+                        + ")"
+                );
+        }
+        if (stepOk && !KeptApart())
+            Fail("#253 panel off: the wheel's close moved the pack or the Apple (" + State() + ")");
+        if (!stepOk)
+            yield break;
+        panel.Value = was;
+        yield return null;
+        yield return DropHeld();
+        SweepNewItems();
+        yield return StandUp(a);
+        notes.Add(
+            $"{Side(a)} panel off: the fallback grip opened the game's wheel with no cue ({opened}), closed on release"
+        );
     }
 
     /// <summary>
