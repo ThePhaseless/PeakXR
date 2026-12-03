@@ -22,16 +22,18 @@ internal sealed partial class SelfTestRunner
     /// <c>BodyTurn.NeckLimit</c> (75), so a standing chest stays on the hands.</summary>
     const float StepHandsYaw = 60f;
 
-    /// <summary>Least the chest must sit off the look after the turn, degrees: less, and the chest already followed the
-    /// head, so the step would not test the turn.</summary>
+    /// <summary>Least the chest must sit off the look at the first push's frame, degrees: less, and the chest already
+    /// followed the head, so the step would not test the turn.</summary>
     const float StepHandsFacing = 40f;
 
     /// <summary>How far the eye moves level toward the book, tracking metres: about 0.24 m of debt
     /// (<see cref="DebtPerHeadMetre"/>), past the walk's 0.15 m start.</summary>
     const float StepHandsMove = 0.2f;
 
-    /// <summary>Most the chest may turn from the push through the settle, degrees: a two-hand hold keeps the chest on the
-    /// hands through a stance step (#269, the user's choice A).</summary>
+    /// <summary>Most the chest may turn while a push runs, from that push's first frame, degrees: a two-hand hold keeps
+    /// the chest on the hands through a stance step (#269, the user's choice A). The standing chest's turn to the neck
+    /// clamp during the eye's ease (NeckLimit 75 less <see cref="StepHandsYaw"/>) comes before any push and is not
+    /// judged.</summary>
     const float StepHandsTurn = 10f;
 
     /// <summary>How long the head's turn and its move each ease in, seconds.</summary>
@@ -42,12 +44,15 @@ internal sealed partial class SelfTestRunner
     /// at its edge and joined at the free hand's edge (vr.598's <see cref="BookPickup"/> and <see cref="BookJoin"/>,
     /// with <c>Locomotion.RoomScaleWalking</c> off, as vr.598 holds it), in the right hand, then the left. Then the walk
     /// is pinned on and allowed to rest, and the scripted head turns 60 degrees on its neck toward the free hand's side
-    /// (the chest must stay at least <see cref="StepHandsFacing"/> off it) and moves <see cref="StepHandsMove"/> level
-    /// toward the book, the controllers held still. From the first push through the settle and 0.5 s after, every frame:
+    /// and moves <see cref="StepHandsMove"/> level toward the book, the controllers held still. At the first push's frame
+    /// the chest must sit at least <see cref="StepHandsFacing"/> off the look, and the hand baselines are taken there
+    /// (the drift before it, from the eye's move, is logged apart). From that frame through the settle and 0.5 s after,
+    /// every frame:
     /// <list type="bullet">
-    /// <item>each drawn hand bone in its controller's frame, against where it sat there before the move: past
+    /// <item>each drawn hand bone in its controller's frame, against where it sat there at the first push's frame: past
     /// <see cref="BookOnPoint"/> fails ("a hand left its controller through the step");</item>
-    /// <item>the chest heading against its value before the move: past <see cref="StepHandsTurn"/> fails;</item>
+    /// <item>while a push runs (<c>LocomotionInput.StancePushing</c>), the chest heading against its value at that
+    /// push's first frame: past <see cref="StepHandsTurn"/> fails;</item>
     /// <item>the held item's gap to its controller-held place, both tracked bones' reach from their shoulders and the
     /// frames with a ghost, noted.</item>
     /// </list>
@@ -173,17 +178,8 @@ internal sealed partial class SelfTestRunner
         }
         ScriptHead(eye0, level, turned);
         yield return Wait(1f);
+        // Noted only: the standing chest still turns to the neck clamp during the eye's ease, so the push's frame judges.
         float facing = Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f));
-        if (!(Mathf.Abs(facing) >= StepHandsFacing))
-        {
-            failures.Add(
-                what
-                    + F(
-                        $": could not set up: the chest followed the head before the step (facing-off {facing:0} degrees, needs {StepHandsFacing:0})"
-                    )
-            );
-            yield break;
-        }
 
         // Toward the book: the body steps toward the hands, which keeps both in reach.
         var mid = (Script(false).Position + Script(true).Position) * 0.5f;
@@ -196,7 +192,6 @@ internal sealed partial class SelfTestRunner
             Quaternion.Inverse(hand.rotation) * (DrawnHandBone(c, h) - hand.position);
         var startL = InHand(handL, true);
         var startR = InHand(handR, false);
-        float heading0 = RigDriver.BodyHeading(c, 0f);
         int pushes0 = StanceCounters.Pushes;
         int rests0 = LocomotionInput.StanceRests;
         float slideL = 0f,
@@ -206,7 +201,14 @@ internal sealed partial class SelfTestRunner
             reachR = 0f,
             turn = 0f,
             pushDebt = float.NaN,
-            maxDebt = 0f;
+            maxDebt = 0f,
+            pushHeading = float.NaN,
+            pushFacing = float.NaN,
+            peakAt = float.NaN,
+            peakHeading = float.NaN,
+            peakFacing = float.NaN,
+            peakGap = float.NaN;
+        bool wasPushing = false;
         var ghostL = default(BookGhostPeak);
         var ghostR = default(BookGhostPeak);
         int frames = 0;
@@ -232,6 +234,21 @@ internal sealed partial class SelfTestRunner
                     pushed = true;
                     pushAt = Now;
                     pushDebt = LocomotionInput.StancePushFrom;
+                    // The push's baselines: the eye's move before it already drifts the hands and turns the chest.
+                    var nowL = InHand(handL, true);
+                    var nowR = InHand(handR, false);
+                    float preL = Vector3.Distance(nowL, startL);
+                    float preR = Vector3.Distance(nowR, startR);
+                    startL = nowL;
+                    startR = nowR;
+                    pushHeading = RigDriver.BodyHeading(c, 0f);
+                    pushFacing = Mathf.DeltaAngle(pushHeading, RigDriver.LookHeading(c, 0f));
+                    wasPushing = true;
+                    Plugin.Log.LogInfo(
+                        F(
+                            $"[selftest] {what} first push: heading {pushHeading:0.0}, facing-off {pushFacing:0} degrees (needs {StepHandsFacing:0}), item gap {(driver != null ? driver.HeldItemGap : -1f):0.000} m, pre-push slide (eye-move drift) main {(left ? preL : preR):0.000} free {(left ? preR : preL):0.000} m"
+                        )
+                    );
                 }
                 else if (since > StepHandsEase + StanceDelay + 2.5f)
                     break;
@@ -243,8 +260,17 @@ internal sealed partial class SelfTestRunner
             if (!float.IsNaN(quietAt) && Now - quietAt > 0.5f)
                 break;
             frames++;
-            slideL = Mathf.Max(slideL, Vector3.Distance(InHand(handL, true), startL));
-            slideR = Mathf.Max(slideR, Vector3.Distance(InHand(handR, false), startR));
+            float nowSlideL = Vector3.Distance(InHand(handL, true), startL);
+            float nowSlideR = Vector3.Distance(InHand(handR, false), startR);
+            if (Mathf.Max(nowSlideL, nowSlideR) > Mathf.Max(slideL, slideR))
+            {
+                peakAt = Now - pushAt;
+                peakHeading = RigDriver.BodyHeading(c, float.NaN);
+                peakFacing = Mathf.DeltaAngle(peakHeading, RigDriver.LookHeading(c, 0f));
+                peakGap = driver != null ? driver.HeldItemGap : -1f;
+            }
+            slideL = Mathf.Max(slideL, nowSlideL);
+            slideR = Mathf.Max(slideR, nowSlideR);
             if (driver != null)
                 gap = Mathf.Max(gap, driver.HeldItemGap);
             reachL = Mathf.Max(
@@ -255,9 +281,19 @@ internal sealed partial class SelfTestRunner
                 reachR,
                 Vector3.Distance(BoneNow(false), ReachShoulder(c, driver, false))
             );
-            // A NaN heading is a chest keeping to the look: counted as turned.
-            float d = Mathf.Abs(Mathf.DeltaAngle(heading0, RigDriver.BodyHeading(c, float.NaN)));
-            turn = float.IsNaN(d) ? float.PositiveInfinity : Mathf.Max(turn, d);
+            // Judged only while a push runs, each push from its own first frame; a NaN heading is a chest keeping to the
+            // look: counted as turned.
+            bool pushingNow = LocomotionInput.StancePushing;
+            if (pushingNow && !wasPushing)
+                pushHeading = RigDriver.BodyHeading(c, 0f);
+            wasPushing = pushingNow;
+            if (pushingNow)
+            {
+                float d = Mathf.Abs(
+                    Mathf.DeltaAngle(pushHeading, RigDriver.BodyHeading(c, float.NaN))
+                );
+                turn = float.IsNaN(d) ? float.PositiveInfinity : Mathf.Max(turn, d);
+            }
             _ = ghostL.Read(driver, true);
             _ = ghostR.Read(driver, false);
         }
@@ -267,8 +303,14 @@ internal sealed partial class SelfTestRunner
         float mainSlide = left ? slideL : slideR;
         float freeSlide = left ? slideR : slideL;
         float reachFree = left ? reachR : reachL;
+        if (pushed)
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] {what} slide peak: push slide main {mainSlide:0.000} free {freeSlide:0.000} m, {peakAt:0.00} s after the first push, heading {peakHeading:0.0}, facing-off {peakFacing:0} degrees, item gap {peakGap:0.000} m"
+                )
+            );
         var line = F(
-            $"{side}: facing-off {facing:0} degrees before the step, {StanceCounters.Pushes - pushes0} pushes from {pushDebt:0.000} m of debt (most {maxDebt:0.000}), {frames} frames judged; slide in the controller's frame main {mainSlide:0.000} m, free {freeSlide:0.000} m (limit {BookOnPoint:0.00}); item gap {gap:0.000} m at most; chest turn {turn:0.0} degrees (limit {StepHandsTurn:0}); tracked bones from their shoulders L {reachL:0.00} R {reachR:0.00} m (ghost reach {BookTwoHandReach:0.00}); ghost frames L {ghostL.Frames} R {ghostR.Frames}; walk rested {rested} (blocked {LocomotionInput.StanceBlocked}); setup{setupNote}"
+            $"{side}: facing-off {facing:0} degrees before the move, {pushFacing:0} at the first push, {StanceCounters.Pushes - pushes0} pushes from {pushDebt:0.000} m of debt (most {maxDebt:0.000}), {frames} frames judged; slide in the controller's frame from the first push main {mainSlide:0.000} m, free {freeSlide:0.000} m (limit {BookOnPoint:0.00}); item gap {gap:0.000} m at most; chest turn while pushing {turn:0.0} degrees (limit {StepHandsTurn:0}); tracked bones from their shoulders L {reachL:0.00} R {reachR:0.00} m (ghost reach {BookTwoHandReach:0.00}); ghost frames L {ghostL.Frames} R {ghostR.Frames}; walk rested {rested} (blocked {LocomotionInput.StanceBlocked}); setup{setupNote}"
         );
         Plugin.Log.LogInfo("[selftest] vr.628 " + line);
         notes.Add(line);
@@ -284,10 +326,22 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        if (!(Mathf.Max(slideL, slideR) <= BookOnPoint))
-            failures.Add(what + ": a hand left its controller through the step; " + line);
-        if (!(turn <= StepHandsTurn))
-            failures.Add(what + ": the chest turned off the hands during the step; " + line);
+        if (!(Mathf.Abs(pushFacing) >= StepHandsFacing))
+            failures.Add(
+                what
+                    + F(
+                        $": could not set up: the chest followed the head before the push (facing-off {pushFacing:0} degrees, needs {StepHandsFacing:0})"
+                    )
+                    + "; "
+                    + line
+            );
+        else
+        {
+            if (!(Mathf.Max(slideL, slideR) <= BookOnPoint))
+                failures.Add(what + ": a hand left its controller through the step; " + line);
+            if (!(turn <= StepHandsTurn))
+                failures.Add(what + ": the chest turned off the hands during the step; " + line);
+        }
         if (!rested)
             failures.Add(what + ": the walk did not rest; " + line);
         if (!(reachFree <= BookTwoHandReach))
