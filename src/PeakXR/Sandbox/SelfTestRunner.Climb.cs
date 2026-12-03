@@ -4706,6 +4706,15 @@ internal sealed partial class SelfTestRunner
         block.transform.SetPositionAndRotation(center, Quaternion.LookRotation(forward));
         block.transform.localScale = new Vector3(2f, 3f, 1.5f);
         Physics.SyncTransforms();
+        // #278: two of the body's rig colliders reach 0.594 m ahead of the feet, so the face spawned 0.044 m into them
+        // and their push-out kicked the view; a real ledge never appears inside the player.
+        float overlap = LedgeOverlap(c, block);
+        float shift = overlap > 0f ? overlap + 0.01f : 0f;
+        block.transform.position += forward * shift;
+        Physics.SyncTransforms();
+        string placed = F(
+            $"ledge spawned {overlap:0.000} m into the body, moved {shift:0.000} m on, {LedgeOverlap(c, block):0.000} m overlap left"
+        );
         yield return Wait(0.3f);
 
         float mark = CueMark();
@@ -4759,9 +4768,10 @@ internal sealed partial class SelfTestRunner
         }
         float mantleAt = PeakXR.Interact.PhysicalInteraction.LastMantleAt;
         bool mantled = mantleAt >= mark;
-        // The hip against the block's near face (centre 0.55 + 0.75 m along, 1.5 m deep): the feet ray misread a body
-        // bent over the lip, and the product's walk stops at MantleWalk.PastLip, so the hip can only coast on from there.
-        var lip = feet + forward * 0.55f;
+        // The hip against the block's near face (centre 0.55 + 0.75 m along plus the shift, 1.5 m deep): the feet ray
+        // misread a body bent over the lip, and the product's walk stops at MantleWalk.PastLip, so the hip can only
+        // coast on from there.
+        var lip = feet + forward * (0.55f + shift);
         var hipAt = c.refs.hip != null ? c.refs.hip.Rig.position : c.Center;
         float past = Vector3.Dot(hipAt - lip, forward);
         float above = hipAt.y - top;
@@ -4789,7 +4799,7 @@ internal sealed partial class SelfTestRunner
             $"{peaked}; mantle travel {topOut.MantleTravel:0.00} m toward the ledge in {MantleWalk.Deadline:0.#} s, slowest {topOut.MantleSlowest:0.00} m/s; frame p50 {frames.P50:0} ms over {frames.Count} pull frames; pivot gate at the top-out {topOut.PivotGate ?? "not seen"}"
         );
         var note = F(
-            $"climb started {started}, mantle {mantled}, hip {past:0.00} m past the lip, {above:0.00} m above the top; top-out walk {(mantled ? PeakXR.Interact.PhysicalInteraction.LastMantleEnd : "no walk")}; {settle}; {trace}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+            $"{placed}; climb started {started}, mantle {mantled}, hip {past:0.00} m past the lip, {above:0.00} m above the top; top-out walk {(mantled ? PeakXR.Interact.PhysicalInteraction.LastMantleEnd : "no walk")}; {settle}; {trace}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
         );
         if (onTop)
             yield return Witness("C22-on-ledge");
@@ -4850,6 +4860,34 @@ internal sealed partial class SelfTestRunner
     static readonly float StanceStart = new StanceWalk().Start;
 
     static readonly float StanceHoldBand = new StanceWalk().HoldBand;
+
+    /// <summary>The deepest overlap (m) of the test ledge with the solid colliders of <paramref name="c"/> it collides
+    /// with: physics pushes the body out of any of them on the next step.</summary>
+    static float LedgeOverlap(Character c, GameObject block)
+    {
+        var box = block.GetComponent<Collider>();
+        float deepest = 0f;
+        foreach (var col in c.GetComponentsInChildren<Collider>())
+        {
+            if (
+                col.enabled
+                && !col.isTrigger
+                && !Physics.GetIgnoreLayerCollision(block.layer, col.gameObject.layer)
+                && Physics.ComputePenetration(
+                    box,
+                    box.transform.position,
+                    box.transform.rotation,
+                    col,
+                    col.transform.position,
+                    col.transform.rotation,
+                    out _,
+                    out float depth
+                )
+            )
+                deepest = Mathf.Max(deepest, depth);
+        }
+        return deepest;
+    }
 
     /// <summary>vr.54's walk clause: with the body standing on the ledge after the top-out, the grips open (a hand left
     /// on the lip could hold the body, and a held body owes no debt) and the scripted head steps on over it until the
