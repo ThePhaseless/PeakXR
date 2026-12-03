@@ -249,7 +249,7 @@ internal sealed partial class SelfTestRunner
     /// (<c>RocketFuse.Interact_CastFinished</c>, RocketFuse.cs:101-111, which lights it for 3 s, CharacterBackpackHandler.cs:206-226),
     /// the <paramref name="left"/> hand held at <paramref name="hold"/> (tracking space) or left where it is, and
     /// every <see cref="RocketDiagSample"/> s from the light to the landing logs the torso's up against world up (thrust
-    /// follows it, CharacterMovement.cs:548), the torso's heading, the stick input that turns it (:556-563), the
+    /// follows it, CharacterMovement.cs:549), the torso's heading, the stick input that turns it (:561-564), the
     /// body's height and speed, and each hand's controller and bone off its shoulder.
     /// </summary>
     IEnumerator RocketDiagFlight(string what, bool left, Vector3? hold, List<string> notes)
