@@ -2534,7 +2534,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.625 (#277): the hand without the item rests on a waist-high static post, and the body stays down.
+    /// vr.625 (#277): the arm without the item rests on a waist-high static post, and the body stays down.
     /// CharacterMovement.OnCollision (CharacterMovement.cs:942-976) makes any body part's contact a ground sample;
     /// EvaluateGroundChecks (:722-760) stands on the highest, else on IsLodged's (:763-793), and Stand (:711-720)
     /// lifts the body there (run d1: feet up 0.313 m, ground at the post top 1.566 over a 0.555 floor).
@@ -2590,6 +2590,20 @@ internal sealed partial class SelfTestRunner
             0.6f
         );
 
+        // At full stretch the hand can stop short of the spot (0.2 m in the first runs), so the post goes under the
+        // hand itself, its top still at the spot's height.
+        if (
+            !c.refs.ragdoll.partDict.TryGetValue(
+                left ? BodypartType.Hand_L : BodypartType.Hand_R,
+                out var hand
+            )
+            || hand == null
+        )
+        {
+            Fail("no hand part");
+            yield break;
+        }
+        var top3 = new Vector3(hand.Rig.position.x, top, hand.Rig.position.z);
         var post = GameObject.CreatePrimitive(PrimitiveType.Cube);
         bodyRestore = () =>
         {
@@ -2599,14 +2613,15 @@ internal sealed partial class SelfTestRunner
         post.name = "PeakXR_TestPost";
         post.layer = LayerMask.NameToLayer("Map");
         post.transform.SetPositionAndRotation(
-            spot - Vector3.up * 0.5f,
+            top3 - Vector3.up * 0.5f,
             Quaternion.LookRotation(fwdW)
         );
         post.transform.localScale = new Vector3(0.25f, 1f, 0.25f);
         Physics.SyncTransforms();
 
-        // 3 cm into the top, so the palm keeps pressing on it.
-        var press = spot - Vector3.up * 0.03f;
+        // The aim goes 0.15 m under the top: the stretched arm lands short of the aim's depth too (3 cm above a
+        // 3 cm press in the first runs), and the top stops the forearm (the elbow in the runs), which keeps pressing.
+        var press = spot - Vector3.up * 0.15f;
         int dropped0 = AvatarPatches.ArmGround.Dropped;
         yield return MoveTrack(left, rig.Origin.InverseTransformPoint(press), 0.4f);
         float lift = 0f,
@@ -2682,7 +2697,7 @@ internal sealed partial class SelfTestRunner
         UnityEngine.Object.Destroy(post);
         yield return MoveTrack(left, from, 0.4f);
         string note = F(
-            $"{(left ? "left" : "right")} hand on a post {top - floor:0.00} m over the floor, {dropped} arm samples dropped, feet rose {lift:0.00} m, ground rose {rise:0.00} m, {airborne} frames off the ground; jump: {jumpNote}"
+            $"{(left ? "left" : "right")} hand on a post {top - floor:0.00} m over the floor ({Vector3.Distance(top3, spot):0.00} m from the spot), {dropped} arm samples dropped, feet rose {lift:0.00} m, ground rose {rise:0.00} m, {airborne} frames off the ground; jump: {jumpNote}"
         );
         if (why != null)
             Fail(why + ": " + note);
