@@ -25,6 +25,41 @@ public class HoldGateTests
         };
 
     [Fact]
+    public void TurnFree_AStanceStepUnderTwoHands_IgnoresItsOwnMoveInput()
+    {
+        // The room-scale step writes the move input; squaring the chest to the head swung the item's hands off (#269).
+        var i = Calm();
+        i.MoveInput = true;
+        Assert.True(HoldGate.TurnFree(i, true));
+        Assert.False(HoldGate.TurnFree(i, false));
+        Assert.False(HoldGate.Free(i));
+    }
+
+    [Fact]
+    public void TurnFree_AStepInTheAir_StaysClosed()
+    {
+        var i = Calm();
+        i.MoveInput = true;
+        i.Grounded = false;
+        i.SinceGrounded = 1f;
+        Assert.False(HoldGate.TurnFree(i, true));
+        Assert.Equal("airborne", HoldGate.Why(i));
+    }
+
+    [Fact]
+    public void TurnFree_WithNoStep_IsFree()
+    {
+        var calm = Calm();
+        var outside = Calm();
+        outside.Outside = true;
+        foreach (var i in new[] { calm, outside })
+        {
+            Assert.Equal(HoldGate.Free(i), HoldGate.TurnFree(i, false));
+            Assert.Equal(HoldGate.Free(i), HoldGate.TurnFree(i, true));
+        }
+    }
+
+    [Fact]
     public void StandingOnFlatGround_Free() => Assert.True(HoldGate.Free(Calm()));
 
     [Fact]
