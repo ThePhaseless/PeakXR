@@ -584,17 +584,25 @@ internal sealed partial class SelfTestRunner
                 itemText = F(
                     $", the item {watch.ItemOff:0.000} m off its hand (item not hand-carried)"
                 );
-            // #264: the root less the welded item, the body's parts alone (RigDriver.ViewRoot, RigDriver.cs:2585-2590).
-            // The item counts in the view root by design, and a 5 kg equip landing on the hand during the 180 moved
-            // that root 0.011 m by its own mass while the parts kept to the pieces (0.002 m): no slide.
+            // #264: an equip that lands during the window is judged on the root less the welded item, the body's parts
+            // alone (RigDriver.ViewRoot, RigDriver.cs:2585-2590): the 5 kg item arriving on the hand moved the view
+            // root 0.011 m by its own mass while the parts kept to the pieces (0.002 m). An item welded from the open
+            // turns with the body and stays in the root (the apple's snaps read 0.000-0.004 m with it, 0.009-0.024 m
+            // without).
+            float offPieces = equipped ? w.RootOffPiecesBare : w.RootOffPieces;
+            string rootText = equipped
+                ? F(
+                    $"the drawn root without the equipped item {w.RootOffPiecesBare:0.000} m off {w.Pieces} pieces ({w.RootOffPieces:0.000} m with it, {w.ItemMassEnd:0.000} kg)"
+                )
+                : F($"the drawn root {w.RootOffPieces:0.000} m off {w.Pieces} pieces");
             StanceJudges.Judge(
                 "I15@vr.315-pivot-probe",
-                w.RootOffPiecesBare <= StanceJudges.I15OffPieces
+                offPieces <= StanceJudges.I15OffPieces
                     && w.Dropped < 0.01f
                     && (degrees < 180f || w.RootMost <= StanceJudges.I15HalfTurn)
                     && (!hasItem || (gapSeen ? watch.GapOff <= 0.02f : watch.ItemOff <= 0.02f)),
                 F(
-                    $"{at}: the drawn root without the welded item {w.RootOffPiecesBare:0.000} m off {w.Pieces} pieces ({w.RootOffPieces:0.000} m with it, {w.ItemMassEnd:0.000} kg), moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{itemText}"
+                    $"{at}: {rootText}, moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{itemText}"
                 ),
                 F(
                     $"{StanceJudges.I15OffPieces:0.000} m off the pieces, {StanceJudges.I15HalfTurn:0.000} m for the 180, under 0.01 m dropped, item 0.02 m"

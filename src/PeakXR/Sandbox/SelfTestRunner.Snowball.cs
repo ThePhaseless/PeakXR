@@ -155,18 +155,23 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             // Past the 0.2 s start grace and the 1 s on-ground rule before a contact can grow it (Snowball.cs:162-200),
-            // then up to 1.5 s more for the drop's bounce to die out.
+            // then up to 1.5 s more until it has stayed under 0.1 m/s for 0.3 s.
             yield return Wait(1.5f);
-            float until = Time.time + 1.5f;
-            while (ball != null && ball.rig.linearVelocity.magnitude > 0.1f && Time.time < until)
+            float until = Time.time + 1.5f,
+                still = Time.time;
+            while (ball != null && Time.time < until && Time.time - still < 0.3f)
+            {
+                if (ball.rig.linearVelocity.magnitude > 0.1f)
+                    still = Time.time;
                 yield return null;
+            }
             if (ball == null)
             {
                 Fail("could not set up: the snowball vanished before the push");
                 yield break;
             }
             float speed = ball.rig.linearVelocity.magnitude;
-            if (speed <= 0.1f)
+            if (Time.time - still >= 0.3f)
                 break;
             rolled += F($"{(rolled.Length > 0 ? "; " : "")}{speed:0.00} m/s on {on}");
             DespawnOne(ball.gameObject);
@@ -178,7 +183,7 @@ internal sealed partial class SelfTestRunner
                 tried.Count == 0
                     ? F($"no level snow or ice terrain within {SnowSearchWide:0} m (biome Alpine)")
                     : F(
-                        $"no snow or ice within {SnowSearchWide:0} m where a snowball rests: it still rolled at {rolled}"
+                        $"no snow or ice spot where a snowball rests: the {tried.Count} nearest within {SnowSearchWide:0} m rolled it at {rolled}"
                     )
             );
             yield break;
