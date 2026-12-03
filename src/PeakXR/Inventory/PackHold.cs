@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
@@ -45,6 +46,16 @@ internal sealed class PackHold : IGripExtension
     /// <summary>inventory.vr finished its Install: with the feature off or failed (its patches undone), every pack
     /// path stays vanilla, the wheel included.</summary>
     internal static bool Installed { get; set; }
+
+    /// <summary>Where the last drop from the carry was let go: the centre of the pack's box upright there, before the
+    /// push out of the body (flat, the stand-in's drawn centre; over the hand without one), so the push reads like
+    /// with like against <see cref="LastDropBox"/>; the stand-in's centre or the hand when no box was cleared
+    /// (self-test readout, vr.590).</summary>
+    internal Vector3 LastDropFrom { get; private set; }
+
+    /// <summary>The last drop's spawn box in the world, the pack's colliders upright at the cleared spawn; empty at
+    /// the origin when that drop cleared none (self-test readout, vr.590: read against the live pack's colliders).</summary>
+    internal static Bounds LastDropBox { get; private set; }
 
     /// <summary>A carry runs.</summary>
     public bool Active => carry.Active;
@@ -135,13 +146,13 @@ internal sealed class PackHold : IGripExtension
         Start(left, true, c.data.currentItem == null);
     }
 
-    /// <summary>A pass-out in Worn armed the pack's drop within 10 s (<c>DropAllItems</c> prefix); consumes it.</summary>
-    public bool ConsumePassOutDrop(out Vector3 at)
-    {
-        bool armed = carry.PassOutDrop(Time.time);
-        at = armed ? DropPoint(0.25f) : lastStandIn;
-        return armed;
-    }
+    /// <summary>A pass-out in Worn armed the pack's drop within 10 s (<c>DropAllItems</c> prefix); consumes it
+    /// either way.</summary>
+    public bool ConsumePassOutDrop() => carry.PassOutDrop(Time.time);
+
+    /// <summary>Where the armed pass-out drop spawns (<see cref="DropPoint"/>): asked only once the drop is sent, so a
+    /// refused one clears and logs nothing.</summary>
+    public Vector3 PassOutDropPoint() => DropPoint(0.25f);
 
     /// <summary>Ends the carry with nothing sent and drops a pass-out arm (VR stop).</summary>
     public void End() => End(false);
@@ -381,24 +392,38 @@ internal sealed class PackHold : IGripExtension
     /// stand-in was drawn and its bottom clear of the ground (Core <see cref="PackStrap.DropRoot"/>). The root of a
     /// stand-in laid over past the strap's cap is up to 0.8 m from its centre, and the pack spawned upright there
     /// filled another place, in the ground or the body (vr.590: no pack lay near the stand-in after a pass-out).
-    /// Without a drawn stand-in, <paramref name="handRise"/> m over the hand as before. Once a drop, not per frame.
+    /// Without a drawn stand-in, <paramref name="handRise"/> m over the hand as before. Either way it is then moved out
+    /// of the dropper's body and the ground (<see cref="Clear"/>). Once a drop, not per frame.
     /// </summary>
     private Vector3 DropPoint(float handRise)
     {
-        if (!lastStandInDrawn || lastStandInPack == null)
-            return lastStandIn + (Vector3.up * handRise);
-        var feet = ItemHoldInfo.PackFeet(lastStandInPack);
-        if (feet.Length == 0)
-            return lastStandIn + (Vector3.up * handRise);
-        var min = feet[0];
-        var max = feet[0];
-        foreach (var f in feet)
-        {
-            min = Vector3.Min(min, f);
-            max = Vector3.Max(max, f);
-        }
-        var centre = (min + max) * 0.5f;
-        var drawnCentre = lastStandIn + (lastStandInRot * centre);
+        LastDropFrom = lastStandIn;
+        LastDropBox = default;
+        var c = Character.localCharacter;
+        var pack =
+            lastStandInPack != null ? lastStandInPack
+            : c != null && c.player != null ? c.player.backpackSlot.prefab as Backpack
+            : null;
+        var at = lastStandIn + (Vector3.up * handRise);
+        if (lastStandInDrawn && lastStandInPack != null)
+            at = DrawnRoot(at);
+        if (c == null || pack == null)
+            return at;
+        var from = LastDropFrom;
+        var placed = Clear(c, pack, at, ref from);
+        LastDropFrom = from;
+        return placed;
+    }
+
+    private Vector3 DrawnRoot(Vector3 fallback)
+    {
+        if (!BoxOf(ItemHoldInfo.PackFeet(lastStandInPack), out var min, out var max))
+            return fallback;
+        var drawnCentre = lastStandIn + (lastStandInRot * ((min + max) * 0.5f));
+        LastDropFrom = drawnCentre;
+        // The dropped pack's colliders (held and ground both, ItemHoldInfo.PackDropFeet) are not centred where the held
+        // mesh is: that box is centred on the drawn centre, so the pack lands where it was seen.
+        BoxOf(ItemHoldInfo.PackDropFeet(lastStandInPack), out min, out max);
         // Down from the drawn centre, never from above: a branch or a ledge over the carry is not the ground.
         float ground = Physics.Raycast(
             drawnCentre,
@@ -410,14 +435,159 @@ internal sealed class PackHold : IGripExtension
         )
             ? hit.point.y
             : float.NegativeInfinity;
+        // Upright (no turn) with no centre offset: the root is the drawn centre less the box's centre, raised over
+        // the ground under it.
         var at = PackStrap
-            .DropRoot(lastStandIn.N(), lastStandInRot.N(), centre.N(), min.y, ground)
+            .DropRoot(
+                (drawnCentre - ((min + max) * 0.5f)).N(),
+                System.Numerics.Quaternion.Identity,
+                System.Numerics.Vector3.Zero,
+                min.y,
+                ground
+            )
             .U();
         Plugin.Log.LogInfo(
             $"[inventory] pack drop from the carry at {at} (drawn centre {drawnCentre}, ground {ground:0.00})"
         );
         return at;
     }
+
+    // The dropper's body capsules for Clear, filled once a drop (nothing kept between drops).
+    private static readonly List<Collider> bodyColliders = new();
+    private static BodyShape[] bodyShapes = new BodyShape[32];
+
+    /// <summary>
+    /// The upright spawn <paramref name="at"/> moved out of <paramref name="c"/>'s own colliders and the ground (Core
+    /// <see cref="PackSpawn.Spawn{TGround, TWorld}"/>, #257): at the stand-in's place it sat in the carrying arm's capsule or a
+    /// slope, and the new pack was thrown out at 3.7-5.7 m/s in its first physics step (vanilla's held drop ignores
+    /// the dropper for 0.5 s instead, CharacterItems.cs:416, which holds only where the master simulates the pack). The
+    /// box is every solid collider the pack spawns with (<see cref="ItemHoldInfo.PackDropFeet"/>), pushed flat the way out that
+    /// needs the least push and leaves it clear of the world (<see cref="PackSpawn.Spawn{TGround, TWorld}"/>, <see cref="WorldProbe"/>),
+    /// then lifted over any corner's ground.
+    /// </summary>
+    /// <param name="from">Set to the box's centre at <paramref name="at"/>, unpushed, when there is a box.</param>
+    private static Vector3 Clear(Character c, Backpack pack, Vector3 at, ref Vector3 from)
+    {
+        var feet = ItemHoldInfo.PackDropFeet(pack);
+        if (!BoxOf(feet, out var min, out var max))
+            return at;
+        from = at + ((min + max) * 0.5f);
+        int count = BodyShapes(c);
+        var ground = new AvatarPoseDriver.FeetProbe(feet);
+        var world = default(WorldProbe);
+        var placed = PackSpawn
+            .Spawn(
+                ref ground,
+                ref world,
+                at.N(),
+                min.N(),
+                max.N(),
+                bodyShapes,
+                count,
+                PackSpawn.Away(
+                    c.Center.N(),
+                    (at + ((min + max) * 0.5f)).N(),
+                    c.data.lookDirection_Flat.N()
+                ),
+                out float pushed,
+                out float lifted,
+                out int searches,
+                out int refused
+            )
+            .U();
+        LastDropBox = new Bounds(placed + ((min + max) * 0.5f), max - min);
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[inventory] pack drop cleared to {placed} from {at}: pushed {pushed:0.00} m off {count} body colliders ({searches} searches, {refused} ways in the world), lifted {lifted:0.00} m (box {min} to {max})"
+            )
+        );
+        return placed;
+    }
+
+    /// <summary>The drop's world check (<see cref="PackSpawn.IWorldProbe"/>): terrain and map geometry, the masks the
+    /// ground probe reads (<c>HelperFunctions.terrainMapMask</c>, HelperFunctions.cs:27). A box query meets a mesh
+    /// collider's surface only, so the line from the let-go centre finds a box pushed wholly inside a rock.</summary>
+    private readonly struct WorldProbe : PackSpawn.IWorldProbe
+    {
+        public bool Blocked(
+            System.Numerics.Vector3 from,
+            System.Numerics.Vector3 min,
+            System.Numerics.Vector3 max
+        )
+        {
+            var centre = ((min + max) * 0.5f).U();
+            return Physics.Linecast(
+                    from.U(),
+                    centre,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+                || Physics.CheckBox(
+                    centre,
+                    // Never inside out: a non-positive extent would leave only the line to test (#257).
+                    Vector3.Max(((max - min) * 0.5f).U(), new Vector3(0.005f, 0.005f, 0.005f)),
+                    Quaternion.identity,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                );
+        }
+    }
+
+    /// <summary>The box round <paramref name="corners"/> (item frame); false for none.</summary>
+    private static bool BoxOf(Vector3[] corners, out Vector3 min, out Vector3 max)
+    {
+        min = max = default;
+        if (corners.Length == 0)
+            return false;
+        min = max = corners[0];
+        foreach (var p in corners)
+        {
+            min = Vector3.Min(min, p);
+            max = Vector3.Max(max, p);
+        }
+        return true;
+    }
+
+    /// <summary>The local body's solid colliders as capsules in the world (spheres and boxes as their bounding
+    /// sphere); <see cref="bodyShapes"/> grows when a body has more.</summary>
+    private static int BodyShapes(Character c)
+    {
+        bodyColliders.Clear();
+        c.GetComponentsInChildren(false, bodyColliders);
+        int n = 0;
+        foreach (var col in bodyColliders)
+        {
+            if (col.isTrigger || !col.enabled)
+                continue;
+            if (n == bodyShapes.Length)
+                System.Array.Resize(ref bodyShapes, n * 2);
+            bodyShapes[n++] = col is CapsuleCollider cap ? Capsule(cap) : Sphere(col.bounds);
+        }
+        return n;
+    }
+
+    private static BodyShape Capsule(CapsuleCollider cap)
+    {
+        var t = cap.transform;
+        var scale = t.lossyScale;
+        var axis =
+            cap.direction == 0 ? Vector3.right
+            : cap.direction == 1 ? Vector3.up
+            : Vector3.forward;
+        float along = Mathf.Abs(Vector3.Dot(scale, axis));
+        float across =
+            cap.direction == 0 ? Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z))
+            : cap.direction == 1 ? Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z))
+            : Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y));
+        float radius = cap.radius * across;
+        float half = Mathf.Max(0f, (cap.height * 0.5f * along) - radius);
+        var mid = t.TransformPoint(cap.center);
+        var dir = t.TransformDirection(axis);
+        return new BodyShape((mid - (dir * half)).N(), (mid + (dir * half)).N(), radius, false);
+    }
+
+    private static BodyShape Sphere(Bounds b) =>
+        new(b.center.N(), b.center.N(), b.extents.magnitude, false);
 
     private void Start(bool left, bool gripClosed, bool otherEmpty)
     {

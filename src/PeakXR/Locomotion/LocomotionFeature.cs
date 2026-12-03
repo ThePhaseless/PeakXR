@@ -26,6 +26,7 @@ public sealed class LocomotionFeature : Feature
             "sprintToggleEnabled"
         );
         Patch(typeof(LocomotionPatches.Sample));
+        Patch(typeof(LocomotionPatches.SyncInput));
         Patch(typeof(LocomotionPatches.HotbarKey));
         Patch(typeof(LocomotionPatches.Push));
         Patch(typeof(LocomotionPatches.Impulse));

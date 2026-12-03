@@ -426,6 +426,8 @@ internal sealed partial class SelfTestRunner
         StanceSampler.Close(step);
         StanceJudges.I6("0.3 m step", step, fails, notes);
         StanceJudges.I7("0.3 m step", step, fails, notes);
+        // About 0.30 x scale of debt against 0.35: too near the bound to judge intent, consistency only.
+        StanceJudges.I20("0.3 m step", step, null, fails, notes);
         yield return StanceRest(7f);
         StanceJudges.I3(
             c,
@@ -463,6 +465,7 @@ internal sealed partial class SelfTestRunner
         );
         StanceJudges.I6("0.6 m step", walk, fails, notes);
         StanceJudges.I7("0.6 m step", walk, fails, notes);
+        StanceJudges.I20("0.6 m step", walk, false, fails, notes);
         float late = walk.FirstPushAt - walk.DebtOverAt;
         // The push and the debt are both seen once per frame: one frame late is on time (flake-2: 0.06 s at 15 fps), as vr.317's drop allows (SelfTestRunner.StanceCases.cs:1560).
         float allow = Mathf.Max(0.05f, walk.FrameMost);

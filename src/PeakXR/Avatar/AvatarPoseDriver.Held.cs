@@ -1751,8 +1751,9 @@ public partial class AvatarPoseDriver
         asked = strapSolved.Asked;
     }
 
-    /// <summary><see cref="StrapDepth"/> for Core's solve: a struct, so the generic call allocates nothing.</summary>
-    private readonly struct FeetProbe : PackStrap.IGroundProbe
+    /// <summary><see cref="StrapDepth"/> for Core's solve: a struct, so the generic call allocates nothing. Also the
+    /// drop's ground probe (Inventory.PackHold, #257).</summary>
+    internal readonly struct FeetProbe : PackStrap.IGroundProbe
     {
         private readonly Vector3[] feet;
 

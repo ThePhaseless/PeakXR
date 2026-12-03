@@ -137,6 +137,10 @@ internal static class StanceJudges
         "vr.45c-slope",
         "vr.45c-aim-down",
         "vr.45c-walk-release",
+        // #50: a stance push the walk waited out sends no move bit, so peers see the body slide; a stepped push and
+        // every stick walk send the gait.
+        "I20",
+        "I20-stick",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
@@ -265,6 +269,7 @@ internal static class StanceJudges
         },
         ["I6"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
         ["I7"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
+        ["I20"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
         ["I10"] = new[] { "vr.304-push-moves-view", "vr.305-wind-through-glance" },
         ["I11"] = new[] { "vr.396-walk-forward-room", "vr.301-room-step" },
         ["I12"] = new[] { "vr.273-look-down-step-back" },
@@ -577,6 +582,17 @@ internal static class StanceJudges
                 notes
             );
         }
+        if (step is "vr.309b-stick-forward" or "vr.395-walk-forward-stick")
+            Judge(
+                "I20-stick",
+                StanceSampler.StickFrames > 0 && StanceSampler.StickMismatch == 0,
+                F(
+                    $"{StanceSampler.StickMismatch} of {StanceSampler.StickFrames} stick frames synced other move bits than the local input"
+                ),
+                "0 of at least 1",
+                fails,
+                notes
+            );
         if (step == "vr.301-room-step")
             JudgeTally(fails, notes);
         notes.Add(
@@ -930,6 +946,76 @@ internal static class StanceJudges
             notes,
             w
         );
+    }
+
+    /// <summary>I20 over the pushes inside <paramref name="w"/> (#50). Consistency, per push: a push that slid sent no
+    /// move bit in the character sync, a stepped one sent some. Intent, on the window's first push when it opens a walk
+    /// and <paramref name="slide"/> is given: it stepped from past its bound, or slid from at least <c>HoldBand</c>
+    /// inside it; a start debt nearer the bound than that is a note, not a verdict.</summary>
+    internal static void I20(
+        string at,
+        StanceWindow w,
+        bool? slide,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        int n = StanceSampler.Pushes.Count - w.PushIndex0;
+        if (n <= 0)
+        {
+            notes.Add($"I20 {at}: no push to judge");
+            return;
+        }
+        if (StanceSampler.NoSyncerFrames > 0)
+            notes.Add(
+                F(
+                    $"I20 {at}: {StanceSampler.NoSyncerFrames} push frames this step had no local syncer"
+                )
+            );
+        float band = LocomotionInput.StanceWalkForTrace.HoldBand;
+        for (int i = w.PushIndex0; i < StanceSampler.Pushes.Count; i++)
+        {
+            var p = StanceSampler.Pushes[i];
+            string push = F(
+                $"{at} push {i - w.PushIndex0 + 1} (index {p.Index}, from {p.From:0.000} m, bound {p.Bound:0.000} m)"
+            );
+            if (p.Frames == 0)
+                notes.Add($"I20 {push}: no sync read, not judged");
+            else
+                Judge(
+                    "I20",
+                    p.Slid ? p.Sent == 0 : p.Sent > 0,
+                    F(
+                        $"{push}: {(p.Slid ? "slid" : "stepped")}, {p.Sent} of {p.Frames} push frames sent a move bit"
+                    ),
+                    p.Slid ? "0 frames sent (slid)" : "at least 1 frame sent (stepped)",
+                    fails,
+                    notes,
+                    w
+                );
+            if (slide == null || i != w.PushIndex0 || p.Index != 1)
+                continue;
+            bool judged = slide.Value ? p.From <= p.Bound - band : p.From > p.Bound;
+            string intent = slide.Value ? "slide" : "step";
+            if (!judged)
+                notes.Add(
+                    slide.Value
+                        ? F(
+                            $"I20 {push}: intent {intent} not judged, the start debt is within {band:0.00} m of the bound"
+                        )
+                        : $"I20 {push}: intent {intent} not judged, the start debt is not past the bound"
+                );
+            else
+                Judge(
+                    "I20",
+                    p.Slid == slide.Value,
+                    $"{push}: {(p.Slid ? "slid" : "stepped")}, intent {intent}",
+                    slide.Value ? "slid" : "stepped",
+                    fails,
+                    notes,
+                    w
+                );
+        }
     }
 
     /// <summary>I16 over <paramref name="w"/>: the debt moved at most <paramref name="most"/> (0.02 m through a scripted

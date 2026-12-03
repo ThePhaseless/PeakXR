@@ -253,9 +253,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Every pack this step left on the ground removed (a pass starts with none lying near): those not there
     /// when the step began (<see cref="SnapshotItems"/> in the hand setup).</summary>
-    void ClearGroundPacks()
+    void ClearGroundPacks() => ClearGround<Backpack>();
+
+    /// <summary>Every <typeparamref name="T"/> this step left on the ground removed, as <see cref="ClearGroundPacks"/>.</summary>
+    void ClearGround<T>()
+        where T : Item
     {
-        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+        foreach (var b in Object.FindObjectsByType<T>(FindObjectsSortMode.None))
         {
             if (
                 b == null
@@ -294,6 +298,25 @@ internal sealed partial class SelfTestRunner
             Fail("the spawned pack has no Backpack");
         return pack;
     }
+
+    /// <summary>
+    /// vr.590's Worn wall part: how much farther out than <see cref="ToWall"/>'s 0.6 m the body stands. At the stand
+    /// the eye read 0.18-0.43 m from the face (0.43 where the body came to rest 0.18 m behind the stand, cause not
+    /// traced) and a resting hand sits 0.41 m ahead of the eye, inside the wall, where the close on the given Apple is a
+    /// climb by design (a holding hand climbs on a confirmed hold, <c>GripIntent.OnPress</c>). 0.55 m more puts that
+    /// hand 0.32-0.57 m out, past <see cref="GiveClear"/>, and keeps <see cref="WornHoldUp"/>'s grip in reach (#276).
+    /// </summary>
+    const float WornBack = 0.55f;
+
+    /// <summary>The least distance (m, along the wall's normal) from the face to vr.590's resting give hand. The grip's
+    /// hold probe reaches ClimbRadius 0.1 m plus 0.21 m of allowance along the eye-to-hand ray, which tilts down from
+    /// the rest pose: a hand 0.22 m out read Approach, one inside the face Grab (#276).</summary>
+    const float GiveClear = 0.3f;
+
+    /// <summary>The Worn part's wall hold this far above the body centre (m), about at eye height (the eye is 0.54 m
+    /// up): from <see cref="WornBack"/>'s eye 0.73-0.98 m out, the hold reads 0.69-0.94 m from the eye, inside a
+    /// player's 1 m reach (<see cref="MaxHandFromEye"/>).</summary>
+    const float WornHoldUp = 0.5f;
 
     /// <summary>A fresh <paramref name="prefab"/> on the back by the script (<c>Backpack.Wear</c>, Backpack.cs:51),
     /// no carry running.</summary>
@@ -2956,8 +2979,13 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
 
-            // Pass-out in Worn: the pack drops by the stand-in (solo only).
+            // Pass-out in Worn, and a Worn release in front: the pack drops by the stand-in (solo only), clear of the
+            // body and the ground, and rests near where it was let go (#257). The held-X drop's pack still lies where
+            // these drop, and a pack spawned into it was thrown out at 2.9-4.5 m/s: it goes first. So do the Apples
+            // the earlier drops left: a pass-out drops its Apple too, and one lay 0.7-1.1 m from each later spawn.
+            ClearGround<Item>();
             string passNote = "pass-out skipped (not solo)";
+            string passWhy = null;
             if (Photon.Pun.PhotonNetwork.PlayerList.Length <= 1)
             {
                 yield return GiveTo(b, apple);
@@ -2972,18 +3000,13 @@ internal sealed partial class SelfTestRunner
                 // The carrying hand in front, where a player holds the pack while the other points at its panel.
                 yield return MoveTo(a, () => HandFront(a), 0.5f);
                 yield return Wait(0.3f);
-                // Where the stand-in is drawn (its centre): the dropped pack spawns upright with its centre there
-                // (Core PackStrap.DropRoot), whatever the pose put the stand-in's root.
-                var standIn = GameObject.Find(StandInName);
-                var standAt =
-                    standIn != null && DrawnCentre(standIn, out var drawnAt) ? drawnAt
-                    : standIn != null ? standIn.transform.position
-                    : VRRig.Instance.Hand(a).position;
                 OnRestore(() =>
                 {
                     if (c != null && c.data.fullyPassedOut)
                         SandboxActions.Revive();
                 });
+                var passTrack = new DropTrack();
+                SandboxFeature.Driver.StartCoroutine(TrackDrop(PackIds(), passTrack, 6f));
                 if (!SandboxActions.PassOut())
                     passNote = "pass-out unavailable";
                 else
@@ -2993,27 +3016,69 @@ internal sealed partial class SelfTestRunner
                         5f,
                         "the pass-out in Worn did not drop the pack"
                     );
-                    yield return Wait(1f);
-                    Item lying = GroundPackNear(standAt, 2f);
+                    yield return WaitFor(() => passTrack.Done, 6f);
+                    var passFrom = Carrier.LastDropFrom;
                     SandboxActions.Revive();
                     yield return WaitFor(() => !c.data.passedOut && !c.data.fullyPassedOut, 6f);
                     if (!stepOk)
                         yield break;
-                    if (lying == null || Vector3.Distance(lying.Center(), standAt) > 1f)
-                    {
-                        Fail(
-                            lying == null
-                                ? "no pack on the ground after the pass-out: "
-                                    + GroundPacksNote(standAt)
-                                : F(
-                                    $"the pack lies {Vector3.Distance(lying.Center(), standAt):0.00} m from the stand-in"
-                                )
-                        );
-                        yield break;
-                    }
-                    passNote = F(
-                        $"pass-out dropped it {Vector3.Distance(lying.Center(), standAt):0.00} m from the stand-in"
+                    passWhy = DropVerdict(passTrack, passFrom, "pass-out", out passNote);
+                    Plugin.Log.LogInfo($"[selftest] vr.590 drop {passNote}");
+                }
+                yield return ClearBack();
+                ClearGround<Item>();
+                yield return StandUp(a);
+
+                // The normal release: a Worn carry let go in front of the chest drops the pack (CarryAct.Drop).
+                yield return WearNew(prefab);
+                if (!stepOk)
+                    yield break;
+                yield return GiveTo(b, apple);
+                yield return ShoulderGrip(a);
+                yield return UntilPack(
+                    () => WornCarry(c, a),
+                    2f,
+                    "the carry for the release is not Worn beside the Apple"
+                );
+                if (!stepOk)
+                    yield break;
+                var dropTrack = new DropTrack();
+                SandboxFeature.Driver.StartCoroutine(TrackDrop(PackIds(), dropTrack, 4f));
+                yield return SlowOpenAt(a, () => ChestFront());
+                yield return WaitFor(() => dropTrack.Done, 6f);
+                var dropWhy = DropVerdict(
+                    dropTrack,
+                    Carrier.LastDropFrom,
+                    "release in front",
+                    out var dropNote
+                );
+                Plugin.Log.LogInfo(
+                    $"[selftest] vr.590 drop {dropNote} (last act {Carrier.LastAct})"
+                );
+                passNote += "; " + dropNote;
+                if (Carrier.LastAct != CarryAct.Drop)
+                {
+                    Fail(
+                        $"the Worn release in front did not drop the pack (last act {Carrier.LastAct}): {PackNote()}{(passWhy != null ? "; " + passWhy : "")}"
                     );
+                    yield break;
+                }
+                yield return DropHeld();
+                ClearGround<Item>();
+                // Both hands open and at rest, as the pass-out part leaves them: the Apple's hand was still closed and
+                // the carrying one at the chest.
+                yield return OpenHands();
+                yield return StandUp(true);
+                yield return StandUp(false);
+                // Both drops judged once both ran, so a red pass-out still shows the release's reading.
+                if (passWhy != null || dropWhy != null)
+                {
+                    Fail(
+                        passWhy != null && dropWhy != null
+                            ? passWhy + "; " + dropWhy
+                            : passWhy ?? dropWhy
+                    );
+                    yield break;
                 }
             }
 
@@ -3034,7 +3099,19 @@ internal sealed partial class SelfTestRunner
         // goes to the wall again.
         // LetGoAll opens the grips but leaves the scripted hands where they were, in tracking space: back at the same
         // wall, the hand that gripped it is on the hold again, and GiveTo's close there climbed (the Apple fell, and
-        // the shoulder take-off read NotWhileClimbing). Both hands go to rest, and the body must not be climbing.
+        // the shoulder take-off read NotWhileClimbing). Both hands go to rest, and the body must not be climbing. The
+        // rest pose at ToWall's stand still lies 0.09-0.23 m inside the face, so the Worn part, which closes a resting
+        // hand on the given Apple, stands farther out (WornBack).
+        // The pack goes on before the wall goes up: WearNew spawns it 0.55 m ahead of the eye (GroundAhead), which at
+        // the wall lay 0.23-0.29 m inside the test wall's face. PhysX pushed it out into the body, which slid back
+        // 0.14-0.62 m from the stand, a different amount each time (#276). LetGoAll comes back to spawn, where the
+        // last part's wall can still stand ahead (PlaceWall keeps one until the next), so that wall goes first.
+        IEnumerator WearAwayFromWall()
+        {
+            SandboxActions.RemoveWall();
+            yield return WearNew(prefab);
+        }
+
         IEnumerator OffTheWall()
         {
             yield return OpenHands();
@@ -3050,14 +3127,14 @@ internal sealed partial class SelfTestRunner
         foreach (bool a in new[] { true, false })
         {
             bool b = !a;
+            yield return DropHeld();
+            yield return WearAwayFromWall();
             yield return ToWall();
             if (!wallReady)
                 yield break;
             yield return OffTheWall();
             if (!stepOk)
                 yield break;
-            yield return DropHeld();
-            yield return WearNew(prefab);
             yield return ShoulderGrip(a);
             yield return UntilPack(() => HeldCarry(c, a), 2f, "the take-off is not Held");
             if (!stepOk)
@@ -3085,13 +3162,26 @@ internal sealed partial class SelfTestRunner
             yield return ClearBack();
 
             // Worn: B's Apple goes into a pocket of the carried panel, then B grips the wall within the idle.
-            yield return ToWall();
+            yield return WearAwayFromWall();
+            yield return ToWall(back: WornBack);
             if (!wallReady)
                 yield break;
             yield return OffTheWall();
             if (!stepOk)
                 yield break;
-            yield return WearNew(prefab);
+            float giveOff = Vector3.Dot(
+                VRRig.Instance.Hand(b).position - wallFace.point,
+                Flat(wallFace.normal)
+            );
+            if (giveOff < GiveClear)
+            {
+                SetupFailed(
+                    F(
+                        $"the {Side(b)} hand at rest is {giveOff:0.00} m from the wall, under {GiveClear:0.00} m: its close on the given Apple would be a climb (eye {Vector3.Dot(EyeNow() - wallFace.point, Flat(wallFace.normal)):0.00} m, body {Vector3.Dot(c.Center - wallFace.point, Flat(wallFace.normal)):0.00} m from it)"
+                    )
+                );
+                yield break;
+            }
             yield return GiveTo(b, apple);
             if (!stepOk)
                 yield break;
@@ -3129,7 +3219,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             bool pocketable = prefab.UIData.canPocket;
-            yield return GripWall(b);
+            yield return GripWall(b, WornHoldUp);
             if (!stepOk)
                 yield break;
             if (Carrier.Presses != presses)
@@ -4091,6 +4181,184 @@ internal sealed partial class SelfTestRunner
         && c.player.backpackSlot.data.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var f)
             ? f.Value
             : 0f;
+
+    /// <summary>vr.590's carry drops (#257): over the first <see cref="DropFirstSteps"/> physics steps after it
+    /// spawns, the dropped pack moves no faster than <see cref="DropFirstSpeed"/> m/s (a pack spawned clear starts at
+    /// rest and falls, 0.33 m/s faster each step: 0.98 m/s by the third in every clean drop, and 2.3-3.3 m/s by steps
+    /// 7-10 when let go high, so only the first steps are judged; one spawned inside the body or the ground was thrown
+    /// out at 2.85-5.7 m/s on its first step). Its spawn box is cleared within <see cref="PackSpawn.MaxPush"/>, flat,
+    /// of the box where it was let go (the push out of the body, <see cref="Inventory.PackHold.LastDropFrom"/>), and
+    /// comes to rest within <see cref="DropSettle"/> of where it spawned.</summary>
+    const int DropFirstSteps = 3;
+    const float DropFirstSpeed = 1.5f;
+
+    /// <summary>How far, flat, the live pack's collider bounds may sit from the cleared box one physics step after the
+    /// spawn: a step at <see cref="DropFirstSpeed"/>, plus 0.03 m, the offset between the live bounds and the cached box
+    /// on every clean drop (0.020-0.030 m; a pack shoved on spawn read 0.105-0.132 m). Checks that the pack spawned
+    /// where the drop cleared, not only what the drop logged.</summary>
+    static float DropAtCleared => (DropFirstSpeed * Time.fixedDeltaTime) + 0.03f;
+
+    /// <summary>Half a pack's height (about 1 m): how far its centre moves, flat, when it tips over from upright
+    /// onto a side. Farther is a pack that slid or was thrown.</summary>
+    const float DropSettle = 0.5f;
+
+    /// <summary>A pack let go from the carry, followed from its spawn until it rests (<see cref="TrackDrop"/>).</summary>
+    sealed class DropTrack
+    {
+        public Backpack Pack;
+        public Vector3 Spawn;
+        public Vector3 Cleared;
+        public Vector3 Live;
+        public bool AnyLive;
+        public Vector3 Rest;
+        public float FirstSpeed;
+        public bool Rested;
+        public bool Done;
+        public readonly System.Text.StringBuilder Speeds = new();
+    }
+
+    /// <summary>Every Backpack in the scene now, by instance id: a drop's new pack is the one not in it.</summary>
+    static HashSet<int> PackIds()
+    {
+        var ids = new HashSet<int>();
+        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+            if (b != null)
+                ids.Add(b.GetInstanceID());
+        return ids;
+    }
+
+    /// <summary>Run beside the step (started before the drop): every physics step, the first new ground Backpack
+    /// not in <paramref name="before"/>; then its speed each step until it is still for 0.3 s (4 s at most).</summary>
+    static IEnumerator TrackDrop(HashSet<int> before, DropTrack t, float wait)
+    {
+        var tick = new WaitForFixedUpdate();
+        float end = Now + wait;
+        while (t.Pack == null && Now < end)
+        {
+            yield return tick;
+            foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+                if (
+                    b != null
+                    && b.itemState == ItemState.Ground
+                    && !before.Contains(b.GetInstanceID())
+                )
+                    t.Pack = b;
+        }
+        if (t.Pack == null || t.Pack.rig == null)
+        {
+            t.Done = true;
+            yield break;
+        }
+        t.Spawn = t.Pack.Center();
+        // The live pack's solid colliders against the box the drop cleared (ItemHoldInfo.PackDropFeet).
+        bool anyCol = false;
+        var live = default(Bounds);
+        foreach (var col in t.Pack.GetComponentsInChildren<Collider>())
+        {
+            if (col.isTrigger || !col.enabled)
+                continue;
+            if (!anyCol)
+                live = col.bounds;
+            else
+                live.Encapsulate(col.bounds);
+            anyCol = true;
+        }
+        var box = Inventory.PackHold.LastDropBox;
+        t.Cleared = box.center;
+        t.Live = live.center;
+        t.AnyLive = anyCol;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.590 drop spawn: root {t.Pack.transform.position} after the first step, live colliders {(anyCol ? F($"{live.min} to {live.max}") : "none")}, cleared box {box.min} to {box.max}; overlapping:{DropOverlaps(t.Pack)}"
+            )
+        );
+        float still = 0f;
+        int steps = 0;
+        float stop = Now + 4f;
+        while (t.Pack != null && Now < stop)
+        {
+            float v = t.Pack.rig.linearVelocity.magnitude;
+            if (steps < DropFirstSteps)
+                t.FirstSpeed = Mathf.Max(t.FirstSpeed, v);
+            if (steps < 12)
+                t.Speeds.Append(t.Speeds.Length > 0 ? " " : "").Append(F($"{v:0.00}"));
+            steps++;
+            still = v < 0.05f ? still + Time.fixedDeltaTime : 0f;
+            if (still >= 0.3f)
+            {
+                t.Rested = true;
+                break;
+            }
+            yield return tick;
+        }
+        if (t.Pack != null)
+            t.Rest = t.Pack.Center();
+        t.Done = true;
+    }
+
+    /// <summary>Every collider outside <paramref name="pack"/> that one of its solid colliders sits in, with the depth
+    /// and whether it is the local character's: what shoved a drop that starts fast (#257).</summary>
+    static string DropOverlaps(Backpack pack)
+    {
+        var sb = new System.Text.StringBuilder();
+        var me = Character.localCharacter;
+        foreach (var own in pack.GetComponentsInChildren<Collider>())
+        {
+            if (own.isTrigger || !own.enabled)
+                continue;
+            foreach (var other in Physics.OverlapBox(own.bounds.center, own.bounds.extents))
+            {
+                if (other.isTrigger || other.transform.IsChildOf(pack.transform))
+                    continue;
+                if (
+                    !Physics.ComputePenetration(
+                        own,
+                        own.transform.position,
+                        own.transform.rotation,
+                        other,
+                        other.transform.position,
+                        other.transform.rotation,
+                        out _,
+                        out float depth
+                    )
+                )
+                    continue;
+                bool body = me != null && other.transform.IsChildOf(me.transform);
+                sb.Append(
+                    F(
+                        $" {other.name}<{other.transform.root.name}>{(body ? " body" : "")} {depth:0.000} m;"
+                    )
+                );
+            }
+        }
+        return sb.Length > 0 ? sb.ToString() : " none";
+    }
+
+    /// <summary>A drop's judge line: null when it passes, else why. <paramref name="from"/> is the box's centre where
+    /// it was let go (<see cref="Inventory.PackHold.LastDropFrom"/>).</summary>
+    static string DropVerdict(DropTrack t, Vector3 from, string what, out string note)
+    {
+        note =
+            t.Pack == null
+                ? F($"{what}: no new pack")
+                : F(
+                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from where it was let go, live {FlatDistance(t.Live, t.Cleared):0.000} m from the cleared box after the first step, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
+                );
+        if (t.Pack == null)
+            return note + ": " + GroundPacksNote(from);
+        bool ok =
+            t.FirstSpeed <= DropFirstSpeed
+            && t.Rested
+            && FlatDistance(t.Cleared, from) <= PackSpawn.MaxPush + PackSpawn.PushStep
+            && t.AnyLive
+            && FlatDistance(t.Live, t.Cleared) <= DropAtCleared
+            && FlatDistance(t.Rest, t.Spawn) <= DropSettle;
+        return ok
+            ? null
+            : F(
+                $"{note} (limits {DropFirstSpeed:0.0} m/s, cleared within {PackSpawn.MaxPush:0.00} m, live within {DropAtCleared:0.000} m of it, at rest within {DropSettle:0.00} m of the spawn)"
+            );
+    }
 
     /// <summary>The centre of <paramref name="root"/>'s enabled renderers' world bounds.</summary>
     static bool DrawnCentre(GameObject root, out Vector3 centre)

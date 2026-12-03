@@ -123,6 +123,35 @@ internal static class LocomotionInput
     /// <summary>A stance push this update, not its settle: the pivot holds its queue only then.</summary>
     internal static bool StancePushing { get; private set; }
 
+    /// <summary>A stance push this update that peers see as a slide (<see cref="StanceWalk.Slides"/>, #50): the sync
+    /// sends the input without the stance's share.</summary>
+    internal static bool StanceSlides => StancePushing && Stance.Slides;
+
+    /// <summary>The current or last push reached peers as a step (<see cref="StanceWalk.PushStepped"/>; self-test: I20
+    /// and the MP window's <c>slid</c>).</summary>
+    internal static bool StancePushStepped => Stance.PushStepped;
+
+    /// <summary>The push-start debt (m, world) past which a push steps for peers (<see cref="StanceWalk.SlideBound"/>).</summary>
+    internal static float StanceSlideBound => Stance.SlideBound;
+
+    /// <summary>The local character's syncer, cached once per character: <see cref="LocomotionPatches.SyncInput"/>
+    /// rewrites only its data, never a zombie's or bot's the host also owns.</summary>
+    internal static CharacterSyncer LocalSyncer { get; private set; }
+
+    private static Character syncOwner;
+
+    // The last Apply's movement input without the stance's share, and whether its push slides (#50).
+    private static bool slideSync;
+    private static Vector2 slideSyncInput;
+
+    /// <summary>The movement input to sync while a sliding stance push runs (#50). False when none runs, or when
+    /// <see cref="Apply"/> went stale, so the sync then sends the real input: peers see a stride, never a hidden walk.</summary>
+    internal static bool SlideSync(out Vector2 sent)
+    {
+        sent = slideSyncInput;
+        return slideSync && Time.frameCount - lastFrame <= 1;
+    }
+
     /// <summary>The rig yaw <see cref="RigDriver.StanceDebt"/> was last measured at, so the walk turns its references
     /// with each rig turn (<see cref="StanceWalk.Turn"/>).</summary>
     private static float lastDebtYaw;
@@ -345,6 +374,12 @@ internal static class LocomotionInput
     {
         float dt = Time.deltaTime;
         lastFrame = Time.frameCount;
+        slideSync = false;
+        if (c != syncOwner)
+        {
+            syncOwner = c;
+            LocalSyncer = c.GetComponent<CharacterSyncer>();
+        }
         bool dominantLeft = VRInput.LeftHanded;
         var item = c.data.currentItem;
 
@@ -408,6 +443,8 @@ internal static class LocomotionInput
             return;
         }
 
+        slideSyncInput = ToUnity(MoveInput.Combine(Num2(input.movementInput), move));
+        slideSync = room != NVector2.Zero && StanceSlides;
         input.movementInput = ToUnity(
             MoveInput.Combine(Num2(input.movementInput), MoveInput.Combine(move, room))
         );
@@ -508,6 +545,7 @@ internal static class LocomotionInput
         StickMove = 0f;
         Coast.Reset();
         StancePushing = false;
+        slideSync = false;
         haveDebtYaw = false;
         lastOwn = false;
         StanceRestAhead = Vector3.zero;
@@ -571,6 +609,7 @@ internal static class LocomotionInput
             lastHeld = 0f;
             Coast.Reset();
             StancePushing = false;
+            slideSync = false;
             lastOwn = false;
             Own.Reset();
             RigDriver.StanceWalking = false;
