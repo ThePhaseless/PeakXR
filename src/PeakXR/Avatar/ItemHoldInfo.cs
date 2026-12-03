@@ -1958,9 +1958,13 @@ internal sealed class ItemHoldInfo
             result.Shift = ShiftFor(fistR, rightGap, result.Plane);
             result.PlaneDepth = PlaneDepth(result.Plane, result.Shift);
         }
-        // A mirror that puts the item into the left forearm past the limit (the knights on their mirrored plane, #254):
-        // the hold moves off the forearm, the plane kept, as far as the fist may go (Core LeftHold.Clear).
-        if (result.PlaneDepth > limit)
+        // A mirror that puts the item into the left forearm past the limit (the knights on their mirrored plane, #254),
+        // or deeper than the right forearm by more than LeftHold.ForearmMatch (Bandages' uneven surface, #254): the
+        // hold moves off the forearm, the plane kept, as far as the fist may go (Core LeftHold.Clear).
+        // A NaN depth (nothing to measure) compares false and refuses nothing.
+        float depthR = DepthAt(armRight, gripR, s);
+        float clearTo = LeftHold.ClearLimit(limit, depthR);
+        if (result.PlaneDepth > clearTo)
         {
             var mirror = result.Mirror;
             var armMid = mirror.Reflect(armRight[HoldGuard.ForearmSamples / 2]) + result.Shift.N();
@@ -1978,12 +1982,12 @@ internal sealed class ItemHoldInfo
                             s
                         ),
                     rightDrawn,
-                    limit,
+                    clearTo,
                     out bool met
                 );
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar] left hold {item.name} x{s:0.00}: {result.Plane} reaches {result.PlaneDepth:0.000} m into the forearm (limit {limit:0.000}); {(met ? $"moved {(cleared - result.Shift.N()).Length():0.000} m off it" : $"no move up to {LeftHold.ClearMax:0.00} m keeps the fist on the item")}"
+                        $"[avatar] left hold {item.name} x{s:0.00}: {result.Plane} reaches {result.PlaneDepth:0.000} m into the forearm, past {clearTo:0.000} (guard {limit:0.000}, right hold {depthR:0.000}); {(met ? $"moved {(cleared - result.Shift.N()).Length():0.000} m off it" : $"no move up to {LeftHold.ClearMax:0.00} m keeps the fist on the item")}"
                     )
                 );
                 if (met)
@@ -2010,19 +2014,14 @@ internal sealed class ItemHoldInfo
             }
         }
         // After Clear: a left mirror it moved off the forearm keeps the move (A9 judges the hold as drawn).
-        if (useMove)
+        if (useMove && (depthR > limit || result.PlaneDepth > limit))
         {
-            // A NaN depth (nothing to measure) compares false and refuses nothing.
-            float depthR = DepthAt(armRight, gripR, s);
-            if (depthR > limit || result.PlaneDepth > limit)
-            {
-                Plugin.Log.LogInfo(
-                    $"[avatar] grip move {item.name} dropped: forearm x{s:0.00} R {depthR:0.000} L {result.PlaneDepth:0.000} m against the limit {limit:0.000}; the game's grip stays"
-                );
-                var game = MeasureFit(s, false);
-                game.MoveDropped = true;
-                return game;
-            }
+            Plugin.Log.LogInfo(
+                $"[avatar] grip move {item.name} dropped: forearm x{s:0.00} R {depthR:0.000} L {result.PlaneDepth:0.000} m against the limit {limit:0.000}; the game's grip stays"
+            );
+            var game = MeasureFit(s, false);
+            game.MoveDropped = true;
+            return game;
         }
         // Kept once the move stands: a dropped move's own fit decides the game grip's plane.
         // Only a plane read wholly on the item's own source: one decided while a live part with no spheres sent some

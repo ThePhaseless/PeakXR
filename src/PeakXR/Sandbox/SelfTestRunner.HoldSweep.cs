@@ -939,7 +939,7 @@ internal sealed partial class SelfTestRunner
         if (
             rig == null
             || rightRig == null
-            || !DrawnArm(c, left, out _, out var fore, out var hand)
+            || !DrawnArm(c, left, out var upper, out var fore, out var hand)
         )
             return Judged(r, "no drawn arm or hand rig");
         // Every gap reads the drawn surface as the hold does; a table item's reading that fell back keeps its reason.
@@ -959,6 +959,16 @@ internal sealed partial class SelfTestRunner
         var elbow = DrawnHands.DrawnBone(fore.transform);
         rig.ControllerToBone(out var lp, out var lr);
         fist = tip.position - tip.rotation * (Quaternion.Inverse(lr) * lp) * DrawnHands.Factor;
+        // Diagnostics only (#254: ScoutsHonor's drawn hand bone turned about a fixed fist and its elbow moved run to
+        // run): the drawn bone off the controller's, and the drawn elbow off the shoulder-hand line in the body frame.
+        var ctrl = vr != null ? vr.Hand(left) : null;
+        float handTurn =
+            ctrl != null ? Quaternion.Angle(tip.rotation, ctrl.rotation * lr) : float.NaN;
+        var shoulder = DrawnHands.DrawnBone(upper.transform).position;
+        var bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+        var elbowOff = bodyFrame.InverseTransformDirection(
+            elbow.position - (shoulder + tip.position) * 0.5f
+        );
 
         // Levitation: the drawn fist off the drawn item, against the game's own fist: where the controller's origin
         // sits in the game's right hold, Hand_R on the hand bone, before any front or barrel turn. The game's preview
@@ -1140,11 +1150,77 @@ internal sealed partial class SelfTestRunner
         var read = Judged(
             r,
             F(
-                $"surface {info.SurfaceSource}{(fellBack ? ", colliders this frame: " + offTable : "")}; collider gap {colliderGap:0.000} m, forearm depth {radius - colliderClear:0.000}, wrist {colliderWrist:0.000}, nearest ({colliderLocal.x:0.000}, {colliderLocal.y:0.000}, {colliderLocal.z:0.000}); head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest surface ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out at x{LeftPlaneCache.DecideScale:0.00} {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}"
+                $"surface {info.SurfaceSource}{(fellBack ? ", colliders this frame: " + offTable : "")}; collider gap {colliderGap:0.000} m, forearm depth {radius - colliderClear:0.000}, wrist {colliderWrist:0.000}, nearest ({colliderLocal.x:0.000}, {colliderLocal.y:0.000}, {colliderLocal.z:0.000}); head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest surface ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out at x{LeftPlaneCache.DecideScale:0.00} {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}; hand turn {handTurn:0.0} deg, elbow f {elbowOff.z:0.000} r {elbowOff.x:0.000} u {elbowOff.y:0.000} m off the shoulder-hand line, {ForearmContact(item, fore, hand)}"
             )
         );
         read.Fallback = fellBack ? offTable : null;
         return read;
+    }
+
+    /// <summary>Whether the held item's solid colliders overlap the forearm's or hand's ragdoll colliders, the deepest
+    /// overlap, and whether physics ignores those pairs (all pairs when none overlap): a diagnostic for a drawn arm
+    /// that moves run to run about a fixed fist (#254, ScoutsHonor). Read as ArmDiag's arm-chain contact does, plus
+    /// the held item's excluded layers (Item.cs:724-727).</summary>
+    static string ForearmContact(Item item, Bodypart fore, Bodypart hand)
+    {
+        float deepest = 0f;
+        bool overlap = false,
+            allIgnored = true,
+            overlapIgnored = true;
+        if (item.colliders != null)
+            foreach (var part in new[] { fore, hand })
+            foreach (var own in part.GetComponentsInChildren<Collider>())
+            {
+                if (!own.enabled || own.isTrigger || own.attachedRigidbody != part.Rig)
+                    continue;
+                foreach (var col in item.colliders)
+                {
+                    if (
+                        col == null
+                        || !col.enabled
+                        || col.isTrigger
+                        || !col.gameObject.activeInHierarchy
+                    )
+                        continue;
+                    bool ignored =
+                        Physics.GetIgnoreCollision(own, col)
+                        || Physics.GetIgnoreLayerCollision(
+                            own.gameObject.layer,
+                            col.gameObject.layer
+                        )
+                        || Excludes(own, col)
+                        || Excludes(col, own);
+                    allIgnored &= ignored;
+                    if (
+                        !Physics.ComputePenetration(
+                            own,
+                            own.transform.position,
+                            own.transform.rotation,
+                            col,
+                            col.transform.position,
+                            col.transform.rotation,
+                            out _,
+                            out float depth
+                        )
+                    )
+                        continue;
+                    overlap = true;
+                    overlapIgnored &= ignored;
+                    deepest = Mathf.Max(deepest, depth);
+                }
+            }
+        return F(
+            $"forearm contact {(overlap ? F($"yes {deepest:0.000} m") : "no")} (ignored {((overlap ? overlapIgnored : allIgnored) ? "yes" : "no")})"
+        );
+    }
+
+    /// <summary>Whether <paramref name="a"/>'s or its rigidbody's excluded layers hold <paramref name="b"/>'s layer.</summary>
+    static bool Excludes(Collider a, Collider b)
+    {
+        int mask = a.excludeLayers;
+        if (a.attachedRigidbody != null)
+            mask |= a.attachedRigidbody.excludeLayers;
+        return (mask & (1 << b.gameObject.layer)) != 0;
     }
 
     static SweepHold Judged(HoldReading r, string extra)

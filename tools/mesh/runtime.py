@@ -1,6 +1,8 @@
 """Offline copy of ItemHoldInfo.MeasureFit's left-hold fit, and readings of a hold on any gap source.
 Constants and rules mirror src/PeakXR.Core/LeftHold.cs, HoldGuard.cs, GripFit.cs, GripMove.cs, ItemMirror.cs,
-HoldSweep.cs and src/PeakXR/Avatar/ItemHoldInfo.cs (MeasureFit, MovedRotation, MoveShift, CloseIn) at 9681e3e5.
+HoldSweep.cs and src/PeakXR/Avatar/ItemHoldInfo.cs (MeasureFit, MovedRotation, MoveShift, CloseIn) at 9681e3e5,
+plus batch 7's clear limit (LeftHold.ClearLimit, #254): a left hold clears to the lower of the guard limit and the
+right hold's depth plus FOREARM_MATCH.
 
 A gap source is what Gap reads: "colliders" (the prefab's active colliders, today's runtime), "table" (the
 drawn-surface spheres from surfaces.py --dump, the runtime on #261; an item without a full entry reads its colliders,
@@ -19,6 +21,7 @@ JUDGE_MAX_DEPTH, DEPTH_SLACK = 0.02, 0.01
 TOL, NEAR_TOL, MARGIN = 0.01, 0.02, 0.02
 LONG_RATIO, FRONT_ASYM = 1.15, 0.06
 CLEAR_MAX, CLEAR_STEP, CLEAR_GAP = 0.08, 0.005, 0.02
+FOREARM_MATCH = 0.015  # LeftHold.ForearmMatch
 CLOSE_IN_GAP, CLOSE_IN_EXCESS, WRIST_CLEAR, FOREARM_GRACE = 0.03, 0.02, 0.005, 0.005
 DECIDE_SCALE = 0.75  # LeftPlaneCache.DecideScale: the plane is chosen at this drawn size and kept at every size
 CLOSE_IN = {"ScoutsHonor", "ScoutmasterSoul", "Stone", "ClimbingChalk", "C_Pawn B", "C_Pawn W", "C_Pawn_m Variant", "C_Knight", "ScoutCookies_Vanilla"}
@@ -478,8 +481,12 @@ class Item:
             mirror = named if named is not None else Plane(*NAMED[self.name])
         shift = shift_across(mirror)
         depth = depth_across(mirror, shift)
+        # LeftHold.ClearLimit: a NaN on either side keeps the guard limit.
+        depthR = self.depth_at(armR, gripR, s)
+        clear_to = lim if np.isnan(lim) or np.isnan(depthR) else min(lim, depthR + FOREARM_MATCH)
+        self.clear_to = clear_to
         cleared = None
-        if depth > lim:
+        if depth > clear_to:
             mid = mirror.reflect(armR[FOREARM_N // 2]) + shift
             off = mid - centre
             if off @ off > 1e-8:
@@ -490,7 +497,7 @@ class Item:
                     k += 1
                     if self.drawn_gap(mirror.reflect(fistR) + v, mirror.reflect(gripR) + v, s) > rightDrawn + CLEAR_GAP:
                         continue
-                    if not depth_across(mirror, v) > lim:
+                    if not depth_across(mirror, v) > clear_to:
                         cleared = v
                         break
                 if cleared is not None:
@@ -503,7 +510,6 @@ class Item:
                 named_problem = ", ".join(x for x in ("turns its far end round" if turns else "",
                                                       f"reaches {depth:.3f} m into the forearm (limit {lim:.3f})" if deep else "") if x)
         if use_move:
-            depthR = self.depth_at(armR, gripR, s)
             if depthR > lim + allow or depth > lim + allow:
                 r = self.fit(unlisted, named, use_move=False, allowance=allowance)
                 r[2]["move_dropped"] = True
@@ -522,9 +528,9 @@ class Item:
         return mirror, shift, info
 
     def clear(self, mirror, shift):
-        """LeftHold.Clear for a plane whose depth passes the limit, as the runtime runs it."""
+        """LeftHold.Clear for a plane whose depth passes the clear limit (LeftHold.ClearLimit), as the runtime runs it."""
         depth = self.depth_across(mirror, shift)
-        if not depth > self.lim:
+        if not depth > self.clear_to:
             return shift, False
         mid = mirror.reflect(self.armR[FOREARM_N // 2]) + shift
         off = mid - self.centre
@@ -535,7 +541,7 @@ class Item:
             k += 1
             if self.drawn_cgap(mirror.reflect(self.fistR) + v, mirror.reflect(self.gripR) + v) > self.rightDrawn + CLEAR_GAP:
                 continue
-            if not self.depth_across(mirror, v) > self.lim:
+            if not self.depth_across(mirror, v) > self.clear_to:
                 return v, True
         return shift, False
 
