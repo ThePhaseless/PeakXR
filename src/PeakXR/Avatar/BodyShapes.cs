@@ -89,9 +89,22 @@ internal sealed class BodyShapes
         return n;
     }
 
+    /// <summary>The head's largest rig capsule at its current pose and real radius (no eye reach), false before the
+    /// ragdoll is ready or when it is gone or disabled: the pivot's piece sweep casts it (#196).</summary>
+    internal bool Head(out BodyShape shape)
+    {
+        shape = default;
+        if (torso == null && !Build())
+            return false;
+        if (!Usable(head))
+            return false;
+        shape = Shape(head, null, true);
+        return true;
+    }
+
     private static bool Usable(CapsuleCollider col) => col != null && col.enabled && !col.isTrigger;
 
-    private static BodyShape Shape(CapsuleCollider col, Vector3? eye, bool clearsLine)
+    internal static BodyShape Shape(CapsuleCollider col, Vector3? eye, bool clearsLine)
     {
         var t = col.transform;
         var s = t.lossyScale;
@@ -181,7 +194,7 @@ internal sealed class BodyShapes
 
     /// <summary>The enabled, solid rig capsules that are direct children of <paramref name="part"/>; a child that is
     /// itself a bodypart (a nested limb) is skipped.</summary>
-    private static void Own(Bodypart part, List<CapsuleCollider> into)
+    internal static void Own(Bodypart part, List<CapsuleCollider> into)
     {
         var t = part.transform;
         for (int i = 0; i < t.childCount; i++)

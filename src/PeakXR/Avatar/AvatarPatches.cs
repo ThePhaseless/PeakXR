@@ -770,8 +770,13 @@ internal static class AvatarPatches
         internal static readonly BodyTurn Turn = new();
         private static readonly RaycastHit[] SweepHits = new RaycastHit[32];
 
-        /// <summary>How far behind the body the piece's sweep starts: a torso already pressed into a wall starts inside
-        /// it, and start overlaps were not counted as in the way (vr.309-wall).</summary>
+        /// <summary>The head cast's hits in <see cref="Swept"/>, apart from <see cref="SweepHits"/> so the trace and the
+        /// refusal line can name which cast hit (#196).</summary>
+        private static readonly RaycastHit[] HeadHits = new RaycastHit[32];
+
+        /// <summary>How far behind the body both of the piece's casts (the hip-to-torso capsule and the head's) start:
+        /// a part already pressed into a wall starts inside it, and start overlaps were not counted as in the way
+        /// (vr.309-wall).</summary>
         private const float SweepBackoff = 0.05f;
         private static float pieceRefusalLoggedAt = float.NegativeInfinity;
         private static int pieceRefusalsUnlogged;
@@ -779,6 +784,10 @@ internal static class AvatarPatches
         private static int turnRefusalsUnlogged;
         private static Character radiusOf;
         private static float torsoRadius;
+
+        // shortcut: the head capsule is found once per character; a ragdoll rebuild that destroys or disables it skips the head cast until the character changes, rebuild here if rigs ever rebuild mid-life.
+        private static Character shapesOf;
+        private static BodyShapes shapes;
 
         internal static Vector3 Level(System.Numerics.Vector2 v) => new(v.X, 0f, v.Y);
 
@@ -1027,7 +1036,7 @@ internal static class AvatarPatches
         /// as it moves nothing a controller holds. A queue held for a stance push lands no piece, so it is left as it
         /// is. While <c>RigDriver.TraceEveryStepUntil</c> is live, each call logs a <c>pivot-ground</c> line with the
         /// game's normal, the guard's hits, the heights the piece and the rigid turn give the feet, and the piece
-        /// sweep's hits (#196).</summary>
+        /// sweep's hits, the hip-to-torso cast's and the head's (#196).</summary>
         /// <param name="snap">The rig snapped on this step (<see cref="BodyPivot.PosesLegs"/>): on a slope the legs
         /// take the new facing's shape, and the lower turn is skipped.</param>
         /// <param name="rigid">The rigid turn wrote the pose on this step, the piece with it.</param>
@@ -1057,6 +1066,7 @@ internal static class AvatarPatches
             var hits = landed ? LedgeRays(feet, piece, maxAngle) : default;
             string why = null;
             sweepCount = -1;
+            headCount = -1;
             if (landed && !LedgeGuard.CanStand(feet.N(), game, piece, hits, maxAngle, out why))
             {
                 StanceCounters.CountLedgeRefusal();
@@ -1070,7 +1080,10 @@ internal static class AvatarPatches
                 why =
                     Time.time - pieceRefusalLoggedAt < 0.5f
                         ? "the sweep hit something"
-                        : "the sweep hit " + BlockerText(SweepBackoff);
+                        : "the "
+                            + (blockerHits == HeadHits ? "head's" : "body's")
+                            + " sweep hit "
+                            + BlockerText(SweepBackoff);
                 StanceCounters.CountSweepRefusal();
             }
             // Read before the turn's own sweep reuses the buffer (#196: vr.309d drew pieces into its wall with no
@@ -1740,7 +1753,7 @@ internal static class AvatarPatches
                 HelperFunctions.AllPhysicalExceptCharacter,
                 QueryTriggerInteraction.Ignore
             );
-            return Blocks(count, item);
+            return Blocks(SweepHits, count, item);
         }
 
         /// <summary>One body's rigid turn plus <paramref name="move"/>, written to <c>Rigidbody.position</c>/<c>rotation</c>
@@ -1943,7 +1956,11 @@ internal static class AvatarPatches
         /// <summary>The sweep: a capsule from the hip to the torso with the torso's radius along the
         /// piece, started <see cref="SweepBackoff"/> behind the body and cast 0.02 m past the piece, on
         /// <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23), which leaves out the body's own
-        /// parts. Colliders it still starts inside and the held item are not in the way.</summary>
+        /// parts, then the head's own largest rig capsule at its pose and radius (<see cref="BodyShapes.Head"/>) with
+        /// the same backoff, mask, reach and rule. The hip-to-torso cast runs along the body's axis with the head's
+        /// radius (<see cref="TorsoRadius"/> reads the first capsule under Torso, the head's) and starts inside a wall
+        /// the hip is 0.29 m from, while the head itself, high and forward, would hit it (#196). Colliders a cast still
+        /// starts inside and the held item are not in the way.</summary>
         private static bool Swept(Character c, Vector3 move)
         {
             var hip = c.refs.hip;
@@ -1970,12 +1987,35 @@ internal static class AvatarPatches
             );
             sweepCount = count;
             sweepLength = distance + 0.02f;
-            return Blocks(count, item);
+            if (Blocks(SweepHits, count, item))
+                return true;
+            if (shapesOf != c)
+            {
+                shapes = new BodyShapes(c);
+                shapesOf = c;
+            }
+            if (!shapes.Head(out var head))
+                return false;
+            headCount = Physics.CapsuleCastNonAlloc(
+                head.A.U() - dir * SweepBackoff,
+                head.B.U() - dir * SweepBackoff,
+                head.Radius,
+                dir,
+                HeadHits,
+                distance + SweepBackoff + 0.02f,
+                HelperFunctions.AllPhysicalExceptCharacter,
+                QueryTriggerInteraction.Ignore
+            );
+            return Blocks(HeadHits, headCount, item);
         }
 
         /// <summary>The piece sweep's hit count from this step's <see cref="Swept"/>, -1 when it cast nothing (no
         /// piece, the ledge guard refused, no hip or torso).</summary>
         private static int sweepCount = -1;
+
+        /// <summary>The head cast's hit count from this step's <see cref="Swept"/>, -1 when it cast nothing (the body's
+        /// cast refused, or no head capsule).</summary>
+        private static int headCount = -1;
 
         /// <summary>How far past the body the last piece sweep reached (m): a 0-hit sweep shorter than the gap to a wall
         /// could not have seen it.</summary>
@@ -1984,7 +2024,7 @@ internal static class AvatarPatches
         /// <summary>The piece sweep's hits for the <c>pivot-ground</c> trace (#196): its reach past the body, then
         /// every collider (a cast's hits come unordered) with its layer and how far along the move it lies from the
         /// body, <c>inside</c> for one the cast starts in (never in the way), the held item marked, and the hit that
-        /// refused the piece.</summary>
+        /// refused the piece; then the head cast's hits the same way, when it ran.</summary>
         private static string SweepText(Character c)
         {
             if (sweepCount < 0)
@@ -1997,9 +2037,28 @@ internal static class AvatarPatches
                     $"sweep {sweepCount} hits over {sweepLength:0.000} m"
                 )
             );
-            for (int i = 0; i < sweepCount; i++)
+            AppendHits(text, SweepHits, sweepCount, item);
+            if (headCount == HeadHits.Length)
+                text.Append("; head sweep full");
+            else if (headCount >= 0)
             {
-                var hit = SweepHits[i];
+                text.Append(System.FormattableString.Invariant($"; head sweep {headCount} hits"));
+                AppendHits(text, HeadHits, headCount, item);
+            }
+            return text.ToString();
+        }
+
+        /// <summary>One cast's hits for <see cref="SweepText"/>, with the refusing hit when it is this cast's.</summary>
+        private static void AppendHits(
+            System.Text.StringBuilder text,
+            RaycastHit[] hits,
+            int count,
+            Rigidbody item
+        )
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var hit = hits[i];
                 text.Append(i == 0 ? ": " : ", ");
                 text.Append(
                     hit.collider == null
@@ -2018,34 +2077,41 @@ internal static class AvatarPatches
                 if (item != null && hit.rigidbody == item)
                     text.Append(" (item)");
             }
-            if (blocker >= 0)
+            if (blocker >= 0 && blockerHits == hits)
                 text.Append(System.FormattableString.Invariant($"; refused on hit {blocker}"));
-            return text.ToString();
         }
 
-        /// <summary>Whether the cast's <paramref name="count"/> hits in <see cref="SweepHits"/> hold something in the
-        /// way: a hit past the start that is not the held <paramref name="item"/>.</summary>
-        private static bool Blocks(int count, Rigidbody item)
+        /// <summary>Whether the cast's <paramref name="count"/> hits in <paramref name="hits"/> hold something in the
+        /// way: a hit past the start that is not the held <paramref name="item"/>. A refusal keeps
+        /// <paramref name="hits"/> as <see cref="blockerHits"/>.</summary>
+        private static bool Blocks(RaycastHit[] hits, int count, Rigidbody item)
         {
             // A full buffer may have dropped the real blocker behind start-overlaps: refuse rather than land blind.
             blocker = -1;
-            if (count == SweepHits.Length)
+            if (count == hits.Length)
+            {
+                blockerHits = hits;
                 return true;
+            }
             for (int i = 0; i < count; i++)
             {
-                var hit = SweepHits[i];
+                var hit = hits[i];
                 if (hit.distance > 0f && (item == null || hit.rigidbody != item))
                 {
                     blocker = i;
+                    blockerHits = hits;
                     return true;
                 }
             }
             return false;
         }
 
-        /// <summary>The hit in <see cref="SweepHits"/> that made the last <see cref="Blocks"/> refuse, -1 for a full
+        /// <summary>The hit in <see cref="blockerHits"/> that made the last <see cref="Blocks"/> refuse, -1 for a full
         /// buffer.</summary>
         private static int blocker = -1;
+
+        /// <summary>The buffer of the cast that last refused: <see cref="SweepHits"/> or <see cref="HeadHits"/>.</summary>
+        private static RaycastHit[] blockerHits = SweepHits;
 
         /// <summary>What the last refusing sweep hit, for the refusal line (vr.307's slope, #169).
         /// <paramref name="backoff"/> is how far behind the moving part the sweep started, so the distance reads
@@ -2054,7 +2120,7 @@ internal static class AvatarPatches
         {
             if (blocker < 0)
                 return "something (a full hit buffer)";
-            var hit = SweepHits[blocker];
+            var hit = blockerHits[blocker];
             return hit.collider == null
                 ? "something"
                 : System.FormattableString.Invariant(
@@ -2063,7 +2129,7 @@ internal static class AvatarPatches
         }
 
         // shortcut: the torso's capsule radius, 0.15 m when it has none; read a box or sphere if a rig ever lacks one.
-        private static float TorsoRadius(Character c, Bodypart torso)
+        internal static float TorsoRadius(Character c, Bodypart torso)
         {
             if (radiusOf != c)
             {
