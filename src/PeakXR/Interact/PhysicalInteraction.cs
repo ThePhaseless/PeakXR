@@ -1034,7 +1034,7 @@ internal static class PhysicalInteraction
                 && Inventory.PackPanel.Instance.HandAct(hand.Left)
                     is Inventory.RowAct.Take
                         or Inventory.RowAct.Wear,
-            NearHeldItem = d.HeldGap <= HeldSurfaceReach,
+            NearHeldItem = d.HeldGap <= HeldBodyJoinReach,
             AtSecondGrip = holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t)),
             BodyClimbing =
                 c.data.isClimbing || !GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded),
@@ -1213,7 +1213,7 @@ internal static class PhysicalInteraction
         );
         if (!float.IsPositiveInfinity(d.HeldGap))
             LastGripNote += System.FormattableString.Invariant(
-                $", held surface {d.HeldGap:0.000} m as drawn (joins within {HeldSurfaceReach:0.00}), measured to {HeldItemScale.ToVisual(item, d.HeldGapPoint):F3} (game size {d.HeldGapPoint:F3}) from the controller {pos:F3}, item at {item.transform.position:F3} turned {item.transform.eulerAngles:F1} drawn x{HeldItemScale.Factor(item):0.00} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand"
+                $", held surface {d.HeldGap:0.000} m as drawn (joins within {HeldBodyJoinReach:0.00}), measured to {HeldItemScale.ToVisual(item, d.HeldGapPoint):F3} (game size {d.HeldGapPoint:F3}) from the controller {pos:F3}, item at {item.transform.position:F3} turned {item.transform.eulerAngles:F1} drawn x{HeldItemScale.Factor(item):0.00} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand"
             );
         Diagnostics.DebugLog.GripNote(hand.Left, LastGripNote);
         if (d.Pointed && target is Item pointed)
@@ -2403,6 +2403,11 @@ internal static class PhysicalInteraction
 
     /// <summary>How close (metres) to the held item's surface a free hand counts as on it.</summary>
     private const float HeldSurfaceReach = 0.2f;
+
+    /// <summary>How close (metres, as drawn) to the held item's body a closing free hand joins it: the controller
+    /// must be at the surface, not just near it, or a relaxed fist beside a big item (BingBong, 0.18 m off) joined
+    /// it (#255, owner's call).</summary>
+    private const float HeldBodyJoinReach = 0.1f;
 
     /// <summary>How close (metres) to the held item's off-hand grip a free hand takes it.</summary>
     private const float SecondGripReach = 0.25f;

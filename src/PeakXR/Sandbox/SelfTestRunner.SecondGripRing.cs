@@ -249,9 +249,9 @@ internal sealed partial class SelfTestRunner
         Expect("far again", false, SecondGripRing.HideBeyond);
 
         // Busy: a hand closed 0.9 m out, clear of the item's body (run 1: closed at its rest beside the body, it
-        // joined), and brought in shows nothing; open, it is free again. An item whose body still reaches 0.9 m out
-        // (run 2: BingBong in the left hand) takes that grip as a join. Whether its drawn body really is at the hand
-        // there is under study (#255): the case is not judged, and the press note and a shot record the join.
+        // joined), and brought in shows nothing; open, it is free again. A join there needs the controller within
+        // 0.1 m of the item's drawn body (#255: BingBong's body 0.18 m off joined at the old 0.2 m), so one still
+        // means the hand is on the body: it is not judged, and the press note and a shot record it.
         yield return At(0.9f);
         yield return GripTo(free, 1f, 0.1f);
         yield return Wait(0.2f);
