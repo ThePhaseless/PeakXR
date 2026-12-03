@@ -109,6 +109,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         SandboxActions.Forced = false;
         SelfTestEndGamePatch.Hold = false;
         SelfTestCampfirePatch.Hold = false;
+        SelfTestStartGamePatch.Stub = false;
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
         Avatar.ItemHoldInfo.LogDrawnPlanes = false;
@@ -1829,6 +1830,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         RestoreScriptedInput();
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
+        // A deadline abort mid vr.623/vr.624 skips their own reset; a held game must still board.
+        SelfTestStartGamePatch.Stub = false;
         Avatar.ItemHoldInfo.LogDrawnPlanes = false;
         // Hold mode keeps the offline sandbox for live-input tests; SandboxActions drops it once online.
         if (!SelfTestFeature.Hold)

@@ -1645,8 +1645,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The kiosk any player may open, as a VR player boards: walk up, grip while looking at it (the grip's interact
-    /// holds the kiosk's cast, AirportCheckInKiosk.cs:94-112, which opens the boarding pass), then the laser presses
-    /// the pass's Start (BoardingPass.startGameButton, :111, :228), and AirportCheckInKiosk.StartGame (:117-122) asks
+    /// holds the kiosk's cast, AirportCheckInKiosk.cs:94-112, which opens the boarding pass), then the card goes onto
+    /// the kiosk's card pad or, with the pass docked, the laser presses its Start (both BoardingPass.StartGame, :111,
+    /// :228), and AirportCheckInKiosk.StartGame (:117-122) asks
     /// the master to load the island (:135-152): the vanilla host by default, A itself under <c>-mprole a-host</c>,
     /// where the RPC to the master runs here and A loads the island for both. Without VR, or when the hand path does not
     /// start the load, StartGame is called directly and the note names that shortcut. A flat A still passes; a VR A
@@ -1705,8 +1706,9 @@ internal sealed partial class SelfTestRunner
             stepNote = stepNote != null ? scene + "; " + stepNote : scene;
     }
 
-    /// <summary>The player's path through the kiosk (see <see cref="Board"/>): the free hand's grip opens the pass, the
-    /// laser presses Start. <paramref name="failed"/> gets why when the load did not start.</summary>
+    /// <summary>The player's path through the kiosk (see <see cref="Board"/>): the free hand's grip opens the pass, then
+    /// the card in a hand goes onto the kiosk's card pad (#275), or with the pass docked the laser presses Start.
+    /// <paramref name="failed"/> gets why when the load did not start.</summary>
     IEnumerator BoardByHand(AirportCheckInKiosk kiosk, Action<string> failed)
     {
         var pass = GUIManager.instance != null ? GUIManager.instance.boardingPass : null;
@@ -1761,6 +1763,32 @@ internal sealed partial class SelfTestRunner
         }
         // BoardingPass.OnOpen fades it in over 0.5 s (BoardingPass.cs:147).
         yield return Wait(0.8f);
+        // #275: with the pass a card in a hand, the card goes onto the kiosk's card pad, a real start into the host.
+        var card = PeakXR.UI.Lobby.PassCard.Instance;
+        if (card != null && card.Hand >= 0)
+        {
+            bool cardLeft = card.Hand == 0;
+            yield return ArmCard(cardLeft);
+            if (cardMiss == null)
+                yield return InsertCard(cardLeft);
+            // ArmCard looked at the slot; the MP steps after this one keep their own look.
+            EndGlance();
+            if (cardMiss != null)
+            {
+                failed("the boarding card did not reach the kiosk slot: " + cardMiss);
+                yield break;
+            }
+            yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
+            if (!LoadingScreenHandler.loading)
+                failed(
+                    F(
+                        $"the boarding card on the kiosk slot did not start the load (inserts {card.Inserts}, refusals {card.Refusals}, {card.NearestDistance:0.00} m from the {(card.SlotValid ? "counter pad" : "top-centre fallback")})"
+                    )
+                );
+            else
+                Note("boarded by card: grip opened the pass, the card went into the kiosk slot");
+            yield break;
+        }
         yield return LaserPress(pass.startGameButton);
         yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
         if (!LoadingScreenHandler.loading)

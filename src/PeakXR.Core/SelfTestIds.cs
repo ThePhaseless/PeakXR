@@ -406,6 +406,8 @@ public static class SelfTestIds
         "vr.618-feed-front",
         "vr.61b-two-hands-optional",
         "vr.62-deny-unusable",
+        "vr.623-pass-card",
+        "vr.624-pass-card-deny",
         "vr.63-sticky-throw",
         "vr.64-cue-in-menu",
         "vr.65-hints-off",

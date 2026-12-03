@@ -20,7 +20,7 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// Airport UI that the rest of the run never opens, so the screenshots show it: the passport, the boarding pass
-/// at the check-in kiosk and the VR keyboard. Each step opens the window through the game's own call, shoots it
+/// docked at the check-in kiosk (card off) and as a card in the hand, and the VR keyboard. Each step opens the window through the game's own call, shoots it
 /// aimed at the panel and closes it again, so 04-beach still boards from a clean airport.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -33,6 +33,10 @@ internal sealed partial class SelfTestRunner
         yield return ScreenHandStep("vr.70-passport", 30f, PassportShot());
         MenuWindow.CloseAllWindows();
         // The kiosk steps stand at the check-in kiosk, each opening it by hand as a player does; back to spawn after.
+        // vr.71 to vr.130 judge the pass docked at the kiosk (also the card's no-free-hand fallback) and drive both
+        // hands, which would move a card: they run with the card off. vr.623 and vr.624 cover the card. The run's
+        // settings snapshot puts the player's value back even if the run dies in between.
+        PinPassInHand(false);
         yield return ScreenHandStep("vr.71-kiosk", 25f, KioskShot());
         MenuWindow.CloseAllWindows();
         var customRun = RunSettings.IsCustomRun;
@@ -49,6 +53,12 @@ internal sealed partial class SelfTestRunner
         if (fakeLoading)
             LoadingFlag(false);
         MenuWindow.CloseAllWindows();
+        UnpinPassInHand();
+        // #275: the pass as a card in the free hand, boarded on the kiosk's card pad (the kiosk's start stubbed).
+        yield return ScreenHandStep("vr.623-pass-card", 45f, PassCardStep());
+        EndCardStep();
+        yield return ScreenHandStep("vr.624-pass-card-deny", 30f, PassCardDenyStep());
+        EndCardStep();
         yield return WarpBack();
         yield return VRStep("vr.72-keyboard", 10f, KeyboardShot());
         VRKeyboard.CancelDialog();

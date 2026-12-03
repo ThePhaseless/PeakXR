@@ -63,6 +63,7 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(SelfTestCampfirePatch));
         Patch(typeof(SelfTestMuteIconPatch));
         Patch(typeof(SelfTestAfflictionPatch));
+        Patch(typeof(SelfTestStartGamePatch));
         SelfTestProgressGuard.PatchOnce();
         SelfTestProgressGuard.Arm(Id);
         SelfTestRunner.BingBongRef = GameMember.Field<BingBongForceAbilities, Transform>(
@@ -383,6 +384,31 @@ static class SelfTestEndGamePatch
     static MethodBase TargetMethod() => GameMember.Method(typeof(Character), "CheckEndGame");
 
     static bool Prefix() => !Hold;
+}
+
+/// <summary>
+/// The boarding card steps (vr.623, vr.624): while <see cref="Stub"/> is set, the kiosk's start (decomp
+/// Assembly-CSharp/AirportCheckInKiosk.cs:117 <c>StartGame(int)</c>, which sends <c>LoadIslandMaster</c> to the master,
+/// :119-123) is counted and skipped, so a passing insert stays in the airport. Everything up to that call runs as in play.
+/// </summary>
+[HarmonyPatch]
+static class SelfTestStartGamePatch
+{
+    internal static bool Stub;
+    internal static int Calls;
+    internal static int LastAscent = -1;
+
+    static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(AirportCheckInKiosk), "StartGame", new[] { typeof(int) });
+
+    static bool Prefix(int ascent)
+    {
+        if (!Stub)
+            return true;
+        Calls++;
+        LastAscent = ascent;
+        return false;
+    }
 }
 
 /// <summary>
