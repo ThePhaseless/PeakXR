@@ -256,7 +256,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// Reads BepInEx's LogOutput.log line by line (shared, BepInEx keeps it open for writing; on disk as of its last
     /// flush): no PeakXR line may hold a home folder account <see cref="UserPath.Redact"/> would replace, nor the OS
-    /// user name as a whole word outside "[user]" (#155). Returns the note, or null after a Fail.
+    /// user name as a whole word outside "[user]" and the plugin's own GUID (#155). Returns the note, or null after a Fail.
     /// </summary>
     string CheckLogOutput(KeyValuePair<string, string>[] names)
     {
@@ -287,15 +287,13 @@ internal sealed partial class SelfTestRunner
                 bool marked = line.Contains("[user]");
                 if (marked)
                     redacted++;
+                // The plugin's own GUID (its cfg file name) is never a user name.
+                string words = line.Replace(MyPluginInfo.PLUGIN_GUID, "", StringComparison.Ordinal);
+                if (marked)
+                    words = words.Replace("[user]", "", StringComparison.Ordinal);
                 if (
                     UserPath.Redact(line) != line
-                    || (
-                        !string.IsNullOrEmpty(user)
-                        && HasWord(
-                            marked ? line.Replace("[user]", "", StringComparison.Ordinal) : line,
-                            user
-                        )
-                    )
+                    || (!string.IsNullOrEmpty(user) && HasWord(words, user))
                 )
                 {
                     Fail(
