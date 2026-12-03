@@ -211,6 +211,21 @@ internal static class StanceSampler
     const float WarpLandSeconds = 3f;
     const float WarpLandSpeed = 0.02f;
 
+    // A ragdoll's getup, for OnlyPeakXR (#239), and the frames it armed and the view came back on, for its line.
+    static readonly GetupLatch getup = new();
+    static int getupArmedFrame = -1;
+    static int getupBackFrame = -1;
+
+    // Frames this getup's latch alone kept from the judges (every other OnlyPeakXR condition held): 0 means the run
+    // did not need it, as when the getup's own shove covered the slide.
+    static int getupOnlyFrames;
+
+    // The last time the body hold held (Time.time), for StepCause's "hold ended".
+    static float holdOnAt = float.NegativeInfinity;
+
+    // BodyHold.MaxAfterLean: an episode (a lean or a swing) outlives its arming by at most this long (s).
+    const float HoldEpisodeSeconds = 3f;
+
     // The dominance the last frame's ticks were attributed by, so a tick on the frame it flips keeps the old hand.
     static bool lastDomLeft;
 
@@ -239,16 +254,18 @@ internal static class StanceSampler
     internal static bool BodyHeldNow { get; private set; }
 
     // I1's level sum split by what moved the view that frame (StepCauses), in CauseNames order.
-    static readonly float[] causeSums = new float[6];
     static readonly string[] CauseNames =
     {
         "walk",
         "own",
         "hold gave up",
-        "hold off",
+        "no lean",
+        "hold ended",
         "view hold edge",
         "other",
     };
+    const int OtherCause = 6;
+    static readonly float[] causeSums = new float[CauseNames.Length];
 
     // I1's "other" share split by the view hold's gate reason (RigDriver.ViewHoldWhy, "on" when it holds); the keys are
     // the gate's literals, so nothing allocates per frame after a key's first frame.
@@ -369,6 +386,10 @@ internal static class StanceSampler
         climbedAt = mantledAt = shoveAt = float.NegativeInfinity;
         warpSeenAt = float.NaN;
         warpLanding = false;
+        getup.Reset();
+        getupArmedFrame = getupBackFrame = -1;
+        getupOnlyFrames = 0;
+        holdOnAt = float.NegativeInfinity;
         lastDomLeft = VRInput.LeftHanded;
         Array.Clear(causeSums, 0, causeSums.Length);
         RigTurn = HeadingRate = OwnHeadingRate = 0f;
@@ -423,6 +444,12 @@ internal static class StanceSampler
                     $"[selftest] stance height settle worst f{HeightSettleFrame}: gap {HeightSettleMost:0.000} m, follow lag {settleLag:0.000} m, view-height hold {settleHeld:0.000} m, rate {settleRate:0.00}, goal vertical speed {settleGoalSpeed:0.000} m/s, view hold {settleWhy}, crouch lift {settleCrouch:0.000} m"
                 )
             );
+        if (subscribed && getup.Active)
+            Plugin.Log.LogInfo(
+                FormattableString.Invariant(
+                    $"[selftest] stance getup latch {StanceJudges.Step} still on at the step's end: armed f{getupArmedFrame}, view back {(getupBackFrame >= 0 ? FormattableString.Invariant($"f{getupBackFrame}") : "not yet")}, {getup.HeldFrames} frames held after it, {getupOnlyFrames} left out by the latch alone"
+                )
+            );
         if (subscribed)
             RigDriver.ViewPlaced -= TickAction;
         subscribed = false;
@@ -474,7 +501,11 @@ internal static class StanceSampler
     /// (<see cref="LocomotionInput.WarpSettleSeconds"/>), whose re-placements put the view on the settling body
     /// (vr.305: 0.0119 m frames at debt 0). A warp is one of the game's own moves, its landing slide
     /// included: the latch ends on the first frame after that settle the body moves slower than
-    /// 0.02 m/s, or 3 s after the warp (vr.310, vr.395). I1 judges only these
+    /// 0.02 m/s, or 3 s after the warp (vr.310, vr.395). A ragdoll's getup is the game's move too, its slide back
+    /// over the feet included (<see cref="GetupLatch"/>, #239: kept by the owner, 0.06-0.36 m of view slide after the
+    /// fade-in): from the view's own ragdoll rule (<c>RigDriver.PlaceOrigin</c>: passed out, <c>fallSeconds</c>, or
+    /// ragdoll control under <see cref="RigDriver.RagdollControlThreshold"/>) until the view is back on the body and
+    /// the body moves slower than 0.02 m/s, or 3 s after the view came back. I1 judges only these
     /// frames.
     /// The 0.25 s grace counts only from 0.25 s after the last climb or hang: both reset <c>sinceGrounded</c> every step
     /// (decomp <c>CharacterClimbing.cs:274</c>, <c>:227</c>), so the fall or carry right after read as grounded (vr.46,
@@ -484,7 +515,10 @@ internal static class StanceSampler
     /// <see cref="LocomotionInput.StickIdle"/> does not see, and the body coasts on from it for
     /// <see cref="MantleSettleSeconds"/>. The body's coast after the stick's release is the stick's travel too
     /// (<see cref="LocomotionInput.StickCoasting"/>; vr.395).</summary>
-    internal static bool OnlyPeakXR(Character c) =>
+    internal static bool OnlyPeakXR(Character c) => OnlyPeakXRButGetup(c) && !getup.Active;
+
+    /// <summary><see cref="OnlyPeakXR"/> without the getup latch, to count the frames the latch alone keeps out.</summary>
+    static bool OnlyPeakXRButGetup(Character c) =>
         LocomotionInput.StickIdle
         && !LocomotionInput.StickCoasting
         && Time.time - LocomotionInput.OutsideForceAt >= 3f
@@ -611,6 +645,36 @@ internal static class StanceSampler
 
     static System.Numerics.Vector2 Num(Vector2 v) => new(v.x, v.y);
 
+    /// <summary>Steps the getup latch (#239) and logs its end: the frame it armed, the frame the view came back, why
+    /// and at what speed it let go, and the frames it took from the judges, so a rig run shows the window it skipped.</summary>
+    static void Getup(Character c, float speed)
+    {
+        // The game's getup: Character.RPCA_Fall (Character.cs:1792) sets fallSeconds, under which the target control
+        // is 0 (CharacterData.cs:492); control then climbs 0.5/s to 0.5 and 1/s past it (Character.cs:1131-1144).
+        bool down =
+            c.data.passedOut
+            || c.data.fallSeconds > 0f
+            || c.data.currentRagdollControll < RigDriver.RagdollControlThreshold;
+        if (down && !getup.Active)
+        {
+            getupArmedFrame = Time.frameCount;
+            getupBackFrame = -1;
+            getupOnlyFrames = 0;
+        }
+        bool hadBack = !float.IsNaN(getup.BackAt);
+        bool viewBack = RigDriver.ViewOnBody && !RigDriver.ViewDetached && FadeView.Alpha < 0.99f;
+        bool ended = getup.Update(down, viewBack, speed, Time.time);
+        if (!hadBack && !float.IsNaN(getup.BackAt))
+            getupBackFrame = Time.frameCount;
+        if (!ended)
+            return;
+        Plugin.Log.LogInfo(
+            FormattableString.Invariant(
+                $"[selftest] stance getup latch {StanceJudges.Step}: armed f{getupArmedFrame}, view back f{getupBackFrame}, released f{Time.frameCount} {Time.time - getup.BackAt:0.00} s after it on {getup.Ended} at {speed:0.000} m/s, {getup.HeldFrames} frames held after it, {getupOnlyFrames} left out by the latch alone"
+            )
+        );
+    }
+
     static void Tick()
     {
         var c = Character.localCharacter;
@@ -647,8 +711,11 @@ internal static class StanceSampler
             )
         )
             warpLanding = false;
+        Getup(c, new Vector2(v.x, v.z).magnitude);
         driver = Avatar.AvatarPoseDriver.Of(c);
         BodyHeldNow = driver != null && driver.BodyHeld;
+        if (BodyHeldNow)
+            holdOnAt = Time.time;
         float heading = RigDriver.BodyHeading(c, 0f);
         HeadingRate = haveLast && dt > 0f ? Mathf.DeltaAngle(lastHeading, heading) / dt : 0f;
         float rigYaw = rig.Origin.eulerAngles.y;
@@ -665,7 +732,10 @@ internal static class StanceSampler
         var step = RigDriver.LastViewStep;
         bool placed = step.Frame == Time.frameCount && step.Snap;
         bool black = FadeView.Alpha >= 0.99f;
-        bool own = OnlyPeakXR(c);
+        bool ownButGetup = OnlyPeakXRButGetup(c);
+        bool own = ownButGetup && !getup.Active;
+        if (ownButGetup && !own)
+            getupOnlyFrames++;
         // A placement and a black frame are I2's; I1 skips them like the frames something else moves the body.
         bool judged = own && !placed && !black;
         if (placed)
@@ -798,7 +868,7 @@ internal static class StanceSampler
         int cause = StepCause();
         causeSums[cause] += level;
         string holdWhy = RigDriver.ViewHoldWhy ?? "on";
-        if (cause == 5)
+        if (cause == OtherCause)
         {
             otherBy.TryGetValue(holdWhy, out float sum);
             otherBy[holdWhy] = sum + level;
@@ -892,7 +962,10 @@ internal static class StanceSampler
     }
 
     /// <summary>What moved the view on a judged frame, the first that holds (<see cref="CauseNames"/>): the walk,
-    /// PeakXR's own travel, the body hold gave up or is off, the view hold at its edge, else other.</summary>
+    /// PeakXR's own travel, the body hold gave up, the body hold off and not held for <see cref="HoldEpisodeSeconds"/>
+    /// (nothing armed it: no lean or swing, <c>BodyHold.Update</c>) or off within that of holding (it ended: its budget,
+    /// a kick, its gate), the view hold at its edge, else other. vr.148's and vr.54's reds were never held (no lean);
+    /// vr.273's hold ended early on a long look down (#239).</summary>
     static int StepCause()
     {
         if (RigDriver.StanceWalking)
@@ -902,8 +975,8 @@ internal static class StanceSampler
         if (driver != null && driver.BodyGaveUp)
             return 2;
         if (driver != null && !driver.BodyHeld)
-            return 3;
-        return Level(RigDriver.ViewHeld) >= ViewHold.Deadband - 0.002f ? 4 : 5;
+            return Time.time - holdOnAt < HoldEpisodeSeconds ? 4 : 3;
+        return Level(RigDriver.ViewHeld) >= ViewHold.Deadband - 0.002f ? 5 : OtherCause;
     }
 
     /// <summary>I1's level sum split by cause (a note, <see cref="StepCause"/>).</summary>

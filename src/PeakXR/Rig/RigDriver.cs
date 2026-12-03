@@ -25,7 +25,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>Below this ragdoll control the vanilla camera mostly follows the tumbling head
     /// (MainCameraMovement.cs:286 blends by 1 - control), so the view counts as taken.</summary>
-    private const float RagdollControlThreshold = 0.5f;
+    internal const float RagdollControlThreshold = 0.5f;
 
     /// <summary>Same cap as vanilla characterPovMaxDistance (MainCameraMovement.cs:21).</summary>
     private const float MaxBodyLag = 0.1f;
