@@ -912,13 +912,16 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        // The model takes a mark a frame late (ControllerGhosts' LateUpdate runs before SpatialRuntime's, order 31200,
+        // which marks): give a wrongly lit trigger a moment to show before reading it.
+        yield return WaitFor(() => ControllerGhosts.Lit(left, VRControl.Trigger), 0.3f);
         bool appleLit = ControllerGhosts.Lit(left, VRControl.Trigger);
         // The Lantern's use (light it) is a plain trigger: ItemUse.Classify gives Light, which ItemUse.Trigger keeps
         // on the trigger, so ItemGestures.TriggerRefused is false. Lantern.cs:150-152 sets its prompt and keeps it
         // usable while it has fuel (Item.CanUsePrimary, Item.cs:797-817; GUIManager.cs:1205 shows the prompt).
         yield return DropHeld();
         // Let the Apple's model hide first: the Lantern's lit trigger is then read on a fresh fade-in, never on the
-        // frame its label appears, before ControllerGhosts' LateUpdate has taken the label's mark.
+        // frame its label appears, which the model has not lit yet (it takes marks a frame late, see above).
         yield return WaitFor(
             () =>
                 ControllerGhosts.TryState(left, out _, out appleAlpha, out _)
