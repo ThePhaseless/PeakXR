@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Core;
@@ -22,6 +23,20 @@ internal static class AvatarPatches
     /// <summary><c>CharacterMovement.maxAngle</c> (CharacterMovement.cs:132, private): the walkable slope limit.</summary>
     internal static AccessTools.FieldRef<CharacterMovement, float> MaxAngle;
 
+    /// <summary><c>CharacterMovement.groundSamples</c> (CharacterMovement.cs:134, private): the walkable samples
+    /// EvaluateGroundChecks stands on (:722-760).</summary>
+    private static AccessTools.FieldRef<
+        CharacterMovement,
+        List<CharacterMovement.PlayerGroundSample>
+    > groundSamples;
+
+    /// <summary><c>CharacterMovement.groundSamples_All</c> (:136, private): every contact sample, which IsLodged
+    /// (:763-793) grounds on when no walkable one is left.</summary>
+    private static AccessTools.FieldRef<
+        CharacterMovement,
+        List<CharacterMovement.PlayerGroundSample>
+    > groundSamplesAll;
+
     /// <summary><c>CharacterData.grabbedPlayer</c> and <c>grabbingPlayer</c> (CharacterData.cs:256, :258, internal), set
     /// by <c>CharacterGrabbing.RPCA_GrabAttach</c> (CharacterGrabbing.cs:55-69): a grab either way closes the pivot.</summary>
     private static AccessTools.FieldRef<CharacterData, Character> grabbedPlayer;
@@ -39,6 +54,14 @@ internal static class AvatarPatches
         partForward = GameMember.Field<Bodypart, Vector3>("targetForward");
         partUp = GameMember.Field<Bodypart, Vector3>("targetUp");
         MaxAngle = GameMember.Field<CharacterMovement, float>("maxAngle");
+        groundSamples = GameMember.Field<
+            CharacterMovement,
+            List<CharacterMovement.PlayerGroundSample>
+        >("groundSamples");
+        groundSamplesAll = GameMember.Field<
+            CharacterMovement,
+            List<CharacterMovement.PlayerGroundSample>
+        >("groundSamples_All");
         grabbedPlayer = GameMember.Field<CharacterData, Character>("grabbedPlayer");
         grabbingPlayer = GameMember.Field<CharacterData, Character>("grabbingPlayer");
         AvatarPoseDriver.VanillaAttach = GameMember.Method(typeof(CharacterItems), "AttachItem");
@@ -2159,6 +2182,139 @@ internal static class AvatarPatches
             catch (System.Exception e)
             {
                 PatchGuard.Fail<AvatarFeature>(e);
+            }
+        }
+    }
+
+    /// <summary>
+    /// #277: CharacterMovement.OnCollision (CharacterMovement.cs:942-976, called per body-part contact from
+    /// Bodypart.cs:244/:253) adds any part's contact as a ground sample when walkable (:972) and always to the lodged
+    /// list (:974). EvaluateGroundChecks (:722-760) stands the body on the highest walkable sample, else on IsLodged
+    /// (:736-739, :763-793), the highest lodged one; Stand (:711-720) lifts it there. A tracked VR arm resting on a post,
+    /// rail or counter then lifts the body. For the local VR player, the postfix removes this call's sample from both
+    /// lists when it comes from an arm part more than <see cref="AboveFeet"/> over the lower foot, unless that arm holds
+    /// the world (<see cref="Interact.PhysicalInteraction.WorldGripHolds"/>, not as a second hand), a top-out walk runs
+    /// (<see cref="Interact.PhysicalInteraction.Mantling"/>, #192), a climb ended under <see cref="MantleWalk.Deadline"/>
+    /// ago (sinceClimb, Character.cs:1183-1186, :1274: the game's own walk over the lip), or the body is not in control
+    /// (fullyConscious, currentRagdollControll, as Gate). Collide, the rocket RPC and the hip raycast (:929) stay
+    /// vanilla. OnCollision, not the one-line AddGroundSample(_All) (:877, :882), which are likely inlined (see
+    /// EnvironmentCues.Bounce).
+    /// </summary>
+    [HarmonyPatch]
+    internal static class ArmGround
+    {
+        /// <summary>Game metres over the lower foot above which an arm sample is neither ground nor lodged; nearer, a
+        /// lying or getting-up body still grounds on its arms.</summary>
+        internal const float AboveFeet = 0.5f;
+
+        /// <summary>Arm contacts removed so far, for vr.625.</summary>
+        internal static int Dropped { get; private set; }
+
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(
+                typeof(CharacterMovement),
+                "OnCollision",
+                new[] { typeof(Collision), typeof(bool), typeof(Bodypart) }
+            );
+
+        /// <summary>Both list counts before the call for a local VR arm part, else -1: the cheap gates, run on every
+        /// contact of every character.</summary>
+        private static void Prefix(
+            CharacterMovement __instance,
+            Bodypart bodypart,
+            out (int Ground, int All) __state
+        )
+        {
+            __state = (-1, -1);
+            try
+            {
+                if (!VRSession.Active || bodypart == null || !IsArm(bodypart.partType, out _))
+                    return;
+                var c = Character.localCharacter;
+                if (c != null && ReferenceEquals(c.refs.movement, __instance))
+                    __state = (groundSamples(__instance).Count, groundSamplesAll(__instance).Count);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
+        }
+
+        private static void Postfix(
+            CharacterMovement __instance,
+            Bodypart bodypart,
+            (int Ground, int All) __state
+        )
+        {
+            // Read once into locals: the Harmony analyzer takes a field access on a non-ref __state for a lost write.
+            var (groundBefore, allBefore) = __state;
+            if (allBefore < 0)
+                return;
+            try
+            {
+                var all = groundSamplesAll(__instance);
+                // The walkable list grows only together with the lodged one (:970-975): no lodged entry, nothing added.
+                if (all.Count <= allBefore)
+                    return;
+                IsArm(bodypart.partType, out bool left);
+                var c = Character.localCharacter;
+                var d = c.data;
+                if (
+                    Interact.PhysicalInteraction.Mantling
+                    || (
+                        Interact.PhysicalInteraction.WorldGripHolds(left)
+                        && Interact.PhysicalInteraction.HandAction(left)
+                            != GripPressAction.SecondHand
+                    )
+                    || d.sinceClimb < MantleWalk.Deadline
+                    || !d.fullyConscious
+                    || d.currentRagdollControll < 0.9f
+                )
+                    return;
+                var parts = c.refs.ragdoll.partDict;
+                if (
+                    !parts.TryGetValue(BodypartType.Foot_L, out var fl)
+                    || fl == null
+                    || !parts.TryGetValue(BodypartType.Foot_R, out var fr)
+                    || fr == null
+                )
+                    return;
+                float feet = Mathf.Min(fl.Rig.position.y, fr.Rig.position.y);
+                // The height comes from the lodged list: the walkable one skips a steep contact.
+                if (all[all.Count - 1].point.y <= feet + AboveFeet)
+                    return;
+                // OnCollision adds at most one entry to each list (:972, :974): the last one is this call's.
+                all.RemoveAt(all.Count - 1);
+                var ground = groundSamples(__instance);
+                if (ground.Count > groundBefore)
+                    ground.RemoveAt(ground.Count - 1);
+                Dropped++;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
+        }
+
+        private static bool IsArm(BodypartType part, out bool left)
+        {
+            switch (part)
+            {
+                case BodypartType.Arm_L:
+                case BodypartType.Elbow_L:
+                case BodypartType.Hand_L:
+                case BodypartType.Finger_L:
+                    left = true;
+                    return true;
+                case BodypartType.Arm_R:
+                case BodypartType.Elbow_R:
+                case BodypartType.Hand_R:
+                case BodypartType.Finger_R:
+                    left = false;
+                    return true;
+                default:
+                    left = false;
+                    return false;
             }
         }
     }
