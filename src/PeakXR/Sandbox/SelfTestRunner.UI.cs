@@ -35,7 +35,7 @@ internal sealed partial class SelfTestRunner
         yield return WithOn("ui.02-button-labels", 26f, ButtonLabelStep(), s?.ButtonLabels);
         yield return WithOn(
             "ui.02b-controller-model",
-            30f,
+            38f,
             ControllerModelStep(),
             s?.ButtonLabels,
             ControllerGhostFeature.Enabled
@@ -723,7 +723,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>ui.02: holding an Apple shows its use prompt (<c>itemPromptMain</c>, GUIManager.cs:102) beside the
-    /// holding hand's trigger for a few seconds, readable to a player who looks at that hand.</summary>
+    /// holding hand's trigger for a few seconds, readable to a player who looks at that hand, named TO MOUTH: the
+    /// Apple's trigger routes to the mouth (#249).</summary>
     IEnumerator ButtonLabelStep()
     {
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
@@ -794,7 +795,9 @@ internal sealed partial class SelfTestRunner
         bool onTop = UI.Common.OnTop.IsOnTop(prompt);
         if (!onTop)
             fails.Add("label is depth tested: the hand can cover it");
-        // The label names its button and a leader runs from that name to the button on the controller.
+        // The label names its route (TO MOUTH, ControllerLabels.MainGlyph) and a leader runs from that name to the
+        // trigger: the leader end and the touch emphasis below still key off the control, not the route
+        // (ButtonLabels.Leader and the Emphasis loop in ButtonLabels.Update).
         bool shown = ButtonLabels.TryShown(
             ItemPrompt.Main,
             out var glyph,
@@ -807,8 +810,9 @@ internal sealed partial class SelfTestRunner
             fails.Add("no button name and leader on the use label");
         else
         {
-            if (glyph != ControllerLabels.Glyph(VRControl.Trigger))
-                fails.Add($"use label names '{glyph}', not the trigger");
+            string mouth = ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth);
+            if (glyph != mouth)
+                fails.Add($"use label names '{glyph}', not '{mouth}'");
             if (toHand > 0.1f)
                 fails.Add($"leader ends {toHand:0.00} m from the hand, not on its trigger");
         }
@@ -859,9 +863,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// ui.02b: while the button labels show on the item hand, its controller's ghost model (ui.controllers) shows on
-    /// that hand, on the hand's layer, with the trigger lit; the use label's leader ends on the model's own trigger
-    /// spot, not the Index table's; and the ghost fades once the labels go.
+    /// that hand. With an Apple (trigger routed to the mouth, #249) no trigger is lit; with a Lantern (a plain trigger
+    /// use) the model sits on the hand's layer with the trigger lit, the use label's leader ends on the model's own
+    /// trigger spot, not the Index table's, and the ghost fades once the labels go.
     /// </summary>
+    /// <summary>ui.02b's item with a plain trigger use, which lights the trigger on the ghost model.</summary>
+    const string PlainUseItem = "Lantern";
+
     IEnumerator ControllerModelStep()
     {
         if (ControllerGhosts.Instance == null)
@@ -876,6 +884,54 @@ internal sealed partial class SelfTestRunner
             yield break;
         bool left = LocalHold.ItemInLeftHand;
         // Scripted input brings no device, and the model loads from the device name.
+        if (XRInputSampler.ControllerName(left) == null)
+        {
+            stepSkip = "no controller device on the item hand";
+            yield break;
+        }
+        // The Apple's trigger routes to the mouth: its label reads TO MOUTH and lights no button
+        // (ButtonLabels.Update shows the model with ControllerHints.Show instead of Mark, #249). Read once the label
+        // names the route and the model is up, so an unlit trigger means the route, not a hidden ghost.
+        string mouth = ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth);
+        string appleGlyph = null;
+        float appleAlpha = 0f;
+        yield return WaitFor(
+            () =>
+                ButtonLabels.TryShown(ItemPrompt.Main, out appleGlyph, out _, out _, out _)
+                && appleGlyph == mouth
+                && ControllerGhosts.TryState(left, out _, out appleAlpha, out _)
+                && appleAlpha >= 0.9f,
+            3f
+        );
+        if (appleGlyph != mouth || appleAlpha < 0.9f)
+        {
+            Fail(
+                F(
+                    $"the Apple's use label reads '{appleGlyph ?? "none"}' (want '{mouth}') with the model at alpha {appleAlpha:0.00}"
+                )
+            );
+            yield break;
+        }
+        // The model takes a mark a frame late (ControllerGhosts' LateUpdate runs before SpatialRuntime's, order 31200,
+        // which marks): give a wrongly lit trigger a moment to show before reading it.
+        yield return WaitFor(() => ControllerGhosts.Lit(left, VRControl.Trigger), 0.3f);
+        bool appleLit = ControllerGhosts.Lit(left, VRControl.Trigger);
+        // The Lantern's use (light it) is a plain trigger: ItemUse.Classify gives Light, which ItemUse.Trigger keeps
+        // on the trigger, so ItemGestures.TriggerRefused is false. Lantern.cs:150-152 sets its prompt and keeps it
+        // usable while it has fuel (Item.CanUsePrimary, Item.cs:797-817; GUIManager.cs:1205 shows the prompt).
+        yield return DropHeld();
+        // Let the Apple's model hide first: the Lantern's lit trigger is then read on a fresh fade-in, never on the
+        // frame its label appears, which the model has not lit yet (it takes marks a frame late, see above).
+        yield return WaitFor(
+            () =>
+                ControllerGhosts.TryState(left, out _, out appleAlpha, out _)
+                && appleAlpha <= 0.01f,
+            2f
+        );
+        yield return GiveAndHold(FindItem(SandboxActions.Items, PlainUseItem));
+        if (!stepOk)
+            yield break;
+        left = LocalHold.ItemInLeftHand;
         if (XRInputSampler.ControllerName(left) == null)
         {
             stepSkip = "no controller device on the item hand";
@@ -907,6 +963,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var fails = new List<string>();
+        if (appleLit)
+            fails.Add("the trigger is lit while the Apple's label reads " + mouth);
         if (root == null || root.parent != hand)
             fails.Add(
                 $"the model is under '{Name(root != null ? root.parent : null)}', not the item hand"
@@ -923,7 +981,7 @@ internal sealed partial class SelfTestRunner
             );
         bool lit = ControllerGhosts.Lit(left, VRControl.Trigger);
         if (!lit)
-            fails.Add("the trigger is not lit while the use label shows");
+            fails.Add("the trigger is not lit while the Lantern's use label shows");
         bool hasSpot = ControllerGhosts.TryModelSpot(left, VRControl.Trigger, out var spot);
         float gap = -1f;
         if (!hasSpot)
@@ -974,7 +1032,7 @@ internal sealed partial class SelfTestRunner
             new List<string>
             {
                 F(
-                    $"model {profile}, alpha {alpha:0.00} after hiding, trigger lit {lit}, leader {gap * 1000f:0.0} mm from the model's trigger, model trigger {fromTable * 1000f:0.0} mm from the table's{tableNote}, hidden {hidTook:0.00} s after the drop"
+                    $"Apple trigger lit {appleLit}, model {profile}, alpha {alpha:0.00} after hiding, Lantern trigger lit {lit}, leader {gap * 1000f:0.0} mm from the model's trigger, model trigger {fromTable * 1000f:0.0} mm from the table's{tableNote}, hidden {hidTook:0.00} s after the drop"
                 ),
             }
         );
