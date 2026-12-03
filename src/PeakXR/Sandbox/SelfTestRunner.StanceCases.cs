@@ -951,6 +951,16 @@ internal sealed partial class SelfTestRunner
         var body0 = StanceSampler.Root;
         Script(hand).Stick = new Vector2(0f, 1f);
         yield return Wait(0.3f);
+        // Named by the filter, every physics step logs pivot-ground with the piece sweep's hits (#196); a full run
+        // skips the 1.7 s of lines.
+        if (filter != null && filter.Matches("vr.309d-stick-wall"))
+            RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1.7f;
+        // Where the wall is, to read the sweep's hits against (#196): its near face and normal, and the root's gap.
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.309d wall: near face through ({face.x:0.000}, {face.y:0.000}, {face.z:0.000}), normal ({-ahead.x:0.000}, {-ahead.z:0.000}), the drawn root {Vector3.Dot(face - StanceSampler.Root, ahead):0.000} m from it at the snap"
+            )
+        );
         rig.RotateYaw(90f);
         var rootAtSnap = StanceSampler.Root;
         var drawnAtSnap = StanceSampler.Drawn;

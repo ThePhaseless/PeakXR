@@ -25,7 +25,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>Below this ragdoll control the vanilla camera mostly follows the tumbling head
     /// (MainCameraMovement.cs:286 blends by 1 - control), so the view counts as taken.</summary>
-    private const float RagdollControlThreshold = 0.5f;
+    internal const float RagdollControlThreshold = 0.5f;
 
     /// <summary>Same cap as vanilla characterPovMaxDistance (MainCameraMovement.cs:21).</summary>
     private const float MaxBodyLag = 0.1f;
@@ -2539,6 +2539,12 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>The welded item <see cref="ViewRoot"/> counted last, and how far its mass moved that root.</summary>
     private static Rigidbody rootItem;
     private static Vector3 rootItemShift;
+
+    /// <summary>The welded item <see cref="ViewRoot"/> last counted (null for none), and its level shift of that root:
+    /// the self-test's I15 reads the root with and without it (#264).</summary>
+    internal static Rigidbody RootItem => rootItem;
+
+    internal static Vector3 RootItemShift => rootItemShift;
 
     /// <summary>
     /// The point the first-person view rides: the ragdoll's level mass centre at hip height (<see cref="MassCentre"/>).
