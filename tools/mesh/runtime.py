@@ -2,7 +2,7 @@
 Constants and rules mirror src/PeakXR.Core/LeftHold.cs, HoldGuard.cs, GripFit.cs, GripMove.cs, ItemMirror.cs,
 HoldSweep.cs and src/PeakXR/Avatar/ItemHoldInfo.cs (MeasureFit, MovedRotation, MoveShift, CloseIn) at 9681e3e5,
 plus batch 7's clear limit (LeftHold.ClearLimit, #254): a left hold clears to the lower of the guard limit and the
-right hold's depth plus FOREARM_MATCH.
+right hold's depth plus FOREARM_MATCH, and the Passport's GripMove entry (#286).
 
 A gap source is what Gap reads: "colliders" (the prefab's active colliders, today's runtime), "table" (the
 drawn-surface spheres from surfaces.py --dump, the runtime on #261; an item without a full entry reads its colliders,
@@ -31,7 +31,8 @@ MAX_ITEM_GAP, GAP_SLACK, MAX_DEPTH = 0.06, 0.02, 0.02
 MIRROR_GAP, MIRROR_DEPTH, MIRROR_FACING = 0.02, 0.03, 0.5
 
 # GripMove.cs Moves (the spools keep the game grip): fist target, allowance (none since the table, #261), second grip kind.
-MOVES = {"BalloonBunch": ((0.0, -0.30, 0.04), 0.0, "Game"), "Lantern_Faerie": ((0.0, 0.50, 0.0), 0.0, "MirroredHandR")}
+MOVES = {"BalloonBunch": ((0.0, -0.30, 0.04), 0.0, "Game"), "Lantern_Faerie": ((0.0, 0.50, 0.0), 0.0, "MirroredHandR"),
+         "Passport": ((0.141, 0.0, 0.0), 0.0, "Game")}
 TILT_STEP, TILT_MAX, MOVE_KEEP = 10, 40, 30
 # The grip frame's tube (GripFrame.ThumbSide) in the right hand bone's frame (moved.py): the rig's ControllerToBone turn.
 TUBE_BONE = np.array([0.030, -0.030, 0.999])

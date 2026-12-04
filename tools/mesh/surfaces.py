@@ -134,8 +134,8 @@ assert all(n in MIRROR_PLANES for n in FAR_END_ONLY), "FAR_END_ONLY names a plan
 
 # ---------- grip tables, copied at 9681e3e5: re-copy when the Core tables change ----------
 
-# src/PeakXR.Core/GripMove.cs Moves: the moved fist targets (the spools keep the game grip).
-GRIP_MOVE_FISTS = {"BalloonBunch": (0.0, -0.30, 0.04), "Lantern_Faerie": (0.0, 0.50, 0.0)}
+# src/PeakXR.Core/GripMove.cs Moves: the moved fist targets (the spools keep the game grip). + Passport (#286).
+GRIP_MOVE_FISTS = {"BalloonBunch": (0.0, -0.30, 0.04), "Lantern_Faerie": (0.0, 0.50, 0.0), "Passport": (0.141, 0.0, 0.0)}
 
 # src/PeakXR.Core/GripAlong.cs Lines: ("named", low, u, length), ("span",) or ("stick",).
 _SKEWER = ((-0.076, -0.200, 0.009), (0.379, 0.925, 0.027))
