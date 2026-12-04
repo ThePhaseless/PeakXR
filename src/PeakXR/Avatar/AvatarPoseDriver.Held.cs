@@ -197,7 +197,8 @@ public partial class AvatarPoseDriver
     /// prefix falls through to vanilla while our attach declines). That attach puts both ragdoll hands on the item's
     /// grips wherever it lies (:643-646). A pack rides free on every tick, so each fall, pass-out and emote comes here
     /// with it hanging at its strap pose, in its holder's legs: it first goes where the game holds it, as the equip
-    /// places it (:618), or the 50 kg weld made off the arms throws the body (#230, #257). A hand lost with the arms
+    /// places it (:618), or the 50 kg weld made off the arms throws the body (#230, #257). A rocket rider's item goes
+    /// there too: it hangs about 0.5 m off the hold on the tracked hand's last pose (#250). A hand lost with the arms
     /// still driven never comes here (<see cref="CarryOnGameHold"/>).
     /// </summary>
     private void HandBack(Item item)
@@ -206,7 +207,7 @@ public partial class AvatarPoseDriver
         var pos = GameHoldPos();
         HandBacks++;
         HandBackGap = Vector3.Distance(item.rig.position, pos);
-        if (item is Backpack)
+        if (item is Backpack || RocketRide(Owner))
         {
             var rot = Quaternion.LookRotation(
                 Owner.data.lookDirection,
@@ -220,7 +221,7 @@ public partial class AvatarPoseDriver
             if (Owner.IsLocal)
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] {item.name} back to the game's weld: put on the game's hold first, {HandBackGap:0.00} m from its strap pose"
+                        $"[avatar.local] {item.name} back to the game's weld: put on the game's hold first, {HandBackGap:0.00} m from where it hung"
                     )
                 );
         }
@@ -233,6 +234,9 @@ public partial class AvatarPoseDriver
         {
             handingBack = false;
         }
+        // The game's weld is swapped for ours again once the arms are back (ReconcileWeld), after each hand-back: a
+        // second flight or fall with the same item left both tracked hands on it.
+        vanillaWeldChecked = null;
     }
 
     /// <summary>The tracked hand carries <paramref name="item"/> this tick: every "no" of the hand-carried pose in one
@@ -756,14 +760,25 @@ public partial class AvatarPoseDriver
             // Only the holding hand is missing, the arms still driven: a local strap pack keeps riding free.
             if (RidesGameHold(item))
                 return CarryOnGameHold(item);
-            // A worn rocket's fuse and flight release the arms (ArmsTracked): the weld's reach shift is the controller's, so
-            // it goes too, or the item hangs where the hand last reached through the whole burn (#250).
-            if (itemJoint != null && RocketRide(Owner) && itemJoint.anchor != Vector3.zero)
-                itemJoint.anchor = Vector3.zero;
+            // A worn rocket's ride starts from the game's own two-hand hold, both hands on its grips, as flat play flies
+            // it: whatever holds the item once the arms are let go (Core ItemFollow.RideGoesToGameHold, #250).
+            bool ride =
+                item != null
+                && item.rig != null
+                && ReferenceEquals(item, followItem)
+                && RocketRide(Owner)
+                && ItemFollow.RideGoesToGameHold(
+                    armBlend.Weight,
+                    GameWeld(BodypartType.Hand_R, item.rig, false)
+                );
             // No hand-carried pose (arms ragdolled, no tracking): back to vanilla's weld, body collisions restored.
             haveLastTarget = false;
-            if (weldGate.Released || remoteFree)
+            if (weldGate.Released || remoteFree || ride)
             {
+                if (ride && Owner.IsLocal)
+                    Plugin.Log.LogInfo(
+                        $"[avatar.local] {item.name} to the game's hold for the rocket ride, from {(itemJoint != null ? "our weld" : weldGate.Released ? "the free carry" : "no joint")}"
+                    );
                 weldGate.Reset();
                 remoteFree = false;
                 // Only the item the carry had free: a gate the last item left released must not weld or hand back
@@ -775,6 +790,10 @@ public partial class AvatarPoseDriver
                 )
                 {
                     EndPassBody();
+                    // Ours goes now: the hand-back puts both hands on the game's grips this tick
+                    // (CharacterItems.cs:643-651), and a joint left to the end of the frame held the item for the
+                    // physics steps between.
+                    DestroyItemJoint(now: true);
                     // Ours when the pose allows it, else the game's own two-hand weld.
                     if (!AttachToHoldingHand(item))
                         HandBack(item);
@@ -1549,11 +1568,17 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>After <c>CharacterItems.UnAttachItem</c>: vanilla only removes the right-hand joint when a
-    /// left one existed, so remove ours explicitly.</summary>
-    internal void DestroyItemJoint()
+    /// left one existed, so remove ours explicitly. <paramref name="now"/> for a caller that moves the item in the same
+    /// physics tick.</summary>
+    internal void DestroyItemJoint(bool now = false)
     {
         if (itemJoint != null)
-            Destroy(itemJoint);
+        {
+            if (now)
+                DestroyImmediate(itemJoint);
+            else
+                Destroy(itemJoint);
+        }
         itemJoint = null;
     }
 

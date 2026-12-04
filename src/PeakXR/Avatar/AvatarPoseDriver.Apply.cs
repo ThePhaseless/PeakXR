@@ -91,7 +91,8 @@ public partial class AvatarPoseDriver
     private ConfigurableJoint itemJoint;
     private bool itemJointLeft;
 
-    /// <summary>The item whose vanilla two-hand weld was last checked for replacement; one try per item.</summary>
+    /// <summary>The item whose vanilla two-hand weld was last checked for replacement; one try per item, and again
+    /// after each HandBack.</summary>
     private Item vanillaWeldChecked;
 
     /// <summary>The held item and its primary side last tick, to see a handoff (the primary hand changed under the
