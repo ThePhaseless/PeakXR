@@ -1965,7 +1965,12 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         + $"VR {VR.VRSession.Active}, start {VR.VRSession.Start}, {DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture)}";
 
     /// <summary>The <c>vr.*</c> steps that also run flat (<see cref="VRRun"/> false).</summary>
-    static readonly string[] FlatVRSteps = ["vr.274-own-head-hidden", "vr.390-walk-legs-flat"];
+    static readonly string[] FlatVRSteps =
+    [
+        "vr.274-own-head-hidden",
+        "vr.390-walk-legs-flat",
+        "vr.631-rocket-flight-flat",
+    ];
 
     /// <summary>The first known VR-only step <paramref name="parsed"/> selects, or null.</summary>
     static string FirstVROnly(StepFilter parsed)
