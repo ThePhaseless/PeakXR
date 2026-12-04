@@ -11,7 +11,8 @@ namespace PeakXR.Avatar;
 /// <c>transform.parent</c>'s <see cref="Bodypart"/>). Bodyparts nest (RigCreator.cs:157: the arms hang under Torso,
 /// the legs under Hip), so only a part's direct children are read: a recursive search would take the arm's own
 /// capsules as torso and put every arm inside it. <c>Bodypart.colliders</c> (Bodypart.cs:41) holds the same list but
-/// is internal. The colliders are found once; <see cref="Collect"/> allocates nothing.
+/// is internal. <see cref="Every"/> gives every part's rig capsules to the pivot's piece sweep (#196). The colliders
+/// are found once; <see cref="Collect"/> and <see cref="Every"/> allocate nothing.
 /// </summary>
 internal sealed class BodyShapes
 {
@@ -37,6 +38,8 @@ internal sealed class BodyShapes
     private int midCount;
     private int torsoCount;
     private int headCount;
+    private CapsuleCollider[] every;
+    private BodypartType[] everyParts;
 
     internal BodyShapes(Character owner) => this.owner = owner;
 
@@ -89,16 +92,45 @@ internal sealed class BodyShapes
         return n;
     }
 
-    /// <summary>The head's largest rig capsule at its current pose and real radius (no eye reach), false before the
-    /// ragdoll is ready or when it is gone or disabled: the pivot's piece sweep casts it (#196).</summary>
-    internal bool Head(out BodyShape shape)
+    /// <summary>Writes every usable rig capsule of every bodypart (<c>CharacterRagdoll.partList</c>,
+    /// CharacterRagdoll.cs:12) into <paramref name="into"/> at its current pose and real radius (no eye reach), its
+    /// part into <paramref name="parts"/> at the same index, and returns how many: 0 before the ragdoll is ready. The
+    /// pivot's piece sweep casts each one, since a limb reaches a wall before the head (#196).</summary>
+    internal int Every(BodyShape[] into, BodypartType[] parts)
     {
-        shape = default;
-        if (torso == null && !Build())
+        if (every == null && !BuildEvery())
+            return 0;
+        int n = 0;
+        for (int i = 0; i < every.Length && n < into.Length && n < parts.Length; i++)
+        {
+            if (!Usable(every[i]))
+                continue;
+            into[n] = Shape(every[i], null, false);
+            parts[n++] = everyParts[i];
+        }
+        return n;
+    }
+
+    private bool BuildEvery()
+    {
+        var ragdoll = owner != null ? owner.refs?.ragdoll : null;
+        var list = ragdoll != null ? ragdoll.partList : null;
+        if (list == null || list.Count == 0)
             return false;
-        if (!Usable(head))
+        var cols = new List<CapsuleCollider>();
+        var types = new List<BodypartType>();
+        foreach (var part in list)
+        {
+            if (part == null)
+                continue;
+            Own(part, cols);
+            while (types.Count < cols.Count)
+                types.Add(part.partType);
+        }
+        if (cols.Count == 0)
             return false;
-        shape = Shape(head, null, true);
+        every = cols.ToArray();
+        everyParts = types.ToArray();
         return true;
     }
 
