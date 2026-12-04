@@ -1952,15 +1952,17 @@ internal static class AvatarPatches
 
         /// <summary>The piece sweep (#196): every usable rig capsule of the body (<see cref="BodyShapes.Every"/>:
         /// <c>CharacterRagdoll.partList</c>, CharacterRagdoll.cs:12, with each rig collider under its own bodypart,
-        /// RigCreatorCollider.cs:49) at its pose and radius, cast along the piece from <see cref="SweepBackoff"/> behind
-        /// the body to 0.02 m past the piece on <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23),
-        /// which leaves out the body's own parts. A capsule with no axis (the head's) is cast as a sphere. Every part is
-        /// cast, since a limb reaches a wall before the head (vr.309d: both elbows at 0.000 m, the head 0.17-0.20 m). A
-        /// hit refuses only when <see cref="SweepContact.Ignored"/> keeps it: on the swept shape, above that capsule's
-        /// own sole, on a surface steeper than <paramref name="maxAngle"/> (<c>CharacterMovement.maxAngle</c>,
-        /// CharacterMovement.cs:132) that faces against the move, so the ground and a far stray hit never refuse.
-        /// Start overlaps and the held item are never in the way. A stray hit is logged at most every 2 s; with
-        /// <paramref name="trace"/> every hit goes to <see cref="SweepTrace"/>.</summary>
+        /// RigCreatorCollider.cs:49) at its rigidbody's pose, not its transform's, since the game has turned the rig
+        /// root under the transforms at this point (line references at <see cref="BodyShapes.Every"/>), and at its
+        /// radius, cast along the piece from <see cref="SweepBackoff"/> behind the body to 0.02 m past the piece on
+        /// <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23), which leaves out the body's own
+        /// parts. A capsule with no axis (the head's) is cast as a sphere. Every part is cast, since a limb reaches a
+        /// wall before the head (vr.309d: both elbows at 0.000 m, the head 0.17-0.20 m). A hit refuses only when
+        /// <see cref="SweepContact.Ignored"/> keeps it: on the swept shape, above that capsule's own sole, on a surface
+        /// steeper than <paramref name="maxAngle"/> (<c>CharacterMovement.maxAngle</c>, CharacterMovement.cs:132) that
+        /// faces against the move, so the ground and a far stray hit never refuse. Start overlaps and the held item are
+        /// never in the way. A stray hit is logged at most every 2 s; with <paramref name="trace"/> every hit goes to
+        /// <see cref="SweepTrace"/>.</summary>
         private static bool Swept(Character c, Vector3 move, float maxAngle, bool trace)
         {
             float distance = move.magnitude;

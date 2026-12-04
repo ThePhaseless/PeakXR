@@ -11,8 +11,8 @@ namespace PeakXR.Avatar;
 /// <c>transform.parent</c>'s <see cref="Bodypart"/>). Bodyparts nest (RigCreator.cs:157: the arms hang under Torso,
 /// the legs under Hip), so only a part's direct children are read: a recursive search would take the arm's own
 /// capsules as torso and put every arm inside it. <c>Bodypart.colliders</c> (Bodypart.cs:41) holds the same list but
-/// is internal. <see cref="Every"/> gives every part's rig capsules to the pivot's piece sweep (#196). The colliders
-/// are found once; <see cref="Collect"/> and <see cref="Every"/> allocate nothing.
+/// is internal. <see cref="Every"/> gives every part's rig capsules, at their rigidbodies' pose, to the pivot's piece
+/// sweep (#196). The colliders are found once; <see cref="Collect"/> and <see cref="Every"/> allocate nothing.
 /// </summary>
 internal sealed class BodyShapes
 {
@@ -93,9 +93,16 @@ internal sealed class BodyShapes
     }
 
     /// <summary>Writes every usable rig capsule of every bodypart (<c>CharacterRagdoll.partList</c>,
-    /// CharacterRagdoll.cs:12) into <paramref name="into"/> at its current pose and real radius (no eye reach), its
-    /// part into <paramref name="parts"/> at the same index, and returns how many: 0 before the ragdoll is ready. The
-    /// pivot's piece sweep casts each one, since a limb reaches a wall before the head (#196).</summary>
+    /// CharacterRagdoll.cs:12) into <paramref name="into"/> at its real radius (no eye reach), its part into
+    /// <paramref name="parts"/> at the same index, and returns how many: 0 before the ragdoll is ready. The pivot's
+    /// piece sweep casts each one, since a limb reaches a wall before the head (#196). Each capsule is placed at its
+    /// rigidbody's pose (<see cref="Collider.attachedRigidbody"/>, the bodypart's own Rigidbody, RigCreator.cs:96-100),
+    /// where PhysX casts against, not at its transform: inside the pivot (the <c>Character.SetRotation</c> postfix,
+    /// CharacterRagdoll.cs:166, :201-205) the game has turned the rig root, every bodypart's parent, to the look about
+    /// the root's own place (Character.cs:1583-1586), and turns it back and resets the parts' transforms only after the
+    /// animation (CharacterRagdoll.cs:177-181, Bodypart.cs:138-141), so the transforms stood 8-12 m off the body. A
+    /// capsule with no rigidbody is skipped. Any other reader of rig transforms inside the pivot needs the same
+    /// rebase.</summary>
     internal int Every(BodyShape[] into, BodypartType[] parts)
     {
         if (every == null && !BuildEvery())
@@ -105,7 +112,12 @@ internal sealed class BodyShapes
         {
             if (!Usable(every[i]))
                 continue;
-            into[n] = Shape(every[i], null, false);
+            var rig = every[i].attachedRigidbody;
+            if (rig == null)
+                continue;
+            var t = rig.transform;
+            into[n] = Shape(every[i], null, false)
+                .Carried(t.position.N(), t.rotation.N(), rig.position.N(), rig.rotation.N());
             parts[n++] = everyParts[i];
         }
         return n;

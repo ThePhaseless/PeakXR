@@ -5,8 +5,9 @@ namespace PeakXR.Core;
 
 /// <summary>Which contacts of the pivot's piece sweep refuse the piece (#196). Every rig capsule is swept, since limbs
 /// reach a wall before the head, so the ground under the feet and any walkable slope must never refuse, and neither
-/// must a far hit off the swept shape (the head's cast reported the beach and luggage metres away). Only a contact on
-/// the shape, above the capsule's own sole, on a surface too steep to walk and facing against the move refuses.</summary>
+/// must a far hit off the swept shape (a cast from the wrong frame once reported luggage and the beach metres off,
+/// #196). Only a contact on the shape, above the capsule's own sole, on a surface too steep to walk and facing
+/// against the move refuses.</summary>
 public static class SweepContact
 {
     /// <summary>How far the contact normal must face against the move (dot with the move direction) to refuse.</summary>
