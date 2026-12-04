@@ -36,6 +36,11 @@ internal sealed partial class SelfTestRunner
     /// judged.</summary>
     const float StepHandsTurn = 10f;
 
+    /// <summary>Most a hand bone may slide in its controller's frame while the step runs, metres. The owner accepted a
+    /// short slide that comes back (#269, choice C): 0.06-0.09 m was measured; by 0.5 s after the walk stops each bone
+    /// must be back within <see cref="BookOnPoint"/>.</summary>
+    const float StepHandsSlide = 0.10f;
+
     /// <summary>How long the head's turn and its move each ease in, seconds.</summary>
     const float StepHandsEase = 0.5f;
 
@@ -50,7 +55,9 @@ internal sealed partial class SelfTestRunner
     /// every frame:
     /// <list type="bullet">
     /// <item>each drawn hand bone in its controller's frame, against where it sat there at the first push's frame: past
-    /// <see cref="BookOnPoint"/> fails ("a hand left its controller through the step");</item>
+    /// <see cref="StepHandsSlide"/> fails ("a hand left its controller through the step"), and past
+    /// <see cref="BookOnPoint"/> on the last frame, 0.5 s after the walk stops ("a hand stayed off its controller after
+    /// the step");</item>
     /// <item>while a push runs (<c>LocomotionInput.StancePushing</c>), the chest heading against its value at that
     /// push's first frame: past <see cref="StepHandsTurn"/> fails;</item>
     /// <item>the held item's gap to its controller-held place, both tracked bones' reach from their shoulders and the
@@ -196,6 +203,8 @@ internal sealed partial class SelfTestRunner
         int rests0 = LocomotionInput.StanceRests;
         float slideL = 0f,
             slideR = 0f,
+            endL = 0f,
+            endR = 0f,
             gap = 0f,
             reachL = 0f,
             reachR = 0f,
@@ -269,6 +278,8 @@ internal sealed partial class SelfTestRunner
                 peakFacing = Mathf.DeltaAngle(peakHeading, RigDriver.LookHeading(c, 0f));
                 peakGap = driver != null ? driver.HeldItemGap : -1f;
             }
+            endL = nowSlideL;
+            endR = nowSlideR;
             slideL = Mathf.Max(slideL, nowSlideL);
             slideR = Mathf.Max(slideR, nowSlideR);
             if (driver != null)
@@ -310,7 +321,7 @@ internal sealed partial class SelfTestRunner
                 )
             );
         var line = F(
-            $"{side}: facing-off {facing:0} degrees before the move, {pushFacing:0} at the first push, {StanceCounters.Pushes - pushes0} pushes from {pushDebt:0.000} m of debt (most {maxDebt:0.000}), {frames} frames judged; slide in the controller's frame from the first push main {mainSlide:0.000} m, free {freeSlide:0.000} m (limit {BookOnPoint:0.00}); item gap {gap:0.000} m at most; chest turn while pushing {turn:0.0} degrees (limit {StepHandsTurn:0}); tracked bones from their shoulders L {reachL:0.00} R {reachR:0.00} m (ghost reach {BookTwoHandReach:0.00}); ghost frames L {ghostL.Frames} R {ghostR.Frames}; walk rested {rested} (blocked {LocomotionInput.StanceBlocked}); setup{setupNote}"
+            $"{side}: facing-off {facing:0} degrees before the move, {pushFacing:0} at the first push, {StanceCounters.Pushes - pushes0} pushes from {pushDebt:0.000} m of debt (most {maxDebt:0.000}), {frames} frames judged; slide in the controller's frame from the first push main {mainSlide:0.000} m, free {freeSlide:0.000} m (limit {StepHandsSlide:0.00}), 0.5 s after the walk stopped main {(left ? endL : endR):0.000} m, free {(left ? endR : endL):0.000} m (limit {BookOnPoint:0.00}); item gap {gap:0.000} m at most; chest turn while pushing {turn:0.0} degrees (limit {StepHandsTurn:0}); tracked bones from their shoulders L {reachL:0.00} R {reachR:0.00} m (ghost reach {BookTwoHandReach:0.00}); ghost frames L {ghostL.Frames} R {ghostR.Frames}; walk rested {rested} (blocked {LocomotionInput.StanceBlocked}); setup{setupNote}"
         );
         Plugin.Log.LogInfo("[selftest] vr.628 " + line);
         notes.Add(line);
@@ -337,8 +348,10 @@ internal sealed partial class SelfTestRunner
             );
         else
         {
-            if (!(Mathf.Max(slideL, slideR) <= BookOnPoint))
+            if (!(Mathf.Max(slideL, slideR) <= StepHandsSlide))
                 failures.Add(what + ": a hand left its controller through the step; " + line);
+            if (!(Mathf.Max(endL, endR) <= BookOnPoint))
+                failures.Add(what + ": a hand stayed off its controller after the step; " + line);
             if (!(turn <= StepHandsTurn))
                 failures.Add(what + ": the chest turned off the hands during the step; " + line);
         }
