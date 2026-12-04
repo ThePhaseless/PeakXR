@@ -248,7 +248,11 @@ internal sealed partial class SelfTestRunner
                 continue;
             foreach (var other in refs.ragdoll.partList)
             {
-                if (other == upper || other == fore || other == hand)
+                // The hand and its own upper arm share no joint and meet in a deep fold (#288).
+                if (
+                    (other == upper || other == fore || other == hand)
+                    && !(part == hand && other == upper)
+                )
                     continue;
                 foreach (var col in other.GetComponentsInChildren<Collider>())
                 {
