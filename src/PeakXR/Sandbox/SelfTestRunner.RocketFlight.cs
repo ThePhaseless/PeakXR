@@ -8,17 +8,18 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// vr.630 (#250): a worn Rocketpack's flight must not depend on where the VR hands are. Two flights from the same
-/// warp and heading, a Torch in one hand: S with both hands at the sides, F with the torch hand held 0.7 m out. The
-/// fuse is lit by the game's own cast end (<c>RocketFuse.Interact_CastFinished</c>, RocketFuse.cs:101-111). The game
-/// thrusts every ragdoll part along the torso and skips the held item (CharacterMovement.cs:547-553), so the hand and
-/// item it hangs on are the coupling: both are read off the ragdoll in the torso's frame, never from the controller.
-/// The flights need not face the same world heading (the warp moves only, Character.cs:2336-2339, and
-/// <see cref="WornWear"/> turns the rig to open ground): the game's hold aims the item along the look
-/// (CharacterItems.cs:170-178, :696-704) and places it off the animated hip (:706-716), so what the reads depend on is
-/// the torso's yaw off the look, which the note carries for both flights. Each flight must start from the flat
+/// vr.630 (#250): a worn Rocketpack's flight must not depend on where the VR hands are. Three flights from the same
+/// warp, a Torch in one hand: S1 and S2 with both hands at the sides, F between them with the torch hand held 0.7 m
+/// out, so S1 against S2 is order and repeat spread, and F against them is placement. Every flight faces one world
+/// heading, the spawn's (<c>SpawnPoint.allSpawnPoints[0]</c>, the one <c>WarpToSpawn</c> uses, Character.cs:2338): the
+/// warp moves only (Character.cs:2336-2339) and <see cref="WornWear"/> turns the rig to open ground, so the beach slope
+/// under the body was another confound. The fuse is lit by the game's own cast end
+/// (<c>RocketFuse.Interact_CastFinished</c>, RocketFuse.cs:101-111). The game thrusts every ragdoll part along the
+/// torso and skips the held item (CharacterMovement.cs:547-553), so the hand and item it hangs on are the coupling:
+/// both are read off the ragdoll in the torso's frame, never from the controller. Each flight must start from the flat
 /// player's state: the torch on the game's own two-hand hold (CharacterItems.cs:641-651), both hands on its grips, the
-/// body on the look. vr.631 flies the same two flights with VR off, the game's own baseline for those reads.
+/// body on the look, standing and swaying as flat's does through the fuse. vr.631 flies three flights A, B, C with VR
+/// off at the same heading, the game's own baseline for those reads.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -43,9 +44,37 @@ internal sealed partial class SelfTestRunner
     /// at ignition: the game's FixedJoint holds the hand on it.</summary>
     const float RocketGripTolerance = 0.05f;
 
-    /// <summary>Metres the item may sit off the game's hold at ignition: the game's own arms and spring move it; vr.631
-    /// calibrates this on flat flights.</summary>
-    const float RocketHoldOffTolerance = 0.15f;
+    /// <summary>Metres the item may sit off the game's hold at ignition: the game's own hold rests the torch 0.31-0.33 m
+    /// off GetItemHoldPos (b15, three clean flat flights; VR 0.33-0.34); our one-hand weld's 0.48-0.54 m (b13) stays
+    /// out.</summary>
+    const float RocketHoldOffTolerance = 0.40f;
+
+    /// <summary>The flat player's largest torso tilt over the first second of firing (degrees), the band vr.630's
+    /// flights are judged against with <see cref="RocketFlightTiltTolerance"/>: b15 f1 A 55, f2 A 54, f2 B 48 (f1 B's
+    /// 62 left out: it started off the hold). From flights at per-flight headings; recalibrate from vr.631's notes at
+    /// the spawn heading.</summary>
+    const float RocketFlatEarlyTiltLow = 48f;
+    const float RocketFlatEarlyTiltHigh = 55f;
+
+    /// <summary>The flat player's rise 1 s after ignition (metres), judged with <see cref="RocketFlightRiseTolerance"/>.
+    /// From b15 flights at per-flight headings; recalibrate from vr.631's notes at the spawn heading.</summary>
+    const float RocketFlatEarlyRiseLow = 10.6f;
+    const float RocketFlatEarlyRiseHigh = 11.2f;
+
+    /// <summary>Seconds after the light the fuse window starts: the hand-back is at about 0.25 s, and the hand reached
+    /// its grip by 0.5 s (b15 r2 F).</summary>
+    const float RocketFuseSettle = 1f;
+
+    /// <summary>Largest torso tilt (degrees) in the fuse window: clean flat fuses peak at 5, and VR's own idle held
+    /// 8-9 (b15).</summary>
+    const float RocketFuseTiltMax = 6f;
+
+    /// <summary>Smallest tilt sway (max minus min, degrees) in the fuse window: the game's item idle sways clean flat
+    /// fuses by 4, and VR's frozen own idle swayed 1-2 (b15).</summary>
+    const float RocketFuseSwayMin = 2.5f;
+
+    /// <summary>Seconds the flat look is ramped onto the spawn heading after each warp.</summary>
+    const float RocketFlatTurnSeconds = 0.5f;
 
     /// <summary>Degrees the torso may yaw off the look at ignition: the game stands the body on the look.</summary>
     const float RocketYawTolerance = 10f;
@@ -98,7 +127,29 @@ internal sealed partial class SelfTestRunner
         /// within <see cref="RocketBackSeconds"/> or flat.</summary>
         public float Back;
         public float EarlyTilt;
+
+        /// <summary>The torso's signed tip on the frame <see cref="EarlyTilt"/> peaks (degrees): pitch along the look at
+        /// the light (positive forward), roll to its right (positive right).</summary>
+        public float EarlyPitch;
+        public float EarlyRoll;
         public float EarlyRise;
+
+        /// <summary>The look's world yaw at the light (degrees).</summary>
+        public float Heading;
+
+        /// <summary>The item's distance from the game's hold before the wear (metres), and whether flat re-seated it
+        /// through the game's equip because it started off the hold.</summary>
+        public float SeatOff;
+        public bool Reseated;
+
+        /// <summary>The tracked lean's bend at the light (<see cref="AvatarPoseDriver.LeanDegrees"/>, degrees); below 0
+        /// flat.</summary>
+        public float LightBend;
+
+        /// <summary>The torso tilt's range (degrees) from <see cref="RocketFuseSettle"/> after the light to ignition;
+        /// both -1 when the window was empty.</summary>
+        public float FuseTiltMin;
+        public float FuseTiltMax;
         public float Tilt;
         public float Rise;
     }
@@ -106,67 +157,180 @@ internal sealed partial class SelfTestRunner
     IEnumerator RocketFlightHands(Item rocketItem)
     {
         var torchPrefab = FindItem(SandboxActions.Items, "Torch");
-        var reads = new RocketFlightRead[2];
-        yield return RocketFlightPair(rocketItem, torchPrefab, "S", "F", reads);
+        string[] names = ["S1", "F", "S2"];
+        var reads = new RocketFlightRead[names.Length];
+        yield return RocketFlightSet(rocketItem, torchPrefab, names, reads);
         if (stepSkip != null || !stepOk)
             yield break;
-        var s = reads[0];
-        var f = reads[1];
-        string nums = RocketFlightNote("S", s) + "; " + RocketFlightNote("F", f);
-        string startS = RocketStartWhy(s, torchPrefab.rightHandOnly);
-        string startF = RocketStartWhy(f, torchPrefab.rightHandOnly);
-        string why =
-            Mathf.Max(s.Arm, f.Arm) > 0f ? "arms still tracked through the fuse or flight"
-            : s.Gap >= 0f || f.Gap >= 0f ? "item still carried by the hand at ignition"
-            : startS != null ? "S: " + startS
-            : startF != null ? "F: " + startF
-            : Mathf.Max(s.HandBackHip, f.HandBackHip) > RocketHandBackHipSpeed
-                ? "the hand-back threw the body"
-            : s.Back < 0f || f.Back < 0f ? "the hold did not come back to the hand after landing"
-            : Vector3.Distance(s.Hand, f.Hand) > RocketFlightPlaceTolerance
-            || Vector3.Distance(s.Item, f.Item) > RocketFlightPlaceTolerance
-                ? "hand placement still shapes the body at ignition"
-            : Mathf.Abs(s.EarlyTilt - f.EarlyTilt) > RocketFlightTiltTolerance
-            || Mathf.Abs(s.EarlyRise - f.EarlyRise) > RocketFlightRiseTolerance
-                ? "flights differ"
-            : null;
+        string nums = RocketFlightNotes(names, reads);
+        string why = RocketFlightHandsWhy(names, reads, torchPrefab.rightHandOnly);
         if (why != null)
             Fail(why + ": " + nums);
         else
             stepNote = nums;
     }
 
+    /// <summary>vr.630's verdict over S1, F, S2 (<paramref name="reads"/> 0..2), the first clause that holds, or
+    /// null.</summary>
+    static string RocketFlightHandsWhy(string[] names, RocketFlightRead[] reads, bool rightHandOnly)
+    {
+        float arm = 0f;
+        bool carried = false,
+            thrown = false,
+            notBack = false;
+        foreach (var r in reads)
+        {
+            arm = Mathf.Max(arm, r.Arm);
+            carried |= r.Gap >= 0f;
+            thrown |= r.HandBackHip > RocketHandBackHipSpeed;
+            notBack |= r.Back < 0f;
+        }
+        if (arm > 0f)
+            return "arms still tracked through the fuse or flight";
+        if (carried)
+            return "item still carried by the hand at ignition";
+        if (RocketStartsWhy(names, reads, rightHandOnly) is { } start)
+            return start;
+        if (thrown)
+            return "the hand-back threw the body";
+        int fuse = RocketFuseNotFlat(reads);
+        if (fuse >= 0)
+            return F(
+                $"{names[fuse]}: the body in the fuse is not flat's (tilt {reads[fuse].FuseTiltMin:0}-{reads[fuse].FuseTiltMax:0} deg)"
+            );
+        if (notBack)
+            return "the hold did not come back to the hand after landing";
+        var s1 = reads[0];
+        var f = reads[1];
+        var s2 = reads[2];
+        if (
+            Vector3.Distance(f.Hand, s1.Hand) > RocketFlightPlaceTolerance
+            || Vector3.Distance(f.Item, s1.Item) > RocketFlightPlaceTolerance
+        )
+            return "hand placement still shapes the body at ignition";
+        if (
+            Mathf.Abs(s1.EarlyTilt - s2.EarlyTilt) > RocketFlightTiltTolerance
+            || Mathf.Abs(s1.EarlyRise - s2.EarlyRise) > RocketFlightRiseTolerance
+        )
+            return "the S flights differ: order or repeat spread";
+        if (
+            !InBand(
+                f.EarlyTilt,
+                Mathf.Min(s1.EarlyTilt, s2.EarlyTilt),
+                Mathf.Max(s1.EarlyTilt, s2.EarlyTilt),
+                RocketFlightTiltTolerance
+            )
+            || !InBand(
+                f.EarlyRise,
+                Mathf.Min(s1.EarlyRise, s2.EarlyRise),
+                Mathf.Max(s1.EarlyRise, s2.EarlyRise),
+                RocketFlightRiseTolerance
+            )
+        )
+            return "flights differ: the torch hand's placement";
+        for (int i = 0; i < reads.Length; i++)
+        {
+            if (
+                !InBand(
+                    reads[i].EarlyTilt,
+                    RocketFlatEarlyTiltLow,
+                    RocketFlatEarlyTiltHigh,
+                    RocketFlightTiltTolerance
+                )
+                || !InBand(
+                    reads[i].EarlyRise,
+                    RocketFlatEarlyRiseLow,
+                    RocketFlatEarlyRiseHigh,
+                    RocketFlightRiseTolerance
+                )
+            )
+                return names[i] + " is off the flat baseline";
+        }
+        return null;
+    }
+
     /// <summary>
-    /// vr.631 (#250): the flat player's worn flight with a torch in hand, two flights A and B with VR off, judged by
-    /// the same ignition state clauses as vr.630. Flat play runs no PeakXR body code, so a FAIL here means a state
-    /// tolerance is wrong for the game's own hold, not a PeakXR bug; the note is the baseline (early tilt and rise,
-    /// hold, yaw, grips) vr.630's flights are read against.
+    /// vr.631 (#250): the flat player's worn flight with a torch in hand, three flights A, B, C with VR off at the
+    /// spawn's heading, judged by the same ignition state and fuse clauses as vr.630. Flat play runs no PeakXR body
+    /// code, so a FAIL here means a constant is wrong for the game's own hold, not a PeakXR bug; the note is the
+    /// baseline (early tilt and rise, hold, yaw, grips, fuse tilt) vr.630's flights are read against.
     /// </summary>
     IEnumerator RocketFlightFlat(Item rocketItem)
     {
         var torchPrefab = FindItem(SandboxActions.Items, "Torch");
-        var reads = new RocketFlightRead[2];
-        yield return RocketFlightPair(rocketItem, torchPrefab, "A", "B", reads);
+        string[] names = ["A", "B", "C"];
+        var reads = new RocketFlightRead[names.Length];
+        yield return RocketFlightSet(rocketItem, torchPrefab, names, reads);
         if (stepSkip != null || !stepOk)
             yield break;
-        string nums = RocketFlightNote("A", reads[0]) + "; " + RocketFlightNote("B", reads[1]);
-        string why =
-            RocketStartWhy(reads[0], torchPrefab.rightHandOnly) is { } a ? "A: " + a
-            : RocketStartWhy(reads[1], torchPrefab.rightHandOnly) is { } b ? "B: " + b
-            : null;
+        string nums = RocketFlightNotes(names, reads);
+        string why = RocketStartsWhy(names, reads, torchPrefab.rightHandOnly);
+        int fuse = RocketFuseNotFlat(reads);
+        if (why == null && fuse >= 0)
+            why = names[fuse] + ": the flat fuse is outside the fuse constants";
+        if (why == null)
+        {
+            float tiltLo = float.MaxValue,
+                tiltHi = float.MinValue,
+                riseLo = float.MaxValue,
+                riseHi = float.MinValue;
+            foreach (var r in reads)
+            {
+                tiltLo = Mathf.Min(tiltLo, r.EarlyTilt);
+                tiltHi = Mathf.Max(tiltHi, r.EarlyTilt);
+                riseLo = Mathf.Min(riseLo, r.EarlyRise);
+                riseHi = Mathf.Max(riseHi, r.EarlyRise);
+            }
+            if (
+                tiltHi - tiltLo > RocketFlightTiltTolerance
+                || riseHi - riseLo > RocketFlightRiseTolerance
+            )
+                why = "the flat flights spread past the flights-differ tolerance";
+        }
         if (why != null)
             Fail(why + ": " + nums);
         else
             stepNote = nums;
     }
 
-    /// <summary>An unlit Torch in hand (its mass is what matters), then two flights into <paramref name="reads"/>:
-    /// <paramref name="first"/> at 0, <paramref name="second"/> at 1.</summary>
-    IEnumerator RocketFlightPair(
+    /// <summary>The first flight's ignition state clause (<see cref="RocketStartWhy"/>) that holds, prefixed with its
+    /// name, or null.</summary>
+    static string RocketStartsWhy(string[] names, RocketFlightRead[] reads, bool rightHandOnly)
+    {
+        for (int i = 0; i < reads.Length; i++)
+        {
+            if (RocketStartWhy(reads[i], rightHandOnly) is { } why)
+                return names[i] + ": " + why;
+        }
+        return null;
+    }
+
+    /// <summary>Whether <paramref name="v"/> lies in [<paramref name="lo"/>, <paramref name="hi"/>] widened by
+    /// <paramref name="tol"/> on both sides.</summary>
+    static bool InBand(float v, float lo, float hi, float tol) => v >= lo - tol && v <= hi + tol;
+
+    /// <summary>Whether a flight's standing fuse is not the flat player's: leaned past <see cref="RocketFuseTiltMax"/>,
+    /// or swaying less than <see cref="RocketFuseSwayMin"/> (the game's item idle sways; an empty window fails).</summary>
+    static bool FuseNotFlat(RocketFlightRead r) =>
+        r.FuseTiltMax > RocketFuseTiltMax || r.FuseTiltMax - r.FuseTiltMin < RocketFuseSwayMin;
+
+    /// <summary>The first flight with <see cref="FuseNotFlat"/>, or -1.</summary>
+    static int RocketFuseNotFlat(RocketFlightRead[] reads)
+    {
+        for (int i = 0; i < reads.Length; i++)
+        {
+            if (FuseNotFlat(reads[i]))
+                return i;
+        }
+        return -1;
+    }
+
+    /// <summary>An unlit Torch in hand (its mass is what matters), then one flight per name into
+    /// <paramref name="reads"/>, all facing the spawn's world heading (see the class comment).</summary>
+    IEnumerator RocketFlightSet(
         Item rocketItem,
         Item torchPrefab,
-        string first,
-        string second,
+        string[] names,
         RocketFlightRead[] reads
     )
     {
@@ -175,6 +339,13 @@ internal sealed partial class SelfTestRunner
             SetupSkip("needs a Rocketpack and a Torch");
             yield break;
         }
+        var spawn = SpawnPoint.allSpawnPoints.Count > 0 ? SpawnPoint.allSpawnPoints[0] : null;
+        if (spawn == null)
+        {
+            SetupSkip("no spawn point");
+            yield break;
+        }
+        float rocketYaw = Yaw(spawn.transform.forward);
         yield return GiveAndHold(torchPrefab);
         if (!stepOk)
             yield break;
@@ -185,10 +356,20 @@ internal sealed partial class SelfTestRunner
             Script(true).Stick = Vector2.zero;
             Script(false).Stick = Vector2.zero;
         }
-        yield return RocketFlightOne(rocketItem, torch, tl, 0, first, reads);
-        if (stepSkip != null || !stepOk)
-            yield break;
-        yield return RocketFlightOne(rocketItem, torch, tl, 1, second, reads);
+        for (int slot = 0; slot < names.Length; slot++)
+        {
+            yield return RocketFlightOne(
+                rocketItem,
+                torch,
+                tl,
+                slot,
+                names[slot],
+                rocketYaw,
+                reads
+            );
+            if (stepSkip != null || !stepOk)
+                yield break;
+        }
     }
 
     /// <summary>The first ignition state that is not the flat player's, or null: the item on the game's own weld on
@@ -232,16 +413,30 @@ internal sealed partial class SelfTestRunner
         rocketJoints.Clear();
     }
 
+    static string RocketFlightNotes(string[] names, RocketFlightRead[] reads)
+    {
+        var notes = new StringBuilder();
+        for (int i = 0; i < reads.Length; i++)
+        {
+            if (i > 0)
+                notes.Append("; ");
+            notes.Append(RocketFlightNote(names[i], reads[i]));
+        }
+        return notes.ToString();
+    }
+
     static string RocketFlightNote(string name, RocketFlightRead r) =>
         F(
-            $"{name}: arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back, hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
+            $"{name}: heading {r.Heading:0} deg, {r.SeatOff:0.00} m off the hold before the wear, re-seated {r.Reseated}, lean at the light {r.LightBend:0} deg, fuse tilt {r.FuseTiltMin:0}-{r.FuseTiltMax:0} deg, arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back, hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg (pitch {r.EarlyPitch:0} roll {r.EarlyRoll:0}) rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
         );
 
     /// <summary>
     /// One flight into <paramref name="reads"/> at <paramref name="slot"/>, named <paramref name="run"/>: warp to the
-    /// spawn, a fresh pack worn (in VR by the other hand, flat by the script), in VR the hands placed (slot 1, F, with
-    /// the torch hand held far out), the fuse lit, then sampled every frame to the landing; in VR it then waits for the
-    /// hold to come back to the hand.
+    /// spawn, flat the look ramped onto <paramref name="rocketYaw"/>, the torch's state read (flat re-seated by the
+    /// game's equip when it starts off the hold), a fresh pack worn (in VR by the other hand, then the rig turned onto
+    /// <paramref name="rocketYaw"/>; flat by the script), in VR the hands placed (slot 1, F, with the torch hand held
+    /// far out), the fuse lit, then sampled every frame to the landing; in VR it then waits for the hold to come back
+    /// to the hand, flat for the body to settle.
     /// </summary>
     IEnumerator RocketFlightOne(
         Item rocketItem,
@@ -249,6 +444,7 @@ internal sealed partial class SelfTestRunner
         bool tl,
         int slot,
         string run,
+        float rocketYaw,
         RocketFlightRead[] reads
     )
     {
@@ -257,11 +453,11 @@ internal sealed partial class SelfTestRunner
         bool vr = VRSession.Active;
         bool far = vr && slot == 1;
         string id = vr ? "vr.630" : "vr.631";
-        // Both flights from the spawn: the same place, not the same heading (see the class comment).
+        // Every flight from the spawn, facing its heading (see the class comment).
         warpedForProp = true;
         yield return WarpBack();
         yield return Wait(1f);
-        // A rocket lit before (vr.627's reach, or the first flight) must be out: a lit flag set before the light hides
+        // A rocket lit before (vr.627's reach, or the flight before) must be out: a lit flag set before the light hides
         // clause 1.
         yield return WaitFor(() => !mv.rocketLit && !mv.rocketActive, 8f);
         if (mv.rocketLit || mv.rocketActive)
@@ -269,10 +465,61 @@ internal sealed partial class SelfTestRunner
             SetupSkip("flight " + run + ": a rocket lit before this flight is still lit or firing");
             yield break;
         }
-        if (torch == null || HeldItem() != torch || LocalHold.ItemInLeftHand != tl)
+        if (!vr)
+        {
+            // A ramp, as the Compass step turns the flat look (SelfTestRunner.Compass.cs:56-64): an instant yaw turns the
+            // animation rig in one tick (Character.SetRotation, Character.cs:1582-1585) and swings the welded torch after
+            // it; before the read below, so whatever the turn did is read and re-seated.
+            float startYaw = c.data.lookValues.x;
+            float turn = Mathf.DeltaAngle(startYaw, rocketYaw);
+            float turnStart = Now;
+            while (true)
+            {
+                float t = Mathf.Clamp01((Now - turnStart) / RocketFlatTurnSeconds);
+                c.data.lookValues.x = startYaw + turn * t;
+                if (t >= 1f)
+                    break;
+                yield return null;
+            }
+            yield return Wait(0.3f);
+        }
+        if (
+            torch == null
+            || torch.rig == null
+            || HeldItem() != torch
+            || LocalHold.ItemInLeftHand != tl
+        )
         {
             SetupSkip("flight " + run + ": the torch is no longer in its hand");
             yield break;
+        }
+        var parts = c.refs.ragdoll.partDict;
+        if (!parts.TryGetValue(BodypartType.Torso, out var torsoPart))
+        {
+            SetupSkip("flight " + run + ": no torso part");
+            yield break;
+        }
+        var torso = torsoPart.transform;
+        // The torch's state before the wear: b15's f1 B started its flight with the torch behind the torso, 0.99 m off
+        // the hold. In VR it rides our weld at the hand here (about 0.5 m off the hold), so it is only logged.
+        float seatOff = Vector3.Distance(torch.rig.position, c.refs.items.GetItemHoldPos(torch));
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] {id} flight {run} before the wear: item {torso.InverseTransformDirection(torch.rig.position - torso.position):0.00} m off the torso, {seatOff:0.00} m off the game's hold"
+            )
+        );
+        bool reseated = false;
+        if (!vr && seatOff > RocketHoldOffTolerance)
+        {
+            // The game's own seat and attach (CharacterItems.Equip, CharacterItems.cs:582-640).
+            c.refs.items.Equip(torch);
+            yield return Wait(0.5f);
+            reseated = true;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] {id} flight {run} re-seated by the game's equip: item {(torch != null && torch.rig != null ? Vector3.Distance(torch.rig.position, c.refs.items.GetItemHoldPos(torch)) : -1f):0.00} m off the game's hold"
+                )
+            );
         }
         var torchAt = Vector3.zero;
         if (vr)
@@ -298,6 +545,12 @@ internal sealed partial class SelfTestRunner
         }
         if (vr)
         {
+            // WornWear turns the rig to open ground with no stance wait; every slot turns onto the spawn's heading and
+            // waits for the stance walk. Yaw is SignedAngle(forward, dir), so this turns the head onto the heading.
+            yield return TurnRigAndSettle(
+                Mathf.DeltaAngle(Yaw(VRRig.Instance.Head.forward), rocketYaw),
+                "rocket heading"
+            );
             HeadFrame(out var head, out var forward, out var right);
             Vector3 Side(bool l) => head + right * (l ? -0.25f : 0.25f) - Vector3.up * 0.6f;
             torchAt = far
@@ -310,19 +563,16 @@ internal sealed partial class SelfTestRunner
         var fuseGo = c.refs.backpackHandler.rocketPackFuse;
         yield return WaitFor(() => fuseGo != null && fuseGo.activeInHierarchy, 1f);
         var fuse = fuseGo != null ? fuseGo.GetComponentInChildren<RocketFuse>(true) : null;
-        var parts = c.refs.ragdoll.partDict;
         if (
             fuse == null
-            || !parts.TryGetValue(BodypartType.Torso, out var torsoPart)
             || !parts.TryGetValue(BodypartType.Hip, out var hipPart)
             || !parts.TryGetValue(BodypartType.Hand_R, out var handRPart)
             || !parts.TryGetValue(BodypartType.Hand_L, out var handLPart)
         )
         {
-            SetupSkip("flight " + run + ": no worn fuse or no torso, hip and hand parts");
+            SetupSkip("flight " + run + ": no worn fuse or no hip and hand parts");
             yield break;
         }
-        var torso = torsoPart.transform;
         var hand = (tl ? handLPart : handRPart).Rig;
         var handR = handRPart.Rig;
         var handL = handLPart.Rig;
@@ -335,13 +585,29 @@ internal sealed partial class SelfTestRunner
             SetupSkip("flight " + run + ": the torch has no game grips");
             yield break;
         }
-        // Flat play runs no PeakXR body: the driver's reads (arm weight, item gap) stay at rest there.
+        // Flat play runs no PeakXR body: the driver's reads (arm weight, item gap, lean) stay at rest there.
         var driver = vr ? AvatarPoseDriver.Of(c) : null;
         if (vr && driver == null)
         {
             SetupSkip("flight " + run + ": no pose driver on the local body");
             yield break;
         }
+        // The look at the light: the signed tip is read along it, and every flight must face the spawn's heading.
+        var lookFwd = Flat(c.data.lookDirection);
+        var lookRight = Vector3.Cross(Vector3.up, lookFwd);
+        float heading = Yaw(lookFwd);
+        // Checked before the light: a skip after it would leave a lit pack for the teardown.
+        if (!vr && Mathf.Abs(Mathf.DeltaAngle(heading, rocketYaw)) > 2f)
+        {
+            SetupSkip(
+                F(
+                    $"flight {run}: the flat look did not take the heading ({heading:0} vs {rocketYaw:0} deg)"
+                )
+            );
+            yield break;
+        }
+        // Read before the light: the ride's gate closes the tracked lean (and zeroes LeanDegrees) at the hand-back.
+        float lightBend = driver != null ? driver.LeanDegrees : -1f;
         fuse.Interact_CastFinished(c);
         float lit = Now;
         // The flight leaves the body away from home: the next WarpBack and the use-row teardown bring it back.
@@ -358,6 +624,12 @@ internal sealed partial class SelfTestRunner
             GripL = -1f,
             HandBackHip = -1f,
             Back = -1f,
+            Heading = heading,
+            SeatOff = seatOff,
+            Reseated = reseated,
+            LightBend = lightBend,
+            FuseTiltMin = float.MaxValue,
+            FuseTiltMax = -1f,
         };
         float y0 = c.Center.y,
             top = y0,
@@ -411,12 +683,25 @@ internal sealed partial class SelfTestRunner
             bool burnt = fired && !firing;
             if (Now - lit >= 0.5f && !burnt)
                 r.Arm = Mathf.Max(r.Arm, arm);
-            float tilt = Vector3.Angle(torso.up, Vector3.up);
+            var up = torso.up;
+            float tilt = Vector3.Angle(up, Vector3.up);
+            float pitch = RocketTip(up, lookFwd);
+            float roll = RocketTip(up, lookRight);
+            // The standing fuse, past the hand-back and the arms' settle onto the grips.
+            if (!firing && !fired && Now - lit >= RocketFuseSettle)
+            {
+                r.FuseTiltMax = Mathf.Max(r.FuseTiltMax, tilt);
+                r.FuseTiltMin = Mathf.Min(r.FuseTiltMin, tilt);
+            }
             if (firing)
             {
                 r.Tilt = Mathf.Max(r.Tilt, tilt);
-                if (Now - ignited <= RocketFlightEarly)
-                    r.EarlyTilt = Mathf.Max(r.EarlyTilt, tilt);
+                if (Now - ignited <= RocketFlightEarly && tilt > r.EarlyTilt)
+                {
+                    r.EarlyTilt = tilt;
+                    r.EarlyPitch = pitch;
+                    r.EarlyRoll = roll;
+                }
             }
             if (fired)
                 top = Mathf.Max(top, c.Center.y);
@@ -428,17 +713,23 @@ internal sealed partial class SelfTestRunner
             if (Now >= next)
             {
                 next = Now + 0.1f;
+                float input = c.input != null ? c.input.movementInput.magnitude : 0f;
                 log.Append(
                     F(
-                        $" | {Now - lit:0.0}s {(firing ? "fire" : mv.rocketLit ? "lit" : "off")} tilt {tilt:0} up {c.Center.y - y0:0.0} m arm {arm:0.00} hand {torso.InverseTransformDirection(hand.position - torso.position):0.00}"
+                        $" | {Now - lit:0.0}s {(firing ? "fire" : mv.rocketLit ? "lit" : "off")} tilt {tilt:0} up {c.Center.y - y0:0.0} m arm {arm:0.00} hand {torso.InverseTransformDirection(hand.position - torso.position):0.00} pitch {pitch:0} roll {roll:0} mv {input:0.00}"
                     )
                 );
+                if (driver != null)
+                    log.Append(F($" bend {driver.LeanDegrees:0}"));
             }
             if (burnt && c.data.isGrounded)
                 break;
             yield return null;
         }
         r.Rise = top - y0;
+        // An empty fuse window reads -1 for both ends (FuseNotFlat fails it).
+        if (r.FuseTiltMax < 0f)
+            r.FuseTiltMin = -1f;
         Plugin.Log.LogInfo($"[selftest] {id} flight {run}:{log}");
         if (!fired || !early)
         {
@@ -453,7 +744,7 @@ internal sealed partial class SelfTestRunner
         if (vr)
         {
             // The hold comes back to the VR hand after the landing: our weld or the free carry, off the game's weld.
-            // The second flight's return is the second with the same torch (#250: the weld swap once per item).
+            // Each later flight's return is another with the same torch (#250: the weld swap once per item).
             bool HoldBack()
             {
                 if (
@@ -472,18 +763,38 @@ internal sealed partial class SelfTestRunner
             if (HoldBack())
                 r.Back = Now - landed;
         }
+        else
+        {
+            // The loop exits on the first grounded frame with the body still tumbling (b15 f1 A at 71 deg, f2 A at
+            // 94); VR already waits for its hold to return.
+            yield return WaitFor(
+                () =>
+                    c.data.fullyConscious
+                    && c.data.fallSeconds <= 0f
+                    && c.data.currentRagdollControll >= 0.9f
+                    && c.data.isGrounded,
+                RocketBackSeconds
+            );
+        }
         reads[slot] = r;
     }
 
+    /// <summary>The signed tip (degrees) of <paramref name="up"/> toward the level direction <paramref name="along"/>,
+    /// positive along it.</summary>
+    static float RocketTip(Vector3 up, Vector3 along) =>
+        Mathf.Atan2(Vector3.Dot(up, along), Vector3.Dot(up, Vector3.up)) * Mathf.Rad2Deg;
+
     /// <summary>
-    /// Wears <paramref name="rocketItem"/> with VR off: spawned ahead of the body, held still (as <see cref="WornWear"/>,
+    /// Wears <paramref name="rocketItem"/> with VR off: spawned 1.5 m above the body, held still (as <see cref="WornWear"/>,
     /// #235) and put on by the game's own <c>Backpack.Wear</c> (Backpack.cs:51-54), the path WornWear takes with the
     /// pack panel off. Sets <see cref="useRowWore"/> once it is on the back.
     /// </summary>
     IEnumerator RocketWearFlat(Item rocketItem)
     {
         var c = Character.localCharacter;
-        if (!SandboxActions.SpawnItemAt(rocketItem, c.Center + Flat(c.data.lookDirection) * 0.8f))
+        // The held torch rests 0.7 m ahead at chest height; a kinematic pack there can shove it (#250 f1 B).
+        // Backpack.Wear has no reach check (Backpack.cs:51-54, Item.Interact).
+        if (!SandboxActions.SpawnItemAt(rocketItem, c.Center + Vector3.up * 1.5f))
         {
             Fail(SandboxActions.LastMessage);
             yield break;

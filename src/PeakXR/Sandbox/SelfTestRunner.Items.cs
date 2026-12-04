@@ -1572,16 +1572,27 @@ internal sealed partial class SelfTestRunner
     {
         var c = Character.localCharacter;
         yield return WarpTo(target + Flat(c.Center - target) * distance);
-        var rig = VRRig.Instance;
-        rig.RotateYaw(
-            Vector3.SignedAngle(Flat(rig.Head.forward), Flat(target - c.Center), Vector3.up)
+        yield return TurnRigAndSettle(
+            Vector3.SignedAngle(
+                Flat(VRRig.Instance.Head.forward),
+                Flat(target - c.Center),
+                Vector3.up
+            ),
+            "warp facing"
         );
+    }
+
+    /// <summary>Turns the rig by <paramref name="degrees"/> and waits for the stance walk to step the body under the
+    /// view (#52, #69); logs a timeout as <paramref name="what"/>.</summary>
+    static IEnumerator TurnRigAndSettle(float degrees, string what)
+    {
+        VRRig.Instance.RotateYaw(degrees);
         yield return Wait(0.6f);
         // The turn leaves the body off the view until the stance walk steps under it after its delay (#52); a step
         // that measured the hold then, mid-walk, read a lead off by the turn's offset (#69: vr.83c, 0.26-0.40 m).
         yield return WaitFor(() => !RigDriver.StanceWalking && !LocomotionInput.StanceOwed, 5f);
         if (RigDriver.StanceWalking || LocomotionInput.StanceOwed)
-            LogStanceTimeout("warp facing");
+            LogStanceTimeout(what);
     }
 
     /// <summary>Warps onto the ground under <paramref name="stand"/> and waits for the body to settle. Sets
