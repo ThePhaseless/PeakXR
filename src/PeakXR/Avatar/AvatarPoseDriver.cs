@@ -53,7 +53,11 @@ public partial class AvatarPoseDriver : MonoBehaviour
         // A reference check on purpose: the character may already be destroyed with this GameObject, and its
         // entry must still go.
         if ((object)Character != null)
+        {
             ByCharacter.Remove(Character);
+            // A character destroyed mid-fuse (latched fuse, player left, level change) never reaches RocketRide unlit.
+            RocketLitSince.Remove(Character);
+        }
     }
 
     /// <summary>The game's <c>holdingItemIdleIndex</c> while <see cref="HoldOwnIdle"/> overrides it, -1 otherwise.</summary>

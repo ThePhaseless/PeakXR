@@ -756,6 +756,10 @@ public partial class AvatarPoseDriver
             // Only the holding hand is missing, the arms still driven: a local strap pack keeps riding free.
             if (RidesGameHold(item))
                 return CarryOnGameHold(item);
+            // A worn rocket's fuse and flight release the arms (ArmsTracked): the weld's reach shift is the controller's, so
+            // it goes too, or the item hangs where the hand last reached through the whole burn (#250).
+            if (itemJoint != null && RocketRide(Owner) && itemJoint.anchor != Vector3.zero)
+                itemJoint.anchor = Vector3.zero;
             // No hand-carried pose (arms ragdolled, no tracking): back to vanilla's weld, body collisions restored.
             haveLastTarget = false;
             if (weldGate.Released || remoteFree)
