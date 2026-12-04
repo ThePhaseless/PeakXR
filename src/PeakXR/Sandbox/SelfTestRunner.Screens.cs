@@ -215,8 +215,10 @@ internal sealed partial class SelfTestRunner
         var cam = LaserPointer.EventCamera;
         if (system == null || cam == null)
             return;
+        // The laser's own pointer id: LaserOnlyRaycastPatch empties converted canvases for any other pointer.
         var data = new PointerEventData(system)
         {
+            pointerId = LaserPointer.PointerId,
             position = new Vector2(cam.pixelWidth * 0.5f, cam.pixelHeight * 0.5f),
         };
         var hits = new List<RaycastResult>();
