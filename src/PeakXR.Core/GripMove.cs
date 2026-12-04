@@ -76,15 +76,17 @@ public readonly struct GripMoveEntry
 
 /// <summary>
 /// Main grips moved off the game's <c>Hand_R</c> onto the part a person takes (docs/research/extra-grips.md): the
-/// balloon bunch by its knot and the Lantern_Faerie by its bail. Every target lies on
-/// the mirror plane x = 0, so it is the same grip in either hand. Also the second grips the free hand takes instead of
-/// <c>Hand_L</c>, and the mirror math both need. Items a future game version adds keep the game's grips.
+/// balloon bunch by its knot, the Lantern_Faerie by its bail and the Passport by its edge. Every Both-sided target lies
+/// on the mirror plane x = 0, so it is the same grip in either hand; the Passport edge mirrors onto its left edge
+/// through its Origin left plane. Also the second grips the free hand takes instead of <c>Hand_L</c>, and the mirror
+/// math both need. Items a future game version adds keep the game's grips.
 /// </summary>
 public static class GripMove
 {
     private static readonly Vector3 Up = Vector3.UnitY;
 
-    // A fist on x = 0 is its own reflection: the same grip in either hand.
+    // A fist on x = 0 is its own reflection: the same grip in either hand. A fist off it (the Passport's edge) stays
+    // Main: the left hand takes its reflection.
     private static readonly GripSide Either = new(GripHand.Both, true, false);
 
     // The Antidote and Cure-All necks, the Balloon's knot, the three pawns' necks and the Cursed Skull's jaw were
@@ -113,6 +115,16 @@ public static class GripMove
             Vector3.Zero,
             SecondGripKind.MirroredHandR,
             side: Either
+        ),
+        // The right edge's middle, the cover in the fist's slot (#286): fingers behind, thumb on the cover. The left
+        // hand takes the left edge through the Origin left plane.
+        ["Passport"] = new(
+            true,
+            new Vector3(0.141f, 0f, 0f),
+            Up,
+            false,
+            Vector3.Zero,
+            SecondGripKind.Game
         ),
         ["RopeSpool"] = Rim(),
         ["Anti-Rope Spool"] = Rim(),

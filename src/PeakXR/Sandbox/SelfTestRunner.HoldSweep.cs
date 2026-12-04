@@ -7,6 +7,7 @@ using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Interact.Physical;
 using PeakXR.Rig;
+using PeakXR.UI.Passport;
 using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
@@ -922,6 +923,7 @@ internal sealed partial class SelfTestRunner
             GameSecondGap = float.NaN,
             Wrist = float.NaN,
             Facing = float.NaN,
+            ThroughPalmOut = float.NaN,
         };
         // A book's middle is its open spread's centre, rigid to the hand (ItemHoldInfo.Middle).
         var mid = info.Middle(left);
@@ -1021,6 +1023,9 @@ internal sealed partial class SelfTestRunner
         float wrist = SurfaceGap(wristGame, out _) * s;
         float colliderWrist = ItemSolidGap(item, wristGame, out _) * s;
         r.Wrist = wrist;
+        string thin = info.IsBook
+            ? ""
+            : ThinItemRead(item, info, rig, left, right, tip.position, fist, gameFist, s, ref r);
 
         // A stick's long axis against the fist's tube (the grip's +Z), and in the game's own right hold: Hand_R on the
         // hand bone, unturned (AvatarPoseDriver.ItemInController before the front and barrel turns, ArmDiag's preRot).
@@ -1150,11 +1155,107 @@ internal sealed partial class SelfTestRunner
         var read = Judged(
             r,
             F(
-                $"surface {info.SurfaceSource}{(fellBack ? ", colliders this frame: " + offTable : "")}; collider gap {colliderGap:0.000} m, forearm depth {radius - colliderClear:0.000}, wrist {colliderWrist:0.000}, nearest ({colliderLocal.x:0.000}, {colliderLocal.y:0.000}, {colliderLocal.z:0.000}); head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest surface ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out at x{LeftPlaneCache.DecideScale:0.00} {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}; hand turn {handTurn:0.0} deg, elbow f {elbowOff.z:0.000} r {elbowOff.x:0.000} u {elbowOff.y:0.000} m off the shoulder-hand line, {ForearmContact(item, fore, hand)}"
+                $"surface {info.SurfaceSource}{(fellBack ? ", colliders this frame: " + offTable : "")}; collider gap {colliderGap:0.000} m, forearm depth {radius - colliderClear:0.000}, wrist {colliderWrist:0.000}, nearest ({colliderLocal.x:0.000}, {colliderLocal.y:0.000}, {colliderLocal.z:0.000}); head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest surface ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out at x{LeftPlaneCache.DecideScale:0.00} {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}; hand turn {handTurn:0.0} deg, elbow f {elbowOff.z:0.000} r {elbowOff.x:0.000} u {elbowOff.y:0.000} m off the shoulder-hand line, {ForearmContact(item, fore, hand)}{thin}"
             )
         );
         read.Fallback = fellBack ? offTable : null;
         return read;
+    }
+
+    /// <summary>
+    /// Reads whether a thin item passes through the drawn palm (Core <see cref="HoldSweep.ThroughPalm"/>, #286) into
+    /// <paramref name="r"/>, and returns its diagnostics for the detail line: the signed offsets, drawn metres, of the
+    /// wrist, the fist, the palm centre and the thumb, index and middle tips from the item's mid-plane along its thin
+    /// axis, and the crossing's distance outside its edge; empty for an item that is not thin. The box is the drawn
+    /// meshes' bounds (ItemHoldInfo.BoundsMin/Max, in the item frame as InverseTransformPoint gives it), cached per item
+    /// type at the first Bind, which HeldPassport runs before it shrinks: so it is at game size, and the drawn points map
+    /// back to game size through the held-item scale and the passport's shrink. An item with no drawn bounds has them
+    /// equal, and the rule skips it. The right hold also reads the game's own (the hand bone on Hand_R, the fist on
+    /// it, at game size); the left takes the right's, as its other baselines do.
+    /// </summary>
+    static string ThinItemRead(
+        Item item,
+        ItemHoldInfo info,
+        HandRig rig,
+        bool left,
+        HoldReading? right,
+        Vector3 wrist,
+        Vector3 fist,
+        Vector3 gameFist,
+        float s,
+        ref HoldReading r
+    )
+    {
+        var t = item.transform;
+        var lo = info.BoundsMin;
+        var hi = info.BoundsMax;
+        HeldPassport.ShrinkOf(item, out var pivot, out float sc);
+        float drawn = s * sc;
+        r.ThroughPalm = HoldSweep.ThroughPalm(
+            lo.N(),
+            hi.N(),
+            Local(wrist).N(),
+            Local(fist).N(),
+            drawn,
+            DrawnHands.Factor,
+            out r.ThroughPalmOut
+        );
+        var gripR = info.GripRight;
+        r.GameThroughPalm = left
+            ? right?.GameThroughPalm ?? false
+            : gripR != null
+                && HoldSweep.ThroughPalm(
+                    lo.N(),
+                    hi.N(),
+                    gripR.localPosition.N(),
+                    gameFist.N(),
+                    1f,
+                    1f,
+                    out _
+                );
+        int k = HoldSweep.ThinAxis(lo.N(), hi.N());
+        if (k < 0)
+            return "";
+        float mid = (lo[k] + hi[k]) * 0.5f;
+        var sb = new StringBuilder(
+            F($"; thin axis {"xyz"[k]} from the mid-plane: wrist {Off(wrist)}, fist {Off(fist)}")
+        );
+        var knuckle = rig.Joint(2, 0);
+        sb.Append(", palm ")
+            .Append(
+                knuckle != null ? Off((wrist + DrawnHands.DrawnBone(knuckle).position) * 0.5f) : "-"
+            );
+        string[] names = { "thumb", "index", "middle" };
+        for (int f = 0; f < names.Length; f++)
+        {
+            var j = rig.Joint(f, 2);
+            if (j == null)
+            {
+                sb.Append(", ").Append(names[f]).Append(" -");
+                continue;
+            }
+            // The drawn proxies have no children: the tip bone's offset comes from the real joint, through the proxy
+            // (its rotation and drawn scale), as HandRig.IndexTip reads it.
+            var d = DrawnHands.DrawnBone(j);
+            bool hasEnd = j.childCount > 0;
+            var end = hasEnd ? d.TransformPoint(j.GetChild(0).localPosition) : d.position;
+            sb.Append(", ")
+                .Append(names[f])
+                .Append(hasEnd ? " tip " : " distal joint ")
+                .Append(Off(end));
+        }
+        sb.Append(
+            F(
+                $" m; palm crossing {(float.IsNaN(r.ThroughPalmOut) ? "-" : F($"{r.ThroughPalmOut:0.000} m"))} off the edge"
+            )
+        );
+        return sb.ToString();
+
+        // A drawn world point in the item frame at game size.
+        Vector3 Local(Vector3 world) =>
+            pivot + (t.InverseTransformPoint(HeldItemScale.FromVisual(item, world)) - pivot) / sc;
+
+        string Off(Vector3 world) => F($"{(Local(world)[k] - mid) * drawn:0.000}");
     }
 
     /// <summary>Whether the held item's solid colliders overlap the forearm's or hand's ragdoll colliders, the deepest

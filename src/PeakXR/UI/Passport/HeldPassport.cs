@@ -9,8 +9,9 @@ namespace PeakXR.UI.Passport;
 /// <summary>
 /// The closed passport the airport puts in your hand is modelled 0.38 m long (its cover mesh, scaled 0.141), sized
 /// for the flat camera that holds it up between two hands. Gripped by one VR hand it hovers in front of the face, so
-/// the local holder's copy shrinks about the holding hand's grip (ItemHoldInfo.HoldPivot: <c>Hand_R</c>, or where the
-/// left hold puts it) to palm size. Only this client's visuals and
+/// the local holder's copy shrinks to palm size about the holding fist (ItemHoldInfo.FistPivot), which the edge grip
+/// (GripMove) puts on the cover's edge: the edge stays in the fist instead of the cover crossing the palm (#286). Only
+/// this client's visuals and
 /// collider change (its body keeps game-size mass properties); peers keep their own vanilla copy, and the item is
 /// restored the moment it leaves the hand. While its page is open at the hand (HandBook) the closed copy is not drawn
 /// at all: the open booklet stands in for it, and the closed one in the same fist would lie over the page's corner
@@ -18,9 +19,9 @@ namespace PeakXR.UI.Passport;
 /// </summary>
 internal static class HeldPassport
 {
-    /// <summary>Longest side of the held passport in VR, metres: a little over a real passport's 0.125 m,
-    /// to match the game's chunky hands.</summary>
-    private const float LengthMeters = 0.16f;
+    /// <summary>Longest side of the held passport in VR, metres: larger than a real passport's 0.125 m, so the fist
+    /// on its edge hides less of the cover (#286, the owner's choice over 0.16 m).</summary>
+    private const float LengthMeters = 0.22f;
 
     private static readonly List<Transform> parts = new();
     private static readonly List<Vector3> positions = new();
@@ -37,6 +38,8 @@ internal static class HeldPassport
     private static bool hiding;
     private static bool waitLogged;
     private static readonly ItemHoldInfo hold = new();
+    private static Vector3 shrinkPivot;
+    private static float shrinkScale = 1f;
     private static Rigidbody body;
     private static Vector3 centerOfMass;
     private static Vector3 inertia;
@@ -59,8 +62,9 @@ internal static class HeldPassport
         if (item == null || item.GetComponentInChildren<Action_Passport>() == null)
             return;
         currentIsPassport = true;
-        // The pivot is the holding hand's grip, which needs the grip fit, measured at game size: wait for it while
-        // one can come. Without both hand rigs none will, and the game grip (or its plain mirror) stands in.
+        // The pivot is the holding fist, which needs the grip fit (the moved grip's rotation), measured at game size:
+        // wait for it while one can come. Without both hand rigs none will, and the game fist or grip (or its plain
+        // mirror) stands in.
         if (
             !hold.Bind(item)
             || (!hold.FitReady && HandRig.Built(false) != null && HandRig.Built(true) != null)
@@ -73,7 +77,7 @@ internal static class HeldPassport
             return;
         }
         waitLogged = false;
-        Shrink(item, hold.HoldPivot(left).ToNumerics());
+        Shrink(item, hold.FistPivot(left).ToNumerics());
     }
 
     /// <summary>
@@ -126,12 +130,24 @@ internal static class HeldPassport
     /// so nothing should measure it at game size.</summary>
     internal static bool Shrunk(Item item) => parts.Count > 0 && ReferenceEquals(item, current);
 
+    /// <summary>The pivot (item frame) and scale the held passport <paramref name="item"/> is drawn smaller by, so
+    /// self-test vr.504 can read its hold at game size; false (pivot zero, scale 1) while it is not.</summary>
+    internal static bool ShrinkOf(Item item, out Vector3 pivot, out float scale)
+    {
+        bool shrunk = Shrunk(item);
+        pivot = shrunk ? shrinkPivot : Vector3.zero;
+        scale = shrunk ? shrinkScale : 1f;
+        return shrunk;
+    }
+
     private static void Shrink(Item item, System.Numerics.Vector3 pivot)
     {
         var root = item.transform;
         var scale = HeldBookSize.FitScale(Longest(root), LengthMeters);
         if (scale >= 1f)
             return;
+        shrinkPivot = pivot.ToUnity();
+        shrinkScale = scale;
         // The scaled collider would move the body's automatic centre of mass and inertia, which the hand weld
         // (CharacterItems.cs:646) and the drop (Item.cs:756 reads rig.centerOfMass) feel: pin the game-size values.
         body = item.rig;
@@ -201,6 +217,8 @@ internal static class HeldPassport
         // Back at game size the pinned values equal the automatic ones again.
         PinBody();
         body = null;
+        shrinkPivot = Vector3.zero;
+        shrinkScale = 1f;
         parts.Clear();
         positions.Clear();
         scales.Clear();
