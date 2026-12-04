@@ -26,13 +26,23 @@ internal sealed partial class SelfTestRunner
     /// followed the head, so the step would not test the turn.</summary>
     const float StepHandsFacing = 40f;
 
-    /// <summary>How far the eye moves level toward the book, tracking metres: about 0.24 m of debt
-    /// (<see cref="DebtPerHeadMetre"/>), past the walk's 0.15 m start.</summary>
-    const float StepHandsMove = 0.2f;
+    /// <summary>The head's distance off the body (<c>LocomotionInput.HeadOffBody</c>, tracking m) the eye's move stops
+    /// at: past the walk's 0.15 m start, under its 0.35 m at-once step, so the push waits its delay. A fixed 0.2 m move
+    /// read only 0.166-0.205 m of debt (not <see cref="DebtPerHeadMetre"/>, which was measured for leans) on top of the
+    /// join's leftover, up to 0.14 m in any direction, and fell short of the start.</summary>
+    const float StepHandsDebt = 0.22f;
+
+    /// <summary>Most the eye travels level along the chest's forward, tracking metres: a leftover of 0.14 m pointing back
+    /// at the move plus <see cref="StepHandsDebt"/>, at the 0.83 m of debt per metre measured.</summary>
+    const float StepHandsMove = 0.45f;
+
+    /// <summary>How fast the eye moves, metres per second: at 13 fps one frame's travel overshoots
+    /// <see cref="StepHandsDebt"/> by about 0.02 m, far under the at-once step.</summary>
+    const float StepHandsSpeed = 0.3f;
 
     /// <summary>Most the chest may turn while a push runs, from that push's first frame, degrees: a two-hand hold keeps
     /// the chest on the hands through a stance step (#269, the user's choice A). The standing chest's turn to the neck
-    /// clamp during the eye's ease (NeckLimit 75 less <see cref="StepHandsYaw"/>) comes before any push and is not
+    /// clamp during the eye's move (NeckLimit 75 less <see cref="StepHandsYaw"/>) comes before any push and is not
     /// judged.</summary>
     const float StepHandsTurn = 10f;
 
@@ -42,7 +52,7 @@ internal sealed partial class SelfTestRunner
     /// measured).</summary>
     const float StepHandsSlide = 0.12f;
 
-    /// <summary>How long the head's turn and its move each ease in, seconds.</summary>
+    /// <summary>How long the head's turn eases in, and its return after the step, seconds.</summary>
     const float StepHandsEase = 0.5f;
 
     /// <summary>
@@ -50,7 +60,9 @@ internal sealed partial class SelfTestRunner
     /// at its edge and joined at the free hand's edge (vr.598's <see cref="BookPickup"/> and <see cref="BookJoin"/>,
     /// with <c>Locomotion.RoomScaleWalking</c> off, as vr.598 holds it), in the right hand, then the left. Then the walk
     /// is pinned on and allowed to rest, and the scripted head turns 60 degrees on its neck toward the free hand's side
-    /// and moves <see cref="StepHandsMove"/> level toward the book, the controllers held still. At the first push's frame
+    /// and its eye moves level along the chest's forward until the head stands <see cref="StepHandsDebt"/> off the body
+    /// and the debt has left the join's rest (at most <see cref="StepHandsMove"/>), the controllers held still. At the
+    /// first push's frame
     /// the chest must sit at least <see cref="StepHandsFacing"/> off the look, and the hand baselines are taken there
     /// (the drift before it, from the eye's move, is logged apart). From that frame through the settle and 0.5 s after,
     /// every frame:
@@ -172,11 +184,13 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
 
-        // The head on its neck at its eye, level toward the chest, turned 60 degrees toward the free hand's side.
+        // The head on its neck at its eye, level toward the chest, turned 60 degrees toward the free hand's side. The eye
+        // is the level eye over the neck the join's look left (yaw about -70, pitched 21-25), so the turn starts where the
+        // head is: the join's own eye taken as a level eye jumped the neck 0.06-0.11 m on the turn's first frame.
         var headRot0 = VRInput.HeadRotation;
-        var eye0 = VRInput.HeadPosition;
         float chestYaw = RigDriver.BodyHeading(c, 0f) - rig.Origin.eulerAngles.y;
         var level = Quaternion.Euler(0f, chestYaw, 0f);
+        var eye0 = VRInput.HeadPosition - headRot0 * EyeOnNeck + level * EyeOnNeck;
         var turned = level * Quaternion.Euler(0f, left ? StepHandsYaw : -StepHandsYaw, 0f);
         EndGlance();
         for (float t0 = Now; Now - t0 < StepHandsEase; )
@@ -186,12 +200,19 @@ internal sealed partial class SelfTestRunner
         }
         ScriptHead(eye0, level, turned);
         yield return Wait(1f);
-        // Noted only: the standing chest still turns to the neck clamp during the eye's ease, so the push's frame judges.
+        // Noted only: the standing chest still turns to the neck clamp during the eye's move, so the push's frame judges.
         float facing = Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f));
 
-        // Toward the book: the body steps toward the hands, which keeps both in reach.
-        var mid = (Script(false).Position + Script(true).Position) * 0.5f;
-        var eye1 = eye0 + Flat(mid - eye0) * StepHandsMove;
+        // Along the chest's forward, toward the book: a fixed direction. Toward the controllers' midpoint, which sits
+        // almost under the eye, the step went anywhere from forward to back run to run, and the slide and the chest's
+        // turn with it.
+        var forward = level * Vector3.forward;
+        var eye = eye0;
+        float travel = 0f,
+            stopAt = float.NaN,
+            moveAt = Now;
+        // Where the join left the walk's debt: a rest re-arms only once the debt moves the walk's start off it.
+        var debt0 = rig.Origin.InverseTransformVector(RigDriver.StanceDebt);
         var endOfFrame = new WaitForEndOfFrame();
         yield return endOfFrame;
         var handL = rig.Hand(true);
@@ -225,16 +246,31 @@ internal sealed partial class SelfTestRunner
         bool pushed = false;
         float pushAt = float.NaN,
             quietAt = float.NaN;
-        // One loop from the move: the eye eases in, the walk waits its delay, and from the first push's frame through
-        // the settle and 0.5 s after (its recovery in the logs) every frame is judged.
-        for (float t0 = Now; ; )
+        // One loop from the move: the eye moves until the walk owes a step, then stops for good (moving on would restart
+        // the walk's delay), the walk waits its delay, and from the first push's frame through the settle and 0.5 s
+        // after (its recovery in the logs) every frame is judged.
+        for (; ; )
         {
-            float since = Now - t0;
-            ScriptHead(
-                Vector3.Lerp(eye0, eye1, Mathf.SmoothStep(0f, 1f, since / StepHandsEase)),
-                level,
-                turned
-            );
+            if (float.IsNaN(stopAt))
+            {
+                // The debt read is last frame's, of the eye as it was then: at StepHandsSpeed a frame's lag is small.
+                bool owed =
+                    LocomotionInput.HeadOffBody >= StepHandsDebt
+                    && Vector3.Distance(
+                        rig.Origin.InverseTransformVector(RigDriver.StanceDebt),
+                        debt0
+                    )
+                        > StanceStart + 0.02f;
+                if (pushed || owed || travel >= StepHandsMove)
+                    stopAt = Now;
+                else
+                {
+                    travel = Mathf.Min(StepHandsMove, travel + StepHandsSpeed * (Now - moveAt));
+                    eye = eye0 + forward * travel;
+                }
+                moveAt = Now;
+            }
+            ScriptHead(eye, level, turned);
             yield return endOfFrame;
             maxDebt = Mathf.Max(maxDebt, LocomotionInput.HeadOffBody);
             if (!pushed)
@@ -254,13 +290,23 @@ internal sealed partial class SelfTestRunner
                     pushHeading = RigDriver.BodyHeading(c, 0f);
                     pushFacing = Mathf.DeltaAngle(pushHeading, RigDriver.LookHeading(c, 0f));
                     wasPushing = true;
+                    var moveWorld = rig.Origin.TransformDirection(forward);
+                    float moveOff = Mathf.DeltaAngle(
+                        pushHeading,
+                        Mathf.Atan2(moveWorld.x, moveWorld.z) * Mathf.Rad2Deg
+                    );
+                    var d0 = RigDriver.HeadOffBody;
+                    float debtOff =
+                        d0.sqrMagnitude > 1e-6f
+                            ? Mathf.DeltaAngle(pushHeading, Mathf.Atan2(d0.x, d0.z) * Mathf.Rad2Deg)
+                            : float.NaN;
                     Plugin.Log.LogInfo(
                         F(
-                            $"[selftest] {what} first push: heading {pushHeading:0.0}, facing-off {pushFacing:0} degrees (needs {StepHandsFacing:0}), item gap {(driver != null ? driver.HeldItemGap : -1f):0.000} m, pre-push slide (eye-move drift) main {(left ? preL : preR):0.000} free {(left ? preR : preL):0.000} m"
+                            $"[selftest] {what} first push: heading {pushHeading:0.0}, facing-off {pushFacing:0} degrees (needs {StepHandsFacing:0}), move {moveOff:0} degrees off the chest, eye travel {travel:0.000} m, push debt {pushDebt:0.000} m (head off the body {LocomotionInput.HeadOffBody:0.000} m, {debtOff:0} degrees off the chest), item gap {(driver != null ? driver.HeldItemGap : -1f):0.000} m, pre-push slide (eye-move drift) main {(left ? preL : preR):0.000} free {(left ? preR : preL):0.000} m"
                         )
                     );
                 }
-                else if (since > StepHandsEase + StanceDelay + 2.5f)
+                else if (!float.IsNaN(stopAt) && Now - stopAt > StanceDelay + 2.5f)
                     break;
                 else
                     continue;
@@ -331,7 +377,7 @@ internal sealed partial class SelfTestRunner
             failures.Add(
                 what
                     + F(
-                        $": could not set up: no step fired (head {LocomotionInput.HeadOffBody:0.000} m off the body, most {maxDebt:0.000})"
+                        $": could not set up: no step fired (head {LocomotionInput.HeadOffBody:0.000} m off the body, most {maxDebt:0.000}, eye travel {travel:0.000} m)"
                     )
                     + "; "
                     + line
@@ -371,7 +417,7 @@ internal sealed partial class SelfTestRunner
         for (float t0 = Now; Now - t0 < StepHandsEase; )
         {
             float s = (Now - t0) / StepHandsEase;
-            ScriptHead(Vector3.Lerp(eye1, eye0, s), level, Quaternion.Slerp(turned, level, s));
+            ScriptHead(Vector3.Lerp(eye, eye0, s), level, Quaternion.Slerp(turned, level, s));
             yield return null;
         }
         ScriptHead(eye0, level, level);
