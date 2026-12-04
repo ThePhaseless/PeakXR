@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Reflection;
+using PeakXR.Core;
 using PeakXR.Framework;
 
 namespace PeakXR.Avatar;
@@ -69,5 +73,46 @@ public sealed class AvatarFeature : Feature
         AvatarPatches.CharacterStart.AddToLocal();
         // The drawn-surface table the hold fit reads (#261), parsed now rather than on the first held item.
         ItemSurface.Warm();
+        // The hold fit and main-line walk compiled now, so the session's first hold carries no JIT stall (#266).
+        CompileHoldCode();
+    }
+
+    private static bool holdCodeCompiled;
+
+    // Once per process: OnStarted runs again when self-tests toggle the VR session.
+    private static void CompileHoldCode()
+    {
+        if (holdCodeCompiled)
+            return;
+        holdCodeCompiled = true;
+        Type[] all;
+        try
+        {
+            all = typeof(LeftHold).Assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException e)
+        {
+            all = e.Types;
+        }
+        var roots = new List<Type>
+        {
+            typeof(ItemHoldInfo),
+            typeof(ItemSurface),
+            typeof(HandRig),
+            typeof(HeldItemScale),
+        };
+        foreach (var t in all)
+        {
+            if (t != null && t.Namespace == "PeakXR.Core" && !t.IsNested)
+                roots.Add(t);
+        }
+        long start = Stopwatch.GetTimestamp();
+        var (compiled, failed, first) = JitWarm.Run(roots);
+        double ms = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+        Plugin.Log.LogInfo(
+            FormattableString.Invariant(
+                $"[avatar] hold code compiled ahead (#266): {compiled} methods in {ms:0} ms, {failed} failed{(first != null ? $"; first: {first}" : "")}"
+            )
+        );
     }
 }
