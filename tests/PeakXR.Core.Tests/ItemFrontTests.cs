@@ -330,4 +330,42 @@ public class ItemFrontTests
         TestUtil.Near(toEyes, UnityQuat.Rotate(rot, ItemFront.EyeInGrip(left)), 1e-4f);
         Assert.True(Vector3.Dot(UnityQuat.Rotate(rot, GripFrame.ThumbSide), up) > 0.7f);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Turn_ThePassportByItsEdge_FacesTheEyes(bool left)
+    {
+        // vr.245 offline (#286): the moved grip on the right edge's middle, thumb along the edge (item +y) and the
+        // forearm toward the viewer (item -z), the passport drawn 0.415 times smaller about the fist. The driver turns
+        // it as HeldItemScale sees it, at game size (the passport is not eligible, factor 1), so the front is aimed
+        // from the game-size middle and only nearly faces the eyes from the drawn one.
+        Assert.True(GripMove.TryGet("Passport", out var move));
+        Assert.True(ItemFront.TryGet("Passport", out var front));
+        var fist = move.Fist;
+        var grip = UnityQuat.LookRotation(move.Tube, new Vector3(0f, 0f, -1f));
+        if (left)
+            GripMath.MirrorX(ref fist, ref grip);
+        var rot = Quaternion.Inverse(grip);
+        var pos = -UnityQuat.Rotate(rot, fist);
+        const float scale = 0.415f;
+        var eye = ItemFront.EyePoint(left);
+        ItemFront.Turn(
+            pos,
+            rot,
+            fist,
+            fist,
+            Vector3.Zero,
+            1f,
+            front,
+            eye,
+            ItemFront.MaxTilt,
+            out var p2,
+            out var r2
+        );
+        TestUtil.Near(Vector3.Zero, At(p2, r2, fist), 1e-4f);
+        var mid = At(p2, r2, fist + scale * (Vector3.Zero - fist));
+        float facing = Vector3.Dot(UnityQuat.Rotate(r2, front), Vector3.Normalize(eye - mid));
+        Assert.True(facing >= 0.97f, $"facing {facing}");
+    }
 }

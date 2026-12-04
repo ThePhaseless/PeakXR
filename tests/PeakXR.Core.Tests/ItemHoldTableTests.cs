@@ -51,6 +51,14 @@ public class ItemHoldTableTests
     }
 
     [Fact]
+    public void Passport_IsOneHandPinch_ByItsEdge()
+    {
+        // #286: the fingers go behind the cover and the thumb on it.
+        var p = ItemHoldTable.Classify("Passport(Clone)", ItemTraits.None);
+        Assert.Equal(new HoldProfile(Handedness.OneHand, GripPreset.Pinch), p);
+    }
+
+    [Fact]
     public void UnknownName_SmallFood_IsOneHandPinch()
     {
         var p = ItemHoldTable.Classify("Strange Fruit", ItemTraits.Food | ItemTraits.Small);

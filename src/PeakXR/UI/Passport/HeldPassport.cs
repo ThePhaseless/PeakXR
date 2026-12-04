@@ -9,8 +9,9 @@ namespace PeakXR.UI.Passport;
 /// <summary>
 /// The closed passport the airport puts in your hand is modelled 0.38 m long (its cover mesh, scaled 0.141), sized
 /// for the flat camera that holds it up between two hands. Gripped by one VR hand it hovers in front of the face, so
-/// the local holder's copy shrinks about the holding hand's grip (ItemHoldInfo.HoldPivot: <c>Hand_R</c>, or where the
-/// left hold puts it) to palm size. Only this client's visuals and
+/// the local holder's copy shrinks to palm size about the holding fist (ItemHoldInfo.FistPivot), which the edge grip
+/// (GripMove) puts on the cover's edge: the edge stays in the fist instead of the cover crossing the palm (#286). Only
+/// this client's visuals and
 /// collider change (its body keeps game-size mass properties); peers keep their own vanilla copy, and the item is
 /// restored the moment it leaves the hand. While its page is open at the hand (HandBook) the closed copy is not drawn
 /// at all: the open booklet stands in for it, and the closed one in the same fist would lie over the page's corner
@@ -61,8 +62,9 @@ internal static class HeldPassport
         if (item == null || item.GetComponentInChildren<Action_Passport>() == null)
             return;
         currentIsPassport = true;
-        // The pivot is the holding hand's grip, which needs the grip fit, measured at game size: wait for it while
-        // one can come. Without both hand rigs none will, and the game grip (or its plain mirror) stands in.
+        // The pivot is the holding fist, which needs the grip fit (the moved grip's rotation), measured at game size:
+        // wait for it while one can come. Without both hand rigs none will, and the game fist or grip (or its plain
+        // mirror) stands in.
         if (
             !hold.Bind(item)
             || (!hold.FitReady && HandRig.Built(false) != null && HandRig.Built(true) != null)
@@ -75,7 +77,7 @@ internal static class HeldPassport
             return;
         }
         waitLogged = false;
-        Shrink(item, hold.HoldPivot(left).ToNumerics());
+        Shrink(item, hold.FistPivot(left).ToNumerics());
     }
 
     /// <summary>
