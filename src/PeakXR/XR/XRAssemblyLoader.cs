@@ -71,15 +71,27 @@ static class XRAssemblyLoader
         catch (Exception e)
         {
             Plugin.Log.LogError(
-                UserPath.Redact($"[xr.bootstrap] Could not load {path}: {e.Message}")
+                UserPath.Redact(
+                    $"[xr.bootstrap] Could not load {path}: {e.GetType().Name}: {e.Message}"
+                )
             );
             return false;
         }
     }
 
-    /// <summary>Installs the resolve handler. Plugin.Awake calls it before feature discovery, whose
-    /// <c>GetTypes</c> already needs the XR assemblies for the backend types.</summary>
-    public static void Hook()
+    /// <summary>Loads all three XR assemblies. Plugin.Awake calls it before feature discovery: Mono caches
+    /// a failed reference for the session, and an assembly already in the domain resolves by name without
+    /// the resolve event, so <c>GetTypes</c> never depends on a late resolve (#291).</summary>
+    public static void LoadAll()
+    {
+        TryLoad(Management);
+        TryLoad(OpenXR);
+        TryLoad(OpenVR);
+    }
+
+    /// <summary>Installs the resolve handler. <see cref="TryLoad"/> calls it, so it is in place from
+    /// <see cref="LoadAll"/> on.</summary>
+    static void Hook()
     {
         if (hooked)
             return;

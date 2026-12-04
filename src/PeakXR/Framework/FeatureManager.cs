@@ -27,14 +27,8 @@ public static class FeatureManager
         bool existed = File.Exists(Plugin.Settings.ConfigFilePath);
         bool save = Plugin.Settings.SaveOnConfigSet;
         Plugin.Settings.SaveOnConfigSet = false;
-        foreach (var type in LoadableTypes())
+        foreach (var type in FeatureTypes.Concrete(LoadableTypes(), typeof(Feature), Broken))
         {
-            if (
-                type.IsAbstract
-                || !typeof(Feature).IsAssignableFrom(type)
-                || type.GetConstructor(Type.EmptyTypes) == null
-            )
-                continue;
             try
             {
                 features.Add((Feature)Activator.CreateInstance(type));
@@ -101,7 +95,9 @@ public static class FeatureManager
     /// <summary>
     /// Every type in PeakXR.dll that the runtime could load. A type whose base or field type lives in a
     /// missing or changed assembly (Zorro.Settings after a game update, Unity.XR.* without RuntimeDeps)
-    /// makes <see cref="Assembly.GetTypes"/> throw; the other features must still install.
+    /// makes <see cref="Assembly.GetTypes"/> throw; the other features must still install. Mono can also
+    /// return such a type here and throw only when it is inspected: <see cref="FeatureTypes.Concrete"/>
+    /// in <see cref="InstallAll"/> reports it through <see cref="Broken"/> (#291).
     /// </summary>
     private static Type[] LoadableTypes()
     {
@@ -123,6 +119,13 @@ public static class FeatureManager
             );
             return e.Types.Where(t => t != null).ToArray();
         }
+    }
+
+    /// <summary>A type that threw while being checked for a feature gets a report row instead of aborting the scan.</summary>
+    private static void Broken(Type type, Exception e)
+    {
+        features.Add(new LoadFailure(type.Name, e.GetBaseException().Message));
+        Plugin.Log.LogError($"[compat] type {type.FullName} skipped: {e.Message}");
     }
 
     /// <summary>Report row for code that could not even be loaded, so the VR tab and the log show it.</summary>
