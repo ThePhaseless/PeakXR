@@ -832,6 +832,41 @@ public class ItemFollowTests
     }
 
     [Theory]
+    [InlineData(0f, false, true)]
+    [InlineData(0.5f, false, false)]
+    [InlineData(1f, false, false)]
+    [InlineData(0f, true, false)]
+    public void ARocketRideGoesToTheGamesHoldOnceTheArmsAreLetGo(
+        float armWeight,
+        bool onGameWeld,
+        bool expected
+    )
+    {
+        // Not under half-driven arms (the #230 class), and once: never again on the game's own weld (#250).
+        Assert.Equal(expected, ItemFollow.RideGoesToGameHold(armWeight, onGameWeld));
+    }
+
+    [Theory]
+    [InlineData(true, 0f, false, true, true)]
+    [InlineData(true, 0f, true, true, false)]
+    [InlineData(true, 0f, false, false, false)]
+    [InlineData(true, 0.4f, false, true, false)]
+    [InlineData(false, 0f, false, true, false)]
+    [InlineData(false, 0f, true, false, false)]
+    public void ARocketHandBackSeatsOnlyAStandingBodyInTheFuseWithTheArmsLetGo(
+        bool ride,
+        float armWeight,
+        bool firing,
+        bool controlled,
+        bool expected
+    )
+    {
+        // The snap stops a flying body, seats a limp one and seats half-driven arms onto the controllers' bend; only a
+        // standing body in the fuse with the arms let go is seated (#250, the #230 class).
+        Assert.Equal(expected, ItemFollow.SeatsBodyOnGameHold(ride, armWeight, firing, controlled));
+    }
+
+    [Theory]
     [InlineData(0.9f, 0.5f)]
     [InlineData(0.45f, 0.05f)]
     [InlineData(0.1f, -0.2f)]

@@ -671,7 +671,9 @@ internal static class AvatarPatches
                 var d = c.data;
                 // The model's halts: what the game stands the body on itself (a carrier, rope or wall,
                 // Character.cs:1571-1582), a climb of any kind, being carried (CharacterData.cs:266) and a ragdoll
-                // out of control (CharacterData.cs:304, :394).
+                // out of control (CharacterData.cs:304, :394); a worn rocket lit or firing: the arms are let go and the
+                // game stands the body on the look (Character.cs:1583-1586), so the flight starts from flat play's body,
+                // not the hands' chest (#250).
                 if (
                     !VRSession.Active
                     || !Rig.RigDriver.ViewOnBody
@@ -681,6 +683,7 @@ internal static class AvatarPatches
                     || d.isRopeClimbing
                     || d.isClimbing
                     || d.isClimbingAnything
+                    || AvatarPoseDriver.RocketRide(c)
                     || !d.fullyConscious
                     || d.currentRagdollControll < 0.9f
                 )

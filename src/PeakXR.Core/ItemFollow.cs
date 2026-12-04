@@ -280,6 +280,27 @@ public static class ItemFollow
     /// there adds a pair of joints the equip's own attach doubles (#257, the #230 class).</summary>
     public static bool GoesBackToAWeld(bool free, bool carried) => free && carried;
 
+    /// <summary>A worn rocket's ride (lit or firing, Avatar RocketRide) takes the held item to the game's own two-hand
+    /// hold once the tracked arms are fully let go (<paramref name="armWeight"/> 0), whatever holds it then: the one-hand
+    /// weld, no joint (a rejoin declined under the release) or the free carry. Not under half-driven arms (the #230
+    /// class), and once: <paramref name="onGameWeld"/> once the game's weld is on (#250).</summary>
+    public static bool RideGoesToGameHold(float armWeight, bool onGameWeld) =>
+        armWeight <= 0f && !onGameWeld;
+
+    /// <summary>The game's equip seats the body before it welds: every ragdoll part on its animated pose, velocities
+    /// zeroed (CharacterItems.cs:604-607, :617-623), so AttachItem's teleport of both hands onto the grips (:643-646)
+    /// moves them only as far as the animation is off. A worn rocket's hand-back (<paramref name="ride"/>) does the same
+    /// in the fuse, and only with the arms fully let go (<paramref name="armWeight"/> 0: half-driven arms bend the saved
+    /// targets toward the controllers); never in the burn (<paramref name="firing"/>), where it would zero the flight's
+    /// velocity, and never on a body out of control (<paramref name="controlled"/>: down, falling or ragdolled), which a
+    /// snap would stop mid-fall (the #230 class, #250).</summary>
+    public static bool SeatsBodyOnGameHold(
+        bool ride,
+        float armWeight,
+        bool firing,
+        bool controlled
+    ) => ride && armWeight <= 0f && !firing && controlled;
+
     /// <summary>How far along its line from the hip the game holds an item whose way meets terrain
     /// <paramref name="hit"/> m along a cast begun 0.2 m behind the hip (<c>GetItemHoldPos</c> with
     /// <c>pushOffTerrain</c>, CharacterItems.cs:707-717), metres from the hip; negative puts it behind the hip. Read

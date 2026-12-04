@@ -5,7 +5,8 @@ namespace PeakXR.Core;
 /// the game ragdolls the body (falls, knock-downs, passing out) its arm joints still chase the animated pose at
 /// full spring, so tracked IK kept the limp body's arms held out, and with the view detached behind the body it
 /// pointed them back at the camera. The weight drops while the body ragdolls, so the arms go limp with it, and
-/// blends back in once the game hands control back. Both directions ease, so arms never snap.
+/// blends back in once the game hands control back. Both directions ease, so arms never snap. A worn rocket releases
+/// them too, from the light to the burn-out, so where the hands are never shapes its flight (#250).
 /// </summary>
 public sealed class ArmBlend
 {
@@ -25,10 +26,22 @@ public sealed class ArmBlend
     /// <summary>Eased blend weight, 0..1.</summary>
     public float Weight => _raw * _raw * (3f - 2f * _raw);
 
-    /// <summary>Whether tracked hands may drive the arms: the game is not ragdolling the body.</summary>
+    /// <summary>Whether tracked hands may drive the arms: the game is not ragdolling the body and no worn rocket is
+    /// lit or firing.</summary>
     /// <param name="down">Passed out, fully passed out, dead or carried.</param>
-    public static bool Tracked(bool down, float fallSeconds, float ragdollControl) =>
-        !down && fallSeconds <= 0f && ragdollControl >= ControlThreshold;
+    /// <param name="rocket">Riding a worn rocket, lit or firing.</param>
+    public static bool Tracked(bool down, float fallSeconds, float ragdollControl, bool rocket) =>
+        !down && !rocket && fallSeconds <= 0f && ragdollControl >= ControlThreshold;
+
+    /// <summary>Longest a worn rocket's fuse burns (3 s, a re-worn pack's rest is shorter), plus a second for the
+    /// fire RPC to arrive.</summary>
+    public const float RocketFuseSeconds = 4f;
+
+    /// <summary>Whether a worn rocket holds the arms released: firing, or lit no longer than a fuse burns. The game
+    /// clears the lit flag only when the rocket fires, so a fire that never comes would otherwise hold it for good.</summary>
+    /// <param name="litSeconds">Seconds the lit flag has been seen set.</param>
+    public static bool RocketRide(bool lit, bool firing, float litSeconds) =>
+        firing || (lit && litSeconds <= RocketFuseSeconds);
 
     public void Update(bool tracked, float dt)
     {

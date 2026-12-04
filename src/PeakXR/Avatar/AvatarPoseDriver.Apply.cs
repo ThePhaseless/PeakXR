@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PeakXR.Core;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
@@ -90,7 +91,8 @@ public partial class AvatarPoseDriver
     private ConfigurableJoint itemJoint;
     private bool itemJointLeft;
 
-    /// <summary>The item whose vanilla two-hand weld was last checked for replacement; one try per item.</summary>
+    /// <summary>The item whose vanilla two-hand weld was last checked for replacement; one try per item, and again
+    /// after each HandBack.</summary>
     private Item vanillaWeldChecked;
 
     /// <summary>The held item and its primary side last tick, to see a handoff (the primary hand changed under the
@@ -137,17 +139,48 @@ public partial class AvatarPoseDriver
     /// Read by the self-test.</summary>
     internal float ArmWeight => armBlend.Weight;
 
-    /// <summary>Whether tracked hands may drive <paramref name="c"/>'s arms: the game is not ragdolling the body
-    /// (<see cref="ArmBlend.Tracked"/>). net.pose also stops streaming poses while this is false.</summary>
-    internal static bool ArmsTracked(Character c)
+    /// <summary>Whether tracked hands may drive <paramref name="c"/>'s arms: the game is not ragdolling the body and no
+    /// worn rocket is lit or firing (<see cref="ArmBlend.Tracked"/>, #250). net.pose also stops streaming poses while
+    /// this is false.</summary>
+    internal static bool ArmsTracked(Character c) => BodyInControl(c, RocketRide(c));
+
+    /// <summary><see cref="ArmBlend.Tracked"/> over <paramref name="c"/>'s down, fall and ragdoll state with the rocket
+    /// term given: one reading for <see cref="ArmsTracked"/> and HandBack's seat gate, which leaves the rocket out.</summary>
+    private static bool BodyInControl(Character c, bool rocket)
     {
         var d = c.data;
         return d != null
             && ArmBlend.Tracked(
                 d.passedOut || d.fullyPassedOut || d.dead || d.isCarried,
                 d.fallSeconds,
-                d.currentRagdollControll
+                d.currentRagdollControll,
+                rocket
             );
+    }
+
+    /// <summary>When each character was first seen with its worn rocket lit (<c>Time.time</c>); dropped once it is not.</summary>
+    private static readonly Dictionary<Character, float> RocketLitSince = new();
+
+    /// <summary>Whether <paramref name="c"/>'s worn Rocketpack is firing, or lit for no longer than a fuse burns
+    /// (CharacterMovement.cs:87-90, <see cref="ArmBlend.RocketRide"/>): its flight must start from the game's arms and
+    /// hold, not from where the hands were (#250). rocketLit clears only in RPCA_Fire (CharacterBackpackHandler.cs:233),
+    /// which never comes when TryRocket refuses an empty slot or a struggling body (CharacterMovement.cs:470-482), and
+    /// nothing else resets it, so the lit flag alone would release the arms and net.pose for good.</summary>
+    // shortcut: the lit time counts from the first call that sees rocketLit, so a friend relighting a latched fuse
+    // (BackpackOnBackVisuals.cs:162-166) releases the arms only from its ignition; patch RPCA_Light if that is ever seen.
+    internal static bool RocketRide(Character c)
+    {
+        var m = c.refs.movement;
+        if (m == null)
+            return false;
+        float litFor = 0f;
+        if (!m.rocketLit)
+            RocketLitSince.Remove(c);
+        else if (RocketLitSince.TryGetValue(c, out float since))
+            litFor = Time.time - since;
+        else
+            RocketLitSince[c] = Time.time;
+        return ArmBlend.RocketRide(m.rocketLit, m.rocketActive, litFor);
     }
 
     private Character Owner =>
@@ -216,7 +249,7 @@ public partial class AvatarPoseDriver
     /// head never blocks that reach. Local physics only: peers see the network pose. Only while VR runs
     /// (<see cref="LateUpdate"/> follows the session).
     /// </summary>
-    private void ArmsPastHead(System.Collections.Generic.Dictionary<BodypartType, Bodypart> parts)
+    private void ArmsPastHead(Dictionary<BodypartType, Bodypart> parts)
     {
         if (!parts.TryGetValue(BodypartType.Head, out var headPart))
             return;
