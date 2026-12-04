@@ -128,6 +128,14 @@ internal sealed partial class SelfTestRunner
             SetupSkip("flight " + run + ": the torch is no longer in its hand");
             yield break;
         }
+        // The torch out to its side first, as vr.627 does: near the free hand, the free grip takes the torch as its
+        // second grip (GripIntent's loose second grip) instead of the pack on the ground.
+        HeadFrame(out var head0, out var forward0, out var right0);
+        yield return MoveTrack(
+            tl,
+            head0 + right0 * (tl ? -0.35f : 0.35f) + forward0 * 0.1f - Vector3.up * 0.2f,
+            0.4f
+        );
         yield return WornWear(rocketItem, !tl);
         if (!stepOk || c.player.backpackSlot.backpackType != BackpackSlot.BackpackType.Rocketpack)
         {
