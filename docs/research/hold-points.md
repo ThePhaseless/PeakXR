@@ -230,7 +230,7 @@ vr.504 now fails a thin item that passes through the palm (`HoldSweep.ThroughPal
 | Passport before #286, shrunk about `Hand_R` | 0.415 | - | FAIL 0.024 / FAIL 0.024 / - | its mirror |
 | Passport by its edge | 0.415 | - | - / FAIL 0.001 / - | - / FAIL 0.001 / - |
 
-The Guidebook is a book, which the rule skips, and its `BookPoint` holds are not in runtime.py. The edge grip fails only once the drawn fist drifts about 0.02 m behind the cover plane, against a weld pose error of 0.001-0.004 m on the Passport. The forecast leaves out the front turn; the rig run decides.
+The Guidebook is a book, which the rule skips, and its `BookPoint` holds are not in runtime.py. The edge grip fails only once the drawn fist drifts about 0.02 m behind the cover plane, against a weld pose error of 0.001-0.004 m on the Passport. The forecast leaves out the front turn; the rig run decides. The held passport was later drawn 0.22 m long instead of 0.16 m (drawn scale 0.570, the owner's choice on #286, so the fist hides less of the cover). Shrunk about the fist that sits on the edge, every distance this check measures scales with the passport except the drawn ones it compares, so the edge row reads the same at 0.570.
 
 ### Judge baselines
 

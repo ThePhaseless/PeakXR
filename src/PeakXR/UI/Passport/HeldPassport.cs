@@ -19,9 +19,9 @@ namespace PeakXR.UI.Passport;
 /// </summary>
 internal static class HeldPassport
 {
-    /// <summary>Longest side of the held passport in VR, metres: a little over a real passport's 0.125 m,
-    /// to match the game's chunky hands.</summary>
-    private const float LengthMeters = 0.16f;
+    /// <summary>Longest side of the held passport in VR, metres: larger than a real passport's 0.125 m, so the fist
+    /// on its edge hides less of the cover (#286, the owner's choice over 0.16 m).</summary>
+    private const float LengthMeters = 0.22f;
 
     private static readonly List<Transform> parts = new();
     private static readonly List<Vector3> positions = new();
