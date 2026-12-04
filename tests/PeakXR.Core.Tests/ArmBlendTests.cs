@@ -9,17 +9,34 @@ public class ArmBlendTests
     }
 
     [Theory]
-    [InlineData(false, 0f, 1f, true)]
-    [InlineData(false, 0f, 0.5f, true)]
-    [InlineData(false, 0f, 0.49f, false)]
-    [InlineData(false, 2f, 1f, false)]
-    [InlineData(true, 0f, 1f, false)]
+    [InlineData(false, 0f, 1f, false, true)]
+    [InlineData(false, 0f, 0.5f, false, true)]
+    [InlineData(false, 0f, 0.49f, false, false)]
+    [InlineData(false, 2f, 1f, false, false)]
+    [InlineData(true, 0f, 1f, false, false)]
+    [InlineData(false, 0f, 1f, true, false)]
     public void Tracked_OnlyWhileTheGameControlsTheBody(
         bool down,
         float fallSeconds,
         float control,
+        bool rocket,
         bool expected
-    ) => Assert.Equal(expected, ArmBlend.Tracked(down, fallSeconds, control));
+    ) => Assert.Equal(expected, ArmBlend.Tracked(down, fallSeconds, control, rocket));
+
+    [Theory]
+    [InlineData(false, false, 0f, false)]
+    [InlineData(true, false, 0f, true)]
+    [InlineData(true, false, 4f, true)]
+    [InlineData(true, false, 4.01f, false)]
+    [InlineData(true, false, 600f, false)]
+    [InlineData(false, true, 0f, true)]
+    [InlineData(true, true, 600f, true)]
+    public void RocketRide_FiringOrLitNoLongerThanAFuse(
+        bool lit,
+        bool firing,
+        float litSeconds,
+        bool expected
+    ) => Assert.Equal(expected, ArmBlend.RocketRide(lit, firing, litSeconds));
 
     [Fact]
     public void FreshPose_BlendsInFromVanilla()
