@@ -127,7 +127,9 @@ internal sealed class HandRig
             builtRight = this;
     }
 
-    private Transform Joint(int finger, int joint) => joints[finger * Joints + joint];
+    /// <summary>The real finger bone (finger 0 thumb, 1 index, 2 middle, 3 ring, 4 pinky; joint 0 knuckle to 2 tip), or null; the self-test reads the
+    /// drawn fingers through <see cref="DrawnHands.DrawnBone"/>.</summary>
+    internal Transform Joint(int finger, int joint) => joints[finger * Joints + joint];
 
     /// <summary>Hand bone pose relative to the controller grip pose (position, rotation), with user tweaks. The
     /// offsets and tweaks are in the hand's frame (back = toward the forearm, up = toward the thumb), turned into the

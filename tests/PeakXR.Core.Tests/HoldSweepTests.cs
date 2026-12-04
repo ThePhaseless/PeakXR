@@ -290,6 +290,189 @@ public class HoldSweepTests
     }
 }
 
+public class HoldSweepThroughPalmTests
+{
+    // The Passport's drawn box at game size, its game Hand_R (the wrist) and the fist the run before #286 drew.
+    static readonly Vector3 Lo = new(-0.141f, -0.193f, -0.018f);
+    static readonly Vector3 Hi = new(0.141f, 0.193f, 0.018f);
+    static readonly Vector3 HandR = new(0.203f, -0.184f, -0.093f);
+    static readonly Vector3 DrawnFist = new(0.200f, -0.181f, -0.023f);
+
+    // A 0.02 m slab for the slot and reach cases.
+    static readonly Vector3 SlabLo = new(-0.1f, -0.15f, -0.01f);
+    static readonly Vector3 SlabHi = new(0.1f, 0.15f, 0.01f);
+
+    /// <summary>The rule on a hold and on its x-mirror (the left hand), which must agree; returns the right one's
+    /// distance outside.</summary>
+    static float Through(
+        bool expected,
+        Vector3 lo,
+        Vector3 hi,
+        Vector3 wrist,
+        Vector3 fist,
+        float drawnScale,
+        float handFactor = 1f
+    )
+    {
+        var m = new Vector3(-1f, 1f, 1f);
+        Assert.Equal(
+            expected,
+            HoldSweep.ThroughPalm(lo, hi, wrist, fist, drawnScale, handFactor, out float outside)
+        );
+        Assert.Equal(
+            expected,
+            HoldSweep.ThroughPalm(
+                lo,
+                hi,
+                wrist * m,
+                fist * m,
+                drawnScale,
+                handFactor,
+                out float mirrored
+            )
+        );
+        Assert.Equal(outside, mirrored, 1e-6f);
+        return outside;
+    }
+
+    [Fact]
+    public void ThroughPalm_ThePassportShrunkAboutTheWrist_Fails()
+    {
+        // #286: shrunk x0.415 about Hand_R, the cover lies between the wrist and the fist, 0.024 m (drawn) beside its
+        // edge and 0.032 m from the fist.
+        var fist = HandR + (DrawnFist - HandR) / 0.415f;
+        TestUtil.Near(0.024f, Through(true, Lo, Hi, HandR, fist, 0.415f), 0.002f);
+    }
+
+    [Fact]
+    public void ThroughPalm_TheGamesOwnPassportHold_Passes() =>
+        Through(false, Lo, Hi, HandR, DrawnFist, 1f);
+
+    [Theory]
+    [InlineData(-0.01f, false)]
+    [InlineData(0f, false)]
+    [InlineData(0.01f, false)]
+    [InlineData(0.021f, true)]
+    public void ThroughPalm_ThePassportByItsEdge_PassesWithinTheSlot(float dz, bool expected)
+    {
+        // The fixed hold: the fist on the right edge's middle, the wrist 0.07 m (drawn) in front of it. It holds until
+        // the drawn fist drifts the whole slot behind the cover.
+        var fist = new Vector3(0.141f, 0f, dz / 0.415f);
+        var wrist = fist + new Vector3(0.003f, 0f, -0.07f) / 0.415f;
+        Through(expected, Lo, Hi, wrist, fist, 0.415f);
+    }
+
+    [Fact]
+    public void ThroughPalm_NotThin_IsNotJudged() =>
+        Assert.True(
+            float.IsNaN(
+                Through(
+                    false,
+                    new Vector3(-0.05f),
+                    new Vector3(0.05f),
+                    new Vector3(0f, 0f, -0.07f),
+                    new Vector3(0f, 0f, 0.07f),
+                    1f
+                )
+            )
+        );
+
+    [Fact]
+    public void ThroughPalm_WristInsideTheItem_Fails() =>
+        Assert.True(
+            float.IsNaN(Through(true, Lo, Hi, Vector3.Zero, new Vector3(0f, 0f, 0.2f), 1f))
+        );
+
+    [Fact]
+    public void ThroughPalm_CrossingWithinTheSlot_Passes() =>
+        Through(false, SlabLo, SlabHi, new(0.05f, 0f, -0.07f), new(0.05f, 0f, 0.015f), 1f);
+
+    [Fact]
+    public void ThroughPalm_CrossingPastTheSlot_Fails() =>
+        Assert.Equal(
+            0f,
+            Through(true, SlabLo, SlabHi, new(0.05f, 0f, -0.07f), new(0.05f, 0f, 0.025f), 1f)
+        );
+
+    [Fact]
+    public void ThroughPalm_CrossingBeyondThePalmsReach_Passes() =>
+        TestUtil.Near(
+            0.1f,
+            Through(false, SlabLo, SlabHi, new(0.2f, 0f, -0.07f), new(0.2f, 0f, 0.05f), 1f),
+            1e-5f
+        );
+
+    [Fact]
+    public void ThroughPalm_NoDrawnBounds_IsNotJudged() =>
+        Assert.True(
+            float.IsNaN(
+                Through(
+                    false,
+                    Vector3.Zero,
+                    Vector3.Zero,
+                    new(0f, 0f, -0.07f),
+                    new(0f, 0f, 0.07f),
+                    1f
+                )
+            )
+        );
+
+    static HoldReading Quiet() =>
+        new()
+        {
+            Gap = 0f,
+            GameGap = float.NaN,
+            ForearmDepth = float.NaN,
+            GameForearmDepth = float.NaN,
+            Axis = float.NaN,
+            GameAxis = float.NaN,
+            PoseError = float.NaN,
+            HandLag = float.NaN,
+            SecondGap = float.NaN,
+            GameSecondGap = float.NaN,
+        };
+
+    [Fact]
+    public void Judge_ThroughThePalm_Fails()
+    {
+        var r = Quiet();
+        r.ThroughPalm = true;
+        r.ThroughPalmOut = 0.024f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("through the palm", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_WristInsideTheItem_SaysSo()
+    {
+        var r = Quiet();
+        r.ThroughPalm = true;
+        r.ThroughPalmOut = float.NaN;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("wrist lies inside the item", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_ThroughThePalmAsTheGameHoldsIt_IsGame()
+    {
+        var r = Quiet();
+        r.ThroughPalm = true;
+        r.GameThroughPalm = true;
+        r.ThroughPalmOut = 0.024f;
+        Assert.Equal(HoldClass.Game, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_DefaultReadingOnTheItem_IsOk()
+    {
+        var r = default(HoldReading);
+        r.Gap = 0f;
+        Assert.Equal(HoldClass.Ok, HoldSweep.Judge(r).Class);
+    }
+}
+
 public class HoldSweepMirrorTests
 {
     static HoldReading Hold(float gap, float depth, float wrist) =>

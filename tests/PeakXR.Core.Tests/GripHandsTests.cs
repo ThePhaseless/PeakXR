@@ -99,7 +99,8 @@ public class GripHandsTests
         foreach (var name in GripMove.Items)
         {
             Assert.True(GripMove.TryGet(name, out var move));
-            AssertSide(move.Moves ? Either : GripHands.Main, move.Side, name);
+            // The Passport's edge is a side edge, off the mirror plane: right, mirrored onto the left edge (#286).
+            AssertSide(move.Moves && name != "Passport" ? Either : GripHands.Main, move.Side, name);
         }
         foreach (var name in GripAlong.Items)
         {

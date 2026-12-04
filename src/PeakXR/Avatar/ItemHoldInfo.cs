@@ -693,6 +693,22 @@ internal sealed class ItemHoldInfo
         return pivot + ChosenAlong(primaryLeft, choice) * Left().MainU;
     }
 
+    /// <summary>
+    /// The holding fist (the controller origin with the hand bone on <see cref="GripLocal"/>) in the item frame: an item
+    /// drawn smaller about it keeps whatever is at the fist in the fist (#286, the Passport's edge). The left fist is the
+    /// exact reflection of the right one, since the left rig is the right one mirrored in bone x
+    /// (<see cref="GripMove.MirrorAcross"/>). A book, or no right rig or grip, takes <see cref="HoldPivot"/>; when the
+    /// guard drops the move or the fit is not in (one rig built) it is the game fist or the grip, and vr.504 then fails
+    /// loudly through its move-dropped and through-the-palm clauses.
+    /// </summary>
+    internal Vector3 FistPivot(bool primaryLeft)
+    {
+        var rig = HandRig.Built(false);
+        if (IsBook || rig == null || GripRight == null)
+            return HoldPivot(primaryLeft);
+        return HoldLocal(Fist(rig, GripLocal, GripRotLocal), primaryLeft, primaryGrip: true);
+    }
+
     /// <summary>No main point resolves for the <paramref name="primaryLeft"/> hand (plan assumption 2; no table entry
     /// does this): it keeps the reflected game grip, logged once per item.</summary>
     private Vector3 NoMainPoint(bool primaryLeft)
@@ -2645,7 +2661,7 @@ internal sealed class ItemHoldInfo
         // Past the limit already: the left forearm cannot bring it back, and each depth reads the drawn surface.
         if (right > limit)
             return right;
-        // The left hold's forearm too, mirrored across x = 0 where every move target lies (its plane and shift are
+        // The left hold's forearm too, mirrored across the moved items' left plane, Origin (its plane and shift are
         // fitted later; the guard judges those): A9 drops the move on either hand.
         for (int i = 0; i < armScratch.Length; i++)
             armScratch[i] = LeftHold.Reflect(armScratch[i], LeftPlane.Origin, NVector3.Zero);

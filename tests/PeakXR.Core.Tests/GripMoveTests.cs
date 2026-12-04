@@ -12,6 +12,7 @@ public class GripMoveTests
     [Theory]
     [InlineData("BalloonBunch (Clone)", 0f, -0.30f, 0.04f)]
     [InlineData("Lantern_Faerie", 0f, 0.50f, 0f)]
+    [InlineData("Passport(Clone)", 0.141f, 0f, 0f)]
     public void TryGet_FindsTheFistTarget_ByPrefabOrCloneName(
         string name,
         float x,
@@ -27,6 +28,7 @@ public class GripMoveTests
     [Theory]
     [InlineData("BalloonBunch", SecondGripKind.Game)]
     [InlineData("Lantern_Faerie", SecondGripKind.MirroredHandR)]
+    [InlineData("Passport", SecondGripKind.Game)]
     [InlineData("RopeSpool", SecondGripKind.OppositeRim)]
     [InlineData("Anti-Rope Spool(Clone)", SecondGripKind.OppositeRim)]
     public void TryGet_CarriesTheSecondGripKind(string name, SecondGripKind kind)
@@ -59,23 +61,57 @@ public class GripMoveTests
         Assert.False(GripMove.TryGet(name, out _));
 
     [Fact]
-    public void Table_HasTheFourItems() => Assert.Equal(4, GripMove.Items.Count);
+    public void Table_HasTheFiveItems() => Assert.Equal(5, GripMove.Items.Count);
 
     [Fact]
     public void EveryMove_IsTheSameInBothHands()
     {
-        // The left hold mirrors across x = 0: a target on that plane, and an axis the mirror maps onto itself (or onto
-        // its negative where either sign is taken), are the same grip in either hand.
+        // The left hold mirrors across x = 0: a Both-sided target on that plane is its own reflection, the same fist
+        // in either hand; a Main-sided target's mirror is its left hold (the Passport's left edge). An axis the
+        // mirror maps onto itself (or onto its negative where either sign is taken) turns alike in either hand.
         foreach (var name in GripMove.Items)
         {
             Assert.True(GripMove.TryGet(name, out var m));
-            Assert.Equal(0f, m.Fist.X);
+            if (m.Side.Hand == GripHand.Both)
+                Assert.Equal(0f, m.Fist.X);
             Assert.Equal(0f, m.Forearm.X);
             var mirrored = new Vector3(-m.Tube.X, m.Tube.Y, m.Tube.Z);
             if (m.EitherSign)
                 Assert.True(mirrored == m.Tube || mirrored == -m.Tube, name);
             else
                 Assert.Equal(m.Tube, mirrored);
+        }
+    }
+
+    [Fact]
+    public void Passport_IsHeldByItsRightEdgesMiddle_ThumbAlongTheEdge()
+    {
+        // #286: the cover enters the fist's slot from the palm side; the left hand takes the left edge.
+        Assert.True(GripMove.TryGet("Passport(Clone)", out var m));
+        Assert.True(m.Moves);
+        TestUtil.Near(new Vector3(0.141f, 0f, 0f), m.Fist, 1e-6f);
+        Assert.Equal(Y, m.Tube);
+        Assert.False(m.EitherSign);
+        Assert.Equal(Vector3.Zero, m.Forearm);
+        Assert.Equal(SecondGripKind.Game, m.Second);
+        Assert.Equal(GripHands.Main.Hand, m.Side.Hand);
+        Assert.Equal(GripHands.Main.Mirrors, m.Side.Mirrors);
+        Assert.Equal(GripHands.Main.Exclusive, m.Side.Exclusive);
+    }
+
+    [Fact]
+    public void Passport_FistLiesOnTheDrawnBoxsRightFace_AndItsMirrorOnTheLeft()
+    {
+        // The root scale is 1, so the drawn box is in the item frame the table uses.
+        Assert.True(GripMove.TryGet("Passport", out var m));
+        Assert.True(ItemDrawnBox.TryGet("Passport", out var lo, out var hi));
+        var left = MirrorX(m.Fist);
+        Assert.Equal(hi.X, m.Fist.X, 0.001f);
+        Assert.Equal(lo.X, left.X, 0.001f);
+        foreach (var f in new[] { m.Fist, left })
+        {
+            Assert.InRange(f.Y, lo.Y, hi.Y);
+            Assert.InRange(f.Z, lo.Z, hi.Z);
         }
     }
 

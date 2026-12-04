@@ -92,7 +92,8 @@ public static class ItemHoldTable
         ("rescueclaw", new HoldProfile(Handedness.TwoHanded, GripPreset.TwoHandPole)),
         ("guidebook", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
         ("book", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
-        ("passport", new HoldProfile(Handedness.OneHand, GripPreset.FlatPalm)),
+        // Held by its edge (#286): the fingers go behind the cover and the thumb on it.
+        ("passport", new HoldProfile(Handedness.OneHand, GripPreset.Pinch)),
         ("binocular", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.Cylinder)),
         // A flag pole is planted with one hand; a second steadies it.
         ("checkpoint", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.TwoHandPole)),

@@ -208,7 +208,29 @@ The free hand can close anywhere along a segment of grips, which is `Hand_L` sli
 
 ### Passport shrinks about the holding hand
 
-`HeldPassport` shrinks about `ItemHoldInfo.HoldPivot` of the hand that holds it, and shrinks again when the hand changes. It waits until the fit is measured. Expected: the left fist gap comes near the right's 0.033.
+`HeldPassport` shrinks about the hand that holds it, and shrinks again when the hand changes. It waits until the fit is measured. From #221 the pivot was `ItemHoldInfo.HoldPivot`. Expected: the left fist gap comes near the right's 0.033.
+
+That pivot put the cover across the palm (#286). With no grip of its own, the Passport takes the game's `Hand_R` at item-local (0.203, -0.184, -0.093). That point is the wrist bone: 0.07 m behind the fist, 0.062 m outside the right edge and 0.075 m in front of the cover (CharacterItems.cs:879-894). At game size the fist is clear of the item. Shrunk 0.415 about the wrist, the cover moves to z -0.062 to -0.047 and x 0.06 to 0.177. The wrist (z -0.093) then lies in front of the cover and the fist (z -0.023) behind it, so the cover crosses the palm 0.024 m (drawn) beside its edge. vr.504 read this hold as Game: its gap has no sign (fist gap 0.035 against the game's 0.035), and nothing read which side of a thin item the hand was on. The `FlatPalm` preset kept the fingers straight.
+
+The fix:
+- Core `GripMove` holds the Passport by its right edge's middle, (0.141, 0, 0), tube along item +y, no forearm hint, side `Main`. The left hand takes the left edge, (-0.141, 0, 0), through the Origin left plane. In the offline model (tools/mesh/runtime.py) the move is kept, with a moved depth of 0.003-0.005 m against a limit of 0.010, no tilt and no left shift. The smallest turn points the forearm at (0.04, 0, -1), the thumb side along +y and the palm at -x, so the cover enters the fist from the palm side with the fingers behind it and the thumb on the front.
+- `HeldPassport` shrinks about `ItemHoldInfo.FistPivot`, the holding fist in the item frame, so the edge stays in the fist. The fist-to-middle direction does not change, so the front turn, which pivots about the fist, aims the same way. With the move dropped, or without the fit (one hand rig built), the pivot falls back to the game fist or the grip, and vr.504 fails that hold.
+- `ItemHoldTable` gives the Passport the `Pinch` preset.
+
+The bottom edge's middle, (0, -0.193, 0), would have kept every target on x = 0, but the closed passport would then stand 0.16 m above the fist, hide more of the view and sit on a different edge from the open page. `GripFit.CloseIn` alone shifts the grip 0.033 m and seats the fist 0.03 m off the bottom-right corner; shrunk about that fist, the passport hangs from its corner 0.012 m beside it.
+
+vr.504 now fails a thin item that passes through the palm (`HoldSweep.ThroughPalm`, docs/testing.md). The forecast covers the 20 thin items in item-grab-shapes.csv with runtime.py's fits, both hands and a reach of 0.053 m. Each cell gives the drawn metres beside the box at drawn fist offsets of 0, +0.02 and -0.02 m along the thin axis, and "-" passes:
+
+| Item | Drawn scale | Game hold | Right hand | Left hand |
+| --- | --- | --- | --- | --- |
+| Frisbee | 0.75 | - | - / - / - | - / - / - |
+| GuidebookPage and its 14 numbered pages | 1.00 | - | - / - / - | - / - / - |
+| Lollipop | 0.75 | - | - / - / - | - / - / - |
+| Lollipop_Prop | 0.75 | - | - / - / - | - / - / - |
+| Passport before #286, shrunk about `Hand_R` | 0.415 | - | FAIL 0.024 / FAIL 0.024 / - | its mirror |
+| Passport by its edge | 0.415 | - | - / FAIL 0.001 / - | - / FAIL 0.001 / - |
+
+The Guidebook is a book, which the rule skips, and its `BookPoint` holds are not in runtime.py. The edge grip fails only once the drawn fist drifts about 0.02 m behind the cover plane, against a weld pose error of 0.001-0.004 m on the Passport. The forecast leaves out the front turn; the rig run decides. The held passport was later drawn 0.22 m long instead of 0.16 m (drawn scale 0.570, the owner's choice on #286, so the fist hides less of the cover). Shrunk about the fist that sits on the edge, every distance this check measures scales with the passport except the drawn ones it compares, so the edge row reads the same at 0.570.
 
 ### Judge baselines
 
