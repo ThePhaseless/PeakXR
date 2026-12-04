@@ -50,16 +50,15 @@ internal sealed partial class SelfTestRunner
     const float RocketHoldOffTolerance = 0.40f;
 
     /// <summary>The flat player's largest torso tilt over the first second of firing (degrees), the band vr.630's
-    /// flights are judged against with <see cref="RocketFlightTiltTolerance"/>: b15 f1 A 55, f2 A 54, f2 B 48 (f1 B's
-    /// 62 left out: it started off the hold). From flights at per-flight headings; recalibrate from vr.631's notes at
-    /// the spawn heading.</summary>
-    const float RocketFlatEarlyTiltLow = 48f;
+    /// flights are judged against with <see cref="RocketFlightTiltTolerance"/>: b17's six vr.631 flights at the spawn
+    /// heading read 40-55 (the first flight of a run is the steep one, 53-55).</summary>
+    const float RocketFlatEarlyTiltLow = 40f;
     const float RocketFlatEarlyTiltHigh = 55f;
 
     /// <summary>The flat player's rise 1 s after ignition (metres), judged with <see cref="RocketFlightRiseTolerance"/>.
-    /// From b15 flights at per-flight headings; recalibrate from vr.631's notes at the spawn heading.</summary>
-    const float RocketFlatEarlyRiseLow = 10.6f;
-    const float RocketFlatEarlyRiseHigh = 11.2f;
+    /// b17's six vr.631 flights at the spawn heading read 10.7-12.0.</summary>
+    const float RocketFlatEarlyRiseLow = 10.7f;
+    const float RocketFlatEarlyRiseHigh = 12.0f;
 
     /// <summary>Seconds after the light the fuse window starts: the hand-back is at about 0.25 s, and the hand reached
     /// its grip by 0.5 s (b15 r2 F).</summary>
