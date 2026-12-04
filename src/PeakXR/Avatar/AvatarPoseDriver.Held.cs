@@ -1474,6 +1474,7 @@ public partial class AvatarPoseDriver
             bool fromTwo = twoHandOn && haveItemTarget;
             twoHandOn = false;
             twoWeight = 0f;
+            twoReleased = false;
             handoffPos =
                 inv
                 * (
@@ -1511,6 +1512,7 @@ public partial class AvatarPoseDriver
             handoffReweld = false;
             twoHandOn = false;
             twoWeight = 0f;
+            twoReleased = false;
             haveItemTarget = false;
         }
         handoffItem = item;
@@ -1848,6 +1850,13 @@ public partial class AvatarPoseDriver
     private float twoHandAt = -10f;
     private float twoWeight;
 
+    /// <summary>The second hand let go of a two-hand hold: the main hand eases off its two-hand grip (<see
+    /// cref="twoMainOff"/>, <see cref="twoMainOffRot"/>, in its controller bone's frame) with the item's release ease
+    /// (<see cref="handoffAt"/>), as the weld turns the item with that hand (#288).</summary>
+    private bool twoReleased;
+    private Vector3 twoMainOff;
+    private Quaternion twoMainOffRot = Quaternion.identity;
+
     /// <summary>The main hand bone's place in the item frame at the join: off <c>Hand_R</c> for a front item, which
     /// turns about the fist (<see cref="ItemFront"/>), so the item stays where the one-hand hold had it (#199).</summary>
     private Vector3 twoGrip1;
@@ -1886,7 +1895,8 @@ public partial class AvatarPoseDriver
     /// them (Core <see cref="TwoHandPose"/>), its grips' middle on the hands' middle, its grip axis along theirs and its
     /// roll from both hands, eased in from the one-hand pose. The second hand's grip is the item's <c>Hand_L</c> (as
     /// this hold has it) when it closed near there, else where it closed on the body. The second hand letting go eases
-    /// the item back onto the main hand's grip. Local physics only, as the one-hand pose.
+    /// the item back onto the main hand's grip, and the main hand off its two-hand grip with it (<see
+    /// cref="TwoHandGrip"/>). Local physics only, as the one-hand pose.
     /// </summary>
     private void TwoHand(
         Item item,
@@ -1912,6 +1922,7 @@ public partial class AvatarPoseDriver
             handoffPos = inv * (itemTargetPos - ctrlPos);
             handoffRot = inv * itemTargetRot;
             handoffAt = Time.time;
+            twoReleased = true;
             pos = itemTargetPos;
             rot = itemTargetRot;
             return;
@@ -2044,6 +2055,9 @@ public partial class AvatarPoseDriver
         twoHand2Rot = Quaternion.Inverse(r0.U()) * b2Rot;
         twoHandOn = true;
         twoHandAt = Time.time;
+        // At weight 0 the main hand sits on its bone: a release before TwoHandGrip captures eases from there.
+        twoMainOff = Vector3.zero;
+        twoMainOffRot = Quaternion.identity;
         twoPivot = grip1;
         twoScale = f;
         twoQuery = query;
@@ -2091,20 +2105,41 @@ public partial class AvatarPoseDriver
     /// <summary>
     /// Where a two-hand hold puts the <paramref name="left"/> hand bone (physics space): on its grip of the item
     /// between the hands, the main hand where its one-hand grip is, the second hand on <see cref="twoGrip2"/>; eased in
-    /// with the hold. Left alone otherwise, so the arm IK, the weld gate and the drawn hands all meet the item.
+    /// with the hold, and the main hand eased back out with the item when the second hand lets go. Left alone
+    /// otherwise, so the arm IK, the weld gate and the drawn hands all meet the item.
     /// </summary>
     internal void TwoHandGrip(bool left, ref Vector3 bone, ref Quaternion boneRot)
     {
+        bool main = left == Pose.ItemInLeftHand;
+        // The cheap gate first: TryGetItemWorldPose runs TrackHandoff and TwoHand, which may release the hold.
         if (
             !twoHandOn
             || twoWeight <= 0f
             || !TryGetItemWorldPose(out var itemPos, out var itemRot)
             || !twoHandOn
         )
+        {
+            // The second hand let go: the weld turns the item with this hand, so the hand leaves its two-hand grip on
+            // the item's own release ease; dropped in one tick it turned a held book 4-8 mm in a frame (#288).
+            if (main && twoReleased && !twoHandOn)
+            {
+                TwoHandPose.ReleaseGrip(
+                    bone.N(),
+                    boneRot.N(),
+                    twoMainOff.N(),
+                    twoMainOffRot.N(),
+                    HoldHands.Ease(Time.time - handoffAt, HoldHands.EaseSeconds),
+                    out var bp,
+                    out var br
+                );
+                bone = bp.U();
+                boneRot = br.U();
+            }
             return;
+        }
         Vector3 p;
         Quaternion r;
-        if (left == Pose.ItemInLeftHand)
+        if (main)
         {
             var rig = left ? leftRig : rightRig;
             if (!ItemInController(rig, out var xPos, out var xRot))
@@ -2121,8 +2156,23 @@ public partial class AvatarPoseDriver
             p = itemPos + itemRot * twoGrip2;
             r = itemRot * twoHand2Rot;
         }
+        var from = bone;
+        var fromRot = boneRot;
         bone = Vector3.Lerp(bone, p, twoWeight);
         boneRot = Quaternion.Slerp(boneRot, r, twoWeight);
+        if (main)
+        {
+            TwoHandPose.GripOff(
+                from.N(),
+                fromRot.N(),
+                bone.N(),
+                boneRot.N(),
+                out var off,
+                out var offRot
+            );
+            twoMainOff = off.U();
+            twoMainOffRot = offRot.U();
+        }
     }
 
     /// <summary>Self-test (vr.14b): the pose the hold last gave the held item (between both hands while two hold it),
