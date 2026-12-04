@@ -832,6 +832,21 @@ public class ItemFollowTests
     }
 
     [Theory]
+    [InlineData(0f, false, true)]
+    [InlineData(0.5f, false, false)]
+    [InlineData(1f, false, false)]
+    [InlineData(0f, true, false)]
+    public void ARocketRideGoesToTheGamesHoldOnceTheArmsAreLetGo(
+        float armWeight,
+        bool onGameWeld,
+        bool expected
+    )
+    {
+        // Not under half-driven arms (the #230 class), and once: never again on the game's own weld (#250).
+        Assert.Equal(expected, ItemFollow.RideGoesToGameHold(armWeight, onGameWeld));
+    }
+
+    [Theory]
     [InlineData(0.9f, 0.5f)]
     [InlineData(0.45f, 0.05f)]
     [InlineData(0.1f, -0.2f)]
