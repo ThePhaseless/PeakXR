@@ -201,12 +201,27 @@ internal sealed partial class SelfTestRunner
         var headRot0 = VRInput.HeadRotation;
         float chestYaw = RigDriver.BodyHeading(c, 0f) - rig.Origin.eulerAngles.y;
         var level = Quaternion.Euler(0f, chestYaw, 0f);
-        var eye0 = VRInput.HeadPosition - headRot0 * EyeOnNeck + level * EyeOnNeck;
+        var eyeJoin = VRInput.HeadPosition - headRot0 * EyeOnNeck + level * EyeOnNeck;
+        // The join leaves the neck 0.13-0.16 m off the body: walked back during the turn, else the settle after it pushed
+        // sideways and the chest turned about 36 degrees onto the hands on every right side (#289, b18).
+        var leftover = rig.Origin.InverseTransformVector(RigDriver.HeadOffBody);
+        leftover.y = 0f;
+        var eye0 = eyeJoin - leftover;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] {what} walked the join's leftover back: {leftover.magnitude:0.000} m (tracking), head off the body {LocomotionInput.HeadOffBody:0.000} m before"
+            )
+        );
         var turned = level * Quaternion.Euler(0f, left ? StepHandsYaw : -StepHandsYaw, 0f);
         EndGlance();
         for (float t0 = Now; Now - t0 < StepHandsEase; )
         {
-            ScriptHead(eye0, level, Quaternion.Slerp(headRot0, turned, (Now - t0) / StepHandsEase));
+            float s = (Now - t0) / StepHandsEase;
+            ScriptHead(
+                Vector3.Lerp(eyeJoin, eye0, s),
+                level,
+                Quaternion.Slerp(headRot0, turned, s)
+            );
             yield return null;
         }
         ScriptHead(eye0, level, turned);
