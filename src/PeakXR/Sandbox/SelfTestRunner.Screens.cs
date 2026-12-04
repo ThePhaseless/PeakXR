@@ -14,6 +14,7 @@ using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace PeakXR.Sandbox;
@@ -205,6 +206,64 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>#262: the laser's last ray, hits on converted roots front first as LaserPointer.PickOnWorldCanvases
+    /// reads them (EventSystem order: sorting before distance across roots, depth within one). Every converted root is
+    /// named 'Canvas', so each is told apart by instance id, passport or not, and where it stands.</summary>
+    static void LogLaserHits(string tag)
+    {
+        var system = EventSystem.current;
+        var cam = LaserPointer.EventCamera;
+        if (system == null || cam == null)
+            return;
+        // The laser's own pointer id: LaserOnlyRaycastPatch empties converted canvases for any other pointer.
+        var data = new PointerEventData(system)
+        {
+            pointerId = LaserPointer.PointerId,
+            position = new Vector2(cam.pixelWidth * 0.5f, cam.pixelHeight * 0.5f),
+        };
+        var hits = new List<RaycastResult>();
+        system.RaycastAll(data, hits);
+        var passport = HandBook.PassportCanvas != null ? HandBook.PassportCanvas.rootCanvas : null;
+        var head = VRInput.HeadPosition;
+        var sb = new System.Text.StringBuilder();
+        int listed = 0,
+            skipped = 0;
+        foreach (var r in hits)
+        {
+            if (r.gameObject == null)
+                continue;
+            Canvas root = null;
+            if (r.module is GraphicRaycaster gr && gr.TryGetComponent<Canvas>(out var canvas))
+                root = canvas.rootCanvas;
+            if (root == null || !WorldCanvases.IsConverted(root))
+            {
+                skipped++;
+                continue;
+            }
+            if (listed == 8)
+                break;
+            listed++;
+            var at = root.transform.position;
+            sb.Append(
+                    F(
+                        $" | '{ScenePath(r.gameObject.transform)}' root #{root.GetInstanceID()} passport {root == passport} at ({at.x:0.00}, {at.y:0.00}, {at.z:0.00}) {Vector3.Distance(at, head):0.00} m from the head"
+                    )
+                )
+                .Append(
+                    F(
+                        $" root order {root.sortingOrder} hit layer {r.sortingLayer} order {r.sortingOrder} depth {r.depth} at {r.distance:0.000} m {PointerHitRule.Classify(r.gameObject)}"
+                    )
+                );
+        }
+        var p = cam.transform.position;
+        var f = cam.transform.forward;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] {tag} laser hits from ({p.x:0.000}, {p.y:0.000}, {p.z:0.000}) fwd ({f.x:0.00}, {f.y:0.00}, {f.z:0.00}), passport root #{(passport != null ? passport.GetInstanceID() : 0)} order {(passport != null ? passport.sortingOrder : 0)}: {hits.Count} hit(s), {skipped} off converted roots{sb}"
+            )
+        );
+    }
+
     /// <summary>Puts the measured hand's fingertip on <paramref name="world"/> (after <see cref="MeasureTip"/>).</summary>
     void TipTo(Vector3 world) =>
         Script(tipLeft).Position = VRRig.Instance.Origin.InverseTransformPoint(world) - tipOffset;
@@ -343,6 +402,8 @@ internal sealed partial class SelfTestRunner
             Script(free).Trigger = 0f;
             yield return Wait(0.1f);
             LogPassport("vr.118 after", locked, free);
+            // #262: names the root whose hit takes the press (every fail so far spawned with the airport menu pulled to 0.68-0.84 m by a wall).
+            LogLaserHits("vr.118 after");
             yield return ExpectBuzz(free, DenyReason.Locked, since);
             if (!stepOk)
                 yield break;

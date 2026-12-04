@@ -1319,12 +1319,14 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// <summary>
     /// Steps that only mean something after another: a filtered run that selects the first runs the second too.
     /// vr.93b's countdown needs vr.93's helicopter summon; vr.25b cooks over the fire vr.25 lights; vr.86b judges the
-    /// screens the end-of-run slot showed.
+    /// screens the end-of-run slot showed. vr.309d leaves the body off the head against its wall, and vr.309e's setup
+    /// (turn, recenter, walk) steps it off before the next stance step's I1 (#285).
     /// </summary>
     readonly Dictionary<string, string[]> Needs = new(StringComparer.Ordinal)
     {
         ["vr.93b-summit-countdown"] = new[] { "vr.93-summit-flare" },
         ["vr.25b-cook-danger"] = new[] { "vr.25-cook-over-fire" },
+        ["vr.309d-stick-wall"] = new[] { "vr.309e-stick-hand" },
         ["vr.86b-no-flat-screens"] = EndOfRunIds,
         ["vr.580-snowball-roll"] = SnowTripIds,
         ["vr.580b-grip-ring-shots-snow"] = SnowTripIds,
