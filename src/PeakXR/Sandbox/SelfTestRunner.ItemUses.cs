@@ -280,6 +280,26 @@ internal sealed partial class SelfTestRunner
                 yield return UseRowTeardown(home, "vr.627-rocket-weld-diag");
             }
         }
+        // #250: two worn flights, hands at the sides and the torch hand far out, must start and fly alike. VR only.
+        if (!Filtered("vr.630-rocket-flight-hands"))
+        {
+            if (!VRRun)
+            {
+                if (filter != null)
+                    Skip("vr.630-rocket-flight-hands", FlatSkip);
+            }
+            else
+            {
+                linesBefore = LineIds();
+                SnapshotItems();
+                yield return HandStep(
+                    "vr.630-rocket-flight-hands",
+                    120f,
+                    Isolated(RocketFlightHands(UseRowFind("Rocketpack")))
+                );
+                yield return UseRowTeardown(home, "vr.630-rocket-flight-hands");
+            }
+        }
         // Restoring: the step lays a level pad under the ball, which must go after it.
         yield return Restoring("vr.581-snowball-too-heavy", 30f, SnowTooHeavyStep());
         yield return HandStep("vr.587-guidebook-at-hand", 30f, HandCheckGuidebookStep());
