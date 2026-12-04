@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PeakXR.Core;
 using UnityEngine;
 
@@ -199,15 +200,62 @@ public partial class AvatarPoseDriver
     /// with it hanging at its strap pose, in its holder's legs: it first goes where the game holds it, as the equip
     /// places it (:618), or the 50 kg weld made off the arms throws the body (#230, #257). A rocket rider's item goes
     /// there too: it hangs about 0.5 m off the hold on the tracked hand's last pose (#250). A hand lost with the arms
-    /// still driven never comes here (<see cref="CarryOnGameHold"/>).
+    /// still driven never comes here (<see cref="CarryOnGameHold"/>). A rocket rider in control with its arms let go is
+    /// first seated on its animation, as the game's equip seats it (CharacterRagdoll.cs:184-190); the log line says
+    /// whether the seat ran, what it moved and how far the attach then moved the hands.
     /// </summary>
     private void HandBack(Item item)
     {
         var items = Owner.refs.items;
+        bool ride = RocketRide(Owner);
+        var move = Owner.refs.movement;
+        // The body in control as ArmsTracked reads it, without the rocket term.
+        bool controlled = BodyInControl(Owner, rocket: false);
+        // The game's equip seats the body before its weld (Core ItemFollow.SeatsBodyOnGameHold): the hands go onto the
+        // grips with their arms, not half a metre off their forearms, which threw the hip at up to 6.9 m/s (#250, b15).
+        bool seat = ItemFollow.SeatsBodyOnGameHold(
+            ride,
+            armBlend.Weight,
+            move != null && move.rocketActive,
+            controlled
+        );
+        // PivotKeepsPose (AvatarPatches.cs:2219-2242) vetoes the local VR body's snap on a step that carries a rig turn
+        // or while pivot pieces are queued; read the same condition so the log says whether the seat ran.
+        bool seated =
+            seat
+            && (
+                !PeakXR.VR.VRSession.Active
+                || (
+                    AvatarPatches.BodyFacing.StepRigTurn == 0f
+                    && AvatarPatches.BodyFacing.Pending == Vector3.zero
+                )
+            );
+        var parts = Owner.refs.ragdoll.partDict;
+        Bodypart snapTorsoPart = null;
+        Bodypart snapHeadPart = null;
+        bool snapRead =
+            seat
+            && Owner.IsLocal
+            && parts.TryGetValue(BodypartType.Torso, out snapTorsoPart)
+            && parts.TryGetValue(BodypartType.Head, out snapHeadPart);
+        var torsoAt = snapRead ? snapTorsoPart.transform.position : Vector3.zero;
+        var torsoRot = snapRead ? snapTorsoPart.transform.rotation : Quaternion.identity;
+        var headAt = snapRead ? snapHeadPart.transform.position : Vector3.zero;
+        if (seat)
+            Owner.refs.ragdoll.SnapToAnimation();
+        // SnapToAnim leaves the hip where it is (its offset stays zero, Bodypart.cs:128-131, :209-212); the torso and
+        // head show what the seat moved. SnapToAnim writes the transform (:159), so read that, not the rig.
+        float snapTorso = snapRead
+            ? Vector3.Distance(torsoAt, snapTorsoPart.transform.position)
+            : -1f;
+        float snapHead = snapRead ? Vector3.Distance(headAt, snapHeadPart.transform.position) : -1f;
+        float snapTurn = snapRead
+            ? Quaternion.Angle(torsoRot, snapTorsoPart.transform.rotation)
+            : -1f;
         var pos = GameHoldPos();
         HandBacks++;
         HandBackGap = Vector3.Distance(item.rig.position, pos);
-        if (item is Backpack || RocketRide(Owner))
+        if (item is Backpack || ride)
         {
             var rot = Quaternion.LookRotation(
                 Owner.data.lookDirection,
@@ -219,11 +267,19 @@ public partial class AvatarPoseDriver
             item.rig.linearVelocity = Vector3.zero;
             item.rig.angularVelocity = Vector3.zero;
             if (Owner.IsLocal)
+            {
+                // Before the attach: AttachItem sets both hands onto the grips (CharacterItems.cs:643-646), so this is
+                // the teleport that moves the arms (GetItemPosRight/LeftWorld, :859-867). One Find per hand-back.
+                float gripR = GripGap(parts, BodypartType.Hand_R, item, "Hand_R");
+                float gripL = item.rightHandOnly
+                    ? -1f
+                    : GripGap(parts, BodypartType.Hand_L, item, "Hand_L");
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] {item.name} back to the game's weld: put on the game's hold first, {HandBackGap:0.00} m from where it hung"
+                        $"[avatar.local] {item.name} back to the game's weld: put on the game's hold first, {HandBackGap:0.00} m from where it hung; seat {(seat ? (seated ? "on" : "vetoed by a rig turn") : "off")}, snap moved torso {snapTorso:0.00} m head {snapHead:0.00} m and turned the torso {snapTurn:0} deg, hands {gripR:0.00}/{gripL:0.00} m off the grips before the attach"
                     )
                 );
+            }
         }
         handingBack = true;
         try
@@ -237,6 +293,21 @@ public partial class AvatarPoseDriver
         // The game's weld is swapped for ours again once the arms are back (ReconcileWeld), after each hand-back: a
         // second flight or fall with the same item left both tracked hands on it.
         vanillaWeldChecked = null;
+    }
+
+    /// <summary>How far the ragdoll's <paramref name="hand"/> is from the item's <paramref name="grip"/> child, the
+    /// point the game's attach puts it on (m; -1 without either).</summary>
+    private static float GripGap(
+        Dictionary<BodypartType, Bodypart> parts,
+        BodypartType hand,
+        Item item,
+        string grip
+    )
+    {
+        var g = item.transform.Find(grip);
+        return g != null && parts.TryGetValue(hand, out var part)
+            ? Vector3.Distance(part.transform.position, g.position)
+            : -1f;
     }
 
     /// <summary>The tracked hand carries <paramref name="item"/> this tick: every "no" of the hand-carried pose in one

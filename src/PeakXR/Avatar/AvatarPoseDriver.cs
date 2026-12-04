@@ -73,7 +73,10 @@ public partial class AvatarPoseDriver : MonoBehaviour
     /// IK, so the item idle adds nothing in VR. A copy with a fresh pose is a VR player (NetPoseSync sends only in
     /// VR and the stream accepts only <c>VrActive</c> poses), and its sent head sits on its own idle's eyes: on idle 2
     /// the copy would lean about 0.07 m (mp-check I14 on <c>snap-item</c>). Never for a flat player: a local flat
-    /// session, or a copy whose poses stop, gets the game's value back.
+    /// session, or a copy whose poses stop, gets the game's value back. Not during a worn rocket's ride
+    /// (<see cref="RocketRide"/>): the arms are let go to the game's hold, and the own idle held the standing body
+    /// frozen 3-4 deg more leaned than flat's swaying 1-5 (rig b15, #250). The eye calibration takes no sample then
+    /// (the halt restarts <c>HeadingStillSeconds</c>, RigDriver.cs:806).
     /// </summary>
     private void HoldOwnIdle()
     {
@@ -81,7 +84,8 @@ public partial class AvatarPoseDriver : MonoBehaviour
         var anim = c != null ? c.refs.animations : null;
         if (anim == null)
             return;
-        bool vr = c.IsLocal ? PeakXR.VR.VRSession.Active : HasFreshPose;
+        // A worn rocket's ride lets the arms go to the game's hold, so the body stands as flat play's does (#250).
+        bool vr = (c.IsLocal ? PeakXR.VR.VRSession.Active : HasFreshPose) && !RocketRide(c);
         var idle = Rig.CameraPatches.AnimIdle;
         if (idle == null)
         {

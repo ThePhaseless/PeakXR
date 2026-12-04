@@ -142,7 +142,11 @@ public partial class AvatarPoseDriver
     /// <summary>Whether tracked hands may drive <paramref name="c"/>'s arms: the game is not ragdolling the body and no
     /// worn rocket is lit or firing (<see cref="ArmBlend.Tracked"/>, #250). net.pose also stops streaming poses while
     /// this is false.</summary>
-    internal static bool ArmsTracked(Character c)
+    internal static bool ArmsTracked(Character c) => BodyInControl(c, RocketRide(c));
+
+    /// <summary><see cref="ArmBlend.Tracked"/> over <paramref name="c"/>'s down, fall and ragdoll state with the rocket
+    /// term given: one reading for <see cref="ArmsTracked"/> and HandBack's seat gate, which leaves the rocket out.</summary>
+    private static bool BodyInControl(Character c, bool rocket)
     {
         var d = c.data;
         return d != null
@@ -150,7 +154,7 @@ public partial class AvatarPoseDriver
                 d.passedOut || d.fullyPassedOut || d.dead || d.isCarried,
                 d.fallSeconds,
                 d.currentRagdollControll,
-                RocketRide(c)
+                rocket
             );
     }
 
