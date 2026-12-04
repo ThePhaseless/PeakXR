@@ -11,12 +11,19 @@ namespace PeakXR.Sandbox;
 /// fuse is lit by the game's own cast end (<c>RocketFuse.Interact_CastFinished</c>, RocketFuse.cs:101-111). The game
 /// thrusts every ragdoll part along the torso and skips the held item (CharacterMovement.cs:547-553), so the hand and
 /// item it hangs on are the coupling: both are read off the ragdoll in the torso's frame, never from the controller.
+/// The flights need not face the same world heading (the warp moves only, Character.cs:2336-2339, and
+/// <see cref="WornWear"/> turns the rig to open ground): the game's hold aims the item along the look
+/// (CharacterItems.cs:170-178, :696-704) and places it off the animated hip (:706-716), so what the reads depend on is
+/// the torso's yaw off the look, which the note carries for both flights.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>Metres the torch hand or the item may sit apart in the torso's frame at ignition between vr.630's
-    /// flights: both start on the game's hold, the same idle pose.</summary>
-    const float RocketFlightPlaceTolerance = 0.10f;
+    /// flights: both rest on the game's hold. Rig b12 (#250) read the torso's scaled local frame, about 1.7 units a
+    /// metre by the hands' 0.5 m height step: released from the same placement, that rest spread up to 0.13 units
+    /// (about 0.07 m) between runs, and a rest the hand's start chose (the arm swung across the body) sat 0.97 units
+    /// (about 0.5 m) off.</summary>
+    const float RocketFlightPlaceTolerance = 0.20f;
 
     /// <summary>Degrees vr.630's flights may differ in the largest torso tilt over the first second of firing.
     /// Whole flights are not judged: two identical ones spread 84 vs 131 deg (#250).</summary>
@@ -38,11 +45,16 @@ internal sealed partial class SelfTestRunner
         /// <summary><see cref="AvatarPoseDriver.HeldItemGap"/> at ignition: below 0 when the hand does not carry it.</summary>
         public float Gap;
 
-        /// <summary>The torch hand's ragdoll part and the item's body in the torso's frame at ignition.</summary>
+        /// <summary>The torch hand's ragdoll part and the item's body in the torso's frame at ignition (metres, the
+        /// torso's rotation only).</summary>
         public Vector3 Hand;
         public Vector3 Item;
 
-        /// <summary>The torso's heading at ignition, to show both flights left the same way.</summary>
+        /// <summary>The item's distance from where the game holds it (<c>CharacterItems.GetItemHoldPos</c>,
+        /// CharacterItems.cs:706-716) at ignition, metres.</summary>
+        public float HoldOff;
+
+        /// <summary>The torso's yaw off the look at ignition (degrees): the game's hold aims the item along the look.</summary>
         public float Yaw;
         public float EarlyTilt;
         public float EarlyRise;
@@ -94,7 +106,7 @@ internal sealed partial class SelfTestRunner
 
     static string RocketFlightNote(string name, RocketFlightRead r) =>
         F(
-            $"{name}: arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} off the torso, yaw {r.Yaw:0}; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
+            $"{name}: arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
         );
 
     /// <summary>
@@ -112,7 +124,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         var mv = c.refs.movement;
         string run = far ? "F" : "S";
-        // Both flights from the spawn: same place, same rig yaw, no turn between them.
+        // Both flights from the spawn: the same place, not the same heading (see the class comment).
         warpedForProp = true;
         yield return WarpBack();
         yield return Wait(1f);
@@ -196,17 +208,28 @@ internal sealed partial class SelfTestRunner
             if (far)
                 Script(tl).Position = torchAt;
             bool firing = mv.rocketActive;
+            if (!firing && !fired)
+            {
+                // Read every frame up to the thrust, so ignition keeps the pose the flight starts from: by the first
+                // frame that sees rocketActive the thrust (CharacterMovement.cs:549-553) may already have moved it.
+                r.Hand = torso.InverseTransformDirection(hand.position - torso.position);
+                torchGone = torch == null || torch.rig == null || HeldItem() != torch;
+                if (!torchGone)
+                {
+                    r.Item = torso.InverseTransformDirection(torch.rig.position - torso.position);
+                    r.HoldOff = Vector3.Distance(
+                        torch.rig.position,
+                        c.refs.items.GetItemHoldPos(torch)
+                    );
+                }
+                r.Gap = driver.HeldItemGap;
+                r.Yaw = Mathf.DeltaAngle(Yaw(c.data.lookDirection_Flat), Yaw(torso.forward));
+            }
             if (firing && !fired)
             {
                 fired = true;
                 ignited = Now;
                 y0 = top = c.Center.y;
-                r.Hand = torso.InverseTransformPoint(hand.position);
-                torchGone = torch == null || torch.rig == null || HeldItem() != torch;
-                if (!torchGone)
-                    r.Item = torso.InverseTransformPoint(torch.rig.position);
-                r.Gap = driver.HeldItemGap;
-                r.Yaw = Yaw(torso.forward);
             }
             bool burnt = fired && !firing;
             if (Now - lit >= 0.5f && !burnt)
@@ -230,7 +253,7 @@ internal sealed partial class SelfTestRunner
                 next = Now + 0.1f;
                 log.Append(
                     F(
-                        $" | {Now - lit:0.0}s {(firing ? "fire" : mv.rocketLit ? "lit" : "off")} tilt {tilt:0} up {c.Center.y - y0:0.0} m arm {driver.ArmWeight:0.00} hand {torso.InverseTransformPoint(hand.position):0.00}"
+                        $" | {Now - lit:0.0}s {(firing ? "fire" : mv.rocketLit ? "lit" : "off")} tilt {tilt:0} up {c.Center.y - y0:0.0} m arm {driver.ArmWeight:0.00} hand {torso.InverseTransformDirection(hand.position - torso.position):0.00}"
                     )
                 );
             }
