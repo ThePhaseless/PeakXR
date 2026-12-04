@@ -839,6 +839,7 @@ internal static class AvatarPatches
         private static float turnRefusalLoggedAt = float.NegativeInfinity;
         private static int turnRefusalsUnlogged;
         private static float strayLoggedAt = float.NegativeInfinity;
+        private static float looseLoggedAt = float.NegativeInfinity;
 
         // shortcut: the rig capsules are found once per character; a ragdoll rebuild skips destroyed ones and misses new ones until the character changes, rebuild here if rigs ever rebuild mid-life.
         private static Character shapesOf;
@@ -1773,10 +1774,10 @@ internal static class AvatarPatches
         }
 
         /// <summary>Whether <paramref name="body"/>'s turn chord would put it into something: a sphere cast from its
-        /// mass centre along the chord on <c>HelperFunctions.AllPhysicalExceptCharacter</c>, start overlaps and the
-        /// held item left out, as <see cref="Swept"/> does for the piece. A teleport into a wall would depenetrate
-        /// through the weld and the arm joints into the body (a jolt that reads as a shove). A hit leaves the body
-        /// unturned and refuses the step's piece and the queue into rest (<see cref="Apply"/>).</summary>
+        /// mass centre along the chord on <c>HelperFunctions.AllPhysicalExceptCharacter</c>, start overlaps, the
+        /// held item and a loose item left out, as <see cref="Swept"/> does for the piece. A teleport into a wall would
+        /// depenetrate through the weld and the arm joints into the body (a jolt that reads as a shove). A hit leaves
+        /// the body unturned and refuses the step's piece and the queue into rest (<see cref="Apply"/>).</summary>
         // shortcut: a 0.05 m sphere at the item's mass centre misses a long item's tip; sweep its colliders if a tip shows.
         private static bool TurnSwept(
             Rigidbody body,
@@ -2012,9 +2013,10 @@ internal static class AvatarPatches
         /// wall before the head (vr.309d: both elbows at 0.000 m, the head 0.17-0.20 m). A hit refuses only when
         /// <see cref="SweepContact.Ignored"/> keeps it: on the swept shape, above that capsule's own sole, on a surface
         /// steeper than <paramref name="maxAngle"/> (<c>CharacterMovement.maxAngle</c>, CharacterMovement.cs:132) that
-        /// faces against the move, so the ground and a far stray hit never refuse. Start overlaps and the held item are
-        /// never in the way. A stray hit is logged at most every 2 s; with <paramref name="trace"/> every hit goes to
-        /// <see cref="SweepTrace"/>.</summary>
+        /// faces against the move, so the ground and a far stray hit never refuse. A hit the geometry would keep is
+        /// still passed when it is a game item loose on the ground (<see cref="Loose"/>, #287). Start overlaps and the
+        /// held item are never in the way. A stray hit is logged at most every 2 s; with <paramref name="trace"/> every
+        /// hit goes to <see cref="SweepTrace"/>.</summary>
         private static bool Swept(Character c, Vector3 move, float maxAngle, bool trace)
         {
             float distance = move.magnitude;
@@ -2105,6 +2107,19 @@ internal static class AvatarPatches
                                 )
                             );
                         }
+                        if (why == null && Loose(hit.rigidbody))
+                        {
+                            why = "loose item";
+                            if (Time.time - looseLoggedAt >= 2f)
+                            {
+                                looseLoggedAt = Time.time;
+                                Plugin.Log.LogInfo(
+                                    System.FormattableString.Invariant(
+                                        $"[avatar.local] pivot sweep passed a loose item that would have refused: the {PartBuf[k]}'s cast hit {HitName(hit, " on layer ")} {hit.distance - SweepBackoff:0.000} m along the move, {overSole:0.00} m over its sole (#287)"
+                                    )
+                                );
+                            }
+                        }
                     }
                     if (trace)
                         TraceHit(PartBuf[k], hit, overSole, why);
@@ -2175,8 +2190,8 @@ internal static class AvatarPatches
                 );
 
         /// <summary>Whether the cast's <paramref name="count"/> hits in <see cref="SweepHits"/> hold something in the
-        /// way: a hit past the start that is not the held <paramref name="item"/>. A refusal keeps the hit as
-        /// <see cref="blockerHit"/>.</summary>
+        /// way: a hit past the start that is neither the held <paramref name="item"/> nor a loose item. A refusal keeps
+        /// the hit as <see cref="blockerHit"/>.</summary>
         private static bool Blocks(int count, Rigidbody item)
         {
             // A full buffer may have dropped the real blocker behind start-overlaps: refuse rather than land blind.
@@ -2186,7 +2201,11 @@ internal static class AvatarPatches
             for (int i = 0; i < count; i++)
             {
                 var hit = SweepHits[i];
-                if (hit.distance > 0f && (item == null || hit.rigidbody != item))
+                if (
+                    hit.distance > 0f
+                    && (item == null || hit.rigidbody != item)
+                    && !Loose(hit.rigidbody)
+                )
                 {
                     blocker = i;
                     blockerHit = hit;
@@ -2195,6 +2214,15 @@ internal static class AvatarPatches
             }
             return false;
         }
+
+        /// <summary>A game item lying loose on the ground (#287): Item sits on its rigidbody's object (Item.cs:525), and
+        /// ItemState.Ground makes it non-kinematic (Item.cs:751-754; itemState Item.cs:286). Never touched spawner items
+        /// stay kinematic (Spawner.cs:93) and another player's held item is Held, so both still refuse.</summary>
+        private static bool Loose(Rigidbody body) =>
+            body != null
+            && !body.isKinematic
+            && body.TryGetComponent<Item>(out var it)
+            && it.itemState == ItemState.Ground;
 
         /// <summary>Which hit made the last <see cref="Blocks"/> or <see cref="Swept"/> refuse, -1 for a full hit
         /// buffer; at 0 or more <see cref="blockerHit"/> holds it.</summary>
