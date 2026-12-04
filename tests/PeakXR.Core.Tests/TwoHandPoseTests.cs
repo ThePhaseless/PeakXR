@@ -493,4 +493,74 @@ public class TwoHandPoseTests
         // It stops near the shaft's foot, not out in the air below it.
         Assert.True(handL.Y + lo > min.Y - 0.03f);
     }
+
+    // A main hand's two-hand grip: 2 mm off its controller bone, rolled 8 degrees about the bone's forward.
+    static readonly Vector3 ReleaseOff = new(0.002f, 0f, 0f);
+    static readonly Quaternion ReleaseRoll = UnityQuat.Euler(0f, 0f, 8f);
+
+    [Fact]
+    public void ReleaseGrip_StartsOnTheTwoHandGripAndEndsOnTheBone()
+    {
+        var bone = new Vector3(0f, 1f, 0.3f);
+        var boneRot = UnityQuat.Euler(0f, 20f, 0f);
+        var grip = bone + UnityQuat.Rotate(boneRot, ReleaseOff);
+        var gripRot = UnityQuat.Mul(boneRot, ReleaseRoll);
+        TwoHandPose.GripOff(bone, boneRot, grip, gripRot, out var off, out var offRot);
+
+        // Released where it was captured: still on the grip.
+        TwoHandPose.ReleaseGrip(bone, boneRot, off, offRot, 0f, out var p0, out var r0);
+        TestUtil.Near(grip, p0, 1e-5f);
+        TestUtil.SameRotation(gripRot, r0);
+
+        // The controller moved and turned since: the grip rides it at 0 and the hand is on the bone at 1.
+        var moved = new Vector3(0.1f, 1.05f, 0.25f);
+        var movedRot = UnityQuat.Mul(UnityQuat.Euler(0f, 35f, 0f), UnityQuat.Euler(5f, 0f, 0f));
+        TwoHandPose.ReleaseGrip(moved, movedRot, off, offRot, 0f, out var m0, out var mr0);
+        TestUtil.Near(moved + UnityQuat.Rotate(movedRot, ReleaseOff), m0, 1e-5f);
+        TestUtil.SameRotation(UnityQuat.Mul(movedRot, ReleaseRoll), mr0);
+        TwoHandPose.ReleaseGrip(moved, movedRot, off, offRot, 1f, out var m1, out var mr1);
+        TestUtil.Near(moved, m1, 1e-5f);
+        TestUtil.SameRotation(movedRot, mr1);
+    }
+
+    [Theory]
+    [InlineData(45)]
+    [InlineData(90)]
+    public void ReleaseGrip_TurnsAFarPointNoFasterThanTheItemsEase(int hz)
+    {
+        // A still bone; the point a book's origin sits at, 0.15 m off the grip across the roll axis.
+        var bone = new Vector3(0f, 1f, 0.3f);
+        var boneRot = UnityQuat.Euler(0f, 20f, 0f);
+        var far = new Vector3(0f, 0.15f, 0f);
+        TwoHandPose.GripOff(
+            bone,
+            boneRot,
+            bone + UnityQuat.Rotate(boneRot, ReleaseOff),
+            UnityQuat.Mul(boneRot, ReleaseRoll),
+            out var off,
+            out var offRot
+        );
+        Vector3 FarAt(float h)
+        {
+            TwoHandPose.ReleaseGrip(bone, boneRot, off, offRot, h, out var p, out var r);
+            return p + UnityQuat.Rotate(r, far);
+        }
+        var net = Vector3.Distance(FarAt(0f), FarAt(1f));
+        Assert.True(net > 0.015f, $"net {net}");
+
+        var dt = 1f / hz;
+        var last = FarAt(0f);
+        for (var i = 1; i * dt <= 0.3f; i++)
+        {
+            var now = FarAt(HoldHands.Ease(i * dt, HoldHands.EaseSeconds));
+            var step = Vector3.Distance(last, now);
+            Assert.False(
+                HoldHands.ReleaseJumped(step, dt, net, 1e-4f),
+                $"step {step} at frame {i}"
+            );
+            last = now;
+        }
+        // The old early return dropped the whole grip in one tick: a jump even with the book's margin.
+        Assert.True(HoldHands.ReleaseJumped(net, dt, net, 0.005f));
+    }
 }

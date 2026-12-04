@@ -246,6 +246,44 @@ public static class TwoHandPose
         rot = Quaternion.Normalize(Quaternion.Slerp(aRot, bRot, w));
     }
 
+    /// <summary>Where a hand was put (<paramref name="grip"/>, <paramref name="gripRot"/>), in the frame of the bone
+    /// it was given: a release eases the hand out from there (<see cref="ReleaseGrip"/>) while the controller moves.</summary>
+    public static void GripOff(
+        Vector3 bone,
+        Quaternion boneRot,
+        Vector3 grip,
+        Quaternion gripRot,
+        out Vector3 off,
+        out Quaternion offRot
+    )
+    {
+        var inv = Quaternion.Inverse(boneRot);
+        off = UnityQuat.Rotate(inv, grip - bone);
+        offRot = Quaternion.Normalize(UnityQuat.Mul(inv, gripRot));
+    }
+
+    /// <summary>The main hand eased off its two-hand grip (<see cref="GripOff"/>) onto its bone as the release's
+    /// handoff ease runs (<paramref name="handoff"/> 0: on the grip, 1: on the bone). The welded item turns with the
+    /// hand, so dropping the grip in one tick turned it in one frame (#288).</summary>
+    public static void ReleaseGrip(
+        Vector3 bone,
+        Quaternion boneRot,
+        Vector3 off,
+        Quaternion offRot,
+        float handoff,
+        out Vector3 pos,
+        out Quaternion rot
+    ) =>
+        Blend(
+            bone,
+            boneRot,
+            bone + UnityQuat.Rotate(boneRot, off),
+            UnityQuat.Mul(boneRot, offRot),
+            1f - handoff,
+            out pos,
+            out rot
+        );
+
     private static Vector3 Across(Vector3 v, Vector3 axis) => v - Vector3.Dot(v, axis) * axis;
 
     private static Vector3 AnyAcross(Vector3 axis)
