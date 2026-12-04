@@ -63,6 +63,15 @@ public struct HoldReading
     /// <summary>How squarely the item's front (Core <see cref="ItemFront"/>) faces the eyes, -1 to 1; NaN for an item
     /// with no front.</summary>
     public float Facing;
+
+    /// <summary>A thin item passes through the drawn palm (<see cref="HoldSweep.ThroughPalm"/>), and the same in the
+    /// game's own right hold.</summary>
+    public bool ThroughPalm;
+    public bool GameThroughPalm;
+
+    /// <summary>How far outside the item's edge its mid-plane crosses the wrist-to-fist line, drawn metres; NaN when
+    /// not read or when the wrist lies inside the item.</summary>
+    public float ThroughPalmOut;
 }
 
 /// <summary>A <see cref="HoldReading"/> judged: its class, every clause that put it there and a score that ranks
@@ -173,6 +182,90 @@ public static class HoldSweep
     /// <summary>Longest side over the next for an item to count as a stick whose axis the fist should follow.</summary>
     public const float StickRatio = 2f;
 
+    /// <summary>Thinnest side over the middle one, at most, for an item to count as thin (a cover, a disc, a page):
+    /// the Passport's is 0.09. With 0.25, 20 of the game's items are thin; an offline forecast of their holds (without
+    /// the front turn, the Guidebook skipped as a book) failed only the Passport before #286, in either hand.</summary>
+    public const float ThinRatio = 0.25f;
+
+    /// <summary>How far from the fist, drawn metres, a thin item's mid-plane may cross the wrist-to-fist line and still
+    /// lie in the fist's slot: half a 0.04 m handle. The Passport held by its edge fails only once its drawn fist
+    /// drifts about this far behind the cover, against a weld error of 0.001-0.004 m.</summary>
+    public const float PalmSlot = 0.02f;
+
+    /// <summary>How far outside a thin item's edge, metres at the game's hand size, the crossing still lies under the
+    /// palm: half the scout's palm thickness (0.106 m, HandScale.References). The Passport before #286 crossed 0.024
+    /// m beside its edge.</summary>
+    public const float PalmReach = 0.053f;
+
+    /// <summary>Shortest middle side, metres, of a box that is drawn at all: an item with no drawn mesh bounds has
+    /// <c>BoundsMin == BoundsMax</c>.</summary>
+    public const float MinSide = 1e-4f;
+
+    /// <summary>The thin axis (0-2) of the box <paramref name="lo"/>-<paramref name="hi"/>, its shortest side when
+    /// that is at most <see cref="ThinRatio"/> of the middle one; -1 for a box that is not thin or not drawn
+    /// (<see cref="MinSide"/>).</summary>
+    public static int ThinAxis(Vector3 lo, Vector3 hi)
+    {
+        var size = hi - lo;
+        float thin = MathF.Min(size.X, MathF.Min(size.Y, size.Z));
+        float middle =
+            size.X + size.Y + size.Z - thin - MathF.Max(size.X, MathF.Max(size.Y, size.Z));
+        if (!(middle >= MinSide) || thin > ThinRatio * middle)
+            return -1;
+        return thin == size.X ? 0
+            : thin == size.Y ? 1
+            : 2;
+    }
+
+    /// <summary>
+    /// Whether a thin item (<see cref="ThinAxis"/>) passes through the palm instead of sitting in the fist's slot: the
+    /// wrist (hand bone) and the fist (controller origin) lie beyond opposite faces of it, its mid-plane crosses the
+    /// line between them more than <see cref="PalmSlot"/> from the fist, and that crossing lies within
+    /// <see cref="PalmReach"/> of its edge (farther, the item passes beside the hand). A wrist inside the box fails
+    /// too. Points are in the item's frame at game size; <paramref name="drawnScale"/> is how much smaller the item
+    /// is drawn and <paramref name="handFactor"/> how big the hand is drawn. <paramref name="outside"/> is the
+    /// crossing's distance outside the edge, drawn metres, or NaN where the rule does not reach the crossing.
+    /// </summary>
+    public static bool ThroughPalm(
+        Vector3 lo,
+        Vector3 hi,
+        Vector3 wrist,
+        Vector3 fist,
+        float drawnScale,
+        float handFactor,
+        out float outside
+    )
+    {
+        outside = float.NaN;
+        int k = ThinAxis(lo, hi);
+        if (k < 0)
+            return false;
+        // Clamping leaves only a point inside the box where it was.
+        // No crossing to measure: outside stays NaN, which Judge reports as the wrist inside the item.
+        if (Vector3.Clamp(wrist, lo, hi) == wrist)
+            return true;
+        float mid = (At(lo, k) + At(hi, k)) * 0.5f;
+        float half = (At(hi, k) - At(lo, k)) * 0.5f;
+        float dw = At(wrist, k) - mid;
+        float df = At(fist, k) - mid;
+        if (!(MathF.Abs(dw) > half && MathF.Abs(df) > half && dw * df < 0f))
+            return false;
+        var c = wrist + dw / (dw - df) * (fist - wrist);
+        if (Vector3.Distance(fist, c) * drawnScale <= PalmSlot)
+            return false;
+        var off = Vector3.Max(Vector3.Max(lo - c, c - hi), Vector3.Zero);
+        outside = MathF.Max(At(off, (k + 1) % 3), At(off, (k + 2) % 3)) * drawnScale;
+        return outside <= PalmReach * handFactor;
+    }
+
+    static float At(Vector3 v, int i) =>
+        i switch
+        {
+            0 => v.X,
+            1 => v.Y,
+            _ => v.Z,
+        };
+
     /// <summary>Judges one hold. Infinity or NaN in <see cref="HoldReading.Gap"/> (nothing to measure) fails.</summary>
     public static HoldSweepVerdict Judge(HoldReading r)
     {
@@ -210,6 +303,13 @@ public static class HoldSweep
         }
         if (!float.IsNaN(r.SecondGap))
             Off(r.SecondGap, r.GameSecondGap, "second grip off the item", "the second fist");
+        if (r.ThroughPalm && float.IsNaN(r.ThroughPalmOut))
+            Add(r.GameThroughPalm ? game : fails, $"the wrist lies inside the item");
+        else if (r.ThroughPalm)
+            Add(
+                r.GameThroughPalm ? game : fails,
+                $"the item passes through the palm, its mid-plane {r.ThroughPalmOut:0.000} m off its edge"
+            );
 
         float score = 0f;
         string lead = "gap";

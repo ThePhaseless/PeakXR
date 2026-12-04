@@ -37,6 +37,8 @@ internal static class HeldPassport
     private static bool hiding;
     private static bool waitLogged;
     private static readonly ItemHoldInfo hold = new();
+    private static Vector3 shrinkPivot;
+    private static float shrinkScale = 1f;
     private static Rigidbody body;
     private static Vector3 centerOfMass;
     private static Vector3 inertia;
@@ -126,12 +128,24 @@ internal static class HeldPassport
     /// so nothing should measure it at game size.</summary>
     internal static bool Shrunk(Item item) => parts.Count > 0 && ReferenceEquals(item, current);
 
+    /// <summary>The pivot (item frame) and scale the held passport <paramref name="item"/> is drawn smaller by, so
+    /// self-test vr.504 can read its hold at game size; false (pivot zero, scale 1) while it is not.</summary>
+    internal static bool ShrinkOf(Item item, out Vector3 pivot, out float scale)
+    {
+        bool shrunk = Shrunk(item);
+        pivot = shrunk ? shrinkPivot : Vector3.zero;
+        scale = shrunk ? shrinkScale : 1f;
+        return shrunk;
+    }
+
     private static void Shrink(Item item, System.Numerics.Vector3 pivot)
     {
         var root = item.transform;
         var scale = HeldBookSize.FitScale(Longest(root), LengthMeters);
         if (scale >= 1f)
             return;
+        shrinkPivot = pivot.ToUnity();
+        shrinkScale = scale;
         // The scaled collider would move the body's automatic centre of mass and inertia, which the hand weld
         // (CharacterItems.cs:646) and the drop (Item.cs:756 reads rig.centerOfMass) feel: pin the game-size values.
         body = item.rig;
@@ -201,6 +215,8 @@ internal static class HeldPassport
         // Back at game size the pinned values equal the automatic ones again.
         PinBody();
         body = null;
+        shrinkPivot = Vector3.zero;
+        shrinkScale = 1f;
         parts.Clear();
         positions.Clear();
         scales.Clear();
