@@ -1330,6 +1330,7 @@ internal sealed class ItemHoldInfo
         keyStates.Clear();
         mainLines.Clear();
         walks.Clear();
+        firstFitLogged.Clear();
         planeCache.Clear();
         faulted.Clear();
         FitsOverBudget.Clear();
@@ -1461,6 +1462,15 @@ internal sealed class ItemHoldInfo
         public int Frames;
         public int LastFrame = -1;
         public long Ticks;
+
+        // #266: where the walk's time went, for Finish's line.
+        public int Ordinal,
+            StepCount,
+            LongestAt;
+        public long FirstStart,
+            FirstStep,
+            LongestStep,
+            GapAt;
     }
 
     /// <summary>The walking budget of one frame, milliseconds; the probe that crosses it ends the frame's slice.</summary>
@@ -1481,6 +1491,11 @@ internal sealed class ItemHoldInfo
 
     private static readonly long SliceTicks = (long)(MainSliceMs * 0.001 * Stopwatch.Frequency);
     private static readonly List<MainWalk> walks = new();
+
+    // #266: session counters and items already logged, for the first-fit and walk lines.
+    private static int walkOrdinal,
+        fitOrdinal;
+    private static readonly HashSet<int> firstFitLogged = new();
     private static int sliceFrame = -1;
     private static long sliceTicks;
     private static bool sliceJudged;
@@ -1539,8 +1554,18 @@ internal sealed class ItemHoldInfo
             bool more;
             try
             {
-                do more = w.Steps.MoveNext();
-                while (more && sliceTicks + (Stopwatch.GetTimestamp() - t0) < SliceTicks);
+                do
+                {
+                    long s0 = Stopwatch.GetTimestamp();
+                    if (w.StepCount == 0)
+                        w.FirstStart = s0;
+                    more = w.Steps.MoveNext();
+                    long step = Stopwatch.GetTimestamp() - s0;
+                    if (++w.StepCount == 1)
+                        w.FirstStep = step;
+                    if (step > w.LongestStep)
+                        (w.LongestStep, w.LongestAt) = (step, w.StepCount);
+                } while (more && sliceTicks + (Stopwatch.GetTimestamp() - t0) < SliceTicks);
             }
             catch (System.Exception e)
             {
@@ -1665,11 +1690,17 @@ internal sealed class ItemHoldInfo
             fits[key] = f;
             patched++;
         }
+        string toGap =
+            w.FirstStart != 0 && w.GapAt >= w.FirstStart
+                ? System.FormattableString.Invariant($"{Ms(w.GapAt - w.FirstStart):0.00} ms")
+                : "-";
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar] main line {w.Name}: walked over {w.Frames} frame(s), {w.Ticks * 1000.0 / Stopwatch.Frequency:0.00} ms, {patched} fit(s) patched"
+                $"[avatar] main line {w.Name}: walked over {w.Frames} frame(s), {w.Ticks * 1000.0 / Stopwatch.Frequency:0.00} ms, {patched} fit(s) patched; walk #{w.Ordinal} this session, {w.StepCount} step(s), first {Ms(w.FirstStep):0.00} ms ({toGap} to its first gap), longest {Ms(w.LongestStep):0.00} ms (step {w.LongestAt})"
             )
         );
+
+        static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
     }
 
     /// <summary>What <see cref="MainSteps"/> writes into a fit.</summary>
@@ -1768,6 +1799,13 @@ internal sealed class ItemHoldInfo
         FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
         FitMilliseconds += ms;
         fits[key] = fit;
+        fitOrdinal++;
+        if (firstFitLogged.Add(item.itemID))
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar] first fit {item.name} x{s:0.00}: {ms:0.00} ms, fit #{fitOrdinal} this session, frame {Time.frameCount}, hold work this frame {sliceTicks * 1000.0 / Stopwatch.Frequency:0.00} ms, surface {ItemSurface.SourceFor(item)}, kind {FitKind()}"
+                )
+            );
         if (startedWalk != null)
         {
             startedWalk.Waiters.Add((key, s));
@@ -1779,6 +1817,18 @@ internal sealed class ItemHoldInfo
             $"[avatar] left hold {item.name} x{s:0.00}: mirror {fit.Plane}, shift {fit.Shift.magnitude:0.000} m, second {fit.SecondShift.magnitude:0.000} m; grip shift R {fit.RightShift.magnitude:0.000} m L {fit.LeftGripShift.magnitude:0.000} m; line {Vector3.Distance(fit.LineA, fit.LineB):0.000} m"
         );
         return ref fit;
+    }
+
+    /// <summary>#266: which fit path this info takes, for the first-fit line.</summary>
+    private string FitKind()
+    {
+        if (hasMove)
+            return "grip move";
+        if (hasFore)
+            return "fore grip";
+        if (hasAlong)
+            return "along";
+        return book != null ? "book" : "plain";
     }
 
     // A field, not a local: the method above returns it by ref.
@@ -2085,6 +2135,7 @@ internal sealed class ItemHoldInfo
                         s == 1f ? limit : HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, 1f));
                     var walk = new MainWalk
                     {
+                        Ordinal = ++walkOrdinal,
                         Key = mainKey,
                         Name = item.name,
                         Walker = (ItemHoldInfo)MemberwiseClone(),
@@ -2401,6 +2452,7 @@ internal sealed class ItemHoldInfo
     {
         var run = new TwoHandPose.LineRun();
         float gap0 = Gap(fistR, out _);
+        w.GapAt = Stopwatch.GetTimestamp();
         bool named = alongEntry.Named;
         float lo1 = 0f,
             hi1 = 0f;
