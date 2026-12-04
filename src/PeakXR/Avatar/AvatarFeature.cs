@@ -29,6 +29,7 @@ public sealed class AvatarFeature : Feature
         Patch(typeof(AvatarPatches.UnAttachItem));
         Patch(typeof(AvatarPatches.HoldItem));
         Patch(typeof(AvatarPatches.ItemWalkForce));
+        Patch(typeof(AvatarPatches.ArmWalkForce));
         // A cosmetic fix must not roll back the arms and body when the game renames its target.
         try
         {

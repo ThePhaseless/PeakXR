@@ -392,6 +392,17 @@ public static class HoldGate
 
     public static bool Free(in HoldInputs i) => Why(i) == null;
 
+    /// <summary><see cref="Free"/> for the body turn only: a room-scale step under a two-hand hold writes the move input
+    /// itself, and squaring the chest to the head for it swung the held item's hands off their controllers (#269).</summary>
+    public static bool TurnFree(in HoldInputs i, bool stepUnderTwoHands)
+    {
+        if (!stepUnderTwoHands)
+            return Free(i);
+        var step = i;
+        step.MoveInput = false;
+        return Free(step);
+    }
+
     /// <summary><see cref="HoldInputs.Outside"/>'s force part: any outside mark within
     /// <see cref="OutsideShare.ImpulseSeconds"/>, an impulse or a steady force alike. The walk runs again under a
     /// measured steady force, but <see cref="BodyHold"/> and <see cref="ViewHold"/> would hold the body or the view

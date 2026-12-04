@@ -170,6 +170,7 @@ public static class SelfTestIds
         "vr.597-fore-grip",
         "vr.596-grip-choice",
         "vr.598-book-grips",
+        "vr.628-step-hands",
         "vr.15-climb",
         "vr.442-empty-trigger-no-climb",
         "vr.150-pre-pass-out",
