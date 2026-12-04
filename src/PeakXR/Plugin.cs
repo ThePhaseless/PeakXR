@@ -46,7 +46,7 @@ public class Plugin : BaseUnityPlugin
                 + (VRSession.CompatProbe ? ", compat probe (XR is not started)" : "")
         );
 
-        XR.XRAssemblyLoader.Hook();
+        XR.XRAssemblyLoader.LoadAll();
         FeatureManager.InstallAll(
             VRSession.Requested != VRRuntime.Disabled || VRSession.CompatProbe
         );
