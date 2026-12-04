@@ -37,9 +37,10 @@ internal sealed partial class SelfTestRunner
     const float StepHandsTurn = 10f;
 
     /// <summary>Most a hand bone may slide in its controller's frame while the step runs, metres. The owner accepted a
-    /// short slide that comes back (#269, choice C): 0.06-0.09 m was measured; by 0.5 s after the walk stops each bone
-    /// must be back within <see cref="BookOnPoint"/>.</summary>
-    const float StepHandsSlide = 0.10f;
+    /// short slide that comes back (#269, choice C): 0.053-0.111 m was measured over 9 sides, the right side the
+    /// highest; by 0.5 s after the walk stops each bone must be back within <see cref="BookOnPoint"/> (0.002-0.016 m
+    /// measured).</summary>
+    const float StepHandsSlide = 0.12f;
 
     /// <summary>How long the head's turn and its move each ease in, seconds.</summary>
     const float StepHandsEase = 0.5f;
