@@ -48,8 +48,12 @@ internal static class AvatarPatches
     private static AccessTools.FieldRef<Bodypart, Vector3> partForward;
     private static AccessTools.FieldRef<Bodypart, Vector3> partUp;
 
+    /// <summary><c>Bodypart.character</c> (Bodypart.cs:15, private): whose ragdoll a part belongs to.</summary>
+    private static AccessTools.FieldRef<Bodypart, Character> partCharacter;
+
     public static void Resolve()
     {
+        partCharacter = GameMember.Field<Bodypart, Character>("character");
         partOffset = GameMember.Field<Bodypart, Vector3>("targetOffsetRelativeToHip");
         partForward = GameMember.Field<Bodypart, Vector3>("targetForward");
         partUp = GameMember.Field<Bodypart, Vector3>("targetUp");
@@ -277,6 +281,45 @@ internal static class AvatarPatches
                 return true;
             }
         }
+    }
+
+    /// <summary>Bodypart.AddMovementForce (Bodypart.cs:291-297, internal), from CharacterMovement.FixedUpdate
+    /// (CharacterMovement.cs:321-331): the walk accelerates every ragdoll part, the arms included. A stance push moves the
+    /// body under controllers that stay still, so that force dragged the controller-driven arm ends, and the item welded
+    /// to the main hand, off their controllers: 0.11 m on a 0.15 m step, up to 0.23 m with the turn (#269). A stick walk
+    /// carries the rig with the body and keeps the force. Local physics only.</summary>
+    [HarmonyPatch]
+    internal static class ArmWalkForce
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(Bodypart), "AddMovementForce");
+
+        private static bool Prefix(Bodypart __instance)
+        {
+            try
+            {
+                return !(
+                    Rig.RigDriver.StanceWalking
+                    && ArmEnd(__instance.partType)
+                    && partCharacter(__instance) is { IsLocal: true }
+                );
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+                return true;
+            }
+        }
+
+        /// <summary>The parts the controllers drive; the upper arms stay with the torso, as the lean has them.</summary>
+        private static bool ArmEnd(BodypartType t) =>
+            t
+                is BodypartType.Elbow_L
+                    or BodypartType.Elbow_R
+                    or BodypartType.Hand_L
+                    or BodypartType.Hand_R
+                    or BodypartType.Finger_L
+                    or BodypartType.Finger_R;
     }
 
     /// <summary>Basketball.Update (Basketball.cs:36-46) sets the private <c>dribbling</c> (:26) while the holder walks;
@@ -659,6 +702,12 @@ internal static class AvatarPatches
                 float before = Turn.Heading;
                 float hipsBefore = Turn.Hips;
                 bool free = HoldGate.Free(inputs);
+                // A room-scale step under two hands keeps the chest on the hands: squared to the head it swung the
+                // held item's hands off their controllers (#269).
+                bool turnFree = HoldGate.TurnFree(
+                    inputs,
+                    Rig.RigDriver.StanceWalking && LocalHold.TwoHand
+                );
                 bool wasLocked = Lock.Locked;
                 Lock.Update(LookDownSense.Read(c, free, wasLocked));
                 if (Lock.Locked != wasLocked)
@@ -668,7 +717,7 @@ internal static class AvatarPatches
                     new TurnInputs
                     {
                         Look = Pivot.LookYaw(d.lookDirection_Flat, RigYaw()),
-                        Free = free,
+                        Free = turnFree,
                         RigTurn = rigTurn,
                         Frozen = inventory.HoldsChest(true) || inventory.HoldsChest(false),
                         LookDown = Lock.Locked,
@@ -713,7 +762,7 @@ internal static class AvatarPatches
                 float hipsOwn = float.IsNaN(before)
                     ? 0f
                     : Mathf.DeltaAngle(hipsBefore + rigTurn, Turn.Hips);
-                CatchingUp = BodyTurn.ClosingTwist(free, Mathf.DeltaAngle(hipsBefore, before));
+                CatchingUp = BodyTurn.ClosingTwist(turnFree, Mathf.DeltaAngle(hipsBefore, before));
                 float rigDegrees = open && Mathf.Abs(rigTurn) >= 0.01f ? rigTurn : 0f;
                 float lowerDegrees = open && !snap && Mathf.Abs(hipsOwn) >= 0.01f ? hipsOwn : 0f;
                 bool rigid = false;

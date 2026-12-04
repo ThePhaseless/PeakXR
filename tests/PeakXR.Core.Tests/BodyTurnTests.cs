@@ -226,6 +226,38 @@ public class BodyTurnTests
     }
 
     [Fact]
+    public void AStepUnderTwoHands_KeepsTheChestOnTheHands()
+    {
+        // A stance push under a two-hand hold keeps the standing rules; a stick walk still catches up to the look (#269).
+        var left = Extended(0f, -1f);
+        var right = Extended(0f, 1f);
+        var step = new HoldInputs
+        {
+            Grounded = true,
+            Upright = true,
+            MoveInput = true,
+            WaterBlend = 1f,
+            SinceFallSlide = 10f,
+            SinceBounce = 10f,
+            SlopeDeg = 5f,
+            MaxSlopeDeg = 50f,
+        };
+
+        var turn = Standing();
+        Hold(turn, In(51f, left, right), 1f);
+        float heading = turn.Heading,
+            hips = turn.Hips;
+        Hold(turn, In(51f, left, right, free: HoldGate.TurnFree(step, true)), 0.16f);
+        Assert.InRange(MathF.Abs(Delta(heading, turn.Heading)), 0f, 1f);
+        Assert.InRange(MathF.Abs(Delta(hips, turn.Hips)), 0f, 1f);
+
+        turn = Standing();
+        Hold(turn, In(51f, left, right), 1f);
+        Hold(turn, In(51f, left, right, free: HoldGate.TurnFree(step, false)), 0.16f);
+        Assert.Equal(51f, turn.Heading, 0.1f);
+    }
+
+    [Fact]
     public void TheHips_TurnAtRate_AndTheChestStaysWithinTwistMax()
     {
         var turn = Standing();
