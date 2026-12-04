@@ -951,15 +951,15 @@ internal sealed partial class SelfTestRunner
     /// the note gives the peak's time after the snap and the share between them. The drawn pieces' travel toward the
     /// wall is a note, not judged: a piece moves the dynamic rig bodies, so a static wall pushes a capsule carried into
     /// it back out, and the drop and the view-body gap read that push (#196). By design the snap
-    /// pivots about the head, so its pieces move the body and not the view. A turn whose hands' or item's sweep, or a
-    /// piece whose body or head sweep, hits
-    /// refuses its piece into the rest offset, and the stick share then brings the body back under the head
+    /// pivots about the head, so its pieces move the body and not the view. A turn whose hands' or item's sweep hits
+    /// the wall, or a piece whose sweep of any rig capsule meets a wall it moves into, refuses its piece into the rest
+    /// offset, and the stick share then brings the body back under the head
     /// (<c>avatar.local</c>), so a share on that debt is the product's rule, not a fault (a share of 0.140 m on a
     /// refused chord). A scalar share well above the share vector's length would be the body bouncing on the wall;
     /// the note records both after the peak, the body's travel along the share's direction since the peak (a bounce
     /// along a fixed heading keeps the sum on the vector, but not on that travel), and the travel since the snap, which
-    /// tells a slide from a bounce. The snap's log line gives every rig capsule's gap to the wall (head and arms too)
-    /// and the piece sweep's cast radius; named by the filter, every physics step through the step logs the gaps again,
+    /// tells a slide from a bounce. The snap's log line gives every rig capsule's gap to the wall (head and arms too);
+    /// named by the filter, every physics step through the step logs the gaps again,
     /// the hip's velocity toward the wall and the rigid turns since the snap, to name the part the wall shoves (#196).
     /// The turn back (-90 degrees) at the wall is a note: its pieces, their level sum toward the wall and its sweep
     /// refusals, since a piece away from or along a wall the body touches must still land. No step warning tick.
@@ -1016,19 +1016,12 @@ internal sealed partial class SelfTestRunner
         bool traced = filter != null && filter.Matches("vr.309d-stick-wall");
         if (traced)
             RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1.7f;
-        // The piece sweep's cast radius, to set beside the real capsules: a cast fatter than the body starts inside a
-        // wall the body has not reached.
-        float castRadius =
-            c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var torsoPart)
-            && torsoPart != null
-                ? AvatarPatches.Pivot.TorsoRadius(c, torsoPart)
-                : 0f;
         // Where the wall is, to read the sweep's hits against (#196): its near face and normal, the root's gap, and
         // every capsule's gap less its radius.
         var gapsAtSnap = WallGaps(gapCols, gapParts, face, ahead, true, out var nearestAtSnap);
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.309d wall: near face through ({face.x:0.000}, {face.y:0.000}, {face.z:0.000}), normal ({-ahead.x:0.000}, {-ahead.z:0.000}), the drawn root {Vector3.Dot(face - StanceSampler.Root, ahead):0.000} m from it at the snap; nearest {nearestAtSnap}; gaps {gapsAtSnap}; the piece sweep's cast radius {castRadius:0.000} m"
+                $"[selftest] vr.309d wall: near face through ({face.x:0.000}, {face.y:0.000}, {face.z:0.000}), normal ({-ahead.x:0.000}, {-ahead.z:0.000}), the drawn root {Vector3.Dot(face - StanceSampler.Root, ahead):0.000} m from it at the snap; nearest {nearestAtSnap}; gaps {gapsAtSnap}"
             )
         );
         var prevDebt = RigDriver.StanceDebt;
