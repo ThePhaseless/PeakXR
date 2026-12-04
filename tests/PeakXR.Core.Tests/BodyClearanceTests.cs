@@ -671,4 +671,80 @@ public class BodyClearanceTests(ITestOutputHelper output)
         float expected
     ) =>
         TestUtil.Near(expected, BodyClearance.GhostDeflection(deflection, marginExtra, backWeight));
+
+    [Fact]
+    public void Carried_SamePose_IsTheSameShape()
+    {
+        var pos = new Vector3(1f, 2f, 3f);
+        var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.7f);
+        var shape = new BodyShape(
+            new Vector3(0.5f, 1f, -2f),
+            new Vector3(-1f, 3f, 0.25f),
+            0.08f,
+            true
+        );
+        var carried = shape.Carried(pos, rot, pos, rot);
+        TestUtil.Near(shape.A, carried.A, 1e-5f);
+        TestUtil.Near(shape.B, carried.B, 1e-5f);
+        Assert.Equal(shape.Radius, carried.Radius);
+        Assert.Equal(shape.ClearsLine, carried.ClearsLine);
+    }
+
+    /// <summary>#196 round 3: inside <c>Character.SetRotation</c> the game has turned the rig root about its own far
+    /// place, so a capsule read off its bodypart's transform stands metres from the rigidbody PhysX casts against.
+    /// The rigidbody is tilted, so a reversed quaternion product does not cancel out.</summary>
+    [Fact]
+    public void Carried_RigTurnedAboutAFarRoot_ComesBackToTheRigidbody()
+    {
+        const float Deg = MathF.PI / 180f;
+        var root = new Vector3(15.65f, 2.4f, -373.65f);
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -163f * Deg);
+        var hip = new Vector3(17.948f, 2.401f, -377.128f);
+        var hipRot =
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, 30f * Deg)
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.4f);
+        var a = hip + Vector3.Transform(new Vector3(-0.1f, 0f, 0.15f), hipRot);
+        var b = hip + Vector3.Transform(new Vector3(0.1f, 0f, -0.15f), hipRot);
+        var turnedPos = root + Vector3.Transform(hip - root, turn);
+        var turnedRot = turn * hipRot;
+        var turnedA = root + Vector3.Transform(a - root, turn);
+        var turnedB = root + Vector3.Transform(b - root, turn);
+        output.WriteLine(
+            $"turned capsule {Vector3.Distance(turnedA, hip):F2} m from the rigidbody"
+        );
+        Assert.True(Vector3.Distance(turnedA, hip) > 7f);
+
+        var carried = new BodyShape(turnedA, turnedB, 0.1f, true).Carried(
+            turnedPos,
+            turnedRot,
+            hip,
+            hipRot
+        );
+
+        TestUtil.Near(a, carried.A, 1e-4f);
+        TestUtil.Near(b, carried.B, 1e-4f);
+        Assert.Equal(0.1f, carried.Radius);
+        Assert.True(carried.ClearsLine);
+    }
+
+    [Fact]
+    public void Carried_TiltedPoses_KeepsTheAxis()
+    {
+        var fromPos = new Vector3(0f, 1f, 0f);
+        var fromRot = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.5f);
+        var toPos = new Vector3(5f, 0f, -2f);
+        var toRot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.8f);
+        var half = new Vector3(0f, 0.2f, 0f);
+        var shape = new BodyShape(
+            fromPos + Vector3.Transform(half, fromRot),
+            fromPos - Vector3.Transform(half, fromRot),
+            0.05f,
+            false
+        );
+
+        var carried = shape.Carried(fromPos, fromRot, toPos, toRot);
+
+        TestUtil.Near(toPos + Vector3.Transform(half, toRot), carried.A, 1e-5f);
+        TestUtil.Near(toPos - Vector3.Transform(half, toRot), carried.B, 1e-5f);
+    }
 }

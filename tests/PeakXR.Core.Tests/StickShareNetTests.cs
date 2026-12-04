@@ -99,6 +99,67 @@ public class StickShareNetTests
             StickShareNet.ClosedAlong(new Vector2(0.2f, 0f), Vector2.Zero, Vector2.Zero)
         );
 
+    // vr.309d sliding along the wall: the share's heading turns 90 degrees, and each frame closes what it shared.
+    [Fact]
+    public void ShareClosedTally_ClosesAlongEachFramesShare_WhenTheHeadingTurns()
+    {
+        var d0 = new Vector2(0.05f, 0.05f);
+        var d1 = new Vector2(0f, 0.05f);
+        var d2 = Vector2.Zero;
+        var s1 = new Vector2(0.05f, 0f);
+        var s2 = new Vector2(0f, 0.05f);
+        var tally = new ShareClosedTally();
+        tally.Add(d0, d1, s1);
+        tally.Add(d1, d2, s2);
+        Assert.Equal(0.1f, tally.Closed, 5);
+        // One direction over the window reads the slide short, so a judge on it went red with no ratchet.
+        Assert.Equal(0.0707f, StickShareNet.ClosedAlong(d0, d2, s1 + s2), 4);
+    }
+
+    [Fact]
+    public void ShareClosedTally_CountsABouncesRegrowthAgainstTheShare()
+    {
+        var u = new Vector2(1f, 0f);
+        var debt = new Vector2(0.1f, 0f);
+        var tally = new ShareClosedTally();
+        float shared = 0f;
+        for (int i = 0; i < 4; i++)
+        {
+            var toward = debt - 0.02f * u;
+            tally.Add(debt, toward, 0.02f * u);
+            shared += 0.02f;
+            // The away leg has no share: its regrowth reads along the last share's direction.
+            tally.Add(toward, debt, Vector2.Zero);
+        }
+        TestUtil.Near(0f, tally.Closed, 1e-5f);
+        // The vr.309d judge still sees the ratchet.
+        Assert.True(
+            shared > tally.Closed + 0.01f,
+            $"shared {shared:0.000} m, closed {tally.Closed:0.000} m"
+        );
+    }
+
+    [Fact]
+    public void ShareClosedTally_IsZeroBeforeAnyShare()
+    {
+        var tally = new ShareClosedTally();
+        tally.Add(new Vector2(0.1f, 0f), Vector2.Zero, Vector2.Zero);
+        tally.Add(Vector2.Zero, new Vector2(0f, 0.2f), Vector2.Zero);
+        Assert.Equal(0f, tally.Closed);
+    }
+
+    [Fact]
+    public void ShareClosedTally_ResetStartsOver()
+    {
+        var tally = new ShareClosedTally();
+        tally.Add(new Vector2(0.1f, 0f), Vector2.Zero, new Vector2(0.05f, 0f));
+        tally.Reset();
+        Assert.Equal(0f, tally.Closed);
+        // Had the reset kept the direction, this frame would read 0.1 m closed along it.
+        tally.Add(new Vector2(0.1f, 0f), Vector2.Zero, Vector2.Zero);
+        Assert.Equal(0f, tally.Closed);
+    }
+
     [Fact]
     public void AnApproachWithTheDebtClosed_LeavesNoRoomForABounce()
     {

@@ -22,6 +22,25 @@ public readonly struct BodyShape
         Radius = radius;
         ClearsLine = clearsLine;
     }
+
+    /// <summary>This shape moved rigidly from one pose of the body it hangs on to another: the pivot's sweep reads rig
+    /// capsules off transforms the game has turned about the rig root and needs them where the rigidbodies, which the
+    /// physics casts against, are (#196).</summary>
+    public BodyShape Carried(
+        Vector3 fromPosition,
+        Quaternion fromRotation,
+        Vector3 toPosition,
+        Quaternion toRotation
+    )
+    {
+        var turn = toRotation * Quaternion.Conjugate(fromRotation);
+        return new BodyShape(
+            toPosition + Vector3.Transform(A - fromPosition, turn),
+            toPosition + Vector3.Transform(B - fromPosition, turn),
+            Radius,
+            ClearsLine
+        );
+    }
 }
 
 /// <summary>

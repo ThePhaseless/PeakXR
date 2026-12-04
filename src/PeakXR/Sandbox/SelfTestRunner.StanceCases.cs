@@ -900,25 +900,69 @@ internal sealed partial class SelfTestRunner
         return new Vector2(axis.x, axis.z).normalized;
     }
 
+    /// <summary>vr.309d's wall gaps (#196): each rig capsule's distance to the wall's near face less its radius (m),
+    /// named by its part, and in <paramref name="nearest"/> the least one. The face is a plane across the body, so a
+    /// capsule's nearest point is an end of its axis. A capsule since destroyed or disabled is skipped.</summary>
+    static string WallGaps(
+        List<CapsuleCollider> cols,
+        List<BodypartType> parts,
+        Vector3 face,
+        Vector3 ahead,
+        bool radii,
+        out string nearest
+    )
+    {
+        var text = new System.Text.StringBuilder();
+        float least = float.PositiveInfinity;
+        nearest = "none";
+        for (int i = 0; i < cols.Count; i++)
+        {
+            var col = cols[i];
+            if (col == null || !col.enabled)
+                continue;
+            var s = BodyShapes.Shape(col, null, false);
+            float gap =
+                Mathf.Min(Vector3.Dot(face - s.A.U(), ahead), Vector3.Dot(face - s.B.U(), ahead))
+                - s.Radius;
+            if (gap < least)
+            {
+                least = gap;
+                nearest = F($"{parts[i]} {gap:0.000} m");
+            }
+            text.Append(text.Length > 0 ? ", " : "").Append(F($"{parts[i]} {gap:0.000}"));
+            if (radii)
+                text.Append(F($" (r {s.Radius:0.000})"));
+        }
+        return text.ToString();
+    }
+
     /// <summary>
     /// <c>vr.309d-stick-wall</c>: a Map-layer wall 0.3 m ahead of the torso's front, the stick held into
     /// it, a 90 degree snap, and the stick still into the wall for 1.7 s. <c>vr.309-wall</c>: the ledger drops at most
-    /// 0.005 m; the drawn pieces go at most 0.005 m into the wall (a direction, since a piece along the wall is allowed);
-    /// the view's level travel is within 0.01 m of the body's less the drawn pieces and the stick share's travel; and
-    /// the share taken after the debt's peak since the snap takes at most the debt that closed along the share's own
-    /// direction (<see cref="StickShareNet.ClosedAlong"/>: (peak vector - end vector) · share direction) + 0.01 m. The
-    /// share runs along the walk, and the snap leaves the debt 45 degrees off it, so the debt's length falls by less
-    /// than the share takes with no fault (#196: 0.073 m shared on (-0.113, 0.113) left (-0.015, 0.112), 0.047 m of
-    /// length); a share before the peak would count in the sum and not in what closed. Known gap: a debt that keeps
-    /// rising while the share takes moves the peak to the end and the clause reads nothing, so the note gives the peak's
-    /// time after the snap and the share between them. By design the snap
+    /// 0.005 m; the view's level travel is within 0.01 m of the body's less the drawn pieces and the stick share's
+    /// travel; and the share taken after the debt's peak since the snap takes at most the debt that closed, per frame
+    /// along that frame's share direction (<see cref="ShareClosedTally"/>; a frame with no share reads its debt change
+    /// along the last share's direction, so a bounce's regrowth counts against the share) + 0.01 m. Per frame, since
+    /// the share's heading follows the body and turns as it slides along the wall: one direction over the window read
+    /// 0.071 m closed on a 0.100 m slide that closed all it shared. The snap leaves the debt 45 degrees off the walk, so
+    /// the debt's length falls by less than the share takes with no fault (#196: 0.073 m shared on (-0.113, 0.113) left
+    /// (-0.015, 0.112), 0.047 m of length); a share before the peak would count in the sum and not in what closed. Known
+    /// gap: a debt that keeps rising while the share takes moves the peak to the end and the clause reads nothing, so
+    /// the note gives the peak's time after the snap and the share between them. The drawn pieces' travel toward the
+    /// wall is a note, not judged: a piece moves the dynamic rig bodies, so a static wall pushes a capsule carried into
+    /// it back out, and the drop and the view-body gap read that push (#196). By design the snap
     /// pivots about the head, so its pieces move the body and not the view. A turn whose hands' or item's sweep hits
-    /// refuses its piece into the rest offset, and the stick share then brings the body back under the head
+    /// the wall, or a piece whose sweep of any rig capsule meets a wall it moves into, refuses its piece into the rest
+    /// offset, and the stick share then brings the body back under the head
     /// (<c>avatar.local</c>), so a share on that debt is the product's rule, not a fault (a share of 0.140 m on a
     /// refused chord). A scalar share well above the share vector's length would be the body bouncing on the wall;
     /// the note records both after the peak, the body's travel along the share's direction since the peak (a bounce
     /// along a fixed heading keeps the sum on the vector, but not on that travel), and the travel since the snap, which
-    /// tells a slide from a bounce. No step warning tick.
+    /// tells a slide from a bounce. The snap's log line gives every rig capsule's gap to the wall (head and arms too);
+    /// named by the filter, every physics step through the step logs the gaps again,
+    /// the hip's velocity toward the wall and the rigid turns since the snap, to name the part the wall shoves (#196).
+    /// The turn back (-90 degrees) at the wall is a note: its pieces, their level sum toward the wall and its sweep
+    /// refusals, since a piece away from or along a wall the body touches must still land. No step warning tick.
     /// </summary>
     IEnumerator StickWallStep()
     {
@@ -951,21 +995,66 @@ internal sealed partial class SelfTestRunner
         var body0 = StanceSampler.Root;
         Script(hand).Stick = new Vector2(0f, 1f);
         yield return Wait(0.3f);
-        // Named by the filter, every physics step logs pivot-ground with the piece sweep's hits (#196); a full run
-        // skips the 1.7 s of lines.
-        if (filter != null && filter.Matches("vr.309d-stick-wall"))
+        // Every rig capsule with its part, head and arms too, for the wall gaps (#196): found once, read every step.
+        var gapCols = new List<CapsuleCollider>();
+        var gapParts = new List<BodypartType>();
+        var own = new List<CapsuleCollider>();
+        foreach (var part in c.refs.ragdoll.partList)
+        {
+            if (part == null)
+                continue;
+            own.Clear();
+            BodyShapes.Own(part, own);
+            foreach (var col in own)
+            {
+                gapCols.Add(col);
+                gapParts.Add(part.partType);
+            }
+        }
+        // Named by the filter, every physics step logs pivot-ground with the piece sweep's hits and the wall gaps
+        // (#196); a full run skips those lines.
+        bool traced = filter != null && filter.Matches("vr.309d-stick-wall");
+        if (traced)
             RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1.7f;
-        // Where the wall is, to read the sweep's hits against (#196): its near face and normal, and the root's gap.
+        // Where the wall is, to read the sweep's hits against (#196): its near face and normal, the root's gap, and
+        // every capsule's gap less its radius.
+        var gapsAtSnap = WallGaps(gapCols, gapParts, face, ahead, true, out var nearestAtSnap);
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.309d wall: near face through ({face.x:0.000}, {face.y:0.000}, {face.z:0.000}), normal ({-ahead.x:0.000}, {-ahead.z:0.000}), the drawn root {Vector3.Dot(face - StanceSampler.Root, ahead):0.000} m from it at the snap"
+                $"[selftest] vr.309d wall: near face through ({face.x:0.000}, {face.y:0.000}, {face.z:0.000}), normal ({-ahead.x:0.000}, {-ahead.z:0.000}), the drawn root {Vector3.Dot(face - StanceSampler.Root, ahead):0.000} m from it at the snap; nearest {nearestAtSnap}; gaps {gapsAtSnap}"
             )
         );
+        var prevDebt = RigDriver.StanceDebt;
+        var prevShare = into.StickShare;
+        int rigid0 = AvatarPatches.Pivot.RigidTurns;
         rig.RotateYaw(90f);
         var rootAtSnap = StanceSampler.Root;
         var drawnAtSnap = StanceSampler.Drawn;
         float sumAtSnap = into.StickAbsorbed;
         float snapTime = Time.unscaledTime;
+        bool gapsOn = true;
+        // Every physics step until the step ends: the part nearest the wall, the hip's velocity toward it (the shove
+        // reads as a flip from toward to away) and the rigid turns since the snap, which mark the lines after the turn.
+        IEnumerator LogGaps()
+        {
+            var tick = new WaitForFixedUpdate();
+            while (true)
+            {
+                yield return tick;
+                if (!gapsOn || wall == null || c == null)
+                    yield break;
+                var gaps = WallGaps(gapCols, gapParts, face, ahead, false, out var nearest);
+                var hip = c.refs.hip != null ? c.refs.hip.Rig : null;
+                float toward = hip != null ? Vector3.Dot(hip.linearVelocity, ahead) : float.NaN;
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.309d gaps t+{Time.unscaledTime - snapTime:0.000}: nearest {nearest}, hip toward the wall {toward:0.00} m/s, rigid turns {AvatarPatches.Pivot.RigidTurns - rigid0}; {gaps}"
+                    )
+                );
+            }
+        }
+        if (traced)
+            StartCoroutine(LogGaps());
         // The share is judged from the level debt's peak after the snap, with the share counters, the debt vector and
         // the body read on that same frame: the snap's pieces raise the debt over the next frames, and a share taken
         // before the peak (or before the snap) would count in the sum but not in what closed.
@@ -976,22 +1065,31 @@ internal sealed partial class SelfTestRunner
             drawnAtPeak = default;
         float sumAtPeak = 0f,
             peakTime = snapTime;
+        // What the share closed since the peak, frame by frame along each frame's share direction: the share's heading
+        // turns as the body slides along the wall (#196). The share and the debt read here come from the same LateUpdate.
+        var tally = new ShareClosedTally();
         // The wall is on the left after a right snap.
         Script(hand).Stick = new Vector2(-1f, 0f);
         for (float until = Time.unscaledTime + 1.7f; Time.unscaledTime < until; )
         {
             yield return null;
             var debtNow = RigDriver.StanceDebt;
+            var shareNow = into.StickShare;
             if (LevelOf(debtNow) > debtPeak)
             {
                 debtPeak = LevelOf(debtNow);
                 debtAtPeak = debtNow;
                 sumAtPeak = into.StickAbsorbed;
-                shareAtPeak = into.StickShare;
+                shareAtPeak = shareNow;
                 rootAtPeak = StanceSampler.Root;
                 drawnAtPeak = StanceSampler.Drawn;
                 peakTime = Time.unscaledTime;
+                tally.Reset();
             }
+            else
+                tally.Add(Level2(prevDebt), Level2(debtNow), Level2(shareNow - prevShare));
+            prevDebt = debtNow;
+            prevShare = shareNow;
         }
         Script(hand).Stick = Vector2.zero;
         StanceSampler.Close(into);
@@ -1006,8 +1104,8 @@ internal sealed partial class SelfTestRunner
         var shareAfter = share - shareAtPeak;
         float sumAfter = shareSum - sumAtPeak;
         float vecAfter = LevelOf(shareAfter);
-        // What the share can close: the debt's fall from its peak along the share's own direction. The share runs
-        // along the walk, so a debt left 45 degrees off it by the snap loses less length than the share takes.
+        // Context for the note: the debt's fall from its peak along the window's summed share direction, which reads
+        // short when the share's heading turns along the wall; the judge reads the per-frame tally.
         float closed = StickShareNet.ClosedAlong(
             Level2(debtAtPeak),
             Level2(debtEnd),
@@ -1026,20 +1124,28 @@ internal sealed partial class SelfTestRunner
         float intoWall = Vector3.Dot(since, ahead);
         StanceJudges.Judge(
             "vr.309-wall",
-            dropped <= 0.005f
-                && intoWallPieces <= 0.005f
-                && apart <= 0.01f
-                && sumAfter <= closed + 0.01f,
+            dropped <= 0.005f && apart <= 0.01f && sumAfter <= tally.Closed + 0.01f,
             F(
-                $"into the wall: the ledger dropped {dropped:0.000} m; {pieces} pieces drawn {LevelOf(drawn):0.000} m, {intoWallPieces:0.000} m into the wall; the view and the body {apart:0.000} m apart in level travel less the drawn pieces and the share (body {LevelOf(StanceSampler.Root - body0):0.000} m); the stick share took {shareSum:0.000} m over the step, {sumAfter:0.000} m after the debt's post-snap peak (its vector {vecAfter:0.000} m, so {sumAfter - vecAfter:0.000} m of sum over vector, the bounce sign); the peak came {peakTime - snapTime:0.00} s after the snap, with {sumAtPeak - sumAtSnap:0.000} m shared between them (a debt still rising while the share takes moves the peak late and leaves it there); the debt went from ({debtAtPeak.x:0.000}, {debtAtPeak.z:0.000}) at the peak ({debtPeak:0.000} m) to ({debtEnd.x:0.000}, {debtEnd.z:0.000}) ({LevelOf(debtEnd):0.000} m), so {closed:0.000} m closed along the share's direction ({closed - vecAfter:0.000} m more than the share vector: positive when something besides the share closed it, negative when it grew back) and {debtPeak - LevelOf(debtEnd):0.000} m of length; the body moved {bodyAlong:0.000} m along the share's direction since the peak, less its drawn pieces; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {turns} turn and {sweeps} sweep refusals"
+                $"into the wall: the ledger dropped {dropped:0.000} m; {pieces} pieces drawn {LevelOf(drawn):0.000} m, {intoWallPieces:0.000} m toward the wall (context: dropped and apart catch a piece the wall shoves back); the view and the body {apart:0.000} m apart in level travel less the drawn pieces and the share (body {LevelOf(StanceSampler.Root - body0):0.000} m); the stick share took {shareSum:0.000} m over the step, {sumAfter:0.000} m after the debt's post-snap peak (its vector {vecAfter:0.000} m, so {sumAfter - vecAfter:0.000} m of sum over vector, the bounce sign); the peak came {peakTime - snapTime:0.00} s after the snap, with {sumAtPeak - sumAtSnap:0.000} m shared between them (a debt still rising while the share takes moves the peak late and leaves it there); the debt went from ({debtAtPeak.x:0.000}, {debtAtPeak.z:0.000}) at the peak ({debtPeak:0.000} m) to ({debtEnd.x:0.000}, {debtEnd.z:0.000}) ({LevelOf(debtEnd):0.000} m), so {tally.Closed:0.000} m closed per frame along each frame's share direction, {closed:0.000} m along the window's summed share direction ({closed - vecAfter:0.000} m more than the share vector: positive when something besides the share closed it, negative when it grew back) and {debtPeak - LevelOf(debtEnd):0.000} m of length; the body moved {bodyAlong:0.000} m along the share's direction since the peak, less its drawn pieces; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {turns} turn and {sweeps} sweep refusals"
             ),
-            "0.005 m dropped, 0.005 m of pieces into the wall, 0.01 m apart less the drawn pieces and the share, share after the debt's post-snap peak within the debt it closed along the share's direction + 0.01 m",
+            "0.005 m dropped, 0.01 m apart less the drawn pieces and the share, share after the debt's post-snap peak within the debt it closed, per frame along each frame's share direction, + 0.01 m",
             fails,
             notes,
             into
         );
+        // The turn back at the wall, unjudged (#196): a piece away from or along a wall the body touches must land.
+        var back = StanceSampler.Open();
+        if (traced)
+            RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1.5f;
         rig.RotateYaw(-90f);
         yield return StanceSettle();
+        StanceSampler.Close(back);
+        gapsOn = false;
+        notes.Add(
+            F(
+                $"vr.309d turn back at the wall: {back.Pieces} pieces drawn {LevelOf(back.DrawnPieces):0.000} m, {Vector3.Dot(back.DrawnPieces, ahead):0.000} m toward the wall; {back.SweepRefusals} sweep refusals"
+            )
+        );
         ReleaseHead();
         Conclude(fails, notes);
     }

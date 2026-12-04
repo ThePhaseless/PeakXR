@@ -770,15 +770,27 @@ internal static class AvatarPatches
         internal static readonly BodyTurn Turn = new();
         private static readonly RaycastHit[] SweepHits = new RaycastHit[32];
 
-        /// <summary>How far behind the body the piece's sweep starts: a torso already pressed into a wall starts inside
-        /// it, and start overlaps were not counted as in the way (vr.309-wall).</summary>
+        /// <summary>The rig capsules <see cref="Swept"/> casts and their parts, filled per piece by
+        /// <see cref="BodyShapes.Every"/>.</summary>
+        private static readonly BodyShape[] ShapeBuf = new BodyShape[32];
+
+        private static readonly BodypartType[] PartBuf = new BodypartType[32];
+
+        /// <summary>The last piece sweep's hits per rig capsule, for the <c>pivot-ground</c> trace (#196).</summary>
+        private static readonly System.Text.StringBuilder SweepTrace = new();
+
+        /// <summary>How far behind the body each rig capsule's piece cast starts: a part already pressed into a wall
+        /// starts inside it, and start overlaps were not counted as in the way (vr.309-wall).</summary>
         private const float SweepBackoff = 0.05f;
         private static float pieceRefusalLoggedAt = float.NegativeInfinity;
         private static int pieceRefusalsUnlogged;
         private static float turnRefusalLoggedAt = float.NegativeInfinity;
         private static int turnRefusalsUnlogged;
-        private static Character radiusOf;
-        private static float torsoRadius;
+        private static float strayLoggedAt = float.NegativeInfinity;
+
+        // shortcut: the rig capsules are found once per character; a ragdoll rebuild skips destroyed ones and misses new ones until the character changes, rebuild here if rigs ever rebuild mid-life.
+        private static Character shapesOf;
+        private static BodyShapes shapes;
 
         internal static Vector3 Level(System.Numerics.Vector2 v) => new(v.X, 0f, v.Y);
 
@@ -1027,7 +1039,7 @@ internal static class AvatarPatches
         /// as it moves nothing a controller holds. A queue held for a stance push lands no piece, so it is left as it
         /// is. While <c>RigDriver.TraceEveryStepUntil</c> is live, each call logs a <c>pivot-ground</c> line with the
         /// game's normal, the guard's hits, the heights the piece and the rigid turn give the feet, and the piece
-        /// sweep's hits (#196).</summary>
+        /// sweep's hits per rig capsule (#196).</summary>
         /// <param name="snap">The rig snapped on this step (<see cref="BodyPivot.PosesLegs"/>): on a slope the legs
         /// take the new facing's shape, and the lower turn is skipped.</param>
         /// <param name="rigid">The rigid turn wrote the pose on this step, the piece with it.</param>
@@ -1056,7 +1068,7 @@ internal static class AvatarPatches
             bool guarded = landed;
             var hits = landed ? LedgeRays(feet, piece, maxAngle) : default;
             string why = null;
-            sweepCount = -1;
+            sweepParts = -1;
             if (landed && !LedgeGuard.CanStand(feet.N(), game, piece, hits, maxAngle, out why))
             {
                 StanceCounters.CountLedgeRefusal();
@@ -1064,18 +1076,16 @@ internal static class AvatarPatches
                 if (Time.time - pieceRefusalLoggedAt >= 0.5f)
                     why += CornerText(feet, piece, maxAngle, hits);
             }
-            else if (landed && Swept(c, move))
+            else if (landed && Swept(c, move, maxAngle, trace))
             {
                 // Named only when the line is logged: a refusal against a wall repeats every physics step.
                 why =
                     Time.time - pieceRefusalLoggedAt < 0.5f
                         ? "the sweep hit something"
-                        : "the sweep hit " + BlockerText(SweepBackoff);
+                        : "the " + blockerPart + "'s sweep hit " + BlockerText(SweepBackoff, true);
                 StanceCounters.CountSweepRefusal();
             }
-            // Read before the turn's own sweep reuses the buffer (#196: vr.309d drew pieces into its wall with no
-            // sweep refusal).
-            string sweep = trace ? SweepText(c) : null;
+            string sweep = trace ? SweepText() : null;
             if (why != null)
             {
                 var refused0 = Queue.Refused;
@@ -1147,7 +1157,7 @@ internal static class AvatarPatches
                     "piece",
                     Time.time - pieceRefusalLoggedAt < 0.5f
                         ? "the turn's hand or item sweep hit something"
-                        : "the turn's hand or item sweep hit " + BlockerText(0f),
+                        : "the turn's hand or item sweep hit " + BlockerText(0f, false),
                     refusedNow.Length(),
                     "m",
                     ref pieceRefusalsUnlogged,
@@ -1286,7 +1296,7 @@ internal static class AvatarPatches
                     "turn",
                     Time.time - turnRefusalLoggedAt < 0.5f
                         ? "the hands' or the item's sweep hit something"
-                        : "the hands' or the item's sweep hit " + BlockerText(0f),
+                        : "the hands' or the item's sweep hit " + BlockerText(0f, false),
                     degrees,
                     "deg",
                     ref turnRefusalsUnlogged,
@@ -1940,91 +1950,181 @@ internal static class AvatarPatches
                 ? new LedgeHit(hit.point.N())
                 : default;
 
-        /// <summary>The sweep: a capsule from the hip to the torso with the torso's radius along the
-        /// piece, started <see cref="SweepBackoff"/> behind the body and cast 0.02 m past the piece, on
+        /// <summary>The piece sweep (#196): every usable rig capsule of the body (<see cref="BodyShapes.Every"/>:
+        /// <c>CharacterRagdoll.partList</c>, CharacterRagdoll.cs:12, with each rig collider under its own bodypart,
+        /// RigCreatorCollider.cs:49) at its rigidbody's pose, not its transform's, since the game has turned the rig
+        /// root under the transforms at this point (line references at <see cref="BodyShapes.Every"/>), and at its
+        /// radius, cast along the piece from <see cref="SweepBackoff"/> behind the body to 0.02 m past the piece on
         /// <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23), which leaves out the body's own
-        /// parts. Colliders it still starts inside and the held item are not in the way.</summary>
-        private static bool Swept(Character c, Vector3 move)
+        /// parts. A capsule with no axis (the head's) is cast as a sphere. Every part is cast, since a limb reaches a
+        /// wall before the head (vr.309d: both elbows at 0.000 m, the head 0.17-0.20 m). A hit refuses only when
+        /// <see cref="SweepContact.Ignored"/> keeps it: on the swept shape, above that capsule's own sole, on a surface
+        /// steeper than <paramref name="maxAngle"/> (<c>CharacterMovement.maxAngle</c>, CharacterMovement.cs:132) that
+        /// faces against the move, so the ground and a far stray hit never refuse. Start overlaps and the held item are
+        /// never in the way. A stray hit is logged at most every 2 s; with <paramref name="trace"/> every hit goes to
+        /// <see cref="SweepTrace"/>.</summary>
+        private static bool Swept(Character c, Vector3 move, float maxAngle, bool trace)
         {
-            var hip = c.refs.hip;
-            if (
-                hip == null
-                || !c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var torso)
-                || torso == null
-            )
-                return false;
             float distance = move.magnitude;
             if (distance <= 0f)
                 return false;
+            if (shapesOf != c)
+            {
+                shapes = new BodyShapes(c);
+                shapesOf = c;
+            }
+            int n = shapes.Every(ShapeBuf, PartBuf);
+            if (n == 0)
+                return false;
             var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
             var dir = move / distance;
-            int count = Physics.CapsuleCastNonAlloc(
-                hip.Rig.position - dir * SweepBackoff,
-                torso.Rig.position - dir * SweepBackoff,
-                TorsoRadius(c, torso),
-                dir,
-                SweepHits,
-                distance + SweepBackoff + 0.02f,
-                HelperFunctions.AllPhysicalExceptCharacter,
-                QueryTriggerInteraction.Ignore
-            );
-            sweepCount = count;
+            float reach = distance + SweepBackoff + 0.02f;
             sweepLength = distance + 0.02f;
-            return Blocks(count, item);
+            sweepParts = n;
+            blocker = -1;
+            if (trace)
+                SweepTrace.Clear();
+            for (int k = 0; k < n; k++)
+            {
+                var shape = ShapeBuf[k];
+                var start = shape.A.U() - dir * SweepBackoff;
+                var end = shape.B.U() - dir * SweepBackoff;
+                int count =
+                    (shape.B - shape.A).LengthSquared() < 1e-8f
+                        ? Physics.SphereCastNonAlloc(
+                            start,
+                            shape.Radius,
+                            dir,
+                            SweepHits,
+                            reach,
+                            HelperFunctions.AllPhysicalExceptCharacter,
+                            QueryTriggerInteraction.Ignore
+                        )
+                        : Physics.CapsuleCastNonAlloc(
+                            start,
+                            end,
+                            shape.Radius,
+                            dir,
+                            SweepHits,
+                            reach,
+                            HelperFunctions.AllPhysicalExceptCharacter,
+                            QueryTriggerInteraction.Ignore
+                        );
+                if (count == SweepHits.Length)
+                {
+                    // A full buffer may have dropped the real blocker behind start overlaps: refuse rather than land blind.
+                    blockerPart = PartBuf[k];
+                    if (trace)
+                        SweepTrace.Append("; ").Append(PartBuf[k]).Append(" sweep full");
+                    return true;
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    var hit = SweepHits[i];
+                    string why;
+                    float overSole = float.NaN;
+                    if (hit.distance <= 0f)
+                        why = "inside";
+                    else if (item != null && hit.rigidbody == item)
+                        why = "item";
+                    else
+                    {
+                        var shift = dir * hit.distance;
+                        var a = (start + shift).N();
+                        var b = (end + shift).N();
+                        overSole = hit.point.y - (Mathf.Min(a.Y, b.Y) - shape.Radius);
+                        why = SweepContact.Ignored(
+                            a,
+                            b,
+                            shape.Radius,
+                            hit.point.N(),
+                            hit.normal.N(),
+                            dir.N(),
+                            maxAngle
+                        );
+                        if (why == "stray" && Time.time - strayLoggedAt >= 2f)
+                        {
+                            strayLoggedAt = Time.time;
+                            var p = hit.point;
+                            float gap = BodyZones.SegmentDistance(p.N(), a, b) - shape.Radius;
+                            Plugin.Log.LogInfo(
+                                System.FormattableString.Invariant(
+                                    $"[avatar.local] pivot sweep ignored a stray hit: the {PartBuf[k]}'s cast hit {HitName(hit, " on layer ")} at ({p.x:0.00}, {p.y:0.00}, {p.z:0.00}), {gap:0.000} m off the shape, {hit.distance - SweepBackoff:0.000} m along the move"
+                                )
+                            );
+                        }
+                    }
+                    if (trace)
+                        TraceHit(PartBuf[k], hit, overSole, why);
+                    if (why == null)
+                    {
+                        blocker = i;
+                        blockerHit = hit;
+                        blockerPart = PartBuf[k];
+                        blockerOverSole = overSole;
+                        if (trace)
+                            SweepTrace.Append("; refused by ").Append(PartBuf[k]);
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
-        /// <summary>The piece sweep's hit count from this step's <see cref="Swept"/>, -1 when it cast nothing (no
-        /// piece, the ledge guard refused, no hip or torso).</summary>
-        private static int sweepCount = -1;
+        /// <summary>One hit of <see cref="Swept"/> for <see cref="SweepTrace"/>: its part, collider and layer, then
+        /// <c>inside</c> for a start overlap, else how far along the move it lies from the body, and past the held
+        /// item its normal, its height over that capsule's own sole and why it is ignored (none when it refused).</summary>
+        private static void TraceHit(BodypartType part, RaycastHit hit, float overSole, string why)
+        {
+            SweepTrace.Append("; ").Append(part).Append(' ').Append(HitName(hit, " on "));
+            if (hit.distance <= 0f)
+            {
+                SweepTrace.Append(" inside");
+                return;
+            }
+            SweepTrace.Append(
+                System.FormattableString.Invariant($" {hit.distance - SweepBackoff:0.000} m")
+            );
+            if (why != "item")
+            {
+                var nrm = hit.normal;
+                SweepTrace.Append(
+                    System.FormattableString.Invariant(
+                        $" n({nrm.x:0.00},{nrm.y:0.00},{nrm.z:0.00}) h{overSole:0.00}"
+                    )
+                );
+            }
+            if (why != null)
+                SweepTrace.Append(' ').Append(why);
+        }
+
+        /// <summary>A hit's collider and its layer, after <paramref name="on"/>.</summary>
+        private static string HitName(RaycastHit hit, string on) =>
+            hit.collider == null
+                ? "?"
+                : hit.collider.name + on + LayerMask.LayerToName(hit.collider.gameObject.layer);
+
+        /// <summary>How many rig capsules this step's <see cref="Swept"/> cast, -1 when it cast nothing (no piece, the
+        /// ledge guard refused, no rig capsules).</summary>
+        private static int sweepParts = -1;
 
         /// <summary>How far past the body the last piece sweep reached (m): a 0-hit sweep shorter than the gap to a wall
         /// could not have seen it.</summary>
         private static float sweepLength;
 
-        /// <summary>The piece sweep's hits for the <c>pivot-ground</c> trace (#196): its reach past the body, then
-        /// every collider (a cast's hits come unordered) with its layer and how far along the move it lies from the
-        /// body, <c>inside</c> for one the cast starts in (never in the way), the held item marked, and the hit that
-        /// refused the piece.</summary>
-        private static string SweepText(Character c)
-        {
-            if (sweepCount < 0)
-                return "sweep -";
-            if (sweepCount == SweepHits.Length)
-                return "sweep full";
-            var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
-            var text = new System.Text.StringBuilder(
-                System.FormattableString.Invariant(
-                    $"sweep {sweepCount} hits over {sweepLength:0.000} m"
-                )
-            );
-            for (int i = 0; i < sweepCount; i++)
-            {
-                var hit = SweepHits[i];
-                text.Append(i == 0 ? ": " : ", ");
-                text.Append(
-                    hit.collider == null
-                        ? "?"
-                        : hit.collider.name
-                            + " on "
-                            + LayerMask.LayerToName(hit.collider.gameObject.layer)
+        /// <summary>The piece sweep for the <c>pivot-ground</c> trace (#196): how many rig capsules it cast and its
+        /// reach past the body, then <see cref="SweepTrace"/>: each capsule's hits (a cast's hits come unordered; a part
+        /// with none is not listed), and the part that refused the piece or whose hit buffer filled.</summary>
+        private static string SweepText() =>
+            sweepParts < 0
+                ? "sweep -"
+                : System.FormattableString.Invariant(
+                    $"sweep {sweepParts} parts over {sweepLength:0.000} m{SweepTrace}"
                 );
-                text.Append(
-                    hit.distance <= 0f
-                        ? " inside"
-                        : System.FormattableString.Invariant(
-                            $" {hit.distance - SweepBackoff:0.000} m"
-                        )
-                );
-                if (item != null && hit.rigidbody == item)
-                    text.Append(" (item)");
-            }
-            if (blocker >= 0)
-                text.Append(System.FormattableString.Invariant($"; refused on hit {blocker}"));
-            return text.ToString();
-        }
 
         /// <summary>Whether the cast's <paramref name="count"/> hits in <see cref="SweepHits"/> hold something in the
-        /// way: a hit past the start that is not the held <paramref name="item"/>.</summary>
+        /// way: a hit past the start that is not the held <paramref name="item"/>. A refusal keeps the hit as
+        /// <see cref="blockerHit"/>.</summary>
         private static bool Blocks(int count, Rigidbody item)
         {
             // A full buffer may have dropped the real blocker behind start-overlaps: refuse rather than land blind.
@@ -2037,45 +2137,48 @@ internal static class AvatarPatches
                 if (hit.distance > 0f && (item == null || hit.rigidbody != item))
                 {
                     blocker = i;
+                    blockerHit = hit;
                     return true;
                 }
             }
             return false;
         }
 
-        /// <summary>The hit in <see cref="SweepHits"/> that made the last <see cref="Blocks"/> refuse, -1 for a full
-        /// buffer.</summary>
+        /// <summary>Which hit made the last <see cref="Blocks"/> or <see cref="Swept"/> refuse, -1 for a full hit
+        /// buffer; at 0 or more <see cref="blockerHit"/> holds it.</summary>
         private static int blocker = -1;
+
+        /// <summary>A copy of the hit that last refused, since the turn's sweep reuses <see cref="SweepHits"/>.</summary>
+        private static RaycastHit blockerHit;
+
+        /// <summary>The rig capsule's part whose cast last refused a piece in <see cref="Swept"/>.</summary>
+        private static BodypartType blockerPart;
+
+        /// <summary>How high over that capsule's own sole the piece's refusing hit lay (m).</summary>
+        private static float blockerOverSole;
 
         /// <summary>What the last refusing sweep hit, for the refusal line (vr.307's slope, #169).
         /// <paramref name="backoff"/> is how far behind the moving part the sweep started, so the distance reads
-        /// from the part.</summary>
-        private static string BlockerText(float backoff)
+        /// from the part, signed: a contact inside the backoff reads negative. With <paramref name="detail"/> it adds
+        /// the hit's normal, its point and its height over the capsule's own sole (the piece sweep's, #196).</summary>
+        private static string BlockerText(float backoff, bool detail)
         {
             if (blocker < 0)
                 return "something (a full hit buffer)";
-            var hit = SweepHits[blocker];
-            return hit.collider == null
-                ? "something"
-                : System.FormattableString.Invariant(
-                    $"{hit.collider.name} on layer {LayerMask.LayerToName(hit.collider.gameObject.layer)} {Mathf.Max(0f, hit.distance - backoff):0.000} m along the move"
+            var hit = blockerHit;
+            if (hit.collider == null)
+                return "something";
+            var text = System.FormattableString.Invariant(
+                $"{HitName(hit, " on layer ")} {hit.distance - backoff:0.000} m along the move"
+            );
+            if (!detail)
+                return text;
+            var nrm = hit.normal;
+            var p = hit.point;
+            return text
+                + System.FormattableString.Invariant(
+                    $", normal ({nrm.x:0.00}, {nrm.y:0.00}, {nrm.z:0.00}), point ({p.x:0.00}, {p.y:0.00}, {p.z:0.00}), {blockerOverSole:0.00} m over its sole"
                 );
-        }
-
-        // shortcut: the torso's capsule radius, 0.15 m when it has none; read a box or sphere if a rig ever lacks one.
-        private static float TorsoRadius(Character c, Bodypart torso)
-        {
-            if (radiusOf != c)
-            {
-                radiusOf = c;
-                var capsule = torso.GetComponentInChildren<CapsuleCollider>();
-                var s = capsule != null ? capsule.transform.lossyScale : Vector3.one;
-                torsoRadius =
-                    capsule != null
-                        ? capsule.radius * Mathf.Max(Mathf.Abs(s.x), Mathf.Abs(s.z))
-                        : 0.15f;
-            }
-            return torsoRadius;
         }
 
         /// <summary>A refused piece or turn keeps the body in place, logged at most twice a second per kind with how
