@@ -242,7 +242,7 @@ the file does not have it yet) and add `-gc-max-time-slice 3` to the launch opti
 manager, with a space and no `=`. Launches without VR (no headset under Auto, `-peakxr-novr`,
 `Mode = Disabled`) remove PeakXR's line whatever this setting says. Test launches change nothing, except
 that `Off` still removes the line, and a flat test launch removes it with `-peakxr-incgc-test`. If the file cannot be written, the log has one
-warning and `Render.GCBudgetMB` keeps moving the stalls to hidden moments as before.
+warning and the game keeps its own collector timing.
 
 When SteamVR quits during play, OpenXR leaves the game running flat. Valve's OpenVR plugin quits the game
 instead, as SteamVR expects of its apps.
