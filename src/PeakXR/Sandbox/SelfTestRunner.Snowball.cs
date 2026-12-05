@@ -11,8 +11,8 @@ using Zorro.Core;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>Snowball steps (#211): a ball rolled by hand on Alpine snow grows, and one too big to lift stays on the
-/// ground with no PeakXR cue.</summary>
+/// <summary>Snowball steps (#211): a ball the body walks into on Alpine snow rolls and grows, and one too big to
+/// lift stays on the ground with no PeakXR cue.</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>How far (m) out from the player <see cref="SnowRollStep"/> looks for snow on a 2 m grid first.</summary>
@@ -32,8 +32,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m) a new spot must lie from one where the ball rolled on: the same slab or slope.</summary>
     const float SnowSpotGap = 10f;
 
-    /// <summary>Least the pushed ball must roll (m) for the hand to count as pushing it.</summary>
+    /// <summary>Least the ball must roll (m) on the walk for the body to count as rolling it.</summary>
     const float SnowMinRoll = 0.5f;
+
+    /// <summary>How far (m) from the resting ball the body stands before it walks into it: the walk-in that rolled the
+    /// ball 1.99, 1.50 and 1.91 m in 3 of 3 runs (#211, b23).</summary>
+    const float SnowWalkFrom = 1.2f;
 
     /// <summary>Run in the segment loop at the Alpine segment, where the snow is. When that segment is not on the
     /// Alpine biome (<c>MapHandler.GetCurrentBiome</c>, MapHandler.cs:1147: today's map put Mesa there) the steps wait
@@ -109,7 +113,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.580: the open hand pushes a small snowball over snow, as a player rolls one. The ball grows only on a
+    /// vr.580: the body walks into a small snowball resting on snow, as a flat player rolls one. The game turns its
+    /// hand colliders off (<c>RigCreatorCollider.disableOnStart</c>, RigCreatorCollider.cs:22-27), so a VR hand cannot
+    /// shove the ball, and no hand shove is added (owner decision, #211). The ball grows only on a
     /// snowy contact while it rolls faster than <c>minimumSpeedToGrow</c> (Snowball.cs:115, :278-306), and snow is
     /// a Terrain-layer or Stone1-tagged renderer whose material name has "snow" or "ice" (Snowball.cs:308-325). The
     /// Alpine segment can sit on a Mesa biome (<c>MapHandler.GetCurrentBiome</c>, MapHandler.cs:1147), which has no
@@ -145,7 +151,8 @@ internal sealed partial class SelfTestRunner
                 break;
             tried.Add(snow.point);
             on = F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
-            yield return WarpFacing(snow.point, 0.7f);
+            // The player stays put until the ball rests: standing by the spot, the ball rolled into the feet on the icy
+            // slab (#211).
             ball = SpawnTestItem("Snowball", snow.point + Vector3.up * PropDrop);
             if (ball == null)
                 yield break;
@@ -170,7 +177,7 @@ internal sealed partial class SelfTestRunner
             }
             if (ball == null)
             {
-                Fail("could not set up: the snowball vanished before the push");
+                Fail("could not set up: the snowball vanished before the walk");
                 yield break;
             }
             float speed = ball.rig.linearVelocity.magnitude;
@@ -191,64 +198,75 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        ushort id = ball.itemID;
-        float scale0 = scaler.currentScale;
-        var start = ball.transform.position;
-        const bool free = false;
-        LookAtHand(free);
-        var rig = VRRig.Instance;
-        bool held = false;
-        int pushes = 0;
-        string stop = "4 pushes";
-        for (; pushes < 4; pushes++)
-        {
-            if (ball == null)
-                break;
-            if (
-                Vector3.Distance(ball.transform.position, start) >= SnowMinRoll
-                && scaler.currentScale - scale0 >= 0.01f
-            )
-            {
-                stop = "rolled and grew";
-                break;
-            }
-            var centre = ball.Center();
-            var dir = Flat(centre - rig.Head.position);
-            var behind = centre - dir * 0.25f;
-            if (FlatDistance(behind, rig.Head.position) > 0.9f)
-            {
-                stop = "rolled out of reach";
-                break;
-            }
-            // Lift, come over the ball and down behind it, so the hand does not drag it back.
-            var lift = rig.Hand(free).position + Vector3.up * 0.4f;
-            yield return MoveTo(free, () => lift, 0.25f);
-            yield return MoveTo(free, () => behind + Vector3.up * 0.4f, 0.3f);
-            yield return ReachDown(free, () => behind, 0.3f);
-            // 0.6 m through the centre in 0.4 s: a 1.5 m/s shove, grip open.
-            yield return ReachDown(free, () => behind + dir * 0.6f, 0.4f);
-            yield return Wait(0.6f);
-            var now = HeldItem();
-            held |= now != null && now.itemID == id;
-        }
+        // The body walks up to the resting ball, as a player comes to a snowball, and faces it.
+        yield return WarpFacing(ball.Center(), SnowWalkFrom);
         if (ball == null || scaler == null)
         {
-            Fail("the snowball vanished during the push");
+            Fail("could not set up: the snowball vanished before the walk");
+            yield break;
+        }
+        float stand = FlatDistance(ball.Center(), c.Center);
+        float speed0 = ball.rig.linearVelocity.magnitude;
+        // A walk-up warp can knock the ball (#211 run s1: 0.70 m at 0.55 m off) or end out of the walk's reach.
+        if (speed0 >= 0.1f || stand < 0.8f || stand > 1.8f)
+        {
+            SetupSkip(
+                F(
+                    $"after the walk-up the snowball moves at {speed0:0.00} m/s and the body stands {stand:0.00} m from it (needs under 0.1 m/s and 0.8-1.8 m); on {on}"
+                )
+            );
+            yield break;
+        }
+        // Judged from here: a knock before the walk, or a collider not the local body's, cannot pass.
+        var probe = ball.rig.gameObject.AddComponent<SnowProbe>();
+        probe.Local = c;
+        var start = ball.transform.position;
+        float scale0 = scaler.currentScale;
+        float walked = 0f;
+        yield return Walk(c, OffLeft, 1.5f, d => walked = d);
+        yield return Wait(0.6f);
+        if (ball == null || scaler == null)
+        {
+            Fail("the snowball vanished during the walk");
             yield break;
         }
         float moved = Vector3.Distance(ball.transform.position, start);
         float grew = scaler.currentScale - scale0;
         string note = F(
-            $"on {on}: {pushes} push(es), stopped on {stop}; rolled {moved:0.00} m, scale {scale0:0.000} to {scaler.currentScale:0.000}"
+            $"on {on}: walked {walked:0.00} m from {stand:0.00} m off; body contacts {probe.Contacts} (first {probe.First}); rolled {moved:0.00} m, scale {scale0:0.000} to {scaler.currentScale:0.000}"
         );
-        if (moved < SnowMinRoll)
-            Fail(F($"the hand did not push the snowball (moved {moved:0.00} m); ") + note);
+        if (probe.Contacts == 0)
+            Fail("the body never touched the snowball on the walk; " + note);
+        else if (moved < SnowMinRoll)
+            Fail(F($"the body did not roll the snowball (moved {moved:0.00} m); ") + note);
         else if (grew < 0.01f)
             Fail("the snowball rolled on snow but did not grow; " + note);
-        else if (held)
-            Fail("the open hand picked the snowball up; " + note);
         else
             stepNote = note;
+    }
+
+    /// <summary>vr.580 (#211): the local body's contacts with the snowball, on its rigidbody (any of the body's own
+    /// colliders), so only a roll the body drives passes: not a stray hit, another player, or a knock before the walk.</summary>
+    internal sealed class SnowProbe : MonoBehaviour
+    {
+        public Character Local;
+        public int Contacts;
+        public string First = "none";
+
+        void OnCollisionEnter(Collision k) => Seen(k);
+
+        void OnCollisionStay(Collision k) => Seen(k);
+
+        void Seen(Collision k)
+        {
+            if (Local == null || k.collider.GetComponentInParent<Character>() != Local)
+                return;
+            if (Contacts++ == 0)
+            {
+                var part = k.collider.GetComponentInParent<Bodypart>();
+                First = part != null ? part.partType.ToString() : k.collider.name;
+            }
+        }
     }
 
     /// <summary>The nearest near-level snow or ice hit on a <paramref name="grid"/> m grid within
