@@ -973,7 +973,7 @@ internal static class StanceSampler
     /// PeakXR's own travel, the body hold gave up, the body hold off and not held for <see cref="HoldEpisodeSeconds"/>
     /// (nothing armed it: no lean or swing, <c>BodyHold.Update</c>) or off within that of holding (it ended: its budget,
     /// a kick, its gate), the view hold at its edge, else other. vr.148's and vr.54's reds were never held (no lean);
-    /// vr.273's hold ended early on a long look down (#239).</summary>
+    /// vr.273's crept on the beach face's sand after its hold ended (#239).</summary>
     static int StepCause()
     {
         if (RigDriver.StanceWalking)
