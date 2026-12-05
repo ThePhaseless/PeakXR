@@ -592,7 +592,8 @@ internal sealed partial class SelfTestRunner
     /// the step back less the eyes' lead passes <c>Start</c>, else neither pushes (<c>vr.273-no-push</c>); at -60 and
     /// -80 the ground below the view lies ahead of the toes and the feet at most 0.5 m behind it (I12); level again, I3
     /// at rest; the quick look moves the feet at most 0.02 m (<c>vr.273-quick-look</c>) and the debt at most 0.06 m
-    /// (I16's pitch clause). C12-C14.
+    /// (I16's pitch clause). On a level stand after its turn (<see cref="LevelStand"/>, slab only), since the spawn
+    /// side's beach face slides a standing body 1-2 mm/s whatever the look (#239). C12-C14.
     /// </summary>
     IEnumerator LookDownStep()
     {
@@ -611,17 +612,22 @@ internal sealed partial class SelfTestRunner
             Fail("no clear 1.3 m to step in in any heading: " + obstacle);
             yield break;
         }
+        var notes = new List<string>();
         rig.RotateYaw(turn + 180f);
         yield return Wait(0.8f);
+        // After the turn, whose pivot carried the stand up the beach face, where the downhill foot slips and the body creeps
+        // 1-2 mm/s whatever the look (the game's ground, #239): a level slab, keeping this heading.
+        yield return LevelStand(c, rig, "vr.273", notes, naturalGround: false);
         yield return RecenterHead(rig);
 
         var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         bodyRestore = ReleaseHead;
+        // bodyRestore = ReleaseHead above drops TestSlope's own undo; put the slab's removal back.
+        OnRestore(RemoveTestSlab);
         ScriptHead(home, level);
         yield return StanceJudges.Baseline();
         var fails = new List<string>();
-        var notes = new List<string>();
         float pitch = 0f;
         // Set at -60: the step back there, less what the eyes already lead the feet by, walks the body.
         bool walks = true;

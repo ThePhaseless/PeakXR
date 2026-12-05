@@ -81,12 +81,20 @@ internal sealed partial class SelfTestRunner
     /// <summary>Keeps the body on a stand within <see cref="LevelTilt"/>: where it stands, else the segment's home spot
     /// and facing (<see cref="HomeStand"/>), else flat open ground nearby (<see cref="OpenSpotNear"/>), else a level
     /// <see cref="TestSlope"/> slab (removed after the step, or by <see cref="RemoveTestSlab"/>), each warp waited out to
-    /// 2.2 s for the pivot's warp gate. Notes the stand's tilt, and <c>stand not level</c> when none was.</summary>
-    IEnumerator LevelStand(Character c, VRRig rig, string label, List<string> notes)
+    /// 2.2 s for the pivot's warp gate. Notes the stand's tilt, and <c>stand not level</c> when none was. With
+    /// <paramref name="naturalGround"/> false it skips the home spot and open ground and only builds the slab, so a step
+    /// that has already turned keeps its heading and a stand measured after its own pivot.</summary>
+    IEnumerator LevelStand(
+        Character c,
+        VRRig rig,
+        string label,
+        List<string> notes,
+        bool naturalGround = true
+    )
     {
         float tilt = StandTilt(c);
         string at = "where it stood";
-        if (tilt > LevelTilt && HomeStand(out var spot, out var facing))
+        if (naturalGround && tilt > LevelTilt && HomeStand(out var spot, out var facing))
         {
             yield return FaceHome(rig, facing);
             yield return WarpStand(c, spot);
@@ -94,7 +102,7 @@ internal sealed partial class SelfTestRunner
             tilt = StandTilt(c);
             at = HomeNote(spot, facing);
         }
-        if (tilt > LevelTilt && OpenSpotNear(Feet(c), LevelTilt) is { } flat)
+        if (naturalGround && tilt > LevelTilt && OpenSpotNear(Feet(c), LevelTilt) is { } flat)
         {
             yield return WarpStand(c, flat);
             yield return WaitFor(() => Time.time - c.timeLastWarped >= 2.2f, 3f);
