@@ -37,7 +37,6 @@ public sealed class RenderFixesFeature : Feature
 {
     internal static ConfigEntry<float> RenderScale;
     internal static ConfigEntry<int> Msaa;
-    internal static ConfigEntry<string> GcBudgetMb;
     internal static ConfigEntry<VRAntialiasing> Antialiasing;
     internal static ConfigEntry<bool> DynamicResolution;
     internal static ConfigEntry<float> DynamicResolutionMin;
@@ -100,23 +99,13 @@ public sealed class RenderFixesFeature : Feature
             && ConfigMigration.Once("Render.MSAA.8to4")
         )
             Msaa.Value = 4;
-        // Read before Bind: a value off the list comes back from BepInEx as Auto, the list's first entry.
-        string savedGc = ConfigMigration.SavedText(Plugin.Settings, section, "GCBudgetMB");
-        GcBudgetMb = Plugin.Settings.Bind(
-            section,
-            "GCBudgetMB",
-            "Auto",
-            new ConfigDescription(
-                "The game frees unused memory in one go, and each time one frame stalls (about once a minute). "
-                    + "Auto holds that back in VR until nobody can see the stall (a black or loading screen, a "
-                    + "menu, a cutscene), and otherwise until a ceiling set by the machine's memory: 256 MB with 12 "
-                    + "or 16 GB, 512 MB with 24 GB or more. With 8 GB or less, or when the game runs with "
-                    + "incremental collection, Auto leaves the game's own timing. The game uses up to the ceiling "
-                    + "more memory. A number is a fixed ceiling in megabytes; 0 leaves the game's own timing.",
-                new AcceptableValueList<string>("Auto", "0", "128", "256", "512", "1024")
-            )
-        );
-        MigrateGcBudget(savedGc);
+        // Render.GCBudgetMB is gone (#6): PeakXR never holds off or forces a collection, and Render.IncrementalGC below is
+        // the only GC setting. The key and its migration marker leave the file.
+        ConfigMigration.Removed(Plugin.Settings, "Migrations", "Render.GCBudgetMB.0toAuto");
+        if (ConfigMigration.Removed(Plugin.Settings, section, "GCBudgetMB") != null)
+            Plugin.Log.LogInfo(
+                "[config] Render.GCBudgetMB is removed: PeakXR no longer paces the garbage collector; Render.IncrementalGC is the GC setting"
+            );
         // Bound here for the settings tab and the file; PeakXR.Preloader reads it before the game starts. Read
         // before Bind, which would reset a hand-typed "off" to Auto, the list's first entry.
         string savedIncGc = ConfigMigration.SavedText(Plugin.Settings, section, "IncrementalGC");
@@ -375,17 +364,6 @@ public sealed class RenderFixesFeature : Feature
         }
         Patch(typeof(RenderPatches.ScoutmasterGrain));
         Patch(typeof(RenderPatches.HazardSmokeStarts));
-        // Optional: without them a scene load or a segment swap would run with the collector off, so pacing stops.
-        try
-        {
-            Patch(typeof(RenderPatches.GcSceneLoad));
-            Patch(typeof(RenderPatches.GcSegmentActivate));
-        }
-        catch (System.Exception e)
-        {
-            GcPacing.Stop($"a scene-load hook is missing ({e.GetType().Name}: {e.Message})");
-        }
-
         var go = new GameObject("PeakXR.RenderFixes") { hideFlags = HideFlags.HideAndDontSave };
         Object.DontDestroyOnLoad(go);
         go.AddComponent<RenderDriver>();
@@ -411,33 +389,5 @@ public sealed class RenderFixesFeature : Feature
             Plugin.Log.LogInfo($"[config] Render.IncrementalGC: saved {saved} read as {choice}");
         if (entry.Value != choice)
             entry.Value = choice;
-    }
-
-    /// <summary>The setting was free text until it became a list: a saved value moves to its nearest choice.</summary>
-    private static void MigrateGcBudget(string saved)
-    {
-        // Auto took over from 0 as the default (#6): a saved 0 was that default, written by every earlier run. Once
-        // comes first, so a 0 chosen later is kept.
-        bool firstAuto = ConfigMigration.Once("Render.GCBudgetMB.0toAuto");
-        if (saved == null)
-            return;
-        string choice;
-        if (firstAuto && saved.Trim() == "0")
-        {
-            choice = "Auto";
-            Plugin.Log.LogInfo("[config] Render.GCBudgetMB: old default 0 moved to Auto");
-        }
-        else
-        {
-            choice = GcPacer.Choice(saved, out bool readable);
-            if (!readable)
-                Plugin.Log.LogWarning(
-                    $"[config] Render.GCBudgetMB: saved value '{saved}' is not Auto, off or a number; set to Auto"
-                );
-            else if (choice != saved.Trim())
-                Plugin.Log.LogInfo($"[config] Render.GCBudgetMB: saved {saved} moved to {choice}");
-        }
-        if (GcBudgetMb.Value != choice)
-            GcBudgetMb.Value = choice;
     }
 }

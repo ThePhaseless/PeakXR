@@ -50,7 +50,7 @@ internal static class IncrementalGcSetup
                     break;
                 case IncrementalGcStep.StillOff:
                     log.LogWarning(
-                        "Incremental GC: the game was restarted with the launch argument and still runs the stock collector; Render.GCBudgetMB keeps pacing it"
+                        "Incremental GC: the game was restarted with the launch argument and still runs the stock collector; the game's own collector timing applies"
                     );
                     break;
                 case IncrementalGcStep.Add:
@@ -86,7 +86,7 @@ internal static class IncrementalGcSetup
         {
             log.LogWarning(
                 UserPath.Redact(
-                    $"Incremental GC not set up, Render.GCBudgetMB keeps pacing the collector: {e.GetType().Name}: {e.Message}"
+                    $"Incremental GC not set up, the game's own collector timing applies: {e.GetType().Name}: {e.Message}"
                 )
             );
         }

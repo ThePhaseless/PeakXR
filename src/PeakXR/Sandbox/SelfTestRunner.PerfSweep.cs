@@ -544,18 +544,10 @@ internal sealed partial class SelfTestRunner
             if (sampleSeconds > PerfSampleSeconds)
             {
                 // A long window counts collections: each starts from a heap just collected, whatever the window
-                // before it left behind.
-                // GC.Collect does nothing while GcPacing holds the collector off.
-                var mode = UnityEngine.Scripting.GarbageCollector.GCMode;
-                UnityEngine.Scripting.GarbageCollector.GCMode = UnityEngine
-                    .Scripting
-                    .GarbageCollector
-                    .Mode
-                    .Enabled;
+                // before it left behind. Self-test only (vr.506/vr.507, chosen by name), never in a player's launch.
 #pragma warning disable S1215
                 GC.Collect();
 #pragma warning restore S1215
-                UnityEngine.Scripting.GarbageCollector.GCMode = mode;
                 heapStart = GC.GetTotalMemory(false);
             }
             yield return Wait(PerfSettleSeconds);
