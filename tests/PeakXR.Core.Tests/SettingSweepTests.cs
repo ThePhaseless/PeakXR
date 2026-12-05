@@ -130,7 +130,6 @@ public class SettingSweepTests
     [InlineData("Render", "AdaptiveQualityMin")]
     [InlineData("Render", "AdaptiveQualityTarget")]
     [InlineData("Render", "AdaptiveQualityBlinkSeconds")]
-    [InlineData("Render", "GCBudgetMB")]
     [InlineData("Render", "Foveation")]
     [InlineData("Render", "FoveationEyeTracked")]
     [InlineData("Render", "FrameTimingLogSeconds")]

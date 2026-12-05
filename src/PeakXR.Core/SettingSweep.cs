@@ -64,7 +64,6 @@ public static class SettingSweep
             case "AdaptiveQualityMin":
             case "AdaptiveQualityTarget":
             case "AdaptiveQualityBlinkSeconds":
-            case "GCBudgetMB":
             case "Foveation":
             case "FoveationEyeTracked":
             case "FrameTimingLogSeconds":
