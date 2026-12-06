@@ -2223,6 +2223,7 @@ internal sealed partial class SelfTestRunner
     void BeginHands()
     {
         headDrop = 0f;
+        flingHand = null;
         EndGlance();
         FreeTurn(true);
         FreeTurn(false);
@@ -2238,6 +2239,7 @@ internal sealed partial class SelfTestRunner
     void EndHands()
     {
         headDrop = 0f;
+        flingHand = null;
         EndGlance();
         FreeTurn(true);
         FreeTurn(false);
@@ -2300,6 +2302,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>Called by the sampler every frame while a hand step runs; velocity comes from the scripted motion.</summary>
     void ApplyHands()
     {
+        if (flingHand is bool fl)
+            FlingStep(fl);
         float dt = Time.unscaledDeltaTime;
         Emit(ref VRInput.Left, ref scriptLeft, ref lastLeft, dt);
         Emit(ref VRInput.Right, ref scriptRight, ref lastRight, dt);
@@ -2356,6 +2360,8 @@ internal sealed partial class SelfTestRunner
     /// controllers return.</summary>
     IEnumerator HandsRelease()
     {
+        // A step timed out mid-fling leaves the fling driving its hand up; the rest pose takes over.
+        flingHand = null;
         if (VRInput.TestOverride != applyHands || VRRig.Instance == null)
             yield break;
         // A step that ended stooped stands first, so the rest poses are the standing ones.

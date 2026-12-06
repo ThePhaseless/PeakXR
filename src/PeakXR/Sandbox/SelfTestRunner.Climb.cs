@@ -283,7 +283,9 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isClimbing, 2f);
         if (!c.data.isClimbing)
         {
-            Fail($"climb did not start ({PeakXR.Interact.PhysicalInteraction.LastGripNote})");
+            SetupFailed(
+                $"the setup grab started no climb ({PeakXR.Interact.PhysicalInteraction.LastGripNote})"
+            );
             yield return LetGoAll(c);
             yield break;
         }
@@ -299,24 +301,45 @@ internal sealed partial class SelfTestRunner
             Terrain(c.Center + Vector3.up * 2f, -Flat(wall.normal), 2f, out var top)
             && ClimbRules.GrabAngleOk(Vector3.Angle(top.normal, Vector3.up));
 
+        // A climb lost in the pull-up or the jump wait leaves nothing to throw from: the harness's miss, not the lunge's.
+        if (!c.data.isClimbing)
+        {
+            SetupFailed(
+                $"the climb ended before the fling ({PeakXR.Interact.PhysicalInteraction.LastGripNote})"
+            );
+            yield return LetGoAll(c);
+            yield break;
+        }
         // The throw: 0.15 s straight up, let go 70 % of the way at twice the lunge speed (at least 4 m/s).
         float speed = Mathf.Max(2f * cfg.LungeSpeed, 4f);
         var from = Script(left).Position;
         float jumpBefore = c.data.sinceClimbJump;
         float whooshMark = CueMark();
+        PeakXR.Interact.PhysicalInteraction.LastLungeNote = "";
         yield return FlingRelease(left, from, speed);
+        if (flingReleased == float.MaxValue)
+        {
+            SetupFailed("the fling never let go (the hand script stopped running)");
+            yield return LetGoAll(c);
+            yield break;
+        }
         float released = Now;
         // The rise counts from the release: the gripped 0.25 s fling pushes the body down the wall first (run 57: from
         // the fling's start the same jump read 0.23 m against 0.58 m for run 56's shorter swing).
         float y0 = flingReleaseY;
         yield return WaitFor(() => c.data.sinceClimbJump < Mathf.Min(jumpBefore, 0.5f), 0.4f);
         bool jumped = c.data.sinceClimbJump < Mathf.Min(jumpBefore, 0.5f);
+        // A local copy: the stamina block's second fling below overwrites the note.
+        string lungeNote = PeakXR.Interact.PhysicalInteraction.LastLungeNote is { Length: > 0 } ln
+            ? ln
+            : "TryLunge not reached (release action not Climb); last grip: "
+                + PeakXR.Interact.PhysicalInteraction.LastGripNote;
         float jumpAfter = Now - released;
         if (!roomy)
         {
             if (!jumped)
                 Fail(
-                    $"the throw did not make the game's climb jump ({speed:0.0} m/s throw, lunge from {cfg.LungeSpeed:0.0})"
+                    $"the throw did not make the game's climb jump ({speed:0.0} m/s throw, lunge from {cfg.LungeSpeed:0.0}); lunge: {lungeNote}"
                 );
             else
                 SetupFailed(
@@ -401,7 +424,7 @@ internal sealed partial class SelfTestRunner
             $"climb jump {jumped} {jumpAfter:0.00} s after the release ({speed:0.0} m/s throw, lunge from {cfg.LungeSpeed:0.0}), whoosh {whoosh}, caught {caught} after {caughtAfter:0.00} s (grace 0.6 s), climb unbroken {unbroken}, rose {rise:0.00} m; {refusal}"
         );
         if (!jumped)
-            Fail("the throw did not make the game's climb jump: " + note);
+            Fail("the throw did not make the game's climb jump: " + note + "; lunge: " + lungeNote);
         else if (!whoosh)
             Fail("the lunge made no whoosh: " + note);
         else if (!caught)
@@ -2935,26 +2958,63 @@ internal sealed partial class SelfTestRunner
     {
         // A real fling lets go early: the grip opens as the hand passes the shoulder (or after 0.12 s at the latest),
         // so the rising grip barely pushes the body down, and the arm carries on up past the confirm delay.
-        float start = Now;
-        float released = float.MaxValue;
-        while (true)
-        {
-            float t = Now - start;
-            SetHand(left, from + Vector3.up * (speed * t));
-            bool atShoulder =
-                VRInput.HeadPosition.y - Script(left).Position.y
-                <= LungeIntent.ShoulderDrop - 0.05f;
-            // At least 0.06 s of swing first, as a real fling has: a release one frame into the motion (run 59 started
-            // the no-stamina fling at the shoulder) gives the hand tracker no speed to fit, so no lunge was seen.
-            if (released == float.MaxValue && ((atShoulder && t >= 0.06f) || t >= 0.12f))
-            {
-                Script(left).Grip = 0f;
-                flingReleaseY = Character.localCharacter.Center.y;
-                released = t;
-            }
-            if (t >= released + 0.25f)
-                yield break;
+        // Runs in ApplyHands (FlingStep) at the sampler's clock; see flingHand.
+        flingFrom = from;
+        flingSpeed = speed;
+        flingStart = Time.unscaledTime;
+        flingReleased = float.MaxValue;
+        flingHand = left;
+        float t;
+        // The 1 s cap: if ApplyHands stops running (the hands handed back), the step must not hang.
+        while ((t = Time.unscaledTime - flingStart) < flingReleased + 0.25f && t < 1f)
             yield return null;
+        flingHand = null;
+        if (flingReleased == float.MaxValue)
+        {
+            Script(left).Grip = 0f;
+            Plugin.Log.LogInfo(
+                F($"[selftest] fling never let go in {t:0.00} s: the hand script stopped running")
+            );
+        }
+    }
+
+    /// <summary>
+    /// A running <see cref="FlingRelease"/> (#298), null while none runs (the value is its hand's <c>left</c>).
+    /// <see cref="ApplyHands"/> moves that hand and opens its grip at the input sampler's own clock
+    /// (<c>Time.unscaledTime</c>), so each pose matches the time <c>PhysicalInteraction</c> stamps it with, and the grip
+    /// opens in the same frame as the pose it was decided on. Set by the coroutine and copied a frame later, a long
+    /// frame read as a slow throw.
+    /// </summary>
+    bool? flingHand;
+
+    /// <inheritdoc cref="flingHand"/>
+    Vector3 flingFrom;
+
+    /// <inheritdoc cref="flingHand"/>
+    float flingSpeed;
+
+    /// <inheritdoc cref="flingHand"/>
+    float flingStart;
+
+    /// <summary>The fling's time of its release (s after <see cref="flingStart"/>); float.MaxValue before it.</summary>
+    float flingReleased;
+
+    /// <summary>One frame of the running fling, called by <see cref="ApplyHands"/> before it emits the hands.</summary>
+    void FlingStep(bool left)
+    {
+        float t = Time.unscaledTime - flingStart;
+        SetHand(left, flingFrom + Vector3.up * (flingSpeed * t));
+        if (flingReleased != float.MaxValue)
+            return;
+        bool atShoulder =
+            VRInput.HeadPosition.y - Script(left).Position.y <= LungeIntent.ShoulderDrop - 0.05f;
+        // At least 0.06 s of swing first, as a real fling has: a release one frame into the motion (run 59 started
+        // the no-stamina fling at the shoulder) gives the hand tracker no speed to fit, so no lunge was seen.
+        if ((atShoulder && t >= 0.06f) || t >= 0.12f)
+        {
+            Script(left).Grip = 0f;
+            flingReleaseY = Character.localCharacter.Center.y;
+            flingReleased = t;
         }
     }
 
