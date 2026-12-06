@@ -4,12 +4,20 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// Estimates a hand's release velocity from recent (position, time) samples with a least-squares
-/// line fit over the last <see cref="Window"/> seconds. Fixed-size ring buffer; no per-frame allocation.
+/// line fit over the last <see cref="Window"/> seconds, or the two newest samples when a long frame
+/// leaves fewer (gap at most <see cref="MaxGap"/>). Fixed-size ring buffer; no per-frame allocation.
 /// </summary>
 public sealed class ThrowEstimator
 {
     /// <summary>Seconds of history, counted back from the newest sample, used for the fit.</summary>
     public float Window = 0.08f;
+
+    /// <summary>
+    /// Longest gap, seconds, back to the second-newest sample when a frame longer than <see cref="Window"/>
+    /// leaves one sample there; without it a long frame read as a still hand (#298). A gap past this is a
+    /// tracking gap, not a swing.
+    /// </summary>
+    public float MaxGap = 0.2f;
 
     /// <summary>Upper bound on the returned speed, m/s.</summary>
     public float MaxSpeed = 20f;
@@ -45,7 +53,10 @@ public sealed class ThrowEstimator
         _count = 0;
     }
 
-    /// <summary>Velocity in units/s from samples within <see cref="Window"/> of the newest; zero if fewer than 2.</summary>
+    /// <summary>
+    /// Velocity in units/s from samples within <see cref="Window"/> of the newest, or the two newest when a
+    /// long frame leaves fewer (gap at most <see cref="MaxGap"/>); zero otherwise.
+    /// </summary>
     public Vector3 GetReleaseVelocity()
     {
         if (_count < 2)
@@ -62,7 +73,7 @@ public sealed class ThrowEstimator
         for (int k = 0; k < _count; k++)
         {
             int i = (_head - 1 - k + cap) % cap;
-            if (_times[i] < cutoff)
+            if (_times[i] < cutoff && (n >= 2 || newest - _times[i] > MaxGap))
                 break;
             sumT += _times[i] - newest;
             sumP += _positions[i];
