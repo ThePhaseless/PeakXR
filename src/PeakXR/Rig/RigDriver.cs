@@ -182,6 +182,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// frame, up to its deadband; zero when not holding. Read by the self-test, which judges eye placement without it.</summary>
     internal static Vector3 ViewHeld;
 
+    /// <summary><see cref="ViewHold.Band"/> this frame: how far the body may be off the held view before it is carried,
+    /// widened by the arms' and held item's reach (#290). Traced; read by the self-test.</summary>
+    internal static float ViewHoldBand = ViewHold.Deadband;
+
     /// <summary>The eye guard (finding: warps into rock) wants black; read by the self-test.</summary>
     internal static bool EyeGuardBlack => instance != null && instance.eyeGuard.Black;
 
@@ -656,7 +660,7 @@ internal sealed class RigDriver : MonoBehaviour
                 : Vector3.zero;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
             )
         );
     }
@@ -1143,6 +1147,8 @@ internal sealed class RigDriver : MonoBehaviour
             }
         }
         snap = true;
+        if (cause == HeightCause.Recenter)
+            holdAtOnce = true;
         Plugin.Log.LogInfo(
             $"{Tag} Recentered ({cause}): head y {hp.y:0.00} m, height offset {rig.HeightOffset:0.00} m {(measure ? "measured" : "kept")}, "
                 + $"floor tracking {XRRuntimeInfo.FloorTracking}, seated {rig.SeatedMode}"
@@ -1288,7 +1294,10 @@ internal sealed class RigDriver : MonoBehaviour
         // player.locomotion's placement requests: its recenter fade at black places the view on the body like a
         // recenter; a settling warp re-places only the room anchor and keeps the follow.
         if (cutRequested && shownKind == ViewKind.FirstPerson)
+        {
             snap = true;
+            holdAtOnce = true;
+        }
         bool warpPlace = warpRequested && shownKind == ViewKind.FirstPerson;
         cutRequested = warpRequested = false;
         warpPlace |= UpdateRootLatch(c, dt);
@@ -1343,12 +1352,27 @@ internal sealed class RigDriver : MonoBehaviour
             viewHoldWhy = ViewHoldGate.Why(ViewHoldNow(c, dt));
             ViewHoldWhy = viewHoldWhy;
             var body = (goal - extra).N();
+            // The arms and the held item move the root with no body travel; in the play space's frame, so a turn is
+            // none (#290).
+            var reach = rootLatch.OnTorso
+                ? Vector3.zero
+                : Quaternion.Euler(0f, -yaw, 0f) * ViewReach(c);
+            reach.y = 0f;
+            if (holdAtOnce)
+            {
+                // A deliberate recenter rides the body behind its black, then holds from the first visible frame (#290).
+                if (UI.Common.FadeView.Alpha >= FadeCut.BlackLevel)
+                    viewHold.Reset(holdAtOnce: true);
+                else
+                    holdAtOnce = false;
+            }
             // A lean in motion carries the held offset whole; the debt never reads it (H = V - lag).
             var held = (
                 ViewHoldGate.CarriesThrough(viewHoldWhy)
-                    ? viewHold.Lean(body)
-                    : viewHold.Update(body, viewHoldWhy == null, dt)
+                    ? viewHold.Lean(body, reach.N())
+                    : viewHold.Update(body, reach.N(), viewHoldWhy == null, dt)
             ).U();
+            ViewHoldBand = viewHold.Band;
             // The height rides the ground, not the hip, while only PeakXR moves the body (#10, run 14).
             held.y = viewHeight.Update(held.y, GroundUnder(c), ViewHeightOpen(c), dt);
             if (viewHeight.Jump != 0f)
@@ -1362,6 +1386,10 @@ internal sealed class RigDriver : MonoBehaviour
             viewHeight.Reset();
             viewHoldWhy = ViewHoldWhy = "view";
             ViewHeld = Vector3.zero;
+            ViewHoldBand = ViewHold.Deadband;
+            // Kept on the snap frame, which is still first person; another view drops it.
+            if (shownKind != ViewKind.FirstPerson)
+                holdAtOnce = false;
         }
         float lastLagY =
             LastViewStep.Frame == Time.frameCount - 1 ? LastViewStep.LagOut.y : float.NaN;
@@ -2407,6 +2435,9 @@ internal sealed class RigDriver : MonoBehaviour
     }
 
     private readonly ViewHold viewHold = new();
+
+    /// <summary>A deliberate recenter's placement: re-arm the view hold while the screen is black (#290).</summary>
+    private bool holdAtOnce;
     private readonly ViewHeight viewHeight = new();
     private ViewHoldInputs viewHoldIn;
     private float groundY = float.NaN;
@@ -2539,12 +2570,21 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>The welded item <see cref="ViewRoot"/> counted last, and how far its mass moved that root.</summary>
     private static Rigidbody rootItem;
     private static Vector3 rootItemShift;
+    private static Vector3 rootReach;
 
     /// <summary>The welded item <see cref="ViewRoot"/> last counted (null for none), and its level shift of that root:
     /// the self-test's I15 reads the root with and without it (#264).</summary>
     internal static Rigidbody RootItem => rootItem;
 
     internal static Vector3 RootItemShift => rootItemShift;
+
+    /// <summary>The view root's level offset from the trunk's mass centre (the ragdoll but the arms, without the welded
+    /// item): what the arms and a held item move the root by with no body travel (#290). This frame's, for c.</summary>
+    internal static Vector3 ViewReach(Character c)
+    {
+        ViewRoot(c);
+        return rootReach;
+    }
 
     /// <summary>
     /// The point the first-person view rides: the ragdoll's level mass centre at hip height (<see cref="MassCentre"/>).
@@ -2573,16 +2613,36 @@ internal sealed class RigDriver : MonoBehaviour
             rootFrame = -1;
             rootItem = null;
             rootItemShift = Vector3.zero;
+            rootReach = Vector3.zero;
             return c.VirtualCenter;
         }
         var centre = new MassCentre();
+        // Every part but the arms (Bodypart.partType, Bodypart.cs:17; BodypartType.cs:3-33): what a reach leaves still.
+        var trunk = new MassCentre();
         for (int i = 0; i < parts.Count; i++)
         {
             var part = parts[i];
             var body = part != null ? part.Rig : null;
             // The interpolated pose, like everything the view shows; Rigidbody.worldCenterOfMass is the 50 Hz state.
             if (body != null)
-                centre.Add(DrawnCentre(body).N(), body.mass);
+            {
+                var at = DrawnCentre(body).N();
+                centre.Add(at, body.mass);
+                if (
+                    part.partType
+                    is not (
+                        BodypartType.Arm_L
+                        or BodypartType.Elbow_L
+                        or BodypartType.Hand_L
+                        or BodypartType.Finger_L
+                        or BodypartType.Arm_R
+                        or BodypartType.Elbow_R
+                        or BodypartType.Hand_R
+                        or BodypartType.Finger_R
+                    )
+                )
+                    trunk.Add(at, body.mass);
+            }
         }
         var bare = centre.Root(0f);
         var itemBody = WeldedItem(c);
@@ -2590,6 +2650,7 @@ internal sealed class RigDriver : MonoBehaviour
             centre.Add(DrawnCentre(itemBody).N(), itemBody.mass);
         rootItem = itemBody;
         rootItemShift = (centre.Root(0f) - bare).U();
+        rootReach = (centre.Root(0f) - trunk.Root(0f)).U();
         rootCharacter = c;
         rootFrame = Time.frameCount;
         rootCached = centre.Root(hip.transform.position.y).U();

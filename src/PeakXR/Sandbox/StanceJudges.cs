@@ -89,6 +89,8 @@ internal static class StanceJudges
         "vr.307-control",
         "vr.310-lean",
         "vr.312",
+        // #290: the view hold holds through a reach, a grab and a recenter's settle.
+        "vr.318",
         "vr.45-inside-band",
         "vr.300-inside-band",
         "vr.301-inside-band",
@@ -241,6 +243,7 @@ internal static class StanceJudges
         "vr.311-item-snap",
         "vr.312-glance-from-rest",
         "vr.317-step-warning",
+        "vr.318-view-hold-reach",
     };
 
     /// <summary>Which steps run each per-step invariant judge; I1, I2 and I4 run on

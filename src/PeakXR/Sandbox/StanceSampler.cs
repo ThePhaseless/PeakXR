@@ -972,8 +972,8 @@ internal static class StanceSampler
     /// <summary>What moved the view on a judged frame, the first that holds (<see cref="CauseNames"/>): the walk,
     /// PeakXR's own travel, the body hold gave up, the body hold off and not held for <see cref="HoldEpisodeSeconds"/>
     /// (nothing armed it: no lean or swing, <c>BodyHold.Update</c>) or off within that of holding (it ended: its budget,
-    /// a kick, its gate), the view hold at its edge, else other. vr.148's and vr.54's reds were never held (no lean);
-    /// vr.273's crept on the beach face's sand after its hold ended (#239).</summary>
+    /// a kick, its gate), the view hold at its band's edge, else other. vr.148's and vr.54's reds were never held (no
+    /// lean); vr.273's crept on the beach face's sand after its hold ended (#239).</summary>
     static int StepCause()
     {
         if (RigDriver.StanceWalking)
@@ -984,7 +984,7 @@ internal static class StanceSampler
             return 2;
         if (driver != null && !driver.BodyHeld)
             return Time.time - holdOnAt < HoldEpisodeSeconds ? 4 : 3;
-        return Level(RigDriver.ViewHeld) >= ViewHold.Deadband - 0.002f ? 5 : OtherCause;
+        return Level(RigDriver.ViewHeld) >= RigDriver.ViewHoldBand - 0.002f ? 5 : OtherCause;
     }
 
     /// <summary>I1's level sum split by cause (a note, <see cref="StepCause"/>).</summary>
