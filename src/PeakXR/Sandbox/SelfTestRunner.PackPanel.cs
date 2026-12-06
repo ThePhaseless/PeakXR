@@ -1347,7 +1347,11 @@ internal sealed partial class SelfTestRunner
     /// with the Apple) at rest and in front sits outside it, its rest laser off it. Put back, the carry goes
     /// Held within 2 s. The carried wheel is drawn as vanilla's (<see cref="WheelShows"/>); the other hand's laser on
     /// the Apple's slice hovers it with vanilla's TAKEITEM text, which reads, and the wheel and its text floor are
-    /// large enough (<see cref="WheelSize"/>). With every hotbar slot full a take lands in slot 250, at the same
+    /// large enough (<see cref="WheelSize"/>). The carried wheel hangs from the carrying hand's grip (#296, <see
+    /// cref="WheelAtHand"/>): in front, at rest, at the chest and raised, half a diameter toward the free hand, half
+    /// plus 0.1 m up and in line with the grip out from the eye (exact where no clamp acts, the clamps' own limits
+    /// where one does), and over the Apple no lower than that; these misses fail after both passes, as the box
+    /// misses do. With every hotbar slot full a take lands in slot 250, at the same
     /// weight, sends no carry press while 250 is filled, and the put back empties 250. The Jetpack's carried wheel,
     /// shown again after it hid with the pack worn, is as vanilla's with its fuel gauge at Fuel / 100, and its Fuel
     /// slice fuels from 250 and from a hotbar slot. VR stopping ends a Worn carry.
@@ -1386,6 +1390,8 @@ internal sealed partial class SelfTestRunner
         // The free hand's misses against the carried panel fail the step after both passes, so each pass's shots
         // and boxes are taken; the boxes go into the note as they are measured.
         var viewFails = new List<string>();
+        // The carried wheel's misses against the carrying hand's grip (#296) fail the same way, after both passes.
+        var handFails = new List<string>();
         string allBoxes = "";
         foreach (bool a in new[] { true, false })
         {
@@ -1477,6 +1483,9 @@ internal sealed partial class SelfTestRunner
             yield return LaserOffCarried(b);
             if (!stepOk)
                 yield break;
+            // A frame with B's pick off, so the wheel's item floor is worked out again with no item (FreeItemFloor).
+            yield return Wait(0.1f);
+            read += "; " + WheelAtHand(a, false, "carried wheel at the front", handFails);
 
             // The always-open panel's box in the view with the carrying hand at rest, at the chest and raised, each
             // shot along the level view (the lead judges its size from these).
@@ -1496,7 +1505,8 @@ internal sealed partial class SelfTestRunner
                 else
                     yield return MoveTo(a, () => RaisedFront(a), 0.5f);
                 yield return Wait(0.5f);
-                boxes += $"{poseName} {BoxText(ViewBox(carried))}; ";
+                boxes +=
+                    $"{poseName} {BoxText(ViewBox(carried))}, {WheelAtHand(a, false, "carried wheel " + poseName, handFails)}; ";
                 yield return ShotAt($"vr-588-panel-{poseName}-{Side(a)}", LevelAhead());
             }
             allBoxes += $"{Side(a)} carrying: {boxes}";
@@ -1532,6 +1542,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return FreeHandClear(b, "Apple-holding", viewFails);
+            read += "; " + WheelAtHand(a, true, "carried wheel over the Apple", handFails);
             // Into another pocket: a release on the row it came from keeps the item in hand (PackPanel.EndPress).
             int back = EmptyPocket(WornData(c), Panels.Panel(carried).Pockets, 0);
             if (back < 0)
@@ -1728,7 +1739,17 @@ internal sealed partial class SelfTestRunner
             );
         }
         stepNote = string.Join("; ", notes);
-        if (viewFails.Count > 0)
+        if (handFails.Count > 0)
+            Fail(
+                $"the carried wheel is not where it hangs from the carrying hand (#296): {string.Join("; ", handFails)}"
+                    + (
+                        viewFails.Count > 0
+                            ? $"; also the carried panel covers the free hand: {string.Join("; ", viewFails)}"
+                            : ""
+                    )
+                    + $"; panel boxes {allBoxes.TrimEnd(' ', ';')}"
+            );
+        else if (viewFails.Count > 0)
             Fail(
                 $"the carried panel covers the free hand: {string.Join("; ", viewFails)}; panel boxes {allBoxes.TrimEnd(' ', ';')}"
             );
@@ -1984,8 +2005,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The pointed wheel over <paramref name="pack"/> as the eye sees it, in front of it and clear of the ground
     /// (#257): on the eye's line to the pack's centre within 1 degree, nearer the eye than the pack's nearest solid
-    /// collider, and the eye's line to its lower rim meeting no terrain. Adds a reason to <paramref name="fails"/> for
-    /// each miss.
+    /// collider, and the eye's line to its lower rim meeting no terrain; and (#296)
+    /// <see cref="PackPanelPose.PackFraction"/> of the way from the eye to the pack's centre (within 0.01). Adds a
+    /// reason to <paramref name="fails"/> for each miss. The opening hand is judged by <see cref="OpenerReach"/>.
     /// </summary>
     static string WheelOverPack(Item pack, List<string> fails)
     {
@@ -2015,8 +2037,38 @@ internal sealed partial class SelfTestRunner
             );
         if (!clear)
             fails.Add("the eye's line to the pointed wheel's lower rim meets the ground");
+        float frac = wheelAt / Vector3.Distance(pack.Center(), eye);
+        if (Mathf.Abs(frac - PackPanelPose.PackFraction) > 0.01f)
+            fails.Add(
+                F(
+                    $"pointed wheel {frac:0.000} of the way to the pack's centre, placed at {PackPanelPose.PackFraction:0.00}"
+                )
+            );
         return F(
-            $"pointed wheel over the pack ({off:0.0} deg off), {wheelAt:0.00} m against the pack's {packAt:0.00} m, rim {(clear ? "clear" : "in the ground")}"
+            $"pointed wheel over the pack ({off:0.0} deg off), {wheelAt:0.00} m against the pack's {packAt:0.00} m, {frac:0.00} of the way out, rim {(clear ? "clear" : "in the ground")}"
+        );
+    }
+
+    /// <summary>
+    /// The hand that just opened the pointed wheel by pointing, <paramref name="opener"/>, still pointing (#296): its
+    /// aim origin must lie before the wheel's plane on the eye's side, as its laser must start to pick a slice (Core
+    /// <c>PackWheelLayout.Pick</c>). The note gives that hand's distance and direction to the wheel. Adds a reason to
+    /// <paramref name="fails"/> on a miss.
+    /// </summary>
+    static string OpenerReach(bool opener, List<string> fails)
+    {
+        var p = Panels.Panel(Inventory.PackPanel.PointedPanel);
+        // The wheel's forward points from the eye (AtPack); a laser starting on the eye's side of its plane can hit it.
+        var aim = VRRig.Instance.Aim(opener);
+        float gap = Vector3.Dot(p.Rotation * Vector3.forward, p.Position - aim.position);
+        if (gap <= 0f)
+            fails.Add(
+                F(
+                    $"the {Side(opener)} hand that opened the pointed wheel aims from {-gap:0.00} m past its plane"
+                )
+            );
+        return F(
+            $"the {Side(opener)} opener's aim {Vector3.Distance(aim.position, p.Position):0.00} m from the pointed wheel's centre, {gap:0.00} m before its plane, {Vector3.Angle(aim.forward, p.Position - aim.position):0} deg off its ray"
         );
     }
 
@@ -2057,6 +2109,14 @@ internal sealed partial class SelfTestRunner
         yield return PointAtPack(b, () => pack.Center(), pack);
         if (!stepOk)
             yield break;
+        // Judged now, while B still points: B goes back to its rest before the wheel's other judges.
+        var reachFails = new List<string>();
+        string reach = OpenerReach(b, reachFails);
+        if (reachFails.Count > 0)
+        {
+            Fail(string.Join("; ", reachFails));
+            yield break;
+        }
         yield return AimRow(a, pointed, 0, RowAct.Take);
         if (!stepOk)
             yield break;
@@ -2101,7 +2161,7 @@ internal sealed partial class SelfTestRunner
         }
         notes.Add(
             F(
-                $"{Side(a)}: B opened the wheel, A straight to its slice {off:0.0} deg off the pack's centre kept it after B left"
+                $"{Side(a)}: B opened the wheel ({reach}), A straight to its slice {off:0.0} deg off the pack's centre kept it after B left"
             )
         );
     }

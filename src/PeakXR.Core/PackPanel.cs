@@ -251,6 +251,72 @@ public static class PackPanelPose
         }
     }
 
+    /// <summary>Where a carried wheel's <paramref name="centre"/> sits from the carrying hand's grip (#296): X toward
+    /// the free hand, Y up, Z out from the eye on its level line to the hand. The frame is the one
+    /// <see cref="BookPose.Compute"/> builds (PassportBook.cs:56-59), coded again here so a self-test judging the
+    /// drawn wheel with it does not share a regression with <see cref="Held"/>.</summary>
+    public static Vector3 HeldOffset(
+        Vector3 hand,
+        Vector3 eye,
+        Vector3 headForward,
+        bool left,
+        Vector3 centre
+    )
+    {
+        var away = new Vector3(hand.X - eye.X, 0f, hand.Z - eye.Z);
+        if (away.LengthSquared() < 1e-4f)
+            away = new Vector3(headForward.X, 0f, headForward.Z);
+        away = away.LengthSquared() > 1e-8f ? Vector3.Normalize(away) : Vector3.UnitZ;
+        var toFree = Vector3.Normalize(Vector3.Cross(Up, away)) * (left ? 1f : -1f);
+        var c = centre - hand;
+        return new Vector3(Vector3.Dot(c, toFree), c.Y, Vector3.Dot(c, away));
+    }
+
+    /// <summary>The <see cref="HeldOffset"/> range <see cref="Held"/>'s placement allows for a wheel
+    /// <paramref name="diameter"/> m across, from its constants rather than a call to it (#296). Exact
+    /// (<paramref name="min"/> equals <paramref name="max"/>) unless <paramref name="itemMayLift"/>: an item under the
+    /// wheel only raises it, so then the up limit is one-sided. A hand within 1 cm of straight under the eyes makes
+    /// the side and out limits approximate (the frame turns to the head's forward there).</summary>
+    public static void HeldOffsetRange(
+        Vector3 hand,
+        Vector3 eye,
+        float diameter,
+        bool itemMayLift,
+        out Vector3 min,
+        out Vector3 max
+    )
+    {
+        float half = diameter * 0.5f;
+        // Held's side is half; BookPose lifts the lower edge HandClearance over the grip (PassportBook.cs:52, :61).
+        var offset = new Vector3(half, half + BookPose.HandClearance, 0f);
+        float f = MathF.Sqrt(
+            ((hand.X - eye.X) * (hand.X - eye.X)) + ((hand.Z - eye.Z) * (hand.Z - eye.Z))
+        );
+        // Out and side are at right angles, so this is the unclamped centre's level reach from the eye.
+        float reach = MathF.Sqrt((f * f) + (half * half));
+        if (reach < BookPose.MinReach)
+        {
+            // Readable pushes it straight out from the eye to MinReach (PassportBook.cs:242), scaling both.
+            float k = BookPose.MinReach / reach;
+            offset = new Vector3(half * k, offset.Y, f * (k - 1f));
+            reach = BookPose.MinReach;
+        }
+        // Readable raises it to MaxBelowDegrees under the eyes (PassportBook.cs:243-246).
+        float lowest = eye.Y - (MathF.Tan(BookPose.MaxBelowDegrees * Rad) * reach) - hand.Y;
+        offset.Y = MathF.Max(offset.Y, lowest);
+        min = offset;
+        max = offset;
+        // Lift only raises it, until its lower edge sits at most HighestFloorDegrees above the horizon; the edge lies
+        // under atan(half / reach) below the centre, so the centre stays under the angle of the two.
+        if (itemMayLift)
+            max.Y = MathF.Max(
+                offset.Y,
+                eye.Y
+                    - hand.Y
+                    + (reach * MathF.Tan((HighestFloorDegrees * Rad) + MathF.Atan(half / reach)))
+            );
+    }
+
     /// <summary>A pointed pack's wheel on the eye's line to the pack, <see cref="PackFraction"/> of the way out, facing
     /// the eye, a square <paramref name="diameter"/> m across; it follows that line as the head moves.</summary>
     /// <param name="packCenter">The centre of the pointed pack in world.</param>

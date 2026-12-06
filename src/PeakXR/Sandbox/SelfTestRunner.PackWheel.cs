@@ -1,6 +1,9 @@
 using System.Collections;
 using System.Collections.Generic;
+using PeakXR.Avatar;
+using PeakXR.Core;
 using PeakXR.Inventory;
+using PeakXR.VR;
 using UnityEngine;
 using Zorro.Core;
 
@@ -10,7 +13,8 @@ namespace PeakXR.Sandbox;
 /// The VR backpack wheel against the game's own (#257, D2): <see cref="WheelShows"/> checks a drawn copy (<see
 /// cref="PackWheelView"/>) against vanilla <c>InitWheel</c> and <c>canInteract</c> with the expected state read from
 /// the pack itself, not from <see cref="PackPanelState"/>; <see cref="WheelHover"/> checks the hovered slice and its
-/// vanilla centre text. 04c-flat-pack-wheel shoots the game's own wheel in flat play as the reference picture for the
+/// vanilla centre text; <see cref="WheelAtHand"/> checks where the carried wheel hangs from the carrying hand (#296).
+/// 04c-flat-pack-wheel shoots the game's own wheel in flat play as the reference picture for the
 /// VR shots vr-589-ground-wheel-&lt;hand&gt; and vr-588-carried-wheel-&lt;hand&gt;.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -240,6 +244,54 @@ internal sealed partial class SelfTestRunner
                 $"{what} centre text '{text}' (active {active}) at the shot, vanilla '{want}': {PackNote()}"
             );
         return $"{what} centre text '{text}'";
+    }
+
+    /// <summary>Slack for <see cref="WheelAtHand"/>, metres: the wheel is posed in LateUpdate and read a frame later
+    /// with the hands settled.</summary>
+    const float WheelHandSlack = 0.01f;
+
+    /// <summary>
+    /// The drawn carried wheel's centre against the carrying hand's grip (#296), in the frame its placement builds
+    /// (<see cref="PackPanelPose.HeldOffset"/>: toward the free hand, up, out from the eye on its level line to the
+    /// grip), within <see cref="WheelHandSlack"/> of the limits the placement's constants allow (<see
+    /// cref="PackPanelPose.HeldOffsetRange"/>, never a call to <c>Held</c>): exact with no item, the up limit one-sided
+    /// when <paramref name="itemMayLift"/> (an item in the free hand under the wheel lifts it). A wheel on the
+    /// carrying hand's side, without its 0.1 m clearance, out of line with the grip, posed from the wrong hand or
+    /// drawn away from its pose fails. Adds a reason to <paramref name="fails"/> for each miss and returns a one-line
+    /// note.
+    /// </summary>
+    static string WheelAtHand(bool left, bool itemMayLift, string what, List<string> fails)
+    {
+        var root = PackWheelView.Root(Inventory.PackPanel.CarriedPanel);
+        var rig = VRRig.Instance;
+        var hand = rig != null ? rig.Hand(left) : null;
+        if (root == null || !root.activeInHierarchy || hand == null || rig.Head == null)
+        {
+            fails.Add(what + " not drawn");
+            return what + " not drawn";
+        }
+        var rect = (RectTransform)root.transform;
+        float diameter = rect.rect.width * rect.lossyScale.x;
+        var grip = hand.position.N();
+        var eye = rig.Head.position.N();
+        var at = PackPanelPose.HeldOffset(grip, eye, rig.Head.forward.N(), left, rect.position.N());
+        PackPanelPose.HeldOffsetRange(grip, eye, diameter, itemMayLift, out var min, out var max);
+        void Judge(float v, float lo, float hi, string name)
+        {
+            if (v < lo - WheelHandSlack || v > hi + WheelHandSlack)
+                fails.Add(
+                    F(
+                        $"{what}: {v:0.000} m {name} of the {Side(left)} grip, outside {lo:0.000}..{hi:0.000} (diameter {diameter:0.000})"
+                    )
+                );
+        }
+        Judge(at.X, min.X, max.X, "toward the free hand");
+        Judge(at.Y, min.Y, max.Y, "up");
+        Judge(at.Z, min.Z, max.Z, "out from the eye");
+        string range = min == max ? "exact" : F($"up {min.Y:0.00}..{max.Y:0.00}");
+        return F(
+            $"{what} {at.Length():0.00} m from the {Side(left)} grip: {at.X:0.00} toward the free hand, {at.Y:0.00} up, {at.Z:0.00} out ({range})"
+        );
     }
 
     /// <summary>Vanilla's TAKEITEM text for a filled pocket (BackpackWheel.cs:227-233).</summary>
