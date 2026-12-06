@@ -31,9 +31,10 @@ internal sealed partial class SelfTestRunner
     /// the torch rides the free velocity carry throughout. Each time the torch's centre never goes more than 0.02 m
     /// inside the box, and with the controller back at rest it is on its pose (0.05 m) and in its weld within 2 s.
     /// Then, one per #295 gap, each failing on its own line: case 3 (gap 1) the torch put inside the box comes out
-    /// through its place, never the far side; case 4 (gap 2) an upright torch's top does not cross a slab its centre
-    /// clears; case 5 (gap 5) a diagonal torch beside a wall it does not touch still follows its controller; case 6
-    /// (gap 6) a free torch 0.8 m out behind a panel goes to its clear place; case 7 (gap 3) the Scout Cannon item
+    /// through its place by a snap, never the far side and never through a face; case 4 (gap 2) an upright torch's top
+    /// does not cross a slab its centre clears; case 5 (gap 5) a diagonal torch beside a wall it does not touch still
+    /// follows its controller; case 6 (gap 6) a free torch 0.8 m out behind a panel goes to its clear place by a snap,
+    /// with no far rejoin and no release loop after; case 7 (gap 3) the Scout Cannon item
     /// snaps (<see cref="AvatarPoseDriver.SnapCount"/>); case 8 an Apple Berry follows its controller along a slab its
     /// probe box's corner reaches but its own collider clears, and stays out of it when pushed in.
     /// </summary>
@@ -229,8 +230,10 @@ internal sealed partial class SelfTestRunner
         if (back1 == "never" || back2 == "never")
             fails.Add("cases 1-2: the torch stayed in the prop or off its pose and weld");
 
-        // Puts the free torch's centre at a point in one physics tick, past the weld: the weld is let go each tick
-        // until it is gone (a let-go within the gate's rejoin hold welds it again), then a frame for the hand to move.
+        // Puts the free torch's centre at a point in one physics tick, past the weld. The weld is let go each tick until
+        // it is gone (a let-go within the gate's rejoin hold welds it again), then a frame for the hand to move. A weld
+        // formed in that frame is destroyed at once: a let-go leaves the joint to the next tick's deferred Destroy, and
+        // it dragged the put torch back to the hand (b29 g1r/g3/g4, #295).
         IEnumerator PutTorch(Vector3 centre)
         {
             float until = Now + 0.5f;
@@ -244,6 +247,7 @@ internal sealed partial class SelfTestRunner
             if (item == null)
                 yield break;
             driver.LetGoForSelfTest();
+            driver.DestroyItemJoint(now: true);
             var body = item.rig;
             var pos = body.position + (centre - item.Center());
             body.position = pos;
@@ -260,6 +264,7 @@ internal sealed partial class SelfTestRunner
         yield return PutTorch(boxCentre);
         string back3 = "never";
         string why3 = "";
+        string face3 = null;
         float far3 = float.NegativeInfinity;
         if (item == null || Penetrates(item, box.GetComponent<MeshCollider>()))
             fails.Add("case 3: harness, the torch put in the box overlaps its walls");
@@ -268,9 +273,28 @@ internal sealed partial class SelfTestRunner
             Plugin.Log.LogInfo(
                 "[selftest] vr.509 case 3: the free torch put inside the box, the controller past its far face"
             );
+            // The 10f63112 driver never snaps an item whose centre is inside the box (its reverse linecast meets the
+            // face), and a welded item never snaps: so every exit on that driver is snapless (b29 g1: the weld carried
+            // the torch out through the near face).
+            int snaps3 = driver.SnapCount;
+            bool in3 = !OutOfBox();
+            void Track3()
+            {
+                if (item == null)
+                    return;
+                bool inNow = !OutOfBox();
+                int s = driver.SnapCount;
+                if (in3 && !inNow && s == snaps3 && face3 == null)
+                    face3 = F(
+                        $"the centre went {-InsideDepth(item.Center()):0.000} m out with no snap"
+                    );
+                in3 = inNow;
+                snaps3 = s;
+            }
             start = Now;
             while (Now - start < 1f && item != null)
             {
+                Track3();
                 far3 = Mathf.Max(
                     far3,
                     (box.transform.InverseTransformPoint(item.Center()).z - 0.5f) * PropEdge
@@ -280,16 +304,28 @@ internal sealed partial class SelfTestRunner
             why3 = driver.WeldWhy();
             SetHand(false, rest);
             start = Now;
-            yield return WaitFor(() => Back(OutOfBox), 2f);
+            while (Now - start < 2f)
+            {
+                Track3();
+                if (Back(OutOfBox))
+                    break;
+                yield return null;
+            }
             if (Back(OutOfBox))
                 back3 = F($"{Now - start:0.00} s");
             if (far3 > PropInside)
                 fails.Add(F($"case 3: left through the far side ({far3:0.000} m past it)"));
             if (back3 == "never")
                 fails.Add("case 3: never freed from inside the prop");
+            if (face3 != null)
+                fails.Add(
+                    $"case 3: left the prop through its face, not by a snap to its place ({face3})"
+                );
         }
         notes.Add(
-            F($"case 3 inside: up to {far3:0.000} m past the far face, back {back3} ({why3})")
+            F(
+                $"case 3 inside: up to {far3:0.000} m past the far face, back {back3} ({why3}), {face3 ?? "no face crossing"}"
+            )
         );
         Plugin.Log.LogInfo("[selftest] vr.509 " + notes[^1]);
         Remove(box);
@@ -466,6 +502,8 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(OnPose, 2f);
         string back6 = "not run";
         string why6 = "";
+        int snaps6 = 0;
+        float farWeld = 0f;
         if (!OnPose())
             fails.Add("case 6: harness, the torch is not on its pose and weld before the case");
         else
@@ -497,6 +535,8 @@ internal sealed partial class SelfTestRunner
                     QueryTriggerInteraction.Ignore
                 )
                     ? "the map lies between the shoulder and the torch's place"
+                : !MapBetween(item, ctr + rightW * 0.8f, ctr)
+                    ? "the panel is not across the line from the torch to its place"
                 : Physics.CheckBox(
                     bounds.center + rightW * 0.8f,
                     bounds.extents,
@@ -515,16 +555,58 @@ internal sealed partial class SelfTestRunner
                     "[selftest] vr.509 case 6: the free torch put 0.8 m out beyond a panel, the controller at rest"
                 );
                 yield return PutTorch(ctr + rightW * 0.8f);
+                // The 10f63112 driver never brings the torch back by a snap while it is beyond the panel (the panel
+                // lies on its centre line), and its free carry cannot pass the panel: so with the put free, its only
+                // way back is a far rejoin and weld drag (b29 g1).
+                int before6 = driver.SnapCount;
                 start = Now;
-                yield return WaitFor(OnPose, 2f);
+                while (Now - start < 2f && !OnPose())
+                {
+                    if (
+                        item != null
+                        && !driver.HeldReleased
+                        && driver.HeldTarget(out var p6, out _)
+                    )
+                    {
+                        float off = Vector3.Distance(item.transform.position, p6);
+                        if (off > ItemFollow.SnapGap)
+                            farWeld = Mathf.Max(farWeld, off);
+                    }
+                    yield return null;
+                }
                 back6 = OnPose() ? F($"{Now - start:0.00} s") : "never";
                 why6 = driver.WeldWhy();
+                snaps6 = driver.SnapCount - before6;
+                bool loop6 = false;
+                if (back6 != "never")
+                {
+                    float watch = Now;
+                    while (Now - watch < 1.5f && !loop6)
+                    {
+                        loop6 = driver.HeldReleased;
+                        yield return null;
+                    }
+                }
                 if (back6 == "never")
                     fails.Add("case 6: the torch rested at the wall past the keep limit");
+                if (farWeld > 0f)
+                    fails.Add(
+                        F(
+                            $"case 6: the weld took the torch {farWeld:0.00} m off its pose (the hand put on it out there), not the torch put on its place"
+                        )
+                    );
+                if (back6 != "never" && snaps6 == 0)
+                    fails.Add("case 6: came back without a snap from past the keep limit");
+                if (loop6)
+                    fails.Add("case 6: let go again after it came back (a rejoin-release loop)");
             }
             Remove(panel);
         }
-        notes.Add($"case 6 past the keep limit: back {back6} ({why6})");
+        notes.Add(
+            F(
+                $"case 6 past the keep limit: back {back6} ({why6}), snaps {snaps6}, far weld {farWeld:0.00} m"
+            )
+        );
         Plugin.Log.LogInfo("[selftest] vr.509 " + notes[^1]);
 
         // Case 7 (#295 gap 3): the Scout Cannon item, which carries a collider of its own on Map (Cannon/Rend, #206),
