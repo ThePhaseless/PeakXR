@@ -197,38 +197,7 @@ internal sealed partial class SelfTestRunner
                 break;
             }
             var forward = Flat(rig.Head.forward);
-            Vector3 dest = default;
-            bool found = false;
-            int blockedSpots = 0;
-            for (float d = 10f; d >= 8f && !found; d -= 0.5f)
-            {
-                var over = c.Center + forward * d + Vector3.up * 4f;
-                if (
-                    !Terrain(over, Vector3.down, 12f, out var hit)
-                    || Vector3.Distance(hit.point, c.Center) < 3f
-                )
-                    continue;
-                // The eye must land in the open: the first runs' spot put it inside a palm, and the eye guard's black
-                // (RigDriver.EyeInside, the guard's own test) read as a warp fade with the setting off.
-                var stand = hit.point + Vector3.up * 0.1f;
-                var eyeThere = CentreOver(c, stand) + (rig.Head.position - c.Center);
-                if (
-                    Rig.RigDriver.EyeInside(eyeThere)
-                    || Physics.Linecast(
-                        CentreOver(c, stand),
-                        eyeThere,
-                        HelperFunctions.terrainMapMask,
-                        QueryTriggerInteraction.Ignore
-                    )
-                )
-                {
-                    blockedSpots++;
-                    continue;
-                }
-                dest = stand;
-                found = true;
-            }
-            if (!found)
+            if (!WarpSpot(c, rig, forward, 10f, 8f, out var dest, out int blockedSpots))
             {
                 SetupFailed(
                     $"no ground 8-10 m ahead to warp to with the eye in the open ({blockedSpots} spots put it in rock)"
@@ -313,6 +282,52 @@ internal sealed partial class SelfTestRunner
         }
         cfg.FadeOnWarp.Value = was;
         Conclude(fails, notes);
+    }
+
+    /// <summary>A warp target along <paramref name="dir"/> (flat), searched from <paramref name="far"/> in to
+    /// <paramref name="near"/> m in 0.5 m steps: ground at least 3 m from the body with the eye landing in the open.
+    /// <paramref name="blocked"/> counts the spots that put the eye in rock. Shared by vr.560 and vr.560b.</summary>
+    static bool WarpSpot(
+        Character c,
+        VRRig rig,
+        Vector3 dir,
+        float far,
+        float near,
+        out Vector3 stand,
+        out int blocked
+    )
+    {
+        stand = default;
+        blocked = 0;
+        for (float d = far; d >= near; d -= 0.5f)
+        {
+            var over = c.Center + dir * d + Vector3.up * 4f;
+            if (
+                !Terrain(over, Vector3.down, 12f, out var hit)
+                || Vector3.Distance(hit.point, c.Center) < 3f
+            )
+                continue;
+            // The eye must land in the open: the first runs' spot put it inside a palm, and the eye guard's black
+            // (RigDriver.EyeInside, the guard's own test) read as a warp fade with the setting off.
+            var at = hit.point + Vector3.up * 0.1f;
+            var eyeThere = CentreOver(c, at) + (rig.Head.position - c.Center);
+            if (
+                Rig.RigDriver.EyeInside(eyeThere)
+                || Physics.Linecast(
+                    CentreOver(c, at),
+                    eyeThere,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+            {
+                blocked++;
+                continue;
+            }
+            stand = at;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>

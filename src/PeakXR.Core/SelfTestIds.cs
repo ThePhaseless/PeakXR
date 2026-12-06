@@ -473,6 +473,7 @@ public static class SelfTestIds
         "vr.594b-pack-carry-fall",
         "vr.595-dagger-both-hands",
         "vr.560-warp-fade",
+        "vr.560b-warp-hitch-arms",
         "vr.561-beach-wakeup",
         "vr.562-portal-fade",
         "vr.563-launches",

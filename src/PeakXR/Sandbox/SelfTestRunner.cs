@@ -350,6 +350,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.235-ragdoll-vignette", 15f, RagdollVignetteCheck());
             yield return VRStep("vr.34-blind", 30f, BlindCheck());
             yield return Restoring("vr.560-warp-fade", 30f, WarpFadeStep());
+            yield return VRStep("vr.560b-warp-hitch-arms", 45f, WarpHitchArmsStep());
             yield return WarpBack();
             yield return Restoring("vr.562-portal-fade", 25f, PortalFadeStep());
             yield return HandSteps();

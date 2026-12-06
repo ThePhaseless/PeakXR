@@ -696,6 +696,152 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
+    /// <summary>Degrees off the body heading vr.560b warps to: b25 g3's warp, 3.9 m back and 2.0 m right (#297).</summary>
+    const float WarpHitchYaw = 153f;
+
+    /// <summary>The hitch vr.560b puts in the frame after the warp's (ms): b25 g3's 100 ms garbage collection.</summary>
+    const int WarpHitchMs = 100;
+
+    /// <summary>Physics steps the hitch must run on its one pose for vr.560b to count it: g3 ran about 5 at 50 Hz.</summary>
+    const int MinHitchSteps = 3;
+
+    /// <summary>
+    /// <c>vr.560b-warp-hitch-arms</c> (#297): a long frame on a warp's lead frame. <c>Character.WarpPlayer</c> sets
+    /// <c>warping</c> at once (decomp Character.cs:1918) and the view rides the target (<c>VirtualCenter</c>,
+    /// :258-270) while the ragdoll moves 2-3 frames later (:1948, :1959) with its colliders off from the first physics
+    /// step (:1933). The step warps behind-right (g3's direction) and behind-left (its mirror), sleeps
+    /// <see cref="WarpHitchMs"/> in the frame after the warp's (g3's f2285, the first frame whose view leads whether
+    /// or not <c>RigDriver.ViewRoot</c> adds the lead mid-frame), and needs the frame after that to run at least
+    /// <see cref="MinHitchSteps"/> physics steps. It fails when a hand target sits more than
+    /// <see cref="MaxHandTargetFromHip"/> from the hip its pose was built on during the warp, or when either arm fails
+    /// vr.08's idle judge after it (g3: the left arm left folded behind the back, 1.0 m off its target).
+    /// </summary>
+    IEnumerator WarpHitchArmsStep()
+    {
+        Recover();
+        var fails = new List<string>();
+        var notes = new List<string>();
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var driver = c != null ? AvatarPoseDriver.Of(c) : null;
+        if (driver == null || rig == null || rig.Head == null || c.refs.hip == null)
+        {
+            SetupFailed("no pose driver, rig or hip");
+            yield break;
+        }
+        if (VRInput.TestOverride != IdleHands)
+        {
+            SetupFailed("hands not on the idle script");
+            yield break;
+        }
+        yield return WaitFor(() => driver.ArmWeight >= 1f, 3f);
+        if (driver.ArmWeight < 1f)
+        {
+            SetupFailed(F($"arm weight {driver.ArmWeight:0.00} before the warps"));
+            yield break;
+        }
+        var hip = c.refs.hip;
+        foreach (
+            var (name, yaw) in new[]
+            {
+                ("behind-right", WarpHitchYaw),
+                ("behind-left", -WarpHitchYaw),
+            }
+        )
+        {
+            var dir =
+                Quaternion.Euler(0f, Rig.RigDriver.BodyHeading(c, 0f) + yaw, 0f) * Vector3.forward;
+            if (!WarpSpot(c, rig, dir, 5f, 3.5f, out var dest, out int inRock))
+            {
+                SetupFailed(
+                    $"{name}: no ground 3.5-5 m away with the eye in the open ({inRock} spots put it in rock)"
+                );
+                yield break;
+            }
+            float lastWarped = c.timeLastWarped;
+            warpedForProp = true;
+            if (!SandboxActions.Warp(c, CentreOver(c, dest)))
+            {
+                SetupFailed("the warp was refused (not the master client)");
+                yield break;
+            }
+            // g3 warped in f2284 and collected garbage in f2285. ViewRoot then kept the root it cached before the warp
+            // for the rest of f2284, so f2285's pose was the first with the view on the target, and f2286 ran its
+            // physics steps on it with the colliders off. That frame leads with the live lead too.
+            yield return null;
+            // The warp's own frame's pose: with the lead in ViewRoot but not taken out of the hands, it is the one off.
+            float targetMax = TargetFromHip(driver, hip);
+            float fixedBefore = Time.fixedTime;
+            System.Threading.Thread.Sleep(WarpHitchMs);
+            yield return null;
+            int steps = Mathf.RoundToInt((Time.fixedTime - fixedBefore) / Time.fixedDeltaTime);
+            notes.Add(
+                F(
+                    $"{name}: hitch frame dt {Time.unscaledDeltaTime * 1000f:0} ms, {steps} physics steps, move {(c.timeLastWarped > lastWarped ? "begun" : "not begun")}"
+                )
+            );
+            if (steps < MinHitchSteps)
+            {
+                SetupFailed(
+                    F(
+                        $"{name}: the hitch frame ran {steps} physics steps (dt {Time.unscaledDeltaTime * 1000f:0} ms), {MinHitchSteps} needed"
+                    )
+                );
+                yield break;
+            }
+            float until = Now + 8f;
+            do
+            {
+                targetMax = Mathf.Max(targetMax, TargetFromHip(driver, hip));
+                yield return null;
+            } while (c.warping && Now < until);
+            notes.Add(F($"{name}: target to pose hip max {targetMax:0.00} m during the warp"));
+            if (targetMax > MaxHandTargetFromHip)
+                fails.Add(
+                    F(
+                        $"{name}: a hand target {targetMax:0.00} m from the hip its pose was built on during the warp > {MaxHandTargetFromHip:0.00} m"
+                    )
+                );
+            yield return WaitFor(
+                () => !c.warping && c.data.fullyConscious && c.data.isGrounded,
+                8f
+            );
+            yield return WaitFor(() => driver.ArmWeight >= 1f, 3f);
+            if (driver.ArmWeight < 1f)
+            {
+                fails.Add(F($"{name}: arm weight {driver.ArmWeight:0.00} 3 s after the warp"));
+                continue;
+            }
+            yield return Wait(1f);
+            var left = default(ArmSample);
+            var right = default(ArmSample);
+            yield return SampleArms(
+                c,
+                driver,
+                () => left,
+                v => left = v,
+                () => right,
+                v => right = v
+            );
+            yield return ShotAt($"vr.560b-{name}", HandsMid());
+            JudgeArm(c, name + " L", true, left, true, fails, notes);
+            JudgeArm(c, name + " R", false, right, true, fails, notes);
+        }
+        Conclude(fails, notes);
+    }
+
+    /// <summary>The farther tracked hand target from the hip the pose was built on (the live hip before any pose).</summary>
+    static float TargetFromHip(AvatarPoseDriver driver, Bodypart hip)
+    {
+        var builtOn = driver.PoseHip ?? hip.Rig.position;
+        float most = 0f;
+        if (driver.HandTarget(true, out var left))
+            most = Vector3.Distance(left, builtOn);
+        if (driver.HandTarget(false, out var right))
+            most = Mathf.Max(most, Vector3.Distance(right, builtOn));
+        return most;
+    }
+
     /// <summary>Looking <see cref="BeltViewPitch"/> down, the belt slots must sit this close to the view axis
     /// (degrees): well inside any headset's vertical field of view.</summary>
     const float BeltViewHalfAngle = 40f;
