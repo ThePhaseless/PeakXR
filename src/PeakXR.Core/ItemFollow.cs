@@ -15,7 +15,8 @@ namespace PeakXR.Core;
 /// <see cref="Settle"/> before it may let go again, so the rejoin's own jolt never flips it back. An item the world
 /// holds back (a wall the walk or the hand presses it on) stays in the hand for it, as in vanilla (#17), up to
 /// <see cref="KeepLag"/> or while its way is shut (#124); the arm then reaches no further than
-/// <see cref="ItemFollow.HeldBackReach"/>, so the kept item never pushes the body (#116).
+/// <see cref="ItemFollow.HeldBackReach"/>, so the kept item never pushes the body (#116). A free item inside a closed
+/// shape never rejoins (#295).
 /// </summary>
 public sealed class WeldGate
 {
@@ -74,6 +75,10 @@ public sealed class WeldGate
     /// weld does not let go of it and a free item rejoins its hand; the ghost hand shows the controller.</param>
     /// <param name="placeBlocked">Where the item goes is shut off: terrain between the shoulder and the item's place,
     /// or another player's body in the sweep (#124, #119).</param>
+    /// <param name="inside">The free item is inside a closed shape (the held-back probe's inside read). It never
+    /// rejoins: the rejoin puts the hand on its grip in there, and the weld's first step dragged it out through a face
+    /// (b32 d3, #295). Its way out is its place (<see cref="ItemFollow.SnapAsks"/> gives
+    /// <see cref="ItemFollow.SnapProbe.Place"/>).</param>
     public bool Update(
         float handToController,
         float handToItem,
@@ -81,11 +86,19 @@ public sealed class WeldGate
         float shortfall = 0f,
         bool blocked = false,
         bool itemBlocked = false,
-        bool placeBlocked = false
+        bool placeBlocked = false,
+        bool inside = false
     )
     {
         if (settle > 0f)
             settle -= dt;
+        if (Released && inside)
+        {
+            timer = 0f;
+            still = 0f;
+            best = float.PositiveInfinity;
+            return true;
+        }
         float reach = MathF.Max(shortfall, 0f);
         float lag = handToController - reach;
         // The item is judged past the shortfall too: free, it sits on the controller the arm cannot reach.

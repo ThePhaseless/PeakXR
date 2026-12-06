@@ -211,6 +211,47 @@ public class ItemFollowTests
     }
 
     [Fact]
+    public void AFreeItemInsideAClosedShapeNeverRejoins()
+    {
+        // b32 d3 case 3: the torch free inside a closed prop, its place shut, the hand 0.8 m off its controller with the
+        // arm 0.8 m short and 0.28 m from the grip. Kept, the lag test and the settle all welded it after 0.08 s, and the
+        // weld's first step dragged it out through the near face.
+        var g = ReleasedGate();
+        for (int i = 0; i < 100; i++)
+            Assert.True(
+                g.Update(
+                    0.8f,
+                    0.28f,
+                    0.0167f,
+                    shortfall: 0.8f,
+                    itemBlocked: true,
+                    placeBlocked: true,
+                    inside: true
+                )
+            );
+    }
+
+    [Fact]
+    public void AFreeItemOutOfAClosedShapeRejoinsAsBefore()
+    {
+        var g = ReleasedGate();
+        for (int i = 0; i < 30; i++)
+            g.Update(
+                0.8f,
+                0.28f,
+                0.0167f,
+                shortfall: 0.8f,
+                itemBlocked: true,
+                placeBlocked: true,
+                inside: true
+            );
+        bool released = true;
+        for (int i = 0; i < 6; i++)
+            released = g.Update(0.05f, 0.05f, 0.02f);
+        Assert.False(released);
+    }
+
+    [Fact]
     public void AnArmThatCannotReachItsControllerKeepsItsWeldWithinItsShortfall()
     {
         // vr69 vr.230: crouched at a stoop the shoulder leaves the controller beyond the arm's length; the hand sits

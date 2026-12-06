@@ -1185,6 +1185,8 @@ public partial class AvatarPoseDriver
         )
             weldGate.LetGo();
         // A hand change stays free until its ease ends; the rejoin then judges the arrival (#230).
+        // A free item inside a closed prop stays free until its place opens: a rejoin there welded the hand onto its
+        // grip inside the box and dragged it out through a face (b32 d3, #295).
         bool free =
             ItemFollow.RidesFree(Owner.IsLocal, strap)
             || (HandingOff && weldGate.Released)
@@ -1197,7 +1199,8 @@ public partial class AvatarPoseDriver
                     shortfall,
                     armBlocked,
                     itemBlocked,
-                    placeBlocked
+                    placeBlocked,
+                    itemBlocked && heldBackInside
                 )
             );
         remoteFree = !Owner.IsLocal;
