@@ -565,6 +565,45 @@ public partial class AvatarPoseDriver
         return found;
     }
 
+    /// <summary>The map collider, not <paramref name="item"/>'s own, that the probe box (<paramref name="centre"/>,
+    /// <paramref name="half"/>, <paramref name="rot"/>) starts on and moves into along <paramref name="dir"/>, else null.
+    /// A sweep that starts in contact reports distance 0 and no face, so the graze rule judged such a face only by the
+    /// centre's line, which misses a face the item's far end presses on: a Way snap put a torch past a slab (b32 d5,
+    /// #295). Backed off along the way and swept again, no farther than <paramref name="dist"/> past the start, the box
+    /// meets a face ahead of it at a distance; one it only slides along, or one behind it, it still starts in. A face
+    /// met from inside a closed mesh is a back face, which casts skip, so an item inside a prop keeps its inside
+    /// verdict. Fills <see cref="BodyHits"/>: never call it while reading that buffer.</summary>
+    private static Collider FaceAhead(
+        Item item,
+        Vector3 centre,
+        Vector3 half,
+        Quaternion rot,
+        Vector3 dir,
+        float dist
+    )
+    {
+        const float back = 2f * ItemFollow.ProbeSkin;
+        int n = Physics.BoxCastNonAlloc(
+            centre - dir * back,
+            half,
+            dir,
+            BodyHits,
+            rot,
+            back + Mathf.Min(ItemFollow.ProbeSkin, dist),
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        for (int i = 0; i < n; i++)
+        {
+            if (
+                BodyHits[i].distance > 0f
+                && !BodyHits[i].collider.transform.IsChildOf(item.transform)
+            )
+                return BodyHits[i].collider;
+        }
+        return null;
+    }
+
     /// <summary>The world holds <paramref name="item"/> back from moving onto its controller-held pose
     /// (<paramref name="target"/>, <paramref name="targetRot"/>): its collider box (<see cref="ProbeBox"/>) is in terrain
     /// or a map prop, or swept toward its place meets one, or a map face turned toward the place lies between (the item
@@ -665,7 +704,8 @@ public partial class AvatarPoseDriver
             }
         }
         // A face the box grazes that the item sinks into at its place, or with the centre's way to the place through
-        // it: pressed on it, a contact's worth of room, so physics holds it there and it is not read as in the map
+        // it, or that the box backed off along its way meets ahead (FaceAhead: one only the far end presses on, b32 d5):
+        // pressed on it, a contact's worth of room, so physics holds it there and it is not read as in the map
         // (room 0 would open the Place exit, which puts it through; a hand pushed into a wall slides along it).
         // shortcut: the slide along such a face is capped at ProbeSkin/dt, and while the box starts in a collider its
         // other faces are seen only by the centre's lines and PlaceClear (terrain is often one mesh). Upgrade to a few
@@ -680,6 +720,8 @@ public partial class AvatarPoseDriver
                 && ahead.distance < nearest
             )
                 pressed = ahead.collider;
+            if (pressed == null)
+                pressed = FaceAhead(item, centre, half, rot, dir, dist);
             if (pressed != null)
             {
                 nearest = ItemFollow.ProbeSkin;
@@ -1524,8 +1566,9 @@ public partial class AvatarPoseDriver
     /// <summary>Nothing of the map, the item's own colliders aside, between the item's probe box and where it goes
     /// on (<paramref name="target"/>, <paramref name="targetRot"/>), nor there: a snap past a wall put a free torch inside
     /// the scout cannon's concave mesh, where the weld then kept it (#206), and a long item's far end crossed a face its
-    /// centre missed (#295 gap 2). The line back sees faces turned away from the item, which casts skip
-    /// (queriesHitBackfaces is off); the item's own colliders kept the Scout Cannon item from ever snapping (gap 3).</summary>
+    /// centre missed (#295 gap 2), or one only its far end pressed on (b32 d5). The line back sees faces turned away
+    /// from the item, which casts skip (queriesHitBackfaces is off); the item's own colliders kept the Scout Cannon
+    /// item from ever snapping (gap 3).</summary>
     private bool SnapClear(Item item, Vector3 target, Quaternion targetRot)
     {
         var rot = item.rig.rotation;
@@ -1553,13 +1596,19 @@ public partial class AvatarPoseDriver
                 var hit = BodyHits[i];
                 if (hit.collider.transform.IsChildOf(item.transform))
                     continue;
-                // One the box only starts in (see ItemHeldBack) is passed if the item clears it at its place and the
-                // centre's line below does not cross it.
+                // One the box only starts in (see ItemHeldBack) is passed if the item clears it at its place, the
+                // centre's line below does not cross it, and the box backed off does not meet it ahead (FaceAhead).
                 if (hit.distance > 0f || RealShapeIn(item, hit.collider, target, targetRot))
                     return false;
                 grazed = true;
             }
-            if (grazed && MapOnLine(item, from, place, out _))
+            if (
+                grazed
+                && (
+                    MapOnLine(item, from, place, out _)
+                    || FaceAhead(item, from, half, rot, d / dist, dist) != null
+                )
+            )
                 return false;
             if (MapOnLine(item, place, from, out _))
                 return false;
