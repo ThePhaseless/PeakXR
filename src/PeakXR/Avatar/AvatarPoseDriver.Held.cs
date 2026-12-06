@@ -111,25 +111,36 @@ public partial class AvatarPoseDriver
         bool picked = equipPick && !EquipSettled;
         equipPick = false;
         // Only where the weld below will take it (AttachToHoldingHand declines while the arms blend back, and the
-        // game's own attach would then pull both hands to the moved item) and with nothing of the map on the way:
-        // the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that (#206).
-        if (
-            picked
-            && item != null
-            && item.rig != null
-            && armBlend.Weight >= 1f
-            && TryGetItemWorldPose(out var pos, out var rot)
-            && EquipMoveClear(item, pos, rot)
-        )
+        // game's own attach would then pull both hands to the moved item) and with nothing of the map on the centre's
+        // lines: the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that
+        // (#206). A move left undone says why (local, once per equip): the place check refused it silently (#295).
+        if (picked && item != null && item.rig != null)
         {
-            item.transform.SetPositionAndRotation(pos, rot);
-            item.rig.position = pos;
-            item.rig.rotation = rot;
-            item.rig.linearVelocity = Vector3.zero;
-            item.rig.angularVelocity = Vector3.zero;
-            if (Owner.IsLocal)
+            string why;
+            if (armBlend.Weight < 1f)
+                why = System.FormattableString.Invariant(
+                    $"the arms are still blending back (weight {armBlend.Weight:0.00})"
+                );
+            else if (!TryGetItemWorldPose(out var pos, out var rot))
+                why = "no hand pose";
+            else if (EquipMoveClear(item, pos, rot, out why))
+            {
+                var placeIn = Owner.IsLocal ? ColliderPath(PlaceBlocker(item, pos, rot)) : null;
+                item.transform.SetPositionAndRotation(pos, rot);
+                item.rig.position = pos;
+                item.rig.rotation = rot;
+                item.rig.linearVelocity = Vector3.zero;
+                item.rig.angularVelocity = Vector3.zero;
+                if (Owner.IsLocal)
+                    Plugin.Log.LogInfo(
+                        System.FormattableString.Invariant(
+                            $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's pose first, the equip had placed it for the other hand, its box at that pose in [{placeIn}], concave collider {AnyConcave(item)}"
+                        )
+                    );
+            }
+            if (why != null && Owner.IsLocal)
                 Plugin.Log.LogInfo(
-                    $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's pose first, the equip had placed it for the other hand"
+                    $"[avatar.local] {item.name} attach: left where the equip placed it: {why}"
                 );
         }
         if (StrapCarried(item) || (armBlend.Weight >= 1f && RidesGameHold(item)))
@@ -572,6 +583,8 @@ public partial class AvatarPoseDriver
         heldBackBody = null;
         heldBackRoom = float.PositiveInfinity;
         heldByBody = false;
+        heldBackInside = false;
+        heldBackGrazed = null;
         if (dist < 1e-3f)
             return false;
         var dir = toPlace / dist;
@@ -600,6 +613,16 @@ public partial class AvatarPoseDriver
             )
             {
                 heldBackRoom = 0f;
+                // In a closed shape, pressed on its inner face, when a face shuts the centre in from its place (gap 1);
+                // a centre in front of the face (the weld sinks an apple into a wall, vr.246) is only pressed.
+                if (
+                    !MapOnLine(item, centre, place, out _)
+                    && MapOnLine(item, place, centre, out var shut)
+                )
+                {
+                    heldBackInside = true;
+                    heldBackBy = shut.collider;
+                }
                 return true;
             }
         }
@@ -619,6 +642,7 @@ public partial class AvatarPoseDriver
         Collider by = null;
         bool grazed = false;
         Collider pressed = null;
+        Collider firstGrazed = null;
         for (int i = 0; i < n; i++)
         {
             var hit = BodyHits[i];
@@ -628,6 +652,8 @@ public partial class AvatarPoseDriver
             if (hit.distance <= 0f)
             {
                 grazed = true;
+                if (firstGrazed == null)
+                    firstGrazed = hit.collider;
                 if (pressed == null && RealShapeIn(item, hit.collider, target, targetRot))
                     pressed = hit.collider;
                 continue;
@@ -660,6 +686,8 @@ public partial class AvatarPoseDriver
                 by = pressed;
             }
         }
+        if (pressed == null)
+            heldBackGrazed = firstGrazed;
         if (by != null)
         {
             heldBackBy = by;
@@ -672,6 +700,7 @@ public partial class AvatarPoseDriver
         {
             heldBackBy = inside.collider;
             heldBackRoom = 0f;
+            heldBackInside = true;
             return true;
         }
         return false;
@@ -680,6 +709,17 @@ public partial class AvatarPoseDriver
     /// <summary>How far the last <see cref="ItemHeldBack"/> found the way clear of the map, metres: 0 with the item
     /// in it, unbounded for a body or a clear way. The free carry moves the item no farther in a tick.</summary>
     private float heldBackRoom;
+
+    /// <summary>The last <see cref="ItemHeldBack"/> found the item inside a closed shape, by the inside line or by an
+    /// overlap whose centre a face shuts in from its place: its only way out is its place (#295 gap 1).</summary>
+    private bool heldBackInside;
+
+    /// <summary><see cref="ItemHeldBack"/> ran this tick, for <see cref="WeldWhy"/>.</summary>
+    private bool heldBackProbed;
+
+    /// <summary>The first collider the last <see cref="ItemHeldBack"/>'s box started in that the graze rule did not
+    /// count, for <see cref="WeldWhy"/>.</summary>
+    private Collider heldBackGrazed;
 
     /// <summary>Room for the map colliders around a held item's probe box, its own among them.</summary>
     private static readonly Collider[] ProbeOverlaps = new Collider[16];
@@ -799,7 +839,7 @@ public partial class AvatarPoseDriver
                 centre.Append(centre.Length > 0 ? ", " : "").Append(ColliderPath(ProbeOverlaps[i]));
         }
         return System.FormattableString.Invariant(
-            $"gate: item held back {weldItemBlocked} (sweep {ColliderPath(heldBackBy)}, body {heldByBody}, centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone, item, false)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place, item, true)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, item box centre {at}, place {place}"
+            $"gate: item held back {weldItemBlocked} (sweep {(!heldBackProbed ? "not cast" : heldBackInside ? "inside " + ColliderPath(heldBackBy) : ColliderPath(heldBackBy))}, body {heldByBody}, grazed [{ColliderPath(heldBackGrazed)}], centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone, item, false)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place, item, true)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, item box centre {at}, place {place}"
         );
     }
 
@@ -1103,15 +1143,15 @@ public partial class AvatarPoseDriver
         // 1.3 m off its controller (#124). The arm's limit and the spring still read the probe's hit, so the arm does
         // not press during the hold and the hand cannot close under the limit and reset it. The probe is the item's
         // own collider box, its far end and its thin side alike (#295).
-        bool itemBlocked =
-            (
-                !Owner.IsLocal
-                || weldGate.ProbesHeldBack(
-                    toController - shortfall,
-                    EquipSettled,
-                    heldShiftOn && shortfall > SpringReachSlack
-                )
-            ) && ItemHeldBack(item, target, targetRot, Owner.IsLocal);
+        bool probes =
+            !Owner.IsLocal
+            || weldGate.ProbesHeldBack(
+                toController - shortfall,
+                EquipSettled,
+                heldShiftOn && shortfall > SpringReachSlack
+            );
+        heldBackProbed = probes;
+        bool itemBlocked = probes && ItemHeldBack(item, target, targetRot, Owner.IsLocal);
         bool armBlocked =
             Owner.IsLocal && toController > weldGate.Release && ReachBlocked(left, ctrlBone, item);
         // Where the item's box goes: its pivot can sit far from it (the spike's collider runs 0.08-0.70 m ahead of its
@@ -1130,16 +1170,18 @@ public partial class AvatarPoseDriver
         weldCtrlBone = ctrlBone;
         weldTarget = target;
         weldTargetRot = targetRot;
-        // A welded item in the map goes to its clear place by the free carry's Place exit this tick (#295 gap 1); the
-        // keep stays when that place is shut (#124).
+        // A welded item inside a closed shape goes to its clear place by the free carry's Place exit this tick (#295
+        // gap 1); the keep stays when that place is shut (#124). Only inside: one the weld presses into a wall reads as
+        // in the map too, and letting it go jumped vr.246's apple off its weld and case 4's torch across a slab (b29).
+        // Its gate keeps it (#17) and lets go past the keep limit.
         if (
             Owner.IsLocal
             && !weldGate.Released
             && itemBlocked
-            && heldBackRoom <= 0f
-            && ItemFollow.SnapAsks(HeldItemGap, Warped, true, 0f, placeBlocked, false)
+            && heldBackInside
+            && ItemFollow.SnapAsks(HeldItemGap, Warped, true, true, placeBlocked, false)
                 == ItemFollow.SnapProbe.Place
-            && PlaceClear(item, target, targetRot)
+            && PlaceOpen(item, target, targetRot)
         )
             weldGate.LetGo();
         // A hand change stays free until its ease ends; the rejoin then judges the arrival (#230).
@@ -1251,21 +1293,26 @@ public partial class AvatarPoseDriver
         // concave mesh's triangles (#206); once welded again, the game's Update restores Discrete. Local and peer alike.
         body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
         // Local or a peer's copy alike (#295 gap 4): an item nothing holds back snaps along a clear way, and one the
-        // world holds back leaves through its place once that is clear and reachable, in the map (a pack on its strap
-        // with no gate, #257, or any item inside a closed prop, gap 1) or past the keep limit (gap 6). That exit undoes
-        // a refused snap, so a peer needs no gate (Core ItemFollow.SnapAsks).
+        // world holds back leaves through its place once that is clear and reachable, stuck (inside a closed prop, gap
+        // 1, or in the map with no gate: a strap pack #257, a peer's copy gap 4) or past the keep limit (gap 6). That
+        // exit undoes a refused snap, so a peer needs no gate (Core ItemFollow.SnapAsks).
+        bool stuck = ItemFollow.Stuck(
+            heldBackInside,
+            ItemFollow.RidesFree(Owner.IsLocal, strap),
+            heldBackRoom
+        );
         var probe = ItemFollow.SnapAsks(
             HeldItemGap,
             Warped,
             itemBlocked,
-            heldBackRoom,
+            stuck,
             placeBlocked,
             pastKeep
         );
         if (
             probe == ItemFollow.SnapProbe.Unguarded
             || (probe == ItemFollow.SnapProbe.Way && SnapClear(item, target, targetRot))
-            || (probe == ItemFollow.SnapProbe.Place && PlaceClear(item, target, targetRot))
+            || (probe == ItemFollow.SnapProbe.Place && PlaceOpen(item, target, targetRot))
         )
         {
             if (probe == ItemFollow.SnapProbe.Place)
@@ -1278,7 +1325,7 @@ public partial class AvatarPoseDriver
                     placeLoggedAt = Time.time;
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
-                            $"[avatar.local] {item.name} was {(heldBackRoom <= 0f ? "stuck in the map" : "held back past the keep limit")} {HeldItemGap:0.00} m from its place: put there, its place is clear"
+                            $"[avatar.local] {item.name} was {(heldBackInside ? "inside a closed prop" : stuck ? "stuck in the map" : "held back past the keep limit")} {HeldItemGap:0.00} m from its place: put there, its place is clear"
                         )
                     );
                 }
@@ -1295,7 +1342,8 @@ public partial class AvatarPoseDriver
             // Held back by the map, no farther than the sweep found clear: a refused snap otherwise chased a jumped
             // target at MaxSpeed and pressed the torch through a prop's face in two ticks (#206).
             // In the map it does not move at all (room 0): a way out read from the colliders is unreliable on a
-            // concave mesh. The Place exit above takes it out once its place is clear and reachable (#295).
+            // concave mesh. The Place exit above takes it out once stuck or past the keep limit, its place clear and
+            // reachable (#295).
             body.linearVelocity = Vector3.ClampMagnitude(
                 ItemFollow.Velocity(body.position.N(), target.N(), handVelocity.N(), dt).U(),
                 itemBlocked && dt > 0f ? heldBackRoom / dt : float.PositiveInfinity
@@ -1395,7 +1443,7 @@ public partial class AvatarPoseDriver
             Vector3.Distance(body.position, target),
             Warped,
             false,
-            0f,
+            false,
             false,
             false
         );
@@ -1517,22 +1565,39 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>What <see cref="AttachAtEquip"/> asks before it moves the just-equipped item onto the picked hand's pose:
-    /// its place clear and nothing of the map on the centre's line either way. Not <see cref="SnapClear"/>'s box sweep:
-    /// a Glider's 3.1 x 2.0 m box swept up to a metre met any rock beside the holder and left the hand welded to a glider
-    /// a metre off its arm (#230).</summary>
-    private bool EquipMoveClear(Item item, Vector3 target, Quaternion targetRot)
+    /// nothing of the map on the centre's line either way, the item's own colliders skipped (#295 gap 3), and
+    /// <paramref name="why"/> names the line that refused. Not <see cref="SnapClear"/>'s box sweep: a Glider's
+    /// 3.1 x 2.0 m box swept up to a metre met any rock beside the holder and left the hand welded to a glider a metre
+    /// off its arm (#230). Not the place check either: the Glider's hull lies in the beach ground at the hand's pose, and
+    /// that refusal left the weld to put the hand on it 1.03 m away (#230, b29). The game's own push off terrain is one
+    /// ray (CharacterItems.cs:707-713), so lines both ways keep that push (#206).</summary>
+    private bool EquipMoveClear(Item item, Vector3 target, Quaternion targetRot, out string why)
     {
+        why = null;
         ProbeBox(item, item.rig.position, item.rig.rotation, out var from, out _);
         var place = PlaceCentre(item, target, targetRot);
-        return !MapOnLine(item, from, place, out _)
-            && !MapOnLine(item, place, from, out _)
-            && PlaceClear(item, target, targetRot);
+        if (MapOnLine(item, from, place, out var hit))
+        {
+            why = "the line to the hand's pose meets " + ColliderPath(hit.collider);
+            return false;
+        }
+        if (MapOnLine(item, place, from, out hit))
+        {
+            why = "the line back from the hand's pose meets " + ColliderPath(hit.collider);
+            return false;
+        }
+        return true;
     }
 
     /// <summary>Nothing of the map but the item's own colliders in the item on (<paramref name="target"/>,
     /// <paramref name="targetRot"/>), its probe box as the broad phase and <see cref="RealShapeIn"/> as the narrow one:
     /// where a held-back item may be put (#257, #295).</summary>
-    private bool PlaceClear(Item item, Vector3 target, Quaternion targetRot)
+    private bool PlaceClear(Item item, Vector3 target, Quaternion targetRot) =>
+        PlaceBlocker(item, target, targetRot) == null;
+
+    /// <summary>The first map collider, not the item's own, the item sinks into on (<paramref name="target"/>,
+    /// <paramref name="targetRot"/>), else null: <see cref="PlaceClear"/>'s test, naming what shuts the place.</summary>
+    private Collider PlaceBlocker(Item item, Vector3 target, Quaternion targetRot)
     {
         ProbeBox(item, target, targetRot, out var centre, out var half);
         int n = Physics.OverlapBoxNonAlloc(
@@ -1549,13 +1614,51 @@ public partial class AvatarPoseDriver
                 !ProbeOverlaps[i].transform.IsChildOf(item.transform)
                 && RealShapeIn(item, ProbeOverlaps[i], target, targetRot)
             )
-                return false;
+                return ProbeOverlaps[i];
         }
-        return true;
+        return null;
+    }
+
+    /// <summary><see cref="PlaceClear"/> for the Place exits, naming what shuts the place at most once a second
+    /// (local): that refusal was silent (#295).</summary>
+    private bool PlaceOpen(Item item, Vector3 target, Quaternion targetRot)
+    {
+        var shut = PlaceBlocker(item, target, targetRot);
+        if (shut == null)
+            return true;
+        if (Owner.IsLocal && Time.time - placeShutLoggedAt >= 1f)
+        {
+            placeShutLoggedAt = Time.time;
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] {item.name} stays: its place is in [{ColliderPath(shut)}], {HeldItemGap:0.00} m off"
+                )
+            );
+        }
+        return false;
+    }
+
+    /// <summary>Any of the item's colliders is a concave mesh, where <see cref="RealShapeIn"/> cannot test and reads
+    /// the item in whatever its box overlaps. Logs only.</summary>
+    private static bool AnyConcave(Item item)
+    {
+        foreach (var col in item.colliders)
+        {
+            // Unity's null: a destroyed collider still passes the C# type test, and reading it throws.
+            if (col == null)
+                continue;
+            if (col is MeshCollider { convex: false })
+                return true;
+        }
+        return false;
     }
 
     /// <summary>When the Place exit last logged (game time).</summary>
     private float placeLoggedAt = float.NegativeInfinity;
+
+    /// <summary>When <see cref="PlaceOpen"/> last logged a shut place (game time): its own, so it never swallows a Place
+    /// exit's line.</summary>
+    private float placeShutLoggedAt = float.NegativeInfinity;
 
     /// <summary>A free item's trace line repeats only once its gap or the hand's lag moved this far (m).</summary>
     private const float FreeLogStep = 0.05f;

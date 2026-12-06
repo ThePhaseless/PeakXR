@@ -617,7 +617,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: true,
                 itemBlocked: true,
-                room: 0f,
+                stuck: false,
                 placeBlocked: true,
                 pastKeep: false
             )
@@ -628,7 +628,7 @@ public class ItemFollowTests
                 ItemFollow.SnapGap,
                 warped: true,
                 itemBlocked: true,
-                room: 0f,
+                stuck: false,
                 placeBlocked: true,
                 pastKeep: false
             )
@@ -645,7 +645,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: false,
-                room: 0f,
+                stuck: false,
                 placeBlocked: false,
                 pastKeep: false
             )
@@ -656,26 +656,92 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: true,
-                room: 0.02f,
+                stuck: ItemFollow.Stuck(inside: false, ridesFree: true, room: 0.02f),
                 placeBlocked: false,
                 pastKeep: false
             )
+        );
+    }
+
+    [Fact]
+    public void AWeldedItemPressedOnAWallStaysWelded()
+    {
+        // vr.246 (b29): the weld pressed the apple into a wall, room 0 read as in the map, and it jumped off its weld.
+        Assert.False(ItemFollow.Stuck(inside: false, ridesFree: false, room: 0f));
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: false,
+                itemBlocked: true,
+                stuck: false,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
+    [Fact]
+    public void ATorchPulledIntoASlabNeverJumpsAcrossIt()
+    {
+        // #295 case 4 (b29): a torch dragged into a slab above its centre was put on its place past the slab.
+        Assert.False(ItemFollow.Stuck(inside: false, ridesFree: false, room: 0f));
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.25f,
+                warped: false,
+                itemBlocked: true,
+                stuck: false,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
+    [Fact]
+    public void AnItemInsideAClosedPropIsStuckWhateverItsRoom()
+    {
+        // #295 gap 1: pressed on the prop's inner face, its only way out is its place.
+        Assert.True(ItemFollow.Stuck(inside: true, ridesFree: false, room: 0f));
+        Assert.True(ItemFollow.Stuck(inside: true, ridesFree: false, room: 0.2f));
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: false,
+                itemBlocked: true,
+                stuck: true,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
+    [Fact]
+    public void AnItemWithNoGateInTheMapIsStuck()
+    {
+        // A strap pack (#257) or a peer's copy (#295 gap 4) has no weld gate to bring it out of a rock.
+        Assert.True(ItemFollow.Stuck(inside: false, ridesFree: true, room: 0f));
+        Assert.False(ItemFollow.Stuck(inside: false, ridesFree: true, room: 0.05f));
+        Assert.False(
+            ItemFollow.Stuck(inside: false, ridesFree: true, room: float.PositiveInfinity)
         );
     }
 
     [Theory]
     [InlineData(0.1f)]
     [InlineData(0.5f)]
-    public void AnItemInTheMapGoesToItsClearPlaceAtAnyGap(float gap)
+    public void AStuckItemGoesToItsClearPlaceAtAnyGap(float gap)
     {
-        // #295 gap 1: room 0 gives no velocity, so an item inside a prop would press on its inner face for good.
+        // #295 gap 1: an item inside a prop gets no velocity at room 0 and would press on its inner face for good.
         Assert.Equal(
             ItemFollow.SnapProbe.Place,
             ItemFollow.SnapAsks(
                 gap,
                 warped: false,
                 itemBlocked: true,
-                room: 0f,
+                stuck: true,
                 placeBlocked: false,
                 pastKeep: false
             )
@@ -683,9 +749,9 @@ public class ItemFollowTests
     }
 
     [Theory]
-    [InlineData(0f)]
-    [InlineData(float.PositiveInfinity)]
-    public void AnItemWhosePlaceIsShutNeverJumps(float room)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnItemWhosePlaceIsShutNeverJumps(bool stuck)
     {
         // The far side of a fence or a rock fin is clear (#124); unbounded room is another player's body (#119).
         Assert.Equal(
@@ -694,7 +760,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: true,
-                room,
+                stuck,
                 placeBlocked: true,
                 pastKeep: true
             )
@@ -711,7 +777,7 @@ public class ItemFollowTests
                 0.75f,
                 warped: false,
                 itemBlocked: true,
-                room: 0.05f,
+                stuck: false,
                 placeBlocked: false,
                 pastKeep: true
             )
@@ -727,7 +793,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: true,
-                room: 0.05f,
+                stuck: false,
                 placeBlocked: false,
                 pastKeep: false
             )
@@ -743,7 +809,7 @@ public class ItemFollowTests
                 ItemFollow.SnapGap,
                 warped: false,
                 itemBlocked: false,
-                room: 0f,
+                stuck: false,
                 placeBlocked: false,
                 pastKeep: false
             )
@@ -760,7 +826,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: true,
-                room: 0f,
+                stuck: ItemFollow.Stuck(inside: false, ridesFree: true, room: 0f),
                 placeBlocked: false,
                 pastKeep: false
             )
@@ -779,7 +845,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: true,
-                room,
+                stuck: ItemFollow.Stuck(inside: false, ridesFree: true, room),
                 placeBlocked: false,
                 pastKeep: false
             )
@@ -795,7 +861,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: false,
-                room: 0f,
+                stuck: false,
                 placeBlocked: false,
                 pastKeep: false
             )
@@ -813,7 +879,7 @@ public class ItemFollowTests
                 0.5f,
                 warped: false,
                 itemBlocked: true,
-                room: 0f,
+                stuck: true,
                 placeBlocked: true,
                 pastKeep: false
             )

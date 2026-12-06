@@ -198,6 +198,14 @@ public static class ItemFollow
     public static bool StrapWaitsOnWeld(bool strap, bool free, float arms) =>
         strap && !free && arms < 1f;
 
+    /// <summary>The held-back item has no way back but its place: it is <paramref name="inside"/> a closed shape
+    /// (#295 gap 1), or in the map (<paramref name="room"/> 0) with no weld gate to bring it away, a strap pack (#257)
+    /// or a peer's copy (gap 4), as <paramref name="ridesFree"/>. A gated item pressed into a wall is not stuck: its
+    /// gate keeps it as vanilla does (#17). Letting the weld go there jumped vr.246's apple off its weld and case 4's
+    /// torch across a slab (b29).</summary>
+    public static bool Stuck(bool inside, bool ridesFree, float room) =>
+        inside || (ridesFree && room <= 0f);
+
     /// <summary>What must be clear before a free item is put in its place at once
     /// (<see cref="SnapAsks"/>).</summary>
     public enum SnapProbe
@@ -211,20 +219,20 @@ public static class ItemFollow
         /// <summary>Snap when nothing of the map lies between the item and its place.</summary>
         Way,
 
-        /// <summary>Snap when the place itself is clear of the map: a held-back item's way out (#295).</summary>
+        /// <summary>Snap when the place itself is clear of the map: a stuck or past-keep held-back item's way out
+        /// (#295).</summary>
         Place,
     }
 
     /// <summary>Which probe decides the snap of a free item <paramref name="gap"/> from its place, local or a peer's
     /// copy alike (#295 gap 4: a peer's copy snapped unguarded). A <paramref name="warped"/> item snaps unguarded past
     /// <see cref="SnapGap"/>, and an item nothing holds back snaps there along a clear way (#206). One the world holds
-    /// back goes to its place, if that is clear, when it is in the map (<paramref name="room"/> 0: no velocity, so it
+    /// back goes to its place, if that is clear, when it is <paramref name="stuck"/> (no velocity gets it out, so it
     /// would press on a prop's inner face for good, gap 1) or <paramref name="pastKeep"/> (resting at a wall the gate
     /// would rejoin its hand to in a loop, gap 6), at any gap; otherwise it stays for its weld gate. Never with its
     /// place shut off (<paramref name="placeBlocked"/>): the far side of a fence or a rock fin is clear, so a hand
     /// reached 0.3 m through one took the item with it (#124), and another player's body is in the way (#119).</summary>
-    /// <param name="room">How far the sweep found the way clear, metres; read only with
-    /// <paramref name="itemBlocked"/>.</param>
+    /// <param name="stuck">See <see cref="Stuck"/>; read only with <paramref name="itemBlocked"/>.</param>
     /// <param name="placeBlocked">Terrain between the shoulder and the item's place either way, or a body in the
     /// sweep, as <see cref="WeldGate.Update"/> takes it.</param>
     /// <param name="pastKeep">The item lags its place past <see cref="WeldGate.KeepLag"/> beyond the arm's
@@ -233,14 +241,14 @@ public static class ItemFollow
         float gap,
         bool warped,
         bool itemBlocked,
-        float room,
+        bool stuck,
         bool placeBlocked,
         bool pastKeep
     ) =>
         warped ? (Snaps(gap) ? SnapProbe.Unguarded : SnapProbe.None)
         : !itemBlocked ? (Snaps(gap) ? SnapProbe.Way : SnapProbe.None)
         : placeBlocked ? SnapProbe.None
-        : room <= 0f || pastKeep ? SnapProbe.Place
+        : stuck || pastKeep ? SnapProbe.Place
         : SnapProbe.None;
 
     /// <summary>What every held-item probe shrinks the item's collider box by on each side, metres: Unity's default
