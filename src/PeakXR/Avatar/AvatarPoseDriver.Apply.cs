@@ -440,10 +440,11 @@ public partial class AvatarPoseDriver
     /// <summary>
     /// Local player only (a remote body follows the network): while the lean bends the avatar, or the body's heading
     /// turns past <see cref="BodyHold.SwingSpeed"/> (a body turn or a snap), on free ground (<see cref="HoldGate"/>),
-    /// <see cref="BodyHold"/> pulls the ragdoll's mass centre back to where the lean or turn started, with the same
-    /// acceleration on every part (<c>Bodypart.AddForce</c>, Bodypart.cs:262, applied in the movement loop,
-    /// Bodypart.cs:286), so the pose is untouched. Once per <c>Time.fixedTime</c>: the <c>ConfigureIK</c> postfix also
-    /// runs inside <c>CharacterItems.Equip</c>'s manual <c>CharacterRagdoll.FixedUpdate</c> (CharacterItems.cs:606, :619;
+    /// <see cref="BodyHold"/> pulls the ragdoll's mass centre (every part but the controller-driven elbows and hands,
+    /// <see cref="IsArmEnd"/>, #299) back to where the lean or turn started, with the same acceleration on every part
+    /// (<c>Bodypart.AddForce</c>, Bodypart.cs:262, applied in the movement loop, Bodypart.cs:286), so the pose is
+    /// untouched. Once per <c>Time.fixedTime</c>: the <c>ConfigureIK</c> postfix also runs inside
+    /// <c>CharacterItems.Equip</c>'s manual <c>CharacterRagdoll.FixedUpdate</c> (CharacterItems.cs:606, :619;
     /// CharacterRagdoll.cs:170), which would step the spring twice in one tick. The anchor moves by the pivot pieces that
     /// landed since the last step (<see cref="BodyHold.Shift"/>), so the hold pulls none back.
     /// </summary>
@@ -466,8 +467,12 @@ public partial class AvatarPoseDriver
         float mass = 0f;
         for (int i = 0; i < parts.Count; i++)
         {
-            var body = parts[i] != null ? parts[i].Rig : null;
-            if (body == null)
+            var part = parts[i];
+            var body = part != null ? part.Rig : null;
+            // The elbows and hands follow the controllers (PeakXR's pose, and the lean's LegShift leaves them out too):
+            // their move is no body travel. The equip's SnapToAnimation (CharacterItems.cs:605-621, Bodypart.cs:155-169)
+            // teleported lagging arms 0.08-0.13 m at rest and the hold gave up (#299).
+            if (body == null || IsArmEnd(part.partType))
                 continue;
             sum += body.worldCenterOfMass * body.mass;
             momentum += body.linearVelocity * body.mass;
@@ -511,7 +516,9 @@ public partial class AvatarPoseDriver
                 parts[i].AddForce(accel, ForceMode.Acceleration);
     }
 
-    private static bool IsArmEnd(BodypartType t) =>
+    /// <summary>The elbows and hands, which follow the controllers: left out of the lean's balance and of the body
+    /// hold's centre (<see cref="HoldBody"/>, <c>AvatarPatches.Pivot.TurnShift</c>).</summary>
+    internal static bool IsArmEnd(BodypartType t) =>
         t
             is BodypartType.Elbow_L
                 or BodypartType.Elbow_R
@@ -866,9 +873,9 @@ public partial class AvatarPoseDriver
     /// ragdoll follows it. The tail (physics time, queued pieces, L, the lean offset, the bend P would have asked, the
     /// held item's gap and the feet's height) shows per step through a snap whether the bend follows the lean offset
     /// alone, and tells a foot lift from the bend snapping back apart from one from the item's weld. The last fields
-    /// (the mass centre with a welded item, which the rigid turn keeps, the parts-only centre the hold holds, and the
-    /// pivot's cumulative applied pieces, turn shift and landed sum, all world level) read against lean-view's drawn
-    /// root locate where the root drifts from the centre through a turn.</summary>
+    /// (the mass centre with a welded item, which the rigid turn keeps, the parts-only centre, the pivot's cumulative
+    /// applied pieces, turn shift and landed sum, and the centre the hold holds, without the arm ends, all world
+    /// level) read against lean-view's drawn root locate where the root drifts from the centre through a turn.</summary>
     private void TraceLean(Vector3 want, Vector3 forward)
     {
         var c = Owner;
@@ -896,8 +903,9 @@ public partial class AvatarPoseDriver
             parts != null && parts.TryGetValue(BodypartType.Foot_R, out var footR) && footR != null
                 ? footR.Rig.position.y
                 : float.NaN;
-        // Mass centres as HoldBody sums them. RigDriver.ViewRoot is not read here: its cache is keyed on the frame,
-        // so a physics-step call would hand that frame's later readers a stale pose.
+        // Every part's mass centre, with and without the welded item (HoldBody's own, without the arm ends, is
+        // hold-centre). RigDriver.ViewRoot is not read here: its cache is keyed on the frame, so a physics-step call
+        // would hand that frame's later readers a stale pose.
         var centreSum = Vector3.zero;
         float centreMass = 0f;
         var partList = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;

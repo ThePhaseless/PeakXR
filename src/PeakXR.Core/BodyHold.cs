@@ -17,8 +17,8 @@ namespace PeakXR.Core;
 /// has not seen yet; and each lean gets at most <see cref="Budget"/> of correction
 /// and <see cref="MaxAfterLean"/> seconds after it. A body turn's episode (until <see cref="MaxAfterLean"/> after its last
 /// swing) spends no budget and gets the higher <see cref="SwingMaxAccel"/> and <see cref="SwingKickAccel"/>, and the kick
-/// test leaves out the hold's own push and the steady drive its integral holds. A landed pivot piece (and a welded item's
-/// rigid-turn shift) jolts the body too: <see cref="Shift"/> gives it the same <see cref="BendSettleSeconds"/> as a
+/// test leaves out the hold's own push and the steady drive its integral holds. A landed pivot piece (and a rigid turn's
+/// shift of the held centre) jolts the body too: <see cref="Shift"/> gives it the same <see cref="BendSettleSeconds"/> as a
 /// fast bend, so the pivot's own step never reads as a kick.
 /// </summary>
 public sealed class BodyHold
@@ -107,7 +107,7 @@ public sealed class BodyHold
     float _sinceBend = Never;
 
     /// <summary>Bend rate (deg/s) below which the bend counts as steady, and the seconds after a faster bend or a
-    /// nonzero <see cref="Shift"/> (a landed piece, a welded item's rigid-turn shift) during which a jolt is not taken
+    /// nonzero <see cref="Shift"/> (a landed piece, a rigid turn's shift of the held centre) during which a jolt is not taken
     /// for an outside force.</summary>
     public float BendRateQuiet = 20f;
 
@@ -168,8 +168,8 @@ public sealed class BodyHold
     }
 
     /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on this step, before the centre the next <see cref="Update"/> reads: the anchor moves
-    /// with it, so the hold pulls none of it back. A nonzero shift (a landed piece, or a rigid turn with
-    /// a welded item) also restarts the <see cref="BendSettleSeconds"/> window, holding or not: the step's own jolt is
+    /// with it, so the hold pulls none of it back. A nonzero shift (a landed piece, or a rigid turn
+    /// that moves the held centre) also restarts the <see cref="BendSettleSeconds"/> window, holding or not: the step's own jolt is
     /// no outside kick, which would start the <see cref="Cooldown"/> and keep the hold from arming.</summary>
     public void Shift(Vector2 piece)
     {
@@ -179,7 +179,8 @@ public sealed class BodyHold
             Anchor += piece;
     }
 
-    /// <param name="centre">Horizontal mass centre (x, z).</param>
+    /// <param name="centre">Horizontal mass centre (x, z) of the parts but the controller-driven arm ends (the
+    /// caller's choice, #299).</param>
     /// <param name="velocity">Its horizontal velocity.</param>
     /// <param name="leaning">The avatar is bent by the lean this tick.</param>
     /// <param name="free"><see cref="HoldGate.Free"/>: nothing but the lean is moving the body.</param>
@@ -256,7 +257,16 @@ public sealed class BodyHold
             // Snaps a second apart keep one episode alive, and each turn's creep spends about 5 of the budget
             // (vr.311); a give-up holds through later turns of the episode.
             if (freshSwing && !GaveUp)
+            {
+                // A faded push let the creep settle the body off the anchor on purpose: the turn holds it from where it is
+                // (vr.310: 0.117 m off, read as a give-up on the old anchor, #299).
+                if (Holding && _spent > Budget - FadeBudget)
+                {
+                    Anchor = centre;
+                    _integral = Vector2.Zero;
+                }
                 _spent = 0f;
+            }
             _sinceLean = 0f;
         }
         else if (_sinceLean < Never)

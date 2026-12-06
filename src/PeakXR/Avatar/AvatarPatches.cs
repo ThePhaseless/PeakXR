@@ -603,7 +603,7 @@ internal static class AvatarPatches
         /// <summary>Every piece applied so far (level world metres, cumulative): the ledger books it.</summary>
         internal static Vector3 Applied => Pivot.Level(Pivot.Queue.Applied);
 
-        /// <summary><see cref="Applied"/> plus the rigid turns' shift of the parts-only mass centre
+        /// <summary><see cref="Applied"/> plus the rigid turns' shift of the mass centre the hold holds
         /// (<see cref="Pivot.TurnShift"/>): what <see cref="BodyHold.Shift"/> moves the hold's anchor by. This step's
         /// piece counts at once: the mass centre the hold sums later in the same <c>CharacterRagdoll.FixedUpdate</c>
         /// already holds it, for a <c>MovePosition</c> piece as for a direct-written turn. Handed over a step late, the
@@ -938,13 +938,15 @@ internal static class AvatarPatches
             return null;
         }
 
-        /// <summary>The rigid turns' cumulative level shift of the parts-only mass centre, which
-        /// <see cref="BodyHold"/> holds: the turn keeps the parts-plus-item centre, so the parts' own centre moves when
-        /// an item is welded. A lower turn keeps the lower parts' own centre, so it adds nothing.</summary>
+        /// <summary>The rigid turns' cumulative level shift of the mass centre <see cref="BodyHold"/> holds, every part
+        /// but the arm ends (<see cref="AvatarPoseDriver.IsArmEnd"/>): the turn keeps the parts-plus-item centre, so the
+        /// held centre moves whenever the arm ends or a welded item sit off it. Unbooked, every snap read the arms'
+        /// swing round as offset (#299). A slope snap's leg pose (<see cref="PoseLegs"/>) adds what its recentre leaves
+        /// on the held centre. A lower turn keeps the lower parts' own centre, so it adds nothing.</summary>
         internal static System.Numerics.Vector2 TurnShift { get; private set; }
 
         /// <summary>Physics steps the rigid turn (a rig turn's) wrote the pose on: the self-test's turn counts, which
-        /// <see cref="TurnShift"/> cannot give, as it moves only with a welded item.</summary>
+        /// <see cref="TurnShift"/> cannot give.</summary>
         internal static int RigidTurns { get; private set; }
 
         /// <summary>Physics steps the lower turn (<see cref="TurnLower"/>, the hips' own change) wrote the pose on.</summary>
@@ -1309,6 +1311,8 @@ internal static class AvatarPatches
             var own = Vector3.zero;
             var momentum = Vector3.zero;
             float ownMass = 0f;
+            var held = Vector3.zero;
+            float heldMass = 0f;
             for (int i = 0; i < parts.Count; i++)
             {
                 var body = parts[i] != null ? parts[i].Rig : null;
@@ -1317,6 +1321,11 @@ internal static class AvatarPatches
                 own += body.worldCenterOfMass * body.mass;
                 momentum += body.linearVelocity * body.mass;
                 ownMass += body.mass;
+                if (!AvatarPoseDriver.IsArmEnd(parts[i].partType))
+                {
+                    held += body.worldCenterOfMass * body.mass;
+                    heldMass += body.mass;
+                }
             }
             var all = own;
             float allMass = ownMass;
@@ -1357,11 +1366,11 @@ internal static class AvatarPatches
                 );
                 return false;
             }
-            if (ownMass > 0f)
+            if (heldMass > 0f)
             {
-                own /= ownMass;
+                held /= heldMass;
                 TurnShift += BodyPivot.TurnAbout(
-                    new System.Numerics.Vector2(own.x, own.z),
+                    new System.Numerics.Vector2(held.x, held.z),
                     centre,
                     degrees
                 );
@@ -1642,8 +1651,9 @@ internal static class AvatarPatches
         /// parts turn by the pose's change of their rotation. The parts' positions are the leg's joints, so the leg
         /// stands in the new facing's shape where the foot was written, within that leftover. The level mass moment
         /// of the six parts' mass centres (the foot's turns with it, though its joint stays) is then taken back from every part and the held item, along the ground
-        /// (<see cref="BodyPivot.Recentre"/>; the parts' own centre, as the hold sums it, so a welded item rides
-        /// along uncounted): the hold summed the mass centre before this
+        /// (<see cref="BodyPivot.Recentre"/>; every part's own centre, as the drawn root sums it, so a welded item rides
+        /// along uncounted; what that leaves on the hold's centre, without the arm ends, goes to <see cref="TurnShift"/>,
+        /// #299): the hold summed the mass centre before this
         /// (<c>AvatarPoseDriver.HoldBody</c>, in the <c>ConfigureIK</c> postfix) and would pull the body back by the
         /// shift on the next step, and the drawn root is that centre (I15 read 0.010 m off the pieces after a 180 on
         /// the 30 degree slab). Nothing on level ground, where the feet take the hip's height, and nothing for a
@@ -1654,25 +1664,39 @@ internal static class AvatarPatches
             if (legsTurnedAt != Time.fixedTime || legsOf != c)
                 return;
             legsTurnedAt = float.NaN;
-            // The parts' mass centres, as the hold and the ledger sum them: a part that only turns (the foot) moves
-            // its centre too, which its joint's move does not show.
+            // The parts' mass centres, as the ledger sums them: a part that only turns (the foot) moves its centre too,
+            // which its joint's move does not show.
             var before = LegMoment();
             PoseLeg(legL);
             PoseLeg(legR);
             var moment = LegMoment() - before;
             var parts = c.refs.ragdoll.partList;
             float mass = 0f;
+            // The hold's centre (AvatarPoseDriver.HoldBody): every part but the arm ends, and of those the ones that move.
+            float heldMass = 0f;
+            float heldMoving = 0f;
             for (int i = 0; i < parts.Count; i++)
             {
                 var body = parts[i] != null ? parts[i].Rig : null;
+                if (body == null)
+                    continue;
+                bool held = !AvatarPoseDriver.IsArmEnd(parts[i].partType);
+                if (held)
+                    heldMass += body.mass;
                 // As the offset below: a kinematic part does not take it, so it is not in the centre it keeps.
-                if (body != null && !body.isKinematic)
-                    mass += body.mass;
+                if (body.isKinematic)
+                    continue;
+                mass += body.mass;
+                if (held)
+                    heldMoving += body.mass;
             }
             var back = BodyPivot.Recentre(moment, mass);
             poseShift = -back;
             if (back == System.Numerics.Vector2.Zero)
                 return;
+            // The held centre's move (the legs' moment plus the held moving parts' way back, over the held mass, about a
+            // third of the way back): booked like a rigid turn's shift, so the hold's anchor moves with it.
+            TurnShift += (moment + back * heldMoving) / heldMass;
             var offset = new Vector3(back.X, BodyPivot.SlopeY(back, turnNormal), back.Y);
             for (int i = 0; i < parts.Count; i++)
             {
