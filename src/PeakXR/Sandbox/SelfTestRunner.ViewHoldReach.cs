@@ -72,9 +72,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.318-view-hold-reach</c>, on a level stand (as vr.311), empty handed. First both hands behind the back, so
-    /// (a)'s recenter resets the hold with the arms folded back, as #285's red had the left arm (#297). (a) The head
-    /// and hands 0.12 m forward (<see cref="HeadForDebt"/>, inside the band: no walk), held 1.5 s, then a recenter: for
+    /// <c>vr.318-view-hold-reach</c>, on a level stand (as vr.311), empty handed. (a) The head and hands 0.12 m forward
+    /// (<see cref="HeadForDebt"/>, inside the band: no walk), held 1.5 s, then both hands behind the back, so the
+    /// recenter resets the hold with the arms folded back, as #285's red had the left arm (#297), then a recenter: for
     /// 1.5 s from its switch the view's largest judged step is at most <see cref="StanceJudges.I1FrameStep"/>. A
     /// recenter rode the body's settle for the hold's 0.3 s engage, through the fade-in (#290); not reproduced on the
     /// rig, so a green (a) proves nothing alone, and <c>(a) no settle seen</c> notes a drawn root that moved under
@@ -91,8 +91,8 @@ internal sealed partial class SelfTestRunner
     /// 0.25 s 0.085 m, which the lean took; the right one in a frame 0.068-0.077 m, red on master with #290's cause
     /// (<c>no lean view hold on</c>, 0.0024-0.0075 m) when the debt stays flat, green when the lean takes the excess,
     /// which the check reads as no case. Judging the root less the debt against the deadband past the held offset's
-    /// length read two of four fixed runs as no case (the offset reached 0.060 m). Behind the back with the head forward in (a) the body bows: I1-height read
-    /// 0.031-0.033 m against 0.030 m in half the runs, on both builds. The arms and the item move the mass centre with
+    /// length read two of four fixed runs as no case (the offset reached 0.060 m). Behind the back through (a)'s head-forward hold the body bowed: I1-height read
+    /// 0.031-0.033 m against 0.030 m in half the runs, on both builds (b28), so the hands go back only after it. The arms and the item move the mass centre with
     /// no body travel; before #290's fix the hold carried the move past its deadband into the view (#285's run:
     /// 0.0041 m from a 0.062 m root jump). Both under <c>vr.318</c>; each names the worst visible frame and the hold's
     /// gate there. Then I4's baseline retaken with the apple held.
@@ -122,19 +122,6 @@ internal sealed partial class SelfTestRunner
         var level = LevelNow();
         var forward = level * Vector3.forward;
         ScriptHead(home, level);
-        // Both hands behind the back (past BehindBack's full depth, above its drop's fade, rotations kept), so (a)'s
-        // recenter resets the hold with the arms folded back, as #285's red had the left arm when a warp reset it
-        // (#297). A second recenter before (b) instead left the body hold armed or the lean taking the reach (b28).
-        yield return TcHandsTo(
-            (
-                home + level * new Vector3(-0.12f, -0.70f, -0.32f),
-                scriptLeft.Rotation,
-                home + level * new Vector3(0.12f, -0.70f, -0.32f),
-                scriptRight.Rotation
-            ),
-            0.6f
-        );
-        yield return Wait(1f);
         var hands = HandsNow();
         var fails = new List<string>();
         var held = forward * HeadForDebt(0.12f);
@@ -145,6 +132,20 @@ internal sealed partial class SelfTestRunner
         // (a) A recenter with the head off the body.
         yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
         yield return Wait(1.5f);
+        // Then both hands behind the back (past BehindBack's full depth, above its drop's fade, rotations kept), so the
+        // recenter resets the hold with the arms folded back, as #285's red had the left arm when a warp reset it
+        // (#297). Only now: held through the head-forward 1.5 s the body bowed and I1-height read 0.031-0.033 m
+        // against 0.030 m (b28). A second recenter before (b) instead left the body hold armed or the lean taking the
+        // reach (b28).
+        yield return TcHandsTo(
+            (
+                home + held + level * new Vector3(-0.12f, -0.70f, -0.32f),
+                scriptLeft.Rotation,
+                home + held + level * new Vector3(0.12f, -0.70f, -0.32f),
+                scriptRight.Rotation
+            ),
+            0.6f
+        );
         var a = StanceSampler.Open();
         bool recentered = false;
         Action onRecenter = () => recentered = true;
