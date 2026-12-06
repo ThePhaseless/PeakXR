@@ -242,6 +242,19 @@ public static class ItemFollow
         : strap && room <= 0f && !placeBlocked ? SnapProbe.Place
         : SnapProbe.None;
 
+    /// <summary>What every held-item probe shrinks the item's collider box by on each side, metres: Unity's default
+    /// contact offset, so an item resting on a wall does not read as in it (#295).</summary>
+    public const float ProbeSkin = 0.01f;
+
+    /// <summary>Smallest half-extent of the probe box, metres, so a thin item's probe never collapses.</summary>
+    public const float ProbeMin = 0.005f;
+
+    /// <summary>The probe box's half-extents from the item's own collider box <paramref name="half"/>: its real
+    /// extent, where the old renderer-bounds sphere missed a long item's far end and read a wall a turned thin one
+    /// only grazed (#295 gaps 2 and 5).</summary>
+    public static Vector3 ProbeHalf(Vector3 half) =>
+        Vector3.Max(half - new Vector3(ProbeSkin), new Vector3(ProbeMin));
+
     /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
     /// (<see cref="HeldBackReach"/>) and the ghost hand shows the controller. A welded item, and a pack on its
     /// <paramref name="strap"/>, which rides <paramref name="free"/> but hangs from that hand all the same (#257).</summary>

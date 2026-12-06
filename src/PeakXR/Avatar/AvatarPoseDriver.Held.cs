@@ -398,6 +398,9 @@ public partial class AvatarPoseDriver
     /// step, which logs for itself.</summary>
     internal void LetGoForSelfTest() => weldGate.LetGo();
 
+    /// <summary>Self-test (vr.509): snaps of the free carry so far.</summary>
+    internal int SnapCount { get; private set; }
+
     /// <summary>The weld's anchor on the <paramref name="left"/> hand body: the item's grip out along the shoulder
     /// to <paramref name="bone"/> line by what the arm cannot reach (Core <see cref="ArmReach.HeldShift"/>, #23), so the
     /// item sits on its controller and the drawn arm stretched to it holds it (<see cref="DrawnHands"/>). Eased out
@@ -1099,6 +1102,7 @@ public partial class AvatarPoseDriver
                 );
             }
             // Too far to chase: put it in its place, moving with the hand.
+            SnapCount++;
             body.position = target;
             body.rotation = targetRot;
             body.linearVelocity = handVelocity;

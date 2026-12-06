@@ -255,7 +255,12 @@ internal static class ItemGrabShape
     }
 
     /// <summary>The item-frame box of the item's enabled solid colliders on active objects.</summary>
-    private static bool ColliderBox(Item item, Matrix4x4 toItem, out NVector3 min, out NVector3 max)
+    internal static bool ColliderBox(
+        Item item,
+        Matrix4x4 toItem,
+        out NVector3 min,
+        out NVector3 max
+    )
     {
         min = new NVector3(float.PositiveInfinity);
         max = new NVector3(float.NegativeInfinity);
