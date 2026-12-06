@@ -65,6 +65,10 @@ internal sealed partial class SelfTestRunner
     /// face moved each foot 0.4 m along the slope and the game lifted the downhill one 0.1 m (I5, I15, I17).</summary>
     const float LevelTilt = 3f;
 
+    /// <summary>Mean hand-to-target error (m) after a <see cref="LevelStand"/> warp that fails setup as a folded arm.
+    /// b25 g3: a folded left arm read 0.86-0.95 m from its controller, a resting one 0.18 m.</summary>
+    const float MaxStandHandOff = 0.3f;
+
     /// <summary>Tilt (deg) of the stand: the game's ground normal (<c>CharacterData.groundNormal</c>, CharacterData.cs:66)
     /// and four down-rays 0.2 m around the feet (<see cref="Slope"/>), whichever is steepest.</summary>
     static float StandTilt(Character c)
@@ -83,7 +87,9 @@ internal sealed partial class SelfTestRunner
     /// <see cref="TestSlope"/> slab (removed after the step, or by <see cref="RemoveTestSlab"/>), each warp waited out to
     /// 2.2 s for the pivot's warp gate. Notes the stand's tilt, and <c>stand not level</c> when none was. With
     /// <paramref name="naturalGround"/> false it skips the home spot and open ground and only builds the slab, so a step
-    /// that has already turned keeps its heading and a stand measured after its own pivot.</summary>
+    /// that has already turned keeps its heading and a stand measured after its own pivot. After a stand that warped,
+    /// with scripted hands, arms tracked and nothing held, it samples the arms for 1 s and fails setup when a hand stays
+    /// over <see cref="MaxStandHandOff"/> off its target: an arm the warp left folded (#297).</summary>
     IEnumerator LevelStand(
         Character c,
         VRRig rig,
@@ -128,6 +134,42 @@ internal sealed partial class SelfTestRunner
             }
             else
                 RemoveTestSlab();
+        }
+        var driver = AvatarPoseDriver.Of(c);
+        if (
+            at != "where it stood"
+            && VRInput.TestOverride != null
+            && driver != null
+            && c.data.currentItem == null
+        )
+        {
+            if (driver.ArmWeight < 1f)
+                notes.Add(
+                    F($"{label}: arms not tracked after the stand (weight {driver.ArmWeight:0.00})")
+                );
+            else
+            {
+                var left = default(ArmSample);
+                var right = default(ArmSample);
+                yield return SampleArms(
+                    c,
+                    driver,
+                    () => left,
+                    v => left = v,
+                    () => right,
+                    v => right = v
+                );
+                foreach (var (side, s) in new[] { ("left", left), ("right", right) })
+                {
+                    float err = s.Count > 0 ? s.TargetError / s.Count : 0f;
+                    if (err > MaxStandHandOff)
+                        SetupFailed(
+                            F(
+                                $"{label}: {side} hand {err:0.00} m off its target after the stand's warp (an arm left folded, #297)"
+                            )
+                        );
+                }
+            }
         }
         notes.Add(F($"{label}: stand tilt {tilt:0.0} deg, {at}"));
         if (tilt > LevelTilt)
