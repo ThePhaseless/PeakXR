@@ -2557,12 +2557,14 @@ internal sealed class RigDriver : MonoBehaviour
     /// (<c>Character.VirtualCenter</c>, Character.cs:258). A held item welded to a hand (CharacterItems.cs:647-650,
     /// or avatar.local's one-hand weld) is part of the same system and counts. Outside forces do move it, as they
     /// should: walking, a push, or a wall or rock the body leans against; nothing here fights that contact.
-    /// Computed once per frame (cached for the last character asked).
+    /// The mass centre is computed once per frame (cached for the last character asked); the stand-in's lead is added
+    /// on every call, since a warp sent after the frame's first call (Character.cs:1915-1918) starts it mid-frame and
+    /// <c>LocalAvatar.BuildPose</c> takes the same live term back out of the hands (#297).
     /// </summary>
     internal static Vector3 ViewRoot(Character c)
     {
         if (c == rootCharacter && Time.frameCount == rootFrame)
-            return rootCached;
+            return rootCached + (c.VirtualCenter - c.Center);
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
         var hip = c.refs.hip;
         if (parts == null || hip == null)
@@ -2590,8 +2592,8 @@ internal sealed class RigDriver : MonoBehaviour
         rootItemShift = (centre.Root(0f) - bare).U();
         rootCharacter = c;
         rootFrame = Time.frameCount;
-        rootCached = centre.Root(hip.transform.position.y).U() + (c.VirtualCenter - c.Center);
-        return rootCached;
+        rootCached = centre.Root(hip.transform.position.y).U();
+        return rootCached + (c.VirtualCenter - c.Center);
     }
 
     /// <summary>A body's mass centre on its drawn (interpolated) pose, unscaled like <c>Rigidbody.worldCenterOfMass</c>:

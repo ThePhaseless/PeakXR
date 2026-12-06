@@ -204,6 +204,12 @@ internal sealed class LocalAvatar : MonoBehaviour
             GripChoice = LocalHold.GripChoice,
             PackHand = LocalHold.PackHand,
         };
+        // While the body warps, the view rides the warp's target (Character.VirtualCenter, Character.cs:258-270, from
+        // warping at :1918 until the move lands, :1948-1960; RigDriver.ViewRoot adds the same term), so the rig's head
+        // and hands stand metres from the hip the pose is built on. Taken back out, the IK maps them onto the body as
+        // the player holds them; left in, every physics step on this pose (five in a 100 ms frame, with the ragdoll's
+        // colliders off from :1933) pulled the arms to the target and could leave one folded behind the back (#297).
+        var lead = character.VirtualCenter - character.Center;
         if (VRInput.HeadTracked)
         {
             pose.HasHead = true;
@@ -230,7 +236,7 @@ internal sealed class LocalAvatar : MonoBehaviour
                         + RigDriver.LeanOffset
                         + Vector3.up * RigDriver.LeanRise
                     // No step has read the eyes yet (the lean is off until it does): the head where it is.
-                    : rig.Head.position;
+                    : rig.Head.position - lead;
             pose.HeadRotation = rig.Head.rotation;
         }
 
@@ -250,7 +256,7 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (VRInput.Left.Tracked && rig.LeftHand != null)
         {
             pose.HasLeftHand = true;
-            pose.LeftHandPosition = rig.LeftHand.position;
+            pose.LeftHandPosition = rig.LeftHand.position - lead;
             pose.LeftHandRotation = rig.LeftHand.rotation;
             var target = HandPose.Fingers(ControllerCurls(true), Role(holding, true), grip, wrap);
             pose.LeftFingers = leftSmoother.Update(target, dt);
@@ -258,7 +264,7 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (VRInput.Right.Tracked && rig.RightHand != null)
         {
             pose.HasRightHand = true;
-            pose.RightHandPosition = rig.RightHand.position;
+            pose.RightHandPosition = rig.RightHand.position - lead;
             pose.RightHandRotation = rig.RightHand.rotation;
             var target = HandPose.Fingers(ControllerCurls(false), Role(holding, false), grip, wrap);
             pose.RightFingers = rightSmoother.Update(target, dt);
