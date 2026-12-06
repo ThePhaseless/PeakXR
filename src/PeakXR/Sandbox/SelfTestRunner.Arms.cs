@@ -122,8 +122,8 @@ internal sealed partial class SelfTestRunner
             notes.Add(F($"eye {drop:0.00} m above the shoulders"));
         }
         // The view must ride the avatar's own eyes (scouts have big heads, so no human eye-to-shoulder rule). The
-        // idle-sway hold keeps it up to its deadband off them on purpose (ViewHold; runs 45-46 read that as a 0.08 m
-        // misplacement), so the placement is judged without it and the hold on its own.
+        // idle-sway hold keeps it up to its band off them on purpose, the deadband widened by the arms' reach (ViewHold;
+        // runs 45-46 read that as a 0.08 m misplacement), so the placement is judged without it and the hold on its own.
         if (head != null && Rig.RigDriver.TryEyeRenderers(c, out var avatarEye))
         {
             var held = Rig.RigDriver.ViewHeld;
@@ -139,10 +139,10 @@ internal sealed partial class SelfTestRunner
                         $"eye {off.magnitude:0.00} m from the avatar's eyes > {SelfTestChecks.MaxEyeError:0.00} m"
                     )
                 );
-            if (held.magnitude > ViewHold.Deadband + 0.01f)
+            if (held.magnitude > Rig.RigDriver.ViewHoldBand + 0.01f)
                 fails.Add(
                     F(
-                        $"the view hold keeps the view {held.magnitude:0.00} m off the body, past its {ViewHold.Deadband:0.00} m deadband"
+                        $"the view hold keeps the view {held.magnitude:0.00} m off the body, past its {Rig.RigDriver.ViewHoldBand:0.00} m band"
                     )
                 );
             // A second oracle: the eye renderers are also what the rig anchors on (RigDriver.TryEyePoint), so a wrong
