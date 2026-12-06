@@ -12,6 +12,9 @@ namespace PeakXR.Core;
 /// fraction of a second. Level only: the height belongs to <c>ViewHeight</c> and the follow's vertical rate
 /// (vr.40: a 3D offset took the crouch's drop, its 3D clamp shrank the level part from 0.050 to
 /// 0.020 m and slid the level view). Local view only: nothing about the body changes.
+/// The arms and a held item move the body point with no body travel (#290), so while holding the band widens by their
+/// net move since the hold took over (<see cref="Band"/>); a <see cref="Reset(bool)"/> after a deliberate recenter
+/// can hold from its first update, without <see cref="EngageSeconds"/>.
 /// </summary>
 public sealed class ViewHold
 {
@@ -38,11 +41,18 @@ public sealed class ViewHold
     private bool have;
     private float stillFor;
 
+    // The reach when the hold took over: the band widens by the reach's move since.
+    private Vector3 reachHeld;
+
     /// <summary>The hold is keeping the view off the body this update.</summary>
     public bool Holding => stillFor >= EngageSeconds;
 
     /// <summary>The view's offset from the body (m), for tracing.</summary>
     public float Offset { get; private set; }
+
+    /// <summary>How far (m, level) the body may be off the held view before the view is carried: <see cref="Deadband"/>
+    /// widened by the reach's net move since the hold took over, kept while the held offset still needs it.</summary>
+    public float Band { get; private set; } = Deadband;
 
     /// <summary>
     /// A rigid shift (rig.camera): the body and the view move by the same level <paramref name="shift"/> this frame,
@@ -55,41 +65,62 @@ public sealed class ViewHold
     }
 
     /// <summary>
-    /// Instead of <see cref="Update"/> while a lean is in motion (<see cref="ViewHoldGate.CarriesThrough"/>): the view
+    /// Instead of <see cref="Update(Vector3, Vector3, bool, float)"/> while a lean is in motion (<see cref="ViewHoldGate.CarriesThrough"/>): the view
     /// rides the body with the held offset kept whole (a release slid the view by the whole offset in 0.15 s on top of
     /// the lean: vr.45, 3.3 cm; bleeding it added its change to the view: 3.8 cm against 2.5 cm carried).
     /// A held offset never reaches the debt (rig.camera measures the head less it), so nothing walks it back. The engage
     /// timer is kept, so a lean held still again is held at once.
     /// </summary>
-    public Vector3 Lean(Vector3 body)
+    /// <param name="body">As for <see cref="Update(Vector3, Vector3, bool, float)"/>.</param>
+    /// <param name="reach">As for <see cref="Update(Vector3, Vector3, bool, float)"/>: a restart here (after a
+    /// hold-at-once <see cref="Reset(bool)"/>) records it, or the next held update widens the band by all of it.</param>
+    public Vector3 Lean(Vector3 body, Vector3 reach)
     {
         if (!have || (body - output).LengthSquared() > SnapDistance * SnapDistance)
-            return Update(body, false, 0f);
+            return Update(body, reach, false, 0f);
         output = body + off;
         Offset = off.Length();
         return output;
     }
 
     /// <summary>Forget the held point: the next update starts on the body (recenter, new view, warp).</summary>
-    public void Reset()
+    public void Reset() => Reset(false);
+
+    /// <summary>Forget the held point: the next update starts on the body.</summary>
+    /// <param name="holdAtOnce">A deliberate recenter: hold from the next update on, without
+    /// <see cref="EngageSeconds"/>, so its settle is not ridden through the fade-in.</param>
+    public void Reset(bool holdAtOnce)
     {
         have = false;
-        stillFor = 0f;
+        stillFor = holdAtOnce ? EngageSeconds : 0f;
         Offset = 0f;
+        Band = Deadband;
     }
 
+    /// <summary><see cref="Update(Vector3, Vector3, bool, float)"/> with no reach.</summary>
+    public Vector3 Update(Vector3 body, bool still, float dt) =>
+        Update(body, Vector3.Zero, still, dt);
+
     /// <param name="body">Where the view would be without the hold (the body's eye anchor).</param>
+    /// <param name="reach">The level offset of <paramref name="body"/> from the trunk's mass centre (the parts but the
+    /// arms, without the held item), in the play space's frame, so a turn moves it not.</param>
     /// <param name="still"><see cref="ViewHoldGate.Why"/> is null: nothing but idling moves the body.</param>
+    /// <param name="dt">Seconds since the last update.</param>
     /// <returns>Where the view goes.</returns>
-    public Vector3 Update(Vector3 body, bool still, float dt)
+    public Vector3 Update(Vector3 body, Vector3 reach, bool still, float dt)
     {
-        if (!have || (body - output).LengthSquared() > SnapDistance * SnapDistance)
+        bool warp = have && (body - output).LengthSquared() > SnapDistance * SnapDistance;
+        if (!have || warp)
         {
             output = body;
             off = Vector3.Zero;
             have = true;
-            stillFor = 0f;
+            // A Reset set the engage timer; a warp starts it over.
+            if (warp)
+                stillFor = 0f;
             Offset = 0f;
+            reachHeld = reach;
+            Band = Deadband;
             return output;
         }
         stillFor = still ? stillFor + dt : 0f;
@@ -99,12 +130,19 @@ public sealed class ViewHold
             off = output - body;
             off.Y = 0f;
             float len = off.Length();
-            if (len > Deadband)
-                off *= Deadband / len;
+            // Arms and the held item move the body point with no body travel (#290, #297): widen by their net move
+            // since the hold took over, and keep an earned width while the held offset needs it, so nothing yanks.
+            var moved = reach - reachHeld;
+            moved.Y = 0f;
+            Band = MathF.Max(Deadband + moved.Length(), MathF.Min(Band, len + Deadband));
+            if (len > Band)
+                off *= Band / len;
             off *= MathF.Exp(-dt / RecenterSeconds);
         }
         else
         {
+            reachHeld = reach;
+            Band = Deadband;
             off *= MathF.Exp(-dt / ReleaseSeconds);
         }
         output = body + off;

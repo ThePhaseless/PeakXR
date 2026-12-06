@@ -546,7 +546,7 @@ public class ViewHoldTests
         for (; t < start + 2f; t += Dt)
         {
             var body = Sway(t) + new Vector3(0.03f, 0f, 0f) + lean * (t - start);
-            worst = MathF.Max(worst, ((hold.Lean(body) - body) - off0).Length());
+            worst = MathF.Max(worst, ((hold.Lean(body, Vector3.Zero) - body) - off0).Length());
         }
         Assert.True(worst < 0.001f, $"held offset moved {worst:0.000} m during the lean");
     }
@@ -569,7 +569,7 @@ public class ViewHoldTests
     public void Lean_BeforeAnyUpdate_StartsOnTheBody()
     {
         var b = new ViewHold();
-        Assert.Equal(Base, b.Lean(Base));
+        Assert.Equal(Base, b.Lean(Base, Vector3.Zero));
         Assert.Equal(0f, b.Offset);
         Assert.False(b.Holding);
     }
@@ -589,7 +589,7 @@ public class ViewHoldTests
     {
         var hold = HeldOffBody();
         var far = Base + new Vector3(0f, 0f, 2f);
-        Assert.Equal(far, hold.Lean(far));
+        Assert.Equal(far, hold.Lean(far, Vector3.Zero));
         Assert.Equal(0f, hold.Offset);
         Assert.False(hold.Holding);
     }
@@ -604,5 +604,216 @@ public class ViewHoldTests
         // The next update starts on the body, not on the old held point, even within the deadband.
         var body = Base + new Vector3(0.04f, 0f, 0f);
         Assert.Equal(body, hold.Update(body, true, Dt));
+    }
+
+    // #290: the arms and the held item move the mass centre the view rides with no body travel.
+    const float RigDt = 1f / 35f;
+
+    // #285's rig run of vr.311's give (f2451-f2457): the root's level path while the left arm swung forward 0.69 m and
+    // an apple was welded to it; the trunk moved under 5 mm, so the whole move is reach.
+    static readonly Vector3 GrabFrom = new(18.237f, 0f, -377.537f);
+    static readonly Vector3[] GrabPath =
+    [
+        new(18.222f, 0f, -377.488f),
+        new(18.224f, 0f, -377.478f),
+        new(18.224f, 0f, -377.481f),
+        new(18.225f, 0f, -377.483f),
+        new(18.225f, 0f, -377.484f),
+        new(18.225f, 0f, -377.484f),
+    ];
+
+    /// <summary>An engaged hold taken through the rig's grab; <paramref name="worst"/> is its largest level view step.</summary>
+    static ViewHold Grabbed(out Vector3 view, out float worst)
+    {
+        var hold = new ViewHold();
+        view = hold.Update(GrabFrom, Vector3.Zero, true, RigDt);
+        for (int i = 0; i < 60; i++)
+            view = hold.Update(GrabFrom, Vector3.Zero, true, RigDt);
+        Assert.True(hold.Holding);
+        worst = 0f;
+        foreach (var body in GrabPath)
+        {
+            var o = hold.Update(body, body - GrabFrom, true, RigDt);
+            worst = MathF.Max(worst, Level(o - view));
+            view = o;
+        }
+        return hold;
+    }
+
+    static ViewHold Engaged()
+    {
+        var hold = new ViewHold();
+        for (float t = 0f; t < 1f; t += Dt)
+            hold.Update(Base, Vector3.Zero, true, Dt);
+        Assert.True(hold.Holding);
+        return hold;
+    }
+
+    [Fact]
+    public void AnArmSwing_LeavesTheHeldViewStill()
+    {
+        // Before #290 the 0.062 m root jump went 0.012 m past the deadband and the view was carried by it.
+        Grabbed(out _, out float worst);
+        Assert.True(worst < 0.0005f, $"the view stepped {worst:0.0000} m");
+    }
+
+    [Fact]
+    public void TheTrunkWanderingAfterAReach_IsCarriedPastTheDeadband()
+    {
+        var hold = Grabbed(out var view, out _);
+        var reach = GrabPath[^1] - GrabFrom;
+        var start = view;
+        // Body and trunk move 0.08 m together along the reach: the trunk passed the deadband by 0.03 m.
+        for (int i = 1; i <= 35; i++)
+            view = hold.Update(
+                GrabPath[^1] + Vector3.Normalize(reach) * (0.08f * i / 35f),
+                reach,
+                true,
+                RigDt
+            );
+        float carried = Level(view - start);
+        Assert.True(MathF.Abs(carried - 0.03f) <= 0.005f, $"carried {carried:0.0000} m");
+    }
+
+    [Fact]
+    public void WavingArms_DoNotKeepACreepingBodyFromBeingCarried()
+    {
+        var hold = Engaged();
+        var start = hold.Update(Base, Vector3.Zero, true, Dt);
+        var view = start;
+        float band = 0f;
+        for (float t = 0f; t <= 3f; t += Dt)
+        {
+            var trunk = new Vector3(0.05f * t, 0f, 0f);
+            var reach = new Vector3(0.03f * MathF.Sin(2f * MathF.PI * t), 0f, 0f);
+            view = hold.Update(Base + trunk + reach, reach, true, Dt);
+            band = MathF.Max(band, hold.Band);
+        }
+        float carried = Level(view - start);
+        Assert.True(carried >= 0.06f, $"carried {carried:0.0000} m of a 0.15 m creep");
+        Assert.True(band <= ViewHold.Deadband + 0.061f, $"band reached {band:0.000} m");
+    }
+
+    [Theory]
+    [InlineData(0.04f)]
+    // The trunk 0.08 m against the reach: the held offset ends above the deadband, so only the earned width holds it.
+    [InlineData(-0.08f)]
+    public void TheReachComingBack_DoesNotYankTheView(float trunk)
+    {
+        var hold = Engaged();
+        var view = hold.Update(Base, Vector3.Zero, true, Dt);
+        float worst = 0f;
+        void Step(float t, float r)
+        {
+            var reach = new Vector3(r, 0f, 0f);
+            var o = hold.Update(Base + new Vector3(t, 0f, 0f) + reach, reach, true, Dt);
+            worst = MathF.Max(worst, Level(o - view));
+            view = o;
+        }
+        for (int i = 1; i <= 10; i++)
+            Step(0f, 0.06f * i / 10f);
+        for (int i = 1; i <= 90; i++)
+            Step(trunk * i / 90f, 0.06f);
+        for (int i = 9; i >= 0; i--)
+            Step(trunk, 0.06f * i / 10f);
+        Assert.True(worst < 0.0005f, $"the view stepped {worst:0.0000} m");
+    }
+
+    [Fact]
+    public void ARelease_PutsTheBandBackToTheDeadband()
+    {
+        var hold = Grabbed(out _, out _);
+        Assert.True(hold.Band > ViewHold.Deadband);
+        hold.Update(GrabPath[^1], GrabPath[^1] - GrabFrom, false, RigDt);
+        Assert.Equal(ViewHold.Deadband, hold.Band);
+    }
+
+    [Fact]
+    public void NoReach_IsTodaysHold()
+    {
+        var withReach = new ViewHold();
+        var without = new ViewHold();
+        for (float t = 0f; t < 10f; t += Dt)
+        {
+            // Sway, then a creep past the deadband from 3 s, then a release at 8 s.
+            var body = Sway(t) + new Vector3(0.02f * MathF.Max(0f, t - 3f), 0f, 0f);
+            bool still = t < 8f;
+            Assert.Equal(
+                without.Update(body, still, Dt),
+                withReach.Update(body, Vector3.Zero, still, Dt)
+            );
+            Assert.Equal(ViewHold.Deadband, withReach.Band);
+        }
+    }
+
+    /// <summary>A recenter's settle after the reset: idle sway plus an arm settling 0.014 m onto its controller over
+    /// 0.2 s (the reach). Returns the largest level view step after the first update.</summary>
+    static float SettleAfterReset(bool holdAtOnce)
+    {
+        var hold = HeldOffBody();
+        hold.Reset(holdAtOnce);
+        Vector3 view = default;
+        float worst = 0f;
+        for (int i = 0; i <= 7; i++)
+        {
+            float t = i * RigDt;
+            var reach = new Vector3(0.014f * MathF.Min(1f, t / 0.2f), 0f, 0f);
+            var o = hold.Update(Sway(t) + reach, reach, true, RigDt);
+            if (i > 0)
+                worst = MathF.Max(worst, Level(o - view));
+            view = o;
+        }
+        return worst;
+    }
+
+    [Fact]
+    public void ResetHoldingAtOnce_HoldsFromTheFirstUpdate()
+    {
+        float atOnce = SettleAfterReset(true);
+        Assert.True(atOnce < 0.0005f, $"held at once, the view stepped {atOnce:0.0000} m");
+        // The gap it closes: a plain reset rides the settle until the engage.
+        float plain = SettleAfterReset(false);
+        Assert.True(plain > 0.0015f, $"a plain reset stepped only {plain:0.0000} m");
+    }
+
+    [Fact]
+    public void ResetHoldingAtOnce_AClosedGateStillReleases()
+    {
+        var hold = HeldOffBody();
+        hold.Reset(holdAtOnce: true);
+        // The restart update keeps the armed timer, so the gate is read from the next one.
+        var body = Base + new Vector3(0.04f, 0f, 0f);
+        Assert.Equal(body, hold.Update(body, false, Dt));
+        body += new Vector3(0.01f, 0f, 0f);
+        Assert.Equal(body, hold.Update(body, false, Dt));
+        Assert.False(hold.Holding);
+    }
+
+    [Fact]
+    public void ALeanAfterAHoldAtOnceReset_KeepsTheReach()
+    {
+        // The last black frame of a recenter is a lean in motion; the arms stay forward all through.
+        var reach = new Vector3(0f, 0f, 0.06f);
+        var hold = HeldOffBody();
+        hold.Reset(holdAtOnce: true);
+        hold.Lean(Base + reach, reach);
+        for (int i = 1; i <= 90; i++)
+        {
+            var body = Base + reach + new Vector3(0.1f * i / 90f, 0f, 0f);
+            hold.Update(body, reach, true, Dt);
+            Assert.Equal(ViewHold.Deadband, hold.Band);
+        }
+    }
+
+    [Fact]
+    public void AWarpAfterAHoldAtOnceReset_StartsTheEngageOver()
+    {
+        var hold = HeldOffBody();
+        hold.Reset(holdAtOnce: true);
+        hold.Update(Base, true, Dt);
+        Assert.True(hold.Holding);
+        var far = Base + new Vector3(0f, 0f, 2f);
+        Assert.Equal(far, hold.Update(far, true, Dt));
+        Assert.False(hold.Holding);
     }
 }
