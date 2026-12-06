@@ -57,6 +57,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());
         yield return Restoring("vr.317-step-warning", 240f, StepWarningStep());
         yield return Restoring("vr.318-view-hold-reach", 60f, ViewHoldReachStep());
+        yield return Restoring("vr.319-two-arm-swing", 60f, TwoArmSwingStep());
         yield return Restoring("vr.314-idle-eyes", 100f, IdleEyesStep());
         yield return Restoring("vr.315-pivot-probe", 180f, PivotProbeStep());
         yield return Restoring("vr.395-walk-forward-stick", 55f, WalkForwardStep(room: false));

@@ -1006,6 +1006,40 @@ public class BodyHoldTests
     }
 
     [Fact]
+    public void ASnapAfterAFadedLean_HoldsWhereTheBodyIs()
+    {
+        // vr.310 (b27 q2, b30 ar1): a long lean faded the push and the creep drifted the body 0.114-0.120 m off the
+        // anchor; a snap's fresh budget then read that drift as a give-up on the old anchor (hold gave up view hold lean).
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        for (int i = 0; i < 1000 && h.Spent <= h.Budget - h.FadeBudget + 0.5f; i++)
+            h.Update(Start + new Vector2(0.012f, 0f), Vector2.Zero, true, true, Dt);
+        var drifted = Start + new Vector2(-0.117f, 0f);
+        h.Update(drifted, Vector2.Zero, true, true, Dt);
+        Assert.True(h.Holding, h.Why);
+        var a = h.Update(drifted, Vector2.Zero, true, true, Dt, lookRate: 2700f);
+        Assert.False(h.GaveUp);
+        Assert.True(h.Holding, h.Why);
+        TestUtil.Near(drifted.X, h.Anchor.X, 1e-4f);
+        TestUtil.Near(drifted.Y, h.Anchor.Y, 1e-4f);
+        Assert.True(a.Length() < 0.01f, $"push {a}");
+    }
+
+    [Fact]
+    public void ASnapDuringAFullHold_KeepsItsAnchor()
+    {
+        // Only a faded hold starts over where the body is: a full one keeps pulling back to its anchor.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        var off = Start + new Vector2(0.03f, 0f);
+        h.Update(off, Vector2.Zero, true, true, Dt);
+        h.Update(off, Vector2.Zero, true, true, Dt, lookRate: 2700f);
+        Assert.False(h.GaveUp);
+        TestUtil.Near(Start.X, h.Anchor.X, 1e-4f);
+        TestUtil.Near(Start.Y, h.Anchor.Y, 1e-4f);
+    }
+
+    [Fact]
     public void AGiveUpPastMaxOffset_ReadsOffset()
     {
         var h = new BodyHold();
