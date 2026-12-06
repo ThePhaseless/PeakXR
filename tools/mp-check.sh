@@ -37,7 +37,7 @@
 set -euo pipefail
 
 # Judge words that assert, as StanceJudges.Asserting does on A. Each unit that makes a judge hold appends its words here.
-ASSERTING="I10:walk-into I10:stand-on gait-snap gait-held-turn I14 I8-torso I7B I8 vr.306-vanilla I14-lookdown I14-glance vr.316-lookdown-modded vr.314-peer-idle"
+ASSERTING="I10:walk-into I10:stand-on gait-snap gait-held-turn I14 I8-torso I7B I8 vr.306-vanilla I14-lookdown I14-glance vr.316-lookdown-modded vr.314-peer-idle vr.509b-peer-prop"
 RECORD_ONLY="vr.313-copy slide"
 
 MODDED=false
@@ -174,7 +174,7 @@ def moddedb:
 # Every checkpoint MpScript writes (SelfTestRunner.MpTest.cs); one A never wrote means its script stopped early.
 # EXPECTED replaces the list (a fixture, a partial run).
 def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
-  "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
+  "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
@@ -606,6 +606,15 @@ def peers:
                  "\($at) push \($p[1]) for \($p[2]) s: copy hip \(if $s0 == null or $s1 == null then "missing" else flat($s1.hip; $s0.hip) | r2 end) m at its end, \(if $s0 == null or $s2 == null then "missing" else flat($s2.hip; $s0.hip) | r2 end) m 1.5 s later; gait episode \(if $run == null then "none" else "\(($run.t1 - $run.t0) | r2) s" end); A itself \($p[3] | r2) / \($p[4] | r2) m")
            else empty end)
       end),
+  # vr.509b (#295 gap 4): the held item of the copy of A stays out of the test prop of B. A modded B guards the copy;
+  # a vanilla B only shows the sync of the game, so it records.
+  ($a[] | select(.name == "vr.509b-mp-free-item-prop" and .windows != null) | . as $x | $x.windows[]
+   | select(.n == "prop-snap" or .n == "prop-carry") | . as $w
+   | ([$b[] | select(.type == "copy-window" and .step == $x.name and .w == $w.n)] | last) as $cw
+   | "\($x.name) \($w.n)" as $at
+   | if ($modded | not) then "RECORD vr.509b-peer-prop \($at): the item centre at most \($cw.propInMax | r2) m inside the prop (vanilla B)"
+     elif $cw == null or $cw.propInMax == null then verdict("vr.509b-peer-prop"; false; "\($at): no propIn (old observer?)")
+     else verdict("vr.509b-peer-prop"; $cw.propInMax <= 0.02; "\($at): the item centre at most \($cw.propInMax | r2) m inside the prop (limit 0.02)") end),
   # B sees the idle A plays (vr.314 on an MP run).
   ($a[] | select(.name == "vr.314-idle-eyes" and .idle != null) | . as $x | $bcp[$x.name] as $y
    | if $y == null or $y.idle == null then verdict("vr.314-peer-idle"; false; "B logged no idle for the copy of A (old observer?)")

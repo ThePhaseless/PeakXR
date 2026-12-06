@@ -192,6 +192,7 @@ internal sealed partial class SelfTestRunner
         // Five walls at 25 s of walk and 21 s of climb each, with room to finish.
         yield return MpStep("climb", 255f, true, MpClimb());
         yield return MpStep("two-hand", 90f, true, MpTwoHand());
+        yield return MpStep("vr.509b-mp-free-item-prop", 90f, true, MpFreeItemProp());
         yield return MpStep("feed", 180f, true, Feed());
         yield return MpStep("feed-fetch-front", 90f, true, FeedFetchFront());
         yield return MpStep("feed-held-ahead", 120f, true, FeedHeldAhead());

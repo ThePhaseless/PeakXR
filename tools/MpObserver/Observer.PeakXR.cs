@@ -142,6 +142,10 @@ internal sealed partial class Observer
     float copyMost;
     float copyPeakInput;
     float copyBendMax;
+
+    /// <summary>The deepest A's copy's held item went into B's test prop in the window, metres; null when none was
+    /// sampled (no prop, or no item held).</summary>
+    float? copyPropMax;
     bool copyInRun;
     double runFrom;
     Vector3 runHip0;
@@ -176,6 +180,7 @@ internal sealed partial class Observer
         copyUntil = Now + CopyCap;
         copySamples = copyRuns = 0;
         copyMost = copyPeakInput = copyBendMax = 0f;
+        copyPropMax = null;
         copyHip0 = copyHipLast = Vector3.zero;
         copyInRun = false;
     }
@@ -184,8 +189,10 @@ internal sealed partial class Observer
     /// B's copy sampler (design 7.2), every frame inside one of A's named windows: A's copy's hip (rigidbody), its
     /// synced <c>movementInput</c> (CharacterSyncer.cs:106) and look yaw, and on a modded B the target bend
     /// (<c>AvatarPoseDriver.LeanDegrees</c>), the physical torso-hip offset and the chest's and head bone's pitch (degrees,
-    /// down positive). Runs of non-zero input are the copy's gait episodes, each a <c>copy-run</c> line with its hip
-    /// travel; the window's end writes a <c>copy-window</c> summary. mp-check judges I7, I8 and I14 from these.
+    /// down positive). While B has a test prop (<see cref="MpRequest.TestProp"/>), the depth of A's copy's held item inside
+    /// it (<c>propIn</c>, on either B). Runs of non-zero input are the copy's gait episodes, each a <c>copy-run</c> line
+    /// with its hip travel; the window's end writes a <c>copy-window</c> summary. mp-check judges I7, I8, I14 and
+    /// vr.509b-peer-prop from these.
     /// </summary>
     void SampleCopy(Character remote)
     {
@@ -225,6 +232,17 @@ internal sealed partial class Observer
             .Vec("hip", hip.x, hip.y, hip.z)
             .Raw("in", "[" + F(input.x) + "," + F(input.y) + "]")
             .Num("yaw", remote.data.lookValues.x);
+        var item = remote.data.currentItem;
+        if (testProp != null && item != null)
+        {
+            // vr.509b: the depth of the item's centre inside the box from its nearest face, as A's InsideDepth (#295).
+            var p = testProp.transform.InverseTransformPoint(item.Center());
+            float depth =
+                (0.5f - Mathf.Max(Mathf.Abs(p.x), Mathf.Max(Mathf.Abs(p.y), Mathf.Abs(p.z))))
+                * MpRequest.TestPropEdge;
+            j.Num("propIn", depth);
+            copyPropMax = Mathf.Max(copyPropMax ?? depth, depth);
+        }
         if (modded)
             CopyPeakXR(j, remote, hip);
         Buffer(j);
@@ -294,6 +312,8 @@ internal sealed partial class Observer
             .Num("peakInput", copyPeakInput);
         if (modded)
             j.Num("bendMax", copyBendMax);
+        if (copyPropMax is { } propMax)
+            j.Num("propInMax", propMax);
         Write(j);
         copyWindow = null;
     }

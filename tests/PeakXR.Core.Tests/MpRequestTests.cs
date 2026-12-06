@@ -77,6 +77,34 @@ public class MpRequestTests
         Assert.True(MpRequest.Known(MpRequest.Ping));
         Assert.True(MpRequest.Known(MpRequest.WalkInto));
         Assert.True(MpRequest.Known(MpRequest.CopyWindow));
+        Assert.True(MpRequest.Known(MpRequest.TestProp));
+        Assert.True(MpRequest.Known(MpRequest.TestPropOff));
+    }
+
+    [Fact]
+    public void TestPropLine_CarriesTheBoxCentreAndFacing()
+    {
+        var line = MpRequest.Line(14, MpRequest.TestProp, 60.5, 0.6, -0.8, 12.25, 3.5, -370.125);
+        Assert.True(MpRequest.TryRead(line, out int id, out string what, out double t));
+        Assert.Equal(14, id);
+        Assert.Equal(MpRequest.TestProp, what);
+        Assert.Equal(60.5, t);
+        Assert.True(MpRequest.TryReadDirection(line, out double x, out double z));
+        Assert.Equal(0.6, x, 6);
+        Assert.Equal(-0.8, z, 6);
+        Assert.True(MpRequest.TryReadPoint(line, out double px, out double py, out double pz));
+        Assert.Equal(12.25, px, 6);
+        Assert.Equal(3.5, py, 6);
+        Assert.Equal(-370.125, pz, 6);
+        Assert.True(
+            MpRequest.TryRead(
+                MpRequest.Line(15, MpRequest.TestPropOff, 61),
+                out _,
+                out string off,
+                out _
+            )
+        );
+        Assert.Equal(MpRequest.TestPropOff, off);
     }
 
     [Fact]
