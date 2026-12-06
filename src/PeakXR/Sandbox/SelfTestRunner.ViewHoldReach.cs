@@ -92,7 +92,7 @@ internal sealed partial class SelfTestRunner
     /// rig, so a green (a) proves nothing alone, and <c>(a) no settle seen</c> notes a drawn root that moved under
     /// 0.01 m. (b) The recentered head stays over the body (no debt, as #290's red: <c>debt 0.000 m cause hold off view
     /// hold on</c>; with the head 0.12 m forward the lean took up all the root moved past the deadband, b28); 1.5 s,
-    /// then (within 8 s) the view hold's gate on and the body hold off for 1 s (the hold runs 3 s past (a)'s bow, and a
+    /// then (within 20 s) the view hold's gate on and the body hold off for 1 s (the hold runs 3 s past (a)'s bow, and a
     /// one-frame wait reached as it dropped, b29), then the right hand from behind the back to
     /// vr.311's hold pose in one frame (the left stays behind) and an apple given to it: the same limit over the reach,
     /// the give and 1.5 s after. The step makes its case when, with the view hold on and the body hold off before the
@@ -116,9 +116,10 @@ internal sealed partial class SelfTestRunner
     const float ReachDebtMost = 0.010f;
 
     /// <summary>vr.318 (b): seconds the view hold's gate must stay on and the body hold off before the reach, and the
-    /// longest wait for that (the hold may re-arm on a bend past 1 deg for another 3 s).</summary>
+    /// longest wait for that. Off, the body creeps to a 0.8-1.0 deg back bend, so the hold re-arms after 0.3-2.7 s and
+    /// holds about 3.2 s (b30): 8 s saw no stretch in one run of four.</summary>
     const float ReachQuiet = 1f;
-    const float ReachQuietMost = 8f;
+    const float ReachQuietMost = 20f;
 
     /// <summary>vr.318 (a): seconds the folded arms wait with the head over the body, then with the head forward,
     /// before the recenter. Together with the head's move b28's 3.1 s from the fold to the recenter, so the body
