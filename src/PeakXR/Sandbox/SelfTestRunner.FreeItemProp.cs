@@ -31,12 +31,16 @@ internal sealed partial class SelfTestRunner
     /// the torch rides the free velocity carry throughout. Each time the torch's centre never goes more than 0.02 m
     /// inside the box, and with the controller back at rest it is on its pose (0.05 m) and in its weld within 2 s.
     /// Then, one per #295 gap, each failing on its own line: case 3 (gap 1) the torch put inside the box comes out
-    /// through its place by a snap, never the far side and never through a face; case 4 (gap 2) an upright torch's top
-    /// does not cross a slab its centre clears; case 5 (gap 5) a diagonal torch beside a wall it does not touch still
-    /// follows its controller; case 6 (gap 6) a free torch 0.8 m out behind a panel goes to its clear place by a snap,
-    /// with no far rejoin and no release loop after; case 7 (gap 3) the Scout Cannon item
-    /// snaps (<see cref="AvatarPoseDriver.SnapCount"/>); case 8 an Apple Berry follows its controller along a slab its
-    /// probe box's corner reaches but its own collider clears, and stays out of it when pushed in.
+    /// through its place by a snap, never the far side, never through a face and never welded in there; case 3b the
+    /// same in a cannon-like prop (a closed hull and an inward bore lining, the scout cannon's two meshes) with the
+    /// torch's place on the bore's axis past its far end; case 4 (gap 2) an upright torch's top does not cross a slab
+    /// its centre clears, over three jumps sized past <see cref="ItemFollow.SnapGap"/> at the slab; case 5 (gap 5) a
+    /// diagonal torch beside a wall it does not touch still follows its controller; case 6 (gap 6) a free torch 0.8 m
+    /// out behind a panel goes to its clear place by a snap, with no far rejoin and no release loop after; case 7
+    /// (gap 3) the Scout Cannon item snaps (<see cref="AvatarPoseDriver.SnapCount"/>); case 8 an Apple Berry follows
+    /// its controller along a slab its probe box's corner reaches but its own collider clears, and stays out of it when
+    /// pushed in. The rig origin moves with the body, so every case after the set-up reads its rest point fresh and
+    /// slides the controller in the world.
     /// </summary>
     IEnumerator FreeItemPropStep()
     {
@@ -94,6 +98,8 @@ internal sealed partial class SelfTestRunner
         float reach = 0f;
         var ahead = origin.TransformDirection(forward).normalized;
         var rightW = origin.TransformDirection(right).normalized;
+        // For the set-up only: the rig origin moves with the body (a 0.11-0.13 m step during case 3 in b32, and drift
+        // within cases, #295), so the later cases read the rest point fresh.
         var restWorld = origin.TransformPoint(rest);
         foreach (var col in SolidColliders(item))
             reach = Mathf.Max(
@@ -258,13 +264,17 @@ internal sealed partial class SelfTestRunner
         }
 
         // Case 3 (#295 gap 1): the torch put inside the box with its controller past the far face, so it must not
-        // leave that way; with the controller back at rest it must come out through its clear place.
+        // leave that way; with the controller back at rest it must come out through its clear place, never welded in
+        // there (a weld puts the hand on its grip inside the box and drags it out). The 8c9625b9 driver rejoins
+        // 0.08 s after the put (b32 d1/d3/d4), so it fails this every run.
         var boxCentre = box.transform.position;
         SetHand(false, origin.InverseTransformPoint(boxCentre + ahead * (0.5f * PropEdge + 0.15f)));
         yield return PutTorch(boxCentre);
+        float put3 = Now;
         string back3 = "never";
         string why3 = "";
         string face3 = null;
+        string weld3 = null;
         float far3 = float.NegativeInfinity;
         if (item == null || Penetrates(item, box.GetComponent<MeshCollider>()))
             fails.Add("case 3: harness, the torch put in the box overlaps its walls");
@@ -287,6 +297,11 @@ internal sealed partial class SelfTestRunner
                 if (in3 && !inNow && s == snaps3 && face3 == null)
                     face3 = F(
                         $"the centre went {-InsideDepth(item.Center()):0.000} m out with no snap"
+                    );
+                // Inside at the last check with no snap since: the weld's first step can drag it out before this one runs.
+                if (weld3 == null && in3 && s == snaps3 && !driver.HeldReleased)
+                    weld3 = F(
+                        $"{Now - put3:0.00} s after the put, inside at the check before, the centre now {InsideDepth(item.Center()):0.000} m in"
                     );
                 in3 = inNow;
                 snaps3 = s;
@@ -321,22 +336,230 @@ internal sealed partial class SelfTestRunner
                 fails.Add(
                     $"case 3: left the prop through its face, not by a snap to its place ({face3})"
                 );
+            if (weld3 != null)
+                fails.Add(
+                    $"case 3: rejoined the hand weld inside the prop, not after a snap to its place ({weld3})"
+                );
         }
         notes.Add(
             F(
-                $"case 3 inside: up to {far3:0.000} m past the far face, back {back3} ({why3}), {face3 ?? "no face crossing"}"
+                $"case 3 inside: up to {far3:0.000} m past the far face, back {back3} ({why3}), {face3 ?? "no face crossing"}, {weld3 ?? "never welded inside"}"
             )
         );
         Plugin.Log.LogInfo("[selftest] vr.509 " + notes[^1]);
         Remove(box);
         SetHand(false, rest);
 
+        // Case 3b (#295, the cannon's inside exit): a cannon-like prop, a closed hull (the scout cannon's Cannon/Mesh)
+        // lined with an inward bore (its Mesh_InnerWalls), the bore's axis through the torch's place. The torch put in
+        // the bore with its place 0.15 m past the far end must read inside with its place shut, never rejoin the weld
+        // in there, never leave through a face, and come out by a snap to its place once the controller is back at
+        // rest. The real cannon cannot be used: it pulls a character within 1 m of its entry in (ScoutCannon.cs:66-110).
+        string back3b = "not run";
+        string why3b = "";
+        string face3b = null;
+        string weld3b = null;
+        float far3b = float.NegativeInfinity;
+        yield return WaitFor(OnPose, 2f);
+        if (item == null || !OnPose() || !driver.HeldTarget(out var pivot0, out var pivotRot0))
+            fails.Add("case 3b: harness, the torch is not on its pose and weld");
+        else
+        {
+            var facing = origin.rotation * Quaternion.LookRotation(forward);
+            var ax = facing * Vector3.right;
+            var ay = facing * Vector3.up;
+            var az = facing * Vector3.forward;
+            var c0 = item.Center();
+            var restW = origin.TransformPoint(rest);
+            // The place's centre at rest: the driver's target, not where the torch lies.
+            var place0 =
+                pivot0
+                + pivotRot0 * (Quaternion.Inverse(item.rig.rotation) * (c0 - item.rig.position));
+            var boreHalf = Vector3.zero;
+            float reachZ = float.NegativeInfinity;
+            foreach (var col in SolidColliders(item))
+            {
+                var b = col.bounds;
+                boreHalf.x = Mathf.Max(
+                    boreHalf.x,
+                    Mathf.Abs(Vector3.Dot(b.center - c0, ax)) + Reach(b, ax)
+                );
+                boreHalf.y = Mathf.Max(
+                    boreHalf.y,
+                    Mathf.Abs(Vector3.Dot(b.center - c0, ay)) + Reach(b, ay)
+                );
+                boreHalf.z = Mathf.Max(
+                    boreHalf.z,
+                    Mathf.Abs(Vector3.Dot(b.center - c0, az)) + Reach(b, az)
+                );
+                // Ahead of the place: the torch as it lies and the torch at its place (its centre on place0), so the
+                // near face clears both and the place stays open at rest.
+                reachZ = Mathf.Max(
+                    reachZ,
+                    Mathf.Max(Vector3.Dot(b.center - place0, az), Vector3.Dot(b.center - c0, az))
+                        + Reach(b, az)
+                );
+            }
+            var boreSize = 2f * (boreHalf + 0.05f * Vector3.one);
+            var hullSize = boreSize + 0.1f * Vector3.one;
+            var hullCentre = place0 + az * (reachZ + 0.03f + 0.5f * hullSize.z);
+            var hull = MakeHollowProp(hullCentre, facing);
+            hull.name = "PeakXR_TestCannonHull";
+            hull.transform.localScale = hullSize;
+            Physics.SyncTransforms();
+            made.Add(hull);
+            if (Touches(hull, HelperFunctions.CharacterMask))
+            {
+                // Once 0.1 m farther along the axis, as case 3's box: the axis stays through the place.
+                hullCentre += az * 0.1f;
+                hull.transform.position = hullCentre;
+                Physics.SyncTransforms();
+            }
+            var bore = MakeBoreLining(hullCentre, facing, boreSize, out var boreMesh);
+            made.Add(bore);
+            bodyRestore += () => Object.Destroy(boreMesh);
+            int boreIndices = boreMesh.triangles.Length;
+            string harness =
+                boreIndices != 24
+                    ? F(
+                        $"the bore lining has {boreIndices} indices, not the cube's four side faces (24)"
+                    )
+                : Touches(hull, HelperFunctions.CharacterMask)
+                    ? "the cannon-like prop touches the holder"
+                : null;
+            if (harness == null)
+            {
+                var farPlace = hullCentre + az * (0.5f * hullSize.z + 0.15f);
+                SetHand(false, origin.InverseTransformPoint(restW + (farPlace - place0)));
+                yield return PutTorch(hullCentre);
+                if (
+                    item == null
+                    || Penetrates(item, hull.GetComponent<MeshCollider>())
+                    || Penetrates(item, bore.GetComponent<MeshCollider>())
+                )
+                    harness = "the torch put in the bore overlaps its walls";
+            }
+            if (harness != null)
+                fails.Add("case 3b: harness, " + harness);
+            else
+            {
+                float put3b = Now;
+                Plugin.Log.LogInfo(
+                    "[selftest] vr.509 case 3b: the free torch put in a cannon-like prop's bore (hull + inward lining), its place on the bore's axis past the far end"
+                );
+                // Positive inside the hull: how far the point is from its nearest face, metres.
+                float HullDepth(Vector3 w)
+                {
+                    var p = hull.transform.InverseTransformPoint(w);
+                    return Mathf.Min(
+                        (0.5f - Mathf.Abs(p.x)) * hullSize.x,
+                        Mathf.Min(
+                            (0.5f - Mathf.Abs(p.y)) * hullSize.y,
+                            (0.5f - Mathf.Abs(p.z)) * hullSize.z
+                        )
+                    );
+                }
+                bool OutOfHull() => HullDepth(item.Center()) <= PropInside;
+                int snaps3b = driver.SnapCount;
+                bool in3b = !OutOfHull();
+                void Track3b()
+                {
+                    if (item == null)
+                        return;
+                    bool inNow = !OutOfHull();
+                    int s = driver.SnapCount;
+                    if (in3b && !inNow && s == snaps3b && face3b == null)
+                        face3b = F(
+                            $"the centre went {-HullDepth(item.Center()):0.000} m out with no snap"
+                        );
+                    if (weld3b == null && in3b && s == snaps3b && !driver.HeldReleased)
+                        weld3b = F(
+                            $"{Now - put3b:0.00} s after the put, inside at the check before, the centre now {HullDepth(item.Center()):0.000} m in"
+                        );
+                    in3b = inNow;
+                    snaps3b = s;
+                }
+                void Far3b()
+                {
+                    if (item != null)
+                        far3b = Mathf.Max(
+                            far3b,
+                            (hull.transform.InverseTransformPoint(item.Center()).z - 0.5f)
+                                * hullSize.z
+                        );
+                }
+                // The route's preconditions, read before the test-only driver's rejoin at the fifth tick.
+                bool inside3b = false;
+                bool shut3b = false;
+                string w3b = "";
+                for (int k = 0; k < 3 && item != null && driver.HeldReleased; k++)
+                {
+                    yield return tick;
+                    Track3b();
+                    Far3b();
+                    w3b = driver.WeldWhy();
+                    inside3b |= w3b.Contains("sweep inside", System.StringComparison.Ordinal);
+                    shut3b |= w3b.Contains("place blocked True", System.StringComparison.Ordinal);
+                }
+                if (!inside3b || !shut3b)
+                    fails.Add(
+                        $"case 3b: harness, the torch in the bore does not read inside with its place shut ({w3b})"
+                    );
+                else
+                {
+                    while (Now - put3b < 1f && item != null)
+                    {
+                        Track3b();
+                        Far3b();
+                        yield return null;
+                    }
+                    why3b = driver.WeldWhy();
+                    SetHand(false, rest);
+                    start = Now;
+                    while (Now - start < 2f)
+                    {
+                        Track3b();
+                        if (Back(OutOfHull))
+                            break;
+                        yield return null;
+                    }
+                    back3b = Back(OutOfHull) ? F($"{Now - start:0.00} s") : "never";
+                    if (far3b > PropInside)
+                        fails.Add(
+                            F($"case 3b: left through the far end ({far3b:0.000} m past it)")
+                        );
+                    if (back3b == "never")
+                        fails.Add("case 3b: never freed from inside the cannon-like prop");
+                    if (face3b != null)
+                        fails.Add(
+                            $"case 3b: left the prop through a face, not by a snap to its place ({face3b})"
+                        );
+                    if (weld3b != null)
+                        fails.Add($"case 3b: rejoined the hand weld inside the prop ({weld3b})");
+                }
+            }
+            Remove(bore);
+            Remove(hull);
+        }
+        notes.Add(
+            F(
+                $"case 3b cannon-like: up to {far3b:0.000} m past the far end, back {back3b}, {face3b ?? "no face crossing"}, {weld3b ?? "never welded inside"} ({why3b})"
+            )
+        );
+        Plugin.Log.LogInfo("[selftest] vr.509 " + notes[^1]);
+        SetHand(false, rest);
+
         // Case 4 (#295 gap 2): the torch upright, a slab beside it above the old centre probe but below the torch's top.
-        // The controller jumps past the slab: the torch's far end must not cross it.
+        // The controller jumps past the slab: the torch's far end must not cross it. A crossing is a per-jump coin flip
+        // seen only on b32's oblique jump (a Way snap from a box that starts on the slab's face), so the jump keeps
+        // that direction, is sized to leave more than ItemFollow.SnapGap at the slab, and runs three times.
         var torchBox = item != null ? SoleBox(item) : null;
         string why4 = "";
         string back4 = "not run";
         float past4 = float.NegativeInfinity;
+        float left4 = float.NaN;
+        int jumps = 0;
+        int crossJump = 0;
         if (torchBox == null)
             fails.Add(
                 "cases 4-5: harness, the torch is not one solid BoxCollider or convex MeshCollider"
@@ -344,39 +567,66 @@ internal sealed partial class SelfTestRunner
         else
         {
             yield return TurnLong(Vector3.up);
-            string harness = TurnHarness(Vector3.up);
-            var ctr = item.Center();
-            float oldR = OldProbeRadius(item);
-            float top = float.NegativeInfinity;
-            foreach (var col in SolidColliders(item))
-                top = Mathf.Max(top, col.bounds.max.y);
-            float lower = ctr.y + oldR + 0.03f;
-            float upper = top + 0.1f;
-            var slabCentre = ctr + rightW * 0.2f;
-            slabCentre.y = 0.5f * (lower + upper);
-            var slab = MakeSlab(
-                slabCentre,
-                Quaternion.LookRotation(ahead, Vector3.up),
-                new Vector3(0.03f, upper - lower, 0.4f)
-            );
-            made.Add(slab);
-            float nearFace = 0.2f - 0.015f;
-            if (harness == null && lower > top - 0.05f)
-                harness = F(
-                    $"the torch's top is {top - ctr.y:0.000} m above its centre, under the old probe's {oldR:0.000} m"
-                );
-            if (harness == null && Touches(slab, HelperFunctions.CharacterMask))
-                harness = "the slab touches the holder";
-            if (harness != null)
-                fails.Add("case 4: harness, " + harness);
-            else
+            var jump4 = rightW * 0.5f + ahead * 0.13f;
+            for (int jump = 0; jump < 3; jump++)
             {
+                yield return WaitFor(OnPose, 2f);
+                string harness = TurnHarness(Vector3.up);
+                if (item == null)
+                {
+                    fails.Add("case 4: harness, the torch is gone");
+                    break;
+                }
+                var ctr = item.Center();
+                float oldR = OldProbeRadius(item);
+                float top = float.NegativeInfinity;
+                float reachRight = float.NegativeInfinity;
+                foreach (var col in SolidColliders(item))
+                {
+                    top = Mathf.Max(top, col.bounds.max.y);
+                    reachRight = Mathf.Max(
+                        reachRight,
+                        Vector3.Dot(col.bounds.center - ctr, rightW) + Reach(col.bounds, rightW)
+                    );
+                }
+                float lower = ctr.y + oldR + 0.03f;
+                float upper = top + 0.1f;
+                var slabCentre = ctr + rightW * 0.2f;
+                slabCentre.y = 0.5f * (lower + upper);
+                var slab = MakeSlab(
+                    slabCentre,
+                    Quaternion.LookRotation(ahead, Vector3.up),
+                    new Vector3(0.03f, upper - lower, 0.4f)
+                );
+                made.Add(slab);
+                float nearFace = 0.2f - 0.015f;
+                // The way left when the box stops at the slab: past SnapGap, or the Way snap never runs.
+                left4 =
+                    jump4.magnitude * (1f - (nearFace - reachRight) / Vector3.Dot(jump4, rightW));
+                if (harness == null && lower > top - 0.05f)
+                    harness = F(
+                        $"the torch's top is {top - ctr.y:0.000} m above its centre, under the old probe's {oldR:0.000} m"
+                    );
+                if (harness == null && Touches(slab, HelperFunctions.CharacterMask))
+                    harness = "the slab touches the holder";
+                if (harness == null && left4 < ItemFollow.SnapGap + 0.05f)
+                    harness = F(
+                        $"the jump leaves only {left4:0.000} m at the slab (snap gap {ItemFollow.SnapGap:0.00})"
+                    );
+                if (harness != null)
+                {
+                    fails.Add("case 4: harness, " + harness);
+                    Remove(slab);
+                    break;
+                }
+                jumps = jump + 1;
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.509 case 4: slab {lower - ctr.y:0.000}-{upper - ctr.y:0.000} m above the torch's centre (old probe {oldR:0.000} m, top {top - ctr.y:0.000} m), the controller jumps 0.4 m across"
+                        $"[selftest] vr.509 case 4 jump {jumps}/3: slab {lower - ctr.y:0.000}-{upper - ctr.y:0.000} m above the torch's centre (old probe {oldR:0.000} m, top {top - ctr.y:0.000} m), the controller jumps 0.5 m right and 0.13 m ahead (b32's route), {left4:0.000} m left at the slab"
                     )
                 );
-                SetHand(false, origin.InverseTransformPoint(restWorld + rightW * 0.4f));
+                float before = past4;
+                SetHand(false, origin.InverseTransformPoint(origin.TransformPoint(rest) + jump4));
                 driver.LetGoForSelfTest();
                 start = Now;
                 while (Now - start < 1f && item != null)
@@ -384,24 +634,34 @@ internal sealed partial class SelfTestRunner
                     past4 = Mathf.Max(past4, Vector3.Dot(item.Center() - ctr, rightW) - nearFace);
                     yield return null;
                 }
-                why4 = driver.WeldWhy();
+                string whyK = driver.WeldWhy();
+                if (past4 > before)
+                {
+                    why4 = whyK;
+                    crossJump = jumps;
+                }
                 SetHand(false, rest);
                 start = Now;
                 yield return WaitFor(OnPose, 2f);
-                back4 = OnPose() ? F($"{Now - start:0.00} s") : "never";
-                if (past4 > 0f)
-                    fails.Add(
-                        F(
-                            $"case 4: the torch's centre crossed the slab ({past4:0.000} m past its face)"
-                        )
-                    );
-                if (back4 == "never")
-                    fails.Add("case 4: the torch stayed off its pose and weld");
+                if (back4 != "never")
+                    back4 = OnPose() ? F($"{Now - start:0.00} s") : "never";
+                Remove(slab);
+                if (past4 > 0f || back4 == "never")
+                    break;
             }
-            Remove(slab);
+            if (past4 > 0f)
+                fails.Add(
+                    F(
+                        $"case 4: the torch's centre crossed the slab ({past4:0.000} m past its face, jump {crossJump})"
+                    )
+                );
+            if (back4 == "never")
+                fails.Add("case 4: the torch stayed off its pose and weld");
         }
         notes.Add(
-            F($"case 4 far end: centre up to {past4:0.000} m past the slab, back {back4} ({why4})")
+            F(
+                $"case 4 far end: {jumps} jumps, {left4:0.000} m left at the slab, centre up to {past4:0.000} m past the slab, back {back4} ({why4})"
+            )
         );
         Plugin.Log.LogInfo("[selftest] vr.509 " + notes[^1]);
 
@@ -463,14 +723,17 @@ internal sealed partial class SelfTestRunner
                         $"[selftest] vr.509 case 5: torch {reach5:0.000} m thick to the wall's side, old probe {oldR:0.000} m; the controller moves 0.15 m along the torch, let go each fixed tick"
                     )
                 );
-                var from5 = Script(false).Position;
-                var goal5 = origin.InverseTransformPoint(restWorld + along * 0.15f);
+                // World points, converted each tick: the body's motion must not move the goal.
+                var from5 = origin.TransformPoint(Script(false).Position);
+                var goal5 = origin.TransformPoint(rest) + along * 0.15f;
                 start = Now;
                 while (Now - start < 0.6f && item != null)
                 {
                     SetHand(
                         false,
-                        HandScript.Along(from5.N(), goal5.N(), (Now - start) / 0.2f).U()
+                        origin.InverseTransformPoint(
+                            HandScript.Along(from5.N(), goal5.N(), (Now - start) / 0.2f).U()
+                        )
                     );
                     driver.LetGoForSelfTest();
                     yield return tick;
@@ -642,7 +905,10 @@ internal sealed partial class SelfTestRunner
                 Plugin.Log.LogInfo(
                     "[selftest] vr.509 case 7: the Scout Cannon let go, the controller jumped 0.45 m right"
                 );
-                SetHand(false, origin.InverseTransformPoint(restWorld + rightW * 0.45f));
+                SetHand(
+                    false,
+                    origin.InverseTransformPoint(origin.TransformPoint(rest) + rightW * 0.45f)
+                );
                 driver.LetGoForSelfTest();
                 yield return Wait(0.3f);
                 snaps7 = driver.SnapCount - snaps;
@@ -699,7 +965,7 @@ internal sealed partial class SelfTestRunner
                         $"[selftest] vr.509 case 8: slab {clear8:0.000} m clear of the berry across its probe box's corner; the controller moves 0.15 m along it, let go each fixed tick"
                     )
                 );
-                yield return MoveFree(origin.InverseTransformPoint(restWorld + along * 0.15f));
+                yield return MoveFree(origin.TransformPoint(rest) + along * 0.15f);
                 why8 = driver.WeldWhy();
                 end8 =
                     item != null && driver.HeldTarget(out var pose8, out _)
@@ -723,7 +989,7 @@ internal sealed partial class SelfTestRunner
                             Vector3.Dot(frame8.TransformPoint(local8) - c8, n8) - clear8
                         );
                 }
-                yield return MoveFree(origin.InverseTransformPoint(restWorld + n8 * 0.15f), Depth8);
+                yield return MoveFree(origin.TransformPoint(rest) + n8 * 0.15f, Depth8);
                 // The last tick's result too: a berry creeping in peaks at the end.
                 Depth8();
                 if (in8 > PropInside)
@@ -766,15 +1032,21 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(OnPose, 2f);
         }
 
-        // Moves the controller to a tracking-space goal in 0.2 s and holds it 0.4 s, the weld let go each fixed tick.
+        // Moves the controller to a world goal in 0.2 s and holds it 0.4 s, converted each tick so the body's motion
+        // does not move it; the weld is let go each fixed tick.
         IEnumerator MoveFree(Vector3 goal, System.Action onTick = null)
         {
-            var start0 = Script(false).Position;
+            var start0 = origin.TransformPoint(Script(false).Position);
             float t0 = Now;
             while (Now - t0 < 0.6f && item != null)
             {
                 onTick?.Invoke();
-                SetHand(false, HandScript.Along(start0.N(), goal.N(), (Now - t0) / 0.2f).U());
+                SetHand(
+                    false,
+                    origin.InverseTransformPoint(
+                        HandScript.Along(start0.N(), goal.N(), (Now - t0) / 0.2f).U()
+                    )
+                );
                 driver.LetGoForSelfTest();
                 yield return tick;
             }
@@ -915,6 +1187,48 @@ internal sealed partial class SelfTestRunner
         box.transform.SetPositionAndRotation(centre, rotation);
         Physics.SyncTransforms();
         return box;
+    }
+
+    /// <summary>A cannon-like bore lining (#295): the cube's four side faces turned inward, ends open, a static concave
+    /// MeshCollider on Map, as the scout cannon's Mesh_InnerWalls faces its bore. <paramref name="mesh"/> is a copy the
+    /// caller destroys.</summary>
+    static GameObject MakeBoreLining(
+        Vector3 centre,
+        Quaternion rotation,
+        Vector3 size,
+        out Mesh mesh
+    )
+    {
+        var bore = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        bore.name = "PeakXR_TestCannonBore";
+        bore.layer = LayerMask.NameToLayer("Map");
+        Object.DestroyImmediate(bore.GetComponent<BoxCollider>());
+        var meshFilter = bore.GetComponent<MeshFilter>();
+        var src = meshFilter.sharedMesh;
+        var tris = src.triangles;
+        var normals = src.normals;
+        var kept = new List<int>();
+        // An unreadable mesh gives no triangles; the caller's 24-index check catches it.
+        for (int i = 0; i < tris.Length; i += 3)
+        {
+            if (Mathf.Abs(normals[tris[i]].z) < 0.5f)
+            {
+                kept.Add(tris[i]);
+                kept.Add(tris[i + 2]);
+                kept.Add(tris[i + 1]);
+            }
+        }
+        mesh = Object.Instantiate(src);
+        mesh.triangles = kept.ToArray();
+        mesh.RecalculateNormals();
+        meshFilter.sharedMesh = mesh;
+        var col = bore.AddComponent<MeshCollider>();
+        col.sharedMesh = mesh;
+        col.convex = false;
+        bore.transform.localScale = size;
+        bore.transform.SetPositionAndRotation(centre, rotation);
+        Physics.SyncTransforms();
+        return bore;
     }
 
     /// <summary>A solid test slab on Map, <paramref name="size"/> metres along its own axes.</summary>
