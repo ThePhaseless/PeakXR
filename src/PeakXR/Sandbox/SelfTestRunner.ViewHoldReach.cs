@@ -92,8 +92,8 @@ internal sealed partial class SelfTestRunner
     /// rig, so a green (a) proves nothing alone, and <c>(a) no settle seen</c> notes a drawn root that moved under
     /// 0.01 m. (b) The recentered head stays over the body (no debt, as #290's red: <c>debt 0.000 m cause hold off view
     /// hold on</c>; with the head 0.12 m forward the lean took up all the root moved past the deadband, b28); 1.5 s,
-    /// then (within 20 s) the view hold's gate on and the body hold off for 1 s (the hold runs 3 s past (a)'s bow, and a
-    /// one-frame wait reached as it dropped, b29), then the right hand from behind the back to
+    /// then the lean off (as vr.314: it armed BodyHold and turned the view hold's gate to lean through the reach, b30), then (within 8 s) the view hold's gate on and the body hold off for 1 s (a
+    /// one-frame wait reached as the hold dropped, b29), then the right hand from behind the back to
     /// vr.311's hold pose in one frame (the left stays behind) and an apple given to it: the same limit over the reach,
     /// the give and 1.5 s after. The step makes its case when, with the view hold on and the body hold off before the
     /// reach and the gate on in the root's largest frame, the hold's offset reached <see cref="ViewHold.Deadband"/> with its gate on (less 1 mm) while the debt
@@ -116,15 +116,13 @@ internal sealed partial class SelfTestRunner
     const float ReachDebtMost = 0.010f;
 
     /// <summary>vr.318 (b): seconds the view hold's gate must stay on and the body hold off before the reach, and the
-    /// longest wait for that. Off, the body creeps to a 0.8-1.0 deg back bend, so the hold re-arms after 0.3-2.7 s and
-    /// holds about 3.2 s (b30): 8 s saw no stretch in one run of four.</summary>
+    /// longest wait for that: a hold armed before the lean went off runs out within 3 s
+    /// (<see cref="BodyHold.MaxAfterLean"/>).</summary>
     const float ReachQuiet = 1f;
-    const float ReachQuietMost = 20f;
+    const float ReachQuietMost = 8f;
 
     /// <summary>vr.318 (a): seconds the folded arms wait with the head over the body, then with the head forward,
-    /// before the recenter. Together with the head's move b28's 3.1 s from the fold to the recenter, so the body
-    /// hold armed by the fold runs out (<see cref="BodyHold.MaxAfterLean"/>) at the recenter; less of it bowed forward
-    /// than b28's 2.1 s, which read I1-height 0.031-0.033 m.</summary>
+    /// before the recenter: less of it bowed forward than b28's 2.1 s, which read I1-height 0.031-0.033 m.</summary>
     const float FoldOverBody = 1.6f;
     const float FoldForward = 0.5f;
 
@@ -156,11 +154,9 @@ internal sealed partial class SelfTestRunner
         ScriptHead(home, level);
         // Both hands behind the back (past BehindBack's full depth, above its drop's fade, rotations kept), so (a)'s
         // recenter resets the hold with the arms folded back, as #285's red had the left arm when a warp reset it
-        // (#297). Before the head goes forward, as in b28: the fold arms the body hold, which runs out at the recenter
-        // and stays off up to the reach (b28, 8 of 9 runs). Folded after the head-forward hold instead (b29) the hold
-        // ran from the 8.5 deg bow until 3 s past the recenter, and once dropped the body crept and the 0.6-0.9 deg back
-        // bend re-armed it every 3.2 s (b30). A second recenter before (b) left the body hold armed or the lean taking
-        // the reach (b28).
+        // (#297). Before the head goes forward, as in b28. Folded after the head-forward hold instead (b29), the hold
+        // ran from the 8.5 deg bow until 3 s past the recenter, which is where (b)'s one-frame wait reached. A second
+        // recenter before (b) left the body hold armed or the lean taking the reach (b28).
         yield return TcHandsTo(
             (
                 home + level * new Vector3(-0.12f, -0.70f, -0.32f),
@@ -215,13 +211,27 @@ internal sealed partial class SelfTestRunner
         // (b) A reach from behind the back and a grab with the head over the body: no debt, as in #290's red; with the
         // head 0.12 m forward the lean took up all past the deadband (b28: 0.050 m held, 0.068 m off the debt).
         var eye = home;
+        // The lean off for (b) (ClosedGate "setting off", as vr.314): the view hold's band is the lean's no more than
+        // the body's, and the lean is what kept #290's path from showing. The folded arms leave the head 0.026-0.030 m
+        // behind the eyes, a 0.6-1.0 deg back bend at the hold's 1 deg: it arms BodyHold for 3 s at a time, which lets
+        // the lean take the reach (no case), and a bend moving through the reach's frames turns the view hold's gate
+        // to lean, which carries them unjudged (b30: 0.0003 m on master). No forward offset kept that bend under 0.6
+        // deg with I1-height in its limit (0.05 m: 0.9 deg, 0.021-0.023 m; 0.12 m: 0.5-0.6 deg, 0.029-0.031 m), nor
+        // a shallower fold (b30).
+        var poser = Avatar.AvatarPoseDriver.Of(c);
+        var leanBack = SetForStep("Avatar", "BodyLean", false);
+        yield return WaitFor(() => poser == null || poser.LeanWeight <= 0f, 2f);
+        if (leanBack == null || poser != null && poser.LeanWeight > 0f)
+            notes.Add(
+                F(
+                    $"(b) the lean did not go off (setting {(leanBack == null ? "missing" : "off")}, weight {(poser != null ? poser.LeanWeight : 0f):0.00})"
+                )
+            );
         yield return Wait(1.5f);
         // Reach once the view hold's gate has stayed on and the body hold off for ReachQuiet, as in #290's red (`no
         // lean view hold on`): a body hold armed at the reach lets the lean take the root's move past the deadband
         // (b28: 0.018 m into the debt, no view step on master). A single-frame wait passed as the hold dropped, and
-        // the release and the reach fell on the same frames: the lean took 11-14 mm (b29, 5 of 5). Once dropped the
-        // body creeps for about a second, which the view hold takes up (b28: 0.008-0.017 m before the reach).
-        var poser = Avatar.AvatarPoseDriver.Of(c);
+        // the release and the reach fell on the same frames: the lean took 11-14 mm (b29, 5 of 5).
         float quietFrom = Now;
         float quietEnd = Now + ReachQuietMost;
         while (Now - quietFrom < ReachQuiet && Now <= quietEnd)
@@ -280,6 +290,8 @@ internal sealed partial class SelfTestRunner
             b
         );
         watch.On = false;
+        // The lean back on before the settle and I4's baseline, which the rest of the run stands on.
+        leanBack?.Invoke();
 
         yield return StanceSettle();
         // The setup's baseline stood empty handed: with the apple held the torso stands further over the hip (vr.311).
