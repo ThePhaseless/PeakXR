@@ -588,7 +588,167 @@ public class ItemFollowTests
         Assert.True(ItemFollow.RidesFree(local: false, strap));
     }
 
-    // The strap pack never meets the weld gate, so what the gate did for a held-back item is ruled here (#257).
+    // A held-back item, local or a peer's copy, leaves the world's hold through its clear, reachable place (#295).
+
+    [Fact]
+    public void ProbeHalfShrinksEachSideByTheSkin()
+    {
+        var half = ItemFollow.ProbeHalf(new Vector3(0.25f, 0.025f, 0.025f));
+        Assert.Equal(0.24f, half.X, 5);
+        Assert.Equal(0.015f, half.Y, 5);
+        Assert.Equal(0.015f, half.Z, 5);
+    }
+
+    [Fact]
+    public void ProbeHalfNeverCollapses()
+    {
+        var half = ItemFollow.ProbeHalf(new Vector3(0.003f, 0.2f, 0.004f));
+        Assert.Equal(0.005f, half.X, 5);
+        Assert.Equal(0.19f, half.Y, 5);
+        Assert.Equal(0.005f, half.Z, 5);
+    }
+
+    [Fact]
+    public void AWarpedItemSnapsUnguarded()
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.Unguarded,
+            ItemFollow.SnapAsks(
+                0.5f,
+                warped: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: true,
+                pastKeep: false
+            )
+        );
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                ItemFollow.SnapGap,
+                warped: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: true,
+                pastKeep: false
+            )
+        );
+    }
+
+    [Fact]
+    public void APeersCopyIsGuardedLikeALocalItem()
+    {
+        // #295 gap 4: a peer's copy snapped unguarded into whatever lay between.
+        Assert.Equal(
+            ItemFollow.SnapProbe.Way,
+            ItemFollow.SnapAsks(
+                0.5f,
+                warped: false,
+                itemBlocked: false,
+                room: 0f,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                warped: false,
+                itemBlocked: true,
+                room: 0.02f,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(0.1f)]
+    [InlineData(0.5f)]
+    public void AnItemInTheMapGoesToItsClearPlaceAtAnyGap(float gap)
+    {
+        // #295 gap 1: room 0 gives no velocity, so an item inside a prop would press on its inner face for good.
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                gap,
+                warped: false,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(float.PositiveInfinity)]
+    public void AnItemWhosePlaceIsShutNeverJumps(float room)
+    {
+        // The far side of a fence or a rock fin is clear (#124); unbounded room is another player's body (#119).
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                warped: false,
+                itemBlocked: true,
+                room,
+                placeBlocked: true,
+                pastKeep: true
+            )
+        );
+    }
+
+    [Fact]
+    public void AHeldBackItemPastTheKeepLimitWithAClearWayGoesToItsPlace()
+    {
+        // #295 gap 6: it rested at the wall, and the gate's rejoin pulled the hand onto it in a loop.
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.75f,
+                warped: false,
+                itemBlocked: true,
+                room: 0.05f,
+                placeBlocked: false,
+                pastKeep: true
+            )
+        );
+    }
+
+    [Fact]
+    public void AHeldBackItemWithinTheKeepLimitStaysForItsGate()
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                warped: false,
+                itemBlocked: true,
+                room: 0.05f,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
+    [Fact]
+    public void ANearFreeItemWithAClearWayChases()
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                ItemFollow.SnapGap,
+                warped: false,
+                itemBlocked: false,
+                room: 0f,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
 
     [Fact]
     public void AStrapPackStuckInTheMapAsksForItsPlaceOncePastTheSnapGap()
@@ -598,29 +758,11 @@ public class ItemFollowTests
             ItemFollow.SnapProbe.Place,
             ItemFollow.SnapAsks(
                 0.5f,
-                local: true,
                 warped: false,
-                strap: true,
                 itemBlocked: true,
                 room: 0f,
-                placeBlocked: false
-            )
-        );
-    }
-
-    [Fact]
-    public void AStuckStrapPackWithinTheSnapGapStaysWhereItIs()
-    {
-        Assert.Equal(
-            ItemFollow.SnapProbe.None,
-            ItemFollow.SnapAsks(
-                ItemFollow.SnapGap,
-                local: true,
-                warped: false,
-                strap: true,
-                itemBlocked: true,
-                room: 0f,
-                placeBlocked: false
+                placeBlocked: false,
+                pastKeep: false
             )
         );
     }
@@ -635,67 +777,45 @@ public class ItemFollowTests
             ItemFollow.SnapProbe.None,
             ItemFollow.SnapAsks(
                 0.5f,
-                local: true,
                 warped: false,
-                strap: true,
                 itemBlocked: true,
                 room,
-                placeBlocked: false
+                placeBlocked: false,
+                pastKeep: false
             )
         );
     }
 
     [Fact]
-    public void AnyOtherStuckItemIsLeftToItsWeldGate()
-    {
-        Assert.Equal(
-            ItemFollow.SnapProbe.None,
-            ItemFollow.SnapAsks(
-                0.5f,
-                local: true,
-                warped: false,
-                strap: false,
-                itemBlocked: true,
-                room: 0f,
-                placeBlocked: false
-            )
-        );
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AFreeItemWithNothingInItsWayAsksOnlyForTheWay(bool strap)
+    public void AFreeItemWithNothingInItsWayAsksOnlyForTheWay()
     {
         Assert.Equal(
             ItemFollow.SnapProbe.Way,
             ItemFollow.SnapAsks(
                 0.5f,
-                local: true,
                 warped: false,
-                strap,
                 itemBlocked: false,
                 room: 0f,
-                placeBlocked: false
+                placeBlocked: false,
+                pastKeep: false
             )
         );
     }
 
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public void APeersCopyAndAWarpedItemSnapUnguarded(bool local, bool warped)
+    [Fact]
+    public void AStrapPackFlushOnAThinWallNeverJumpsToItsFarSide()
     {
+        // Touching a wall can read room 0, and the far side of a fence or a rock fin is clear: only the line between
+        // the shoulder and the place tells it from a pack in a rock.
         Assert.Equal(
-            ItemFollow.SnapProbe.Unguarded,
+            ItemFollow.SnapProbe.None,
             ItemFollow.SnapAsks(
                 0.5f,
-                local,
-                warped,
-                strap: true,
+                warped: false,
                 itemBlocked: true,
                 room: 0f,
-                placeBlocked: false
+                placeBlocked: true,
+                pastKeep: false
             )
         );
     }
@@ -712,25 +832,6 @@ public class ItemFollowTests
         Assert.False(ItemFollow.ArmHeldBack(itemBlocked: true, free: true, strap: false));
         Assert.True(ItemFollow.ArmHeldBack(itemBlocked: true, free: false, strap: false));
         Assert.False(ItemFollow.ArmHeldBack(itemBlocked: false, free: true, strap: true));
-    }
-
-    [Fact]
-    public void AStrapPackFlushOnAThinWallNeverJumpsToItsFarSide()
-    {
-        // Touching a wall already reads room 0 (the probe reaches past a turned pack's face), and the far side of a
-        // fence or a rock fin is clear: only the line from the shoulder to the place tells it from a pack in a rock.
-        Assert.Equal(
-            ItemFollow.SnapProbe.None,
-            ItemFollow.SnapAsks(
-                0.5f,
-                local: true,
-                warped: false,
-                strap: true,
-                itemBlocked: true,
-                room: 0f,
-                placeBlocked: true
-            )
-        );
     }
 
     [Fact]

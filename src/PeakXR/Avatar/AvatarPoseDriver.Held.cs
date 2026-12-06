@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.Interact;
 using UnityEngine;
 
 namespace PeakXR.Avatar;
@@ -118,7 +119,7 @@ public partial class AvatarPoseDriver
             && item.rig != null
             && armBlend.Weight >= 1f
             && TryGetItemWorldPose(out var pos, out var rot)
-            && SnapClear(item, PlaceCentre(item, item.rig, pos, rot))
+            && EquipMoveClear(item, pos, rot)
         )
         {
             item.transform.SetPositionAndRotation(pos, rot);
@@ -507,100 +508,257 @@ public partial class AvatarPoseDriver
         return true;
     }
 
-    /// <summary>Terrain between the <paramref name="left"/> shoulder and <paramref name="bone"/>: the hand is stuck
+    /// <summary>Terrain between the <paramref name="left"/> shoulder and <paramref name="bone"/>, never
+    /// <paramref name="item"/>'s own colliders (the Scout Cannon item carries one on Map, #295): the hand is stuck
     /// against it. Cast only while the hand lags past the release distance.</summary>
-    private bool ReachBlocked(bool left, Vector3 bone) =>
-        PhysicsShoulder(left, out var shoulder, out _)
-        && Physics.Linecast(
-            shoulder,
-            bone,
-            HelperFunctions.terrainMapMask,
-            QueryTriggerInteraction.Ignore
-        );
+    private bool ReachBlocked(bool left, Vector3 bone, Item item) =>
+        PhysicsShoulder(left, out var shoulder, out _) && MapOnLine(item, shoulder, bone, out _);
 
-    /// <summary>The world holds <paramref name="item"/> back from moving <paramref name="toTarget"/> onto its
-    /// controller-held pose: its centre pressed into terrain or a map prop, or a sphere of its size swept that way meets
-    /// one, or the sweep meets another character's body. Held items collide with all of these (Item.cs:726), so a free
-    /// carry would stop there too, and past <see cref="ItemFollow.SnapGap"/> it would jump inside what stopped it (#17,
-    /// #119).</summary>
-    private bool ItemHeldBack(Item item, Vector3 toTarget)
+    /// <summary>The item's <paramref name="place"/> is shut off from the <paramref name="left"/> shoulder: terrain on
+    /// the line either way, so a face turned away from the shoulder counts too and the <c>Place</c> exit never puts
+    /// the item through a fence, a rock fin or a one-sided face (#124, #295).</summary>
+    private bool PlaceBlocked(bool left, Vector3 place, Item item) =>
+        PhysicsShoulder(left, out var shoulder, out _)
+        && (MapOnLine(item, shoulder, place, out _) || MapOnLine(item, place, shoulder, out _));
+
+    /// <summary>The nearest map collider on the line <paramref name="from"/> to <paramref name="to"/> that is not
+    /// <paramref name="item"/>'s own (front faces only, as any raycast). Fills <see cref="BodyHits"/>: never call it
+    /// while reading that buffer.</summary>
+    private static bool MapOnLine(Item item, Vector3 from, Vector3 to, out RaycastHit hit)
     {
-        float dist = toTarget.magnitude;
-        if (dist < 1e-3f)
+        hit = default;
+        var d = to - from;
+        float dist = d.magnitude;
+        if (dist < 1e-4f)
             return false;
-        var centre = item.Center();
-        float radius = ItemProbeRadius(item);
-        heldBackBy = null;
-        heldBackBody = null;
-        heldBackRoom = float.PositiveInfinity;
-        // The body first: a prop behind a friend must not hide them, or an item pressed on them past the limit could
-        // let go and snap inside them (#119, #124); ReachBlocked sees no characters.
-        heldByBody = OtherBodyInTheWay(centre, radius, toTarget / dist, dist);
-        if (heldByBody)
-            return true;
-        // The full probe: a surface between half the probe and the probe was seen by neither this overlap nor the sweep
-        // (a SphereCast skips what it starts in), and a free torch snapped into the scout cannon (#206).
-        // Never the item's own colliders: the Scout Cannon item carries one on Map and read as held back by itself at
-        // every probe, which now also runs for an item riding the weld's shift (#206).
-        int n = Physics.OverlapSphereNonAlloc(
-            centre,
-            radius,
-            ProbeOverlaps,
-            HelperFunctions.terrainMapMask,
-            QueryTriggerInteraction.Ignore
-        );
-        for (int i = 0; i < n; i++)
-        {
-            if (!ProbeOverlaps[i].transform.IsChildOf(item.transform))
-            {
-                heldBackRoom = 0f;
-                return true;
-            }
-        }
-        // The sweep lists what it starts in too (at distance 0): all the item's own by now.
-        n = Physics.SphereCastNonAlloc(
-            centre,
-            radius,
-            toTarget / dist,
+        int n = Physics.RaycastNonAlloc(
+            from,
+            d / dist,
             BodyHits,
             dist,
             HelperFunctions.terrainMapMask,
             QueryTriggerInteraction.Ignore
         );
-        float nearest = float.PositiveInfinity;
+        bool found = false;
         for (int i = 0; i < n; i++)
         {
             if (
-                BodyHits[i].distance < nearest
+                (!found || BodyHits[i].distance < hit.distance)
                 && !BodyHits[i].collider.transform.IsChildOf(item.transform)
             )
             {
-                nearest = BodyHits[i].distance;
-                heldBackBy = BodyHits[i].collider;
+                hit = BodyHits[i];
+                found = true;
             }
         }
-        if (heldBackBy != null)
-            heldBackRoom = nearest;
-        return heldBackBy != null;
+        return found;
     }
 
-    /// <summary>How far the last <see cref="ItemHeldBack"/> found the way clear of the map, metres: 0 with the centre
+    /// <summary>The world holds <paramref name="item"/> back from moving onto its controller-held pose
+    /// (<paramref name="target"/>, <paramref name="targetRot"/>): its collider box (<see cref="ProbeBox"/>) is in terrain
+    /// or a map prop, or swept toward its place meets one, or a map face turned toward the place lies between (the item
+    /// is inside a closed mesh, where neither sees a triangle, #295), or, with <paramref name="bodies"/>, the sweep meets
+    /// another character's body. Held items collide with all of these (Item.cs:726), so a free carry would stop there
+    /// too, and a snap would jump inside what stopped it (#17, #119, #206).</summary>
+    private bool ItemHeldBack(Item item, Vector3 target, Quaternion targetRot, bool bodies)
+    {
+        var pos = item.rig.position;
+        var rot = item.rig.rotation;
+        ProbeBox(item, pos, rot, out var centre, out var half);
+        ProbeBox(item, target, targetRot, out var place, out _);
+        var toPlace = place - centre;
+        float dist = toPlace.magnitude;
+        heldBackBy = null;
+        heldBackBody = null;
+        heldBackRoom = float.PositiveInfinity;
+        heldByBody = false;
+        if (dist < 1e-3f)
+            return false;
+        var dir = toPlace / dist;
+        // The body first: a prop behind a friend must not hide them, or an item pressed on them past the limit could
+        // let go and snap inside them (#119, #124); ReachBlocked sees no characters. Local only: a peer's copy passes
+        // this client's body (PassBody).
+        heldByBody = bodies && OtherBodyInTheWay(centre, half, rot, dir, dist);
+        if (heldByBody)
+            return true;
+        // In the map already: the item itself skin-deep in what its box overlaps (RealShapeIn: a round item's box
+        // corners reach a face it does not touch). Never the item's own colliders: the Scout Cannon item carries one on
+        // Map and read as held back by itself at every probe (#206).
+        int n = Physics.OverlapBoxNonAlloc(
+            centre,
+            half,
+            ProbeOverlaps,
+            rot,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        for (int i = 0; i < n; i++)
+        {
+            if (
+                !ProbeOverlaps[i].transform.IsChildOf(item.transform)
+                && RealShapeIn(item, ProbeOverlaps[i], pos, rot)
+            )
+            {
+                heldBackRoom = 0f;
+                return true;
+            }
+        }
+        // shortcut: the sweep translates the box at its current rotation; a far end that turns into a face is left to
+        // physics (the carry turns by angular velocity under speculative CCD). Upgrade if a turn is seen to pass one.
+        n = Physics.BoxCastNonAlloc(
+            centre,
+            half,
+            dir,
+            BodyHits,
+            rot,
+            dist,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        float nearest = float.PositiveInfinity;
+        Collider by = null;
+        bool grazed = false;
+        Collider pressed = null;
+        for (int i = 0; i < n; i++)
+        {
+            var hit = BodyHits[i];
+            if (hit.collider.transform.IsChildOf(item.transform))
+                continue;
+            // Only the box starts in it (the overlap above found the item clear of it): read below, not as room 0.
+            if (hit.distance <= 0f)
+            {
+                grazed = true;
+                if (pressed == null && RealShapeIn(item, hit.collider, target, targetRot))
+                    pressed = hit.collider;
+                continue;
+            }
+            if (hit.distance < nearest)
+            {
+                nearest = hit.distance;
+                by = hit.collider;
+            }
+        }
+        // A face the box grazes that the item sinks into at its place, or with the centre's way to the place through
+        // it: pressed on it, a contact's worth of room, so physics holds it there and it is not read as in the map
+        // (room 0 would open the Place exit, which puts it through; a hand pushed into a wall slides along it).
+        // shortcut: the slide along such a face is capped at ProbeSkin/dt, and while the box starts in a collider its
+        // other faces are seen only by the centre's lines and PlaceClear (terrain is often one mesh). Upgrade to a few
+        // RealShapeIn samples along the path if a held item is seen to lag along a wall or pass a terrain face.
+        if (grazed && nearest > ItemFollow.ProbeSkin)
+        {
+            // Nearer than the sweep's own hit only on a grazed collider: the box holds the centre, so it meets any
+            // other no later than the line does.
+            if (
+                pressed == null
+                && MapOnLine(item, centre, place, out var ahead)
+                && ahead.distance < nearest
+            )
+                pressed = ahead.collider;
+            if (pressed != null)
+            {
+                nearest = ItemFollow.ProbeSkin;
+                by = pressed;
+            }
+        }
+        if (by != null)
+        {
+            heldBackBy = by;
+            heldBackRoom = nearest;
+            return true;
+        }
+        // Inside a closed mesh the overlap and the sweep meet nothing, and the carry pressed on its inner face for good
+        // (#295 gap 1): a face turned toward the place between it and the item means in the map, room 0.
+        if (MapOnLine(item, place, centre, out var inside))
+        {
+            heldBackBy = inside.collider;
+            heldBackRoom = 0f;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>How far the last <see cref="ItemHeldBack"/> found the way clear of the map, metres: 0 with the item
     /// in it, unbounded for a body or a clear way. The free carry moves the item no farther in a tick.</summary>
     private float heldBackRoom;
 
-    /// <summary>Room for the map colliders around a held item's centre, its own among them.</summary>
+    /// <summary>Room for the map colliders around a held item's probe box, its own among them.</summary>
     private static readonly Collider[] ProbeOverlaps = new Collider[16];
 
-    /// <summary>Just inside the item's narrowest half-width: a wall it only touches is met by
-    /// <see cref="ItemHeldBack"/>'s sweep, not skipped as an overlap at its start.</summary>
-    private static float ItemProbeRadius(Item item)
+    /// <summary>The item <see cref="ProbeBox"/> last read, and its collider box in the item's frame (unscaled).</summary>
+    private Item probeItem;
+    private bool probeHasBox;
+    private Vector3 probeCentre;
+    private Vector3 probeHalf;
+
+    /// <summary>The probe every held-item guard casts: the item's own solid colliders' box at the pose
+    /// (<paramref name="pos"/>, <paramref name="rot"/>), shrunk by Core <see cref="ItemFollow.ProbeHalf"/>. The
+    /// renderer-bounds sphere it replaces missed a long item's far end and read a wall a turned thin one only grazed
+    /// (#295 gaps 2 and 5). Read once per item; with no solid collider yet (an equip turns them off) a
+    /// <see cref="ItemFollow.ProbeMin"/> cube at its centre (Item.Center, Item.cs:666), read again next time. The
+    /// colliders are Item.colliders (Item.cs:530), on and solid once the equip settles (Item.cs:761).</summary>
+    private void ProbeBox(
+        Item item,
+        Vector3 pos,
+        Quaternion rot,
+        out Vector3 centre,
+        out Vector3 half
+    )
     {
-        var size = item.mainRenderer != null ? item.mainRenderer.bounds.extents : Vector3.zero;
-        return Mathf.Clamp(
-            0.9f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)),
-            ItemProbeMin,
-            ItemProbeMax
-        );
+        if (!ReferenceEquals(item, probeItem) || !probeHasBox)
+        {
+            probeItem = item;
+            probeHasBox = ItemGrabShape.ColliderBox(
+                item,
+                item.transform.worldToLocalMatrix,
+                out var min,
+                out var max
+            );
+            probeCentre = probeHasBox
+                ? ((min + max) * 0.5f).U()
+                : item.transform.InverseTransformPoint(item.Center());
+            probeHalf = probeHasBox ? ((max - min) * 0.5f).U() : Vector3.zero;
+        }
+        var s = item.transform.lossyScale;
+        var scale = new Vector3(Mathf.Abs(s.x), Mathf.Abs(s.y), Mathf.Abs(s.z));
+        centre = pos + rot * Vector3.Scale(probeCentre, s);
+        half = ItemFollow.ProbeHalf(Vector3.Scale(probeHalf, scale).N()).U();
+    }
+
+    /// <summary>The item's own solid colliders, put on the pose (<paramref name="pos"/>, <paramref name="rot"/>), sink
+    /// into <paramref name="other"/> deeper than <see cref="ItemFollow.ProbeSkin"/>: the narrow phase behind the probe
+    /// box, whose corners reach past a round item (a SphereCollider, a convex mesh berry: item-grab-shapes.csv) to a
+    /// face it does not touch, which froze the free carry there (#295). True, as the box read, with no solid collider
+    /// (an equip) or one PhysX cannot test against a mesh (a concave MeshCollider). Allocation-free.</summary>
+    private static bool RealShapeIn(Item item, Collider other, Vector3 pos, Quaternion rot)
+    {
+        var frame = item.transform;
+        var toPose = rot * Quaternion.Inverse(frame.rotation);
+        var otherAt = other.transform;
+        bool any = false;
+        foreach (var col in item.colliders)
+        {
+            if (col == null || !col.enabled || col.isTrigger || !col.gameObject.activeInHierarchy)
+                continue;
+            if (col is MeshCollider { convex: false })
+                return true;
+            any = true;
+            var at = col.transform;
+            if (
+                Physics.ComputePenetration(
+                    col,
+                    pos + toPose * (at.position - frame.position),
+                    toPose * at.rotation,
+                    other,
+                    otherAt.position,
+                    otherAt.rotation,
+                    out _,
+                    out float depth
+                )
+                && depth > ItemFollow.ProbeSkin
+            )
+                return true;
+        }
+        return !any;
     }
 
     /// <summary>This tick's weld gate inputs, kept for <see cref="WeldWhy"/> (#193).</summary>
@@ -621,43 +779,47 @@ public partial class AvatarPoseDriver
         if (item == null || item.rig == null)
             return "no hand-carried item";
         var body = item.rig;
-        var place = PlaceCentre(item, body, weldTarget, weldTargetRot);
-        int n = Physics.OverlapSphereNonAlloc(
-            item.Center(),
-            ItemProbeRadius(item),
+        var place = PlaceCentre(item, weldTarget, weldTargetRot);
+        ProbeBox(item, body.position, body.rotation, out var at, out var half);
+        int n = Physics.OverlapBoxNonAlloc(
+            at,
+            half,
             ProbeOverlaps,
+            body.rotation,
             HelperFunctions.terrainMapMask,
             QueryTriggerInteraction.Ignore
         );
         var centre = new System.Text.StringBuilder();
         for (int i = 0; i < n; i++)
         {
-            if (!ProbeOverlaps[i].transform.IsChildOf(item.transform))
+            if (
+                !ProbeOverlaps[i].transform.IsChildOf(item.transform)
+                && RealShapeIn(item, ProbeOverlaps[i], body.position, body.rotation)
+            )
                 centre.Append(centre.Length > 0 ? ", " : "").Append(ColliderPath(ProbeOverlaps[i]));
         }
         return System.FormattableString.Invariant(
-            $"gate: item held back {weldItemBlocked} (sweep {ColliderPath(heldBackBy)}, body {heldByBody}, centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, item centre {item.Center()}, place {place}"
+            $"gate: item held back {weldItemBlocked} (sweep {ColliderPath(heldBackBy)}, body {heldByBody}, centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone, item, false)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place, item, true)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, item box centre {at}, place {place}"
         );
     }
 
-    /// <summary>What a line from the <paramref name="left"/> shoulder to <paramref name="to"/> meets, for
-    /// <see cref="WeldWhy"/>.</summary>
-    private string LineHit(bool left, Vector3 to)
+    /// <summary>What a line from the <paramref name="left"/> shoulder to <paramref name="to"/> meets, skipping
+    /// <paramref name="item"/>'s own colliders, and with <paramref name="back"/> the line back too (as
+    /// <see cref="PlaceBlocked"/> casts it), for <see cref="WeldWhy"/>.</summary>
+    private string LineHit(bool left, Vector3 to, Item item, bool back)
     {
         if (!PhysicsShoulder(left, out var shoulder, out _))
             return "no shoulder";
         float dist = Vector3.Distance(shoulder, to);
-        return Physics.Linecast(
-            shoulder,
-            to,
-            out var hit,
-            HelperFunctions.terrainMapMask,
-            QueryTriggerInteraction.Ignore
-        )
-            ? System.FormattableString.Invariant(
+        if (MapOnLine(item, shoulder, to, out var hit))
+            return System.FormattableString.Invariant(
                 $"{ColliderPath(hit.collider)} {hit.distance:0.00} of {dist:0.00} m from shoulder {shoulder} at {hit.point}"
-            )
-            : System.FormattableString.Invariant($"clear {dist:0.00} m from shoulder {shoulder}");
+            );
+        if (back && MapOnLine(item, to, shoulder, out hit))
+            return System.FormattableString.Invariant(
+                $"{ColliderPath(hit.collider)} {hit.distance:0.00} of {dist:0.00} m back from the place to shoulder {shoulder} at {hit.point}"
+            );
+        return System.FormattableString.Invariant($"clear {dist:0.00} m from shoulder {shoulder}");
     }
 
     /// <summary>A collider's place in the scene for the log: its object, two parents and its root.</summary>
@@ -675,8 +837,8 @@ public partial class AvatarPoseDriver
         return $"{path} (root {c.transform.root.name}, layer {LayerMask.LayerToName(c.gameObject.layer)})";
     }
 
-    /// <summary>What the last <see cref="ItemHeldBack"/> sweep met, for the log; null when the item's centre sits in
-    /// terrain, which an overlap check cannot name.</summary>
+    /// <summary>What the last <see cref="ItemHeldBack"/> sweep or inside line met, for the log; null when the item's
+    /// box sits in terrain, which an overlap check cannot name.</summary>
     private Collider heldBackBy;
 
     /// <summary>The last <see cref="ItemHeldBack"/> met another player's body.</summary>
@@ -717,7 +879,7 @@ public partial class AvatarPoseDriver
                 keptPastWhy = -1;
             string state = holding
                 ? "kept in the hand, held back by "
-                    + (heldBackBy != null ? heldBackBy.name : "terrain around its centre")
+                    + (heldBackBy != null ? heldBackBy.name : "the map around it")
                 : "no longer held back";
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
@@ -743,13 +905,20 @@ public partial class AvatarPoseDriver
 
     /// <summary>The sweep meets a body <see cref="ItemFollow.BodyHoldsItemBack"/> counts. It also lists colliders it
     /// starts inside; the holder's own body is nearly always among them.</summary>
-    private bool OtherBodyInTheWay(Vector3 centre, float radius, Vector3 direction, float dist)
+    private bool OtherBodyInTheWay(
+        Vector3 centre,
+        Vector3 half,
+        Quaternion rot,
+        Vector3 direction,
+        float dist
+    )
     {
-        int hits = Physics.SphereCastNonAlloc(
+        int hits = Physics.BoxCastNonAlloc(
             centre,
-            radius,
+            half,
             direction,
             BodyHits,
+            rot,
             dist,
             HelperFunctions.CharacterMask,
             QueryTriggerInteraction.Ignore
@@ -777,9 +946,6 @@ public partial class AvatarPoseDriver
 
     /// <summary>Room for the parts of a few bodies around a held item.</summary>
     private static readonly RaycastHit[] BodyHits = new RaycastHit[32];
-
-    private const float ItemProbeMin = 0.02f;
-    private const float ItemProbeMax = 0.15f;
 
     /// <summary>How far the world holds the welded item's hand off its controller past the arm's reach, which hand, and
     /// when (physics time) it last did: <see cref="ReachGap(bool, out float)"/> ghosts that hand for it.</summary>
@@ -924,7 +1090,8 @@ public partial class AvatarPoseDriver
         float shortfall = ArmShortfall(left, ctrlBone);
         // A peer always carries the item free of the hand on the holder's controller pose, its hand on the arm IK:
         // judging the weld by its own lagging copy of the arm welded it when the holder's client had let go, and the
-        // weld dragged the hand 0.3 m under where the holder shows it (MP run 17, pickup).
+        // weld dragged the hand 0.3 m under where the holder shows it (MP run 17, pickup). Its copy is guarded all the
+        // same, always and without bodies (it passes this client's body): it went into props unguarded (#295 gap 4).
         // The local gate waits for the equip's own attach to settle (CharacterItems.cs:600-618, sinceItemAttach): at
         // spawn the arm is still on its way and was 0.71 m off, which let the passport go (MP run 20).
         // Cast only while the hand lags or the item is free. Walking or not, as vanilla keeps a held item against a
@@ -934,22 +1101,27 @@ public partial class AvatarPoseDriver
         // gate below waits: a hit would stop an arm still on its way to it (vr.244, #121). Past WeldGate.KeepLag the
         // weld keeps only with the way shut (armBlocked, placeBlocked), else a reach past a prop leaves the item up to
         // 1.3 m off its controller (#124). The arm's limit and the spring still read the probe's hit, so the arm does
-        // not press during the hold and the hand cannot close under the limit and reset it.
+        // not press during the hold and the hand cannot close under the limit and reset it. The probe is the item's
+        // own collider box, its far end and its thin side alike (#295).
         bool itemBlocked =
-            Owner.IsLocal
-            && weldGate.ProbesHeldBack(
-                toController - shortfall,
-                EquipSettled,
-                heldShiftOn && shortfall > SpringReachSlack
-            )
-            && ItemHeldBack(item, target - body.position);
+            (
+                !Owner.IsLocal
+                || weldGate.ProbesHeldBack(
+                    toController - shortfall,
+                    EquipSettled,
+                    heldShiftOn && shortfall > SpringReachSlack
+                )
+            ) && ItemHeldBack(item, target, targetRot, Owner.IsLocal);
         bool armBlocked =
-            Owner.IsLocal && toController > weldGate.Release && ReachBlocked(left, ctrlBone);
-        // Where the item's centre goes: its pivot can sit far from it (the spike's collider runs 0.08-0.70 m ahead of its
-        // pivot, the apple's pivot is at its top). A line from the shoulder hits a wall whether the point is in it or behind it.
+            Owner.IsLocal && toController > weldGate.Release && ReachBlocked(left, ctrlBone, item);
+        // Where the item's box goes: its pivot can sit far from it (the spike's collider runs 0.08-0.70 m ahead of its
+        // pivot, the apple's pivot is at its top). A line from the shoulder hits a wall whether the point is in it or
+        // behind it, and the line back sees a face turned away from the shoulder.
         bool placeBlocked =
             itemBlocked
-            && (heldByBody || ReachBlocked(left, PlaceCentre(item, body, target, targetRot)));
+            && (heldByBody || PlaceBlocked(left, PlaceCentre(item, target, targetRot), item));
+        // Judged on the item: free, only its own gap tells it rests far off while the hand is back (#295 gap 6).
+        bool pastKeep = HeldItemGap - shortfall > weldGate.KeepLag;
         weldItemBlocked = itemBlocked;
         weldArmBlocked = armBlocked;
         weldPlaceBlocked = placeBlocked;
@@ -958,6 +1130,18 @@ public partial class AvatarPoseDriver
         weldCtrlBone = ctrlBone;
         weldTarget = target;
         weldTargetRot = targetRot;
+        // A welded item in the map goes to its clear place by the free carry's Place exit this tick (#295 gap 1); the
+        // keep stays when that place is shut (#124).
+        if (
+            Owner.IsLocal
+            && !weldGate.Released
+            && itemBlocked
+            && heldBackRoom <= 0f
+            && ItemFollow.SnapAsks(HeldItemGap, Warped, true, 0f, placeBlocked, false)
+                == ItemFollow.SnapProbe.Place
+            && PlaceClear(item, target, targetRot)
+        )
+            weldGate.LetGo();
         // A hand change stays free until its ease ends; the rejoin then judges the arrival (#230).
         bool free =
             ItemFollow.RidesFree(Owner.IsLocal, strap)
@@ -1066,40 +1250,38 @@ public partial class AvatarPoseDriver
         // The game sets Discrete on held items every Update (Item.cs:563-575), so the free carry at 4.7 m/s passed a
         // concave mesh's triangles (#206); once welded again, the game's Update restores Discrete. Local and peer alike.
         body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
-        // A peer's copy follows the owner's pose, which the owner's client keeps out of props; a peer has no weld gate
-        // or keep, so a refused snap there would never be undone (#206 traps only the local weld): it snaps unguarded.
-        // A strap pack has no gate to weld it back to an arm that brings it out of the map: stuck there, it goes to
-        // its place once that is clear and nothing lies between the shoulder and it (Core ItemFollow.SnapAsks, #257).
+        // Local or a peer's copy alike (#295 gap 4): an item nothing holds back snaps along a clear way, and one the
+        // world holds back leaves through its place once that is clear and reachable, in the map (a pack on its strap
+        // with no gate, #257, or any item inside a closed prop, gap 1) or past the keep limit (gap 6). That exit undoes
+        // a refused snap, so a peer needs no gate (Core ItemFollow.SnapAsks).
         var probe = ItemFollow.SnapAsks(
             HeldItemGap,
-            Owner.IsLocal,
             Warped,
-            strap,
             itemBlocked,
             heldBackRoom,
-            placeBlocked
+            placeBlocked,
+            pastKeep
         );
         if (
             probe == ItemFollow.SnapProbe.Unguarded
-            || (
-                probe == ItemFollow.SnapProbe.Way
-                && SnapClear(item, PlaceCentre(item, body, target, targetRot))
-            )
-            || (
-                probe == ItemFollow.SnapProbe.Place
-                && PlaceClear(item, PlaceCentre(item, body, target, targetRot))
-            )
+            || (probe == ItemFollow.SnapProbe.Way && SnapClear(item, target, targetRot))
+            || (probe == ItemFollow.SnapProbe.Place && PlaceClear(item, target, targetRot))
         )
         {
             if (probe == ItemFollow.SnapProbe.Place)
             {
-                // The hand follows at once: its limit would hold it at the old strap place for HeldBlockedFresh.
+                // The hand follows at once: its limit would hold it at the old place for HeldBlockedFresh.
                 heldBlockedAt = float.NegativeInfinity;
-                Plugin.Log.LogInfo(
-                    System.FormattableString.Invariant(
-                        $"[avatar.local] {item.name} was stuck in the map {HeldItemGap:0.00} m from its place: put there, its place is clear"
-                    )
-                );
+                // At most once a second: an item in the map can take this exit at any gap, once per contact.
+                if (Owner.IsLocal && Time.time - placeLoggedAt >= 1f)
+                {
+                    placeLoggedAt = Time.time;
+                    Plugin.Log.LogInfo(
+                        System.FormattableString.Invariant(
+                            $"[avatar.local] {item.name} was {(heldBackRoom <= 0f ? "stuck in the map" : "held back past the keep limit")} {HeldItemGap:0.00} m from its place: put there, its place is clear"
+                        )
+                    );
+                }
             }
             // Too far to chase: put it in its place, moving with the hand.
             SnapCount++;
@@ -1112,9 +1294,8 @@ public partial class AvatarPoseDriver
         {
             // Held back by the map, no farther than the sweep found clear: a refused snap otherwise chased a jumped
             // target at MaxSpeed and pressed the torch through a prop's face in two ticks (#206).
-            // With its centre in the map it does not move at all (room 0): a way out read from the colliders is
-            // unreliable on a concave mesh, and the gate welds a held-back item within its rejoin hold anyway, after
-            // which the arm brings it away. A strap pack has no gate: the snap above takes it out past SnapGap.
+            // In the map it does not move at all (room 0): a way out read from the colliders is unreliable on a
+            // concave mesh. The Place exit above takes it out once its place is clear and reachable (#295).
             body.linearVelocity = Vector3.ClampMagnitude(
                 ItemFollow.Velocity(body.position.N(), target.N(), handVelocity.N(), dt).U(),
                 itemBlocked && dt > 0f ? heldBackRoom / dt : float.PositiveInfinity
@@ -1212,19 +1393,15 @@ public partial class AvatarPoseDriver
         // A warp moves the hold past whatever lies between: unguarded then, as on the strap pose (SnapAsks).
         var probe = ItemFollow.SnapAsks(
             Vector3.Distance(body.position, target),
-            true,
             Warped,
-            true,
             false,
             0f,
+            false,
             false
         );
         if (
             probe == ItemFollow.SnapProbe.Unguarded
-            || (
-                probe == ItemFollow.SnapProbe.Way
-                && SnapClear(item, PlaceCentre(item, body, target, rot))
-            )
+            || (probe == ItemFollow.SnapProbe.Way && SnapClear(item, target, rot))
         )
         {
             body.position = target;
@@ -1279,13 +1456,12 @@ public partial class AvatarPoseDriver
     /// once (<see cref="AttachToHoldingHand"/>); this is the fallback for the game's own weld.</summary>
     private bool EquipSettled => Owner.data.sinceItemAttach > AttachSettle;
 
-    /// <summary>Where the item's centre goes on its controller-held pose: its pivot can sit far from it.</summary>
-    private static Vector3 PlaceCentre(
-        Item item,
-        Rigidbody body,
-        Vector3 target,
-        Quaternion targetRot
-    ) => target + targetRot * Quaternion.Inverse(body.rotation) * (item.Center() - body.position);
+    /// <summary>Where the item's probe box centre goes on its controller-held pose: its pivot can sit far from it.</summary>
+    private Vector3 PlaceCentre(Item item, Vector3 target, Quaternion targetRot)
+    {
+        ProbeBox(item, target, targetRot, out var centre, out _);
+        return centre;
+    }
 
     /// <summary>A warp turns the held item's colliders off (Character.cs:1934-1941, back on at :1995-2000) and moves the
     /// item with the ragdoll each step (:1961-1976); FollowHeld's velocity writes meanwhile fight that move, so a free
@@ -1294,60 +1470,92 @@ public partial class AvatarPoseDriver
     /// :282, set at :1948).</summary>
     private bool Warped => Owner.warping || Time.time - Owner.timeLastWarped < 1f;
 
-    /// <summary>Nothing of the map between the item's centre and where its centre goes: a snap past a wall put a free
-    /// torch inside the scout cannon's concave mesh, where the weld then kept it (#206). The reverse line sees
-    /// triangles facing away from the item, which raycasts skip (queriesHitBackfaces is off).</summary>
-    private static bool SnapClear(Item item, Vector3 place)
+    /// <summary>Nothing of the map, the item's own colliders aside, between the item's probe box and where it goes
+    /// on (<paramref name="target"/>, <paramref name="targetRot"/>), nor there: a snap past a wall put a free torch inside
+    /// the scout cannon's concave mesh, where the weld then kept it (#206), and a long item's far end crossed a face its
+    /// centre missed (#295 gap 2). The line back sees faces turned away from the item, which casts skip
+    /// (queriesHitBackfaces is off); the item's own colliders kept the Scout Cannon item from ever snapping (gap 3).</summary>
+    private bool SnapClear(Item item, Vector3 target, Quaternion targetRot)
     {
-        var from = item.Center();
+        var rot = item.rig.rotation;
+        ProbeBox(item, item.rig.position, rot, out var from, out var half);
+        var place = PlaceCentre(item, target, targetRot);
         var d = place - from;
         float dist = d.magnitude;
-        return dist < 1e-3f
-            || (
-                !Physics.Linecast(
-                    from,
-                    place,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-                && !Physics.Linecast(
-                    place,
-                    from,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-                // shortcut: the sweep sees front faces only; a thin back-facing ledge beside the line is missed.
-                // Upgrade to a reverse SphereCast if a snap past one is seen.
-                && !Physics.SphereCast(
-                    from,
-                    ItemProbeRadius(item),
-                    d / dist,
-                    out _,
-                    dist,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
+        if (dist >= 1e-3f)
+        {
+            // shortcut: the box sweeps at the item's current rotation; a far end crossing a face only while turning is
+            // missed, the place itself is checked at targetRot. Upgrade if a snap is seen to put an end through one.
+            int n = Physics.BoxCastNonAlloc(
+                from,
+                half,
+                d / dist,
+                BodyHits,
+                rot,
+                dist,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
             );
+            bool grazed = false;
+            for (int i = 0; i < n; i++)
+            {
+                var hit = BodyHits[i];
+                if (hit.collider.transform.IsChildOf(item.transform))
+                    continue;
+                // One the box only starts in (see ItemHeldBack) is passed if the item clears it at its place and the
+                // centre's line below does not cross it.
+                if (hit.distance > 0f || RealShapeIn(item, hit.collider, target, targetRot))
+                    return false;
+                grazed = true;
+            }
+            if (grazed && MapOnLine(item, from, place, out _))
+                return false;
+            if (MapOnLine(item, place, from, out _))
+                return false;
+        }
+        return PlaceClear(item, target, targetRot);
     }
 
-    /// <summary>Nothing of the map but the item's own colliders within its probe of <paramref name="place"/> (as
-    /// <see cref="ItemHeldBack"/> reads its centre): where a stuck strap pack may be put.</summary>
-    private static bool PlaceClear(Item item, Vector3 place)
+    /// <summary>What <see cref="AttachAtEquip"/> asks before it moves the just-equipped item onto the picked hand's pose:
+    /// its place clear and nothing of the map on the centre's line either way. Not <see cref="SnapClear"/>'s box sweep:
+    /// a Glider's 3.1 x 2.0 m box swept up to a metre met any rock beside the holder and left the hand welded to a glider
+    /// a metre off its arm (#230).</summary>
+    private bool EquipMoveClear(Item item, Vector3 target, Quaternion targetRot)
     {
-        int n = Physics.OverlapSphereNonAlloc(
-            place,
-            ItemProbeRadius(item),
+        ProbeBox(item, item.rig.position, item.rig.rotation, out var from, out _);
+        var place = PlaceCentre(item, target, targetRot);
+        return !MapOnLine(item, from, place, out _)
+            && !MapOnLine(item, place, from, out _)
+            && PlaceClear(item, target, targetRot);
+    }
+
+    /// <summary>Nothing of the map but the item's own colliders in the item on (<paramref name="target"/>,
+    /// <paramref name="targetRot"/>), its probe box as the broad phase and <see cref="RealShapeIn"/> as the narrow one:
+    /// where a held-back item may be put (#257, #295).</summary>
+    private bool PlaceClear(Item item, Vector3 target, Quaternion targetRot)
+    {
+        ProbeBox(item, target, targetRot, out var centre, out var half);
+        int n = Physics.OverlapBoxNonAlloc(
+            centre,
+            half,
             ProbeOverlaps,
+            targetRot,
             HelperFunctions.terrainMapMask,
             QueryTriggerInteraction.Ignore
         );
         for (int i = 0; i < n; i++)
         {
-            if (!ProbeOverlaps[i].transform.IsChildOf(item.transform))
+            if (
+                !ProbeOverlaps[i].transform.IsChildOf(item.transform)
+                && RealShapeIn(item, ProbeOverlaps[i], target, targetRot)
+            )
                 return false;
         }
         return true;
     }
+
+    /// <summary>When the Place exit last logged (game time).</summary>
+    private float placeLoggedAt = float.NegativeInfinity;
 
     /// <summary>A free item's trace line repeats only once its gap or the hand's lag moved this far (m).</summary>
     private const float FreeLogStep = 0.05f;
