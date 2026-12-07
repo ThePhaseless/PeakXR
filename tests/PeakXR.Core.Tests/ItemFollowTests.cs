@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PeakXR.Core.Tests;
 
 public class ItemFollowTests
@@ -1101,4 +1103,112 @@ public class ItemFollowTests
     [Fact]
     public void OnlyAStrapPackWaitsOnTheWeld() =>
         Assert.False(ItemFollow.StrapWaitsOnWeld(strap: false, free: false, arms: 0.5f));
+
+    // #295 case 4: the probe box starts inside the slab, so the sweep sees no face; RoomAlong samples the item's own
+    // shape along its way instead. 1D fakes: the item spans [along - depth, along], the slab [near, near + thick].
+
+    private readonly struct SlabAhead(float depth, float near, float thick) : ItemFollow.IShapeProbe
+    {
+        public bool SinksAt(float along) =>
+            MathF.Min(along - near, near + thick - (along - depth)) > ItemFollow.ProbeSkin;
+    }
+
+    private readonly struct Plane(float start, float slope) : ItemFollow.IShapeProbe
+    {
+        public bool SinksAt(float along) => start + along * slope > ItemFollow.ProbeSkin;
+    }
+
+    private readonly struct Seen(List<float> list) : ItemFollow.IShapeProbe
+    {
+        public bool SinksAt(float along)
+        {
+            list.Add(along);
+            return false;
+        }
+    }
+
+    [Fact]
+    public void RoomAlong_AFaceTheItemIsPressedOn_HoldsItAtTheFace()
+    {
+        // b37: the torch 0.38 m short of its place with its front on the slab; it holds there, a skin of room.
+        var probe = new SlabAhead(0.12f, 0f, 0.03f);
+        Assert.Equal(ItemFollow.ProbeSkin, ItemFollow.RoomAlong(0.38f, ref probe), 5);
+    }
+
+    [Fact]
+    public void RoomAlong_ASlabFartherOn_GivesTheRoomUpToIt()
+    {
+        // A slab 0.2 m ahead: the item may move up to it, within one sample.
+        var probe = new SlabAhead(0.12f, 0.2f, 0.03f);
+        Assert.InRange(
+            ItemFollow.RoomAlong(0.38f, ref probe),
+            0.2f - ItemFollow.ShapeStep,
+            0.2f + ItemFollow.ProbeSkin
+        );
+    }
+
+    [Fact]
+    public void RoomAlong_NeverStepsOverAThinSlab()
+    {
+        // A 0.02 m item and a 0.03 m slab (0.05 m together, over the 0.04 m bound) anywhere on the way, short or long.
+        foreach (float dist in new[] { 0.31f, 0.5f, 1.28f })
+        {
+            for (int i = 0; i * 0.001f <= dist - 0.04f; i++)
+            {
+                float near = i * 0.001f;
+                var probe = new SlabAhead(0.02f, near, 0.03f);
+                float room = ItemFollow.RoomAlong(dist, ref probe);
+                Assert.True(
+                    room <= near + ItemFollow.ProbeSkin + 1e-5f,
+                    $"dist {dist} near {near} room {room}"
+                );
+            }
+        }
+    }
+
+    [Fact]
+    public void RoomAlong_PullingAwayFromAFaceBehind_IsClear()
+    {
+        // The slab overlaps the item's back by 0.005 m: moving away never sinks it, so nothing holds it.
+        var probe = new SlabAhead(0.12f, -0.145f, 0.03f);
+        Assert.Equal(float.PositiveInfinity, ItemFollow.RoomAlong(0.38f, ref probe));
+    }
+
+    [Fact]
+    public void RoomAlong_SlidingAlongAFace_IsClear()
+    {
+        // Cases 5 and 8: an item grazing a wall it slides along stays free.
+        var probe = new Plane(0.009f, 0f);
+        Assert.Equal(float.PositiveInfinity, ItemFollow.RoomAlong(0.5f, ref probe));
+    }
+
+    [Fact]
+    public void RoomAlong_PressedDeeperIntoAWall_HoldsAtOnce()
+    {
+        // A way that goes straight into the wall it grazes sinks at the first sample: a skin of room.
+        var probe = new Plane(0.009f, 1f);
+        Assert.Equal(ItemFollow.ProbeSkin, ItemFollow.RoomAlong(0.1f, ref probe), 5);
+    }
+
+    [Fact]
+    public void RoomAlong_SamplesEveryStepToThePlace_AtMostTheCap()
+    {
+        // Every ShapeStep up to the place, the last on it; a long way spreads out at the cap; no way, no sample.
+        var seen = new List<float>();
+        var probe = new Seen(seen);
+        Assert.Equal(float.PositiveInfinity, ItemFollow.RoomAlong(0.31f, ref probe));
+        Assert.Equal(16, seen.Count);
+        Assert.Equal(0.31f, seen[^1], 1e-6f);
+        for (int i = 1; i < seen.Count; i++)
+            Assert.True(seen[i] - seen[i - 1] <= ItemFollow.ShapeStep + 1e-6f);
+
+        seen.Clear();
+        ItemFollow.RoomAlong(5f, ref probe);
+        Assert.Equal(ItemFollow.MaxShapeSamples, seen.Count);
+
+        seen.Clear();
+        Assert.Equal(float.PositiveInfinity, ItemFollow.RoomAlong(0f, ref probe));
+        Assert.Equal(float.PositiveInfinity, ItemFollow.RoomAlong(-1f, ref probe));
+        Assert.Empty(seen);
+    }
 }

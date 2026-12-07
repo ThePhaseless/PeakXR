@@ -245,6 +245,8 @@ public static class ItemFollow
     /// would rejoin its hand to in a loop, gap 6), at any gap; otherwise it stays for its weld gate. Never with its
     /// place shut off (<paramref name="placeBlocked"/>): the far side of a fence or a rock fin is clear, so a hand
     /// reached 0.3 m through one took the item with it (#124), and another player's body is in the way (#119).</summary>
+    /// <param name="itemBlocked">The world holds the item back: the driver's sweep, or the item's own shape meeting a
+    /// face its box starts in, which a sweep cannot see (the driver's ShapeRoom, #295).</param>
     /// <param name="stuck">See <see cref="Stuck"/>; read only with <paramref name="itemBlocked"/>.</param>
     /// <param name="placeBlocked">Terrain between the shoulder and the item's place either way, or a body in the
     /// sweep, as <see cref="WeldGate.Update"/> takes it.</param>
@@ -276,6 +278,46 @@ public static class ItemFollow
     /// only grazed (#295 gaps 2 and 5).</summary>
     public static Vector3 ProbeHalf(Vector3 half) =>
         Vector3.Max(half - new Vector3(ProbeSkin), new Vector3(ProbeMin));
+
+    /// <summary>Spacing of the samples <see cref="RoomAlong{TProbe}"/> takes along a held item's way, metres: two skins.
+    /// A sample sinks only while the item is a skin into a collider and a skin short of through it, so the item cannot
+    /// step over one when its own thickness along the way plus the collider's exceeds 2 x ShapeStep (0.04 m): a torch and
+    /// case 4's 0.03 m slab (#295).</summary>
+    // shortcut: an item thinner than 0.01 m along its way can step over a 0.03 m slab between samples; halve the step
+    // (or step by the item's own extent) if a flat item is seen to pass a thin wall.
+    // Past MaxShapeSamples (a way over 1.28 m) the samples spread out and thicker items can step over it too; such a gap
+    // is usually a warp, which snaps unguarded, so cap the spacing instead if an unwarped long snap is seen to pass one.
+    public const float ShapeStep = 2f * ProbeSkin;
+
+    /// <summary>Most samples one way takes: past 64 steps (1.28 m) they spread out instead.</summary>
+    public const int MaxShapeSamples = 64;
+
+    /// <summary>The held item's own shape, moved <c>along</c> metres on its way, sinks deeper than
+    /// <see cref="ProbeSkin"/> into one collider. The driver tests the item's colliders; a test gives a slab.</summary>
+    public interface IShapeProbe
+    {
+        bool SinksAt(float along);
+    }
+
+    /// <summary>How far a held item may move along its way of <paramref name="dist"/> metres before its own shape sinks
+    /// into the probed collider: the sample before the first that sinks, never under <see cref="ProbeSkin"/> (a contact's
+    /// worth, so a hand pushed into the face still slides it along), or infinity. One sample each
+    /// <see cref="ShapeStep"/>, at most <see cref="MaxShapeSamples"/>, the last on the place; the start is the caller's.
+    /// For a collider the probe box starts in, where a sweep sees no face (#295).</summary>
+    public static float RoomAlong<TProbe>(float dist, ref TProbe probe)
+        where TProbe : struct, IShapeProbe
+    {
+        if (!(dist > 0f))
+            return float.PositiveInfinity;
+        // The 1e-4 keeps an exact multiple (0.04 / 0.02) at 2 samples, not 3.
+        int n = Math.Clamp((int)MathF.Ceiling(dist / ShapeStep - 1e-4f), 1, MaxShapeSamples);
+        for (int k = 1; k <= n; k++)
+        {
+            if (probe.SinksAt(dist * k / n))
+                return MathF.Max(ProbeSkin, dist * (k - 1) / n);
+        }
+        return float.PositiveInfinity;
+    }
 
     /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
     /// (<see cref="HeldBackReach"/>) and the ghost hand shows the controller. A welded item, and a pack on its
