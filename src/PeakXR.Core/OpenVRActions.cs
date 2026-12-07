@@ -193,8 +193,9 @@ public static class OpenVRActions
         return $"SteamVR could not load a PeakXR binding, though every connected input type has a file ({string.Join(", ", bound)}): see SteamVR's vrserver log";
     }
 
-    /// <summary>The action manifest (SteamVR Input format, version 1) with every action and default binding.</summary>
-    public static string Manifest()
+    /// <summary>The action manifest (SteamVR Input format, version 1) with every action and default binding, or only
+    /// <paramref name="onlyType"/>'s binding (#213: SteamVR then remaps every controller to that type).</summary>
+    public static string Manifest(string onlyType = null)
     {
         var sb = new StringBuilder("{\n  \"actions\": [\n");
         foreach (var (name, kind, _) in Table)
@@ -220,15 +221,18 @@ public static class OpenVRActions
             .Append(Set)
             .Append("\", \"usage\": \"leftright\" } ],\n");
         sb.Append("  \"default_bindings\": [\n");
-        for (int i = 0; i < Defaults.Length; i++)
-        {
-            sb.Append("    { \"controller_type\": \"")
-                .Append(Defaults[i].Type)
-                .Append("\", \"binding_url\": \"")
-                .Append(BindingFile(Defaults[i].Type))
-                .Append(i + 1 < Defaults.Length ? "\" },\n" : "\" }\n");
-        }
-        sb.Append("  ],\n  \"localization\": [ { \"language_tag\": \"en_US\", \"")
+        var bindings = new List<string>();
+        foreach (var (type, _) in Defaults)
+            if (onlyType == null || type == onlyType)
+                bindings.Add(
+                    "    { \"controller_type\": \""
+                        + type
+                        + "\", \"binding_url\": \""
+                        + BindingFile(type)
+                        + "\" }"
+                );
+        sb.Append(string.Join(",\n", bindings));
+        sb.Append("\n  ],\n  \"localization\": [ { \"language_tag\": \"en_US\", \"")
             .Append(Set)
             .Append("\": \"PeakXR\" } ]\n}\n");
         return sb.ToString();

@@ -53,6 +53,21 @@ public class OpenVRActionsTests
             Assert.Equal(OpenVRActions.BindingFile((string)d["controller_type"]), d["binding_url"]);
     }
 
+    // #213: -peakxr-controller-profile touch leaves SteamVR one default binding, so the Index remaps to it.
+    [Fact]
+    public void Manifest_OnlyType_KeepsOneDefaultBindingAndEveryAction()
+    {
+        var all = Obj(MiniJson.Parse(OpenVRActions.Manifest()));
+        var m = Obj(MiniJson.Parse(OpenVRActions.Manifest("oculus_touch")));
+        var d = Obj(Assert.Single(Arr(m["default_bindings"])));
+        Assert.Equal("oculus_touch", d["controller_type"]);
+        Assert.Equal("bindings_oculus_touch.json", d["binding_url"]);
+        Assert.Equal(
+            Arr(all["actions"]).Select(a => ((string)Obj(a)["name"], (string)Obj(a)["type"])),
+            Arr(m["actions"]).Select(a => ((string)Obj(a)["name"], (string)Obj(a)["type"]))
+        );
+    }
+
     public static IEnumerable<object[]> Types() =>
         OpenVRActions.ControllerTypes.Select(t => new object[] { t });
 
