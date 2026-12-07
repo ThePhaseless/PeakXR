@@ -29,6 +29,11 @@ public class PackPanelTests
             1e-3f
         );
 
+    // The in-game judge (vr.589) reads the constant, so only this fact catches a change to it.
+    [Fact]
+    public void Pose_PackFraction_PinsTheWheelsPlaceAlongTheArm() =>
+        Assert.Equal(0.55f, PackPanelPose.PackFraction);
+
     [Fact]
     public void Wheel_Diameter_GrowsWithTextScale_AndNeverShrinks()
     {
@@ -516,6 +521,102 @@ public class PackPanelTests
         var center = new Vector3(0f, 0.3f, 1.5f);
         PackPanelPose.AtPack(center, Eye, 1.5f, out var pos, out _, out float d);
         TestUtil.Near(1.5f * PackWheelLayout.Diameter(Vector3.Distance(pos, Eye), 1f), d, 1e-4f);
+    }
+
+    // ---- Held offset (#296) ----
+
+    // vr.588's HandFront for each hand: 0.35 m out, 0.2 m to the hand's side, 0.35 m down.
+    static readonly Vector3 FrontLeft = Eye + new Vector3(-0.2f, -0.35f, 0.35f);
+    static readonly Vector3 FrontRight = Eye + new Vector3(0.2f, -0.35f, 0.35f);
+
+    [Theory]
+    [InlineData(0f, -0.5f, 0.4f)]
+    [InlineData(0.05f, -0.2f, 0.05f)]
+    [InlineData(-0.2f, -0.7f, 0.3f)]
+    [InlineData(0.3f, -0.1f, 0.6f)]
+    [InlineData(-0.2f, -0.35f, 0.35f)]
+    [InlineData(0.2f, -0.35f, 0.35f)]
+    [InlineData(0f, -0.9f, 0.1f)]
+    [InlineData(0.1f, 0.15f, 0.4f)]
+    public void HeldOffset_OfHeld_StaysInItsRange(float x, float y, float z)
+    {
+        var hand = Eye + new Vector3(x, y, z);
+        foreach (bool left in new[] { true, false })
+        foreach (float scale in new[] { 1f, 1.5f })
+        foreach (float floor in new[] { float.NegativeInfinity, -15f, 0f })
+        {
+            PackPanelPose.Held(
+                hand,
+                Eye,
+                Vector3.UnitZ,
+                left,
+                scale,
+                out var pos,
+                out _,
+                out float d,
+                floor
+            );
+            var offset = PackPanelPose.HeldOffset(hand, Eye, Vector3.UnitZ, left, pos);
+            PackPanelPose.HeldOffsetRange(
+                hand,
+                Eye,
+                d,
+                !float.IsNegativeInfinity(floor),
+                out var min,
+                out var max
+            );
+            string at = $"left {left}, scale {scale}, floor {floor}: {offset} in {min}..{max}";
+            Assert.True(offset.X >= min.X - 1e-3f && offset.X <= max.X + 1e-3f, "side, " + at);
+            Assert.True(offset.Y >= min.Y - 1e-3f && offset.Y <= max.Y + 1e-3f, "up, " + at);
+            Assert.True(offset.Z >= min.Z - 1e-3f && offset.Z <= max.Z + 1e-3f, "out, " + at);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void HeldOffset_UnclampedHand_IsExact(bool left)
+    {
+        var hand = left ? FrontLeft : FrontRight;
+        PackPanelPose.Held(hand, Eye, Vector3.UnitZ, left, 1f, out var pos, out _, out float d);
+        PackPanelPose.HeldOffsetRange(hand, Eye, d, false, out var min, out var max);
+        TestUtil.Near(min, max, 1e-5f);
+        TestUtil.Near(
+            new Vector3(d / 2f, d / 2f + BookPose.HandClearance, 0f),
+            PackPanelPose.HeldOffset(hand, Eye, Vector3.UnitZ, left, pos)
+        );
+    }
+
+    [Fact]
+    public void HeldOffsetRange_FlagsAMisplacedWheel()
+    {
+        var hand = FrontLeft;
+        PackPanelPose.Held(hand, Eye, Vector3.UnitZ, true, 1f, out var pos, out _, out float d);
+        PackPanelPose.HeldOffsetRange(hand, Eye, d, false, out var min, out _);
+
+        // The wheel the other hand's placement would draw: extending toward the carrying hand's own side.
+        PackPanelPose.Held(hand, Eye, Vector3.UnitZ, false, 1f, out var mirror, out _, out _);
+        var offset = PackPanelPose.HeldOffset(hand, Eye, Vector3.UnitZ, true, mirror);
+        Assert.True(offset.X < min.X - 0.01f, $"mirrored {offset} vs {min}");
+
+        var unlifted = new Vector3(pos.X, hand.Y, pos.Z);
+        offset = PackPanelPose.HeldOffset(hand, Eye, Vector3.UnitZ, true, unlifted);
+        Assert.True(offset.Y < min.Y - 0.01f, $"unlifted {offset} vs {min}");
+
+        var outward = Vector3.Normalize(new Vector3(hand.X - Eye.X, 0f, hand.Z - Eye.Z));
+        offset = PackPanelPose.HeldOffset(hand, Eye, Vector3.UnitZ, true, pos - (0.05f * outward));
+        Assert.True(offset.Z < min.Z - 0.01f, $"inward {offset} vs {min}");
+    }
+
+    [Fact]
+    public void HeldOffset_MirrorsBetweenHands()
+    {
+        PackPanelPose.Held(FrontLeft, Eye, Vector3.UnitZ, true, 1f, out var l, out _, out _);
+        PackPanelPose.Held(FrontRight, Eye, Vector3.UnitZ, false, 1f, out var r, out _, out _);
+        TestUtil.Near(
+            PackPanelPose.HeldOffset(FrontLeft, Eye, Vector3.UnitZ, true, l),
+            PackPanelPose.HeldOffset(FrontRight, Eye, Vector3.UnitZ, false, r)
+        );
     }
 
     // ---- Rules ----
