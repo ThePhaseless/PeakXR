@@ -2293,6 +2293,7 @@ internal static class AvatarPatches
     /// the drawn root jumped 0.16 m on one 0.05 m piece, and the pivot ledger dropped the 0.07-0.08 m it never saw
     /// drawn (vr.315 I15 with an equip, #264). The turn has already written the parts' pose, so the local VR body
     /// skips the re-pose then; the item still attaches where the game puts it (AttachItem, CharacterItems.cs:641-651).
+    /// When the snap runs on the local VR body, the postfix tells the body hold it was a teleport (#299).
     /// </summary>
     [HarmonyPatch]
     internal static class PivotKeepsPose
@@ -2300,20 +2301,39 @@ internal static class AvatarPatches
         private static MethodBase TargetMethod() =>
             GameMember.Method(typeof(CharacterRagdoll), "SnapToAnimation");
 
-        private static bool Prefix(CharacterRagdoll __instance)
+        private static bool Prefix(CharacterRagdoll __instance, out bool __state)
         {
+            __state = false;
             try
             {
                 var c = ragdollCharacter(__instance);
-                return c == null
-                    || !c.IsLocal
-                    || !VRSession.Active
-                    || (BodyFacing.StepRigTurn == 0f && BodyFacing.Pending == Vector3.zero);
+                if (c == null || !c.IsLocal || !VRSession.Active)
+                    return true;
+                __state = BodyFacing.StepRigTurn == 0f && BodyFacing.Pending == Vector3.zero;
+                return __state;
             }
             catch (System.Exception e)
             {
                 PatchGuard.Fail<AvatarFeature>(e);
                 return true;
+            }
+        }
+
+        /// <summary>The snap ran on the local VR body: its parts teleported with no velocity, which the body hold must
+        /// read as neither travel nor a kick (<see cref="AvatarPoseDriver.PoseSnapped"/>, #299).</summary>
+        private static void Postfix(CharacterRagdoll __instance, bool __state)
+        {
+            if (!__state)
+                return;
+            try
+            {
+                var d = Driver(ragdollCharacter(__instance));
+                if (d != null)
+                    d.PoseSnapped();
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
             }
         }
     }

@@ -379,6 +379,10 @@ public partial class AvatarPoseDriver
     /// <summary><see cref="BodyHold.Why"/>: why the hold is off this tick, null while it holds. vr.319 reads it.</summary>
     internal string BodyHoldWhy => bodyHold.Why;
 
+    /// <summary>The game snapped this body's pose onto its animation (<c>AvatarPatches.PivotKeepsPose</c>): the hold
+    /// takes it as a teleport (<see cref="BodyHold.Snapped"/>, #299).</summary>
+    internal void PoseSnapped() => bodyHold.Snapped();
+
     /// <summary>The animator's water blend (<c>CharacterAnimations.AN_INWATER</c>, CharacterAnimations.cs:111).</summary>
     private static readonly int InWaterParam = Animator.StringToHash("InWater");
 
