@@ -20,6 +20,7 @@ namespace PeakXR.Net;
 /// CharacterData.cs:78, refs.hip Character.cs:44 + Bodypart.Rig Bodypart.cs:72, and the ragdoll
 /// state fields passedOut/fullyPassedOut :18-20, fallSeconds :230, isCarried :265, dead :335).
 /// Two patches draw a peer's pack in its hand while the game shows it worn (<see cref="PackPeerView"/>).
+/// With <see cref="SendEyeGaze"/> the pose also carries the eye gaze to peers that apply it (<c>avatar.eyes</c>, #303).
 /// </summary>
 public sealed class NetPoseFeature : Feature
 {
@@ -29,6 +30,7 @@ public sealed class NetPoseFeature : Feature
     public override bool VROnly => false;
 
     internal static ConfigEntry<bool> SendPose;
+    internal static ConfigEntry<bool> SendEyeGaze;
     internal static ConfigEntry<bool> ShowRemotePoses;
     internal static ConfigEntry<int> SendRate;
     internal static ConfigEntry<int> InterpolationDelayMs;
@@ -41,6 +43,15 @@ public sealed class NetPoseFeature : Feature
             true,
             new ConfigDescription(
                 "Send your tracked head, hands and fingers to other PeakXR players while in VR. Vanilla players' games ignore it."
+            )
+        );
+        // On by default, a setting to turn it off: the owner's decision on #303.
+        SendEyeGaze = Plugin.Settings.Bind(
+            "Multiplayer",
+            "SendEyeGaze",
+            true,
+            new ConfigDescription(
+                "Send where your eyes look to other PeakXR players in your lobby while in VR on an eye-tracked headset, so your scout's eyes follow your gaze. Only a coarse eye direction relative to your head is sent. Off: your scout uses the game's own eye look for everyone, you included."
             )
         );
         ShowRemotePoses = Plugin.Settings.Bind(

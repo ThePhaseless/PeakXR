@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using ExitGames.Client.Photon;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Eyes;
+using PeakXR.Framework;
 using PeakXR.VR;
 using Photon.Pun;
 using Photon.Realtime;
 using UnityEngine;
 using Hashtable = ExitGames.Client.Photon.Hashtable;
+using NVector2 = System.Numerics.Vector2;
 using NVector3 = System.Numerics.Vector3;
 using PhotonPlayer = Photon.Realtime.Player;
 
@@ -36,14 +39,19 @@ namespace PeakXR.Net;
 /// <see cref="PoseRate.RideRate"/> while <see cref="RideView"/> is set; older builds keep getting event 151.
 ///
 /// Packet size and bandwidth: the payload is a <see cref="PoseCodec"/> blob, 44 bytes with head, both
-/// hands and fingers (4 header + 3 x 10 pose + 10 fingers), up to 55 with the trailing extension (flags byte, aim 8,
-/// grip 1, pack hand 1; <see cref="PoseCodec.MaxEncodedSize"/>). The ride adds the blob plus about 3 bytes of byte[]
-/// type tag and length to the character update every tick (30-40 a second), about 2 KB/s per VR sender; every client
+/// hands and fingers (4 header + 3 x 10 pose + 10 fingers), up to 57 with the trailing extension (flags byte, aim 8,
+/// grip 1, pack hand 1, eye gaze 2; <see cref="PoseCodec.MaxEncodedSize"/>). The eye gaze (extension bits 3 and 4, a
+/// clamped head-relative direction and nothing else) goes only while a peer announced <see cref="Handshake.GazeBit"/>,
+/// which this client does while <c>avatar.eyes</c> is Active, and only with <see cref="NetPoseFeature.SendEyeGaze"/>
+/// on. The ride adds the blob plus about 3 bytes of byte[] type tag and length to the character update every tick
+/// (30-40 a second), about 2 KB/s per VR sender; every client
 /// in the room downloads it, and vanilla clients and older builds discard it unread, while a ride peer is present.
 /// The event path adds about 30 bytes of event and command framing (event code, target list, command header) and runs
 /// at the legacy rate: at the 25 Hz default at most about 25 x 85 B = 2.1 KB/s upload per VR player, and the same
 /// per VR sender on each older receiver's download. Unchanged poses are skipped on both paths (keepalive every
-/// 0.25 s), so a still player costs about 4 packets/s.
+/// 0.25 s), so a still player costs about 4 packets/s; an eye-tracked one also rides on each gaze change past
+/// <see cref="EyeGaze.SendEpsilon"/>, up to the ride rate. Event 151 has no gaze epsilon: a gaze peer reached only by
+/// the event sees gaze move with the pose or the keepalive, up to 0.25 s late.
 /// Photon message count: the ride costs 0 messages, since it travels in the event-201 batch every client already
 /// sends each serialization tick. Each event costs 1 + receivers messages; <see cref="PoseRate.ForPeers"/> sizes
 /// that legacy rate for older builds as before (near <see cref="PoseRate.RoomBudget"/>, 250 msg/s), so a room of
@@ -71,6 +79,10 @@ internal sealed class NetPoseSync
         /// <summary>Sticky: set by the first accepted ride, never cleared by event 151, gone only with this object
         /// (the remote left the room or VR), so grace-window duplicates do not move the playback delay.</summary>
         public bool Ride;
+
+        /// <summary>Self-test only (<see cref="FeedLoopbackForTest"/>): the local scout's own entry, which
+        /// <see cref="ApplyRemotePoses"/> skips so it never drives the local driver.</summary>
+        public bool Loopback;
     }
 
     /// <summary>A grace window: ride peers get events again this long after the last ride went out.</summary>
@@ -86,6 +98,10 @@ internal sealed class NetPoseSync
     /// <summary>Rides appended this session (the MP test's <c>sentRide</c>).</summary>
     internal static int RideSent;
 
+    /// <summary>Self-test only: acts as if a peer announced <see cref="Handshake.GazeBit"/>, so the local pose carries
+    /// the eye gaze in a room of one.</summary>
+    internal static bool GazeForTest { get; set; }
+
     /// <summary>Whether the shape-guard warning was logged; once per session.</summary>
     static bool warnedRideShape;
 
@@ -95,7 +111,13 @@ internal sealed class NetPoseSync
     // Actors whose incompatible handshake was logged this room, so a split is named once, not on every update.
     readonly HashSet<int> loggedMismatch = new();
     readonly PoseSendGate gate = new();
-    readonly PoseSendGate rideGate = new() { Rate = PoseRate.RideRate };
+
+    // Only the ride sends on a gaze change alone: it costs no Photon message, the event would cost one per fixation.
+    readonly PoseSendGate rideGate = new()
+    {
+        Rate = PoseRate.RideRate,
+        GazeEpsilon = EyeGaze.SendEpsilon,
+    };
     double lastRideAt = double.NegativeInfinity;
 
     // One reused buffer per encoded length (indexed by it): Photon sends a byte[] whole, so a single
@@ -179,7 +201,11 @@ internal sealed class NetPoseSync
         var local = PhotonNetwork.LocalPlayer;
         if (local == null)
             return;
-        int value = Handshake.Encode(VRSession.Active, PoseRide.Ready);
+        int value = Handshake.Encode(
+            VRSession.Active,
+            PoseRide.Ready,
+            FeatureManager.IsActive<EyeGazeFeature>()
+        );
         if (value == publishedValue)
             return;
         // Cached only once Photon took it; a refusal (not in a room yet, client busy) is retried from Update.
@@ -413,6 +439,18 @@ internal sealed class NetPoseSync
             return false;
 
         var world = FromAvatarPose(localDriver.Pose);
+        // Head-relative, so the frame change below leaves it as is; only to a room where someone applies it.
+        if (
+            NetPoseFeature.SendEyeGaze.Value
+            && (peers.GazeCount > 0 || GazeForTest)
+            && VRInput.GazeTracked
+            && VRInput.HeadTracked
+        )
+            world.HasGaze = EyeGaze.TryHeadLocal(
+                VRInput.HeadRotation.N(),
+                VRInput.GazeRotation.N(),
+                out world.Gaze
+            );
         // The aim offsets only matter to a held barrel: sent while something is in hand.
         world.HasAim &= character.data.currentItem != null;
         // So is the chosen grip.
@@ -585,6 +623,8 @@ internal sealed class NetPoseSync
         foreach (var entry in remotes)
         {
             var remote = entry.Value;
+            if (remote.Loopback)
+                continue;
             // Silence: stop feeding the driver so it hands the arms back to vanilla animation.
             if (now - remote.Stream.LastAcceptTime > AvatarPoseDriver.StaleAfter)
                 continue;
@@ -622,6 +662,58 @@ internal sealed class NetPoseSync
             avatar.PackHand = remote.Stream.LatestPackHand;
             remote.Driver.SetPose(avatar, root.U());
         }
+    }
+
+    /// <summary>
+    /// The fresh eye gaze <paramref name="c"/>'s owner sent (head-relative, clamped), for <c>avatar.eyes</c>. Only for
+    /// the owner's player scout: <see cref="Resolve"/> admits only player-controlled characters, so a master-owned bot,
+    /// zombie or Scoutmaster keeps the game's eyes. Resolves the character itself, stale pose or not.
+    /// </summary>
+    internal static bool TryGetGaze(Character c, double now, out NVector2 gaze)
+    {
+        gaze = default;
+        var self = instance;
+        if (self == null || !NetPoseFeature.ShowRemotePoses.Value || c == null)
+            return false;
+        var view = c.photonView;
+        if (view == null)
+            return false;
+        int actor = view.OwnerActorNr;
+        return self.remotes.TryGetValue(actor, out var r)
+            && Resolve(actor, ref r.Character) == c
+            && r.Stream.Gaze.TryGet(now, out gaze);
+    }
+
+    /// <summary>Self-test only (vr.632): feeds <paramref name="blob"/> into the stream under <paramref name="c"/>'s
+    /// owner, past <see cref="Accept"/>'s local-actor and VR-peer gates, so one client runs the real lookup,
+    /// <see cref="Resolve"/> and <see cref="TryGetGaze"/>. <see cref="ApplyRemotePoses"/> skips the entry.</summary>
+    internal static bool FeedLoopbackForTest(Character c, byte[] blob, int length)
+    {
+        var self = instance;
+        var view = c != null ? c.photonView : null;
+        if (self == null || view == null)
+            return false;
+        if (!self.remotes.TryGetValue(view.OwnerActorNr, out var remote))
+        {
+            remote = new Remote();
+            self.remotes.Add(view.OwnerActorNr, remote);
+        }
+        remote.Loopback = true;
+        return remote.Stream.Accept(blob, length, Time.realtimeSinceStartupAsDouble)
+            == PoseAccept.Accepted;
+    }
+
+    /// <summary>Self-test only: drops the entry <see cref="FeedLoopbackForTest"/> added.</summary>
+    internal static void EndLoopbackForTest(Character c)
+    {
+        var view = c != null ? c.photonView : null;
+        if (
+            instance != null
+            && view != null
+            && instance.remotes.TryGetValue(view.OwnerActorNr, out var remote)
+            && remote.Loopback
+        )
+            instance.remotes.Remove(view.OwnerActorNr);
     }
 
     static AvatarPose ToAvatarPose(in PosePacket p) =>
