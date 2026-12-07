@@ -428,4 +428,185 @@ public class ArmReachTests
         TestUtil.Near(Vector3.Zero, ArmReach.DrawnNudge(hand, hand, 1f, out float none));
         TestUtil.Near(0f, none);
     }
+
+    // AnchorRideOut: the anchor is in the hand body's frame, 0.33 world metres a local unit, 60 Hz physics.
+    const float RideScale = 0.33f;
+    const float PhysicsTick = 1f / 60f;
+    static readonly Vector3 Out = new(0.79f, 0f, 0f);
+
+    static float WorldStep(Vector3 from, Vector3 to) => Vector3.Distance(from, to) * RideScale;
+
+    [Fact]
+    public void AnchorRideOut_HeldBack_RidesNoFartherOut_ButComesBackIn()
+    {
+        var ride = new AnchorRideOut();
+        var current = new Vector3(0.3f, 0f, 0f);
+        TestUtil.Near(
+            current,
+            ride.Next(current, new Vector3(0.9f, 0f, 0f), true, RideScale, PhysicsTick)
+        );
+        Assert.True(ride.Easing);
+        TestUtil.Near(
+            new Vector3(MathF.Sqrt(0.02f), 0f, 0f),
+            ride.Next(current, new Vector3(0.1f, 0.1f, 0f), true, RideScale, PhysicsTick)
+        );
+        Assert.True(ride.Easing);
+        TestUtil.Near(
+            Vector3.Zero,
+            ride.Next(Vector3.Zero, new Vector3(0.9f, 0f, 0f), true, RideScale, PhysicsTick)
+        );
+        Assert.True(ride.Easing);
+    }
+
+    [Fact]
+    public void AnchorRideOut_AfterAHeldBackClamp_StepsOutOneSkinOfWorldPerTick()
+    {
+        // #295 b34 d1 case 4: held back at the weld, then the whole 0.26 m shift reads clear on one tick.
+        var ride = new AnchorRideOut();
+        var current = ride.Next(Vector3.Zero, Out, true, RideScale, PhysicsTick);
+        TestUtil.Near(Vector3.Zero, current);
+        int ticks = 0;
+        while (current != Out && ticks < 100)
+        {
+            var next = ride.Next(current, Out, false, RideScale, PhysicsTick);
+            ticks++;
+            Assert.True(WorldStep(current, next) <= AnchorRideOut.Step + 1e-6f, $"tick {ticks}");
+            bool arrived = next == Out;
+            Assert.Equal(!(arrived && ticks * PhysicsTick >= AnchorRideOut.Quiet), ride.Easing);
+            current = next;
+        }
+        int expected = (int)MathF.Ceiling(Out.X * RideScale / AnchorRideOut.Step);
+        Assert.InRange(ticks, expected - 1, expected + 1);
+        Assert.False(ride.Easing);
+    }
+
+    [Fact]
+    public void AnchorRideOut_AfterAClamp_ATurnedShiftMovesOneSkinATick()
+    {
+        var ride = new AnchorRideOut();
+        var current = ride.Next(
+            new Vector3(0.6f, 0f, 0f),
+            new Vector3(0.9f, 0f, 0f),
+            true,
+            RideScale,
+            PhysicsTick
+        );
+        var want = new Vector3(0f, 0.6f, 0f);
+        int ticks = 0;
+        while (current != want && ticks < 100)
+        {
+            var next = ride.Next(current, want, false, RideScale, PhysicsTick);
+            ticks++;
+            Assert.True(WorldStep(current, next) <= AnchorRideOut.Step + 1e-6f, $"tick {ticks}");
+            current = next;
+        }
+        Assert.Equal(want, current);
+        Assert.True(ticks > 1);
+    }
+
+    [Fact]
+    public void AnchorRideOut_AfterBegin_AClearWeldStepsOutOneSkinATick()
+    {
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        var next = ride.Next(Vector3.Zero, Out, false, RideScale, PhysicsTick);
+        TestUtil.Near(new Vector3(AnchorRideOut.Step / RideScale, 0f, 0f), next, 1e-5f);
+    }
+
+    [Fact]
+    public void AnchorRideOut_AfterBegin_AShiftThatShowsATickLateIsStillEased()
+    {
+        // #295 b34 e2: a weld's shift reads 0 on its first tick and 0.27 m on the next.
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        TestUtil.Near(
+            Vector3.Zero,
+            ride.Next(Vector3.Zero, Vector3.Zero, false, RideScale, PhysicsTick)
+        );
+        Assert.True(ride.Easing);
+        var next = ride.Next(
+            Vector3.Zero,
+            new Vector3(0.824f, 0f, 0f),
+            false,
+            RideScale,
+            PhysicsTick
+        );
+        TestUtil.Near(AnchorRideOut.Step / RideScale, next.Length(), 1e-5f);
+    }
+
+    [Fact]
+    public void AnchorRideOut_WhileEasing_ComesInOneSkinATickToo()
+    {
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        TestUtil.Near(
+            new Vector3(0.5f - AnchorRideOut.Step / RideScale, 0f, 0f),
+            ride.Next(new Vector3(0.5f, 0f, 0f), Vector3.Zero, false, RideScale, PhysicsTick),
+            1e-5f
+        );
+    }
+
+    [Fact]
+    public void AnchorRideOut_WithoutAnEase_GoesStraightToTheShift()
+    {
+        var ride = new AnchorRideOut();
+        Assert.Equal(Out, ride.Next(Vector3.Zero, Out, false, RideScale, PhysicsTick));
+    }
+
+    [Fact]
+    public void AnchorRideOut_OnceArrivedAndQuiet_ALaterJumpIsNotEased()
+    {
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        int ticks = 0;
+        while (ride.Easing && ticks < 100)
+        {
+            Assert.Equal(Out, ride.Next(Out, Out, false, RideScale, PhysicsTick));
+            ticks++;
+        }
+        int expected = (int)MathF.Ceiling(AnchorRideOut.Quiet / PhysicsTick);
+        Assert.InRange(ticks, expected - 1, expected + 1);
+        Assert.Equal(2f * Out, ride.Next(Out, 2f * Out, false, RideScale, PhysicsTick));
+    }
+
+    [Fact]
+    public void AnchorRideOut_ACatchUpRejoinAtItsPlace_GoesStraightToTheShift_UntilHeldBack()
+    {
+        // #295 b34 e2: eased, a catch-up rejoin pulled a lit torch 0.27 m off the fuse.
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(heldBack: false, itemGap: 0.002f, rejoin: 0.1f);
+        Assert.False(ride.Easing);
+        var want = new Vector3(0.824f, 0f, 0f);
+        Assert.Equal(want, ride.Next(Vector3.Zero, want, false, RideScale, PhysicsTick));
+
+        var current = new Vector3(0.3f, 0f, 0f);
+        var far = new Vector3(0.9f, 0f, 0f);
+        TestUtil.Near(current, ride.Next(current, far, true, RideScale, PhysicsTick));
+        Assert.True(ride.Easing);
+        var next = ride.Next(current, far, false, RideScale, PhysicsTick);
+        TestUtil.Near(AnchorRideOut.Step / RideScale, Vector3.Distance(current, next), 1e-5f);
+    }
+
+    [Fact]
+    public void AnchorRideOut_ARejoinHeldBackOrAwayFromItsPlace_StillEases()
+    {
+        // #295 b34 d1 t52.995: a box starting in a slab reads clear with the item 0.4 m short of its place.
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(false, 0.403f, 0.1f);
+        Assert.True(ride.Easing);
+        var next = ride.Next(Vector3.Zero, Out, false, RideScale, PhysicsTick);
+        TestUtil.Near(AnchorRideOut.Step / RideScale, next.Length(), 1e-5f);
+
+        ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(true, 0.002f, 0.1f);
+        Assert.True(ride.Easing);
+
+        ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(false, 0.1f, 0.1f);
+        Assert.True(ride.Easing);
+    }
 }
