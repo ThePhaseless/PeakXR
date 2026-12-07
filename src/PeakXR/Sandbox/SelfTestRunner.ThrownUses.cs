@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
+using PeakXR.Framework;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -173,6 +174,19 @@ internal sealed partial class SelfTestRunner
             return true;
         }
 
+        // #304: a cloud fungus that never broke. Its script switches itself off for good the first Update it sees a
+        // state other than Ground or a remote owner (CloudFungus.cs:24-29); note when, and in what state.
+        var thrownFungus = thrown.GetComponentInChildren<CloudFungus>(true);
+        string fungusOff = "";
+        void WatchFungus()
+        {
+            if (thrownFungus == null || thrownFungus.enabled || fungusOff.Length > 0)
+                return;
+            fungusOff = F(
+                $"; fungus script off {Now - releasedAt:0.00} s after the release, state {thrown.itemState}, mine {thrown.photonView.IsMine}"
+            );
+        }
+
         // 6. Each physics frame until it lands or is gone.
         var tick = new WaitForFixedUpdate();
         float g = -Physics.gravity.y;
@@ -188,6 +202,7 @@ internal sealed partial class SelfTestRunner
         float landedAt = 0f;
         for (int n = 0; Now < releasedAt + 5f && !Gone(); n++)
         {
+            WatchFungus();
             var at = thrown.Center();
             last = at;
             if (
@@ -371,6 +386,7 @@ internal sealed partial class SelfTestRunner
         bool found = false;
         for (float end = Now + 3f; !found && Now < end; )
         {
+            WatchFungus();
             found =
                 Gone()
                 && (
@@ -387,7 +403,9 @@ internal sealed partial class SelfTestRunner
                 )
                 : "";
         if (!gone)
-            Fail($"not broken 3 s after it came down{speeds}: {note}");
+            Fail(
+                $"not broken 3 s after it came down{speeds}{FungusState(thrown, fungusOff)}: {note}"
+            );
         else if (!found)
             Fail($"broke but no fresh {string.Join(", ", names)}{speeds}: {note}");
         else
@@ -395,6 +413,20 @@ internal sealed partial class SelfTestRunner
                 F(
                     $"broke {goneAt - releasedAt:0.0} s after the release into {string.Join(", ", names)}; "
                 ) + note;
+    }
+
+    /// <summary>#304's reading of a thrown cloud fungus that did not break: whether its script still runs, how long it
+    /// counted itself alive (the count stops when the script switches off) and the state its break check reads.</summary>
+    static string FungusState(Item thrown, string fungusOff)
+    {
+        var f = thrown != null ? thrown.GetComponentInChildren<CloudFungus>(true) : null;
+        if (f == null)
+            return "";
+        float alive = GameMember.Field<CloudFungus, float>("timeAlive")(f);
+        bool broke = GameMember.Field<CloudFungus, bool>("alreadyBroke")(f);
+        return F(
+                $"; fungus enabled {f.enabled}, timeAlive {alive:0.00} s, alreadyBroke {broke}, state {thrown.itemState}, mine {thrown.photonView.IsMine}, kinematic {thrown.rig.isKinematic}, vy {thrown.rig.linearVelocity.y:0.0}"
+            ) + fungusOff;
     }
 
     /// <summary>Whether a fresh root appeared for every name.</summary>
