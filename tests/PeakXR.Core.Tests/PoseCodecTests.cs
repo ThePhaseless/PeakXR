@@ -542,8 +542,11 @@ public class PosePackHandTests
     public void TheLongestPacketFitsTheReceiveLimit()
     {
         Assert.True(PoseCodec.MaxEncodedSize <= PoseCodec.MaxPacketSize);
+        Assert.Equal(57, PoseCodec.MaxEncodedSize);
         var p = Pose(true, 1);
         p.GripChoice = 1;
+        p.HasGaze = true;
+        p.Gaze = new Vector2(0.2f, -0.1f);
         Assert.Equal(PoseCodec.MaxEncodedSize, Encoded(p).Length);
     }
 
@@ -552,6 +555,8 @@ public class PosePackHandTests
     {
         var p = Pose(true, 2);
         p.GripChoice = -3;
+        p.HasGaze = true;
+        p.Gaze = new Vector2(-0.3f, 0.25f);
         var d = Encoded(p);
         for (int len = 0; len <= PoseCodec.MaxEncodedSize; len++)
         {
@@ -676,12 +681,18 @@ public class PoseGripChoiceTests
     public void TheLongestPacket_FitsWhatReceiversAccept()
     {
         Assert.Equal(
-            PoseCodec.MaxSize + PoseCodec.AimSize + PoseCodec.GripSize + PoseCodec.PackSize,
+            PoseCodec.MaxSize
+                + PoseCodec.AimSize
+                + PoseCodec.GripSize
+                + PoseCodec.PackSize
+                + PoseCodec.GazeSize,
             PoseCodec.MaxEncodedSize
         );
         Assert.True(PoseCodec.MaxEncodedSize <= PoseCodec.MaxPacketSize);
         var p = Hands(aim: true, grip: 1);
         p.PackHand = 2;
+        p.HasGaze = true;
+        p.Gaze = new Vector2(0.1f, 0.1f);
         p.Flags |= PoseFlags.Head | PoseFlags.Fingers;
         Assert.Equal(PoseCodec.MaxEncodedSize, Encode(p).Len);
     }
@@ -797,5 +808,210 @@ public class PoseGripAndPackTests
         Assert.True(PoseCodec.Decode(d, d.Length - 1, out r));
         Assert.Equal(9, r.GripChoice);
         Assert.Equal(0, r.PackHand);
+    }
+}
+
+/// <summary>Extension bits 3 and 4, the eye gaze (#303), against released decoders and the bits before them.</summary>
+public class PoseGazeTests
+{
+    static readonly float Rim = MathF.Sin(EyeGaze.MaxDegrees * UnityQuat.Deg2Rad);
+
+    static PosePacket Hands(bool aim, sbyte grip, byte pack, Vector2? gaze) =>
+        new()
+        {
+            Flags = PoseFlags.LeftHand | PoseFlags.RightHand | PoseFlags.VrActive,
+            Sequence = 12,
+            LeftHandPosition = new Vector3(0.1f, 0.2f, 0.3f),
+            LeftHandRotation = Quaternion.Identity,
+            RightHandPosition = new Vector3(-0.1f, 0.2f, 0.3f),
+            RightHandRotation = Quaternion.Identity,
+            HasAim = aim,
+            LeftAimInGrip = aim ? UnityQuat.Euler(52f, 3f, -1f) : Quaternion.Identity,
+            RightAimInGrip = aim ? UnityQuat.Euler(41f, -2f, 4f) : Quaternion.Identity,
+            GripChoice = grip,
+            PackHand = pack,
+            HasGaze = gaze.HasValue,
+            Gaze = gaze ?? Vector2.Zero,
+        };
+
+    static int Parts => PoseCodec.SizeFor(Hands(false, 0, 0, null).Flags);
+
+    static byte[] Encoded(in PosePacket p)
+    {
+        var buf = new byte[PoseCodec.MaxEncodedSize];
+        int len = PoseCodec.Encode(p, buf);
+        Assert.NotEqual(0, len);
+        Array.Resize(ref buf, len);
+        return buf;
+    }
+
+    /// <summary>A packet with the hand parts, then <paramref name="ext"/> bytes as the extension.</summary>
+    static byte[] WithExtension(params byte[] ext)
+    {
+        var parts = Encoded(Hands(false, 0, 0, null));
+        var d = new byte[parts.Length + ext.Length];
+        parts.CopyTo(d, 0);
+        ext.CopyTo(d, parts.Length);
+        return d;
+    }
+
+    /// <summary>The aim read of every released build: bit 0 and the whole aim present.</summary>
+    static bool ReleasedHasAim(byte[] d) =>
+        d.Length >= Parts + PoseCodec.AimSize && (d[Parts] & 1) != 0;
+
+    /// <summary>A build that knows bits 0 to 2 only: it reads the grip and pack bytes in bit order and stops.</summary>
+    static (sbyte Grip, byte Pack) Bits0To2(byte[] d)
+    {
+        int ext = d[Parts];
+        int q = Parts + 1 + ((ext & 1) != 0 ? 8 : 0);
+        sbyte grip = (ext & 2) != 0 ? (sbyte)d[q++] : (sbyte)0;
+        byte pack = (ext & 4) != 0 ? d[q] : (byte)0;
+        return (grip, pack);
+    }
+
+    [Fact]
+    public void WithoutGaze_TheBytesAreUnchanged()
+    {
+        Assert.Equal(
+            Parts + PoseCodec.AimSize + PoseCodec.GripSize + PoseCodec.PackSize,
+            Encoded(Hands(true, 3, 1, null)).Length
+        );
+        Assert.Equal(Parts, Encoded(Hands(false, 0, 0, null)).Length);
+    }
+
+    [Theory]
+    [InlineData(false, 0, 0)]
+    [InlineData(true, 0, 0)]
+    [InlineData(false, -5, 0)]
+    [InlineData(false, 0, 2)]
+    [InlineData(true, 7, 1)]
+    public void Gaze_RoundTripsBesideAnyExtension(bool aim, sbyte grip, byte pack)
+    {
+        var gaze = new Vector2(0.31f, -0.27f);
+        var p = Hands(aim, grip, pack, gaze);
+        var d = Encoded(p);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.True(r.HasGaze);
+        TestUtil.Near(gaze.X, r.Gaze.X, 1f / 127f);
+        TestUtil.Near(gaze.Y, r.Gaze.Y, 1f / 127f);
+        Assert.Equal(aim, r.HasAim);
+        Assert.Equal(grip, r.GripChoice);
+        Assert.Equal(pack, r.PackHand);
+        if (aim)
+            TestUtil.SameRotation(p.RightAimInGrip, r.RightAimInGrip, 0.5f);
+    }
+
+    [Fact]
+    public void Gaze_AddsThreeBytesAlone_AndTwoBesideAnotherExtension()
+    {
+        var g = new Vector2(0.1f, 0.2f);
+        Assert.Equal(Parts + 3, Encoded(Hands(false, 0, 0, g)).Length);
+        Assert.Equal(
+            Encoded(Hands(true, 4, 2, null)).Length + PoseCodec.GazeSize,
+            Encoded(Hands(true, 4, 2, g)).Length
+        );
+    }
+
+    [Fact]
+    public void TheFlagsByte_HasBits3And4()
+    {
+        var d = Encoded(Hands(false, 0, 0, new Vector2(0.1f, 0.2f)));
+        Assert.Equal(PoseCodec.GazeXBit | PoseCodec.GazeYBit, d[Parts]);
+        Assert.Equal(8 | 16, PoseCodec.GazeXBit | PoseCodec.GazeYBit);
+    }
+
+    [Fact]
+    public void AReleasedDecoder_ReadsTheSameAimBesideGaze_AndNoAimFromGazeAlone()
+    {
+        var withGaze = Encoded(Hands(true, 0, 0, new Vector2(-0.2f, 0.3f)));
+        var aimOnly = Encoded(Hands(true, 0, 0, null));
+        Assert.True(withGaze.Length <= PoseCodec.MaxPacketSize);
+        Assert.True(ReleasedHasAim(withGaze));
+        Assert.Equal(
+            aimOnly.AsSpan(Parts + 1, 8).ToArray(),
+            withGaze.AsSpan(Parts + 1, 8).ToArray()
+        );
+
+        var gazeOnly = Encoded(Hands(false, 0, 0, new Vector2(-0.2f, 0.3f)));
+        Assert.True(gazeOnly.Length - Parts < PoseCodec.AimSize);
+        Assert.False(ReleasedHasAim(gazeOnly));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ABits0To2Decoder_FindsGripAndPackAtTheirOldOffsets(bool aim)
+    {
+        var d = Encoded(Hands(aim, -9, 2, new Vector2(0.4f, 0.1f)));
+        Assert.Equal(((sbyte)-9, (byte)2), Bits0To2(d));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(200)]
+    public void ThePackByteIsSkipped_EvenWhenItsValueIsInvalid(byte pack)
+    {
+        // bits 2, 3, 4: the pack byte, then gaze x = 0.25, y = -0.125 (as signed bytes of 127ths).
+        var d = WithExtension(4 | 8 | 16, pack, 32, unchecked((byte)-16));
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.Equal(0, r.PackHand);
+        Assert.True(r.HasGaze);
+        TestUtil.Near(32f / 127f, r.Gaze.X, 1e-5f);
+        TestUtil.Near(-16f / 127f, r.Gaze.Y, 1e-5f);
+    }
+
+    [Fact]
+    public void OnlyBit3_GivesNoGaze()
+    {
+        var d = WithExtension(8, 20);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.False(r.HasGaze);
+        Assert.Equal(Vector2.Zero, r.Gaze);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GazeBytesCutShort_GiveNoGazeAndNoThrow(bool aim)
+    {
+        var d = Encoded(Hands(aim, 3, 1, new Vector2(0.2f, 0.2f)));
+        for (int cut = 1; cut <= 2; cut++)
+        {
+            Assert.True(PoseCodec.Decode(d, d.Length - cut, out var r));
+            Assert.False(r.HasGaze);
+            Assert.Equal(1, r.PackHand);
+        }
+    }
+
+    [Fact]
+    public void Byte0x80_DecodesLike0x81_OnTheLeftRim()
+    {
+        Assert.True(PoseCodec.Decode(WithExtension(8 | 16, 0x80, 0), Parts + 3, out var a));
+        Assert.True(PoseCodec.Decode(WithExtension(8 | 16, 0x81, 0), Parts + 3, out var b));
+        Assert.Equal(b.Gaze, a.Gaze);
+        TestUtil.Near(-Rim, a.Gaze.X, 1e-5f);
+        Assert.Equal(0f, a.Gaze.Y);
+    }
+
+    [Theory]
+    [InlineData(0x7F, 0x7F)]
+    [InlineData(0x80, 0x7F)]
+    [InlineData(0x60, 0x90)]
+    public void HostileBytes_AreClampedToTheCone(byte x, byte y)
+    {
+        var d = WithExtension(8 | 16, x, y);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.True(r.HasGaze);
+        Assert.True(r.Gaze.Length() <= Rim + 1e-5f, $"got {r.Gaze}");
+    }
+
+    [Fact]
+    public void ANaNGaze_GoesOutAsStraightAhead()
+    {
+        var d = Encoded(Hands(false, 0, 0, new Vector2(float.NaN, 0.2f)));
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.True(r.HasGaze);
+        Assert.Equal(Vector2.Zero, r.Gaze);
     }
 }

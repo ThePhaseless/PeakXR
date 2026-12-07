@@ -60,6 +60,12 @@ public struct PosePacket
     /// turns any other value into 0.</summary>
     public byte PackHand;
 
+    /// <summary>Extension bits 3 and 4 (<see cref="PoseCodec.GazeSize"/> bytes): where the sender's eyes look, in the head's
+    /// frame (x right, y up), clamped to the <see cref="EyeGaze.MaxDegrees"/> cone (#303). The only eye data on the wire;
+    /// it is relative to the head, so the frame conversions leave it alone.</summary>
+    public bool HasGaze;
+    public Vector2 Gaze;
+
     public bool HasHead => (Flags & PoseFlags.Head) != 0;
     public bool HasLeftHand => (Flags & PoseFlags.LeftHand) != 0;
     public bool HasRightHand => (Flags & PoseFlags.RightHand) != 0;
@@ -74,7 +80,7 @@ public struct PosePacket
 /// Layout: version (1), flags (1), sequence (2), then only the parts present, in order:
 /// head, left hand, right hand (each: 3 x int16 millimetres + 4-byte smallest-three rotation),
 /// fingers (5 bytes left, 5 bytes right, 0..255): 44 bytes with every part (<see cref="MaxSize"/>). The trailing
-/// extension (aim, grip, pack hand) brings the longest packet to 55 bytes (<see cref="MaxEncodedSize"/>).
+/// extension (aim, grip, pack hand, eye gaze) brings the longest packet to 57 bytes (<see cref="MaxEncodedSize"/>).
 /// </summary>
 /// <remarks>
 /// <see cref="Version"/> stays 1 for the hold bits (<see cref="PoseFlags.ItemInLeftHand"/>,
@@ -101,6 +107,10 @@ public struct PosePacket
 /// <see cref="AimSize"/>, so a grip and pack extension without the aim (at most three bytes) reads as no aim and one
 /// with the aim as the same aim. A build that reads bits 0 and 1 finds the grip byte where it always was and ignores
 /// the byte after it.</para>
+/// <para>Extension byte bits 3 and 4 (<see cref="GazeSize"/>): <see cref="PosePacket.Gaze"/> x then y, one signed byte
+/// each (127ths), after the pack byte. They are sent only while a peer announced <see cref="Handshake.GazeBit"/> and
+/// carry only the clamped head-relative eye direction. A released decoder reads none of it: a gaze-only extension is
+/// three bytes, too short for the aim, and builds that read bits 0 to 2 stop at the pack byte.</para>
 /// </remarks>
 public static class PoseCodec
 {
@@ -116,6 +126,12 @@ public static class PoseCodec
     /// <summary>Extension bit 2: <see cref="PosePacket.PackHand"/>.</summary>
     public const byte PackBit = 4;
 
+    /// <summary>Extension bit 3: <see cref="PosePacket.Gaze"/> x.</summary>
+    public const byte GazeXBit = 8;
+
+    /// <summary>Extension bit 4: <see cref="PosePacket.Gaze"/> y.</summary>
+    public const byte GazeYBit = 16;
+
     /// <summary>Trailing bytes the aim offsets take: the extension flags byte and two rotations.</summary>
     public const int AimSize = 1 + AimBytes;
 
@@ -127,8 +143,11 @@ public static class PoseCodec
     /// <summary>Bytes <see cref="PosePacket.PackHand"/> adds after the aim and the chosen grip.</summary>
     public const int PackSize = 1;
 
-    /// <summary>Longest packet this build encodes: every part, the aim offsets, the chosen grip and the pack hand.</summary>
-    public const int MaxEncodedSize = MaxSize + AimSize + GripSize + PackSize;
+    /// <summary>Bytes the eye gaze adds after the pack hand: x and y, one byte each.</summary>
+    public const int GazeSize = 2;
+
+    /// <summary>Longest packet this build encodes: every part, the aim offsets, the chosen grip, the pack hand and the gaze.</summary>
+    public const int MaxEncodedSize = MaxSize + AimSize + GripSize + PackSize + GazeSize;
 
     /// <summary>Largest packet a receiver accepts: <see cref="MaxSize"/> plus room for trailing extension data.</summary>
     public const int MaxPacketSize = 128;
@@ -142,13 +161,14 @@ public static class PoseCodec
     {
         bool grip = p.GripChoice != 0;
         bool hasPack = p.PackHand != 0;
-        bool ext = p.HasAim || grip || hasPack;
+        bool ext = p.HasAim || grip || hasPack || p.HasGaze;
         int size =
             SizeFor(p.Flags)
             + (ext ? 1 : 0)
             + (p.HasAim ? AimBytes : 0)
             + (grip ? GripSize : 0)
-            + (hasPack ? PackSize : 0);
+            + (hasPack ? PackSize : 0)
+            + (p.HasGaze ? GazeSize : 0);
         if (buffer == null || buffer.Length < size)
             return 0;
 
@@ -170,7 +190,10 @@ public static class PoseCodec
         if (!ext)
             return o;
         buffer[o++] = (byte)(
-            (p.HasAim ? AimBit : 0) | (grip ? GripBit : 0) | (hasPack ? PackBit : 0)
+            (p.HasAim ? AimBit : 0)
+            | (grip ? GripBit : 0)
+            | (hasPack ? PackBit : 0)
+            | (p.HasGaze ? GazeXBit | GazeYBit : 0)
         );
         if (p.HasAim)
         {
@@ -182,6 +205,12 @@ public static class PoseCodec
             buffer[o++] = (byte)p.GripChoice;
         if (hasPack)
             buffer[o++] = p.PackHand;
+        if (p.HasGaze)
+        {
+            var g = EyeGaze.Clamp(p.Gaze);
+            buffer[o++] = QuantizeGaze(g.X);
+            buffer[o++] = QuantizeGaze(g.Y);
+        }
         return o;
     }
 
@@ -245,9 +274,29 @@ public static class PoseCodec
                 return;
             p.GripChoice = (sbyte)data[q++];
         }
-        if ((ext & PackBit) != 0 && length > q && data[q] is 1 or 2)
-            p.PackHand = data[q];
+        if ((ext & PackBit) != 0)
+        {
+            if (length <= q)
+                return;
+            if (data[q] is 1 or 2)
+                p.PackHand = data[q];
+            q++;
+        }
+        const int gazeBits = GazeXBit | GazeYBit;
+        if ((ext & gazeBits) == gazeBits && length >= q + GazeSize)
+        {
+            p.HasGaze = true;
+            p.Gaze = EyeGaze.Clamp(
+                new Vector2(DequantizeGaze(data[q]), DequantizeGaze(data[q + 1]))
+            );
+        }
     }
+
+    /// <summary>One gaze axis as a signed byte of 127ths; the value is already clamped to the cone.</summary>
+    static byte QuantizeGaze(float v) => unchecked((byte)(sbyte)MathF.Round(v * 127f));
+
+    /// <summary>-128 reads as -127, so both ends of the byte mean the same distance.</summary>
+    static float DequantizeGaze(byte b) => Math.Max((sbyte)b, (sbyte)-127) / 127f;
 
     /// <summary>True when sequence <paramref name="a"/> is newer than <paramref name="b"/>, allowing for wraparound.</summary>
     public static bool IsNewer(ushort a, ushort b) => (short)(a - b) > 0;

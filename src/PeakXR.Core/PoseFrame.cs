@@ -176,15 +176,23 @@ public static class PoseBlend
     /// turned more than <paramref name="rotEpsDeg"/> degrees, or a finger curl changed more than
     /// <paramref name="fingerEps"/>.
     /// </summary>
+    /// <param name="gazeEps">Eye gaze change (head-local units) worth sending, or a gaze appearing or going; the default,
+    /// infinity, ignores gaze, which then rides along with other changes and the keepalive.</param>
     public static bool Differs(
         in PosePacket a,
         in PosePacket b,
         float posEps,
         float rotEpsDeg,
-        float fingerEps
+        float fingerEps,
+        float gazeEps = float.PositiveInfinity
     )
     {
         if (a.Flags != b.Flags || a.GripChoice != b.GripChoice || a.PackHand != b.PackHand)
+            return true;
+        if (
+            float.IsFinite(gazeEps)
+            && (a.HasGaze != b.HasGaze || (a.HasGaze && Vector2.Distance(a.Gaze, b.Gaze) > gazeEps))
+        )
             return true;
         float minDot = MathF.Cos(rotEpsDeg * 0.5f * UnityQuat.Deg2Rad);
         float posEpsSq = posEps * posEps;

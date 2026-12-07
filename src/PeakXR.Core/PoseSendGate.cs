@@ -15,6 +15,9 @@ public sealed class PoseSendGate
     public float RotationEpsilon = 1f;
     public float FingerEpsilon = 0.02f;
 
+    /// <summary>Eye gaze change worth a send (<see cref="EyeGaze.SendEpsilon"/> on the ride); infinity ignores gaze.</summary>
+    public float GazeEpsilon = float.PositiveInfinity;
+
     bool hasSent;
     double lastSent,
         nextSend;
@@ -32,7 +35,14 @@ public sealed class PoseSendGate
             return true;
         if (now - lastSent >= KeepAlive)
             return true;
-        return PoseBlend.Differs(last, pose, PositionEpsilon, RotationEpsilon, FingerEpsilon);
+        return PoseBlend.Differs(
+            last,
+            pose,
+            PositionEpsilon,
+            RotationEpsilon,
+            FingerEpsilon,
+            GazeEpsilon
+        );
     }
 
     public void MarkSent(double now, in PosePacket pose)
