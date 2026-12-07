@@ -36,20 +36,6 @@ public static class BodyPivot
         return YawMath.Rotate(v, turnDeg) - v;
     }
 
-    /// <summary>The level speed (m/s) a smooth rig turn at <paramref name="degPerSecond"/> gives the root:
-    /// <see cref="RigShift"/>'s arm times the rate in rad/s. A turn about the head cannot move the root slower, so a
-    /// speed limit on it starts here (vr.300, #205).</summary>
-    public static float RigSpeed(
-        float degPerSecond,
-        Vector2 root,
-        Vector2 head,
-        Vector2 debt,
-        float start
-    ) =>
-        (root - head + debt - ClampMagnitude(debt, start)).Length()
-        * MathF.Abs(degPerSecond)
-        * (MathF.PI / 180f);
-
     /// <summary>
     /// For the hips' own change <paramref name="headingDeltaDeg"/> under a still head:
     /// <c>-(R(dh) - I)·R(h)·eyeLessNeck·forward</c>, the body turning about its own neck point so the debt stays.

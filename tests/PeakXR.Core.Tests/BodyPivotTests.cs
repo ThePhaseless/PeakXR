@@ -247,36 +247,6 @@ public class BodyPivotTests
         Assert.Equal(Vector2.Zero, queue.Refused);
     }
 
-    [Theory]
-    [InlineData(150f, 0.822f)]
-    [InlineData(60f, 0.329f)]
-    public void RigSpeed_IsTheRootsArmFromTheHeadTimesTheRate(float degPerSecond, float expected)
-    {
-        // vr.300's level stand: the root 0.314 m behind the head, no debt (#205).
-        var head = new Vector2(1f, 2f);
-        var root = head - new Vector2(0f, 0.314f);
-        Assert.Equal(
-            expected,
-            BodyPivot.RigSpeed(degPerSecond, root, head, Vector2.Zero, Start),
-            3
-        );
-        Assert.Equal(
-            expected,
-            BodyPivot.RigSpeed(-degPerSecond, root, head, Vector2.Zero, Start),
-            3
-        );
-    }
-
-    [Fact]
-    public void RigSpeed_MatchesRigShiftPerSecond_WithADebtPastTheBand()
-    {
-        var head = new Vector2(1f, 2f);
-        var root = new Vector2(0.8f, 1.7f);
-        var debt = new Vector2(0.3f, 0.1f);
-        float perStep = BodyPivot.RigShift(90f * 0.001f, root, head, debt, Start).Length() / 0.001f;
-        Assert.Equal(perStep, BodyPivot.RigSpeed(90f, root, head, debt, Start), 3);
-    }
-
     [Fact]
     public void TheCapKeepsUp_At150DegPerSecondAnd720DegPerSecondCatchUps()
     {

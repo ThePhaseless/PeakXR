@@ -335,7 +335,7 @@ internal static class StanceSampler
         }
     }
 
-    // The drawn root over the last frames, for its speed over 0.1 s (I15).
+    // The drawn root over the last frames, for its speed over 0.1 s (a note beside I15 on a smooth turn).
     const int RingSize = 64;
     static readonly float[] ringTime = new float[RingSize];
     static readonly Vector3[] ringRoot = new Vector3[RingSize];
@@ -1363,7 +1363,7 @@ internal sealed class StanceWindow
 
     /// <summary>I5: the mass centre's largest distance from where it was beyond the pivot's own pieces as drawn
     /// (<see cref="RigDriver.PivotDrawn"/>, so a piece Unity has not drawn yet is no slide). I15's snap: the same against
-    /// the applied pieces on the last frame, once they have all been drawn.</summary>
+    /// the applied pieces on the last frame, once they have all been drawn. I15 judges a smooth turn with it.</summary>
     internal float RootOffPiecesMost { get; private set; }
 
     internal float RootOffPieces { get; private set; }
@@ -1465,7 +1465,8 @@ internal sealed class StanceWindow
         public bool Walking;
     }
 
-    /// <summary>I15: the drawn root's fastest level speed over 0.1 s (m/s).</summary>
+    /// <summary>The drawn root's fastest level speed over 0.1 s (m/s): a note on vr.300's smooth turns beside I15, no
+    /// longer asserted (#205).</summary>
     internal float RootSpeedMost { get; private set; }
 
     /// <summary>I18: the view's and the drawn root's summed level travel, and the most the view moved past the root in
