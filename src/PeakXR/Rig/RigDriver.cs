@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.VR;
 using PeakXR.XR;
 using PeakXR.XRInput;
@@ -317,6 +318,11 @@ internal sealed class RigDriver : MonoBehaviour
 
     private VRRig rig;
     private bool headTracked;
+
+    // The late HMD read's change to the frame-start sample, for the perf line (#307).
+    private bool lateHeadRead;
+    private Vector3 lateHeadMove;
+    private Quaternion lateHeadTurn = Quaternion.identity;
 
     private MainCamera boundMain;
     private Camera boundCam;
@@ -673,6 +679,7 @@ internal sealed class RigDriver : MonoBehaviour
         UpdateHead();
         if (!fallbackActive && boundCam != null)
             boundCam.transform.SetPositionAndRotation(EyePosition(), rig.Head.rotation);
+        PerfProbe.NoteBeforeRender(lateHeadRead, lateHeadMove, lateHeadTurn);
     }
 
     private Vector3 EyePosition() => headBlocked ? blockedEye : rig.Head.position;
@@ -728,6 +735,7 @@ internal sealed class RigDriver : MonoBehaviour
     private void UpdateHead()
     {
         headTracked = VRInput.HeadTracked;
+        lateHeadRead = false;
         if (!headTracked)
             return;
         // VRInput is the head (a self-test may script it: vr.45 leans, vr.40 crouches); the late read adds only the
@@ -736,8 +744,13 @@ internal sealed class RigDriver : MonoBehaviour
         var r = VRInput.HeadRotation;
         if (devices.TryGetHead(out var late, out var lateRotation))
         {
-            p += late - XRInputSampler.SampledHeadPosition;
-            r *= Quaternion.Inverse(XRInputSampler.SampledHeadRotation) * lateRotation;
+            var move = late - XRInputSampler.SampledHeadPosition;
+            var turn = Quaternion.Inverse(XRInputSampler.SampledHeadRotation) * lateRotation;
+            p += move;
+            r *= turn;
+            lateHeadRead = true;
+            lateHeadMove = move;
+            lateHeadTurn = turn;
         }
         rig.Head.SetLocalPositionAndRotation(p, r);
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -77,6 +78,11 @@ internal static class XRInputSampler
     internal static Vector3 SampledHeadPosition;
     internal static Quaternion SampledHeadRotation = Quaternion.identity;
 
+    /// <summary>When this frame's poses were read (<see cref="Stopwatch"/> ticks and frame), for the perf line's
+    /// sample age.</summary>
+    internal static long SampleTicks;
+    internal static int SampleFrame;
+
     public static void Install()
     {
         InputDevices.deviceConnected += MarkDirty;
@@ -143,6 +149,8 @@ internal static class XRInputSampler
         float dt = Time.unscaledDeltaTime;
         foreach (var r in Readers)
             Read(r, now, dt);
+        SampleTicks = Stopwatch.GetTimestamp();
+        SampleFrame = Time.frameCount;
         // Guarded on their own, as the AfterSample handlers are: a throw must not escape the PlayerLoop step every frame.
         try
         {

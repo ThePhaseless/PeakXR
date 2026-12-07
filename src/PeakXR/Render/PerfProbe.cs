@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using BepInEx.Logging;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.VR;
 using PeakXR.XR;
+using PeakXR.XRInput;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.LowLevel;
@@ -23,13 +25,17 @@ namespace PeakXR.Render;
 /// EarlyUpdate.XRUpdate is the runtime's frame begin. Next to that: the runtime's GPU and compositor times, its
 /// XR_META_performance_metrics counters where Unity's OpenXR provider registers them, draw-call counters, the frame cap,
 /// VSync and the desktop monitor's rate (a present locked to the monitor would cap the headset), idle pacing, and a
-/// verdict (Core <see cref="PerfLine"/>). Per frame it only reads timestamps; the line is built in a reused
-/// StringBuilder without boxing, and logs through its own source so the bug report's 500-line ring keeps other lines.
+/// verdict (Core <see cref="PerfLine"/>), left out for an over-budget frame on Direct3D11, where the runtime's frame
+/// wait lands inside main busy (#306). For hand latency (#307) it also logs how old the controller sample is when the
+/// rig poses the frame for render, and how far the rig's late HMD read moves past the frame-start sample beside the
+/// head's own turn rate (<see cref="NoteBeforeRender"/>). Per frame it only reads timestamps; the line is built in a
+/// reused StringBuilder without boxing, and logs through its own source so the bug report's 500-line ring keeps other
+/// lines.
 /// </summary>
 internal static class PerfProbe
 {
     private static readonly double TickMs = 1000.0 / Stopwatch.Frequency;
-    private static readonly StringBuilder Line = new(640);
+    private static readonly StringBuilder Line = new(1024);
 
     private static ManualLogSource log;
     private static bool installed;
@@ -59,6 +65,16 @@ internal static class PerfProbe
     private static int compositorFrames;
     private static int renderThreadFrames;
 
+    // The runtime's frame wait lands in main busy there, so the compositor wait reads 0 (b26, #306).
+    private static bool waitInBusy;
+
+    private static readonly FrameRing SampleAge = new();
+    private static float lateHeadMm;
+    private static float lateHeadDeg;
+    private static float headTurnRate;
+    private static bool havePrevHead;
+    private static Quaternion prevHead;
+
     private static ProfilerRecorder draws;
     private static ProfilerRecorder batches;
     private static ProfilerRecorder setPass;
@@ -70,6 +86,10 @@ internal static class PerfProbe
 
     /// <summary>Frames measured since VR started (vr.279 checks the markers run).</summary>
     internal static int MeasuredFrames { get; private set; }
+
+    /// <summary>Controller sample ages the last window measured (vr.279 checks the sampler and the rig feed
+    /// it).</summary>
+    internal static int WindowAgeFrames { get; private set; }
 
     internal static bool Installed => installed;
 
@@ -102,6 +122,8 @@ internal static class PerfProbe
         if (installed)
             return;
         installed = true;
+        waitInBusy =
+            SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Direct3D11;
         try
         {
             var loop = PlayerLoop.GetCurrentPlayerLoop();
@@ -240,6 +262,34 @@ internal static class PerfProbe
         renderTicks = presentTicks = xrTicks = 0;
     }
 
+    /// <summary>The rig poses the frame for render (<c>RigDriver.OnBeforeRender</c>): takes the age of this frame's
+    /// controller sample and, when the rig re-read the HMD, that read's change to the frame-start sample
+    /// (<paramref name="move"/>, <paramref name="turn"/>), beside the head's turn rate between frame-start samples so a
+    /// 0 can be told apart from a still head. Struct math only: it runs every frame.</summary>
+    internal static void NoteBeforeRender(bool headRead, Vector3 move, Quaternion turn)
+    {
+        if (!installed || !VRSession.Active || !(RenderFixesFeature.PerfLogSeconds.Value > 0f))
+            return;
+        if (XRInputSampler.SampleFrame == Time.frameCount)
+            SampleAge.Add((float)((Now - XRInputSampler.SampleTicks) * TickMs));
+        if (!headRead)
+        {
+            havePrevHead = false;
+            return;
+        }
+        lateHeadMm = Math.Max(lateHeadMm, move.magnitude * 1000f);
+        lateHeadDeg = Math.Max(lateHeadDeg, PerfLine.TurnDegrees(turn.N()));
+        var cur = XRInputSampler.SampledHeadRotation;
+        if (havePrevHead && Time.unscaledDeltaTime > 0f)
+            headTurnRate = Math.Max(
+                headTurnRate,
+                PerfLine.TurnDegrees((Quaternion.Inverse(prevHead) * cur).N())
+                    / Time.unscaledDeltaTime
+            );
+        prevHead = cur;
+        havePrevHead = true;
+    }
+
     private static void AddRuntimeTimes()
     {
         if (FrameClock.LastGpuMs > 0f)
@@ -267,6 +317,9 @@ internal static class PerfProbe
         frames = gpuFrames = compositorFrames = renderThreadFrames = 0;
         sumFrame = sumBusy = sumRender = sumWait = sumPresent = sumXr = 0.0;
         sumGpu = sumCompositor = sumRenderThread = 0.0;
+        SampleAge.Clear();
+        lateHeadMm = lateHeadDeg = headTurnRate = 0f;
+        havePrevHead = false;
     }
 
     private static float Mean(double sum, int n) => n > 0 ? (float)(sum / n) : -1f;
@@ -319,8 +372,18 @@ internal static class PerfProbe
             .Append(sb, (float)Screen.currentResolution.refreshRateRatio.value, 0)
             .Append(" Hz, idle pacing ");
         sb.Append(RenderDriver.IdlePacing ? "on" : "off").Append(", render scale ");
-        PerfLine.Append(sb, RenderDriver.CurrentScale, 2).Append("; bound: ");
-        sb.Append(PerfLine.Name(PerfLine.Judge(frame, busy, gpu, budget)));
+        PerfLine.Append(sb, RenderDriver.CurrentScale, 2);
+        var age = SampleAge.Summarize(0f);
+        WindowAgeFrames = age.Count;
+        sb.Append("; hand sample age at render p50 ");
+        PerfLine.Append(sb, age.Empty ? -1f : age.P50, 2).Append(" p95 ");
+        PerfLine.Append(sb, age.Empty ? -1f : age.P95, 2).Append(" ms; late head read up to ");
+        PerfLine.Append(sb, lateHeadDeg, 3).Append(" deg, ");
+        PerfLine
+            .Append(sb, lateHeadMm, 1)
+            .Append(" mm past the frame-start sample (head turning up to ");
+        PerfLine.Append(sb, headTurnRate, 0).Append(" deg/s); bound: ");
+        sb.Append(PerfLine.Name(PerfLine.Judge(frame, busy, gpu, budget, waitInBusy)));
         if (missing != null)
             sb.Append(" (no marker for ").Append(missing).Append(')');
         LastLine = sb.ToString();
