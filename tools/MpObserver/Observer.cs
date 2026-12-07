@@ -173,6 +173,7 @@ internal sealed partial class Observer : MonoBehaviour
     {
         witness?.Destroy();
         shots?.Destroy();
+        RemoveTestProp();
         Application.logMessageReceived -= OnLog;
         PhotonNetwork.NetworkingClient.EventReceived -= OnEvent;
         RpcProbe.Seen = null;
@@ -894,6 +895,12 @@ internal sealed partial class Observer : MonoBehaviour
                 WalkHold.Until = Time.time + WalkHold.Seconds;
                 note = "walking into " + to.characterName;
                 return true;
+            case MpRequest.TestProp:
+                return TestProp(line, out note);
+            case MpRequest.TestPropOff:
+                RemoveTestProp();
+                note = "test prop removed";
+                return true;
             default:
                 note = "unknown request";
                 return false;
@@ -1381,6 +1388,54 @@ internal sealed partial class Observer : MonoBehaviour
         go.GetComponent<Item>().SetKinematicNetworked(true, at, Quaternion.identity);
         note = "spawned " + prefabName + " in front of " + vr.characterName;
         return true;
+    }
+
+    /// <summary>B's copy of A's hollow test box (<see cref="MpRequest.TestProp"/>), or null; B's copy sampler measures
+    /// how deep A's copy's held item goes into it (<c>propIn</c>).</summary>
+    GameObject testProp;
+
+    /// <summary>The box A built for vr.509b, at the request's point and level facing: a cube with its BoxCollider
+    /// swapped for a concave MeshCollider on Map, as A's <c>MakeHollowProp</c> does. Local to B, as A's is to A.</summary>
+    bool TestProp(string line, out string note)
+    {
+        if (
+            !MpRequest.TryReadPoint(line, out double x, out double y, out double z)
+            || !MpRequest.TryReadDirection(line, out double dx, out double dz)
+        )
+        {
+            note = "no point or direction for the test prop";
+            return false;
+        }
+        var dir = new Vector3((float)dx, 0f, (float)dz);
+        if (dir.sqrMagnitude < 1e-4f)
+        {
+            note = "the test prop's direction is not level";
+            return false;
+        }
+        RemoveTestProp();
+        var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        box.name = "PeakXR_TestHollowProp";
+        box.layer = LayerMask.NameToLayer("Map");
+        DestroyImmediate(box.GetComponent<BoxCollider>());
+        var mesh = box.AddComponent<MeshCollider>();
+        mesh.sharedMesh = box.GetComponent<MeshFilter>().sharedMesh;
+        mesh.convex = false;
+        box.transform.localScale = Vector3.one * MpRequest.TestPropEdge;
+        var at = new Vector3((float)x, (float)y, (float)z);
+        box.transform.SetPositionAndRotation(at, Quaternion.LookRotation(dir.normalized));
+        Physics.SyncTransforms();
+        testProp = box;
+        note = "test prop at " + V(at);
+        return true;
+    }
+
+    void RemoveTestProp()
+    {
+        if (testProp == null)
+            return;
+        testProp.SetActive(false);
+        Destroy(testProp);
+        testProp = null;
     }
 
     /// <summary>The RPC PointPinger.DoPing sends for a hit (PointPinger.cs:71), at the point A asked for: DoPing aims

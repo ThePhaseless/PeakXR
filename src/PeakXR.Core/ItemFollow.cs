@@ -15,7 +15,8 @@ namespace PeakXR.Core;
 /// <see cref="Settle"/> before it may let go again, so the rejoin's own jolt never flips it back. An item the world
 /// holds back (a wall the walk or the hand presses it on) stays in the hand for it, as in vanilla (#17), up to
 /// <see cref="KeepLag"/> or while its way is shut (#124); the arm then reaches no further than
-/// <see cref="ItemFollow.HeldBackReach"/>, so the kept item never pushes the body (#116).
+/// <see cref="ItemFollow.HeldBackReach"/>, so the kept item never pushes the body (#116). A free item inside a closed
+/// shape never rejoins (#295).
 /// </summary>
 public sealed class WeldGate
 {
@@ -74,6 +75,10 @@ public sealed class WeldGate
     /// weld does not let go of it and a free item rejoins its hand; the ghost hand shows the controller.</param>
     /// <param name="placeBlocked">Where the item goes is shut off: terrain between the shoulder and the item's place,
     /// or another player's body in the sweep (#124, #119).</param>
+    /// <param name="inside">The free item is inside a closed shape (the held-back probe's inside read). It never
+    /// rejoins: the rejoin puts the hand on its grip in there, and the weld's first step dragged it out through a face
+    /// (b32 d3, #295). Its way out is its place (<see cref="ItemFollow.SnapAsks"/> gives
+    /// <see cref="ItemFollow.SnapProbe.Place"/>).</param>
     public bool Update(
         float handToController,
         float handToItem,
@@ -81,11 +86,19 @@ public sealed class WeldGate
         float shortfall = 0f,
         bool blocked = false,
         bool itemBlocked = false,
-        bool placeBlocked = false
+        bool placeBlocked = false,
+        bool inside = false
     )
     {
         if (settle > 0f)
             settle -= dt;
+        if (Released && inside)
+        {
+            timer = 0f;
+            still = 0f;
+            best = float.PositiveInfinity;
+            return true;
+        }
         float reach = MathF.Max(shortfall, 0f);
         float lag = handToController - reach;
         // The item is judged past the shortfall too: free, it sits on the controller the arm cannot reach.
@@ -198,7 +211,15 @@ public static class ItemFollow
     public static bool StrapWaitsOnWeld(bool strap, bool free, float arms) =>
         strap && !free && arms < 1f;
 
-    /// <summary>What must be clear before a free item past <see cref="SnapGap"/> is put in its place at once
+    /// <summary>The held-back item has no way back but its place: it is <paramref name="inside"/> a closed shape
+    /// (#295 gap 1), or in the map (<paramref name="room"/> 0) with no weld gate to bring it away, a strap pack (#257)
+    /// or a peer's copy (gap 4), as <paramref name="ridesFree"/>. A gated item pressed into a wall is not stuck: its
+    /// gate keeps it as vanilla does (#17). Letting the weld go there jumped vr.246's apple off its weld and case 4's
+    /// torch across a slab (b29).</summary>
+    public static bool Stuck(bool inside, bool ridesFree, float room) =>
+        inside || (ridesFree && room <= 0f);
+
+    /// <summary>What must be clear before a free item is put in its place at once
     /// (<see cref="SnapAsks"/>).</summary>
     public enum SnapProbe
     {
@@ -211,36 +232,92 @@ public static class ItemFollow
         /// <summary>Snap when nothing of the map lies between the item and its place.</summary>
         Way,
 
-        /// <summary>Snap when the place itself is clear of the map.</summary>
+        /// <summary>Snap when the place itself is clear of the map: a stuck or past-keep held-back item's way out
+        /// (#295).</summary>
         Place,
     }
 
-    /// <summary>Which probe decides the snap of a free item <paramref name="gap"/> from its place. A peer's copy and a
-    /// <paramref name="warped"/> item snap unguarded, and an item nothing holds back snaps along a clear way (#206).
-    /// One the world holds back does not snap: its weld gate takes it back to the hand. A pack on its
-    /// <paramref name="strap"/> has no gate (<see cref="RidesFree"/>), so with its centre in the map
-    /// (<paramref name="room"/> 0: no velocity either) it would hang there for good; it goes to its place once that is
-    /// clear (#257). With room left (a wall ahead) or unbounded (another player's body) it stays, as any item, and so
-    /// it does with its place shut off (<paramref name="placeBlocked"/>): flush on a wall already reads room 0, and
-    /// the far side of a fence or a rock fin is clear, so a hand reached 0.3 m through one took the pack with it.</summary>
-    /// <param name="room">How far the sweep found the way clear, metres; read only with
-    /// <paramref name="itemBlocked"/>.</param>
-    /// <param name="placeBlocked">Terrain between the shoulder and the item's place, or a body in the sweep, as
-    /// <see cref="WeldGate.Update"/> takes it.</param>
+    /// <summary>Which probe decides the snap of a free item <paramref name="gap"/> from its place, local or a peer's
+    /// copy alike (#295 gap 4: a peer's copy snapped unguarded). A <paramref name="warped"/> item snaps unguarded past
+    /// <see cref="SnapGap"/>, and an item nothing holds back snaps there along a clear way (#206). One the world holds
+    /// back goes to its place, if that is clear, when it is <paramref name="stuck"/> (no velocity gets it out, so it
+    /// would press on a prop's inner face for good, gap 1) or <paramref name="pastKeep"/> (resting at a wall the gate
+    /// would rejoin its hand to in a loop, gap 6), at any gap; otherwise it stays for its weld gate. Never with its
+    /// place shut off (<paramref name="placeBlocked"/>): the far side of a fence or a rock fin is clear, so a hand
+    /// reached 0.3 m through one took the item with it (#124), and another player's body is in the way (#119).</summary>
+    /// <param name="itemBlocked">The world holds the item back: the driver's sweep, or the item's own shape meeting a
+    /// face its box starts in, which a sweep cannot see (the driver's ShapeRoom, #295).</param>
+    /// <param name="stuck">See <see cref="Stuck"/>; read only with <paramref name="itemBlocked"/>.</param>
+    /// <param name="placeBlocked">Terrain between the shoulder and the item's place either way, or a body in the
+    /// sweep, as <see cref="WeldGate.Update"/> takes it.</param>
+    /// <param name="pastKeep">The item lags its place past <see cref="WeldGate.KeepLag"/> beyond the arm's
+    /// shortfall.</param>
     public static SnapProbe SnapAsks(
         float gap,
-        bool local,
         bool warped,
-        bool strap,
         bool itemBlocked,
-        float room,
-        bool placeBlocked
+        bool stuck,
+        bool placeBlocked,
+        bool pastKeep
     ) =>
-        !Snaps(gap) ? SnapProbe.None
-        : !local || warped ? SnapProbe.Unguarded
-        : !itemBlocked ? SnapProbe.Way
-        : strap && room <= 0f && !placeBlocked ? SnapProbe.Place
+        warped ? (Snaps(gap) ? SnapProbe.Unguarded : SnapProbe.None)
+        : !itemBlocked ? (Snaps(gap) ? SnapProbe.Way : SnapProbe.None)
+        : placeBlocked ? SnapProbe.None
+        : stuck || pastKeep ? SnapProbe.Place
         : SnapProbe.None;
+
+    /// <summary>What every held-item probe shrinks the item's collider box by on each side, metres: Unity's default
+    /// contact offset, so an item resting on a wall does not read as in it (#295).</summary>
+    public const float ProbeSkin = 0.01f;
+
+    /// <summary>Smallest half-extent of the probe box, metres, so a thin item's probe never collapses.</summary>
+    public const float ProbeMin = 0.005f;
+
+    /// <summary>The probe box's half-extents from the item's own collider box <paramref name="half"/>: its real
+    /// extent, where the old renderer-bounds sphere missed a long item's far end and read a wall a turned thin one
+    /// only grazed (#295 gaps 2 and 5).</summary>
+    public static Vector3 ProbeHalf(Vector3 half) =>
+        Vector3.Max(half - new Vector3(ProbeSkin), new Vector3(ProbeMin));
+
+    /// <summary>Spacing of the samples <see cref="RoomAlong{TProbe}"/> takes along a held item's way, metres: two skins.
+    /// A sample sinks only while the item is a skin into a collider and a skin short of through it, so the item cannot
+    /// step over one when its own thickness along the way plus the collider's exceeds 2 x ShapeStep (0.04 m): a torch and
+    /// case 4's 0.03 m slab (#295).</summary>
+    // shortcut: an item thinner than 0.01 m along its way can step over a 0.03 m slab between samples; halve the step
+    // (or step by the item's own extent) if a flat item is seen to pass a thin wall.
+    // Past MaxShapeSamples (a way over 1.28 m) the samples spread out and thicker items can step over it too; such a gap
+    // is usually a warp, which snaps unguarded, so cap the spacing instead if an unwarped long snap is seen to pass one.
+    public const float ShapeStep = 2f * ProbeSkin;
+
+    /// <summary>Most samples one way takes: past 64 steps (1.28 m) they spread out instead.</summary>
+    public const int MaxShapeSamples = 64;
+
+    /// <summary>The held item's own shape, moved <c>along</c> metres on its way, sinks deeper than
+    /// <see cref="ProbeSkin"/> into one collider. The driver tests the item's colliders; a test gives a slab.</summary>
+    public interface IShapeProbe
+    {
+        bool SinksAt(float along);
+    }
+
+    /// <summary>How far a held item may move along its way of <paramref name="dist"/> metres before its own shape sinks
+    /// into the probed collider: the sample before the first that sinks, never under <see cref="ProbeSkin"/> (a contact's
+    /// worth, so a hand pushed into the face still slides it along), or infinity. One sample each
+    /// <see cref="ShapeStep"/>, at most <see cref="MaxShapeSamples"/>, the last on the place; the start is the caller's.
+    /// For a collider the probe box starts in, where a sweep sees no face (#295).</summary>
+    public static float RoomAlong<TProbe>(float dist, ref TProbe probe)
+        where TProbe : struct, IShapeProbe
+    {
+        if (!(dist > 0f))
+            return float.PositiveInfinity;
+        // The 1e-4 keeps an exact multiple (0.04 / 0.02) at 2 samples, not 3.
+        int n = Math.Clamp((int)MathF.Ceiling(dist / ShapeStep - 1e-4f), 1, MaxShapeSamples);
+        for (int k = 1; k <= n; k++)
+        {
+            if (probe.SinksAt(dist * k / n))
+                return MathF.Max(ProbeSkin, dist * (k - 1) / n);
+        }
+        return float.PositiveInfinity;
+    }
 
     /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
     /// (<see cref="HeldBackReach"/>) and the ghost hand shows the controller. A welded item, and a pack on its

@@ -251,6 +251,17 @@ public static class MpRequest
     /// sampler). Not waited on: A sends it as a window opens and keeps its own times.</summary>
     public const string CopyWindow = "copy-window";
 
+    /// <summary>B builds the hollow test box (a static concave MeshCollider on Map, <see cref="TestPropEdge"/> wide)
+    /// at the request's point, facing its level direction, the box A builds for vr.509b: B's copy of A's held item
+    /// meets the same prop (#295).</summary>
+    public const string TestProp = "test-prop";
+
+    /// <summary>B removes the box <see cref="TestProp"/> built.</summary>
+    public const string TestPropOff = "test-prop-off";
+
+    /// <summary>The hollow test box's edge, metres, on both clients.</summary>
+    public const float TestPropEdge = 0.6f;
+
     public static bool Known(string what) =>
         what
             is PassOut
@@ -264,6 +275,8 @@ public static class MpRequest
                 or Ping
                 or WalkInto
                 or CopyWindow
+                or TestProp
+                or TestPropOff
                 or Shot;
 
     /// <summary>A <see cref="CopyWindow"/> request: the step and the window B tags its copy samples with; a null

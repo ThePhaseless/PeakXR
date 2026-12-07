@@ -218,6 +218,70 @@ public static class ArmReach
 }
 
 /// <summary>
+/// Eases a held item's hand weld anchor out toward its shift after a weld or a held-back read. Written in one step,
+/// 0 to 0.26 m, the anchor threw a welded torch through a 0.03 m slab in Discrete mode (#295 b34 d1), and a weld's
+/// shift can read 0 on its first tick and 0.27 m on the next (b34 e2).
+/// </summary>
+public sealed class AnchorRideOut
+{
+    /// <summary>World metres the anchor moves a physics tick while it eases: about 0.6 m/s at 60 Hz, a third of a
+    /// 0.03 m slab a tick, so a Discrete item meets its contact instead of passing it.</summary>
+    public const float Step = ItemFollow.ProbeSkin;
+
+    /// <summary>Seconds of clear reads after a weld or a held-back read before an arrived anchor stops easing: as
+    /// long as the arm's own held-back limit (AvatarPoseDriver.HeldBlockedFresh) lasts.</summary>
+    public const float Quiet = 0.3f;
+
+    float _quiet;
+
+    public bool Easing { get; private set; }
+
+    /// <summary>A new weld (anchor at zero) rides out one step a tick.</summary>
+    public void Begin()
+    {
+        Easing = true;
+        _quiet = 0f;
+    }
+
+    /// <summary>A rejoin the world did not hold back, of an item within <paramref name="rejoin"/> of its place, goes
+    /// straight to its shift: eased, it pulled a lit torch 0.27 m off the fuse for 0.3 s (b34 e2). The probe alone
+    /// is not enough: a box starting in a slab reads clear with the item 0.4 m short of its place (#295).</summary>
+    public void Rejoined(bool heldBack, float itemGap, float rejoin)
+    {
+        if (!heldBack && itemGap < rejoin)
+        {
+            Easing = false;
+            _quiet = 0f;
+        }
+    }
+
+    /// <summary>The weld's next hand-local anchor toward <paramref name="want"/> (HeldShift). Held back, it rides no
+    /// farther out, along the way it went (#206); after a weld or that, at most <see cref="Step"/> world metres a
+    /// tick, <paramref name="worldPerLocal"/> being world metres per hand-local unit along the move.</summary>
+    public Vector3 Next(Vector3 current, Vector3 want, bool heldBack, float worldPerLocal, float dt)
+    {
+        if (heldBack)
+        {
+            Begin();
+            float len = current.Length();
+            // 1e-5 is Unity's Vector3.normalized cut-off, so this matches the inline clamp it replaces.
+            return len > 1e-5f ? current * (MathF.Min(want.Length(), len) / len) : Vector3.Zero;
+        }
+        if (!Easing)
+            return want;
+        _quiet += dt;
+        var off = want - current;
+        float d = off.Length();
+        float most = Step / MathF.Max(worldPerLocal, 1e-6f);
+        if (d > most)
+            return current + off * (most / d);
+        if (_quiet >= Quiet)
+            Easing = false;
+        return want;
+    }
+}
+
+/// <summary>
 /// Learns the player's reach from controller distances to the avatar's shoulder: the longest distance held for
 /// <see cref="HoldSeconds"/> (the minimum of a held span), so a one-frame pop, warp or respawn cannot pin it at
 /// the cap for the session. Invalid spans (the caller's view is settling after a warp, spawn or takeover),

@@ -455,6 +455,7 @@ public static class SelfTestIds
         "vr.176-slider-decimals",
         "vr.177-climb-toggle-grip",
         "vr.509-free-item-prop",
+        "vr.509b-mp-free-item-prop",
         "vr.580-snowball-roll",
         "vr.580b-grip-ring-shots-snow",
         "vr.580c-menu-panels-snow",
