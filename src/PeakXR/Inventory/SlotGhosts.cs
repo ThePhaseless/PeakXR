@@ -18,9 +18,10 @@ namespace PeakXR.Inventory;
 /// <see cref="VRRig.Origin"/>, placed at the tracking-space anchors of <see cref="BodyInventory"/>. Icons change only
 /// when a slot's item does. An item with fuel or uses left (the value the flat hotbar's fuel bar shows,
 /// A/InventoryItemUI.cs:159-181) gets a rimmed ring round its slot (<see cref="UsesRingView"/>) in place of the cell's
-/// frame and backing, redrawn only when the value moves. While letting go would stow the held item
-/// (<see cref="BodyInventory.StowTarget"/>), a flat ghost of it stands in for the icon of the slot it will land in: a
-/// pale fill over a dark rim, two tones as the slot ring has, so one of them stands off sand, snow, shadow or rock.
+/// frame, its backing and selected tile a disc inside the ring's hole, redrawn only when the value moves. While letting
+/// go would stow the held item (<see cref="BodyInventory.StowTarget"/>), a flat ghost of it stands in for the icon of
+/// the slot it will land in: a pale fill over a dark rim, two tones as the slot ring has, so one of them stands off
+/// sand, snow, shadow or rock.
 /// </summary>
 internal sealed class SlotGhosts : MonoBehaviour
 {
@@ -40,13 +41,24 @@ internal sealed class SlotGhosts : MonoBehaviour
     private const float HoverScale = 1.15f;
 
     /// <summary>The uses ring's outer diameter as a fraction of the catch diameter. Its hole (Core
-    /// <see cref="UsesRing.Inner"/> of it, 0.269 of the catch diameter at the chords' midpoints) is narrower than the
-    /// game cell's corners reach (0.396), so a slot with a ring draws no frame, backing or selected tile and its rims
-    /// frame it: a cell shrunk to fit (Core <see cref="SlotCell.FitSide"/>, 0.442 a side) would be smaller than the
-    /// icon (<see cref="IconSize"/>). The generated ring (no HUD yet) is faint at rest (<see cref="RingAlpha"/>) over
-    /// the uses ring's inner edge. The outer edge stops short of the catch circle, so neighbours two radii apart keep a
+    /// <see cref="UsesRing.Hole"/>, 0.269 of the catch diameter) is narrower than the game cell's corners reach (0.396),
+    /// and a cell shrunk to fit (Core <see cref="SlotCell.FitSide"/>, 0.441 a side) would be smaller than the icon
+    /// (<see cref="IconSize"/>), so a slot with a ring draws its backing and selected tile as a disc inside the hole
+    /// (<see cref="DiscSide"/>) and no frame: its rims frame the slot. The generated ring (no HUD yet) is faint at rest
+    /// (<see cref="RingAlpha"/>) over the uses ring's inner edge. The outer edge stops short of the catch circle, so neighbours two radii apart keep a
     /// gap even with one of them hovered (<see cref="HoverScale"/>).</summary>
     internal const float UsesSize = 0.9f;
+
+    /// <summary>Clearance between a ring cell's disc and the uses ring's hole, as a fraction of the catch diameter: the
+    /// inner rim's soft edge stays clear of it.</summary>
+    private const float DiscGap = 0.01f;
+
+    /// <summary>A ring cell's disc side, as a fraction of the catch diameter: 0.518, its edge 0.01 inside the 0.269
+    /// hole, still wider than the 0.5 icon, so the selected tile shows round it as the square tile did.</summary>
+    private static readonly float DiscSide = SlotCell.FitDiscSide(
+        UsesRing.Hole(UsesSize) - DiscGap,
+        1f / CellTexels
+    );
 
     /// <summary>The uses ring's opacity while its item is out in a hand, as the icon fades (0.35 of 0.95).</summary>
     private const float SelectedUsesAlpha = 0.4f;
@@ -73,6 +85,11 @@ internal sealed class SlotGhosts : MonoBehaviour
     /// <see cref="SlotCell.BackingAlpha"/>, over a generated rounded square out to the stroke's outer edge.</summary>
     private static Color backingColor = new(0f, 0f, 0f, SlotCell.BackingAlpha);
     private static Texture2D backingTexture;
+
+    /// <summary>A ring cell's layers (Core <see cref="SlotCell.DiscTexel"/>): the disc backs it and, in the fill colour,
+    /// is its selected tile; the edge, as wide as the frame's stroke, lights it while hovered or full.</summary>
+    private static Texture2D discTexture;
+    private static Texture2D discEdgeTexture;
     private static bool cellRead;
 
     /// <summary>Side of the generated cell textures: a 0.156-0.179 m cell at 0.45-0.70 m and about 28 px per degree
@@ -87,6 +104,7 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly Material[] backingMats = new Material[Max];
     private readonly Material[] iconMats = new Material[Max];
     private readonly Item[] shown = new Item[Max];
+    private readonly bool[] discs = new bool[Max];
     private readonly UsesRingView[] uses = new UsesRingView[Max];
     private bool menu;
 
@@ -206,26 +224,30 @@ internal sealed class SlotGhosts : MonoBehaviour
         return true;
     }
 
-    /// <summary>Self-test: slot <paramref name="i"/>'s game cell (frame or tile) is drawn with its uses ring, and its
-    /// corners reach past the ring's hole into the band (Core <see cref="SlotCell.FitSide"/>), as lossy sizes.</summary>
-    internal static bool CellCrossesUses(int i, out float side, out float fit)
+    /// <summary>Self-test: slot <paramref name="i"/>'s game cell is drawn with its uses ring and a drawn layer (frame,
+    /// tile, edge or backing) reaches past the ring's hole into its band (Core <see cref="SlotCell.Reach"/>,
+    /// <see cref="SlotCell.DiscReach"/>, <see cref="UsesRing.Hole"/>), as lossy sizes.</summary>
+    internal static bool CellCrossesUses(int i, out float reach, out float hole)
     {
-        side = fit = 0f;
-        if (
-            !cellRead
-            || UsesDrawn(i, out _) == null
-            || Drawn(i) == null
-            || !instance.rings[i].enabled
-        )
+        reach = hole = 0f;
+        if (!cellRead || UsesDrawn(i, out _) == null || Drawn(i) == null)
             return false;
-        side = instance.rings[i].transform.lossyScale.x;
-        float hole =
-            instance.uses[i].Transform.lossyScale.x
-            * 0.5f
-            * UsesRing.Inner
-            * Mathf.Cos(Mathf.PI / UsesRing.Segments);
-        fit = SlotCell.FitSide(hole, 1f / CellTexels);
-        return side > fit;
+        hole = UsesRing.Hole(instance.uses[i].Transform.lossyScale.x);
+        reach = Mathf.Max(
+            LayerReach(instance.rings[i], instance.ringMats[i]),
+            LayerReach(instance.backings[i], instance.backingMats[i])
+        );
+        return reach > hole;
+    }
+
+    private static float LayerReach(Renderer layer, Material mat)
+    {
+        if (!layer.enabled)
+            return 0f;
+        const float texel = 1f / CellTexels;
+        bool disc = mat.mainTexture == discTexture || mat.mainTexture == discEdgeTexture;
+        return (disc ? SlotCell.DiscReach(texel) : SlotCell.Reach(texel))
+            * layer.transform.lossyScale.x;
     }
 
     /// <summary>Self-test: the rings skip the depth test, so no body mesh can hide them.</summary>
@@ -247,6 +269,17 @@ internal sealed class SlotGhosts : MonoBehaviour
             fillTexture = MakeCell("PeakXR.SlotFill", SlotCell.FillTexel);
         if (backingTexture == null)
             backingTexture = MakeCell("PeakXR.SlotBacking", SlotCell.BackingTexel);
+        if (discTexture == null)
+            discTexture = MakeCell("PeakXR.SlotDisc", SlotCell.DiscTexel);
+        if (discEdgeTexture == null)
+        {
+            // The frame's stroke width at the belt, in the disc's own units.
+            float half = SlotCell.StrokeHalf * RingSize / DiscSide;
+            discEdgeTexture = MakeCell(
+                "PeakXR.SlotDiscEdge",
+                (x, y, texel) => SlotCell.DiscEdgeTexel(x, y, texel, half)
+            );
+        }
         // The rim's queue draws it under the fill.
         rimMat = GhostMaterial(GhostRim, 3002);
         ghostMat = GhostMaterial(GhostTint, 3003);
@@ -541,9 +574,23 @@ internal sealed class SlotGhosts : MonoBehaviour
                     left != null ? left.Value : 0f
                 )
                 : -1f;
-        // A uses ring's rims frame its slot: the cell's corners would cross its band, and a cell shrunk into its hole
-        // would be smaller than the icon (UsesSize).
-        bool framed = !cell || usesLeft < 0f;
+        // A uses ring's rims frame its slot: the cell's corners would cross its band, so its backing and tile become a
+        // disc inside the hole (UsesSize). Rescaled only when that changes.
+        bool disc = cell && usesLeft >= 0f;
+        if (discs[i] != disc)
+        {
+            discs[i] = disc;
+            float side = disc ? DiscSide : RingSize;
+            rings[i].transform.localScale = backings[i].transform.localScale = new Vector3(
+                side,
+                side,
+                1f
+            );
+            backingMats[i].mainTexture = disc ? discTexture : backingTexture;
+        }
+        // The disc's edge shows only to say something: the item out in a hand (the tile), a hand in the slot, a full
+        // belt.
+        bool framed = !disc || hovered || (look != SlotLook.Filled && look != SlotLook.Empty);
         if (rings[i].enabled != framed)
             rings[i].enabled = framed;
 
@@ -565,9 +612,8 @@ internal sealed class SlotGhosts : MonoBehaviour
         // The game cell's outline reads over its dark backing: stronger at rest than the old ring, full with a hand in
         // the slot (Core SlotCell).
         color.a *= cell ? (hovered ? 1f : SlotCell.RestAlpha) * fade : Mathf.Min(1f, alpha);
-        bool backed = cell && framed;
-        if (backings[i].enabled != backed)
-            backings[i].enabled = backed;
+        if (backings[i].enabled != cell)
+            backings[i].enabled = cell;
         if (cell)
         {
             var back = backingColor;
@@ -575,9 +621,11 @@ internal sealed class SlotGhosts : MonoBehaviour
             if (backingMats[i].color != back)
                 backingMats[i].color = back;
         }
+        bool tile = look == SlotLook.Selected;
         Texture face =
             !cell ? ringTexture
-            : look == SlotLook.Selected ? fillTexture
+            : disc ? (tile ? discTexture : discEdgeTexture)
+            : tile ? fillTexture
             : frameTexture;
         // A material colour write dirties its properties every frame; most frames nothing changed.
         if (ringMats[i].color != color)

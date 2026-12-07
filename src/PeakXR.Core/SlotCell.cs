@@ -117,4 +117,20 @@ public static class SlotCell
     /// <summary>The largest cell side whose every layer stays within <paramref name="radius"/> of its centre, as inside
     /// a uses ring's hole, so no corner crosses the band.</summary>
     public static float FitSide(float radius, float texel) => radius / Reach(texel);
+
+    /// <summary>A ring cell's backing and selected tile: a disc filling the texture, inset one <paramref name="texel"/>
+    /// so its anti-aliased edge stays on it. Round, so it fits a uses ring's hole and still spans the icon.</summary>
+    public static float DiscTexel(float x, float y, float texel) =>
+        Edge(RoundedSquare(x, y, texel, 0.5f - texel), texel);
+
+    /// <summary>A ring cell's edge: a stroke <paramref name="half"/> wide each side of its centre line, its outer edge on
+    /// the disc's, as the frame's outer edge lies on the backing's.</summary>
+    public static float DiscEdgeTexel(float x, float y, float texel, float half) =>
+        Edge(MathF.Abs(RoundedSquare(x, y, texel + half, 0.5f - texel - half)) - half, texel);
+
+    /// <summary>The farthest the disc layers reach from the centre, as a share of their side.</summary>
+    public static float DiscReach(float texel) => 0.5f - texel * 0.5f;
+
+    /// <summary>The largest disc side that stays within <paramref name="radius"/> of its centre.</summary>
+    public static float FitDiscSide(float radius, float texel) => radius / DiscReach(texel);
 }

@@ -171,16 +171,66 @@ public class SlotCellTests
         Assert.Equal(0.27f, SlotCell.Reach(T) * side, 5);
     }
 
-    /// <summary>The belt (SlotGhosts): cells 0.65 of the catch diameter, icons 0.5, a uses ring 0.9 across whose hole
-    /// is <see cref="UsesRing.Inner"/> of it, cut by its 48 chords. The cell's corners reach past the hole into the
-    /// band, and a cell shrunk into the hole would be smaller than the icon, so a ring cell shows no frame.</summary>
+    /// <summary>The belt (SlotGhosts): cells 0.65 of the catch diameter, icons 0.5, a uses ring 0.9 across. The cell's
+    /// corners reach past the ring's hole into the band, and a cell shrunk into the hole would be smaller than the icon,
+    /// so a ring cell draws a disc instead.</summary>
     [Fact]
     public void BeltCell_DoesNotFitTheUsesHole_AndShrunkWouldUndercutTheIcon()
     {
-        float hole = 0.9f * 0.5f * UsesRing.Inner * MathF.Cos(MathF.PI / UsesRing.Segments);
+        float hole = UsesRing.Hole(0.9f);
         float fit = SlotCell.FitSide(hole, T);
         Assert.True(0.65f > fit, $"cell 0.65 fits a {fit:0.000} side");
         Assert.True(fit < 0.5f, $"fitted side {fit:0.000} not under the icon's 0.5");
+    }
+
+    [Fact]
+    public void Disc_IsRoundAndEndsAtItsReach()
+    {
+        float reach = SlotCell.DiscReach(T);
+        Assert.Equal(1f, SlotCell.DiscTexel(0.5f, 0.5f, T), 5);
+        for (int a = 0; a < 360; a += 3)
+        {
+            float dx = MathF.Cos(a * MathF.PI / 180f),
+                dy = MathF.Sin(a * MathF.PI / 180f);
+            Assert.Equal(
+                0f,
+                SlotCell.DiscTexel(0.5f + dx * (reach + 1e-4f), 0.5f + dy * (reach + 1e-4f), T),
+                4
+            );
+            Assert.True(
+                SlotCell.DiscTexel(0.5f + dx * (reach - T), 0.5f + dy * (reach - T), T) > 0f
+            );
+            // Round: the half-max contour sits at the same radius at every angle.
+            float r = 0.5f - T;
+            Assert.InRange(SlotCell.DiscTexel(0.5f + dx * r, 0.5f + dy * r, T), 0.49f, 0.51f);
+        }
+    }
+
+    [Fact]
+    public void DiscEdge_IsABandInsideTheDiscsRim()
+    {
+        const float half = 0.02f;
+        float rim = 0.5f - T;
+        Assert.Equal(0f, SlotCell.DiscEdgeTexel(0.5f, 0.5f, T, half), 5);
+        Assert.Equal(1f, SlotCell.DiscEdgeTexel(0.5f + rim - half, 0.5f, T, half), 5);
+        Assert.InRange(SlotCell.DiscEdgeTexel(0.5f + rim, 0.5f, T, half), 0.49f, 0.51f);
+        Assert.InRange(SlotCell.DiscEdgeTexel(0.5f + rim - 2f * half, 0.5f, T, half), 0.49f, 0.51f);
+        float d = (SlotCell.DiscReach(T) + 1e-4f) / MathF.Sqrt(2f);
+        Assert.Equal(0f, SlotCell.DiscEdgeTexel(0.5f + d, 0.5f + d, T, half), 4);
+    }
+
+    [Fact]
+    public void FitDiscSide_PutsTheDiscsReachOnTheRadius() =>
+        Assert.Equal(0.27f, SlotCell.DiscReach(T) * SlotCell.FitDiscSide(0.27f, T), 5);
+
+    /// <summary>A ring cell's disc, fitted 0.01 of the catch diameter inside the hole, still spans the icon's width,
+    /// so the selected tile shows round the icon as the square tile did.</summary>
+    [Fact]
+    public void BeltDisc_FitsTheHoleWithAGap_AndSpansTheIcon()
+    {
+        float side = SlotCell.FitDiscSide(UsesRing.Hole(0.9f) - 0.01f, T);
+        Assert.True(SlotCell.DiscReach(T) * side <= UsesRing.Hole(0.9f) - 0.01f + 1e-6f);
+        Assert.True(side >= 0.5f, $"disc {side:0.000} narrower than the icon's 0.5");
     }
 
     /// <summary>SlotGhosts.MakeCell evaluates one quadrant and mirrors it.</summary>

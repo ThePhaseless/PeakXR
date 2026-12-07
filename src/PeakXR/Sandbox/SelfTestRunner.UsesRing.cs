@@ -23,10 +23,10 @@ internal sealed partial class SelfTestRunner
         int cells = 0;
         for (int i = 0; i < BodySlotLayout.MaxHotbar; i++)
         {
-            if (SlotGhosts.CellCrossesUses(i, out float side, out float fit))
+            if (SlotGhosts.CellCrossesUses(i, out float reach, out float hole))
                 fails.Add(
                     F(
-                        $"belt cell {i} ({side:0.000} m) crosses its uses ring's band: a cell inside the hole is at most {fit:0.000} m"
+                        $"belt cell {i} reaches {reach:0.0000} m from its centre, past its uses ring's {hole:0.0000} m hole"
                     )
                 );
             if (!SlotGhosts.CellDrawn(i, out var frame, out var backing))

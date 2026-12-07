@@ -25,6 +25,11 @@ public static class UsesRing
     /// <summary>Each rim's share of the band's width, as the second-grip ring's rim is a stroke wide each side.</summary>
     public const float RimShare = 0.24f;
 
+    /// <summary>Radius of the hole of a ring <paramref name="diameter"/> across: no nearer the centre than the midpoint
+    /// of its widest chord, which spans under one and a half segments (<see cref="FillSegments"/> rounds).</summary>
+    public static float Hole(float diameter) =>
+        diameter * 0.5f * Inner * MathF.Cos(1.5f * MathF.PI / Segments);
+
     /// <summary>Radius (share of the outer) where the inner rim meets the band.</summary>
     public const float BandInner = Inner + (1f - Inner) * RimShare;
 

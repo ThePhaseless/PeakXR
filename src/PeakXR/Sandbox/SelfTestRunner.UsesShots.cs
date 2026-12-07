@@ -95,6 +95,8 @@ internal sealed partial class SelfTestRunner
                 $"{item.name}: totalUses {item.totalUses}, hideFuel {item.UIData.hideFuel}; "
             );
         }
+        // The belt redraws on its next LateUpdate: judge it then, as ui.07 does.
+        yield return Wait(0.5f);
         HeadFrame(out var eyes, out var forward, out _);
         System.Func<Vector3> belt = () =>
         {
