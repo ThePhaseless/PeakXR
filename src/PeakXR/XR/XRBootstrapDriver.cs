@@ -6,6 +6,7 @@ using System.Threading;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.XR;
@@ -490,9 +491,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
     {
         bool? present =
             SelfTestPresence != null ? SelfTestPresence()
-            : InputDevices
-                .GetDeviceAtXRNode(XRNode.Head)
-                .TryGetFeatureValue(CommonUsages.userPresence, out bool worn)
+            : XRInputSampler.HeadDevice.TryGetFeatureValue(CommonUsages.userPresence, out bool worn)
                 ? worn
             : null;
         if (present == UserPresent)

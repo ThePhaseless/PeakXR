@@ -65,6 +65,12 @@ public static class VRInput
     public static Vector3 HeadPosition;
     public static Quaternion HeadRotation = Quaternion.identity;
 
+    /// <summary>Where the eyes look (+Z), in tracking space like <see cref="HeadRotation"/>, from OpenXR's
+    /// XR_EXT_eye_gaze_interaction. Untracked with no eye tracker, under OpenVR, or flat; a scripted gaze sets both in
+    /// <see cref="TestOverride"/>.</summary>
+    public static bool GazeTracked;
+    public static Quaternion GazeRotation = Quaternion.identity;
+
     /// <summary>The player chose the left hand as dominant (setting <c>Input.DominantHand</c>). Layouts mirror.</summary>
     public static bool LeftHanded;
 
