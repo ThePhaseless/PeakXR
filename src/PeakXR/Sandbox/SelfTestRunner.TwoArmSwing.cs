@@ -14,13 +14,23 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>vr.319's per-frame watch of the body hold: whether it was on, and whether it gave up, on any frame
     /// while it records. A give-up needs the hold on (<see cref="BodyHold.GaveUp"/>), and it lasts while the lean
-    /// does, so a hold that armed and gave up between two frames still shows.</summary>
+    /// does, so a hold that armed and gave up between two frames still shows. <see cref="LetGo"/> is the reason the
+    /// hold gave on the first frame it went from on to off by an outside reading: <c>kick</c>, its 1 s <c>cooldown</c>
+    /// (a kick lasts one tick, so the edge frame usually reads the cooldown), or <c>offset</c>. <c>no lean</c>,
+    /// <c>budget</c> and <c>gate</c> are the lean's own ends or a closed gate and do not count. Sampled once a frame
+    /// (about 30 fps on the rig against 50 Hz physics): a gate that closes and reopens between two frames, or a
+    /// <c>no lean</c> end followed by a kick in the same frame interval, also reads as <c>cooldown</c> on the edge
+    /// frame. Before counting a red verdict as a product failure, read its <c>avatar.local</c> trace for a gate reason
+    /// (<c>airborne</c>, <c>not upright</c>, <c>shove</c>, <c>outside</c>, <c>warping</c>, ...) or <c>no lean</c> just
+    /// before the edge.</summary>
     sealed class BodyHoldWatch
     {
         public bool On = true;
         public bool Recording;
         public bool HeldSeen;
         public bool GaveUpSeen;
+        public bool WasHeld;
+        public string LetGo;
     }
 
     /// <summary>Feeds <paramref name="w"/> once a frame while it records.</summary>
@@ -31,8 +41,17 @@ internal sealed partial class SelfTestRunner
             yield return null;
             if (!w.Recording || poser == null)
                 continue;
-            w.HeldSeen |= poser.BodyHeld;
+            bool held = poser.BodyHeld;
+            w.HeldSeen |= held;
             w.GaveUpSeen |= poser.BodyGaveUp;
+            // Only the on-to-off edge: a kick or cooldown while the hold is already off (its lean ended) lets nothing go.
+            if (w.LetGo == null && w.WasHeld && !held)
+            {
+                string why = poser.BodyHoldWhy;
+                if (why == "kick" || why == "cooldown" || why == "offset")
+                    w.LetGo = why;
+            }
+            w.WasHeld = held;
         }
     }
 
@@ -54,7 +73,10 @@ internal sealed partial class SelfTestRunner
     /// held, read that jump as an offset and gave up, and the view rode the body (b28: 0.0247/0.0202 m on master and
     /// 0.0434/0.0030 m on #290's fix, 4 of 4 red, all <c>hold gave up view hold lean</c>). The step makes its case when
     /// the body hold was on (or gave up) in the window and the drawn root moved at least <see cref="SwingRootMost"/>;
-    /// otherwise <c>no swing case</c> fails the judge. Then I4's baseline retaken with the apple held.
+    /// otherwise <c>no swing case</c> fails the judge. The step also fails when the body hold gave up in the window, or
+    /// went from on to off by a <c>kick</c>, <c>cooldown</c> or <c>offset</c> (<see cref="BodyHoldWatch"/>): in b35 the
+    /// view check passed on fc9b8d16 while the hold gave up (the view hold <c>on</c> masked a 0.12 m root jump), and on
+    /// 5ecaca47 while the hold let go by a kick before the grab. Then I4's baseline retaken with the apple held.
     /// </summary>
     IEnumerator TwoArmSwingStep()
     {
@@ -126,18 +148,24 @@ internal sealed partial class SelfTestRunner
         StanceSampler.Close(w);
         bool swung = (hold.HeldSeen || hold.GaveUpSeen) && watch.RootMost >= SwingRootMost;
         string view = F(
-            $"the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames; the worst visible frame {watch.Worst:0.0000} m with the view hold {watch.WorstWhy}; the drawn root moved {watch.RootMost:0.000} m (at most {watch.JumpMost:0.000} m in a frame, with the view hold {watch.JumpWhy}); the body hold {(hold.HeldSeen ? "on" : "never on")} in the window and {(hold.GaveUpSeen ? "gave up" : "never gave up")}; lean gate {leanGate} before the swing"
+            $"the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames; the worst visible frame {watch.Worst:0.0000} m with the view hold {watch.WorstWhy}; the drawn root moved {watch.RootMost:0.000} m (at most {watch.JumpMost:0.000} m in a frame, with the view hold {watch.JumpWhy}); the body hold {(hold.HeldSeen ? "on" : "never on")} in the window and {(hold.GaveUpSeen ? "gave up" : "never gave up")}; {(hold.LetGo != null ? "let go by " + hold.LetGo + " after arming" : "no let-go after arming")}; lean gate {leanGate} before the swing"
         );
         StanceJudges.Judge(
             "vr.319",
-            swung && !float.IsNaN(w.ViewStepMost) && w.ViewStepMost <= StanceJudges.I1FrameStep,
+            swung
+                && !hold.GaveUpSeen
+                && hold.LetGo == null
+                && !float.IsNaN(w.ViewStepMost)
+                && w.ViewStepMost <= StanceJudges.I1FrameStep,
             swung
                 ? "both hands from behind the back to the hold pose over 0.25 s and an apple given: "
                     + view
                 : F(
                     $"no swing case (the body hold never on nor gave up in the window, or the drawn root under {SwingRootMost:0.00} m): "
                 ) + view,
-            F($"{StanceJudges.I1FrameStep:0.0000} m a frame"),
+            F(
+                $"{StanceJudges.I1FrameStep:0.0000} m a frame; no give-up, no kick, cooldown or offset release"
+            ),
             fails,
             notes,
             w

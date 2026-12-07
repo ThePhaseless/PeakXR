@@ -376,6 +376,9 @@ public partial class AvatarPoseDriver
     /// this lean, so its travel is not PeakXR's own (<see cref="OwnMotion"/>).</summary>
     internal bool BodyGaveUp => bodyHold.GaveUp;
 
+    /// <summary><see cref="BodyHold.Why"/>: why the hold is off this tick, null while it holds. vr.319 reads it.</summary>
+    internal string BodyHoldWhy => bodyHold.Why;
+
     /// <summary>The animator's water blend (<c>CharacterAnimations.AN_INWATER</c>, CharacterAnimations.cs:111).</summary>
     private static readonly int InWaterParam = Animator.StringToHash("InWater");
 
