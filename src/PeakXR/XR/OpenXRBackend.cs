@@ -18,7 +18,7 @@ namespace PeakXR.XR;
 /// above 0 at start, then SRPFoveation plus Unity's FoveatedRenderingFeature (URP needs no shader variant for VRS:
 /// the NonUniformRaster keyword is only set when caps include it); depth submission and runtime predicted time set
 /// explicitly so an OpenXR package update cannot change them; every controller interaction profile the package
-/// ships plus PeakXR's Steam Frame profile. No composition-layer features: wineopenxr mis-sizes any layer after
+/// ships plus PeakXR's Steam Frame profile, and the eye-gaze profile (<see cref="VRInput.GazeRotation"/>). No composition-layer features: wineopenxr mis-sizes any layer after
 /// the projection layer.
 /// </summary>
 sealed class OpenXRBackend : ManagedXRBackend
@@ -53,6 +53,11 @@ sealed class OpenXRBackend : ManagedXRBackend
         ),
         (typeof(MicrosoftMotionControllerProfile), "Microsoft Motion Controller Profile", ""),
         (typeof(KHRSimpleControllerProfile), "Khronos Simple Controller Profile", ""),
+        (
+            typeof(EyeGazeInteraction),
+            "Eye Gaze Interaction Profile",
+            EyeGazeInteraction.extensionString
+        ),
     ];
 
     /// <summary>FoveatedRenderingFeature's extension string (its editor attribute, Unity OpenXR 1.16.1
@@ -193,6 +198,14 @@ sealed class OpenXRBackend : ManagedXRBackend
                 $"[xr.bootstrap] Steam Frame controller profile: {SteamFrameControllerProfile.Extension} "
                     + (
                         OpenXRRuntime.IsExtensionEnabled(SteamFrameControllerProfile.Extension)
+                            ? "enabled"
+                            : "not offered"
+                    )
+            );
+            Plugin.Log.LogInfo(
+                $"[xr.bootstrap] Eye gaze: {EyeGazeInteraction.extensionString} "
+                    + (
+                        OpenXRRuntime.IsExtensionEnabled(EyeGazeInteraction.extensionString)
                             ? "enabled"
                             : "not offered"
                     )

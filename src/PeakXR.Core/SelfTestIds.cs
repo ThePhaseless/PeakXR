@@ -113,6 +113,7 @@ public static class SelfTestIds
         "vr.08b-hand-scale",
         "vr.09-belt-view",
         "vr.600-pose-ride",
+        "vr.632-eye-gaze",
         "vr.10-grab-right",
         "vr.100-thorn-pluck",
         "vr.101-thorn-stuck",

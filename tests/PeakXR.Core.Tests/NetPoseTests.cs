@@ -1215,3 +1215,182 @@ public class PoseGripChoiceBlendTests
         Assert.Equal(-12, PoseFrame.ToWorld(local, Vector3.Zero, 30f, 50f).GripChoice);
     }
 }
+
+/// <summary>Eye gaze (#303) through the handshake, the peer table, the send gate and the receive stream.</summary>
+public class PoseGazeFlowTests
+{
+    const float Eps = EyeGaze.SendEpsilon;
+
+    static PosePacket Hand(Vector2? gaze) =>
+        new()
+        {
+            Flags = PoseFlags.RightHand | PoseFlags.VrActive,
+            RightHandPosition = new Vector3(0.2f, 0.3f, 0.4f),
+            RightHandRotation = Quaternion.Identity,
+            HasGaze = gaze.HasValue,
+            Gaze = gaze ?? Vector2.Zero,
+        };
+
+    /// <summary>Head-local gaze <paramref name="deg"/> degrees to the right.</summary>
+    static Vector2 Right(float deg) => new(MathF.Sin(deg * UnityQuat.Deg2Rad), 0f);
+
+    static byte[] Encoded(ushort seq, Vector2? gaze)
+    {
+        var p = Hand(gaze);
+        p.Sequence = seq;
+        var buf = new byte[PoseCodec.MaxEncodedSize];
+        int len = PoseCodec.Encode(p, buf);
+        Array.Resize(ref buf, len);
+        return buf;
+    }
+
+    [Fact]
+    public void Handshake_GazeBit_RoundTrips()
+    {
+        Assert.Equal(1 << 18, Handshake.GazeBit);
+        Assert.True(
+            Handshake.TryParse(
+                Handshake.Encode(true, false, true),
+                out int protocol,
+                out bool vr,
+                out bool rides,
+                out bool gaze
+            )
+        );
+        Assert.Equal(Handshake.Protocol, protocol);
+        Assert.True(vr);
+        Assert.False(rides);
+        Assert.True(gaze);
+        Assert.True(
+            Handshake.TryParse(Handshake.Encode(false, true), out _, out vr, out rides, out gaze)
+        );
+        Assert.False(vr);
+        Assert.True(rides);
+        Assert.False(gaze);
+        Assert.Equal(Handshake.Encode(true, true), Handshake.Encode(true, true, false));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void Handshake_GazeBit_InvisibleToReleasedBuilds(bool vr, bool rides)
+    {
+        // The parse released builds run: mask the low 16 bits, read bits 16 and 17.
+        int raw = Handshake.Encode(vr, rides, true);
+        Assert.True(raw > 0);
+        int protocol = raw & 0xFFFF;
+        Assert.Equal(Handshake.Protocol, protocol);
+        Assert.Equal(vr, (raw & (1 << 16)) != 0);
+        Assert.Equal(rides, (raw & (1 << 17)) != 0);
+        Assert.True(Handshake.Compatible(protocol));
+        Assert.Equal(Handshake.Encode(vr, rides) | (1 << 18), raw);
+    }
+
+    [Fact]
+    public void PeerTable_GazeCount_FollowsSetRemoveClearAndFlips()
+    {
+        var peers = new PeerTable();
+        Assert.Equal(0, peers.GazeCount);
+        Assert.True(peers.Set(5, Handshake.Encode(true, true, true)));
+        Assert.True(peers.Set(6, Handshake.Encode(false, false, true)));
+        Assert.True(peers.Set(7, Handshake.Encode(true, true)));
+        Assert.Equal(2, peers.GazeCount);
+        Assert.Equal(2, peers.RideCount);
+
+        Assert.False(peers.Set(5, Handshake.Encode(true, true, true)));
+        Assert.True(peers.Set(5, Handshake.Encode(true, true)));
+        Assert.Equal(1, peers.GazeCount);
+        Assert.True(peers.Set(7, Handshake.Encode(true, true, true)));
+        Assert.Equal(2, peers.GazeCount);
+        Assert.Equal(2, peers.RideCount);
+
+        Assert.True(peers.Remove(6));
+        Assert.Equal(1, peers.GazeCount);
+        Assert.True(peers.Set(7, null));
+        Assert.Equal(0, peers.GazeCount);
+        peers.Set(8, Handshake.Encode(true, false, true));
+        Assert.Equal(1, peers.GazeCount);
+        peers.Clear();
+        Assert.Equal(0, peers.GazeCount);
+    }
+
+    [Fact]
+    public void Stream_HoldsTheGazeThroughGazelessPackets_ThenGoesStale()
+    {
+        var s = new RemotePoseStream();
+        Assert.False(s.Gaze.TryGet(1.0, out _));
+        var a = Encoded(1, Right(10f));
+        Assert.Equal(PoseAccept.Accepted, s.Accept(a, a.Length, 1.0));
+        var blink = Encoded(2, null);
+        Assert.Equal(PoseAccept.Accepted, s.Accept(blink, blink.Length, 1.25));
+        Assert.True(s.Gaze.TryGet(1.5, out var g));
+        TestUtil.Near(Right(10f).X, g.X, 1f / 127f);
+        Assert.False(s.Gaze.TryGet(1.5 + 0.01, out _));
+    }
+
+    [Fact]
+    public void Stream_TheNewestGazeWins()
+    {
+        var s = new RemotePoseStream();
+        var a = Encoded(1, Right(10f));
+        var b = Encoded(2, Right(-20f));
+        s.Accept(a, a.Length, 1.0);
+        s.Accept(b, b.Length, 1.1);
+        Assert.True(s.Gaze.TryGet(1.1, out var g));
+        Assert.True(g.X < -0.3f, $"got {g}");
+    }
+
+    [Fact]
+    public void Stream_AnOutOfOrderPacket_LeavesTheGaze()
+    {
+        var s = new RemotePoseStream();
+        var a = Encoded(5, Right(10f));
+        Assert.Equal(PoseAccept.Accepted, s.Accept(a, a.Length, 1.0));
+        var old = Encoded(4, Right(-20f));
+        Assert.Equal(PoseAccept.OutOfOrder, s.Accept(old, old.Length, 1.1));
+        Assert.True(s.Gaze.TryGet(1.1, out var g));
+        Assert.True(g.X > 0f, $"got {g}");
+    }
+
+    [Fact]
+    public void Stream_ADuplicateSequence_DoesNotRefreshTheHold()
+    {
+        var s = new RemotePoseStream();
+        var a = Encoded(5, Right(10f));
+        Assert.Equal(PoseAccept.Accepted, s.Accept(a, a.Length, 1.0));
+        Assert.Equal(PoseAccept.OutOfOrder, s.Accept(a, a.Length, 1.4));
+        Assert.False(s.Gaze.TryGet(1.0 + EyeGaze.HoldSeconds + 0.01, out _));
+    }
+
+    [Fact]
+    public void Differs_ByDefault_IgnoresGaze()
+    {
+        Assert.False(PoseBlend.Differs(Hand(Right(0f)), Hand(Right(20f)), 0.005f, 1f, 0.02f));
+        Assert.False(PoseBlend.Differs(Hand(null), Hand(Right(20f)), 0.005f, 1f, 0.02f));
+    }
+
+    [Fact]
+    public void Differs_WithTheGazeEpsilon_SeesAGazeChangeOrFlip()
+    {
+        Assert.True(PoseBlend.Differs(Hand(Right(0f)), Hand(Right(3f)), 0.005f, 1f, 0.02f, Eps));
+        Assert.False(PoseBlend.Differs(Hand(Right(0f)), Hand(Right(1f)), 0.005f, 1f, 0.02f, Eps));
+        Assert.True(PoseBlend.Differs(Hand(null), Hand(Right(0f)), 0.005f, 1f, 0.02f, Eps));
+        Assert.True(PoseBlend.Differs(Hand(Right(0f)), Hand(null), 0.005f, 1f, 0.02f, Eps));
+        Assert.False(PoseBlend.Differs(Hand(null), Hand(null), 0.005f, 1f, 0.02f, Eps));
+    }
+
+    [Fact]
+    public void SendGate_WithAGazeEpsilon_SendsAGazeChangeBeforeTheKeepalive()
+    {
+        var gate = new PoseSendGate { Rate = PoseRate.RideRate, GazeEpsilon = Eps };
+        Assert.True(gate.ShouldSend(0.0, Hand(Right(0f))));
+        gate.MarkSent(0.0, Hand(Right(0f)));
+        Assert.False(gate.ShouldSend(0.05, Hand(Right(1f))));
+        Assert.True(gate.ShouldSend(0.05, Hand(Right(5f))));
+
+        var plain = new PoseSendGate { Rate = PoseRate.RideRate };
+        plain.MarkSent(0.0, Hand(Right(0f)));
+        Assert.False(plain.ShouldSend(0.05, Hand(Right(5f))));
+    }
+}

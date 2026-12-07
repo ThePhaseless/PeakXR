@@ -26,9 +26,14 @@ internal static class XRInputSampler
     private static readonly ControllerReader LeftReader = new(true);
     private static readonly ControllerReader RightReader = new(false);
     private static readonly HeadReader Head = new();
+    private static readonly GazeReader Gaze = new();
 
     /// <summary>Read in this order every frame, each on its own (<see cref="Read"/>).</summary>
-    private static readonly DeviceReader[] Readers = { Head, LeftReader, RightReader };
+    private static readonly DeviceReader[] Readers = { Head, Gaze, LeftReader, RightReader };
+
+    /// <summary>The headset the sampler reads, default before the first acquire: the one place that decides which
+    /// device is the head, so an eye-gaze device (also <c>HeadMounted</c>) never stands in for it.</summary>
+    internal static InputDevice HeadDevice => Head.Device;
     private static int lastFrame = -1;
 
     private static Action afterSample;
@@ -342,9 +347,19 @@ internal static class XRInputSampler
 
         public string Name => device.isValid ? device.name : "none";
 
+        public InputDevice Device => device;
+
         public override void Acquire(List<InputDevice> found)
         {
-            var d = Pick(found, InputDeviceCharacteristics.HeadMounted);
+            // OpenXR's eye-gaze device is HeadMounted too (EyeGazeInteraction.cs:167); the HMD wins, and a headset
+            // that reports EyeTracking itself still gets picked.
+            var d = Pick(
+                found,
+                InputDeviceCharacteristics.HeadMounted,
+                exclude: InputDeviceCharacteristics.EyeTracking
+            );
+            if (!d.isValid)
+                d = Pick(found, InputDeviceCharacteristics.HeadMounted);
             if (d == device && d.isValid)
                 return;
             // Cleared first and set once looked up: a lookup that threw leaves no device, so the retry looks again.
@@ -383,6 +398,62 @@ internal static class XRInputSampler
         }
 
         public override void Blank() => VRInput.HeadTracked = false;
+    }
+
+    /// <summary>OpenXR's eye-gaze device (XR_EXT_eye_gaze_interaction), when the runtime offers one.</summary>
+    private sealed class GazeReader : DeviceReader
+    {
+        private readonly List<InputFeatureUsage> scratch = new();
+        private InputDevice device;
+        private Usage<Quaternion> rotation;
+        private Usage<bool> isTracked;
+        private Usage<InputTrackingState> state;
+
+        public override string Role => "eye gaze";
+
+        public override void Acquire(List<InputDevice> found)
+        {
+            var d = Pick(found, InputDeviceCharacteristics.EyeTracking);
+            if (d == device && d.isValid)
+                return;
+            device = default;
+            if (d.isValid)
+            {
+                var names = UsageNames(d, scratch);
+                LogDevice("eye gaze", d, names);
+                // gazeRotation only (EyeGazeInteraction.cs EyeTrackingUsages): a headset reporting EyeTracking has
+                // DeviceRotation too, which is the head pose and would pin the pupils straight ahead.
+                rotation = Usage<Quaternion>.Find(names, "gazeRotation");
+                isTracked = Usage<bool>.Find(names, "IsTracked");
+                state = Usage<InputTrackingState>.Find(names, "TrackingState");
+            }
+            device = d;
+        }
+
+        public override void Read(float dt)
+        {
+            if (
+                device.isValid
+                && rotation.Has
+                && device.TryGetFeatureValue(rotation.Value, out Quaternion q)
+                && (!isTracked.Has || (device.TryGetFeatureValue(isTracked.Value, out bool t) && t))
+                && (
+                    !state.Has
+                    || (
+                        device.TryGetFeatureValue(state.Value, out InputTrackingState s)
+                        && (s & InputTrackingState.Rotation) != 0
+                    )
+                )
+            )
+            {
+                VRInput.GazeRotation = q;
+                VRInput.GazeTracked = true;
+            }
+            else
+                VRInput.GazeTracked = false;
+        }
+
+        public override void Blank() => VRInput.GazeTracked = false;
     }
 
     /// <summary>A usage looked up by name on one device; <see cref="Has"/> is false when the device lacks it.</summary>
