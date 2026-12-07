@@ -25,8 +25,8 @@ namespace PeakXR.Sandbox;
 /// (issue #6). Standing still with the scripted hands at rest, each variant changes config values in memory, waits,
 /// samples <see cref="PerfSampleSeconds"/> and writes one <c>[selftest] perf-ab</c> line; the baseline repeats every
 /// <see cref="PerfBaselineEvery"/> variants, and a <c>perf-ab delta</c> line compares each variant with the two
-/// baselines around it. Adaptive quality is off for the sweep (it would move the render scale under a window) and
-/// the level's clock is put back to one hour before every window (a day lasts 10 minutes, DayNightManager.cs:53).
+/// baselines around it. The level's clock is put back to one hour before every window (a day lasts 10 minutes,
+/// DayNightManager.cs:53).
 /// Features have no off switch (<see cref="Framework.Feature.State"/> is final), so the mod's own main-thread cost
 /// is timed directly in <see cref="PerfOwnCost"/>. Runs only when chosen by name: it takes minutes and judges nothing.
 /// </summary>
@@ -230,20 +230,14 @@ internal sealed partial class SelfTestRunner
         {
             yield return DrainShots(3f);
             PerfProbe.Hold = true;
-            // The baseline is what a player runs: no debug traces, and a render scale nothing moves.
-            PerfApply(new PerfSet("Render", "AdaptiveQuality", "false"), null);
+            // The baseline is what a player runs: no debug traces.
             PerfApply(new PerfSet("Debug", "Mode", "false"), null);
             PerfApply(new PerfSet("Debug", "ShowFrameStats", "false"), null);
-            // A change of RenderScale starts the adaptive multiplier over at full (RenderDriver.OnRenderScaleChanged);
-            // back in the same frame, the debounced apply reallocates the eye buffers once.
-            float scale = RenderFixesFeature.RenderScale.Value;
-            RenderFixesFeature.RenderScale.Value = scale > 0.75f ? scale - 0.1f : scale + 0.1f;
-            RenderFixesFeature.RenderScale.Value = scale;
             yield return Wait(PerfSettleSeconds);
             var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
             PerfLog(
                 FormattableString.Invariant(
-                    $"perf-ab {place} start: {gpuList.Length} + {cpuList.Length} variants, {PerfSampleSeconds:0} s each after {PerfSettleSeconds:0} s, baseline every {PerfBaselineEvery}; head at {(head != null ? head.position : Vector3.zero)} looking {(head != null ? head.forward : Vector3.zero)}; {AdaptiveNote()} ({RenderDriver.AdaptiveState}); clock held at {PerfHour:0} h: {DayNightManager.instance != null}; alloc counter {PerfAllocSource()}"
+                    $"perf-ab {place} start: {gpuList.Length} + {cpuList.Length} variants, {PerfSampleSeconds:0} s each after {PerfSettleSeconds:0} s, baseline every {PerfBaselineEvery}; head at {(head != null ? head.position : Vector3.zero)} looking {(head != null ? head.forward : Vector3.zero)}; render scale {RenderDriver.CurrentScale:0.00}; clock held at {PerfHour:0} h: {DayNightManager.instance != null}; alloc counter {PerfAllocSource()}"
                 )
             );
             PerfLog(

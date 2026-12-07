@@ -72,7 +72,7 @@ internal sealed partial class SelfTestRunner
             // A machine too slow for the headset by itself launches with -peakxr-perf-lenient to keep the numbers.
             case FrameVerdict.Fail when PerfLenient:
                 stepSkip = FormattableString.Invariant(
-                    $"MISSED budget, not judged ({PerfLenientFlag}): p95 {r.Interval.P95:0.00} ms vs {r.BudgetMs:0.00} ms; {note}; {AdaptiveNote()}"
+                    $"MISSED budget, not judged ({PerfLenientFlag}): p95 {r.Interval.P95:0.00} ms vs {r.BudgetMs:0.00} ms; {note}"
                 );
                 break;
             case FrameVerdict.Fail:
@@ -84,7 +84,7 @@ internal sealed partial class SelfTestRunner
                 stepNote = note;
                 break;
             default:
-                stepNote = note + "; " + AdaptiveNote();
+                stepNote = note;
                 break;
         }
     }
@@ -93,9 +93,4 @@ internal sealed partial class SelfTestRunner
 
     static bool PerfLenient =>
         Array.IndexOf(Environment.GetCommandLineArgs(), PerfLenientFlag) >= 0;
-
-    static string AdaptiveNote() =>
-        FormattableString.Invariant(
-            $"adaptive quality {(RenderFixesFeature.AdaptiveQuality.Value ? "on" : "off")}, {RenderDriver.AdaptiveSteps} step(s) applied, render scale {RenderDriver.CurrentScale:0.00}"
-        );
 }

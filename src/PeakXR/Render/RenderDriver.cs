@@ -15,7 +15,7 @@ namespace PeakXR.Render;
 
 /// <summary>
 /// Applies and reverts <see cref="RenderFixesFeature"/>'s changes on <see cref="VRSession.Started"/> /
-/// <see cref="VRSession.Stopped"/> and on every scene load, and runs dynamic resolution each frame.
+/// <see cref="VRSession.Stopped"/> and on every scene load, and names what holds the frame rate down every 5 s window.
 /// Every change it makes to shared assets (URP asset, volume profiles, renderer features, game settings)
 /// is recorded and restored, so flat play after a VR session looks like it did before.
 /// </summary>
@@ -25,30 +25,9 @@ internal sealed class RenderDriver : MonoBehaviour
 
     private static RenderDriver instance;
 
-    private readonly ViewportScaler scaler = new();
-    private readonly AdaptiveScale adaptive = new();
+    /// <summary>Seconds per pacing window: one verdict per window (<see cref="JudgePacing"/>).</summary>
+    private const float PacingWindowSeconds = 5f;
 
-    /// <summary>The adaptive multiplier on the URP asset's render scale right now; <see cref="adaptive"/> holds the
-    /// wanted one until a fade or scene load lets it land.</summary>
-    private float appliedAdaptive = 1f;
-
-    /// <summary>Adaptive scale changes applied this session (self-test vr.231 reports it).</summary>
-    internal static int AdaptiveSteps { get; private set; }
-
-    /// <summary>The adaptive multiplier applied now and the one the controller wants next, for bug reports.</summary>
-    internal static string AdaptiveState =>
-        instance == null
-            ? "not running"
-            : System.FormattableString.Invariant(
-                $"applied {instance.appliedAdaptive:0.00}, wanted {instance.adaptive.Scale:0.00}, steps {AdaptiveSteps}"
-            );
-
-    /// <summary>Seconds per adaptive quality window: one p95 per window feeds <see cref="AdaptiveScale"/>.</summary>
-    private const float AdaptWindowSeconds = 5f;
-
-    /// <summary>Without GPU time only missed frames are visible: step down when the p95 interval is a quarter past
-    /// the budget (frames shown twice), never up.</summary>
-    private const float IntervalOnlyTarget = 1.25f;
     private readonly HashSet<VolumeComponent> disabledComponents = new();
     private readonly List<LensFlareComponentSRP> disabledFlares = new();
     private readonly List<ScriptableRendererFeature> toggledFeatures = new();
@@ -67,21 +46,13 @@ internal sealed class RenderDriver : MonoBehaviour
     private MainCamera boundMain;
     private UniversalAdditionalCameraData boundCameraData;
     private AntialiasingMode savedAntialiasing;
-    private bool savedDynamicResolution;
     private const float QualityDelay = 0.4f;
     private float qualityDueAt = -1f;
 
     private EyeMatrixFeature eyeMatrices;
     private ScriptableRendererData eyeMatricesOn;
 
-    /// <summary>When the controller first wanted the scale that has not landed yet (-1: none waiting).</summary>
-    private float wantedSince = -1f;
-
-    /// <summary>The blink this driver started to land a step; cleared once it lands.</summary>
-    private static readonly object BlinkOwner = new FadeOwner("render blink");
-    private bool blinking;
-
-    /// <summary>Pacing seen in the last adaptive window; logged when it changes.</summary>
+    /// <summary>Pacing seen in the last window; logged when it changes.</summary>
     private PacingVerdict pacing = PacingVerdict.OnRate;
     private int pacingWindows;
     private bool pacingNoticeShown;
@@ -96,7 +67,6 @@ internal sealed class RenderDriver : MonoBehaviour
         VRSession.Stopped += Revert;
         SceneManager.sceneLoaded += OnSceneLoaded;
         RenderFixesFeature.RenderScale.SettingChanged += OnQualityChanged;
-        RenderFixesFeature.RenderScale.SettingChanged += OnRenderScaleChanged;
         RenderFixesFeature.Msaa.SettingChanged += OnQualityChanged;
         RenderFixesFeature.EdgeDetection.SettingChanged += OnQualityChanged;
         RenderFixesFeature.ShadowDistance.SettingChanged += OnQualityChanged;
@@ -113,7 +83,6 @@ internal sealed class RenderDriver : MonoBehaviour
         VRSession.Stopped -= Revert;
         SceneManager.sceneLoaded -= OnSceneLoaded;
         RenderFixesFeature.RenderScale.SettingChanged -= OnQualityChanged;
-        RenderFixesFeature.RenderScale.SettingChanged -= OnRenderScaleChanged;
         RenderFixesFeature.Msaa.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.EdgeDetection.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.ShadowDistance.SettingChanged -= OnQualityChanged;
@@ -146,12 +115,6 @@ internal sealed class RenderDriver : MonoBehaviour
         {
             Plugin.Log.LogWarning($"{Tag} No URP asset active; render scale and MSAA left alone");
         }
-        // A VR restart keeps the scale adaptive quality settled on (run3: back at 1.00, then two hot windows and a
-        // fade to step down again); only a RenderScale change (OnRenderScaleChanged) starts it over.
-        adaptive.Min = RenderFixesFeature.AdaptiveQualityMin.Value;
-        adaptive.Reset(AdaptiveOn ? appliedAdaptive : 1f);
-        appliedAdaptive = adaptive.Scale;
-        wantedSince = -1f;
         pacing = PacingVerdict.OnRate;
         pacingWindows = 0;
         FrameClock.ResetAll();
@@ -160,12 +123,11 @@ internal sealed class RenderDriver : MonoBehaviour
         ApplyScene();
         PerfProbe.Install();
 
-        scaler.SetScale(1f);
         XRSettings.renderViewportScale = 1f;
         Plugin.Log.LogInfo(
             $"{Tag} Applied: renderScale {RenderFixesFeature.RenderScale.Value:0.00}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}x "
                 + $"(configured {RenderFixesFeature.Msaa.Value}x{(urp != null && IsDeferred(urp) ? ", Deferred forces 1" : "")}), "
-                + $"upscaling Linear, AA {RenderFixesFeature.Antialiasing.Value}, {ScalingSummary()}, "
+                + $"upscaling Linear, AA {RenderFixesFeature.Antialiasing.Value}, "
                 + "FPS cap and VSync off (the runtime paces frames)"
         );
     }
@@ -196,18 +158,10 @@ internal sealed class RenderDriver : MonoBehaviour
         EyeCulling.Uninstall();
         RestoreSettings();
         UnbindCamera();
-        EndBlink();
         XRSettings.renderViewportScale = 1f;
         ReapplyGameSettings();
         Plugin.Log.LogInfo($"{Tag} Reverted for flat play");
     }
-
-    /// <summary>Which knob adapts the resolution on this runtime: viewport scaling (OpenVR) or the eye texture scale
-    /// (OpenXR), so the log never claims a dynamic resolution that is off.</summary>
-    private static string ScalingSummary() =>
-        VRSession.Running == VRRuntime.OpenXR
-            ? $"adaptive quality {(RenderFixesFeature.AdaptiveQuality.Value ? "on" : "off")} (OpenXR; viewport dynamic resolution is OpenVR only)"
-            : $"dynamic resolution {(RenderFixesFeature.DynamicResolution.Value ? "on" : "off")}";
 
     /// <summary>Adds <see cref="EyeMatrixFeature"/> to the game's renderer (URP_Renderer); URP rebuilds the renderer
     /// once on the next frame (ScriptableRendererData.SetDirty).</summary>
@@ -284,44 +238,24 @@ internal sealed class RenderDriver : MonoBehaviour
     private void OnQualityChanged(object sender, System.EventArgs e) =>
         qualityDueAt = Time.unscaledTime + QualityDelay;
 
-    /// <summary>The player picked a new base scale: the adaptive multiplier found for the old one starts over at full,
-    /// applied with the new value by the debounced <see cref="ApplyQuality"/>.</summary>
-    private void OnRenderScaleChanged(object sender, System.EventArgs e)
-    {
-        adaptive.Reset();
-        appliedAdaptive = 1f;
-    }
-
-    /// <summary>Adaptive quality drives the URP render scale: OpenXR only (OpenVR scales the viewport).</summary>
-    private bool AdaptiveOn =>
-        RenderFixesFeature.AdaptiveQuality.Value
-        && VRSession.Running == VRRuntime.OpenXR
-        && urp != null;
-
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         if (!applied)
             return;
         ApplyScene();
-        // The load screen hides the reallocation, so a step still waiting for its fade lands now. The scale is kept:
-        // run 57 reset it to full at each load and a slow GPU never stayed down.
-        // A friend may load the next level while the headset is off: the step waits for a fade once it shows again
-        // (see the quality change in Update).
-        if (adaptive.Scale != appliedAdaptive && urp != null && !IdlePacing)
-            ApplyAdaptive("scene load");
         // Loading frames say nothing about the new scene.
-        FrameClock.Adapt.Reset();
+        FrameClock.Pacing.Reset();
     }
 
     /// <summary>URP asset and renderer features: render scale once (it reallocates eye buffers), MSAA,
-    /// linear upscaling (STP is temporal and needs TAA, which URP cannot combine with XR dynamic resolution),
+    /// linear upscaling (STP is temporal and needs TAA, which is off in VR),
     /// and a shadow distance cap (the shadow maps render for each eye pass). API:
     /// https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@17.0/api/UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset.html</summary>
     private void ApplyQuality()
     {
         if (urp == null)
             return;
-        urp.renderScale = RenderFixesFeature.RenderScale.Value * appliedAdaptive;
+        urp.renderScale = RenderFixesFeature.RenderScale.Value;
         urp.upscalingFilter = UpscalingFilterSelection.Linear;
         // Deferred renders without MSAA, but XR would still allocate multisampled eye textures and resolve them.
         urp.msaaSampleCount = IsDeferred(urp) ? 1 : RenderFixesFeature.Msaa.Value;
@@ -544,14 +478,13 @@ internal sealed class RenderDriver : MonoBehaviour
         // Here, not in Apply: rig.camera's StereoWidth sets its layout override on VRSession.Started too, and the shared
         // culling must chain after it to see the widened eyes.
         EyeCulling.Install();
-        // Paced frames say nothing about the GPU: they would read as hot and step the quality down.
+        // Paced frames say nothing about the GPU: they would read as a slow one.
         if (PaceWhileHidden())
             return;
         BindCamera();
-        UpdateDynamicResolution();
         FrameClock.Tick();
         LogFrameTiming();
-        UpdateAdaptiveQuality();
+        UpdatePacing();
     }
 
     /// <summary>The game paces itself at <see cref="XRFocus.IdleHz"/>: the headset shows none of its frames (self-test).</summary>
@@ -607,103 +540,31 @@ internal sealed class RenderDriver : MonoBehaviour
         Plugin.Log.LogInfo($"{Tag} frames: {report.Line(CurrentScale)}");
     }
 
-    /// <summary>Eye resolution now: the URP render scale times the OpenVR viewport scale.</summary>
+    /// <summary>Eye resolution now: the URP render scale.</summary>
     internal static float CurrentScale =>
-        (instance != null && instance.urp != null ? instance.urp.renderScale : 1f)
-        * XRSettings.renderViewportScale;
+        instance != null && instance.urp != null ? instance.urp.renderScale : 1f;
 
-    /// <summary>
-    /// OpenXR: <c>XRSettings.renderViewportScale</c> showed the game in a corner (<see cref="UpdateDynamicResolution"/>),
-    /// so the URP asset's render scale, which sizes the eye textures, is the knob. Unity: "Changing the render scale
-    /// reallocates the eye texture, which is an expensive operation", and <c>XRSettings.eyeTextureResolutionScale</c>
-    /// is not supported in URP (https://docs.unity.com/en-us/engine/6000.3/manual/xr/graphics/resolution-scaling,
-    /// API https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@17.3/api/UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset.html).
-    /// So the controller moves at most once per 5 s window, and a step lands only behind a full fade to black or at
-    /// a scene load, where the reallocation hitch is never seen.
-    /// </summary>
-    private void UpdateAdaptiveQuality()
+    /// <summary>One <see cref="JudgePacing"/> per <see cref="PacingWindowSeconds"/> of frames the player saw.</summary>
+    private void UpdatePacing()
     {
-        bool on = AdaptiveOn;
-        if (!on)
-            adaptive.Reset();
         // Throttled (dashboard), loading or blacked-out frames say nothing about the GPU (#151): the window holds none
         // of them and starts afresh once the player sees the game with focus again.
         if (!FramePacing.Measured(VRSession.HasFocus, LoadingScreenHandler.loading, FadeView.Alpha))
-            FrameClock.Adapt.Reset();
-        else if (FrameClock.Adapt.Seconds >= AdaptWindowSeconds)
+            FrameClock.Pacing.Reset();
+        else if (FrameClock.Pacing.Seconds >= PacingWindowSeconds)
         {
-            var report = FrameClock.Summarize(FrameClock.Adapt);
-            FrameClock.Adapt.Reset();
+            var report = FrameClock.Summarize(FrameClock.Pacing);
+            FrameClock.Pacing.Reset();
             JudgePacing(report);
-            if (on)
-                FeedAdaptive(report);
         }
-        if (urp == null || adaptive.Scale == appliedAdaptive)
-        {
-            wantedSince = -1f;
-            EndBlink();
-            return;
-        }
-        if (wantedSince < 0f)
-            wantedSince = Time.unscaledTime;
-        if (FadeView.Alpha >= 0.99f)
-        {
-            ApplyAdaptive(blinking ? "blink" : "fade");
-            EndBlink();
-            return;
-        }
-        // A step down waits for a natural fade only so long: run 2026-10-24 sat at half rate for 70 s in the title.
-        // A short blink hides the reallocation instead; steps up always wait, so a blink never repeats for comfort.
-        float blinkAfter = RenderFixesFeature.AdaptiveQualityBlinkSeconds.Value;
-        if (
-            !blinking
-            && blinkAfter > 0f
-            && adaptive.Scale < appliedAdaptive
-            && Time.unscaledTime - wantedSince >= blinkAfter
-        )
-        {
-            blinking = true;
-            VRFade.Set(BlinkOwner, 1f);
-        }
-    }
-
-    private void EndBlink()
-    {
-        if (!blinking)
-            return;
-        blinking = false;
-        VRFade.Clear(BlinkOwner);
-    }
-
-    private void FeedAdaptive(in FrameClock.Report report)
-    {
-        // A step still waiting for its fade would be measured at the old scale and stepped again.
-        // Only the headset's own rate: the desktop monitor's (144 or 60 Hz) would step a fine frame down, or never.
-        if (
-            adaptive.Scale != appliedAdaptive
-            || !report.Trusted
-            || report.BudgetMs <= 0f
-            || report.Interval.Empty
-        )
-            return;
-        bool gpu = !report.Gpu.Empty;
-        adaptive.Min = RenderFixesFeature.AdaptiveQualityMin.Value;
-        adaptive.Target = gpu ? RenderFixesFeature.AdaptiveQualityTarget.Value : IntervalOnlyTarget;
-        float load = (gpu ? report.Gpu.P95 : report.Interval.P95) / report.BudgetMs;
-        if (adaptive.Feed(load, canRaise: gpu))
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"{Tag} adaptive quality wants {adaptive.Scale:0.00} of RenderScale ({(gpu ? "GPU" : "frame")} p95 load {load:0.00}, target {adaptive.Target:0.00}); it lands at the next fade, or behind a blink after {RenderFixesFeature.AdaptiveQualityBlinkSeconds.Value:0} s"
-                )
-            );
     }
 
     /// <summary>
     /// Names what holds the frame rate down (<see cref="FramePacing"/>): the game's FPS cap and VSync are off in VR, so a
     /// frame interval locked to a multiple of the budget is the runtime showing a fraction of the refresh and
     /// reprojecting (SteamVR on a 120 Hz Quest: 60 Hz). Logged when the verdict changes; after
-    /// <see cref="PacingNoticeWindows"/> GPU-bound windows with no scale left to drop, the player gets one wrist notice
-    /// with the refresh rate the GPU keeps up with.
+    /// <see cref="PacingNoticeWindows"/> GPU-bound windows in a row, the player gets one wrist notice that points at
+    /// <c>Render.RenderScale</c> and, when one fits, the refresh rate the GPU keeps up with.
     /// </summary>
     private void JudgePacing(in FrameClock.Report report)
     {
@@ -716,15 +577,10 @@ internal sealed class RenderDriver : MonoBehaviour
             pacing = verdict;
             Plugin.Log.LogInfo($"{Tag} pacing: {PacingLine(report, verdict)}");
         }
-        bool noScaleLeft =
-            !RenderFixesFeature.AdaptiveQuality.Value
-            || VRSession.Running != VRRuntime.OpenXR
-            || appliedAdaptive <= RenderFixesFeature.AdaptiveQualityMin.Value + 0.001f;
         if (
             verdict != PacingVerdict.GpuBound
             || pacingNoticeShown
             || pacingWindows < PacingNoticeWindows
-            || !noScaleLeft
         )
             return;
         var rig = VRRig.Instance;
@@ -737,16 +593,28 @@ internal sealed class RenderDriver : MonoBehaviour
             report.Hz / FramePacing.Divisor(report.Interval.P50, report.BudgetMs)
         );
         float fits = FramePacing.FittingRefresh(report.Gpu.P50);
+        // At the slider's 0.5 floor there is no lower Render scale to point at.
+        bool canLower = RenderFixesFeature.RenderScale.Value > 0.5f + 0.001f;
+        bool refresh = fits > 0f && fits < report.Hz;
+        string advice = (canLower, refresh) switch
+        {
+            (true, true) => System.FormattableString.Invariant(
+                $". Lower Render scale in the VR tab, or set the headset to {fits:0} Hz"
+            ),
+            (true, false) => ". Lower Render scale in the VR tab",
+            (false, true) => System.FormattableString.Invariant(
+                $". Set the headset to {fits:0} Hz"
+            ),
+            _ => "",
+        };
         Affordance.Inform(
             left,
             hand.position,
             DenyReason.HappenedHere,
             DenyHint.Wrist(),
-            fits > 0f && fits < report.Hz
-                ? System.FormattableString.Invariant(
-                    $"{shown} of {report.Hz:0} Hz: GPU too slow. Set the headset to {fits:0} Hz"
-                )
-                : System.FormattableString.Invariant($"{shown} of {report.Hz:0} Hz: GPU too slow"),
+            System.FormattableString.Invariant(
+                $"{shown} of {report.Hz:0} Hz: GPU too slow{advice}"
+            ),
             forceText: true
         );
     }
@@ -783,22 +651,7 @@ internal sealed class RenderDriver : MonoBehaviour
             + (apiAdvice != null ? "; " + apiAdvice : "");
     }
 
-    /// <summary>Resizes the eye textures to the wanted adaptive scale; called only while nothing is visible.</summary>
-    private void ApplyAdaptive(string when)
-    {
-        appliedAdaptive = adaptive.Scale;
-        AdaptiveSteps++;
-        urp.renderScale = RenderFixesFeature.RenderScale.Value * appliedAdaptive;
-        FrameClock.Adapt.Reset();
-        Plugin.Log.LogInfo(
-            System.FormattableString.Invariant(
-                $"{Tag} adaptive quality: render scale {urp.renderScale:0.00} ({appliedAdaptive:0.00} of RenderScale), applied at {when}"
-            )
-        );
-    }
-
-    /// <summary>Headset camera: no TAA (temporal smearing, and URP cannot run it with XR dynamic resolution),
-    /// post AA from the setting, URP dynamic resolution on so renderViewportScale also scales post-processing.</summary>
+    /// <summary>Headset camera: no TAA (temporal smearing), post AA from the setting.</summary>
     private void BindCamera()
     {
         var main = MainCamera.instance;
@@ -814,19 +667,13 @@ internal sealed class RenderDriver : MonoBehaviour
             return;
         boundCameraData = cam.GetUniversalAdditionalCameraData();
         savedAntialiasing = boundCameraData.antialiasing;
-        savedDynamicResolution = cam.allowDynamicResolution;
         boundCameraData.antialiasing = ToMode(RenderFixesFeature.Antialiasing.Value);
-        cam.allowDynamicResolution = true;
     }
 
     private void UnbindCamera()
     {
         if (boundCameraData != null)
-        {
             boundCameraData.antialiasing = savedAntialiasing;
-            if (boundCameraData.TryGetComponent(out Camera cam))
-                cam.allowDynamicResolution = savedDynamicResolution;
-        }
         boundMain = null;
         boundCameraData = null;
     }
@@ -838,29 +685,4 @@ internal sealed class RenderDriver : MonoBehaviour
             VRAntialiasing.SMAA => AntialiasingMode.SubpixelMorphologicalAntiAliasing,
             _ => AntialiasingMode.None,
         };
-
-    private void UpdateDynamicResolution()
-    {
-        // OpenXR (MultiPass) renders the scaled viewport but submits the full image rect, so the headset showed the
-        // game in one corner of each eye over stale pixels (in-game VR run, 2026-10-21). Viewport scaling is OpenVR only.
-        if (!RenderFixesFeature.DynamicResolution.Value || VRSession.Running == VRRuntime.OpenXR)
-        {
-            if (XRSettings.renderViewportScale != 1f)
-                XRSettings.renderViewportScale = 1f;
-            return;
-        }
-        var display = XRRuntimeInfo.Display;
-        if (display == null || !display.TryGetAppGPUTimeLastFrame(out float gpu) || !(gpu > 0f))
-            return;
-        // The sanity-checked rate (FrameClock): a throttled runtime's 36 Hz would be a 27.8 ms budget.
-        float hz = FrameClock.Trusted ? FrameClock.RefreshHz : 0f;
-        if (!(hz > 0f))
-            return;
-        // Providers report seconds or milliseconds; no real GPU frame takes under half a millisecond.
-        float gpuMs = gpu < 0.5f ? gpu * 1000f : gpu;
-        scaler.Min = RenderFixesFeature.DynamicResolutionMin.Value;
-        float scale = scaler.Update(gpuMs, 1000f / hz, Time.unscaledDeltaTime);
-        if (XRSettings.renderViewportScale != scale)
-            XRSettings.renderViewportScale = scale;
-    }
 }

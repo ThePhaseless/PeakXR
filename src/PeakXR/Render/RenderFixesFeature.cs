@@ -18,8 +18,8 @@ public enum VRAntialiasing
 /// back when it stops. Comfort: motion blur, lens distortion, chromatic aberration, depth of field, film grain
 /// and the fixed vignette are switched off in every Volume (found by component type), head bob is removed and
 /// photosensitive mode (half shake, dimmer flashes) is on. Quality and pacing: linear upscaling instead of STP
-/// (temporal, needs TAA), no TAA, MSAA and render scale from our settings, a dynamic
-/// <c>XRSettings.renderViewportScale</c> on OpenVR and an adaptive render scale on OpenXR, frame-time logging and a
+/// (temporal, needs TAA), no TAA, MSAA from our settings, a render scale the player sets (<c>Render.RenderScale</c>,
+/// 0.5 to 2; nothing scales it automatically, #305), frame-time logging and a
 /// per-second perf line (<see cref="PerfProbe"/>), and the game's FPS cap and VSync are ignored (the runtime paces
 /// frames). Screen-space passes are kept: MultiPass renders each eye as an ordinary camera pass with that
 /// eye's matrices, so HBAO, edge detection, the fog pass and the full-screen passes see a normal mono view.
@@ -38,12 +38,6 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<float> RenderScale;
     internal static ConfigEntry<int> Msaa;
     internal static ConfigEntry<VRAntialiasing> Antialiasing;
-    internal static ConfigEntry<bool> DynamicResolution;
-    internal static ConfigEntry<float> DynamicResolutionMin;
-    internal static ConfigEntry<bool> AdaptiveQuality;
-    internal static ConfigEntry<float> AdaptiveQualityMin;
-    internal static ConfigEntry<float> AdaptiveQualityTarget;
-    internal static ConfigEntry<float> AdaptiveQualityBlinkSeconds;
     internal static ConfigEntry<float> FrameTimingLogSeconds;
     internal static ConfigEntry<bool> AmbientOcclusion;
     internal static ConfigEntry<bool> EdgeDetection;
@@ -58,6 +52,17 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<float> Foveation;
     internal static ConfigEntry<bool> FoveationEyeTracked;
 
+    /// <summary>The automatic render scale's keys (#305), dropped from the saved file.</summary>
+    private static readonly string[] RemovedAutoScaleKeys =
+    [
+        "DynamicResolution",
+        "DynamicResolutionMin",
+        "AdaptiveQuality",
+        "AdaptiveQualityMin",
+        "AdaptiveQualityTarget",
+        "AdaptiveQualityBlinkSeconds",
+    ];
+
     public override string Id => "render.fixes";
 
     public override int Order => -800;
@@ -70,8 +75,9 @@ public sealed class RenderFixesFeature : Feature
             "RenderScale",
             1f,
             new ConfigDescription(
-                "Eye buffer resolution multiplier in VR (on top of SteamVR's own resolution setting). Changing it "
-                    + "reallocates the eye buffers, so it is applied once, not per frame.",
+                "Eye buffer resolution multiplier in VR (on top of SteamVR's own resolution setting). Lower it, "
+                    + "down to 0.5, when the headset drops frames; nothing changes it on its own. Changing it "
+                    + "reallocates the eye buffers, so it applies once the slider rests, not per frame.",
                 new AcceptableValueRange<float>(0.5f, 2f)
             )
         );
@@ -106,6 +112,15 @@ public sealed class RenderFixesFeature : Feature
             Plugin.Log.LogInfo(
                 "[config] Render.GCBudgetMB is removed: PeakXR no longer paces the garbage collector; Render.IncrementalGC is the GC setting"
             );
+        // The automatic render scale is gone (#305): Render.RenderScale is the player's own and nothing moves it. The
+        // old OpenVR viewport and OpenXR adaptive keys leave the file; |= so every key is removed, no short-circuit.
+        bool hadAutoScale = false;
+        foreach (string key in RemovedAutoScaleKeys)
+            hadAutoScale |= ConfigMigration.Removed(Plugin.Settings, section, key) != null;
+        if (hadAutoScale)
+            Plugin.Log.LogInfo(
+                "[config] Render.DynamicResolution and Render.AdaptiveQuality (with their Min, Target and BlinkSeconds keys) are removed: nothing changes the render scale on its own; set Render.RenderScale (0.5 to 2) in the VR settings tab"
+            );
         // Bound here for the settings tab and the file; PeakXR.Preloader reads it before the game starts. Read
         // before Bind, which would reset a hand-typed "off" to Auto, the list's first entry.
         string savedIncGc = ConfigMigration.SavedText(Plugin.Settings, section, "IncrementalGC");
@@ -131,68 +146,8 @@ public sealed class RenderFixesFeature : Feature
             "Antialiasing",
             VRAntialiasing.FXAA,
             new ConfigDescription(
-                "Post-process anti-aliasing on the headset camera, replacing the game's TAA (temporal smearing and "
-                    + "it blocks dynamic resolution in XR). Choose None if edges flicker or the image looks wrong."
-            )
-        );
-        DynamicResolution = Plugin.Settings.Bind(
-            section,
-            "DynamicResolution",
-            true,
-            new ConfigDescription(
-                "Lower the rendered part of the eye buffers when the GPU misses the headset's frame time, and raise "
-                    + "it again slowly when there is headroom (XRSettings.renderViewportScale). OpenVR only: under OpenXR it stays off, "
-                    + "because the runtime would show the unscaled frame; AdaptiveQuality does this job there."
-            )
-        );
-        DynamicResolutionMin = Plugin.Settings.Bind(
-            section,
-            "DynamicResolutionMin",
-            0.7f,
-            new ConfigDescription(
-                "Lowest viewport scale dynamic resolution may use.",
-                new AcceptableValueRange<float>(0.5f, 1f)
-            )
-        );
-        AdaptiveQuality = Plugin.Settings.Bind(
-            section,
-            "AdaptiveQuality",
-            true,
-            new ConfigDescription(
-                "OpenXR: lower the render scale when the GPU keeps missing the headset's frame time, and raise it again "
-                    + "after a long spell with room to spare. A change reallocates the eye buffers, so it waits for the "
-                    + "next fade to black (a segment change, a death, a recenter) or a scene load, or for a lower scale behind "
-                    + "a short blink after AdaptiveQualityBlinkSeconds; you get a notice when it lands. The lowered scale stays across scenes and VR restarts until there is room to raise it or you change RenderScale. Nothing changes while the headset reports no refresh rate of its own."
-            )
-        );
-        AdaptiveQualityMin = Plugin.Settings.Bind(
-            section,
-            "AdaptiveQualityMin",
-            0.7f,
-            new ConfigDescription(
-                "Lowest fraction of RenderScale adaptive quality may drop to.",
-                new AcceptableValueRange<float>(0.5f, 1f)
-            )
-        );
-        AdaptiveQualityTarget = Plugin.Settings.Bind(
-            section,
-            "AdaptiveQualityTarget",
-            0.85f,
-            new ConfigDescription(
-                "Share of the headset's frame time the GPU may use before adaptive quality steps down. Lower keeps "
-                    + "more headroom for busy moments; higher keeps more detail.",
-                new AcceptableValueRange<float>(0.6f, 0.95f)
-            )
-        );
-        AdaptiveQualityBlinkSeconds = Plugin.Settings.Bind(
-            section,
-            "AdaptiveQualityBlinkSeconds",
-            15f,
-            new ConfigDescription(
-                "When adaptive quality wants a lower render scale and no fade to black comes within this many seconds, "
-                    + "a short blink (a quick fade to black and back) applies it, so a slow GPU does not stay at half the "
-                    + "frame rate until the next segment. 0 waits for a natural fade.",
-                new AcceptableValueRange<float>(0f, 120f)
+                "Post-process anti-aliasing on the headset camera, replacing the game's TAA (TAA smears in VR). "
+                    + "Choose None if edges flicker or the image looks wrong."
             )
         );
         FrameTimingLogSeconds = Plugin.Settings.Bind(

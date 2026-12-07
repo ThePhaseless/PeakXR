@@ -30,7 +30,7 @@ public readonly struct FrameSummary
 /// </summary>
 public sealed class FrameRing
 {
-    /// <summary>The last 2048 frames: a whole 5 s adaptive window even at 240 Hz; a longer window keeps its
+    /// <summary>The last 2048 frames: a whole 5 s pacing window even at 240 Hz; a longer window keeps its
     /// last 2048 (reports name how many of the window's frames that is).</summary>
     public const int DefaultCapacity = 2048;
 
@@ -101,7 +101,7 @@ public enum RefreshSource
     LastGood,
 
     /// <summary>The desktop monitor (<c>Screen.currentResolution</c>), when the headset never reported one. Shown in
-    /// reports only: it is not the headset's budget, so nothing adapts to it.</summary>
+    /// reports only: it is not the headset's budget, so nothing is judged against it.</summary>
     Screen,
 }
 
@@ -122,7 +122,7 @@ public sealed class RefreshTracker
     public float Hz { get; private set; }
     public RefreshSource Source { get; private set; }
 
-    /// <summary>The rate is the headset's, so budgets, adaptive quality and the self-test may use it.</summary>
+    /// <summary>The rate is the headset's, so budgets, the pacing verdict and the self-test may use it.</summary>
     public bool Trusted =>
         Source is RefreshSource.Display or RefreshSource.Device or RefreshSource.LastGood;
 
@@ -250,101 +250,6 @@ public static class FrameBudget
     }
 }
 
-/// <summary>
-/// Adaptive render scale for a runtime where only the eye texture itself can shrink (URP <c>renderScale</c> under
-/// OpenXR), which reallocates the eye buffers, so it moves rarely: fed one load per window (the window's p95 GPU
-/// time over the frame budget), it steps down after <see cref="DownWindows"/> hot windows in a row and up only
-/// after <see cref="UpWindows"/> cool ones, then rests for <see cref="CooldownWindows"/>. "Cool" means the load
-/// predicted after the step up, scaled by the pixel count, still sits under the target with a 10 % margin, so a
-/// step up never lands over the target and the scale does not pump.
-/// </summary>
-public sealed class AdaptiveScale
-{
-    public float Min = 0.7f;
-
-    /// <summary>Load (GPU time / budget) to stay under.</summary>
-    public float Target = 0.85f;
-
-    public float DownStep = 0.1f;
-    public float UpStep = 0.05f;
-    public int DownWindows = 2;
-    public int UpWindows = 6;
-    public int CooldownWindows = 2;
-
-    const float UpMargin = 1.1f;
-
-    /// <summary>Load over the target by this factor jumps to the fitting scale instead of one step.</summary>
-    const float FarOver = 1.5f;
-
-    int _over;
-    int _under;
-    int _cooldown;
-    float _countedTarget = float.NaN;
-
-    /// <summary>Multiplier on the player's render scale, in [<see cref="Min"/>, 1].</summary>
-    public float Scale { get; private set; } = 1f;
-
-    public void Reset(float scale = 1f)
-    {
-        Scale = Math.Clamp(scale, Min, 1f);
-        _over = _under = _cooldown = 0;
-    }
-
-    /// <param name="load">The window's p95 frame time over the budget; non-positive or non-finite (no timing) holds.</param>
-    /// <param name="canRaise">False when the load carries no headroom (frame interval only: a paced runtime never
-    /// reports a frame shorter than the budget), so the scale only steps down.</param>
-    /// <returns>True when <see cref="Scale"/> changed.</returns>
-    public bool Feed(float load, bool canRaise = true)
-    {
-        if (!(load > 0f) || float.IsInfinity(load))
-            return false;
-        // A window judged against another target (GPU time or frame interval) starts the count again.
-        if (Target != _countedTarget)
-        {
-            _countedTarget = Target;
-            _over = _under = 0;
-        }
-        if (_cooldown > 0)
-        {
-            _cooldown--;
-            _over = _under = 0;
-            return false;
-        }
-        if (load > Target)
-        {
-            _under = 0;
-            if (++_over < DownWindows)
-                return false;
-            // Far over (a step of DownStep cannot fit): go straight to the scale whose pixel count fits the
-            // target, rounded down to 0.05, so a slow GPU reaches it at the first fade instead of one step each.
-            float fits = Scale * MathF.Sqrt(Target / load);
-            float next = Scale - DownStep;
-            if (load > FarOver * Target)
-                next = Math.Min(next, MathF.Floor(fits * 20f + 1e-3f) / 20f);
-            return Step(next - Scale);
-        }
-        float up = Math.Min(1f, Scale + UpStep) / Scale;
-        if (canRaise && Scale < 1f && load * up * up * UpMargin < Target)
-        {
-            _over = 0;
-            return ++_under >= UpWindows && Step(UpStep);
-        }
-        _over = _under = 0;
-        return false;
-    }
-
-    bool Step(float delta)
-    {
-        _over = _under = 0;
-        float next = Math.Clamp(MathF.Round((Scale + delta) * 100f) / 100f, Min, 1f);
-        if (next == Scale)
-            return false;
-        Scale = next;
-        _cooldown = CooldownWindows;
-        return true;
-    }
-}
-
 /// <summary>How a measured window relates to the headset's rate.</summary>
 public enum PacingVerdict
 {
@@ -389,7 +294,7 @@ public static class FramePacing
     }
 
     /// <summary>
-    /// Whether a frame may count toward the pacing verdict and adaptive quality: the app has input focus (an open
+    /// Whether a frame may count toward the pacing verdict: the app has input focus (an open
     /// SteamVR dashboard leaves OpenXR at VISIBLE and throttles the app to a few frames a second, which would read as
     /// a slow GPU), no load screen runs and no full fade to black covers the view.
     /// </summary>
