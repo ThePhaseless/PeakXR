@@ -816,7 +816,8 @@ internal static class StanceJudges
 
     /// <summary>I3: looking level with the body facing within 6 degrees of the look, the drawn eyes within 0.17 m
     /// level of the view, 0.07 m after a walk that closed (<paramref name="closed"/>); <paramref name="most"/>, when
-    /// given, replaces that limit.</summary>
+    /// given, replaces that limit. The value also prints the terms the gap is made of, forward and right of the body:
+    /// the stance debt at the judge, the view hold's offset and the renderers off the eye model (#301).</summary>
     internal static void I3(
         Character c,
         string at,
@@ -843,13 +844,18 @@ internal static class StanceJudges
             );
             return;
         }
+        var f = Quaternion.Euler(0f, RigDriver.BodyHeading(c, 0f), 0f) * Vector3.forward;
+        var r = new Vector3(f.z, 0f, -f.x);
+        var debt = RigDriver.StanceDebt;
+        var held = RigDriver.ViewHeld;
+        var seen = RigDriver.RenderersFromModel(c);
         Judge(
             "I3",
             off <= most,
             F(
-                $"{at}: drawn eyes {off:0.000} m off the view{(StanceSampler.AtRest ? "" : ", not at rest")}"
+                $"{at}: drawn eyes {off:0.000} m off the view{(StanceSampler.AtRest ? "" : ", not at rest")}; debt f{Vector3.Dot(debt, f):0.000} r{Vector3.Dot(debt, r):0.000}, view hold f{Vector3.Dot(held, f):0.000} r{Vector3.Dot(held, r):0.000}, renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000}"
             ),
-            F($"{most:0.00} m"),
+            F($"{most:0.000} m"),
             fails,
             notes
         );
