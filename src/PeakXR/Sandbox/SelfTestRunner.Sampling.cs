@@ -14,9 +14,12 @@ namespace PeakXR.Sandbox;
 /// <c>vr.505-controller-sampling</c>: the controllers read through the real sampler, with the scripted hands
 /// (<see cref="VRInput.TestOverride"/>) off for the step, so the runtime's bindings reach a judge (#213). Every run
 /// checks both controllers at rest: connected, tracked, nothing pressed, the usages the sampler needs all present, and
-/// the device names (the interaction profile) logged. Chosen by name it also waits for a driver outside (SteamVrMcp,
-/// or a person): it logs <c>drive k/N &lt;what&gt;</c> for each input in turn, waits for the sampler to read it
-/// steady, and judges its value, that everything else stays at rest, and the controller pose moves as told.
+/// the device names (the interaction profile) logged; under a forced profile (<see cref="ForcedControllerProfile"/>)
+/// on OpenXR the names must show it. With <c>-peakxr-rig-driver</c>, or chosen by its exact id, it also drives a
+/// driver outside (SteamVR-MCP or an agent loop): a <c>0/16 rest</c> release first, then for each input in turn the
+/// prose <c>drive k/N &lt;what&gt;</c> and a <c>rig-drive &lt;n&gt; [...]</c> line of <c>run_sequence</c> steps; it
+/// waits for the sampler to read it steady, and judges its value, that everything else stays at rest, and the
+/// controller pose moves as told.
 /// On OpenVR every run also fails a hand whose render model has no grip component, so it keeps the raw controller
 /// pose (#227), and notes each grip offset. The start pose read gives both hands in the head frame, to compare the
 /// grip across runtimes, and the menu drive goes to the hand the right controller's <see cref="ControllerLayout"/>
@@ -28,6 +31,34 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     const string SamplingId = "vr.505-controller-sampling";
+
+    /// <summary>A driver runs the <c>rig-drive</c> lines (SteamVR-MCP <c>follow_app_drives</c>, or an agent loop):
+    /// the regular VR run passes it, so vr.505 and vr.650 read the controllers through the real sampler (#213).</summary>
+    const string RigDriverFlag = "-peakxr-rig-driver";
+
+    /// <summary>How long a driven read waits: one agent round trip plus margin; a log follower lands well under a
+    /// second.</summary>
+    const float DriveWait = 30f;
+
+    /// <summary>The <c>n</c> of the last <c>rig-drive</c> line this launch wrote; a driver runs each once, in order.</summary>
+    int rigDriveN;
+
+    /// <summary>Drives run with <see cref="RigDriverFlag"/>, or when the step is named exactly (a prefix never makes a
+    /// step wait for a driver that is not there).</summary>
+    bool RigDriven(string id) =>
+        Array.IndexOf(Environment.GetCommandLineArgs(), RigDriverFlag) >= 0
+        || (filter != null && filter.Names(id));
+
+    /// <summary>Logs the prose line, then the <c>rig-drive &lt;n&gt; [...]</c> line a driver runs.</summary>
+    void EmitDrive(string stepId, string what, IReadOnlyList<string> steps)
+    {
+        rigDriveN++;
+        Plugin.Log.LogInfo($"[selftest] {stepId}: drive {what}");
+        Plugin.Log.LogInfo("[selftest] " + RigDrive.Line(rigDriveN, steps));
+    }
+
+    /// <summary>A drive's steps after releasing everything an earlier drive held.</summary>
+    static string[] Released(params string[] drive) => [.. RigDrive.ReleaseAll(0f), .. drive];
 
     enum Drive
     {
@@ -45,47 +76,126 @@ internal sealed partial class SelfTestRunner
         Release,
     }
 
-    /// <summary>One input for the driver: what to set (the SteamVrMcp call, release the last one first), and what the
-    /// sampler must read. Poses are SteamVR playspace targets for the right controller (the start pose sets the left
-    /// one at <c>-x</c>); values are distinct per hand, so swapped hands show.</summary>
-    static readonly (bool Left, Drive What, Vector3 Value, string Say)[] SamplingDrives =
+    /// <summary>One input for the driver: what to set (the prose, and the <c>run_sequence</c> steps, which release
+    /// everything first), and what the sampler must read. Poses are SteamVR playspace targets for the right controller
+    /// (the start pose sets the left one at <c>-x</c>); values are distinct per hand, so swapped hands show.</summary>
+    static readonly (
+        bool Left,
+        Drive What,
+        Vector3 Value,
+        string Say,
+        string[] Steps
+    )[] SamplingDrives =
     {
-        (false, Drive.Trigger, new(0.37f, 0f), "right set_trigger 0.37"),
-        (true, Drive.Trigger, new(0.62f, 0f), "left set_trigger 0.62"),
-        (false, Drive.Grip, new(0.81f, 0f), "right set_grip 0.81"),
-        (true, Drive.Grip, new(0.46f, 0f), "left set_grip 0.46"),
-        (false, Drive.Stick, new(0.3f, -0.7f), "right set_thumbstick 0.30 -0.70"),
-        (true, Drive.Stick, new(-0.55f, 0.4f), "left set_thumbstick -0.55 0.40"),
-        (false, Drive.Primary, default, "right press_button a"),
-        (true, Drive.Secondary, default, "left press_button b"),
-        (false, Drive.StickClick, default, "right set_thumbstick 0 0 click"),
+        (
+            false,
+            Drive.Trigger,
+            new(0.37f, 0f),
+            "right set_trigger 0.37",
+            Released(RigDrive.Trigger(0.1f, false, 0.37f))
+        ),
+        (
+            true,
+            Drive.Trigger,
+            new(0.62f, 0f),
+            "left set_trigger 0.62",
+            Released(RigDrive.Trigger(0.1f, true, 0.62f))
+        ),
+        (
+            false,
+            Drive.Grip,
+            new(0.81f, 0f),
+            "right set_grip 0.81",
+            Released(RigDrive.Grip(0.1f, false, 0.81f))
+        ),
+        (
+            true,
+            Drive.Grip,
+            new(0.46f, 0f),
+            "left set_grip 0.46",
+            Released(RigDrive.Grip(0.1f, true, 0.46f))
+        ),
+        (
+            false,
+            Drive.Stick,
+            new(0.3f, -0.7f),
+            "right set_thumbstick 0.30 -0.70",
+            Released(RigDrive.Stick(0.1f, false, 0.3f, -0.7f))
+        ),
+        (
+            true,
+            Drive.Stick,
+            new(-0.55f, 0.4f),
+            "left set_thumbstick -0.55 0.40",
+            Released(RigDrive.Stick(0.1f, true, -0.55f, 0.4f))
+        ),
+        (
+            false,
+            Drive.Primary,
+            default,
+            "right press_button a",
+            Released(RigDrive.Press(0.1f, false, "a"))
+        ),
+        (
+            true,
+            Drive.Secondary,
+            default,
+            "left press_button b",
+            Released(RigDrive.Press(0.1f, true, "b"))
+        ),
+        (
+            false,
+            Drive.StickClick,
+            default,
+            "right set_thumbstick 0 0 click",
+            Released(RigDrive.Stick(0.1f, false, 0f, 0f, click: true))
+        ),
         (
             false,
             Drive.Start,
             new(0.3f, 1.45f, -0.3f),
-            "set_controller_pose right [0.30,1.45,-0.30] and left [-0.30,1.45,-0.30], yaw 0"
+            "set_controller_pose right [0.30,1.45,-0.30] and left [-0.30,1.45,-0.30], yaw 0",
+            Released(
+                RigDrive.Pose(0.1f, false, 0.3f, 1.45f, -0.3f, 0f, false),
+                RigDrive.Pose(0.1f, true, -0.3f, 1.45f, -0.3f, 0f, false)
+            )
         ),
         (
             false,
             Drive.Move,
             new(0.3f, 1.65f, -0.3f),
-            "right set_controller_pose [0.30,1.65,-0.30] yaw 0"
+            "right set_controller_pose [0.30,1.65,-0.30] yaw 0",
+            Released(RigDrive.Pose(0.1f, false, 0.3f, 1.65f, -0.3f, 0f, false))
         ),
         (
             false,
             Drive.Move,
             new(0.15f, 1.65f, -0.45f),
-            "right set_controller_pose [0.15,1.65,-0.45] yaw 0"
+            "right set_controller_pose [0.15,1.65,-0.45] yaw 0",
+            Released(RigDrive.Pose(0.1f, false, 0.15f, 1.65f, -0.45f, 0f, false))
         ),
-        (false, Drive.Turn, new(90f, 0f), "right set_controller_pose [0.15,1.65,-0.45] yaw 90"),
-        (false, Drive.Menu, default, "right press_button trackpad"),
+        (
+            false,
+            Drive.Turn,
+            new(90f, 0f),
+            "right set_controller_pose [0.15,1.65,-0.45] yaw 90",
+            Released(RigDrive.Pose(0.1f, false, 0.15f, 1.65f, -0.45f, 90f, false))
+        ),
+        (
+            false,
+            Drive.Menu,
+            default,
+            "right press_button trackpad",
+            Released(RigDrive.Press(0.1f, false, "trackpad"))
+        ),
         (
             false,
             Drive.GripPad,
             new(0.9f, 0f),
-            "right release_button trackpad, wait for the armed line, then set_grip 0.90, then press_button trackpad (grip first, keep both)"
+            "right release_button trackpad, wait for the armed line, then set_grip 0.90, then press_button trackpad (grip first, keep both)",
+            Released()
         ),
-        (false, Drive.Release, default, "release everything"),
+        (false, Drive.Release, default, "release everything", Released()),
     };
 
     /// <summary>The usages a controller must report, or the sampler reads a default for them.</summary>
@@ -112,7 +222,8 @@ internal sealed partial class SelfTestRunner
         var saved = VRInput.TestOverride;
         var fails = new List<string>();
         var notes = new List<string>();
-        bool live = filter != null && filter.Matches(SamplingId);
+        bool driven = RigDriven(SamplingId);
+        var forced = ForcedControllerProfile.Parse(Environment.GetCommandLineArgs(), out _);
         VRInput.TestOverride = null;
         try
         {
@@ -129,8 +240,20 @@ internal sealed partial class SelfTestRunner
                     foreach (var usage in new[] { "PointerPosition", "PointerRotation" })
                         if (Array.IndexOf(have, usage) < 0)
                             missing.Add(usage);
-                if (missing.Count > 0)
+                // A forced non-Index-family profile (vive, simple) lacks a/b or a stick by design: noted, not failed.
+                if (forced != null && !forced.IndexFamily)
+                    notes.Add($"{Side(left)} usages: {string.Join(",", have)}");
+                else if (missing.Count > 0)
                     fails.Add($"{Side(left)} lacks {string.Join(", ", missing)}");
+                // OpenXR shows the profile SteamVR bound; OpenVR keeps the Knuckles device whatever is forced.
+                if (forced != null && VRSession.Running == VRRuntime.OpenXR)
+                {
+                    var device = XRInputSampler.ControllerName(left);
+                    if (device != forced.DeviceName)
+                        fails.Add(
+                            $"{Side(left)} reads '{device}', not {forced.DeviceName}: SteamVR did not remap the controller to the forced profile"
+                        );
+                }
                 if (VRSession.Running == VRRuntime.OpenVR)
                 {
                     // Unity axes: grip reads about (0, -0.015, -0.130), handgrip (-0.004, 0.004, -0.076).
@@ -144,6 +267,9 @@ internal sealed partial class SelfTestRunner
                         );
                 }
             }
+            // The MCP session outlives the game: release whatever a killed earlier launch left held.
+            if (driven)
+                EmitDrive(SamplingId, $"0/{SamplingDrives.Length} rest", RigDrive.ReleaseAll(0f));
             int steady = 0;
             yield return WaitFor(
                 () =>
@@ -151,18 +277,23 @@ internal sealed partial class SelfTestRunner
                     steady = HandAtRest(VRInput.Left) && HandAtRest(VRInput.Right) ? steady + 1 : 0;
                     return steady >= 10;
                 },
-                live ? 30f : 3f
+                driven ? DriveWait : 3f
             );
             if (steady < 10)
                 fails.Add($"not at rest: {Sampled(true)}; {Sampled(false)}");
             else
                 notes.Add($"rest {Sampled(true)}; {Sampled(false)}");
-            if (!live)
+            if (forced != null && !forced.IndexFamily)
             {
-                notes.Add("drive not run (choose the step by name, with a driver)");
+                notes.Add("drive covers Index and Touch layouts only");
                 yield break;
             }
-            yield return DriveSampling(fails, notes);
+            if (!driven)
+            {
+                notes.Add("drive not run (no -peakxr-rig-driver, step not named)");
+                yield break;
+            }
+            yield return DriveSampling(fails, notes, forced);
         }
         finally
         {
@@ -172,7 +303,11 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    IEnumerator DriveSampling(List<string> fails, List<string> notes)
+    IEnumerator DriveSampling(
+        List<string> fails,
+        List<string> notes,
+        ForcedControllerProfile.Entry forced
+    )
     {
         int n = SamplingDrives.Length;
         Vector3 startL = default,
@@ -182,7 +317,16 @@ internal sealed partial class SelfTestRunner
             refAim = Quaternion.identity;
         for (int i = 0; i < n; i++)
         {
-            var (left, what, value, say) = SamplingDrives[i];
+            var (left, what, value, say, steps) = SamplingDrives[i];
+            // Under SteamVR's remap nothing on the Index reaches the Touch menu, and its system click opens the
+            // dashboard.
+            if (what == Drive.Menu && forced?.Name == "touch")
+            {
+                notes.Add(
+                    $"{i + 1} skipped: the Touch menu has no Index source under SteamVR's remap, and the Index system click opens the dashboard"
+                );
+                continue;
+            }
             // The game's menu is the right pad when it sits beside face buttons (Index), else the left menu button
             // (Touch); ControllerLayout, as ControllerReader reads it.
             if (what == Drive.Menu)
@@ -192,6 +336,7 @@ internal sealed partial class SelfTestRunner
                 {
                     left = true;
                     say = "left press_button system (the Touch menu button through ALVR's mapping)";
+                    steps = Released(RigDrive.Press(0.1f, true, "system"));
                 }
             }
             var label = $"{i + 1}/{n} {say}";
@@ -214,7 +359,7 @@ internal sealed partial class SelfTestRunner
             int steady = 0;
             bool armed = false,
                 menuSeen = false;
-            Plugin.Log.LogInfo($"[selftest] {SamplingId}: drive {label} (release the last first)");
+            EmitDrive(SamplingId, label, steps);
             bool Seen()
             {
                 ref var hand = ref VRInput.Hand(left);
@@ -230,6 +375,14 @@ internal sealed partial class SelfTestRunner
                         armed = true;
                         Plugin.Log.LogInfo(
                             $"[selftest] {SamplingId}: drive {label} armed: set_grip then press the trackpad"
+                        );
+                        EmitDrive(
+                            SamplingId,
+                            $"{label} 15b grip then pad",
+                            [
+                                RigDrive.Grip(0f, false, 0.9f),
+                                RigDrive.Press(0.3f, false, "trackpad"),
+                            ]
                         );
                     }
                     if (armed)
@@ -258,7 +411,7 @@ internal sealed partial class SelfTestRunner
                 steady = on && still ? steady + 1 : 0;
                 return steady >= 10;
             }
-            yield return WaitFor(Seen, 30f);
+            yield return WaitFor(Seen, DriveWait);
             if (steady < 10)
             {
                 fails.Add($"{label}: never read ({Sampled(left)})");
