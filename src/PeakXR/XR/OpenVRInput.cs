@@ -46,7 +46,25 @@ internal static class OpenVRInput
                 "openvr"
             );
             Directory.CreateDirectory(dir);
-            WriteIfChanged(Path.Combine(dir, OpenVRActions.ManifestFile), OpenVRActions.Manifest());
+            // #213: -peakxr-controller-profile lists only that type's default binding.
+            var forced = ForcedControllerProfile.Parse(
+                Environment.GetCommandLineArgs(),
+                out var err
+            );
+            if (err != null)
+                Plugin.Log.LogWarning($"[xr.input] {err}; suggesting every profile");
+            if (forced != null && forced.OpenVRType == null)
+                Plugin.Log.LogWarning(
+                    $"[xr.input] {ForcedControllerProfile.Flag} {forced.Name} has no OpenVR binding to force; every binding stays"
+                );
+            else if (forced != null)
+                Plugin.Log.LogInfo(
+                    $"[xr.input] OpenVR default bindings forced to {forced.OpenVRType}"
+                );
+            WriteIfChanged(
+                Path.Combine(dir, OpenVRActions.ManifestFile),
+                OpenVRActions.Manifest(forced?.OpenVRType)
+            );
             foreach (var type in OpenVRActions.ControllerTypes)
                 WriteIfChanged(
                     Path.Combine(dir, OpenVRActions.BindingFile(type)),
