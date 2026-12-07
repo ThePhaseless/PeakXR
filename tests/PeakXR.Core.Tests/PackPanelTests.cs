@@ -29,6 +29,11 @@ public class PackPanelTests
             1e-3f
         );
 
+    // The in-game judge (vr.589) reads the constant, so only this fact catches a change to it.
+    [Fact]
+    public void Pose_PackFraction_PinsTheWheelsPlaceAlongTheArm() =>
+        Assert.Equal(0.55f, PackPanelPose.PackFraction);
+
     [Fact]
     public void Wheel_Diameter_GrowsWithTextScale_AndNeverShrinks()
     {
