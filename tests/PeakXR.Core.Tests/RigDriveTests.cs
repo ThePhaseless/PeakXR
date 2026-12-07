@@ -1,0 +1,123 @@
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace PeakXR.Core.Tests;
+
+public class RigDriveTests
+{
+    static Dictionary<string, object> Obj(string json) =>
+        (Dictionary<string, object>)MiniJson.Parse(json);
+
+    static Dictionary<string, object> Args(string step) =>
+        (Dictionary<string, object>)Obj(step)["args"];
+
+    static readonly string[] HandSteps =
+    {
+        RigDrive.Trigger(0f, false, 0.5f),
+        RigDrive.Grip(0f, true, 0.5f),
+        RigDrive.Stick(0f, false, 0.1f, 0.2f, click: true),
+        RigDrive.Press(0f, true, "a"),
+        RigDrive.Release(0f, false, "b"),
+        RigDrive.Touch(0f, true, "thumbstick", true),
+        RigDrive.Pose(0f, false, 0.3f, 1.45f, -0.3f, 90f, false),
+        RigDrive.Pose(0f, true, 0.3f, 1.45f, -0.3f, 0f, true),
+    };
+
+    [Fact]
+    public void Trigger_IsTheExactStep() =>
+        Assert.Equal(
+            """{"at_s":0.1,"action":"set_trigger","args":{"hand":"right","value":0.37}}""",
+            RigDrive.Trigger(0.1f, false, 0.37f)
+        );
+
+    [Fact]
+    public void MoveHead_IsTheExactStep() =>
+        Assert.Equal(
+            """{"at_s":0.05,"action":"move_head","args":{"yaw":-12.5,"pitch":20}}""",
+            RigDrive.MoveHead(0.05f, -12.5f, 20f)
+        );
+
+    [Fact]
+    public void Line_JoinsTheStepsIntoOneArray()
+    {
+        Assert.Equal("rig-drive 3 [a,b]", RigDrive.Line(3, new[] { "a", "b" }));
+        var line = RigDrive.Line(7, RigDrive.ReleaseAll(0f));
+        Assert.StartsWith(RigDrive.Marker + " 7 ", line, StringComparison.Ordinal);
+        var steps = Assert.IsType<List<object>>(
+            MiniJson.Parse(line.Substring("rig-drive 7 ".Length))
+        );
+        Assert.Equal(16, steps.Count);
+    }
+
+    [Fact]
+    public void ReleaseAll_ReleasesEveryInputOnBothHands()
+    {
+        var steps = RigDrive.ReleaseAll(0f);
+        Assert.Equal(16, steps.Length);
+        foreach (var hand in new[] { "left", "right" })
+        {
+            Assert.Contains(
+                steps,
+                s =>
+                    (string)Obj(s)["action"] == "release_button"
+                    && (string)Args(s)["hand"] == hand
+                    && (string)Args(s)["button"] == "system"
+            );
+            Assert.Contains(
+                steps,
+                s =>
+                    (string)Obj(s)["action"] == "touch_button"
+                    && (string)Args(s)["hand"] == hand
+                    && (string)Args(s)["button"] == "trigger"
+                    && !(bool)Args(s)["touched"]
+            );
+        }
+        Assert.Equal("left", Args(steps[0])["hand"]);
+        Assert.Equal("right", Args(steps[15])["hand"]);
+    }
+
+    [Fact]
+    public void EveryHelper_ParsesAndNamesItsHand()
+    {
+        foreach (var step in HandSteps)
+        {
+            var o = Obj(step);
+            Assert.True(o.ContainsKey("at_s"), step);
+            Assert.True(o.ContainsKey("action"), step);
+            Assert.True(((Dictionary<string, object>)o["args"]).ContainsKey("hand"), step);
+        }
+        Assert.Equal("left", Args(RigDrive.Grip(0f, true, 0.5f))["hand"]);
+        Assert.Equal(0.0, Args(RigDrive.Grip(0f, true, 0.5f))["force"]);
+        Assert.True((bool)Args(RigDrive.Touch(0f, true, "a", true))["touched"]);
+        Assert.Equal("head", Args(HandSteps[7])["relative_to"]);
+        Assert.False(Args(HandSteps[6]).ContainsKey("relative_to"));
+        Assert.Equal(3, ((List<object>)Args(HandSteps[6])["position"]).Count);
+    }
+
+    [Fact]
+    public void MoveHead_HasYawAndPitchButNoHand()
+    {
+        var args = Args(RigDrive.MoveHead(0f, 10f, -5f));
+        Assert.Equal(10.0, args["yaw"]);
+        Assert.Equal(-5.0, args["pitch"]);
+        Assert.False(args.ContainsKey("hand"));
+    }
+
+    [Fact]
+    public void Numbers_UseTheInvariantCulture()
+    {
+        var prior = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("pl-PL");
+            var step = RigDrive.Stick(0f, true, -0.7f, 0.4f);
+            Assert.Contains("-0.7", step, StringComparison.Ordinal);
+            Assert.DoesNotContain("-0,7", step, StringComparison.Ordinal);
+            Obj(step);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = prior;
+        }
+    }
+}
