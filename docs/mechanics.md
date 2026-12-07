@@ -448,7 +448,7 @@ Conventions for this fragment. "Primary" = `CharacterInput.usePrimaryIsPressed` 
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | CH-66 | Arm IK weight states | CharacterAnimations.cs:339; CharacterAnimations.cs:390; CharacterAnimations.cs:325; DisableIKBehavior.cs:3 | R1 §6.3 covers. Added: reach IK only when not crouching, isReaching and sinceGrabFriend>0.5; ConfigureIK writes only item targets or reach target; arms without item or reach are pure animation | Visible arms | Override targets and weights with controller poses | none | avatar.local | PRECISION: one-tick latency | sandbox: reach, hold item, climb | n/a | n/a |
 | CH-67 | First-person body hiding | HideTheBody.cs:4; HideTheBody.cs:39; HideTheBody.cs:57; LocalPlayerRenderer.cs:4; LocalPlayerEvent.cs:4 | Local body hidden by _VertexGhost=1 except shadow casters; shown when fully passed out or dead. A body you carry is hidden from you (HideTheBody.cs:42). LocalPlayerRenderer sets shadow mode on local renderers; LocalPlayerEvent fires scene UnityEvent for local (content UNVERIFIED) | Body invisible in first person | Show arms and hands (R1 §2.1) | none | avatar.local | NONE | sandbox: carry a player; look down | n/a | n/a |
-| CH-68 | Eye movement | PlayerEyeLook.cs:5; PlayerEyeLook.cs:58 | Pupils track nearest character within lookRange or a speaker within listenRange, else offset between lookDirection and hip forward; sets _EyePosition on eye materials | Seen by others | Optionally real eye tracking | none | avatar.local | NONE | sandbox 2 clients: stand near | n/a | n/a |
+| CH-68 | Eye movement | PlayerEyeLook.cs:5; PlayerEyeLook.cs:58 | Pupils track nearest character within lookRange or a speaker within listenRange, else offset between lookDirection and hip forward; sets _EyePosition on eye materials | Seen by others | Pupils follow the player's tracked eyes, for peers and in a mirror: the head-relative gaze, clamped to 35°, rides net.pose to PeakXR peers that apply it, and each client eases the game's own eyePos toward it; bots, zombies and the Scoutmaster keep the game's look | none | avatar.eyes | NONE | self-test vr.632-eye-gaze; sandbox 2 clients: stand near | n/a | n/a |
 | CH-69 | Customisation, idle, status glow | CharacterCustomization.cs:15; CharacterCustomization.cs:270; CharacterCustomization.cs:588; CharacterCustomization.cs:695; CharacterCustomization.cs:709 | Applies skin, eyes, mouth, accessory, outfit, hat, sash, medal from PersistentPlayerData; X eyes on pass out, dead eyes on death, status colour pulse, random idle index at spawn. Editing UI is MF/new:photo-passport | Seen on others and in photos | None | none | new:photo-passport | NONE | sandbox 2 clients: compare outfits | n/a | n/a |
 | CH-70 | Lip-sync | AnimatedMouth.cs:6; AnimatedMouth.cs:126 | Local mic level (remote: voice playback level) selects mouth sprite; suppressed while PTT not pressed | Face texture | None | none | new:voice | NONE | sandbox: speak | n/a | n/a |
 
@@ -1104,7 +1104,8 @@ How many rows each existing feature owns:
 | ui.world | 29 | 0 |
 | ui.menu | 16 | 0 |
 | ui.settings | 15 | 4 |
-| avatar.local | 6 | 1 |
+| avatar.local | 5 | 1 |
+| avatar.eyes | 1 | 0 |
 | interact.physical | 76 | 6 |
 | net.pose | 4 | 0 |
 | sandbox | 2 | 0 |
