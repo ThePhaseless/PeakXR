@@ -93,6 +93,9 @@ internal static class StanceJudges
         "vr.318",
         // #299: the body hold holds through both arms swung forward into a grab.
         "vr.319",
+        // #293: the lean lands the drawn eyes on the head within 0.025 m either way; a lean its bend limit holds
+        // short is a note.
+        "vr.45-reach",
         "vr.45-inside-band",
         "vr.300-inside-band",
         "vr.301-inside-band",
