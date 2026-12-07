@@ -653,11 +653,7 @@ internal sealed class RigDriver : MonoBehaviour
         var origin = rig.Origin.position;
         var eyes = RootEyes.Offset;
         var feet = FeetMid(c) - root;
-        // The avatar's eye renderers against the eye model the stance debt uses (run 9: up to 0.12 m apart after turns).
-        var seen =
-            BodyAnchor != null && TryEyeRenderers(c, out var drawn)
-                ? drawn - BodyEye(c, BodyHeading(c, 0f))
-                : Vector3.zero;
+        var seen = RenderersFromModel(c);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
                 $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
@@ -1033,6 +1029,14 @@ internal sealed class RigDriver : MonoBehaviour
             && !(d.currentItem != null && d.currentItem.gliderHold && !d.isGrounded)
             && d.currentRagdollControll >= RagdollControlThreshold;
     }
+
+    /// <summary>The avatar's eye renderers against the eye model the stance debt uses (run 9: up to 0.12 m apart after
+    /// turns), the lean trace's renderers-model; zero without a body anchor or eye renderers. Also read by the
+    /// self-test's I3 line.</summary>
+    internal static Vector3 RenderersFromModel(Character c) =>
+        instance != null && BodyAnchor != null && TryEyeRenderers(c, out var drawn)
+            ? drawn - instance.BodyEye(c, BodyHeading(c, 0f))
+            : Vector3.zero;
 
     /// <summary>Middle of the face's eye renderers; without them, the old top-of-head point (no forward offset).</summary>
     private static bool TryEyePoint(Character c, out Vector3 eye)

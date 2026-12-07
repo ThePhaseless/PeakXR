@@ -1440,51 +1440,52 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.395-walk-forward-stick</c> and <c>vr.396-walk-forward-room</c>: walking forward, the body stays with the
-    /// head and the legs keep pace with it (a tester saw the scout bend and its legs outrun the body). Stick: the body
+    /// head and the legs keep pace with it (a tester saw the scout bend and its legs outrun the body). Both: the body
     /// warped onto the segment's home spot and facing (<see cref="HomeStand"/>), 2.2 s for the warp's pivot gate, then
     /// turned to a heading clear and level to 3 m when one exists (a note when not); first an
-    /// unjudged reference walk, the same stick input from the head at home, then a warp back to the start; then from the
+    /// unjudged reference walk, the same stick input from the head at home, then a warp back to the start. Stick: then from the
     /// head held 0.12 m forward (inside the band, along the walk), the move stick held forward 1.2 s
     /// (<c>vr.395-walk</c>: drawn eyes leading the view by at most 0.15 m, the physical torso within 0.05 m forward of
     /// the reference walk's peak, since the torso clause (#169) catches PeakXR's bend,
     /// not the game's own run pose that a standing baseline counts; the legs' ratio 0.5-1.6; I18: the offset within
     /// 0.05 m 1 s after the stop when the walk went past it, never larger than it started, and the view moving only along the body's own
     /// travel). Room: the scripted head and hands walk 1.2 m forward over 2 s (I11: the drawn eyes leading by at most
-    /// 0.15 m and trailing by at most 0.5 m, the legs' ratio; <c>I11-torso</c>: the torso within 0.05 m forward of its
-    /// baseline). The drawn eyes are read at the end of every rendered frame (<see cref="SampleWalkLead"/>), the legs
+    /// 0.15 m and trailing by at most 0.5 m, the legs' ratio; <c>I11-torso</c>: the torso's peak within 0.05 m forward
+    /// of the same unjudged stick reference walk's, run first as the stick branch's, since the room walk too carries the
+    /// game's run pose (#294)). The drawn eyes are read at the end of every rendered frame (<see cref="SampleWalkLead"/>), the legs
     /// every physics step (<see cref="LegMeter"/>). C17, C18 from unjudged repeats.
     /// </summary>
     IEnumerator WalkForwardStep(bool room)
     {
-        // The stick walk starts on the segment's home spot on a lane level to the walk's 3 m, not wherever the earlier
-        // steps left the body (a run started 0.5 m up an uphill lane, where the body bounced).
+        // Both walks start on the segment's home spot on a lane level to the stick walk's 3 m, not wherever the earlier
+        // steps left the body (a run started 0.5 m up an uphill lane, where the body bounced): the room walk runs the
+        // stick reference walk too (#294), and a slope under it would shift its torso peak.
+        string id = room ? "vr.396" : "vr.395";
         var homeNotes = new List<string>();
         Vector3? homeFeet = null;
-        if (!room)
+        var c0 = Character.localCharacter;
+        var rig0 = VRRig.Instance;
+        if (!HomeStand(out var homeSpot, out var homeFacing))
+            homeNotes.Add(id + ": no settle home spot");
+        else if (c0 != null && rig0 != null)
         {
-            var c0 = Character.localCharacter;
-            var rig0 = VRRig.Instance;
-            if (!HomeStand(out var homeSpot, out var homeFacing))
-                homeNotes.Add("vr.395: no settle home spot");
-            else if (c0 != null && rig0 != null)
+            yield return FaceHome(rig0, homeFacing);
+            yield return WarpStand(c0, homeSpot);
+            // The pivot's 1 s warp gate would refuse the lane turn's pieces (as RealSnaps waits).
+            yield return WaitFor(() => Time.time - c0.timeLastWarped >= 2.2f, 3f);
+            homeFeet = homeSpot;
+            homeNotes.Add(id + ": stood on " + HomeNote(homeSpot, homeFacing));
+            // StanceSetup's ClearHeading tries a turn of 0 first, so it keeps this lane.
+            if (ClearHeading(c0, rig0, out float lane, out _, levelFor: 3f))
             {
-                yield return FaceHome(rig0, homeFacing);
-                yield return WarpStand(c0, homeSpot);
-                // The pivot's 1 s warp gate would refuse the lane turn's pieces (as RealSnaps waits).
-                yield return WaitFor(() => Time.time - c0.timeLastWarped >= 2.2f, 3f);
-                homeFeet = homeSpot;
-                homeNotes.Add("vr.395: stood on " + HomeNote(homeSpot, homeFacing));
-                // StanceSetup's ClearHeading tries a turn of 0 first, so it keeps this lane.
-                if (ClearHeading(c0, rig0, out float lane, out _, levelFor: 3f))
-                {
-                    rig0.RotateYaw(lane);
-                    yield return Wait(0.8f);
-                }
-                else
-                    homeNotes.Add(
-                        "vr.395: no lane level to 3 m from the home spot, the walk runs on the setup's clear heading"
-                    );
+                rig0.RotateYaw(lane);
+                yield return Wait(0.8f);
             }
+            else
+                homeNotes.Add(
+                    id
+                        + ": no lane level to 3 m from the home spot, the walk runs on the setup's clear heading"
+                );
         }
         Character c = null;
         yield return StanceSetup(x => c = x);
@@ -1500,30 +1501,25 @@ internal sealed partial class SelfTestRunner
         }
         var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
+        bool hand = !VRInput.LeftHanded;
+        // The reference walk, both branches: the same stick walk from no offset, its own unjudged window, then back
+        // to the start. Its torso peak is the game's own run pose, which the room walk's torso clause also reads (#294).
+        var start = homeFeet ?? Feet(c);
+        ScriptHead(home, level);
+        var reference = StanceSampler.Open();
+        Script(hand).Stick = new Vector2(0f, 1f);
+        yield return Wait(1.2f);
+        Script(hand).Stick = Vector2.zero;
+        yield return Wait(1f);
+        StanceSampler.Close(reference);
+        float torsoRef = reference.TorsoMost;
+        yield return WarpStand(c, start);
+        yield return Wait(2.2f);
+        yield return RecenterHead(rig);
+        home = CaseHome(rig);
+        level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var forward = level * Vector3.forward;
         var hands = HandsNow();
-        bool hand = !VRInput.LeftHanded;
-        float torsoRef = float.NaN;
-        if (!room)
-        {
-            // The reference walk: the same stick walk from no offset, its own unjudged window, then back to the start.
-            var start = homeFeet ?? Feet(c);
-            ScriptHead(home, level);
-            var reference = StanceSampler.Open();
-            Script(hand).Stick = new Vector2(0f, 1f);
-            yield return Wait(1.2f);
-            Script(hand).Stick = Vector2.zero;
-            yield return Wait(1f);
-            StanceSampler.Close(reference);
-            torsoRef = reference.TorsoMost;
-            yield return WarpStand(c, start);
-            yield return Wait(2.2f);
-            yield return RecenterHead(rig);
-            home = CaseHome(rig);
-            level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
-            forward = level * Vector3.forward;
-            hands = HandsNow();
-        }
         var held = room ? Vector3.zero : forward * 0.12f;
         ScriptHead(home, level);
         if (!room)
@@ -1592,11 +1588,11 @@ internal sealed partial class SelfTestRunner
             );
             StanceJudges.Judge(
                 "I11-torso@vr.396-walk-forward-room",
-                !(w.TorsoMost > StanceJudges.I11Torso),
+                !(w.TorsoMost - torsoRef > StanceJudges.I11Torso),
                 F(
-                    $"room walk: the physical torso {w.TorsoMost:0.000} m forward of its baseline ({w.TorsoNote})"
+                    $"room walk: the physical torso {w.TorsoMost:0.000} m forward of its baseline ({w.TorsoNote}) against {torsoRef:0.000} m on the reference walk, {w.TorsoMost - torsoRef:0.000} m past it"
                 ),
-                F($"{StanceJudges.I11Torso:0.000} m"),
+                F($"{StanceJudges.I11Torso:0.000} m past the reference walk"),
                 fails,
                 notes,
                 w

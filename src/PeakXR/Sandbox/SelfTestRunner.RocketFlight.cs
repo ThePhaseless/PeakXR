@@ -149,6 +149,9 @@ internal sealed partial class SelfTestRunner
         /// both -1 when the window was empty.</summary>
         public float FuseTiltMin;
         public float FuseTiltMax;
+
+        /// <summary>Seconds after the light <see cref="FuseTiltMax"/> was read; -1 when the window was empty.</summary>
+        public float FuseTiltAt;
         public float Tilt;
         public float Rise;
     }
@@ -195,7 +198,7 @@ internal sealed partial class SelfTestRunner
         int fuse = RocketFuseNotFlat(reads);
         if (fuse >= 0)
             return F(
-                $"{names[fuse]}: the body in the fuse is not flat's (tilt {reads[fuse].FuseTiltMin:0}-{reads[fuse].FuseTiltMax:0} deg)"
+                $"{names[fuse]}: the body in the fuse is not flat's (tilt {reads[fuse].FuseTiltMin:0.0}-{reads[fuse].FuseTiltMax:0.0} deg, max at {reads[fuse].FuseTiltAt:0.0} s)"
             );
         if (notBack)
             return "the hold did not come back to the hand after landing";
@@ -426,7 +429,7 @@ internal sealed partial class SelfTestRunner
 
     static string RocketFlightNote(string name, RocketFlightRead r) =>
         F(
-            $"{name}: heading {r.Heading:0} deg, {r.SeatOff:0.00} m off the hold before the wear, re-seated {r.Reseated}, lean at the light {r.LightBend:0} deg, fuse tilt {r.FuseTiltMin:0}-{r.FuseTiltMax:0} deg, arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back, hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg (pitch {r.EarlyPitch:0} roll {r.EarlyRoll:0}) rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
+            $"{name}: heading {r.Heading:0} deg, {r.SeatOff:0.00} m off the hold before the wear, re-seated {r.Reseated}, lean at the light {r.LightBend:0} deg, fuse tilt {r.FuseTiltMin:0.0}-{r.FuseTiltMax:0.0} deg (max {r.FuseTiltAt:0.0} s after the light), arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back, hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg (pitch {r.EarlyPitch:0} roll {r.EarlyRoll:0}) rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
         );
 
     /// <summary>
@@ -629,6 +632,7 @@ internal sealed partial class SelfTestRunner
             LightBend = lightBend,
             FuseTiltMin = float.MaxValue,
             FuseTiltMax = -1f,
+            FuseTiltAt = -1f,
         };
         float y0 = c.Center.y,
             top = y0,
@@ -689,7 +693,11 @@ internal sealed partial class SelfTestRunner
             // The standing fuse, past the hand-back and the arms' settle onto the grips.
             if (!firing && !fired && Now - lit >= RocketFuseSettle)
             {
-                r.FuseTiltMax = Mathf.Max(r.FuseTiltMax, tilt);
+                if (tilt > r.FuseTiltMax)
+                {
+                    r.FuseTiltMax = tilt;
+                    r.FuseTiltAt = Now - lit;
+                }
                 r.FuseTiltMin = Mathf.Min(r.FuseTiltMin, tilt);
             }
             if (firing)
@@ -729,7 +737,11 @@ internal sealed partial class SelfTestRunner
         // An empty fuse window reads -1 for both ends (FuseNotFlat fails it).
         if (r.FuseTiltMax < 0f)
             r.FuseTiltMin = -1f;
-        Plugin.Log.LogInfo($"[selftest] {id} flight {run}:{log}");
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] {id} flight {run}: fuse tilt {r.FuseTiltMin:0.0}-{r.FuseTiltMax:0.0} deg (max {r.FuseTiltAt:0.0} s after the light){log}"
+            )
+        );
         if (!fired || !early)
         {
             SetupSkip(F($"flight {run}: the lit rocket never fired for {RocketFlightEarly:0} s"));
