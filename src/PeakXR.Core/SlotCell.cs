@@ -3,10 +3,14 @@ using System;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The belt slot drawn as the game's hotbar cell: its cream outline over its own dark backing (the cell's unreferenced
-/// <c>Shadow</c> child, UI_InventoryItem/Shadow: black at 0.345, a rounded square 60 of the cell's 70 px, corner radius
-/// 24.43). The outline alone at the old ring's resting opacity faded into the patterned sleeve and bright sand; the
-/// stroke now reads against the darkened backing at least as well as the old white ring did against its dark band.
+/// The belt slot drawn as the game's hotbar cell, from math rather than copies of its sprites: copied unsliced and
+/// magnified onto the belt, the blurred outline sprite came out twice too thick and soft, and the selected fill's
+/// 4x4 placeholder became a hard square. The shapes are measured from level3's <c>UI_InventoryItem</c> (70 units)
+/// and its <c>UI_Blur_Outlne</c> sprite (9-sliced, 7.91 sprite px per unit): the stroke is the band between the
+/// sprite's half-max contours, the fill is the <c>Fill</c> ProceduralImage. The dark backing keeps the cell's
+/// <c>Shadow</c> colour (black at 0.345, raised to <see cref="BackingAlpha"/>) but spans to the stroke's outer edge,
+/// because the game's Shadow reaches under the stroke only through its 28.7-unit falloff; the stroke must read
+/// against it at least as well as the old white ring did against its dark band.
 /// </summary>
 public static class SlotCell
 {
@@ -16,15 +20,6 @@ public static class SlotCell
 
     /// <summary>The outline's opacity at rest; a hand in the slot raises it to full.</summary>
     public const float RestAlpha = 0.75f;
-
-    /// <summary>The backing's side as a share of the cell's (60 of 70 px).</summary>
-    public const float BackingShare = 60f / 70f;
-
-    /// <summary>The backing's corner radius as a share of its side (24.43 of 60 px).</summary>
-    private const float CornerShare = 24.43f / 60f;
-
-    /// <summary>Width of the backing's soft edge, as a share of its side.</summary>
-    private const float Soft = 0.02f;
 
     /// <summary>Contrast of the outline stroke (luminance <paramref name="frame"/> at <paramref name="frameAlpha"/>)
     /// against the backing beside it (black at <paramref name="backingAlpha"/>), both over ground of luminance
@@ -57,14 +52,85 @@ public static class SlotCell
         return Contrast.Ratio(ring, band);
     }
 
-    /// <summary>The backing's alpha at (<paramref name="x"/>, <paramref name="y"/>), 0..1 across its own square: a
-    /// rounded square with a soft edge.</summary>
-    public static float BackingTexel(float x, float y)
+    // UI_InventoryItem's side, in canvas units (level3).
+    private const float Cell = 70f;
+
+    // One UI_Blur_Outlne px in canvas units: 9-sliced, canvas ppu 100, pixelsPerUnitMultiplier 7.91.
+    private const float SpritePx = 1f / 7.91f;
+
+    /// <summary>The stroke's centre line inset, as a share of the cell: UI_Blur_Outlne's half-max band lies 11..29 px
+    /// from its edge.</summary>
+    public const float StrokeInset = 20f * SpritePx / Cell;
+
+    /// <summary>Half the stroke's width (9 of UI_Blur_Outlne's px), as a share of the cell.</summary>
+    public const float StrokeHalf = 9f * SpritePx / Cell;
+
+    /// <summary>The stroke's centre-line corner radius (86 px), fitted on UI_Blur_Outlne's diagonals.</summary>
+    public const float StrokeRadius = 86f * SpritePx / Cell;
+
+    /// <summary>The selected fill's inset: UI_InventoryItem/Fill, a ProceduralImage 64 of the cell's 70 units.</summary>
+    public const float FillInset = 3f / Cell;
+
+    /// <summary>The selected fill's corner radius: the Fill's UniformModifier, 11.4 units.</summary>
+    public const float FillRadius = 11.4f / Cell;
+
+    /// <summary>Exact signed distance from (<paramref name="x"/>, <paramref name="y"/>), 0..1 across the cell, to a
+    /// rounded square inset <paramref name="inset"/> with corner <paramref name="radius"/>; negative inside.</summary>
+    public static float RoundedSquare(float x, float y, float inset, float radius)
     {
-        const float inner = 0.5f - CornerShare;
-        float qx = MathF.Max(MathF.Abs(x - 0.5f) - inner, 0f);
-        float qy = MathF.Max(MathF.Abs(y - 0.5f) - inner, 0f);
-        float d = MathF.Sqrt(qx * qx + qy * qy) - CornerShare;
-        return Math.Clamp(0.5f - d / Soft, 0f, 1f);
+        float h = 0.5f - inset - radius;
+        float qx = MathF.Abs(x - 0.5f) - h;
+        float qy = MathF.Abs(y - 0.5f) - h;
+        float ox = MathF.Max(qx, 0f);
+        float oy = MathF.Max(qy, 0f);
+        return MathF.Sqrt(ox * ox + oy * oy) + MathF.Min(MathF.Max(qx, qy), 0f) - radius;
     }
+
+    /// <summary>Coverage of a shape at signed <paramref name="distance"/>: an anti-aliased edge one
+    /// <paramref name="texel"/> wide, so it stays crisp at any texture size.</summary>
+    public static float Edge(float distance, float texel) =>
+        Math.Clamp(0.5f - distance / texel, 0f, 1f);
+
+    /// <summary>The outline's alpha at (<paramref name="x"/>, <paramref name="y"/>): the stroke band.</summary>
+    public static float FrameTexel(float x, float y, float texel) =>
+        Edge(MathF.Abs(RoundedSquare(x, y, StrokeInset, StrokeRadius)) - StrokeHalf, texel);
+
+    /// <summary>The selected cell's alpha: the game's Fill united with the stroke, both in the fill colour, as the
+    /// selected hotbar cell reads.</summary>
+    public static float FillTexel(float x, float y, float texel) =>
+        MathF.Max(Edge(RoundedSquare(x, y, FillInset, FillRadius), texel), FrameTexel(x, y, texel));
+
+    /// <summary>The backing's alpha: a rounded square out to the stroke's outer contour, so the whole stroke sits on
+    /// it.</summary>
+    public static float BackingTexel(float x, float y, float texel) =>
+        Edge(RoundedSquare(x, y, StrokeInset - StrokeHalf, StrokeRadius + StrokeHalf), texel);
+
+    /// <summary>The farthest any layer reaches from the cell's centre, as a share of its side: the backing's corner arc
+    /// (the outermost contour of all three) plus half its anti-aliased edge of <paramref name="texel"/>.</summary>
+    public static float Reach(float texel)
+    {
+        float inset = StrokeInset - StrokeHalf;
+        float radius = StrokeRadius + StrokeHalf;
+        return (0.5f - inset - radius) * MathF.Sqrt(2f) + radius + texel * 0.5f;
+    }
+
+    /// <summary>The largest cell side whose every layer stays within <paramref name="radius"/> of its centre, as inside
+    /// a uses ring's hole, so no corner crosses the band.</summary>
+    public static float FitSide(float radius, float texel) => radius / Reach(texel);
+
+    /// <summary>A ring cell's backing and selected tile: a disc filling the texture, inset one <paramref name="texel"/>
+    /// so its anti-aliased edge stays on it. Round, so it fits a uses ring's hole and still spans the icon.</summary>
+    public static float DiscTexel(float x, float y, float texel) =>
+        Edge(RoundedSquare(x, y, texel, 0.5f - texel), texel);
+
+    /// <summary>A ring cell's edge: a stroke <paramref name="half"/> wide each side of its centre line, its outer edge on
+    /// the disc's, as the frame's outer edge lies on the backing's.</summary>
+    public static float DiscEdgeTexel(float x, float y, float texel, float half) =>
+        Edge(MathF.Abs(RoundedSquare(x, y, texel + half, 0.5f - texel - half)) - half, texel);
+
+    /// <summary>The farthest the disc layers reach from the centre, as a share of their side.</summary>
+    public static float DiscReach(float texel) => 0.5f - texel * 0.5f;
+
+    /// <summary>The largest disc side that stays within <paramref name="radius"/> of its centre.</summary>
+    public static float FitDiscSide(float radius, float texel) => radius / DiscReach(texel);
 }

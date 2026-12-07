@@ -132,4 +132,28 @@ public class UsesRingTests
     [InlineData(0.001f, 0f, true)]
     public void Redraw_OnlyOnAVisibleChange(float shown, float now, bool expected) =>
         Assert.Equal(expected, UsesRing.NeedsRedraw(shown, now));
+
+    /// <summary>No chord of the inner edge, at any value, passes nearer the centre than the hole.</summary>
+    [Fact]
+    public void Hole_IsInsideEveryInnerChord()
+    {
+        float r = 0.5f * UsesRing.Inner;
+        float nearest = 1f;
+        for (int f = 0; f <= 1000; f++)
+        for (int i = 0; i < UsesRing.Boundaries - 1; i++)
+        {
+            float a = UsesRing.Turn(i, f / 1000f) * 2f * MathF.PI;
+            float b = UsesRing.Turn(i + 1, f / 1000f) * 2f * MathF.PI;
+            nearest = MathF.Min(nearest, r * MathF.Cos((b - a) * 0.5f));
+        }
+        Assert.True(
+            UsesRing.Hole(1f) <= nearest + 1e-6f,
+            $"hole {UsesRing.Hole(1f)}, nearest {nearest}"
+        );
+        Assert.True(
+            UsesRing.Hole(1f) > nearest - 0.002f,
+            $"hole {UsesRing.Hole(1f)}, nearest {nearest}"
+        );
+        Assert.Equal(0.9f * UsesRing.Hole(1f), UsesRing.Hole(0.9f), 5);
+    }
 }
