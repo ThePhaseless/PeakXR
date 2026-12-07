@@ -47,6 +47,8 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("ui.07-uses-ring", 60f, UsesRingStep());
         // Pictures only, when chosen by name: eight poses of about 18 s each.
         yield return HandStep("ui.07b-uses-shots", 200f, UsesShotsStep("ui.07b-uses-shots"));
+        // Pictures only, when chosen by name: five close-ups. Restoring: a timeout empties the hotbar it fills.
+        yield return Restoring("ui.07c-cell-shots", 60f, CellShotsStep("ui.07c-cell-shots"));
     }
 
     /// <summary>
