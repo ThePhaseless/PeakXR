@@ -453,6 +453,12 @@ public partial class AvatarPoseDriver
     /// <summary>The weld anchor's ease after a weld or a held-back read (#295).</summary>
     private readonly AnchorRideOut anchorRide = new();
 
+    /// <summary>A warp moved the held item with its colliders off and no probe after the warp window has seen it
+    /// clear since (Core <see cref="ItemFollow.WarpLanded"/>): its only way out is its place (#295).</summary>
+    // shortcut: an item that never reads clear (behind a thin map collider it never went into, or in ground at its own
+    // pose, a Glider) stays latched until ItemFollow.WarpLandedFor runs out; shorten it if such an item is seen to hang.
+    private bool warpLanded;
+
     /// <summary>Where the held item, as it lies now, puts the <paramref name="left"/> hand bone on its grip, while that
     /// hand holds it alone: the drawn hand stretches to it (<see cref="DrawnHands"/>). False for the other hand, a
     /// two-hand hold or no item, and while the hand does not carry the item (<see cref="ItemFrameOverridden"/> false:
@@ -951,7 +957,7 @@ public partial class AvatarPoseDriver
                 centre.Append(centre.Length > 0 ? ", " : "").Append(ColliderPath(ProbeOverlaps[i]));
         }
         return System.FormattableString.Invariant(
-            $"gate: item held back {weldItemBlocked} (sweep {(!heldBackProbed ? "not cast" : heldBackInside ? "inside " + ColliderPath(heldBackBy) : ColliderPath(heldBackBy))}, body {heldByBody}, grazed [{ColliderPath(heldBackGrazed)}], centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone, item, false)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place, item, true)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, item box centre {at}, place {place}"
+            $"gate: item held back {weldItemBlocked} (sweep {(!heldBackProbed ? "not cast" : heldBackInside ? "inside " + ColliderPath(heldBackBy) : ColliderPath(heldBackBy))}, body {heldByBody}, grazed [{ColliderPath(heldBackGrazed)}], centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone, item, false)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place, item, true)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, landed by a warp {warpLanded}, item box centre {at}, place {place}"
         );
     }
 
@@ -1198,6 +1204,7 @@ public partial class AvatarPoseDriver
             followItem = item;
             weldGate.Reset();
             remoteFree = false;
+            warpLanded = false;
             // A pass made at the attach (AttachToHoldingHand) stays.
             if (!ReferenceEquals(passItem, item))
                 EndPassBody();
@@ -1254,13 +1261,15 @@ public partial class AvatarPoseDriver
         // weld keeps only with the way shut (armBlocked, placeBlocked), else a reach past a prop leaves the item up to
         // 1.3 m off its controller (#124). The arm's limit and the spring still read the probe's hit, so the arm does
         // not press during the hold and the hand cannot close under the limit and reset it. The probe is the item's
-        // own collider box, its far end and its thin side alike (#295).
+        // own collider box, its far end and its thin side alike (#295). Landed by a warp, probed with the hand on its
+        // controller too: the warp moved both, so no lag asks (#295).
         bool probes =
             !Owner.IsLocal
             || weldGate.ProbesHeldBack(
                 toController - shortfall,
                 EquipSettled,
-                heldShiftOn && shortfall > SpringReachSlack
+                heldShiftOn && shortfall > SpringReachSlack,
+                warpLanded && !Warped
             );
         heldBackProbed = probes;
         bool itemBlocked = probes && ItemHeldBack(item, target, targetRot, Owner.IsLocal);
@@ -1274,6 +1283,26 @@ public partial class AvatarPoseDriver
             && (heldByBody || PlaceBlocked(left, PlaceCentre(item, target, targetRot), item));
         // Judged on the item: free, only its own gap tells it rests far off while the hand is back (#295 gap 6).
         bool pastKeep = HeldItemGap - shortfall > weldGate.KeepLag;
+        // A warp drops the item wherever it lands, colliders back on (Character.cs:1934-1940, 1966-1975,
+        // 1994-2000): sunk in the cannon's hull, vr.87's torch was kept until the hand pulled 0.5 m away for 0.9 s
+        // (b41 g1). Landed, it counts as shut in, as an item inside a closed shape. Read after the warp window only:
+        // its colliders are off for part of it and its place is stale until the view follows. On its place
+        // ItemHeldBack reads nothing (dist < 1e-3), so there the place itself must be clear.
+        warpLanded = ItemFollow.WarpLanded(
+            warpLanded,
+            Warped,
+            warpLanded
+                && !Warped
+                && probes
+                && !(itemBlocked && heldBackRoom <= 0f)
+                && (
+                    HeldItemGap > ItemFollow.ProbeSkin
+                    || PlaceBlocker(item, target, targetRot) == null
+                )
+                && !PlaceBlocked(left, PlaceCentre(item, body.position, body.rotation), item),
+            Time.time - Owner.timeLastWarped
+        );
+        bool shutIn = itemBlocked && (heldBackInside || warpLanded);
         weldItemBlocked = itemBlocked;
         weldArmBlocked = armBlocked;
         weldPlaceBlocked = placeBlocked;
@@ -1282,15 +1311,14 @@ public partial class AvatarPoseDriver
         weldCtrlBone = ctrlBone;
         weldTarget = target;
         weldTargetRot = targetRot;
-        // A welded item inside a closed shape goes to its clear place by the free carry's Place exit this tick (#295
-        // gap 1); the keep stays when that place is shut (#124). Only inside: one the weld presses into a wall reads as
-        // in the map too, and letting it go jumped vr.246's apple off its weld and case 4's torch across a slab (b29).
-        // Its gate keeps it (#17) and lets go past the keep limit.
+        // A welded item inside a closed shape, or one a warp left in or behind a prop, goes to its clear place by the
+        // free carry's Place exit this tick (#295 gap 1); the keep stays when that place is shut (#124). Only inside:
+        // one the weld presses into a wall reads as in the map too, and letting it go jumped vr.246's apple off its
+        // weld and case 4's torch across a slab (b29). Its gate keeps it (#17) and lets go past the keep limit.
         if (
             Owner.IsLocal
             && !weldGate.Released
-            && itemBlocked
-            && heldBackInside
+            && shutIn
             && ItemFollow.SnapAsks(HeldItemGap, Warped, true, true, placeBlocked, false)
                 == ItemFollow.SnapProbe.Place
             && PlaceOpen(item, target, targetRot)
@@ -1312,7 +1340,7 @@ public partial class AvatarPoseDriver
                     armBlocked,
                     itemBlocked,
                     placeBlocked,
-                    itemBlocked && heldBackInside
+                    shutIn
                 )
             );
         remoteFree = !Owner.IsLocal;
@@ -1436,11 +1464,7 @@ public partial class AvatarPoseDriver
         // ones).
         bool stuck =
             itemBlocked
-            && ItemFollow.Stuck(
-                heldBackInside,
-                ItemFollow.RidesFree(Owner.IsLocal, strap),
-                heldBackRoom
-            );
+            && ItemFollow.Stuck(shutIn, ItemFollow.RidesFree(Owner.IsLocal, strap), heldBackRoom);
         // Pinned by the sweep already (in the map, or pressed at a skin), the shape can give no less room.
         // shortcut: ArmHeldBack above reads the sweep alone, so a strap pack only its shape holds lets its hand go on to the
         // controller (the strap split #257 guards); read shapeHeld there too if a strap pack is seen to split so.
@@ -1481,7 +1505,7 @@ public partial class AvatarPoseDriver
                     placeLoggedAt = Time.time;
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
-                            $"[avatar.local] {item.name} was {(itemBlocked && heldBackInside ? "inside a closed prop" : stuck ? "stuck in the map" : "held back past the keep limit")} {HeldItemGap:0.00} m from its place: put there, its place is clear"
+                            $"[avatar.local] {item.name} was {(itemBlocked && heldBackInside ? "inside a closed prop" : shutIn ? "put in or behind a prop by a warp" : stuck ? "stuck in the map" : "held back past the keep limit")} {HeldItemGap:0.00} m from its place: put there, its place is clear"
                         )
                     );
                 }
@@ -1581,6 +1605,7 @@ public partial class AvatarPoseDriver
         {
             followItem = item;
             remoteFree = false;
+            warpLanded = false;
             if (!ReferenceEquals(passItem, item))
                 EndPassBody();
         }
