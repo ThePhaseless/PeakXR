@@ -6,6 +6,7 @@ using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Interact.Physical;
 using PeakXR.Locomotion;
+using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Passport;
 using PeakXR.VR;
@@ -205,7 +206,7 @@ internal sealed partial class SelfTestRunner
             yield break;
 
         // The free hand at its own edge, near; then the Book of Bones opened with both hands on it.
-        yield return BookJoin(held, info, left, 0f, failures, s => item += s);
+        yield return BookJoin("vr.598", held, info, left, 0f, failures, s => item += s);
         if (bookJoined && held is Guidebook joinedGuidebook)
             yield return BookGuidebookJoinOpen(joinedGuidebook, left, failures, s => item += s);
         else if (bookJoined)
@@ -213,7 +214,15 @@ internal sealed partial class SelfTestRunner
         yield return BookLetGo(free);
         if (held is not Guidebook)
         {
-            yield return BookJoin(held, info, left, BookFarJoin, failures, s => item += s);
+            yield return BookJoin(
+                "vr.598",
+                held,
+                info,
+                left,
+                BookFarJoin,
+                failures,
+                s => item += s
+            );
             yield return BookLetGo(free);
         }
 
@@ -1011,9 +1020,11 @@ internal sealed partial class SelfTestRunner
     /// so its ghost is only noted. Off its edge,
     /// the bone goes the first way (kept in the book's frame) that keeps its edge the nearer offered
     /// point, clear of every refusal (<c>ItemHoldInfo.JoinRefusedAt</c>); <paramref name="away"/> stays within the ring's
-    /// 0.25 m reach, measured from the hand bone as the ring measures a book.
+    /// 0.25 m reach, measured from the hand bone as the ring measures a book. Its arm-chain lines carry
+    /// <paramref name="step"/>, the step that runs the join.
     /// </summary>
     IEnumerator BookJoin(
+        string step,
         Item held,
         ItemHoldInfo info,
         bool left,
@@ -1057,6 +1068,22 @@ internal sealed partial class SelfTestRunner
             failures,
             note
         );
+        // Main hand, then free, at the free hand's press and at its judged read: what holds an arm off its animated
+        // pose when the join does not settle (#288, #289 D3).
+        if (driver != null)
+            armShapes = new BodyShapes(c);
+        void Chain(string moment)
+        {
+            if (driver == null)
+                return;
+            armShapeCount = armShapes.Collect(
+                armShapeBuf,
+                RigDriver.TryEyeRenderers(c, out var eyeAt) ? eyeAt : null
+            );
+            _ = LogArmChain(step, what + " " + moment + " main", c, driver, left);
+            _ = LogArmChain(step, what + " " + moment + " free", c, driver, free);
+        }
+        Chain("press");
         yield return CloseBoneOn(free, null, () => At() + held.transform.TransformDirection(way));
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         yield return Wait(0.3f);
@@ -1068,6 +1095,7 @@ internal sealed partial class SelfTestRunner
         float Bone() => Vector3.Distance(DrawnHandBone(c, free), At());
         yield return WaitFor(() => Bone() <= BookOnPoint, 1f);
         float bone = Bone();
+        Chain("judged");
         var ghost = default(BookGhostPeak);
         bool clear = ghost.Read(driver, free);
         var line = F(
