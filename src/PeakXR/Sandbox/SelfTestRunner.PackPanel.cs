@@ -2052,15 +2052,29 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The hand that just opened the pointed wheel by pointing, <paramref name="opener"/>, still pointing (#296): its
     /// aim origin must lie before the wheel's plane on the eye's side, as its laser must start to pick a slice (Core
-    /// <c>PackWheelLayout.Pick</c>). The note gives that hand's distance and direction to the wheel. Adds a reason to
-    /// <paramref name="fails"/> on a miss.
+    /// <c>PackWheelLayout.Pick</c>). The note gives that hand's distance and direction to the wheel. Judged against
+    /// the drawn wheel: the panel opens in Update but is posed in LateUpdate, so read before that it still holds its
+    /// last pose (the origin before the first). Adds a reason to <paramref name="fails"/> on a miss, and an unposed
+    /// wheel is one.
     /// </summary>
     static string OpenerReach(bool opener, List<string> fails)
     {
-        var p = Panels.Panel(Inventory.PackPanel.PointedPanel);
+        var root = PackWheelView.Root(Inventory.PackPanel.PointedPanel);
+        if (
+            !Panels.Panel(Inventory.PackPanel.PointedPanel).Open
+            || root == null
+            || !root.activeInHierarchy
+        )
+        {
+            fails.Add(
+                $"the pointed wheel the {Side(opener)} hand opened is not posed and drawn yet, so its aim cannot be judged"
+            );
+            return "wheel unposed";
+        }
+        var wheel = root.transform;
         // The wheel's forward points from the eye (AtPack); a laser starting on the eye's side of its plane can hit it.
         var aim = VRRig.Instance.Aim(opener);
-        float gap = Vector3.Dot(p.Rotation * Vector3.forward, p.Position - aim.position);
+        float gap = Vector3.Dot(wheel.forward, wheel.position - aim.position);
         if (gap <= 0f)
             fails.Add(
                 F(
@@ -2068,7 +2082,7 @@ internal sealed partial class SelfTestRunner
                 )
             );
         return F(
-            $"the {Side(opener)} opener's aim {Vector3.Distance(aim.position, p.Position):0.00} m from the pointed wheel's centre, {gap:0.00} m before its plane, {Vector3.Angle(aim.forward, p.Position - aim.position):0} deg off its ray"
+            $"the {Side(opener)} opener's aim {Vector3.Distance(aim.position, wheel.position):0.00} m from the pointed wheel's centre, {gap:0.00} m before its plane, {Vector3.Angle(aim.forward, wheel.position - aim.position):0} deg off its ray"
         );
     }
 
@@ -2109,7 +2123,9 @@ internal sealed partial class SelfTestRunner
         yield return PointAtPack(b, () => pack.Center(), pack);
         if (!stepOk)
             yield break;
-        // Judged now, while B still points: B goes back to its rest before the wheel's other judges.
+        // Judged now, while B still points: B goes back to its rest before the wheel's other judges. PointAtPack returns
+        // on the frame the wheel opens, before LateUpdate poses and draws it; the end of the frame has both.
+        yield return new WaitForEndOfFrame();
         var reachFails = new List<string>();
         string reach = OpenerReach(b, reachFails);
         if (reachFails.Count > 0)
