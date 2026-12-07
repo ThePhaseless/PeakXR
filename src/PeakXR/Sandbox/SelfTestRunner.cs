@@ -327,6 +327,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.282-finger-skeletal", 20f, FingerLimitsCheck(skeletal: true));
             yield return VRStep("vr.09-belt-view", 10f, BeltViewCheck());
             yield return VRStep("vr.600-pose-ride", 15f, PoseRideCheck());
+            yield return VRStep("vr.632-eye-gaze", 25f, EyeGazeCheck());
             yield return VRStep("vr.33-ragdoll-arms", 20f, RagdollArmsCheck());
             yield return VRStep("vr.247-own-head-mirror", 10f, OwnHeadCheck());
             if (hold)
