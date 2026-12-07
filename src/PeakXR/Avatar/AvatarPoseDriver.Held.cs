@@ -66,6 +66,8 @@ public partial class AvatarPoseDriver
         joint.autoConfigureConnectedAnchor = false;
         joint.connectedBody = item.rig;
         joint.anchor = Vector3.zero;
+        // Every new weld rides its shift out one step a tick (#295).
+        anchorRide.Begin();
         var connected = item.rig.transform.InverseTransformPoint(bonePos);
         joint.connectedAnchor = connected;
         // The pivot the weld was made on, for the book follow in ReconcileWeld.
@@ -447,6 +449,9 @@ public partial class AvatarPoseDriver
 
     /// <summary>The last <see cref="HeldShift"/> moved the weld's anchor at all (its weight was above 0).</summary>
     private bool heldShiftOn;
+
+    /// <summary>The weld anchor's ease after a weld or a held-back read (#295).</summary>
+    private readonly AnchorRideOut anchorRide = new();
 
     /// <summary>Where the held item, as it lies now, puts the <paramref name="left"/> hand bone on its grip, while that
     /// hand holds it alone: the drawn hand stretches to it (<see cref="DrawnHands"/>). False for the other hand, a
@@ -1274,19 +1279,38 @@ public partial class AvatarPoseDriver
         {
             // A declined weld (arms still blending, a stale pose) is retried by ReconcileWeld, or the item would ride
             // vanilla's spring alone after a hand change (#230).
-            if (wasFree && !AttachToHoldingHand(item))
-                handoffReweld = true;
+            if (wasFree)
+            {
+                if (!AttachToHoldingHand(item))
+                    handoffReweld = true;
+                // A clear rejoin at its place returns the item where the free carry held it, unlike a slab's false
+                // clear (#295).
+                else
+                    anchorRide.Rejoined(itemBlocked, HeldItemGap, weldGate.Rejoin);
+            }
             // Only on a real move: a write may rebuild the joint's frame from the bodies' poses now (#23).
             if (itemJoint != null && itemJointLeft == left)
             {
-                var anchor = HeldShift(left, ctrlBone);
+                var want = HeldShift(left, ctrlBone);
+                var current = itemJoint.anchor;
+                var move = want - current;
                 // Held back, the item rides no farther out: the shift carried a welded torch 0.15 m into a prop its
                 // short arm's controller was put in (#206). It may still come back in, along the way it went out.
-                if (itemBlocked)
-                    anchor =
-                        itemJoint.anchor.normalized
-                        * Mathf.Min(anchor.magnitude, itemJoint.anchor.magnitude);
-                if (ArmReach.AnchorMoved(itemJoint.anchor.N(), anchor.N()))
+                // After a weld or that, it rides one ProbeSkin a tick (Core AnchorRideOut): written in one step, 0 to
+                // 0.26 m, it threw a welded torch through a 0.03 m slab (#295).
+                var anchor = anchorRide
+                    .Next(
+                        current.N(),
+                        want.N(),
+                        itemBlocked,
+                        move.sqrMagnitude > 0f
+                            ? HandBody(left).transform.TransformVector(move).magnitude
+                                / move.magnitude
+                            : 1f,
+                        dt
+                    )
+                    .U();
+                if (ArmReach.AnchorMoved(current.N(), anchor.N()))
                     itemJoint.anchor = anchor;
             }
             // Welded or free, the held item passes through its holder's body: crouched at a stoop, a welded apple
