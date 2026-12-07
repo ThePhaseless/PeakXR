@@ -75,7 +75,8 @@ public sealed class WeldGate
     /// weld does not let go of it and a free item rejoins its hand; the ghost hand shows the controller.</param>
     /// <param name="placeBlocked">Where the item goes is shut off: terrain between the shoulder and the item's place,
     /// or another player's body in the sweep (#124, #119).</param>
-    /// <param name="inside">The free item is inside a closed shape (the held-back probe's inside read). It never
+    /// <param name="inside">The free item is inside a closed shape (the held-back probe's inside read), or a warp left
+    /// it in or behind a prop (<see cref="ItemFollow.WarpLanded"/>). It never
     /// rejoins: the rejoin puts the hand on its grip in there, and the weld's first step dragged it out through a face
     /// (b32 d3, #295). Its way out is its place (<see cref="ItemFollow.SnapAsks"/> gives
     /// <see cref="ItemFollow.SnapProbe.Place"/>).</param>
@@ -147,9 +148,15 @@ public sealed class WeldGate
     /// lags its controller (<paramref name="lag"/>, past the arm's shortfall) once the equip has settled, as the gate
     /// itself waits. Before that the arm is on its way and the item can be metres from its place (#121).
     /// <paramref name="shifted"/>: the welded item rides out past an arm too short for its controller, so it moves
-    /// with no hand lag at all and went 0.15 m into a prop unasked (#206).</summary>
-    public bool ProbesHeldBack(float lag, bool equipSettled, bool shifted = false) =>
-        Released || (equipSettled && (shifted || lag > Rejoin));
+    /// with no hand lag at all and went 0.15 m into a prop unasked (#206).
+    /// <paramref name="landed"/>: a warp left the item in or behind a prop (<see cref="ItemFollow.WarpLanded"/>); the
+    /// warp moved its hand with it, so no lag ever asks (#295).</summary>
+    public bool ProbesHeldBack(
+        float lag,
+        bool equipSettled,
+        bool shifted = false,
+        bool landed = false
+    ) => Released || (equipSettled && (shifted || landed || lag > Rejoin));
 
     public void Reset()
     {
@@ -215,9 +222,25 @@ public static class ItemFollow
     /// (#295 gap 1), or in the map (<paramref name="room"/> 0) with no weld gate to bring it away, a strap pack (#257)
     /// or a peer's copy (gap 4), as <paramref name="ridesFree"/>. A gated item pressed into a wall is not stuck: its
     /// gate keeps it as vanilla does (#17). Letting the weld go there jumped vr.246's apple off its weld and case 4's
-    /// torch across a slab (b29).</summary>
+    /// torch across a slab (b29). The driver passes an item a warp left in or behind a prop as inside
+    /// (<see cref="WarpLanded"/>).</summary>
     public static bool Stuck(bool inside, bool ridesFree, float room) =>
         inside || (ridesFree && room <= 0f);
+
+    /// <summary>The held item a warp moved stays landed until a probe after the warp sees it clear. The warp turns
+    /// the item's colliders off, moves it with the body and turns them on wherever it lands (Character.cs:1934-1940,
+    /// 1966-1975, 1994-2000), in a prop or behind its face, where the keep held it until the hand pulled 0.5 m away
+    /// for 0.9 s (vr.87, b41 g1). The driver passes a landed item as <see cref="Stuck"/>'s inside, so it leaves only
+    /// through its clear, reachable place, and only after the <paramref name="warped"/> window, when its place is no
+    /// longer stale. <paramref name="seenClear"/>: out of the map with its centre in the shoulder's reach (#295).
+    /// <paramref name="sinceWarp"/>: seconds since the warp ended; past <see cref="WarpLandedFor"/> the latch goes, so
+    /// an item whose own pose lies in the map (a Glider's hull in beach ground) is not held by it for good.</summary>
+    public static bool WarpLanded(bool landed, bool warped, bool seenClear, float sinceWarp) =>
+        warped || (landed && !seenClear && sinceWarp < WarpLandedFor);
+
+    /// <summary>How long after a warp its latch (<see cref="WarpLanded"/>) can last: vr.509 case 9 opens the place
+    /// about 1.3 s after the warp and wants the item back within 1 s.</summary>
+    public const float WarpLandedFor = 5f;
 
     /// <summary>What must be clear before a free item is put in its place at once
     /// (<see cref="SnapAsks"/>).</summary>

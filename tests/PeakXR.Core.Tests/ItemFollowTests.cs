@@ -772,6 +772,94 @@ public class ItemFollowTests
         );
     }
 
+    [Fact]
+    public void AWarpLandsTheHeldItemUntilAProbeSeesItClear()
+    {
+        // #295 b41 g1: a warp moves the held item with its colliders off and drops it wherever it lands.
+        Assert.True(
+            ItemFollow.WarpLanded(landed: false, warped: true, seenClear: true, sinceWarp: 1f)
+        );
+        Assert.True(
+            ItemFollow.WarpLanded(landed: true, warped: false, seenClear: false, sinceWarp: 1f)
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(landed: true, warped: false, seenClear: true, sinceWarp: 1f)
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(landed: false, warped: false, seenClear: false, sinceWarp: 1f)
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(landed: false, warped: false, seenClear: true, sinceWarp: 1f)
+        );
+        // Never seen clear (a Glider whose own pose lies in the ground): the latch still goes after its time.
+        Assert.True(
+            ItemFollow.WarpLanded(
+                landed: true,
+                warped: false,
+                seenClear: false,
+                sinceWarp: ItemFollow.WarpLandedFor - 0.1f
+            )
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(
+                landed: true,
+                warped: false,
+                seenClear: false,
+                sinceWarp: ItemFollow.WarpLandedFor
+            )
+        );
+    }
+
+    [Fact]
+    public void AnItemAWarpLandedIsProbedWithItsHandOnItsController()
+    {
+        // #295: the warp moved the hand with the item, so no lag ever asks.
+        var g = new WeldGate();
+        Assert.True(g.ProbesHeldBack(0f, equipSettled: true, landed: true));
+        Assert.False(g.ProbesHeldBack(0f, equipSettled: false, landed: true));
+        Assert.False(g.ProbesHeldBack(0f, equipSettled: true));
+    }
+
+    [Fact]
+    public void AnItemAWarpLeftInAPropGoesToItsClearPlaceOnlyAfterTheWindow()
+    {
+        // #295: a landed item counts as inside; in the warp window its place is stale, so it waits.
+        Assert.True(ItemFollow.Stuck(inside: true, ridesFree: false, room: 0.2f));
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: false,
+                itemBlocked: true,
+                stuck: true,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: false,
+                itemBlocked: true,
+                stuck: true,
+                placeBlocked: true,
+                pastKeep: false
+            )
+        );
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: true,
+                itemBlocked: true,
+                stuck: true,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
     [Theory]
     [InlineData(0.1f)]
     [InlineData(0.5f)]
