@@ -142,6 +142,9 @@ internal static class PhysicalInteraction
     /// <summary>What the last grip press decided and why (self-test failure notes, e.g. vr.15).</summary>
     internal static string LastGripNote = "";
 
+    /// <summary>What the last climbing hand's release did as a lunge and why (self-test notes, vr.46, #298).</summary>
+    internal static string LastLungeNote = "";
+
     /// <summary>The last grip press dropped the pointed pack behind the slice its laser was on (#257); self-tests read
     /// it to see that path ran.</summary>
     internal static bool LastGripSkippedPack;
@@ -2027,6 +2030,15 @@ internal static class PhysicalInteraction
                 // The climb itself ends in UpdateClimb once the regrip grace runs out with no hand on the wall.
                 if (Other(hand).Action != GripPressAction.Climb && cfg.ArmLunge && physicalClimb)
                     TryLunge(hand, c, rig, cfg);
+                else if (Other(hand).Action == GripPressAction.Climb)
+                    // Every hand-over-hand release lands here: a note, no log line.
+                    LastLungeNote = "release: not tried (other hand climbing)";
+                else
+                    LungeOutcome(
+                        cfg.ArmLunge
+                            ? "release: not tried (no physical climb)"
+                            : "release: not tried (ArmLunge off)"
+                    );
                 break;
             case GripPressAction.Extension:
             case GripPressAction.GrabItem:
@@ -3294,24 +3306,42 @@ internal static class PhysicalInteraction
     private static void TryLunge(Hand hand, Character c, VRRig rig, InteractConfig cfg)
     {
         var d = c.data;
-        if (!d.isClimbing)
-            return;
-        var stick = ClimbInput.Lunge(
-            HandVelocity(hand, rig).N(),
-            d.climbNormal.N(),
-            cfg.LungeSpeed
+        var v = HandVelocity(hand, rig);
+        float below = VRInput.HeadPosition.y - VRInput.Hand(hand.Left).Position.y;
+        string release = System.FormattableString.Invariant(
+            $"release: on-wall up {ClimbInput.OnWall(v.N(), d.climbNormal.N()).Y:0.00} m/s (need {cfg.LungeSpeed:0.00}), raw up {v.y:0.00} m/s, wall normal {Vector3.Angle(d.climbNormal, Vector3.up):0} deg from up, {below:0.00} m below the head (max {LungeIntent.ShoulderDrop:0.00}), frame {Time.unscaledDeltaTime * 1000f:0.0} ms -> "
         );
-        if (stick == System.Numerics.Vector2.Zero)
+        if (!d.isClimbing)
+        {
+            LungeOutcome(release + "not climbing");
             return;
+        }
+        var stick = ClimbInput.Lunge(v.N(), d.climbNormal.N(), cfg.LungeSpeed);
+        if (stick == System.Numerics.Vector2.Zero)
+        {
+            LungeOutcome(release + "dropped: too slow along the wall");
+            return;
+        }
         // A fling, not a reach: let go at or above the shoulder (LungeIntent), then confirmed once the arm is seen
         // still rising a moment later (ConfirmLunge).
-        float below = VRInput.HeadPosition.y - VRInput.Hand(hand.Left).Position.y;
-        if (!LungeIntent.AtRelease(HandVelocity(hand, rig).y, cfg.LungeSpeed, below))
+        if (!LungeIntent.AtRelease(v.y, cfg.LungeSpeed, below))
+        {
+            LungeOutcome(release + "dropped: not a fling (AtRelease)");
             return;
+        }
+        LastLungeNote = release + "queued";
         lungeHand = hand;
         lungeStick = stick;
         lungeCheckAt = Time.time + LungeIntent.ConfirmDelay;
         Grace.Extend(LungeIntent.ConfirmDelay + 0.05f);
+    }
+
+    /// <summary>Ends <see cref="LastLungeNote"/> on a final outcome and logs it once: releases and confirms are rare,
+    /// so this never runs per frame.</summary>
+    private static void LungeOutcome(string note)
+    {
+        LastLungeNote = note;
+        Plugin.Log.LogInfo("[interact.physical] lunge: " + note);
     }
 
     private static Hand lungeHand;
@@ -3331,20 +3361,40 @@ internal static class PhysicalInteraction
         var hand = lungeHand;
         lungeHand = null;
         var d = c.data;
-        if (hand == null || !d.isClimbing)
+        if (hand == null)
+        {
+            LungeOutcome(LastLungeNote + "; confirm: no hand");
             return;
-        if (!LungeIntent.Confirm(HandVelocity(hand, rig).y, cfg.LungeSpeed, hand.Grip.Held))
+        }
+        float vy = HandVelocity(hand, rig).y;
+        string confirm =
+            LastLungeNote
+            + System.FormattableString.Invariant(
+                $"; confirm: up {vy:0.00} m/s (need {0.5f * cfg.LungeSpeed:0.00}), grip held {hand.Grip.Held}, climbing {d.isClimbing} -> "
+            );
+        if (!d.isClimbing)
+        {
+            LungeOutcome(confirm + "climb ended");
             return;
+        }
+        if (!LungeIntent.Confirm(vy, cfg.LungeSpeed, hand.Grip.Held))
+        {
+            LungeOutcome(confirm + "dropped: not a fling (Confirm)");
+            return;
+        }
         var stick = lungeStick;
         switch (TraversalRefusal.Lunge(d.sinceClimbJump, d.outOfStaminaFor))
         {
             case DenyReason.NoStamina:
+                LungeOutcome(confirm + "refused NoStamina");
                 Affordance.DenyStamina(hand.Left);
                 return;
             case DenyReason.TooSoon:
+                LungeOutcome(confirm + "refused TooSoon");
                 Affordance.DenyAtHand(hand.Left, DenyReason.TooSoon);
                 return;
         }
+        LungeOutcome(confirm + "fired");
         lungeInput = new Vector2(stick.X, stick.Y);
         lungePending = true;
         Climb.ClimbCues.Sound(

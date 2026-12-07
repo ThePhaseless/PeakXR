@@ -45,6 +45,28 @@ public class ThrowEstimatorTests
     }
 
     [Fact]
+    public void LongFrame_KeepsTheLastTwoSamples()
+    {
+        // 10 fps leaves one sample inside the 80 ms window (#298).
+        var t = new ThrowEstimator();
+        for (int i = 0; i <= 10; i++)
+        {
+            float time = i / 10f;
+            t.AddSample(new Vector3(0, 5f * time, 0), time);
+        }
+        TestUtil.Near(5f, t.GetReleaseVelocity().Y, 0.05f);
+    }
+
+    [Fact]
+    public void GapPastMaxGap_GivesZero()
+    {
+        var t = new ThrowEstimator();
+        t.AddSample(Vector3.Zero, 0f);
+        t.AddSample(new Vector3(0, 1, 0), 0.5f);
+        Assert.Equal(Vector3.Zero, t.GetReleaseVelocity());
+    }
+
+    [Fact]
     public void NoisyMotion_StaysClose()
     {
         var rng = new Random(5);
