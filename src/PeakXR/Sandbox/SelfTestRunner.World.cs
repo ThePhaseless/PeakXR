@@ -909,6 +909,17 @@ internal sealed partial class SelfTestRunner
         // which is the torch's length.
         var driver = AvatarPoseDriver.Of(c);
         float Gap() => driver != null ? driver.HeldItemGap : -1f;
+        // Where the torch's held pose puts the flame: a tip swings the torch onto the cannon, which holds it 0.2-0.4 m
+        // off that pose, and a tip and lead read off the lagging torch sent the hand 0.25 m under the fuse (b34 e1, #295).
+        Vector3 HeldFlame()
+        {
+            if (driver == null || !driver.HeldTarget(out var p, out var r))
+                return flame.position;
+            var t = torch.transform;
+            return p + r * (Quaternion.Inverse(t.rotation) * (flame.position - t.position));
+        }
+        // HeldTarget is set on physics ticks (FollowHeld), so each read waits one past the turn.
+        var tick = new WaitForFixedUpdate();
         // Issue #193's watch runs from here, as a torch can come in free of the hand from the warp.
         Plugin.Log.LogInfo(
             F(
@@ -929,7 +940,7 @@ internal sealed partial class SelfTestRunner
         // it (run 53: a flame upright over the hand put the hand 0.27 m under the floor to reach a fuse at the feet).
         // Of the wrist turns a player can make, keep the one that brings the flame lowest under the hand.
         var keep = Script(left).Rotation;
-        float lowest = flame.position.y - rig.Hand(left).position.y;
+        float lowest = HeldFlame().y - rig.Hand(left).position.y;
         HeadFrame(out _, out var level, out var across);
         foreach (float tip in TorchTips)
         {
@@ -937,9 +948,10 @@ internal sealed partial class SelfTestRunner
             Script(left).Rotation = turn;
             yield return null;
             yield return null;
+            yield return tick;
             if (flame == null)
                 break;
-            float drop = flame.position.y - rig.Hand(left).position.y;
+            float drop = HeldFlame().y - rig.Hand(left).position.y;
             if (drop < lowest)
             {
                 lowest = drop;
@@ -950,24 +962,24 @@ internal sealed partial class SelfTestRunner
         HoldTurn(left, keep);
         yield return null;
         yield return null;
+        yield return tick;
         if (flame == null)
         {
             weld.Running = false;
             Fail("the torch left the hand while tipping it toward the fuse");
             yield break;
         }
-        float inHand = Vector3.Distance(rig.Hand(left).position, flame.position);
+        var heldFlame = HeldFlame();
+        float inHand = Vector3.Distance(rig.Hand(left).position, heldFlame);
         // Where the hand puts the flame on the fuse, stooping on the way; the carry then closes what is left. A
         // flame not yet at the hand leads by nothing, so the goal stays at the fuse. A held torch measures 0.43-0.45 m
         // flame to hand and may sit ItemOnHand off its place: a gate at the bare length gave a 0.45 m torch no lead and
         // pushed its flame into the beach (fix5 full run, use.Rocketpack).
         var lead =
-            inHand < TorchInHand + ItemOnHand
-                ? rig.Hand(left).position - flame.position
-                : Vector3.zero;
+            inHand < TorchInHand + ItemOnHand ? rig.Hand(left).position - heldFlame : Vector3.zero;
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] torch before the reach: {Gap():0.00} m from its place, flame {inHand:0.00} m from the hand, lead {lead}, fuse touch {Touch()}, hand {rig.Hand(left).position}"
+                $"[selftest] torch before the reach: {Gap():0.00} m from its place, flame {inHand:0.00} m from the hand, lead {lead}, fuse touch {Touch()}, hand {rig.Hand(left).position}; {(driver != null ? driver.WeldWhy() : "no driver")}"
             )
         );
         // The cue window opens before the reach: the reach can already put the flame on the fuse, and FireGestures
