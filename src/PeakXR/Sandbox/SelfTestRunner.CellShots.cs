@@ -63,7 +63,15 @@ internal sealed partial class SelfTestRunner
         }
 
         yield return HandsAside();
-        yield return Until(() => SlotGhosts.CellDrawn(1, out _, out _), 3f, "belt cells not drawn");
+        // A slot with a uses ring draws no cell, so any slot's will do.
+        yield return Until(
+            () =>
+                SlotGhosts.CellDrawn(0, out _, out _)
+                || SlotGhosts.CellDrawn(1, out _, out _)
+                || SlotGhosts.CellDrawn(2, out _, out _),
+            3f,
+            "belt cells not drawn"
+        );
         if (!stepOk)
             yield break;
         for (int i = 0; i < BodySlotLayout.MaxHotbar; i++)

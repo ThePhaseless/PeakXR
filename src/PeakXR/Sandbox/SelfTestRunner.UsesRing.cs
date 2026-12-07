@@ -15,13 +15,20 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>The belt as drawn reads on bright sand at least as well as before the game's look: each game cell's
     /// outline against its backing (colours read back from the materials, Core <see cref="SlotCell"/>) and the uses
-    /// rings' dark edge against white. Adds a note, and a fail for each slot or edge that does not.</summary>
+    /// rings' dark edge against white, and no cell's corners cross its uses ring's band. Adds a note, and a fail for
+    /// each slot or edge that does not.</summary>
     static void BeltContrast(List<string> fails, List<string> notes)
     {
         float old = SlotCell.OldRingContrast(SlotCell.BrightGround);
         int cells = 0;
         for (int i = 0; i < BodySlotLayout.MaxHotbar; i++)
         {
+            if (SlotGhosts.CellCrossesUses(i, out float side, out float fit))
+                fails.Add(
+                    F(
+                        $"belt cell {i} ({side:0.000} m) crosses its uses ring's band: a cell inside the hole is at most {fit:0.000} m"
+                    )
+                );
             if (!SlotGhosts.CellDrawn(i, out var frame, out var backing))
                 continue;
             cells++;

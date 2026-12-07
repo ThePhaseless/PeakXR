@@ -138,6 +138,51 @@ public class SlotCellTests
         Assert.Equal(0f, SlotCell.BackingTexel(0.005f, 0.005f, T), 5);
     }
 
+    [Fact]
+    public void Reach_IsWhereTheLastLayerEnds()
+    {
+        float reach = SlotCell.Reach(T);
+        var layers = new System.Func<float, float, float, float>[]
+        {
+            SlotCell.FrameTexel,
+            SlotCell.FillTexel,
+            SlotCell.BackingTexel,
+        };
+        // Every layer is clear past the reach at every angle; the backing still shows just inside it on a diagonal.
+        for (int a = 0; a < 360; a += 3)
+        {
+            float dx = MathF.Cos(a * MathF.PI / 180f),
+                dy = MathF.Sin(a * MathF.PI / 180f);
+            foreach (var layer in layers)
+                Assert.Equal(
+                    0f,
+                    layer(0.5f + dx * (reach + 1e-4f), 0.5f + dy * (reach + 1e-4f), T),
+                    4
+                );
+        }
+        float d = (reach - T) / MathF.Sqrt(2f);
+        Assert.True(SlotCell.BackingTexel(0.5f + d, 0.5f + d, T) > 0f);
+    }
+
+    [Fact]
+    public void FitSide_PutsTheReachOnTheHole()
+    {
+        float side = SlotCell.FitSide(0.27f, T);
+        Assert.Equal(0.27f, SlotCell.Reach(T) * side, 5);
+    }
+
+    /// <summary>The belt (SlotGhosts): cells 0.65 of the catch diameter, icons 0.5, a uses ring 0.9 across whose hole
+    /// is <see cref="UsesRing.Inner"/> of it, cut by its 48 chords. The cell's corners reach past the hole into the
+    /// band, and a cell shrunk into the hole would be smaller than the icon, so a ring cell shows no frame.</summary>
+    [Fact]
+    public void BeltCell_DoesNotFitTheUsesHole_AndShrunkWouldUndercutTheIcon()
+    {
+        float hole = 0.9f * 0.5f * UsesRing.Inner * MathF.Cos(MathF.PI / UsesRing.Segments);
+        float fit = SlotCell.FitSide(hole, T);
+        Assert.True(0.65f > fit, $"cell 0.65 fits a {fit:0.000} side");
+        Assert.True(fit < 0.5f, $"fitted side {fit:0.000} not under the icon's 0.5");
+    }
+
     /// <summary>SlotGhosts.MakeCell evaluates one quadrant and mirrors it.</summary>
     [Fact]
     public void Layers_AreSymmetricAboutBothCentreLines()

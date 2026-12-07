@@ -104,4 +104,17 @@ public static class SlotCell
     /// it.</summary>
     public static float BackingTexel(float x, float y, float texel) =>
         Edge(RoundedSquare(x, y, StrokeInset - StrokeHalf, StrokeRadius + StrokeHalf), texel);
+
+    /// <summary>The farthest any layer reaches from the cell's centre, as a share of its side: the backing's corner arc
+    /// (the outermost contour of all three) plus half its anti-aliased edge of <paramref name="texel"/>.</summary>
+    public static float Reach(float texel)
+    {
+        float inset = StrokeInset - StrokeHalf;
+        float radius = StrokeRadius + StrokeHalf;
+        return (0.5f - inset - radius) * MathF.Sqrt(2f) + radius + texel * 0.5f;
+    }
+
+    /// <summary>The largest cell side whose every layer stays within <paramref name="radius"/> of its centre, as inside
+    /// a uses ring's hole, so no corner crosses the band.</summary>
+    public static float FitSide(float radius, float texel) => radius / Reach(texel);
 }
