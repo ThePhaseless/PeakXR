@@ -1006,6 +1006,110 @@ public class BodyHoldTests
     }
 
     [Fact]
+    public void ASnapAfterAFadedLean_HoldsWhereTheBodyIs()
+    {
+        // vr.310 (b27 q2, b30 ar1): a long lean faded the push and the creep drifted the body 0.114-0.120 m off the
+        // anchor; a snap's fresh budget then read that drift as a give-up on the old anchor (hold gave up view hold lean).
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        for (int i = 0; i < 1000 && h.Spent <= h.Budget - h.FadeBudget + 0.5f; i++)
+            h.Update(Start + new Vector2(0.012f, 0f), Vector2.Zero, true, true, Dt);
+        var drifted = Start + new Vector2(-0.117f, 0f);
+        h.Update(drifted, Vector2.Zero, true, true, Dt);
+        Assert.True(h.Holding, h.Why);
+        var a = h.Update(drifted, Vector2.Zero, true, true, Dt, lookRate: 2700f);
+        Assert.False(h.GaveUp);
+        Assert.True(h.Holding, h.Why);
+        TestUtil.Near(drifted.X, h.Anchor.X, 1e-4f);
+        TestUtil.Near(drifted.Y, h.Anchor.Y, 1e-4f);
+        Assert.True(a.Length() < 0.01f, $"push {a}");
+    }
+
+    [Fact]
+    public void ASnapDuringAFullHold_KeepsItsAnchor()
+    {
+        // Only a faded hold starts over where the body is: a full one keeps pulling back to its anchor.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        var off = Start + new Vector2(0.03f, 0f);
+        h.Update(off, Vector2.Zero, true, true, Dt);
+        h.Update(off, Vector2.Zero, true, true, Dt, lookRate: 2700f);
+        Assert.False(h.GaveUp);
+        TestUtil.Near(Start.X, h.Anchor.X, 1e-4f);
+        TestUtil.Near(Start.Y, h.Anchor.Y, 1e-4f);
+    }
+
+    [Fact]
+    public void AnEquipSnap_MovesTheAnchorWithTheTeleport()
+    {
+        // vr.319 (#299): the equip's SnapToAnimation put the lagging arms 0.12 m forward with no velocity; the hold read
+        // that as an offset and gave up (b35 t1, t2: hold 0 (offset), spent 8.00).
+        var h = new BodyHold();
+        for (int i = 0; i < 10; i++)
+            h.Update(Start, Vector2.Zero, true, true, Dt);
+        Assert.True(h.Holding, h.Why);
+        h.Snapped();
+        var jumped = Start + new Vector2(0f, 0.12f);
+        var a = h.Update(jumped, Vector2.Zero, true, true, Dt);
+        Assert.False(h.GaveUp);
+        Assert.True(h.Holding, h.Why);
+        TestUtil.Near(jumped.X, h.Anchor.X, 1e-4f);
+        TestUtil.Near(jumped.Y, h.Anchor.Y, 1e-4f);
+        Assert.True(a.Length() < 0.01f, $"push {a}");
+    }
+
+    [Fact]
+    public void AnEquipSnapReadAStepLate_StillMovesTheAnchor()
+    {
+        // SnapToAnim writes the parts' transforms after a physics step (CharacterItems.cs:603-623, Bodypart.cs:159); the
+        // centre the hold reads may show the jump one step later.
+        var h = new BodyHold();
+        for (int i = 0; i < 10; i++)
+            h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Snapped();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        var jumped = Start + new Vector2(0f, 0.12f);
+        h.Update(jumped, Vector2.Zero, true, true, Dt);
+        Assert.False(h.GaveUp);
+        Assert.True(h.Holding, h.Why);
+        TestUtil.Near(jumped.Y, h.Anchor.Y, 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnEquipSnapsVelocityReset_IsNoKick(bool snapped)
+    {
+        // SnapToAnim zeroes every part's velocity (Bodypart.cs:164-168): b35 read 19-21 m/s^2 on the grab's trace.
+        var h = new BodyHold();
+        var v = new Vector2(0f, 0.12f);
+        for (int i = 0; i < 10; i++)
+            h.Update(Start, v, true, true, Dt);
+        Assert.True(h.Holding, h.Why);
+        if (snapped)
+            h.Snapped();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        if (snapped)
+            Assert.True(h.Holding, h.Why);
+        else
+            Assert.Equal("kick", h.Why);
+    }
+
+    [Fact]
+    public void AJumpAfterTheSnapsSteps_StillGivesUp()
+    {
+        // The window is the snap's own: a jump after it is still something real moving the body.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Snapped();
+        for (int i = 0; i < h.SnapSteps; i++)
+            h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Update(Start + new Vector2(0f, 0.12f), Vector2.Zero, true, true, Dt);
+        Assert.True(h.GaveUp);
+        Assert.Equal("offset", h.Why);
+    }
+
+    [Fact]
     public void AGiveUpPastMaxOffset_ReadsOffset()
     {
         var h = new BodyHold();

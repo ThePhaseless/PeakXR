@@ -19,7 +19,8 @@ namespace PeakXR.Core;
 /// swing) spends no budget and gets the higher <see cref="SwingMaxAccel"/> and <see cref="SwingKickAccel"/>, and the kick
 /// test leaves out the hold's own push and the steady drive its integral holds. A landed pivot piece (and a welded item's
 /// rigid-turn shift) jolts the body too: <see cref="Shift"/> gives it the same <see cref="BendSettleSeconds"/> as a
-/// fast bend, so the pivot's own step never reads as a kick.
+/// fast bend, so the pivot's own step never reads as a kick. The game's own pose snap (<see cref="Snapped"/>) is a
+/// teleport too.
 /// </summary>
 public sealed class BodyHold
 {
@@ -179,6 +180,24 @@ public sealed class BodyHold
             Anchor += piece;
     }
 
+    /// <summary>Hold updates after <see cref="Snapped"/> that take the centre where it is: the snap's transforms may reach
+    /// the centre the hold reads one physics step late. It counts hold updates, not physics steps, and <see cref="Skip"/>
+    /// leaves it open: a stale step reads no centre, so the jump first shows on the next update.</summary>
+    public int SnapSteps = 2;
+
+    int _snapSteps;
+
+    /// <summary>The game put the pose on its animation (<c>CharacterRagdoll.SnapToAnimation</c>; an equip runs it four
+    /// times over three steps, CharacterItems.cs:599-623): the parts teleport with their velocity zeroed
+    /// (Bodypart.cs:155-169). Over the next <see cref="SnapSteps"/> updates the hold takes the body where it is, and the
+    /// <see cref="BendSettleSeconds"/> window restarts, so neither the jump nor the velocity reset reads as an offset or
+    /// a kick (vr.319: the lagging arms moved the centre 0.12 m, #299).</summary>
+    public void Snapped()
+    {
+        _snapSteps = SnapSteps;
+        _sinceBend = 0f;
+    }
+
     /// <param name="centre">Horizontal mass centre (x, z).</param>
     /// <param name="velocity">Its horizontal velocity.</param>
     /// <param name="leaning">The avatar is bent by the lean this tick.</param>
@@ -205,10 +224,18 @@ public sealed class BodyHold
             _lastPush = Vector2.Zero;
             _lastIntegralPush = Vector2.Zero;
             _integral = Vector2.Zero;
+            _snapSteps = 0;
             return Vector2.Zero;
         }
         if (!float.IsFinite(velocity.X) || !float.IsFinite(velocity.Y))
             velocity = Vector2.Zero;
+        // The snap's jump is no travel: the hold keeps its integral (the creep's steady drive) and holds from here.
+        if (_snapSteps > 0)
+        {
+            _snapSteps--;
+            if (Holding)
+                Anchor = centre;
+        }
         // An acceleration the creep (and the capped push) cannot make is someone else's: let it act.
         // A bend changing fast (run 36's 0.15 s lean: 110 deg/s) jolts the body through the feet; that, and the
         // contacts ringing for BendSettleSeconds after, is the lean's own.
@@ -256,7 +283,16 @@ public sealed class BodyHold
             // Snaps a second apart keep one episode alive, and each turn's creep spends about 5 of the budget
             // (vr.311); a give-up holds through later turns of the episode.
             if (freshSwing && !GaveUp)
+            {
+                // A faded push let the creep settle the body off the anchor on purpose: the turn holds it from where it is
+                // (vr.310: 0.117 m off, read as a give-up on the old anchor, #299).
+                if (Holding && _spent > Budget - FadeBudget)
+                {
+                    Anchor = centre;
+                    _integral = Vector2.Zero;
+                }
                 _spent = 0f;
+            }
             _sinceLean = 0f;
         }
         else if (_sinceLean < Never)

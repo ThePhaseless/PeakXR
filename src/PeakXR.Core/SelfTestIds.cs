@@ -339,6 +339,7 @@ public static class SelfTestIds
         "vr.315-pivot-probe",
         "vr.317-step-warning",
         "vr.318-view-hold-reach",
+        "vr.319-two-arm-swing",
         "vr.306-glance-peer",
         "vr.316-peer-stance",
         "vr.390-walk-legs-flat",
