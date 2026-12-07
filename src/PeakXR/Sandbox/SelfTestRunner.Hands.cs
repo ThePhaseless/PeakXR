@@ -77,6 +77,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.463-throw-pack", 25f, ThrowPackStep());
         yield return HandStep("vr.14-two-hand", 25f, TwoHandStep());
         yield return HandStep("vr.14b-two-hand-between", 45f, TwoHandBetweenStep());
+        yield return HandStep("vr.633-hand-lag", 60f, HandLagStep());
         // Restoring: it turns UI.ActionHints and UI.ActionHintText on, which go back after it.
         // 100 s of checks with the two spool passes; the shot holds that run when it is chosen by name add about 50 s.
         yield return Restoring(
@@ -2224,6 +2225,7 @@ internal sealed partial class SelfTestRunner
     {
         headDrop = 0f;
         flingHand = null;
+        StopCircle();
         EndGlance();
         FreeTurn(true);
         FreeTurn(false);
@@ -2240,6 +2242,7 @@ internal sealed partial class SelfTestRunner
     {
         headDrop = 0f;
         flingHand = null;
+        StopCircle();
         EndGlance();
         FreeTurn(true);
         FreeTurn(false);
@@ -2304,6 +2307,8 @@ internal sealed partial class SelfTestRunner
     {
         if (flingHand is bool fl)
             FlingStep(fl);
+        if (circling)
+            CircleStep();
         float dt = Time.unscaledDeltaTime;
         Emit(ref VRInput.Left, ref scriptLeft, ref lastLeft, dt);
         Emit(ref VRInput.Right, ref scriptRight, ref lastRight, dt);
@@ -2362,6 +2367,7 @@ internal sealed partial class SelfTestRunner
     {
         // A step timed out mid-fling leaves the fling driving its hand up; the rest pose takes over.
         flingHand = null;
+        StopCircle();
         if (VRInput.TestOverride != applyHands || VRRig.Instance == null)
             yield break;
         // A step that ended stooped stands first, so the rest poses are the standing ones.
