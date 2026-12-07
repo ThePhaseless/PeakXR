@@ -577,7 +577,9 @@ public partial class AvatarPoseDriver
     /// #295). Backed off along the way and swept again, no farther than <paramref name="dist"/> past the start, the box
     /// meets a face ahead of it at a distance; one it only slides along, or one behind it, it still starts in. A face
     /// met from inside a closed mesh is a back face, which casts skip, so an item inside a prop keeps its inside
-    /// verdict. Fills <see cref="BodyHits"/>: never call it while reading that buffer.</summary>
+    /// verdict. A box sunk deeper than its back-off still starts in the face: for the free carry,
+    /// <see cref="ShapeRoom"/> samples the item's own shape there. Fills <see cref="BodyHits"/>: never call it while
+    /// reading that buffer.</summary>
     private static Collider FaceAhead(
         Item item,
         Vector3 centre,
@@ -713,8 +715,9 @@ public partial class AvatarPoseDriver
         // pressed on it, a contact's worth of room, so physics holds it there and it is not read as in the map
         // (room 0 would open the Place exit, which puts it through; a hand pushed into a wall slides along it).
         // shortcut: the slide along such a face is capped at ProbeSkin/dt, and while the box starts in a collider its
-        // other faces are seen only by the centre's lines and PlaceClear (terrain is often one mesh). Upgrade to a few
-        // RealShapeIn samples along the path if a held item is seen to lag along a wall or pass a terrain face.
+        // other faces are seen only by the centre's lines and PlaceClear (terrain is often one mesh). The free carry
+        // samples the item's own shape along its way (ShapeRoom); upgrade the weld's read to it if a welded item is seen
+        // to pass a terrain face (round 4 kept such reads off the weld: vr.87 stays kept at the cannon).
         if (grazed && nearest > ItemFollow.ProbeSkin)
         {
             // Nearer than the sweep's own hit only on a grazed collider: the box holds the centre, so it meets any
@@ -846,6 +849,68 @@ public partial class AvatarPoseDriver
                 return true;
         }
         return !any;
+    }
+
+    /// <summary><see cref="RealShapeIn"/> for Core's <see cref="ItemFollow.RoomAlong{TProbe}"/>: the item's own colliders
+    /// moved along <c>dir</c> from (<c>pos</c>, <c>rot</c>), against one collider. A struct, so the call allocates nothing.</summary>
+    private readonly struct ShapeAlong : ItemFollow.IShapeProbe
+    {
+        private readonly Item item;
+        private readonly Collider other;
+        private readonly Vector3 pos;
+        private readonly Quaternion rot;
+        private readonly Vector3 dir;
+
+        public ShapeAlong(Item item, Collider other, Vector3 pos, Quaternion rot, Vector3 dir)
+        {
+            this.item = item;
+            this.other = other;
+            this.pos = pos;
+            this.rot = rot;
+            this.dir = dir;
+        }
+
+        public bool SinksAt(float along) => RealShapeIn(item, other, pos + dir * along, rot);
+    }
+
+    /// <summary>How far <paramref name="item"/>'s probe box may move toward its place (<paramref name="target"/>,
+    /// <paramref name="targetRot"/>) before the item's own shape sinks into a map collider the box starts in, metres;
+    /// infinity if it never does (Core <see cref="ItemFollow.RoomAlong{TProbe}"/>). A sweep from inside a collider sees no
+    /// face, and <see cref="FaceAhead"/>'s backed-off box still starts in a slab its corner sits deeper in, while the
+    /// item's shape is at most a skin in: from there a Way snap or an unclamped chase put a free torch past a 0.03 m slab
+    /// (b37, #295). A collider the shape already sinks into is skipped: <see cref="ItemHeldBack"/> reads that as in the
+    /// map, and a pack lying in the ground keeps its snap. The free carry only: the weld's read stays as round 4 left it,
+    /// or vr.87's torch would stay kept at the cannon. Fills <see cref="ProbeOverlaps"/>, never <see cref="BodyHits"/>.</summary>
+    // shortcut: the room is sampled along the straight way to the place, not along the chase's velocity (the hand's
+    // own motion added), as the sweep's room is; sample along v·dt if a free item is seen to pass a face it slides
+    // along while the hand sweeps across.
+    private float ShapeRoom(Item item, Vector3 target, Quaternion targetRot)
+    {
+        var pos = item.rig.position;
+        var rot = item.rig.rotation;
+        ProbeBox(item, pos, rot, out var from, out var half);
+        var way = PlaceCentre(item, target, targetRot) - from;
+        float dist = way.magnitude;
+        float room = float.PositiveInfinity;
+        if (dist < 1e-3f)
+            return room;
+        int n = Physics.OverlapBoxNonAlloc(
+            from,
+            half,
+            ProbeOverlaps,
+            rot,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        for (int i = 0; i < n; i++)
+        {
+            var other = ProbeOverlaps[i];
+            if (other.transform.IsChildOf(item.transform) || RealShapeIn(item, other, pos, rot))
+                continue;
+            var probe = new ShapeAlong(item, other, pos, rot, way / dist);
+            room = Mathf.Min(room, ItemFollow.RoomAlong(dist, ref probe));
+        }
+        return room;
     }
 
     /// <summary>This tick's weld gate inputs, kept for <see cref="WeldWhy"/> (#193).</summary>
@@ -1364,18 +1429,40 @@ public partial class AvatarPoseDriver
         // Local or a peer's copy alike (#295 gap 4): an item nothing holds back snaps along a clear way, and one the
         // world holds back leaves through its place once that is clear and reachable, stuck (inside a closed prop, gap
         // 1, or in the map with no gate: a strap pack #257, a peer's copy gap 4) or past the keep limit (gap 6). That
-        // exit undoes a refused snap, so a peer needs no gate (Core ItemFollow.SnapAsks).
-        bool stuck = ItemFollow.Stuck(
-            heldBackInside,
-            ItemFollow.RidesFree(Owner.IsLocal, strap),
-            heldBackRoom
-        );
+        // exit undoes a refused snap, so a peer needs no gate (Core ItemFollow.SnapAsks). Held back means the sweep's
+        // face, or the item's own shape meeting a face its box starts in, which the sweep reads as clear (ShapeRoom: a
+        // Way snap or the chase put a free torch through case 4's slab, b37).
+        // ItemHeldBack's reads, fresh only when it ran and found the item held back (an unprobed strap pack keeps old
+        // ones).
+        bool stuck =
+            itemBlocked
+            && ItemFollow.Stuck(
+                heldBackInside,
+                ItemFollow.RidesFree(Owner.IsLocal, strap),
+                heldBackRoom
+            );
+        // Pinned by the sweep already (in the map, or pressed at a skin), the shape can give no less room.
+        // shortcut: ArmHeldBack above reads the sweep alone, so a strap pack only its shape holds lets its hand go on to the
+        // controller (the strap split #257 guards); read shapeHeld there too if a strap pack is seen to split so.
+        float shapeRoom =
+            itemBlocked && heldBackRoom <= ItemFollow.ProbeSkin
+                ? float.PositiveInfinity
+                : ShapeRoom(item, target, targetRot);
+        bool shapeHeld = !itemBlocked && shapeRoom < float.PositiveInfinity;
+        // Its place shut off from the shoulder, as placeBlocked is for a sweep wall; cast only when the exit is asked.
+        bool placeShut =
+            placeBlocked
+            || (
+                shapeHeld
+                && pastKeep
+                && PlaceBlocked(left, PlaceCentre(item, target, targetRot), item)
+            );
         var probe = ItemFollow.SnapAsks(
             HeldItemGap,
             Warped,
-            itemBlocked,
+            itemBlocked || shapeHeld,
             stuck,
-            placeBlocked,
+            placeShut,
             pastKeep
         );
         if (
@@ -1394,7 +1481,7 @@ public partial class AvatarPoseDriver
                     placeLoggedAt = Time.time;
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
-                            $"[avatar.local] {item.name} was {(heldBackInside ? "inside a closed prop" : stuck ? "stuck in the map" : "held back past the keep limit")} {HeldItemGap:0.00} m from its place: put there, its place is clear"
+                            $"[avatar.local] {item.name} was {(itemBlocked && heldBackInside ? "inside a closed prop" : stuck ? "stuck in the map" : "held back past the keep limit")} {HeldItemGap:0.00} m from its place: put there, its place is clear"
                         )
                     );
                 }
@@ -1413,9 +1500,12 @@ public partial class AvatarPoseDriver
             // In the map it does not move at all (room 0): a way out read from the colliders is unreliable on a
             // concave mesh. The Place exit above takes it out once stuck or past the keep limit, its place clear and
             // reachable (#295).
+            // Nor past a face its box starts in that its own shape moves into (shapeRoom, b37).
             body.linearVelocity = Vector3.ClampMagnitude(
                 ItemFollow.Velocity(body.position.N(), target.N(), handVelocity.N(), dt).U(),
-                itemBlocked && dt > 0f ? heldBackRoom / dt : float.PositiveInfinity
+                dt > 0f
+                    ? Mathf.Min(itemBlocked ? heldBackRoom : float.PositiveInfinity, shapeRoom) / dt
+                    : float.PositiveInfinity
             );
             body.angularVelocity = ItemFollow.Spin(body.rotation.N(), targetRot.N(), dt).U();
         }
@@ -1443,7 +1533,7 @@ public partial class AvatarPoseDriver
                 freeLoggedLag = lag;
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] {item.name} free of the hand: {HeldItemGap:0.00} m from its place, speed {body.linearVelocity.magnitude:0.0} m/s, target in geometry {blocked}, hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short)"
+                        $"[avatar.local] {item.name} free of the hand: {HeldItemGap:0.00} m from its place, speed {body.linearVelocity.magnitude:0.0} m/s, target in geometry {blocked}, held back by the world {itemBlocked}, shape room {shapeRoom:0.00} m, hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short)"
                     )
                 );
             }
@@ -1518,7 +1608,13 @@ public partial class AvatarPoseDriver
         );
         if (
             probe == ItemFollow.SnapProbe.Unguarded
-            || (probe == ItemFollow.SnapProbe.Way && SnapClear(item, target, rot))
+            // Nor into a face its box starts in that its shape moves into (ShapeRoom), which SnapClear's sweep reads as
+            // clear (#295).
+            || (
+                probe == ItemFollow.SnapProbe.Way
+                && SnapClear(item, target, rot)
+                && float.IsPositiveInfinity(ShapeRoom(item, target, rot))
+            )
         )
         {
             body.position = target;
