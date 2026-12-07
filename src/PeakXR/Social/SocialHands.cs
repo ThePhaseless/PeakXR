@@ -1569,6 +1569,9 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>What the hand-over did this frame (self-test: the ring just short of the mouth, #112).</summary>
     internal HandOverState FeedState { get; private set; }
 
+    /// <summary>The mouth or chest dwell finished this visit (self-test #224).</summary>
+    internal bool FeedDwellReached => handOver.DwellReached;
+
     /// <summary><paramref name="friend"/>'s body keeps the item in the hand with its controller at their mouth or chest
     /// (<see cref="HandOver.HeldOffAtSpot"/>), from within <paramref name="degrees"/> of their front at the mouth: judged
     /// where the controller holds it (PlaceGap's shifted centre), since their body has pushed the box off it.</summary>
