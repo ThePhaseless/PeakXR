@@ -5,7 +5,10 @@
 #   prep [--modded]     snapshot B's install, give B the loader and MpObserver (and PeakXR flat with --modded),
 #                       make a fresh MP_DIR and grant B's user the X display
 #   start [game args]   launch B's Steam and PEAK; wait for lobby.json (b-observer.jsonl under -mprole a-host)
-#   teardown <out-dir>  stop B, revoke the X grant, collect logs, restore B's install as found, remove MP_DIR
+#   pipes               read-only: which Steam holds 127.0.0.1:57343 on each side, Steam3Master of every PEAK.exe
+#   teardown <out-dir>  stop B, revoke the X grants, collect logs, restore B's install as found, remove MP_DIR
+# B's Steam runs in its own network namespace (pasta + unshare): a game finds its Steam at 127.0.0.1:57343, and
+# loopback is shared by all OS users, so without it both games attach to whichever Steam started first (#182).
 # Env: B_USER (required), B_DIR, MP_DIR, PEAK_DIR, DISPLAY, B_ENV (extra NAME=value for B's Steam), B_WAIT.
 set -euo pipefail
 
@@ -15,6 +18,10 @@ MP_DIR="${MP_DIR:-/tmp/peakxr-mp-shared}"
 PEAK_DIR="${PEAK_DIR:-$HOME/.local/share/Steam/steamapps/common/PEAK}"
 # A's own file, outside MP_DIR, so the revoke never depends on sudo.
 XFLAG="${XDG_RUNTIME_DIR:-/tmp}/peakxr-mp-b.xhost-added"
+# Holds the X socket prep gave B an ACL on, so teardown revokes that one whatever DISPLAY is then.
+XACL="${XDG_RUNTIME_DIR:-/tmp}/peakxr-mp-b.xacl-added"
+# B's namespace cannot reach the abstract X socket (it belongs to the network namespace), only the path one.
+XSOCK="/tmp/.X11-unix/X$(d="${DISPLAY:-}" && d="${d#*:}" && echo "${d%%.*}")"
 # Paths in B_DIR the test install touches; prep snapshots them and teardown restores them.
 MANAGED=(BepInEx winhttp.dll doorstop_config.ini .doorstop_version PEAK_Data/PeakXR.Preloader.state)
 LOADER=(BepInEx/core winhttp.dll doorstop_config.ini .doorstop_version)
@@ -29,6 +36,7 @@ usage() {
 usage: tools/mp-b.sh check [--modded]
        tools/mp-b.sh prep [--modded]
        tools/mp-b.sh start [game args...]
+       tools/mp-b.sh pipes
        tools/mp-b.sh teardown <out-dir>
 Client B of the two-client MP self-test as another OS user (docs/testing.md).
 Env: B_USER (required), B_DIR (B's PEAK folder), MP_DIR (default /tmp/peakxr-mp-shared, the -mpdir in B's
@@ -43,6 +51,8 @@ init() {
     [[ -n ${B_USER:-} ]] || die "B_USER is not set (B's OS user)"
     B_HOME="$(getent passwd "$B_USER" | cut -d: -f6)" || true
     [[ -n $B_HOME ]] || die "no OS user $B_USER"
+    B_UID="$(id -u "$B_USER")"
+    B_GID="$(id -g "$B_USER")"
     B_DIR="${B_DIR:-$B_HOME/.local/share/Steam/steamapps/common/PEAK}"
     B_LIB="$(dirname "$(dirname "$B_DIR")")"
     SNAP="$B_HOME/.cache/peakxr-mp-b"
@@ -95,6 +105,57 @@ peak_data_files() {
 
 b_game_runs() { pgrep -u "$B_USER" -f 'PEAK\.exe' >/dev/null; }
 b_steam_runs() { pgrep -u "$B_USER" -x steam >/dev/null; }
+
+# B's network namespace (#182). -t/-u/-T/-U none: the default "auto" for -T/-U would forward the host's
+# 57343 (A's Steam) into it. --no-pidns: steam.pid and the pgrep checks compare host PIDs. pasta maps B to
+# root, and Steam refuses root, so unshare maps B back to its own uid and gid (--map-current-user would keep 0).
+B_NETNS=(pasta --config-net -q -t none -u none -T none -U none --no-pidns -- unshare --user)
+
+# b_ns <cmd...>: run as B inside B's Steam's namespaces. Anything that talks to B's running Steam goes
+# through here: from the host, 127.0.0.1:57343 is A's Steam.
+b_ns() {
+    local pid
+    pid="$(pgrep -u "$B_USER" -o -x steam)" || return 1
+    asb nsenter -t "$pid" -U -n --preserve-credentials -- "$@"
+}
+
+# log_pipes <A|B>: Steam3Master in the environment of each of that side's PEAK.exe processes ("unset" when
+# absent; an empty value means the default 127.0.0.1:57343).
+log_pipes() {
+    local side=$1 user pid v
+    local -a pids=() run=()
+    if [[ $side == A ]]; then user="$(id -u)"; else user="$B_USER" run=(asb); fi
+    mapfile -t pids < <(pgrep -u "$user" -f 'PEAK\.exe' || true)
+    if ((${#pids[@]} == 0)); then
+        say "$side: no PEAK.exe process"
+        return 0
+    fi
+    for pid in "${pids[@]}"; do
+        # shellcheck disable=SC2016 # awk's own fields
+        v="$("${run[@]}" cat "/proc/$pid/environ" 2>/dev/null | tr '\0' '\n' |
+            awk 'index($0, "Steam3Master=") == 1 { print; f = 1 } END { if (!f) print "Steam3Master unset" }')" ||
+            v="environ unreadable"
+        say "$side: pid $pid ($(cat "/proc/$pid/comm" 2>/dev/null || echo gone)): $v"
+    done
+}
+
+# Read-only: who listens on 127.0.0.1:57343 on the host and in B's namespace, and each PEAK.exe's Steam3Master.
+cmd_pipes() {
+    local pid line
+    line="$(ss -Htlnp 'sport = :57343' 2>/dev/null | tr -s ' ' | paste -sd'|')"
+    say "host 127.0.0.1:57343 (A's Steam): ${line:-no listener}"
+    if pid="$(pgrep -u "$B_USER" -o -x steam)"; then
+        if [[ $(asb readlink "/proc/$pid/ns/net") == "$(readlink /proc/self/ns/net)" ]]; then
+            say "B's Steam (pid $pid) shares the host's network namespace: its games can reach A's Steam"
+        fi
+        line="$(b_ns ss -Htlnp 'sport = :57343' 2>/dev/null | tr -s ' ' | paste -sd'|')"
+        say "B's namespace 127.0.0.1:57343: ${line:-no listener}"
+    else
+        say "B's Steam is not running"
+    fi
+    log_pipes A
+    log_pipes B
+}
 
 # acf_get <key>: a number from an appmanifest on stdin.
 acf_get() { grep -m1 -oP "\"$1\"\\s+\"\\K[0-9]+" || echo unknown; }
@@ -192,6 +253,22 @@ cmd_check() {
         block "DISPLAY is not set (prep, start and teardown need it)"
     fi
     if [[ -e $XFLAG ]]; then info "the X-grant flag exists (prep added the grant)"; fi
+    if [[ -S $XSOCK ]]; then
+        if getfacl -pn "$XSOCK" 2>/dev/null | grep -q "^user:$B_UID:"; then
+            info "$XSOCK has an ACL entry for $B_USER"
+        else
+            info "$XSOCK has no ACL entry for $B_USER"
+        fi
+    else
+        block "no X socket $XSOCK: B's namespace reaches the display only through it"
+    fi
+    if [[ -e $XACL ]]; then info "the X-ACL flag exists (prep added the ACL)"; fi
+    # Starts and ends a throwaway namespace like start's; nothing stays behind.
+    if asb "${B_NETNS[@]}" --map-user="$B_UID" --map-group="$B_GID" -- true 2>/dev/null; then
+        ok "B can make its own network namespace (pasta, user namespaces)"
+    else
+        block "B cannot make its own network namespace: needs pasta (passt) and unprivileged user namespaces (#182)"
+    fi
 
     if [[ -e $MP_DIR ]]; then info "$MP_DIR exists, owner $(stat -c %U "$MP_DIR"); prep moves it aside"; else info "$MP_DIR absent"; fi
 
@@ -227,7 +304,8 @@ cmd_prep() {
 
     # Stage in B's target layout; B cannot read A's home.
     stage="$(mktemp -d /tmp/peakxr-b-stage.XXXXXX)"
-    trap 'rm -rf "$stage"' EXIT
+    # A failed prep revokes its grants here; B's install comes back with teardown.
+    trap 'rc=$?; rm -rf "$stage"; if ((rc)); then part_revoke || true; err "prep failed: run teardown <out-dir> to restore B'"'"'s install"; fi' EXIT
     mkdir -p "$stage/BepInEx/plugins/MpObserver" "$stage/BepInEx/config"
     for p in "${LOADER[@]}"; do cp -r "$PEAK_DIR/$p" "$stage/$p"; done
     cp "$ROOT/dist/MpObserver/MpObserver.dll" "$stage/BepInEx/plugins/MpObserver/"
@@ -262,6 +340,14 @@ cmd_prep() {
         xhost +SI:localuser:"$B_USER" >/dev/null
         say "granted B's user the X display (teardown revokes it)"
     fi
+    if getfacl -pn "$XSOCK" 2>/dev/null | grep -q "^user:$B_UID:"; then
+        say "$XSOCK already has an ACL entry for B's user; teardown leaves it"
+    else
+        # A owns the socket (mode 755); the flag names it first, as with xhost.
+        printf '%s\n' "$XSOCK" >"$XACL"
+        setfacl -m u:"$B_USER":rw "$XSOCK"
+        say "gave B's user rw on $XSOCK (teardown revokes it)"
+    fi
 
     local b_acf
     b_acf="$(asb cat "$B_LIB/appmanifest_$APP.acf" 2>/dev/null)" || b_acf=""
@@ -269,7 +355,7 @@ cmd_prep() {
 }
 
 cmd_start() {
-    local want=lobby.json arg t0 now m b_acf ended="" seen=0 next
+    local want=lobby.json arg t0 now m b_acf ended="" seen=0 next since fails handled=0 resent=0
     asb test -e "$SNAP/found.tar" || die "no snapshot of B's install: run prep first"
     if b_steam_runs; then die "B's Steam already runs; run teardown, then prep"; fi
     [[ -d $MP_DIR ]] || die "$MP_DIR missing: run prep first"
@@ -277,6 +363,7 @@ cmd_start() {
     for arg in "$@"; do [[ $arg == a-host ]] && want=b-observer.jsonl; done
 
     t0="$(date +%s)"
+    since="[$(date -d "@$t0" '+%F %T')]"
     # setsid -f keeps sudo, and with it B's PAM session (bus, pipewire), alive for Steam's whole life.
     if [[ -n $PW ]]; then
         printf '%s\n' "$PW" | setsid -f bash "${BASH_SOURCE[0]}" _launch "$@" >>"$MP_DIR/steam-b.log" 2>&1
@@ -310,10 +397,31 @@ cmd_start() {
             b_acf="$(asb cat "$B_LIB/appmanifest_$APP.acf" 2>/dev/null)" || b_acf=""
             say "$((now - t0)) s: B's build $(acf_get buildid <<<"$b_acf"), StateFlags $(acf_get StateFlags <<<"$b_acf"), PEAK $(b_game_runs && echo running || echo 'not running')"
             next=$((now + 30))
+            # Steam drops a launch that fails during an update (AppError_19) and never retries it. Lines start
+            # "[YYYY-MM-DD HH:MM:SS]", so a string compare keeps this start's only.
+            # shellcheck disable=SC2016 # awk's own fields
+            fails="$(asb awk -v s="$since" -v a="AppID $APP," 'substr($0, 1, 21) >= s && index($0, a) &&
+                /LaunchApp failed with AppError_/ { n++ } END { print n + 0 }' \
+                "$B_HOME/.local/share/Steam/logs/console_log.txt" 2>/dev/null)" || fails=0
+            if ((fails > handled)); then
+                if ((resent)); then
+                    ended="failure: B's Steam refused the launch again after the re-send (LaunchApp failed, see B's console_log.txt)"
+                    break
+                fi
+                # StateFlags 4: fully installed, so the update is over and a new launch can go through.
+                if [[ $(acf_get StateFlags <<<"$b_acf") == 4 ]]; then
+                    say "B's Steam dropped the launch (LaunchApp failed with AppError_ in console_log.txt); sending -applaunch again"
+                    # shellcheck disable=SC2016 # expanded by the bash that runs as B
+                    b_ns timeout 30 env -u XAUTHORITY DISPLAY="$DISPLAY" \
+                        bash -c 'exec steam -applaunch '"$APP"' "$@" </dev/null' _ "$@" >>"$MP_DIR/steam-b.log" 2>&1 || true
+                    resent=1 handled=$fails
+                fi
+            fi
         fi
         sleep 2
     done
     say "wait ended after $(($(date +%s) - t0)) s: $ended"
+    cmd_pipes || true
     [[ $ended == success ]]
 }
 
@@ -322,6 +430,7 @@ cmd_launch() {
     # shellcheck disable=SC2086 # B_ENV is a list of NAME=value words, split on purpose
     # shellcheck disable=SC2016 # expanded by the bash that runs as B
     asb env -u XAUTHORITY -u WAYLAND_DISPLAY DISPLAY="$DISPLAY" ${B_ENV:-} \
+        "${B_NETNS[@]}" --map-user="$B_UID" --map-group="$B_GID" -- \
         bash -c 'umask 022; exec steam -applaunch '"$APP"' "$@" </dev/null' _ "$@"
 }
 
@@ -338,19 +447,35 @@ part_stop_game() {
 part_stop_steam() {
     b_steam_runs || return 3
     ((nosudo)) && { err "no sudo as $B_USER: cannot stop B's Steam"; return 1; }
-    asb timeout 30 env -u XAUTHORITY DISPLAY="${DISPLAY:-}" steam -shutdown >/dev/null 2>&1 || true
+    b_ns timeout 30 env -u XAUTHORITY DISPLAY="${DISPLAY:-}" steam -shutdown >/dev/null 2>&1 || true
     wait_gone b_steam_runs 60 "B's Steam after steam -shutdown" && return 0
     asb pkill -TERM -u "$B_USER" -x steam || true
     wait_gone b_steam_runs 15 "B's Steam after SIGTERM"
 }
 
 part_revoke() {
-    [[ -e $XFLAG ]] || return 3
-    if ! xhost -SI:localuser:"$B_USER" >/dev/null; then
-        err "xhost -SI:localuser:$B_USER failed (DISPLAY=${DISPLAY:-unset}); the grant may still be open"
-        return 1
+    local s=3 sock
+    if [[ -e $XACL ]]; then
+        sock="$(<"$XACL")"
+        # A socket that is gone took its ACL with it.
+        if [[ ! -S $sock ]] || setfacl -x u:"$B_USER" "$sock"; then
+            rm -f "$XACL"
+            s=0
+        else
+            err "setfacl -x u:$B_USER $sock failed; B's ACL on the X socket may still be open"
+            s=1
+        fi
     fi
-    rm -f "$XFLAG"
+    if [[ -e $XFLAG ]]; then
+        if xhost -SI:localuser:"$B_USER" >/dev/null; then
+            rm -f "$XFLAG"
+            ((s == 1)) || s=0
+        else
+            err "xhost -SI:localuser:$B_USER failed (DISPLAY=${DISPLAY:-unset}); the grant may still be open"
+            s=1
+        fi
+    fi
+    return "$s"
 }
 
 part_collect() {
@@ -429,11 +554,15 @@ cmd_teardown() {
     out="$1" rc=0 nosudo=0 mp_saved=0
     local -a summary=()
     local s label fn
+    # An interrupted teardown still revokes the grants; after a full run part_revoke finds no flag.
+    trap 'part_revoke >/dev/null || true' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
     if ! sudo_init; then
         nosudo=1
         rc=1
     fi
-    for label in "stop B's game:part_stop_game" "stop B's Steam:part_stop_steam" "revoke the X grant:part_revoke" \
+    for label in "stop B's game:part_stop_game" "stop B's Steam:part_stop_steam" "revoke the X grants:part_revoke" \
         "collect logs:part_collect" "restore B's install:part_restore" "remove MP_DIR:part_rm_mpdir"; do
         fn="${label##*:}"
         label="${label%:*}"
@@ -469,6 +598,11 @@ case $cmd in
         init
         sudo_init || exit 1
         cmd_start "$@"
+        ;;
+    pipes)
+        init
+        sudo_init || exit 1
+        cmd_pipes
         ;;
     _launch)
         init

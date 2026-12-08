@@ -987,9 +987,12 @@ MpObserver puts B under the same progress and save guard as the self-test: B ear
 
 B runs as a second OS user on A's machine, with its own native Steam and Steam account (#182). `tools/mp-b.sh` does every step that needs that user, through `sudo -u`, and puts B's install back afterwards.
 
+B's Steam and game run in their own network namespace. A game finds its Steam client over loopback TCP at `127.0.0.1:57343` (Steam's `Steam3Master` pipe), and loopback is shared by every OS user, so without the namespace both games attach to whichever Steam started first: both then play as one account and `join` fails. `start` wraps B's Steam in `pasta --config-net -t none -u none -T none -U none --no-pidns`, which gives B its own loopback and a path to the internet, and in `unshare --user`, which maps B back from pasta's root to B's own uid (Steam refuses to run as root). The `none` port flags keep pasta from forwarding the host's `57343` into the namespace. The PID namespace stays the host's, so the script's process checks work as before. Every later command to B's running Steam (`steam -shutdown`, a re-sent `-applaunch`) enters the namespace with `nsenter`, because from the host `57343` reaches A's Steam. `MP_DIR`, `/dev/shm`, the GPU and B's home are the same inside and out.
+
 Once, for B's OS user (`B_USER` below):
 
 - The user is in the `video` and `render` groups.
+- `pasta` (package `passt`) is installed and unprivileged user namespaces are on; `check` tries both.
 - Native Steam is installed for that user and logged in to B's account, with PEAK in its library. The two accounts are Steam friends.
 - PEAK's launch options in that Steam are `WINEDLLOVERRIDES="winhttp=n,b" %command% -mpobs -force-vulkan -mpdir /tmp/peakxr-mp-shared`.
 - Optionally, a sudoers rule lets A's user run commands as `B_USER` without a password. Without it, every call takes the sudo password file on stdin: `tools/mp-b.sh <cmd> < <file>`. The script reads stdin only when sudo asks for a password, and then runs each command with `sudo -k`, so the password line never reaches the command. With the rule in place, it reads no stdin at all.
@@ -1002,16 +1005,16 @@ Inputs, from the environment:
 | `B_DIR` | B's PEAK folder; default `.local/share/Steam/steamapps/common/PEAK` in that user's home |
 | `MP_DIR` | default `/tmp/peakxr-mp-shared`; must match the `-mpdir` in B's launch options |
 | `PEAK_DIR` | A's PEAK folder, which has BepInExPack_PEAK; same default as `mise.toml` |
-| `DISPLAY` | A's X display; B's Steam runs on X11 through Xwayland |
+| `DISPLAY` | A's X display; B's Steam runs on X11 through Xwayland, over the path socket `/tmp/.X11-unix/X<n>` |
 | `B_ENV` | extra `NAME=value` words for B's Steam, e.g. `DISABLE_VK_LAYER_VALVE_steam_overlay_1=1` or a Vulkan device pick |
 | `B_WAIT` | how long `start` waits, in seconds; default 900 |
 
 A run, in order:
 
-1. `tools/mp-b.sh check [--modded]` prints `OK`, `WARN` and `BLOCK` lines and changes nothing: both builds, B's plugins and patchers, B's launch options, whether B's Steam or game runs, the build outputs (`mise run build-observer`, and `mise run package` with `--modded`), the X grant, `MP_DIR`, and A's `/tmp/dumps` and `/tmp/steam` when B cannot write there. It exits 1 on any `BLOCK`. A build mismatch is only a `WARN`: B's Steam updates PEAK on `start`.
-2. `tools/mp-b.sh prep [--modded]` runs `check` and stops on a `BLOCK` or on a snapshot an earlier `prep` left behind. It snapshots B's install, installs the loader and MpObserver as B ("Client B setup"; with `--modded`, PeakXR flat as well, see "Modded B"), moves an old `MP_DIR` aside and makes a fresh one, and gives B's user the X display.
-3. `tools/mp-b.sh start` launches B's Steam with `-applaunch 3527290`, before SteamVR. Arguments after `start` go to the game through Steam, e.g. `start -mprole a-host`; the `start` line in `b-observer.jsonl` shows the role B took. It waits, polling every 2 s, for `lobby.json` (for `b-observer.jsonl` under `a-host`), prints B's build and Steam's state every 30 s while Steam updates the game, and prints whether success, a failure (B's Steam gone, or B's game started and exited) or the `B_WAIT` deadline ended the wait. It exits 0 only on success. B's Steam logs to `$MP_DIR/steam-b.log`. B's Steam stays up after `start` returns.
-4. Launch A with `-mpdir /tmp/peakxr-mp-shared` (see "Launch"). Steam must be online on both sides.
+1. `tools/mp-b.sh check [--modded]` prints `OK`, `WARN` and `BLOCK` lines and changes nothing: both builds, B's plugins and patchers, B's launch options, whether B's Steam or game runs, the build outputs (`mise run build-observer`, and `mise run package` with `--modded`), the X grant and B's ACL entry on the X socket, whether B can make its own network namespace (it starts and ends a throwaway one), `MP_DIR`, and A's `/tmp/dumps` and `/tmp/steam` when B cannot write there. It exits 1 on any `BLOCK`. A build mismatch is only a `WARN`: B's Steam updates PEAK on `start`.
+2. `tools/mp-b.sh prep [--modded]` runs `check` and stops on a `BLOCK` or on a snapshot an earlier `prep` left behind. It snapshots B's install, installs the loader and MpObserver as B ("Client B setup"; with `--modded`, PeakXR flat as well, see "Modded B"), moves an old `MP_DIR` aside and makes a fresh one, and gives B's user the X display. A `prep` that fails revokes the X grants it added; run `teardown` to restore B's install.
+3. `tools/mp-b.sh start` launches B's Steam with `-applaunch 3527290`, before SteamVR. Arguments after `start` go to the game through Steam, e.g. `start -mprole a-host`; the `start` line in `b-observer.jsonl` shows the role B took. It waits, polling every 2 s, for `lobby.json` (for `b-observer.jsonl` under `a-host`), prints B's build and Steam's state every 30 s while Steam updates the game, and prints whether success, a failure (B's Steam gone, B's game started and exited, or a launch Steam refused twice) or the `B_WAIT` deadline ended the wait. Steam drops a launch that fails while it updates the game (`LaunchApp failed with AppError_19` in B's `logs/console_log.txt`) and never retries it; every 30 s `start` looks for such a line from this start and, once the game is fully installed (`StateFlags` 4), sends `-applaunch` again, once. It exits 0 only on success, and ends with the `pipes` report. B's Steam logs to `$MP_DIR/steam-b.log`. B's Steam stays up after `start` returns.
+4. Launch A with `-mpdir /tmp/peakxr-mp-shared` (see "Launch"). Steam must be online on both sides. Then `tools/mp-b.sh pipes` (read-only) prints who listens on `127.0.0.1:57343` on the host (A's Steam) and inside B's namespace (B's Steam), warns when B's Steam shares the host's network namespace, and prints `Steam3Master` from the environment of each of A's and B's `PEAK.exe` processes (`unset` means the default `57343`).
 5. `tools/mp-b.sh teardown <out-dir>` once A is done.
 6. `tools/mp-check.sh [--modded-b] <out-dir>/mpdir`.
 
@@ -1019,18 +1022,18 @@ Run `teardown` after every `prep`, failed runs included. It runs each part whate
 
 1. waits up to 90 s for B's game to quit (it quits on `a-done.json`), then stops it;
 2. shuts down B's Steam;
-3. revokes the X grant;
+3. revokes the X grants (`xhost` and the socket ACL);
 4. copies `MP_DIR` to `<out-dir>/mpdir`, and B's `BepInEx/LogOutput.log` and `Player.log` to `<out-dir>/B`, keeping a copy an earlier teardown made since this run's prep (a rerun after restore would copy B's pre-test log over it); an older copy, from another run in the same `<out-dir>`, is replaced, and a failed copy is deleted so a rerun copies it again;
 5. restores B's install;
 6. removes `MP_DIR`, but only after its files were copied.
 
 The restore covers B's `BepInEx` folder, the loader files (`winhttp.dll`, `doorstop_config.ini`, `.doorstop_version`), the preloader's `PEAK_Data/PeakXR.Preloader.state` and the `PEAK_Data` files that state lists. It checks every restored file against the snapshot's sha256. On a mismatch it prints the differing paths and keeps the snapshot, and `prep` refuses to run until a `teardown` restores it. It does not restore a game update B's Steam installed (with the `boot.config` that comes with it), the settings and logs in B's Proton prefix, or Steam's own client state.
 
-The X grant (`xhost +SI:localuser:<B_USER>`) lets B's user open windows on A's display and read its input for as long as it stands. `prep` adds it only when it is absent, and records that in A's runtime folder. `teardown` revokes only a grant `prep` added, needs no sudo for it, and revokes it even when an earlier part failed.
+The X grants let B's user open windows on A's display and read its input for as long as they stand. There are two: `xhost +SI:localuser:<B_USER>`, and an ACL entry giving B's user `rw` on A's X socket (`setfacl -m u:<B_USER>:rw /tmp/.X11-unix/X<n>`). The second is needed because B's namespace cannot reach the abstract X socket the X server also offers (abstract sockets belong to the network namespace), and the path socket is A's with mode 755. `prep` adds each only when it is absent, and records that in A's runtime folder (the ACL flag names the socket). `teardown` revokes only grants `prep` added, needs no sudo for it, and revokes them even when an earlier part failed or when `teardown` itself is interrupted.
 
 ### Launch
 
-Start B first, before SteamVR, because Steam can block game launches while SteamVR runs (the VR Theater prompt). With B as another OS user, after `tools/mp-b.sh check` and `prep`:
+Start B first, before SteamVR, because Steam can block game launches while SteamVR runs (the VR Theater prompt). With B in its own network namespace, the start order no longer decides which Steam each game reaches. With B as another OS user, after `tools/mp-b.sh check` and `prep`:
 
 ```sh
 B_USER=<B's OS user> tools/mp-b.sh start
