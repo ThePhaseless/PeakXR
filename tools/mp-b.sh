@@ -106,10 +106,12 @@ peak_data_files() {
 b_game_runs() { pgrep -u "$B_USER" -f 'PEAK\.exe' >/dev/null; }
 b_steam_runs() { pgrep -u "$B_USER" -x steam >/dev/null; }
 
-# B's network namespace (#182). -t/-u/-T/-U none: the default "auto" for -T/-U would forward the host's
-# 57343 (A's Steam) into it. --no-pidns: steam.pid and the pgrep checks compare host PIDs. pasta maps B to
-# root, and Steam refuses root, so unshare maps B back to its own uid and gid (--map-current-user would keep 0).
-B_NETNS=(pasta --config-net -q -t none -u none -T none -U none --no-pidns -- unshare --user)
+# B's network namespace (#182). -T/-U 53: the namespace reads the host's resolv.conf, whose stub resolver
+# (127.0.0.53) is on loopback, so only port 53 goes to the host's loopback; the default "auto" would forward
+# every bound host port, A's Steam's 57343 included. --no-pidns: steam.pid and the pgrep checks compare host
+# PIDs. pasta maps B to root, and Steam refuses root, so unshare maps B back to its own uid and gid
+# (--map-current-user would keep 0).
+B_NETNS=(pasta --config-net -q -t none -u none -T 53 -U 53 --no-pidns -- unshare --user)
 
 # b_ns <cmd...>: run as B inside B's Steam's namespaces. Anything that talks to B's running Steam goes
 # through here: from the host, 127.0.0.1:57343 is A's Steam.
@@ -263,11 +265,12 @@ cmd_check() {
         block "no X socket $XSOCK: B's namespace reaches the display only through it"
     fi
     if [[ -e $XACL ]]; then info "the X-ACL flag exists (prep added the ACL)"; fi
-    # Starts and ends a throwaway namespace like start's; nothing stays behind.
-    if asb "${B_NETNS[@]}" --map-user="$B_UID" --map-group="$B_GID" -- true 2>/dev/null; then
-        ok "B can make its own network namespace (pasta, user namespaces)"
+    # Starts and ends a throwaway namespace like start's; nothing stays behind. -s dns: the resolv.conf path
+    # the game's runtime container takes, not the host's nss-resolve socket.
+    if asb "${B_NETNS[@]}" --map-user="$B_UID" --map-group="$B_GID" -- getent -s dns hosts ns.photonengine.io >/dev/null 2>&1; then
+        ok "B's own network namespace works and resolves Photon's name server (pasta, user namespaces)"
     else
-        block "B cannot make its own network namespace: needs pasta (passt) and unprivileged user namespaces (#182)"
+        block "B's own network namespace failed or cannot resolve ns.photonengine.io: needs pasta (passt), unprivileged user namespaces and DNS (#182)"
     fi
 
     if [[ -e $MP_DIR ]]; then info "$MP_DIR exists, owner $(stat -c %U "$MP_DIR"); prep moves it aside"; else info "$MP_DIR absent"; fi
