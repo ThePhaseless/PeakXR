@@ -190,6 +190,31 @@ public static class BodyClearance
     public static float MinReach(float upper, float fore) =>
         MathF.Sqrt(MathF.Max(0f, upper * upper + fore * fore - 2f * upper * fore * MinElbowCos));
 
+    /// <summary>The nearest the IK puts the hand to the shoulder with the elbow shut, for arm parts of
+    /// <paramref name="upper"/> and <paramref name="fore"/>: 0.183 m on the scout's ragdoll arm (shoulder, elbow and
+    /// hand part positions), where its settled wrists sit however near the target is (#289, #288).</summary>
+    public static float ShutReach(float upper, float fore) => MathF.Abs(upper - fore);
+
+    /// <summary>How far a target <paramref name="toTarget"/> from the shoulder lies inside <see cref="ShutReach"/>: the
+    /// least any hand on that arm can stay off it, so a judge of hand drift does not count it (#289). 0 outside the
+    /// fold and for NaN.</summary>
+    public static float FoldShortfall(float upper, float fore, float toTarget)
+    {
+        float s = ShutReach(upper, fore) - toTarget;
+        return s > 0f ? s : 0f;
+    }
+
+    /// <summary><see cref="FoldShortfall"/> as a vector: the shut fold holds the hand straight out from the
+    /// <paramref name="shoulder"/> past <paramref name="target"/> by that much. A drift judge subtracts its change, so a
+    /// slide in any other direction stays counted (#289). Zero outside the fold, on the shoulder and for NaN.</summary>
+    public static Vector3 FoldPush(Vector3 shoulder, Vector3 target, float upper, float fore)
+    {
+        var off = target - shoulder;
+        float d = off.Length();
+        float s = FoldShortfall(upper, fore, d);
+        return s > 0f && d >= 1e-4f ? off * (s / d) : Vector3.Zero;
+    }
+
     /// <summary><paramref name="target"/> moved straight out from the <paramref name="shoulder"/> to
     /// <see cref="MinReach"/> when it is nearer; on the shoulder itself, along <paramref name="fallbackOut"/> (unit,
     /// the arm's own side). Run after <see cref="Deflect"/> and followed with it (<see cref="FollowUnfolded"/>), so a

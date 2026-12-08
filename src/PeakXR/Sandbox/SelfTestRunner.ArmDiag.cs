@@ -116,6 +116,7 @@ internal sealed partial class SelfTestRunner
         var refs = c.refs;
         if (rig == null || !DrawnArm(c, left, out var upper, out var fore, out var hand))
             return contact;
+        LogArmColliders(c);
         bool upperAnimated = AnimatedRotation(upper, out var upperAnim);
         contact.Animated = AnimatedRotation(fore, out var foreAnim) && upperAnimated;
         contact.UpperOff = Quaternion.Angle(upper.transform.rotation, upperAnim);
@@ -209,6 +210,49 @@ internal sealed partial class SelfTestRunner
                         $"; shoulder to target {Vector3.Distance(upper.transform.position, aimed):0.000} m, to the ragdoll wrist {ragdollReach:0.000} m, arm {Vector3.Distance(upper.transform.position, fore.transform.position) + Vector3.Distance(fore.transform.position, hand.transform.position):0.000} m, drawn x{drawnScale:0.00}"
                     )
                 );
+            // What holds a ragdoll-led arm off its animated pose (#288, #289 D3): the elbow's bend, each joint's miss
+            // in its own space (the follow torque has no axis near 180, Bodypart.cs:183-191), the elbow's live limits
+            // and every joint on the hand's rigidbody (the game's weld sits there, CharacterItems.cs:647-650).
+            var elbowAnim =
+                upper.transform.position
+                + animUpper
+                    * (
+                        Quaternion.Inverse(upper.transform.rotation)
+                        * (fore.transform.position - upper.transform.position)
+                    );
+            var shoulderJoint = upper.GetComponent<ConfigurableJoint>();
+            var parent =
+                shoulderJoint != null && shoulderJoint.connectedBody != null
+                    ? shoulderJoint.connectedBody.GetComponent<Bodypart>()
+                    : null;
+            var elbowJoint = fore.GetComponent<ConfigurableJoint>();
+            chain
+                .Append(
+                    F(
+                        $"; elbow interior animated {Vector3.Angle(upper.transform.position - elbowAnim, wristAnim - elbowAnim):0} ragdoll {Vector3.Angle(upper.transform.position - fore.transform.position, hand.transform.position - fore.transform.position):0} deg; joint-space off: elbow {JointSpaceOff(upper, animUpper, fore, animFore):0}, shoulder {(parent != null ? JointSpaceOff(parent, AnimatedRotation(parent), upper, animUpper) : -1f):0} deg; elbow limits "
+                    )
+                )
+                .Append(
+                    elbowJoint != null
+                        ? F(
+                            $"X {elbowJoint.lowAngularXLimit.limit:0}..{elbowJoint.highAngularXLimit.limit:0} Y {elbowJoint.angularYLimit.limit:0} Z {elbowJoint.angularZLimit.limit:0}"
+                        )
+                        : "none"
+                )
+                .Append("; hand joints: ");
+            hand.GetComponents(handJoints);
+            for (int j = 0; j < handJoints.Count; j++)
+            {
+                var body = handJoints[j].connectedBody;
+                chain
+                    .Append(j > 0 ? ", " : "")
+                    .Append(handJoints[j].GetType().Name)
+                    .Append("->")
+                    .Append(body != null ? body.name : "world");
+            }
+            if (handJoints.Count == 0)
+                chain.Append("none");
+            handJoints.Clear();
         }
         // The drawn forearm against the head: how far from the elbow it stays inside, and the ragdoll's own depth.
         float inside = 0f,
@@ -294,6 +338,56 @@ internal sealed partial class SelfTestRunner
             )
         );
         return contact;
+    }
+
+    static readonly List<Joint> handJoints = [];
+    static bool armCollidersLogged;
+
+    /// <summary>A child part's rotation off its parent's, ragdoll against animated: a joint's own miss, which the
+    /// part's world angles mix with every joint above it.</summary>
+    static float JointSpaceOff(
+        Bodypart parent,
+        Quaternion parentAnim,
+        Bodypart child,
+        Quaternion childAnim
+    ) =>
+        Quaternion.Angle(
+            Quaternion.Inverse(parent.transform.rotation) * child.transform.rotation,
+            Quaternion.Inverse(parentAnim) * childAnim
+        );
+
+    /// <summary>Once per launch, each arm's colliders (<c>[selftest] arm colliders L|R</c>) with the rigidbody
+    /// physics gives each: <see cref="LogArmChain"/>'s contact read sees only a part's colliders on that part's own
+    /// rigidbody, so a hand collider on another one would be blind there (#288, #289 D3).</summary>
+    static void LogArmColliders(Character c)
+    {
+        if (armCollidersLogged)
+            return;
+        armCollidersLogged = true;
+        foreach (bool left in new[] { true, false })
+        {
+            if (!DrawnArm(c, left, out var upper, out var fore, out var hand))
+                continue;
+            var list = new System.Text.StringBuilder();
+            foreach (var part in new[] { upper, fore, hand })
+            foreach (var col in part.GetComponentsInChildren<Collider>())
+            {
+                // Each collider once, under the part whose transform holds it.
+                if (col.GetComponentInParent<Bodypart>() != part)
+                    continue;
+                list.Append(list.Length > 0 ? ", " : "")
+                    .Append(
+                        F(
+                            $"{part.partType}/{col.name} enabled {col.enabled} trigger {col.isTrigger} on {(col.attachedRigidbody != null ? col.attachedRigidbody.name : "none")}"
+                        )
+                    );
+            }
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] arm colliders {(left ? "L" : "R")}: {(list.Length > 0 ? list.ToString() : "none")}"
+                )
+            );
+        }
     }
 
     /// <summary>An arm's contact with the body as <see cref="LogArmChain"/> read it: the forearm's least collider gap
