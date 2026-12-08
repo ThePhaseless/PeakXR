@@ -304,12 +304,6 @@ internal static class BugReport
         Try(
             info,
             s,
-            "adaptive quality",
-            () => $"{Cfg("Render", "AdaptiveQuality")}: {RenderDriver.AdaptiveState}"
-        );
-        Try(
-            info,
-            s,
             "frames",
             () => FrameClock.Summarize(FrameClock.Log).Line(RenderDriver.CurrentScale)
         );

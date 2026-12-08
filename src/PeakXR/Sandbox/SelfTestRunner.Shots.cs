@@ -399,10 +399,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// The part of the eye target this frame drew: OpenVR's dynamic resolution renders a smaller viewport
-    /// (RenderDriver.UpdateDynamicResolution) and the rest holds older pixels. In the target's own row order, as the
-    /// eye-pixel steps read it (Eyes.cs HoleVerdict). Null, for the whole target, when the eye was not recorded this
-    /// frame (EyeMatrixFeature).
+    /// The part of the eye target this frame drew, as EyeMatrixFeature recorded it: the whole target while the
+    /// viewport scale is 1 (RenderDriver pins it), cropped right if a runtime ever draws a smaller one. In the target's
+    /// own row order, as the eye-pixel steps read it (Eyes.cs HoleVerdict). Null, for the whole target, when the eye was
+    /// not recorded this frame.
     /// </summary>
     static RectInt? EyeViewport(RenderTexture target)
     {

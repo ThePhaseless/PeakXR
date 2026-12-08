@@ -32,7 +32,7 @@ internal static class FrameClock
         }
     }
 
-    /// <summary>One measuring window: the periodic log, the self-test step, the adaptive quality window.</summary>
+    /// <summary>One measuring window: the periodic log, the self-test step, the pacing window.</summary>
     internal sealed class Window
     {
         public readonly FrameRing Interval = new();
@@ -144,7 +144,7 @@ internal static class FrameClock
 
     public static readonly Window Log = new();
     public static readonly Window Step = new();
-    public static readonly Window Adapt = new();
+    public static readonly Window Pacing = new();
 
     private static readonly RefreshTracker Refresh = new();
     private static readonly RefreshLogGate LogGate = new();
@@ -155,8 +155,8 @@ internal static class FrameClock
     /// <summary>Where <see cref="RefreshHz"/> came from.</summary>
     public static RefreshSource Source => Refresh.Source;
 
-    /// <summary>The rate is the headset's (not the desktop monitor's): budgets may drive adaptive quality, dynamic
-    /// resolution and the self-test's verdict.</summary>
+    /// <summary>The rate is the headset's (not the desktop monitor's): budgets may drive the pacing verdict and the
+    /// self-test's verdict.</summary>
     public static bool Trusted => Refresh.Trusted;
 
     private static float displayHz;
@@ -181,7 +181,7 @@ internal static class FrameClock
             return;
         Plugin.Log.LogInfo(
             FormattableString.Invariant(
-                $"[render.fixes] refresh {hz:0.#} Hz from {Refresh.Source}{(Refresh.Trusted ? "" : " (not the headset: nothing adapts to it)")} (display reported {displayHz:0.#} Hz, device {device:0.#} Hz, screen {screen:0.#} Hz)"
+                $"[render.fixes] refresh {hz:0.#} Hz from {Refresh.Source}{(Refresh.Trusted ? "" : " (not the headset: nothing is judged against it)")} (display reported {displayHz:0.#} Hz, device {device:0.#} Hz, screen {screen:0.#} Hz)"
             )
         );
     }
@@ -199,7 +199,7 @@ internal static class FrameClock
         Refresh.Reset();
         Log.Reset();
         Step.Reset();
-        Adapt.Reset();
+        Pacing.Reset();
     }
 
     /// <summary>The last frame's app GPU time and render-thread time (ms, 0 when not reported), for the perf line.</summary>
@@ -251,7 +251,7 @@ internal static class FrameClock
         PickRefresh();
         Log.Add(sample, counts, dropped, repeated);
         Step.Add(sample, counts, dropped, repeated);
-        Adapt.Add(sample, counts, dropped, repeated);
+        Pacing.Add(sample, counts, dropped, repeated);
     }
 
     /// <summary>App GPU time (ms), or 0: the display provider's, else <c>FrameTimingManager</c>'s, which needs the

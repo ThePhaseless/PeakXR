@@ -12,7 +12,7 @@ namespace PeakXR.Render;
 /// Sets the headset's foveation level and gaze flag (<c>Render.Foveation</c>, <c>Render.FoveationEyeTracked</c>) on the
 /// XR display: level 0..1 and <c>FoveatedRenderingFlags.GazeAllowed</c>, as in Unity OpenXR's foveatedrendering.md. It
 /// waits 3 frames after VR starts so the provider has made its swapchains, and applies again when the eye buffers are
-/// reallocated (RenderScale, MSAA, adaptive quality), since new swapchains may come without the level. URP foveates a
+/// reallocated (RenderScale, MSAA), since new swapchains may come without the level. URP foveates a
 /// pass when its <c>foveatedRenderingInfo</c> is set and caps are not None
 /// (<c>ScriptableRenderer.BeginRenderGraphXRRendering</c>), so the log counts those passes once per apply. That proves
 /// the plumbing, not the picture: whether the edge is coarser, or the centre is blurred as UUM-96799 saw on Vulkan, and

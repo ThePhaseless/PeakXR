@@ -413,7 +413,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>The rig-head fade sphere's name (<see cref="FadeSphere.Attach"/>).</summary>
     const string FadeName = "PeakXR_Fade";
 
-    // Half black: full black would land what waits for black (adaptive quality's resize), as vr.480 does
+    // Half black: a full fade to black is a fade other code waits for, and this step's fade is not one, as in vr.480
     const float OverlayFade = 0.5f;
 
     /// <summary>vr.247's probe texture side in pixels: the face and hats span about 40-60 px at 1.5 m.</summary>

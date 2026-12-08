@@ -185,7 +185,7 @@ internal sealed partial class SelfTestRunner
         return $"{hidden.Count} avatar renderers hidden";
     }
 
-    /// <summary>The first problem among reads meant to be compared. Adaptive quality can land between two reads, and
+    /// <summary>The first problem among reads meant to be compared. A RenderScale change can land between two reads, and
     /// images of two sizes would compare as equal.</summary>
     static string ReadsProblem(params EyeImages[] reads)
     {
@@ -222,8 +222,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// Waits for no fade to be asked for or drawn and for the eye model's first still stand to have landed, a
     /// fail by name past <see cref="EyeSettleSeconds"/>. That landing blinks and moves the view by up to 0.25 m (#5:
-    /// <c>applied inside a fade</c> 0.11 s after vr.470, in vr.480's first reads, the floor at 21 of 255). A later blink
-    /// (adaptive quality) is <see cref="ReadEyes"/>'s to skip.
+    /// <c>applied inside a fade</c> 0.11 s after vr.470, in vr.480's first reads, the floor at 21 of 255). A later fade
+    /// is <see cref="ReadEyes"/>'s to skip.
     /// </summary>
     IEnumerator EyesSettled()
     {
@@ -304,7 +304,7 @@ internal sealed partial class SelfTestRunner
         FreezeWorld();
         yield return Frames(3);
 
-        // Half black: full black would land what waits for black (adaptive quality's resize).
+        // Half black: a full fade to black is a fade other code waits for, and this step's fade is not one.
         VRFade.Set(this, 0.5f);
         OnRestore(() => VRFade.Clear(this));
         yield return Until(() => FadeView.Alpha > FadedAbove, 1f, "the step's own fade never drew");
@@ -493,7 +493,7 @@ internal sealed partial class SelfTestRunner
             );
             // The head's axis in this eye gives the row. The hole's chord is centred on any row through it, so a band
             // around that row survives a flipped readback, which this one is, and a median over it survives scene detail.
-            // Pixels come from the measured viewport: adaptive quality rescales the eye, and a target can outgrow it.
+            // Pixels come from the measured viewport: Render.RenderScale sizes the eye, and a target can outgrow it.
             Vector3 axis = view.MultiplyVector(cam.transform.forward);
             float axisY = axis.y / -axis.z;
             int band = Mathf.RoundToInt(HoleBandTan / (top - bottom) * viewport.height);

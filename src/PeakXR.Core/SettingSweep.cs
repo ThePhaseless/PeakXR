@@ -58,12 +58,6 @@ public static class SettingSweep
             case "RenderScale":
             case "MSAA":
             case "Antialiasing":
-            case "DynamicResolution":
-            case "DynamicResolutionMin":
-            case "AdaptiveQuality":
-            case "AdaptiveQualityMin":
-            case "AdaptiveQualityTarget":
-            case "AdaptiveQualityBlinkSeconds":
             case "Foveation":
             case "FoveationEyeTracked":
             case "FrameTimingLogSeconds":
