@@ -1300,7 +1300,7 @@ public partial class AvatarPoseDriver
                 && probes
                 && ItemFollow.WarpSeenClear(
                     itemBlocked,
-                    BoxInMap(item, body.position, body.rotation)
+                    MapInBox(item, body.position, body.rotation) != null
                 )
                 && !PlaceBlocked(left, PlaceCentre(item, body.position, body.rotation), item),
             Time.time - Owner.timeLastWarped
@@ -1829,10 +1829,11 @@ public partial class AvatarPoseDriver
         return null;
     }
 
-    /// <summary>The probe box of <paramref name="item"/> on (<paramref name="pos"/>, <paramref name="rot"/>) overlaps a map
-    /// collider not its own. No <see cref="RealShapeIn"/> narrow phase: ComputePenetration read a torch through both
-    /// faces of a thin concave shell out of it from tick to tick (b47 rc2 and rc4, #295), so a warp latch asks this.</summary>
-    private bool BoxInMap(Item item, Vector3 pos, Quaternion rot)
+    /// <summary>The first map collider, not <paramref name="item"/>'s own, its probe box on (<paramref name="pos"/>,
+    /// <paramref name="rot"/>) overlaps, else null. No <see cref="RealShapeIn"/> narrow phase: ComputePenetration read a
+    /// torch through both faces of a thin concave shell out of it from tick to tick (b47 rc2 and rc4, #295), so the warp
+    /// latch and a warp-landed item's place ask this.</summary>
+    private Collider MapInBox(Item item, Vector3 pos, Quaternion rot)
     {
         ProbeBox(item, pos, rot, out var centre, out var half);
         int n = Physics.OverlapBoxNonAlloc(
@@ -1846,16 +1847,20 @@ public partial class AvatarPoseDriver
         for (int i = 0; i < n; i++)
         {
             if (!ProbeOverlaps[i].transform.IsChildOf(item.transform))
-                return true;
+                return ProbeOverlaps[i];
         }
-        return false;
+        return null;
     }
 
     /// <summary><see cref="PlaceClear"/> for the Place exits, naming what shuts the place at most once a second
     /// (local): that refusal was silent (#295).</summary>
     private bool PlaceOpen(Item item, Vector3 target, Quaternion targetRot)
     {
-        var shut = PlaceBlocker(item, target, targetRot);
+        // Landed by a warp, its place's box too: the own-shape test read a place through the shell as clear a tick
+        // after it read it in, and the exit put the torch there, still through the shell (b47 rc2 9922, rc4 10047).
+        var shut = warpLanded ? MapInBox(item, target, targetRot) : null;
+        if (shut == null)
+            shut = PlaceBlocker(item, target, targetRot);
         if (shut == null)
             return true;
         if (Owner.IsLocal && Time.time - placeShutLoggedAt >= 1f)
