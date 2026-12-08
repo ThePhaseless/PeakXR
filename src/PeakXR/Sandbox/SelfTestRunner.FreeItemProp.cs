@@ -1100,12 +1100,10 @@ internal sealed partial class SelfTestRunner
                 );
                 Physics.SyncTransforms();
                 shellCol = shell.GetComponent<MeshCollider>();
-                if (
-                    shellCol == null
-                    || !Penetrates(item, shellCol)
-                    || Touches(shell, HelperFunctions.CharacterMask)
-                )
-                    harness9 = "the shell's twin misses the torch's top or touches the holder";
+                if (shellCol == null || !Penetrates(item, shellCol))
+                    harness9 = "the shell's twin misses the torch's top";
+                else if (Touches(shell, HelperFunctions.CharacterMask))
+                    harness9 = "the shell's twin touches the holder";
                 else
                 {
                     // Left first, then right: level ground 0.8 m away, the torch's and the shell's landing boxes clear.
@@ -1184,7 +1182,7 @@ internal sealed partial class SelfTestRunner
             trace9 = float.IsNaN(lastIn9)
                 ? "never in the shell after the warp"
                 : F(
-                    $"in the shell last {lastIn9:0.00} s after the warp, out from {(float.IsNaN(out9) ? "never" : F($"{out9:0.00} s"))}, {(item != null ? Vector3.Distance(item.Center(), in9) : float.NaN):0.000} m from where it last was in it"
+                    $"in the shell last {lastIn9:0.00} s after the warp, out from {(float.IsNaN(out9) ? "never" : F($"{out9:0.00} s"))}, moved {(item != null ? item.Center() - in9 : Vector3.zero):F3} m since (world)"
                 );
             if (item == null || driver.HeldReleased || !Penetrates(item, shellCol))
                 harness9 = F(
