@@ -1174,6 +1174,16 @@ internal sealed partial class SelfTestRunner
                 || (Now - warpAt < 4.3f && (c.warping || Time.time - c.timeLastWarped <= 1.2f))
             )
             {
+                if (item != null && Penetrates(item, shellCol))
+                {
+                    lastIn9 = Now - warpAt;
+                    in9 = item.Center();
+                }
+                else if (!float.IsNaN(lastIn9) && float.IsNaN(out9))
+                    out9 = Now - warpAt;
+                yield return null;
+                // After the frame, before this frame's shell read: lastIn9 holds the frames before the snap, and a
+                // snap in the loop's last frame is still seen.
                 if (driver.SnapCount != snapsSeen9)
                 {
                     snapsSeen9 = driver.SnapCount;
@@ -1185,14 +1195,6 @@ internal sealed partial class SelfTestRunner
                     )
                         fix9 = Now - warpAt;
                 }
-                if (item != null && Penetrates(item, shellCol))
-                {
-                    lastIn9 = Now - warpAt;
-                    in9 = item.Center();
-                }
-                else if (!float.IsNaN(lastIn9) && float.IsNaN(out9))
-                    out9 = Now - warpAt;
-                yield return null;
             }
             trace9 = float.IsNaN(lastIn9)
                 ? "never in the shell after the warp"
