@@ -811,6 +811,27 @@ public class ItemFollowTests
     }
 
     [Fact]
+    public void AWarpLandedItemIsSeenClearOnlyFreeAndOutOfTheMap()
+    {
+        // #295 b46 w6, b47 rc3: held back at any room (behind the shell, or pressed on a face its box starts in) is
+        // not clear, so the latch stays and the item still leaves through its place.
+        Assert.False(ItemFollow.WarpSeenClear(itemBlocked: true, boxInMap: false));
+        Assert.False(ItemFollow.WarpSeenClear(itemBlocked: true, boxInMap: true));
+        // b47 rc2 9924: through the shell's two faces, read not held back (its own shape test missed the shell) while
+        // its box still starts in it.
+        Assert.False(ItemFollow.WarpSeenClear(itemBlocked: false, boxInMap: true));
+        Assert.True(ItemFollow.WarpSeenClear(itemBlocked: false, boxInMap: false));
+        Assert.True(
+            ItemFollow.WarpLanded(
+                landed: true,
+                warped: false,
+                seenClear: ItemFollow.WarpSeenClear(itemBlocked: true, boxInMap: false),
+                sinceWarp: 1.2f
+            )
+        );
+    }
+
+    [Fact]
     public void AnItemAWarpLandedIsProbedWithItsHandOnItsController()
     {
         // #295: the warp moved the hand with the item, so no lag ever asks.

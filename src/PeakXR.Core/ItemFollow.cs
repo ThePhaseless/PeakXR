@@ -238,6 +238,14 @@ public static class ItemFollow
     public static bool WarpLanded(bool landed, bool warped, bool seenClear, float sinceWarp) =>
         warped || (landed && !seenClear && sinceWarp < WarpLandedFor);
 
+    /// <summary>A probe sees a warp-landed item clear for <see cref="WarpLanded"/>: nothing holds it back on its way to
+    /// its place (<paramref name="itemBlocked"/> false) and its probe box starts in nothing of the map
+    /// (<paramref name="boxInMap"/> false). A held-back read is never clear, whatever room the sweep left: behind the
+    /// shell's face, or pressed on a face its box starts in, it let the latch go with the torch still there (b46 w6,
+    /// b47 rc3, #295). The box asks no own-shape test: through both faces of a thin concave shell, ComputePenetration
+    /// read the torch out of it from tick to tick (b47 rc2, rc4).</summary>
+    public static bool WarpSeenClear(bool itemBlocked, bool boxInMap) => !itemBlocked && !boxInMap;
+
     /// <summary>How long after a warp its latch (<see cref="WarpLanded"/>) can last: vr.509 case 9 opens the place
     /// about 1.3 s after the warp and wants the item back within 1 s.</summary>
     public const float WarpLandedFor = 5f;

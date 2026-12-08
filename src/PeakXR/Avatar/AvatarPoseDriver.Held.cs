@@ -455,8 +455,9 @@ public partial class AvatarPoseDriver
 
     /// <summary>A warp moved the held item with its colliders off and no probe after the warp window has seen it
     /// clear since (Core <see cref="ItemFollow.WarpLanded"/>): its only way out is its place (#295).</summary>
-    // shortcut: an item that never reads clear (behind a thin map collider it never went into, or in ground at its own
-    // pose, a Glider) stays latched until ItemFollow.WarpLandedFor runs out; shorten it if such an item is seen to hang.
+    // shortcut: an item that never reads clear (behind a thin map collider it never went into, in ground at its own
+    // pose, a Glider, or one whose box corners graze a face beside it, vr.87's torch at the cannon) stays latched until
+    // ItemFollow.WarpLandedFor runs out; shorten it if such an item is seen to hang or to leave through its place late.
     private bool warpLanded;
 
     /// <summary>Where the held item, as it lies now, puts the <paramref name="left"/> hand bone on its grip, while that
@@ -1286,18 +1287,20 @@ public partial class AvatarPoseDriver
         // A warp drops the item wherever it lands, colliders back on (Character.cs:1934-1940, 1966-1975,
         // 1994-2000): sunk in the cannon's hull, vr.87's torch was kept until the hand pulled 0.5 m away for 0.9 s
         // (b41 g1). Landed, it counts as shut in, as an item inside a closed shape. Read after the warp window only:
-        // its colliders are off for part of it and its place is stale until the view follows. On its place
-        // ItemHeldBack reads nothing (dist < 1e-3), so there the place itself must be clear.
+        // its colliders are off for part of it and its place is stale until the view follows. Seen clear only free
+        // of the map (Core ItemFollow.WarpSeenClear): a held-back read with room left (b46 w6), or one whose own-shape
+        // test missed a face its box starts in (b47 rc2/rc3), let the latch go with the torch still through the shell.
+        // The box test also covers the item on its place, where ItemHeldBack reads nothing (dist < 1e-3).
+        bool wasLanded = warpLanded;
         warpLanded = ItemFollow.WarpLanded(
             warpLanded,
             Warped,
             warpLanded
                 && !Warped
                 && probes
-                && !(itemBlocked && heldBackRoom <= 0f)
-                && (
-                    HeldItemGap > ItemFollow.ProbeSkin
-                    || PlaceBlocker(item, target, targetRot) == null
+                && ItemFollow.WarpSeenClear(
+                    itemBlocked,
+                    BoxInMap(item, body.position, body.rotation)
                 )
                 && !PlaceBlocked(left, PlaceCentre(item, body.position, body.rotation), item),
             Time.time - Owner.timeLastWarped
@@ -1311,6 +1314,16 @@ public partial class AvatarPoseDriver
         weldCtrlBone = ctrlBone;
         weldTarget = target;
         weldTargetRot = targetRot;
+        // Once per warp: what the probe read when the latch let go, so a rig run shows the clearing tick (#295 b47 rc3).
+        if (wasLanded && !warpLanded && Owner.IsLocal)
+        {
+            float since = Time.time - Owner.timeLastWarped;
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] {item.name} no longer landed by a warp {since:0.00} s after it ({(since >= ItemFollow.WarpLandedFor ? "time cap" : "seen clear")}), room {heldBackRoom:0.000}, item {HeldItemGap:0.00} m from its place; {WeldWhy()}"
+                )
+            );
+        }
         // A welded item inside a closed shape, or one a warp left in or behind a prop, goes to its clear place by the
         // free carry's Place exit this tick (#295 gap 1); the keep stays when that place is shut (#124). Only inside:
         // one the weld presses into a wall reads as in the map too, and letting it go jumped vr.246's apple off its
@@ -1814,6 +1827,28 @@ public partial class AvatarPoseDriver
                 return ProbeOverlaps[i];
         }
         return null;
+    }
+
+    /// <summary>The probe box of <paramref name="item"/> on (<paramref name="pos"/>, <paramref name="rot"/>) overlaps a map
+    /// collider not its own. No <see cref="RealShapeIn"/> narrow phase: ComputePenetration read a torch through both
+    /// faces of a thin concave shell out of it from tick to tick (b47 rc2 and rc4, #295), so a warp latch asks this.</summary>
+    private bool BoxInMap(Item item, Vector3 pos, Quaternion rot)
+    {
+        ProbeBox(item, pos, rot, out var centre, out var half);
+        int n = Physics.OverlapBoxNonAlloc(
+            centre,
+            half,
+            ProbeOverlaps,
+            rot,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        for (int i = 0; i < n; i++)
+        {
+            if (!ProbeOverlaps[i].transform.IsChildOf(item.transform))
+                return true;
+        }
+        return false;
     }
 
     /// <summary><see cref="PlaceClear"/> for the Place exits, naming what shuts the place at most once a second
