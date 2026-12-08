@@ -697,7 +697,7 @@ internal sealed partial class SelfTestRunner
             "vr.315-noise-floor",
             true,
             F(
-                $"{label}, the head still, three 1 s windows (max / mean): I15 root off the pieces {MaxMean(windows, w => w.RootOffPieces)} m, I17 debt jump {MaxMean(windows, w => Mathf.Max(w.DebtJumpTurn, w.DebtJumpOther))} m, I1 view step {MaxMean(windows, w => w.ViewStepMost)} m, I1-height gap {MaxMean(windows, w => w.HeightGapMost)} m, I1-height excess {MaxMean(windows, w => w.HeightExcessMost)} m, I3 eyes {MaxMean(windows, w => w.EyesOffMost)} m, {judged} judged frames, fps {MaxMean(windows, w => w.Fps, "0")} (longest frame {MaxMean(windows, w => w.FrameMost * 1000f, "0.0")} ms)"
+                $"{label}, the head still, three 1 s windows (max / mean): I15 root off the pieces {MaxMean(windows, w => w.RootOffPieces)} m, per frame against the drawn pieces {MaxMean(windows, w => w.RootOffPiecesMost)} m, I17 debt jump {MaxMean(windows, w => Mathf.Max(w.DebtJumpTurn, w.DebtJumpOther))} m, I1 view step {MaxMean(windows, w => w.ViewStepMost)} m, I1-height gap {MaxMean(windows, w => w.HeightGapMost)} m, I1-height excess {MaxMean(windows, w => w.HeightExcessMost)} m, I3 eyes {MaxMean(windows, w => w.EyesOffMost)} m, {judged} judged frames, fps {MaxMean(windows, w => w.Fps, "0")} (longest frame {MaxMean(windows, w => w.FrameMost * 1000f, "0.0")} ms)"
             ),
             "record only",
             fails,

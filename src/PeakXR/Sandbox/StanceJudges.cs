@@ -160,18 +160,11 @@ internal static class StanceJudges
     // The limits the noise floor covers (vr.315-noise-floor measures each with the head still, with its fps). Each
     // keeps its starting value and is raised only to 1.5 x the largest floor a measuring run reads, never lowered.
 
-    /// <summary>I15: the drawn root's travel past the pivot's applied pieces after a snap (m). I15's starting value; a
-    /// still head's root drift is its floor (<see cref="StanceWindow.RootOffPieces"/>).</summary>
+    /// <summary>I15: the drawn root's travel past the pivot's pieces (m). After a snap, past the applied pieces on the
+    /// last frame (<see cref="StanceWindow.RootOffPieces"/>); through a smooth turn, at every frame past the pieces as
+    /// drawn (<see cref="StanceWindow.RootOffPiecesMost"/>). I15's starting value; a still head's reading of each is its
+    /// floor.</summary>
     internal const float I15OffPieces = 0.01f;
-
-    /// <summary>I15 on a smooth turn: how far over the turn's own root speed (<see cref="BodyPivot.RigSpeed"/>, the
-    /// root's arm from the head times the rate) the drawn root's fastest 0.1 s may read (m/s). On a level stand it
-    /// read 0.03-0.07 over (0.36 and 0.38 at 60 deg/s, 0.86-0.89 at 150, #205): the turn's steps are whole frames.</summary>
-    internal const float I15TurnSpeedMargin = 0.1f;
-
-    /// <summary>The longest root arm from the head (m) the smooth turn's own speed is taken from: the level stand reads
-    /// 0.314 m, so a stance that read longer (a debt, a stale pivot basis) cannot loosen I15 past this.</summary>
-    internal const float I15TurnArmMost = 0.4f;
 
     /// <summary>I15: the drawn root's travel through a 180 degree snap (m), its starting value.</summary>
     internal const float I15HalfTurn = 0.9f;

@@ -267,14 +267,6 @@ internal sealed partial class SelfTestRunner
             var whole = StanceSampler.Open();
             var judged = StanceSampler.Open();
             float took = float.NaN;
-            // The turn's own root speed, from the stance the pivot reads before it starts.
-            var basis = RigDriver.Pivot;
-            float own = basis.Valid
-                ? Mathf.Min(
-                    BodyPivot.RigSpeed(rate, basis.Root, basis.Head, basis.Debt, basis.Start),
-                    StanceJudges.I15TurnArmMost * rate * Mathf.Deg2Rad
-                )
-                : float.NaN;
             if (rate <= 0f)
                 yield return Snap(c, rig, degrees, t => took = t, trace: false);
             else
@@ -305,16 +297,18 @@ internal sealed partial class SelfTestRunner
             }
             else
             {
-                // A turn about the head moves the root at its arm times the rate, so the limit starts there (#205).
-                float most = own + StanceJudges.I15TurnSpeedMargin;
+                // A smooth turn moves the root by the pivot's pieces: each physics step's RigShift for the rig turn it counted. A long
+                // frame turns the rig its whole span at once and lands as one lump, which a speed against arm x rate read as a slide
+                // (b35: 0.45 and 1.12 m/s with the root 0.002-0.004 m off its pieces). So I15 bounds the root's offset from its drawn
+                // pieces at every frame, I5's measure, with the snap's limit (#205).
                 StanceJudges.Judge(
                     "I15",
-                    judged.RootSpeedMost <= most,
+                    judged.RootOffPiecesMost <= StanceJudges.I15OffPieces && judged.Dropped < 0.01f,
                     F(
-                        $"{name}: the drawn root moved {judged.RootSpeedMost:0.00} m/s over 0.1 s, the turn's own speed {own:0.00} m/s"
+                        $"{name}: the drawn root at most {judged.RootOffPiecesMost:0.000} m off {judged.Pieces} pivot pieces as drawn ({judged.PieceTravel:0.000} m), the ledger dropped {judged.Dropped:0.000} m; its fastest 0.1 s {judged.RootSpeedMost:0.00} m/s, longest frame {judged.FrameMost * 1000f:0} ms"
                     ),
                     F(
-                        $"{most:0.00} m/s ({StanceJudges.I15TurnSpeedMargin:0.0} over the turn's own, its arm at most {StanceJudges.I15TurnArmMost:0.0} m)"
+                        $"{StanceJudges.I15OffPieces:0.000} m off the pieces at every frame, 0.01 m dropped"
                     ),
                     fails,
                     notes,
