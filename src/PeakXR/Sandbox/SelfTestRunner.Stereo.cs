@@ -224,8 +224,9 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>vr.279: the perf line ran (PlayerLoop markers measure frames, main-thread busy time fits in the frame),
-    /// the frame is not capped or vsynced by us, and idle pacing is off while the headset shows the game.</summary>
+    /// <summary>vr.279: the perf line ran (PlayerLoop markers measure frames, main-thread busy time fits in the frame,
+    /// the window measured the controller sample age), the frame is not capped or vsynced by us, and idle pacing is
+    /// off while the headset shows the game.</summary>
     IEnumerator PerfProbeCheck()
     {
         if (!(RenderFixesFeature.PerfLogSeconds.Value > 0f))
@@ -249,6 +250,10 @@ internal sealed partial class SelfTestRunner
                 FormattableString.Invariant(
                     $"main busy {PerfProbe.WindowBusyMs:0.00} ms does not fit the {PerfProbe.WindowFrameMs:0.00} ms frame"
                 )
+            );
+        else if (PerfProbe.WindowAgeFrames == 0)
+            Fail(
+                "the perf line measured no controller sample age (sampler stamp or the rig's before-render call missing)"
             );
         else if (RenderDriver.IdlePacing)
             Fail("idle pacing runs while the headset shows the game");

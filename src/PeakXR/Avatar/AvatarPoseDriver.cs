@@ -145,4 +145,26 @@ public partial class AvatarPoseDriver : MonoBehaviour
         PoseHeading = heading;
         LastPoseTime = Time.time;
     }
+
+    /// <summary>Moves the <paramref name="left"/> hand of <see cref="Pose"/> to a newer tracked pose (world space,
+    /// the same frame as the build), if the pose has that hand. The rest stays as built: the hip, look and heading
+    /// still frame it, and <see cref="LastPoseTime"/> stays the build's, so a pose whose builds stop still goes stale
+    /// (<see cref="SetPose"/> would keep it fresh forever).</summary>
+    internal void MoveHand(bool left, Vector3 position, Quaternion rotation)
+    {
+        var pose = Pose;
+        if (left && pose.HasLeftHand)
+        {
+            pose.LeftHandPosition = position;
+            pose.LeftHandRotation = rotation;
+        }
+        else if (!left && pose.HasRightHand)
+        {
+            pose.RightHandPosition = position;
+            pose.RightHandRotation = rotation;
+        }
+        else
+            return;
+        Pose = pose;
+    }
 }

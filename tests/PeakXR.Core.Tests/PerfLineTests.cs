@@ -22,19 +22,54 @@ public class PerfLineTests
     }
 
     [Theory]
-    [InlineData(11.0f, 9f, 8f, 11.11f, FrameBound.OnRate)]
-    [InlineData(18.2f, 16.8f, 9f, 11.11f, FrameBound.MainThread)] // the 55 fps report if the main thread is the cost
-    [InlineData(18.2f, 6f, 17f, 11.11f, FrameBound.Gpu)]
-    [InlineData(18.2f, 12f, 15f, 11.11f, FrameBound.Gpu)] // both over: the larger names it
-    [InlineData(18.2f, 15f, 12f, 11.11f, FrameBound.MainThread)]
-    [InlineData(18.2f, 6f, 7f, 11.11f, FrameBound.Waiting)] // nothing saturated: render thread, compositor or present
-    [InlineData(18.2f, 6f, -1f, 11.11f, FrameBound.Waiting)] // no GPU time: still not the main thread
-    [InlineData(18.2f, 6f, 7f, 0f, FrameBound.Unknown)] // no headset rate
+    [InlineData(11.0f, 9f, 8f, 11.11f, false, FrameBound.OnRate)]
+    [InlineData(18.2f, 16.8f, 9f, 11.11f, false, FrameBound.MainThread)] // the 55 fps report if the main thread is the cost
+    [InlineData(18.2f, 6f, 17f, 11.11f, false, FrameBound.Gpu)]
+    [InlineData(18.2f, 12f, 15f, 11.11f, false, FrameBound.Gpu)] // both over: the larger names it
+    [InlineData(18.2f, 15f, 12f, 11.11f, false, FrameBound.MainThread)]
+    [InlineData(18.2f, 6f, 7f, 11.11f, false, FrameBound.Waiting)] // nothing saturated: render thread, compositor or present
+    [InlineData(18.2f, 6f, -1f, 11.11f, false, FrameBound.Waiting)] // no GPU time: still not the main thread
+    [InlineData(18.2f, 6f, 7f, 0f, false, FrameBound.Unknown)] // no headset rate
+    [InlineData(20.00f, 19.71f, 13.07f, 13.89f, true, FrameBound.WaitInBusy)] // b26 n1 line, Direct3D11 under Proton (#306)
+    [InlineData(20.00f, 19.71f, 13.07f, 13.89f, false, FrameBound.MainThread)] // off D3D11 the same numbers keep today's verdict
+    [InlineData(13.5f, 13.4f, 6f, 13.89f, true, FrameBound.OnRate)] // on rate needs no busy split
+    [InlineData(18.2f, 6f, 7f, 0f, true, FrameBound.Unknown)]
     public void NamesWhereTheFrameGoes(
         float frame,
         float main,
         float gpu,
         float budget,
+        bool waitInBusy,
         FrameBound bound
-    ) => Assert.Equal(bound, PerfLine.Judge(frame, main, gpu, budget));
+    ) => Assert.Equal(bound, PerfLine.Judge(frame, main, gpu, budget, waitInBusy));
+
+    [Fact]
+    public void NamesTheD3D11VerdictAsNotJudged() =>
+        Assert.StartsWith(
+            "not judged on D3D11",
+            PerfLine.Name(FrameBound.WaitInBusy),
+            StringComparison.Ordinal
+        );
+
+    [Fact]
+    public void FourArgumentJudgeKeepsTodaysVerdict() =>
+        Assert.Equal(FrameBound.MainThread, PerfLine.Judge(20.00f, 19.71f, 13.07f, 13.89f));
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.05f)] // below Unity's Quaternion.Angle floor
+    [InlineData(0.1f)]
+    [InlineData(1f)]
+    [InlineData(90f)]
+    [InlineData(179f)]
+    [InlineData(179.9f)] // asin is ill conditioned here
+    public void TurnDegreesIsExactForQAndMinusQ(float deg)
+    {
+        var q = Quaternion.CreateFromAxisAngle(
+            Vector3.Normalize(new Vector3(0.3f, 1f, -0.2f)),
+            deg * MathF.PI / 180f
+        );
+        Assert.Equal(deg, PerfLine.TurnDegrees(q), 1e-3f);
+        Assert.Equal(deg, PerfLine.TurnDegrees(-q), 1e-3f);
+    }
 }

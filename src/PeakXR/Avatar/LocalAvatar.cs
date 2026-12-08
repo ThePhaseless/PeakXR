@@ -9,7 +9,10 @@ namespace PeakXR.Avatar;
 /// Builds the local VR player's <see cref="AvatarPose"/> from <see cref="VRRig"/> and <see cref="VRInput"/> every
 /// frame and feeds the character's <see cref="AvatarPoseDriver"/>. It builds in <see cref="RigDriver.ViewPlaced"/>,
 /// so it reads this frame's rig and stance whatever Unity does with <c>DefaultExecutionOrder</c> on runtime-loaded
-/// types (#169 F13); the driver applies the pose on the next physics tick like any other character's pose.
+/// types (#169 F13); the driver applies the pose on the next physics ticks like any other character's pose.
+/// Those ticks run after the next frame's controller sample, so after each sample the pose's hands move to it
+/// (<see cref="RefreshHands"/>), still framed by the build's origin, hip, look and warp lead: the arm IK, the held
+/// item, the two-hand grip and the net pose follow the newest sample, a frame sooner (#308).
 /// While the view is detached from the body (third person, spectate, cutscene) the controllers are near the view,
 /// metres from the body, so the head and hands hold their last tracked place on the body instead (for the local IK
 /// and for peers alike).
@@ -17,7 +20,9 @@ namespace PeakXR.Avatar;
 internal sealed class LocalAvatar : MonoBehaviour
 {
     private static readonly System.Action BuildAction = BuildLocal;
+    private static readonly System.Action RefreshAction = RefreshHands;
     private static bool hooked;
+    private static bool hookedSample;
     private static Character builtFor;
     private static int loggedBuildErrors;
     private static LocalAvatar builder;
@@ -29,6 +34,10 @@ internal sealed class LocalAvatar : MonoBehaviour
     private readonly ItemHoldInfo hold = new();
     private string lastBodyMode;
     private bool lastActive;
+
+    /// <summary>The warp lead the last build took out of the rig's hands (<see cref="BuildPose"/>), taken out of the
+    /// refreshed hands too.</summary>
+    private Vector3 builtLead;
 
     /// <summary>The W/Character shader's first-person ghost (HideTheBody.cs:31).</summary>
     private static readonly int BodyGhostId = Shader.PropertyToID("_VertexGhost");
@@ -148,9 +157,19 @@ internal sealed class LocalAvatar : MonoBehaviour
         RigDriver.ViewPlaced += BuildAction;
     }
 
-    /// <summary>Builds the pose of the local character's builder; the lookup is cached per character, and retried
+    /// <summary>Subscribes <see cref="RefreshHands"/> to the sampler once. Not in <see cref="HookViewPlaced"/>, which
+    /// the self-test's stance sampler also calls.</summary>
+    private static void HookSample()
+    {
+        if (hookedSample)
+            return;
+        hookedSample = true;
+        XRInput.XRInputSampler.HookAfterSample<AvatarFeature>(RefreshAction);
+    }
+
+    /// <summary>The local character's active builder, or null; the lookup is cached per character, and retried
     /// while it finds none (Character.Start adds the builder after the character is already the local one).</summary>
-    private static void BuildLocal()
+    private static LocalAvatar LocalBuilder()
     {
         var c = Character.localCharacter;
         if (c != builtFor || builder == null)
@@ -158,11 +177,18 @@ internal sealed class LocalAvatar : MonoBehaviour
             builtFor = c;
             builder = c != null ? c.GetComponent<LocalAvatar>() : null;
         }
-        if (builder == null || !builder.isActiveAndEnabled)
+        return builder != null && builder.isActiveAndEnabled ? builder : null;
+    }
+
+    /// <summary>Builds the pose of the local character's builder.</summary>
+    private static void BuildLocal()
+    {
+        var b = LocalBuilder();
+        if (b == null)
             return;
         try
         {
-            builder.BuildPose();
+            b.BuildPose();
         }
         catch (System.Exception e)
         {
@@ -176,6 +202,29 @@ internal sealed class LocalAvatar : MonoBehaviour
     {
         character = GetComponent<Character>();
         HookViewPlaced();
+        HookSample();
+    }
+
+    /// <summary>After each controller sample (EarlyUpdate, before the frame's physics ticks): the built pose's hands
+    /// move to the newest sample through the rig origin the pose was built in, net of the build's warp lead. Only on
+    /// the body: detached, the pose holds the hands on the body (<see cref="HoldHandsOnBody"/>).</summary>
+    private static void RefreshHands()
+    {
+        if (!VRSession.Active || !RigDriver.ViewOnBody)
+            return;
+        var b = LocalBuilder();
+        if (b != null)
+            b.MoveHandsToSample();
+    }
+
+    private void MoveHandsToSample()
+    {
+        if (driver == null || !driver.HasFreshPose || character != Character.localCharacter)
+            return;
+        if (RigDriver.TrackedHand(true, out var p, out var r))
+            driver.MoveHand(true, p - builtLead, r);
+        if (RigDriver.TrackedHand(false, out p, out r))
+            driver.MoveHand(false, p - builtLead, r);
     }
 
     private void LateUpdate() =>
@@ -210,6 +259,7 @@ internal sealed class LocalAvatar : MonoBehaviour
         // the player holds them; left in, every physics step on this pose (five in a 100 ms frame, with the ragdoll's
         // colliders off from :1933) pulled the arms to the target and could leave one folded behind the back (#297).
         var lead = character.VirtualCenter - character.Center;
+        builtLead = lead;
         if (VRInput.HeadTracked)
         {
             pose.HasHead = true;

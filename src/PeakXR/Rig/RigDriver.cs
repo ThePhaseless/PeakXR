@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.VR;
 using PeakXR.XR;
 using PeakXR.XRInput;
@@ -317,6 +318,11 @@ internal sealed class RigDriver : MonoBehaviour
 
     private VRRig rig;
     private bool headTracked;
+
+    // The late HMD read's change to the frame-start sample, for the perf line (#307).
+    private bool lateHeadRead;
+    private Vector3 lateHeadMove;
+    private Quaternion lateHeadTurn = Quaternion.identity;
 
     private MainCamera boundMain;
     private Camera boundCam;
@@ -669,6 +675,7 @@ internal sealed class RigDriver : MonoBehaviour
         UpdateHead();
         if (!fallbackActive && boundCam != null)
             boundCam.transform.SetPositionAndRotation(EyePosition(), rig.Head.rotation);
+        PerfProbe.NoteBeforeRender(lateHeadRead, lateHeadMove, lateHeadTurn);
     }
 
     private Vector3 EyePosition() => headBlocked ? blockedEye : rig.Head.position;
@@ -724,6 +731,7 @@ internal sealed class RigDriver : MonoBehaviour
     private void UpdateHead()
     {
         headTracked = VRInput.HeadTracked;
+        lateHeadRead = false;
         if (!headTracked)
             return;
         // VRInput is the head (a self-test may script it: vr.45 leans, vr.40 crouches); the late read adds only the
@@ -732,8 +740,13 @@ internal sealed class RigDriver : MonoBehaviour
         var r = VRInput.HeadRotation;
         if (devices.TryGetHead(out var late, out var lateRotation))
         {
-            p += late - XRInputSampler.SampledHeadPosition;
-            r *= Quaternion.Inverse(XRInputSampler.SampledHeadRotation) * lateRotation;
+            var move = late - XRInputSampler.SampledHeadPosition;
+            var turn = Quaternion.Inverse(XRInputSampler.SampledHeadRotation) * lateRotation;
+            p += move;
+            r *= turn;
+            lateHeadRead = true;
+            lateHeadMove = move;
+            lateHeadTurn = turn;
         }
         rig.Head.SetLocalPositionAndRotation(p, r);
     }
@@ -754,6 +767,26 @@ internal sealed class RigDriver : MonoBehaviour
         var drop = new Vector3(0f, SeatedReachY(h.Position.y) - h.Position.y, 0f);
         grip.SetLocalPositionAndRotation(h.Position + drop, h.Rotation);
         aim.SetLocalPositionAndRotation(h.AimPosition + drop, h.AimRotation);
+    }
+
+    /// <summary>The world pose <see cref="UpdateHand"/> would give the <paramref name="left"/> grip from the newest
+    /// <see cref="VRInput"/> sample, through the origin as it stands now, without moving any transform: the avatar
+    /// refreshes its pose's hands from it after each sample (EarlyUpdate), so the physics ticks before this frame's
+    /// LateUpdate read the newest controller sample while every reader of the rig hands keeps the frame's (#308).
+    /// False with no enabled rig or an untracked hand.</summary>
+    internal static bool TrackedHand(bool left, out Vector3 position, out Quaternion rotation)
+    {
+        position = default;
+        rotation = Quaternion.identity;
+        ref var h = ref VRInput.Hand(left);
+        if (instance == null || !instance.enabled || instance.rig == null || !h.Tracked)
+            return false;
+        var p = h.Position;
+        p.y = instance.SeatedReachY(p.y);
+        var origin = instance.rig.Origin;
+        position = origin.TransformPoint(p);
+        rotation = origin.rotation * h.Rotation;
+        return true;
     }
 
     /// <summary>Tracking-space hand Y after the seated reach gain (identity standing, at gain 1 or outside VR).</summary>

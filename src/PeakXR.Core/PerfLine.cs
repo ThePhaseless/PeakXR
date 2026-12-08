@@ -20,6 +20,10 @@ public enum FrameBound
 
     /// <summary>No headset rate to judge against.</summary>
     Unknown,
+
+    /// <summary>The frame is over budget on a graphics API whose runtime frame wait lands inside main busy (D3D11), so
+    /// main thread, GPU and waiting can't be told apart.</summary>
+    WaitInBusy,
 }
 
 /// <summary>
@@ -33,12 +37,22 @@ public static class PerfLine
     /// <summary>A frame up to this share over the budget still counts as on rate (averages carry the odd miss).</summary>
     public const float OnRateSlack = 1.1f;
 
-    public static FrameBound Judge(float frameMs, float mainBusyMs, float gpuMs, float budgetMs)
+    /// <param name="waitInBusy">The runtime's frame wait counts in main busy (D3D11), so an over-budget frame is not
+    /// judged.</param>
+    public static FrameBound Judge(
+        float frameMs,
+        float mainBusyMs,
+        float gpuMs,
+        float budgetMs,
+        bool waitInBusy = false
+    )
     {
         if (!(budgetMs > 0f))
             return FrameBound.Unknown;
         if (!(frameMs > OnRateSlack * budgetMs))
             return FrameBound.OnRate;
+        if (waitInBusy)
+            return FrameBound.WaitInBusy;
         float limit = FramePacing.GpuShare * budgetMs;
         bool main = mainBusyMs > limit;
         bool gpu = gpuMs > limit;
@@ -56,8 +70,20 @@ public static class PerfLine
             FrameBound.MainThread => "main thread",
             FrameBound.Gpu => "GPU",
             FrameBound.Waiting => "waiting (render thread, compositor or present)",
+            FrameBound.WaitInBusy =>
+                "not judged on D3D11 (the runtime's frame wait counts in main busy)",
             _ => "not judged (no headset rate)",
         };
+
+    /// <summary>The rotation angle of <paramref name="delta"/> in degrees. Unity's <c>Quaternion.Angle</c> reads 0 under
+    /// about 0.16 degrees; <c>atan2</c> stays exact near 0 and 180 and treats q and -q alike.</summary>
+    public static float TurnDegrees(System.Numerics.Quaternion delta) =>
+        2f
+        * MathF.Atan2(
+            MathF.Sqrt(delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z),
+            MathF.Abs(delta.W)
+        )
+        * (180f / MathF.PI);
 
     /// <summary>Appends <paramref name="value"/> with <paramref name="decimals"/> digits after the point, or "n/a" for a
     /// negative or non-finite value (a source that reported nothing).</summary>
