@@ -24,6 +24,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far the torch's centre may go inside the box, metres, before it counts as inside.</summary>
     const float PropInside = 0.02f;
 
+    /// <summary>Case 9's shell side faces past the torch's box, metres: past the 0.06-0.09 m its place moved as the
+    /// body settled after the warp (b46).</summary>
+    const float ShellSide = 0.15f;
+
     /// <summary>
     /// vr.509: a Torch in the right hand at vr.504's neutral pose, with a hollow 0.6 m box (a concave MeshCollider on
     /// Map, as both of the scout cannon's colliders are) whose near face is 0.03 m past the torch. Case 1: the weld is
@@ -1079,12 +1083,21 @@ internal sealed partial class SelfTestRunner
             else
             {
                 // The shell's twin, built and checked here, before the warp vector is picked; no yield until the warp.
+                // Centred on the torch's box with each side face ShellSide clear of it, so only the top and bottom
+                // faces cross the torch and their contacts push opposite ways. Set 0.05 m ahead and 0.2 m deep, its
+                // back face cut the torch's back half and the contact pushed the held (non-kinematic, Item.cs:767-770)
+                // torch out that way 0.10-0.11 m once the warp turned its colliders on, in every b46 run.
                 shell = MakeHollowProp(
-                    ctr9 + Vector3.up * 0.15f + aheadF * 0.05f,
+                    new Vector3(tb9.center.x, ctr9.y + 0.15f, tb9.center.z),
                     Quaternion.LookRotation(aheadF, Vector3.up)
                 );
                 shell.name = "PeakXR_TestWarpShell";
-                shell.transform.localScale = new Vector3(0.3f, 0.06f, 0.2f);
+                var st9 = shell.transform;
+                st9.localScale = new Vector3(
+                    2f * (Reach(tb9, st9.right) + ShellSide),
+                    0.06f,
+                    2f * (Reach(tb9, st9.forward) + ShellSide)
+                );
                 Physics.SyncTransforms();
                 shellCol = shell.GetComponent<MeshCollider>();
                 if (
@@ -1144,19 +1157,45 @@ internal sealed partial class SelfTestRunner
                     harness9 = "the warp needs the master client";
             }
         }
+        string trace9 = "";
         if (warped9)
         {
-            yield return Wait(0.3f);
-            // Past the driver's 1 s Warped window.
-            yield return WaitFor(() => !c.warping && Time.time - c.timeLastWarped > 1.2f, 4f);
+            // Past the driver's 1 s Warped window. Traced each frame: the last frame the torch's colliders, back on,
+            // met the shell, the first frame after that they did not, and where it was then, so a harness red names
+            // its mover.
+            float warpAt = Now;
+            float lastIn9 = float.NaN;
+            float out9 = float.NaN;
+            var in9 = Vector3.zero;
+            while (
+                Now - warpAt < 0.3f
+                || (Now - warpAt < 4.3f && (c.warping || Time.time - c.timeLastWarped <= 1.2f))
+            )
+            {
+                if (item != null && Penetrates(item, shellCol))
+                {
+                    lastIn9 = Now - warpAt;
+                    in9 = item.Center();
+                }
+                else if (!float.IsNaN(lastIn9) && float.IsNaN(out9))
+                    out9 = Now - warpAt;
+                yield return null;
+            }
+            trace9 = float.IsNaN(lastIn9)
+                ? "never in the shell after the warp"
+                : F(
+                    $"in the shell last {lastIn9:0.00} s after the warp, out from {(float.IsNaN(out9) ? "never" : F($"{out9:0.00} s"))}, {(item != null ? Vector3.Distance(item.Center(), in9) : float.NaN):0.000} m from where it last was in it"
+                );
             if (item == null || driver.HeldReleased || !Penetrates(item, shellCol))
                 harness9 = F(
-                    $"the warp did not leave the welded torch in the shell ({driver.WeldWhy()})"
+                    $"the warp did not leave the welded torch in the shell ({trace9}; {driver.WeldWhy()})"
                 );
         }
         if (harness9 == null)
         {
-            Plugin.Log.LogInfo(F($"[selftest] vr.509 case 9 landed: {driver.WeldWhy()}"));
+            Plugin.Log.LogInfo(
+                F($"[selftest] vr.509 case 9 landed ({trace9}): {driver.WeldWhy()}")
+            );
             // The controller drops 0.3 m in one frame, as case 4 jumps, so the hand lags at once: the place's box is
             // then under the shell, and the shoulder-to-place line passes under it.
             SetHand(
