@@ -62,6 +62,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.613-friend-feed", 25f, FriendFeedStep());
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
+        // The controllers through the real sampler, driven from outside (#213); skips with no driver.
+        yield return HandStep("vr.650-live-bindings", 600f, LiveBindingsStep());
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());
         yield return HandStep("vr.287-quick-release-fist", 20f, QuickReleaseFistStep());
         yield return HandStep("vr.288-glow-grab", 45f, HighlightGrabStep());

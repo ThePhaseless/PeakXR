@@ -1,3 +1,4 @@
+using System;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Framework;
@@ -59,6 +60,13 @@ internal static class InputEdgeLog
     static Watch left,
         right;
     static int charFlags;
+
+    /// <summary>Every <see cref="CharNames"/> bit seen since a caller last cleared it: a step that waits on a driver
+    /// outside clears it, sends a press, and reads the latch, so an edge shorter than its own poll still counts.</summary>
+    internal static int SeenFlags;
+
+    /// <summary>The <see cref="SeenFlags"/> bit of a <see cref="CharNames"/> entry; callers pass those names only.</summary>
+    internal static int CharBit(string name) => 1 << Array.IndexOf(CharNames, name);
 
     internal static void Install() => XRInputSampler.AfterSample += Sample;
 
@@ -172,6 +180,7 @@ internal static class InputEdgeLog
             | (m.x < -0.1f ? 512 : 0)
             | (m.y > 0.1f ? 1024 : 0)
             | (m.y < -0.1f ? 2048 : 0);
+        SeenFlags |= flags;
         if (flags == charFlags)
             return;
         int diff = flags ^ charFlags;

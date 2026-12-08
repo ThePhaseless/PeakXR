@@ -122,6 +122,7 @@ public static class SelfTestIds
         "vr.105-give-up",
         "vr.106-social-clean",
         "vr.11-grab-left",
+        "vr.650-live-bindings",
         "vr.110-ping",
         "vr.111-ping-refused",
         "vr.112-ptt",

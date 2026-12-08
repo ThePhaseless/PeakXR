@@ -70,6 +70,12 @@ public sealed class StepFilter
     }
 
     /// <summary>
+    /// True only when <paramref name="id"/> is listed exactly, never through a prefix: a step that waits on an outside
+    /// driver runs its drives only when named, so <c>vr.6*</c> never makes it wait for a driver that is not there.
+    /// </summary>
+    public bool Names(string id) => id != null && exact.Contains(id);
+
+    /// <summary>
     /// The patterns no step can match: an exact id not in <paramref name="known"/> and not built on one of
     /// <paramref name="dynamicPrefixes"/>, or a prefix that starts no known id and overlaps no dynamic prefix.
     /// </summary>

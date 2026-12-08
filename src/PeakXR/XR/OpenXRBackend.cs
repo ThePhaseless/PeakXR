@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -100,9 +101,16 @@ sealed class OpenXRBackend : ManagedXRBackend
             : OpenXRSettings.BackendFovationApi.Legacy;
         settings.latencyOptimization = OpenXRSettings.LatencyOptimization.PrioritizeRendering;
 
+        // #213: -peakxr-controller-profile suggests one profile only, so SteamVR remaps other controllers to it.
+        var forced = ForcedControllerProfile.Parse(Environment.GetCommandLineArgs(), out var err);
+        if (err != null)
+            Plugin.Log.LogWarning($"[xr.bootstrap] {err}; suggesting every profile");
         var features = new List<OpenXRFeature>();
         var priority = 0;
         foreach (var (type, name, extension) in Profiles)
+        {
+            if (forced != null && name != forced.OpenXRFeature)
+                continue;
             features.Add(
                 MakeFeature(
                     type,
@@ -112,6 +120,8 @@ sealed class OpenXRBackend : ManagedXRBackend
                     priority++
                 )
             );
+        }
+        int profiles = priority;
         foveationFeature = null;
         if (options.Foveation)
         {
@@ -143,8 +153,12 @@ sealed class OpenXRBackend : ManagedXRBackend
         Plugin.Log.LogInfo(
             $"[xr.bootstrap] OpenXR settings: renderMode={settings.renderMode}, depthSubmission={settings.depthSubmissionMode}, "
                 + $"predictedTime={settings.useOpenXRPredictedTime}, foveation={settings.foveatedRenderingApi}, "
-                + $"profiles={Profiles.Length}, compositionLayers=none, foveationFeature={(options.Foveation ? "on" : "off")}"
+                + $"profiles={profiles}, compositionLayers=none, foveationFeature={(options.Foveation ? "on" : "off")}"
         );
+        if (forced != null)
+            Plugin.Log.LogInfo(
+                $"[xr.bootstrap] controller profile forced: {forced.Name} (only {forced.OpenXRFeature} suggested; SteamVR remaps other controllers to it)"
+            );
         return ScriptableObject.CreateInstance<OpenXRLoader>();
     }
 

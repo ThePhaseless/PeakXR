@@ -64,6 +64,16 @@ public class StepFilterTests
     }
 
     [Fact]
+    public void Names_IsExactOnly_PrefixesNeverNameAStep()
+    {
+        var f = Parse("vr.650-live-bindings,vr.5*");
+        Assert.True(f.Names("vr.650-live-bindings"));
+        Assert.False(f.Names("vr.505-controller-sampling"));
+        Assert.True(f.Matches("vr.505-controller-sampling"));
+        Assert.False(f.Names(null));
+    }
+
+    [Fact]
     public void MayMatchUnder_TellsWhetherAnIdUnderAPrefixCanBeSelected()
     {
         Assert.True(Parse("mob.Frog").MayMatchUnder("mob."));
