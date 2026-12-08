@@ -31,9 +31,14 @@ public static class RigDrive
     public static string Trigger(float at, bool left, float value) =>
         Step(at, "set_trigger", "{" + Hand(left) + ",\"value\":" + Num(value) + "}");
 
-    /// <summary>Sets the grip to <paramref name="value"/> (0-1) with no squeeze force.</summary>
+    /// <summary>Sets the grip to <paramref name="value"/> (0-1), the squeeze force with it: under SteamVR's
+    /// Index-to-Touch remap the Touch squeeze reads the Index grip force, not its value (#213).</summary>
     public static string Grip(float at, bool left, float value) =>
-        Step(at, "set_grip", "{" + Hand(left) + ",\"value\":" + Num(value) + ",\"force\":0}");
+        Step(
+            at,
+            "set_grip",
+            "{" + Hand(left) + ",\"value\":" + Num(value) + ",\"force\":" + Num(value) + "}"
+        );
 
     /// <summary>Sets the thumbstick; the MCP marks it touched when moved or clicked.</summary>
     public static string Stick(float at, bool left, float x, float y, bool click = false) =>

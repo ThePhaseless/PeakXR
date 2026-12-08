@@ -87,7 +87,8 @@ public class RigDriveTests
             Assert.True(((Dictionary<string, object>)o["args"]).ContainsKey("hand"), step);
         }
         Assert.Equal("left", Args(RigDrive.Grip(0f, true, 0.5f))["hand"]);
-        Assert.Equal(0.0, Args(RigDrive.Grip(0f, true, 0.5f))["force"]);
+        // Under SteamVR's Index-to-Touch remap the Touch squeeze reads the Index grip force (#213).
+        Assert.Equal(0.5, Args(RigDrive.Grip(0f, true, 0.5f))["force"]);
         Assert.True((bool)Args(RigDrive.Touch(0f, true, "a", true))["touched"]);
         Assert.Equal("head", Args(HandSteps[7])["relative_to"]);
         Assert.False(Args(HandSteps[6]).ContainsKey("relative_to"));
