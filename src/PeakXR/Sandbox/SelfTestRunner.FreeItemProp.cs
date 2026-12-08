@@ -1160,16 +1160,31 @@ internal sealed partial class SelfTestRunner
         {
             // Past the driver's 1 s Warped window. Traced each frame: the last frame the torch's colliders, back on,
             // met the shell, the first frame after that they did not, and where it was then, so a harness red names
-            // its mover.
+            // its mover. A snap after the window, the torch seen in the shell before it, is the fix's Place exit
+            // taking it out before this check (b47 rc2, rc4: 1.12 and 1.14 s): the case was set up. The twin has no
+            // such exit, so a red there still needs the torch in the shell here.
             float warpAt = Now;
             float lastIn9 = float.NaN;
             float out9 = float.NaN;
+            float fix9 = float.NaN;
+            int snapsSeen9 = snaps9;
             var in9 = Vector3.zero;
             while (
                 Now - warpAt < 0.3f
                 || (Now - warpAt < 4.3f && (c.warping || Time.time - c.timeLastWarped <= 1.2f))
             )
             {
+                if (driver.SnapCount != snapsSeen9)
+                {
+                    snapsSeen9 = driver.SnapCount;
+                    if (
+                        float.IsNaN(fix9)
+                        && !float.IsNaN(lastIn9)
+                        && !c.warping
+                        && Time.time - c.timeLastWarped >= 1f
+                    )
+                        fix9 = Now - warpAt;
+                }
                 if (item != null && Penetrates(item, shellCol))
                 {
                     lastIn9 = Now - warpAt;
@@ -1184,7 +1199,12 @@ internal sealed partial class SelfTestRunner
                 : F(
                     $"in the shell last {lastIn9:0.00} s after the warp, out from {(float.IsNaN(out9) ? "never" : F($"{out9:0.00} s"))}, moved {(item != null ? item.Center() - in9 : Vector3.zero):F3} m since (world)"
                 );
-            if (item == null || driver.HeldReleased || !Penetrates(item, shellCol))
+            if (!float.IsNaN(fix9))
+                trace9 += F($", snapped out {fix9:0.00} s after the warp");
+            if (
+                item == null
+                || (float.IsNaN(fix9) && (driver.HeldReleased || !Penetrates(item, shellCol)))
+            )
                 harness9 = F(
                     $"the warp did not leave the welded torch in the shell ({trace9}; {driver.WeldWhy()})"
                 );
