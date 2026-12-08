@@ -341,6 +341,15 @@ public class BodyLeanHeldHeadTests
     }
 
     [Fact]
+    public void WalkLeanLimit_BendsWhatTheHardBandDid()
+    {
+        // #293 lands the whole want and aims past the leg shift, so the room walk's cap must bend what 0.08 m less the
+        // old 0.02 m band did (0.06 m), or the walking torso leans further (vr.396 b45: 0.072 against master's 0.038 m).
+        var (e, _, _) = LeanWithLegShift(Forward, BodyStance.WalkLeanLimit);
+        Assert.InRange(Vector3.Dot(e, Forward), 0.055f, 0.066f);
+    }
+
+    [Fact]
     public void HeldLean_PastTheSideLimit_StaysShort()
     {
         var (e, leg, angle) = LeanWithLegShift(Vector3.UnitX, 0.228f);
