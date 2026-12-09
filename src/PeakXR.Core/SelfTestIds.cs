@@ -310,6 +310,8 @@ public static class SelfTestIds
         "vr.277-shared-eye-culling",
         "vr.278-eye-dither",
         "vr.470-eye-shadow-cascades",
+        "vr.472-shared-shadow-map",
+        "vr.473-idle-ao-pass",
         "vr.471-fallback-exclusive",
         "vr.530-foveation-state",
         "vr.480-eye-overlays",

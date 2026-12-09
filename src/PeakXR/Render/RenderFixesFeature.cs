@@ -229,6 +229,26 @@ public sealed class RenderFixesFeature : Feature
                     + "turning sun does not drag a crawling pattern over lit ground. Turn off only to compare."
             )
         );
+        SharedShadowMap.Setting = Plugin.Settings.Bind(
+            section,
+            "SharedShadowMap",
+            false,
+            new ConfigDescription(
+                "Experimental (#6): draw the sun's shadow map once a frame for both eyes instead of once per eye. "
+                    + "Only takes effect with SharedEyeCulling on, on frames where both eyes fit the same shadow cascades; "
+                    + "the picture should not change. Off until a frame-rate test shows it helps."
+            )
+        );
+        IdleAoPass.Setting = Plugin.Settings.Bind(
+            section,
+            "SkipIdleAOPass",
+            false,
+            new ConfigDescription(
+                "Experimental (#6): with AmbientOcclusion off, keep the game's switched-off ambient occlusion pass out of "
+                    + "the eyes. Off, it still asks for a normals texture, so every object is drawn a second time in each "
+                    + "eye. The picture should not change. Off until a frame-rate test shows it helps."
+            )
+        );
         EyeLockedOverlays = Plugin.Settings.Bind(
             section,
             "EyeLockedOverlays",
@@ -306,6 +326,8 @@ public sealed class RenderFixesFeature : Feature
                 $"[render.fixes] steady shadows off: {e.GetType().Name}: {e.Message}; the sun's shadows are vanilla"
             );
         }
+        SharedShadowMap.Install(Patch);
+        IdleAoPass.Install(Patch);
         // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
         if (
             System.Array.IndexOf(
