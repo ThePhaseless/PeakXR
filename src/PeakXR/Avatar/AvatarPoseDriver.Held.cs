@@ -1273,7 +1273,16 @@ public partial class AvatarPoseDriver
                 warpLanded && !Warped
             );
         heldBackProbed = probes;
-        bool itemBlocked = probes && ItemHeldBack(item, target, targetRot, Owner.IsLocal);
+        // Landed by a warp, past its window: its box in the map holds it back however its own shape and the sweep read
+        // it (Core ItemFollow.WarpHeldBack), so placeBlocked below still asks the shoulder line (#124). Through both
+        // faces of the thin shell they read a graze only, and nothing took the torch out (b48 rc3, #295).
+        bool landedProbe = warpLanded && !Warped && probes;
+        bool landedInMap = landedProbe && MapInBox(item, body.position, body.rotation) != null;
+        bool itemBlocked = ItemFollow.WarpHeldBack(
+            probes && ItemHeldBack(item, target, targetRot, Owner.IsLocal),
+            landedProbe,
+            landedInMap
+        );
         bool armBlocked =
             Owner.IsLocal && toController > weldGate.Release && ReachBlocked(left, ctrlBone, item);
         // Where the item's box goes: its pivot can sit far from it (the spike's collider runs 0.08-0.70 m ahead of its
@@ -1295,13 +1304,8 @@ public partial class AvatarPoseDriver
         warpLanded = ItemFollow.WarpLanded(
             warpLanded,
             Warped,
-            warpLanded
-                && !Warped
-                && probes
-                && ItemFollow.WarpSeenClear(
-                    itemBlocked,
-                    MapInBox(item, body.position, body.rotation) != null
-                )
+            landedProbe
+                && ItemFollow.WarpSeenClear(itemBlocked, landedInMap)
                 && !PlaceBlocked(left, PlaceCentre(item, body.position, body.rotation), item),
             Time.time - Owner.timeLastWarped
         );

@@ -246,6 +246,15 @@ public static class ItemFollow
     /// read the torch out of it from tick to tick (b47 rc2, rc4).</summary>
     public static bool WarpSeenClear(bool itemBlocked, bool boxInMap) => !itemBlocked && !boxInMap;
 
+    /// <summary>The world holds the held item back: the driver's read (<paramref name="itemBlocked"/>), or, while a
+    /// warp's latch is on (<paramref name="landed"/>, past its warp window), its probe box starting in the map
+    /// (<paramref name="boxInMap"/>). Through both faces of a thin concave shell the own-shape test and the sweep read
+    /// the torch as only grazing it, so it was never shut in and its place exit never asked (b48 rc3, #295). Held back,
+    /// it leaves through its place, clear and reachable (<see cref="SnapAsks"/>). Without the latch a box in the map is
+    /// only a graze: an apple on a wall stays on its weld (vr.246).</summary>
+    public static bool WarpHeldBack(bool itemBlocked, bool landed, bool boxInMap) =>
+        itemBlocked || (landed && boxInMap);
+
     /// <summary>How long after a warp its latch (<see cref="WarpLanded"/>) can last: vr.509 case 9 opens the place
     /// about 1.3 s after the warp and wants the item back within 1 s.</summary>
     public const float WarpLandedFor = 5f;

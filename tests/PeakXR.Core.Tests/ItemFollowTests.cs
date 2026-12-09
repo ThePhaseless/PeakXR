@@ -832,6 +832,42 @@ public class ItemFollowTests
     }
 
     [Fact]
+    public void AWarpLandedItemWhoseBoxIsInTheMapIsHeldBackAndLeavesThroughItsPlace()
+    {
+        // #295 b48 rc3: through the shell's two faces, its own-shape test and sweep read only a graze (not held back),
+        // the latch still on: held back, so it is shut in and takes its clear place.
+        bool heldBack = ItemFollow.WarpHeldBack(itemBlocked: false, landed: true, boxInMap: true);
+        Assert.True(heldBack);
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.2f,
+                warped: false,
+                itemBlocked: heldBack,
+                stuck: true,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+        // Its place shut off from the shoulder (#124): it stays.
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.2f,
+                warped: false,
+                itemBlocked: heldBack,
+                stuck: true,
+                placeBlocked: true,
+                pastKeep: false
+            )
+        );
+        // Without the latch a box in the map is only grazed (vr.246's apple on a wall): not held back.
+        Assert.False(ItemFollow.WarpHeldBack(itemBlocked: false, landed: false, boxInMap: true));
+        Assert.False(ItemFollow.WarpHeldBack(itemBlocked: false, landed: true, boxInMap: false));
+        Assert.True(ItemFollow.WarpHeldBack(itemBlocked: true, landed: false, boxInMap: false));
+    }
+
+    [Fact]
     public void AnItemAWarpLandedIsProbedWithItsHandOnItsController()
     {
         // #295: the warp moved the hand with the item, so no lag ever asks.
