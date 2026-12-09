@@ -283,6 +283,48 @@ public class HandOverTests
     }
 
     [Fact]
+    public void DwellReached_AfterTheDwell_AnItemThatKillsTheFriend_StillOnlyRings()
+    {
+        // #224: the MP self-test reads this to know the dagger sat through the dwell, since Hint alone does not show it.
+        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
+        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.2f));
+        Assert.False(h.DwellReached);
+        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.2f));
+        Assert.True(h.DwellReached);
+    }
+
+    [Fact]
+    public void DwellReached_NeedsStillAndThePlace()
+    {
+        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
+        for (int i = 0; i < 10; i++)
+            h.Update(true, false, true, false, 0.2f, still: false);
+        Assert.False(h.DwellReached);
+        for (int i = 0; i < 10; i++)
+            h.Update(
+                true,
+                false,
+                true,
+                false,
+                0.2f,
+                still: true,
+                placeGap: HandOver.PlaceRadius + 0.05f
+            );
+        Assert.False(h.DwellReached);
+    }
+
+    [Fact]
+    public void DwellReached_EndsWithTheVisit()
+    {
+        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
+        h.Update(true, false, true, false, 0.2f);
+        h.Update(true, false, true, false, 0.2f);
+        Assert.True(h.DwellReached);
+        h.EndZone();
+        Assert.False(h.DwellReached);
+    }
+
+    [Fact]
     public void AnItemThatKillsTheFriend_IsStillRefusedOnTheDwell_WhenTheyCannotTakeIt()
     {
         var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };

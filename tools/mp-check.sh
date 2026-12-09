@@ -176,7 +176,7 @@ def moddedb:
 def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
   "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.424-reach-out-far",
-  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
+  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
 def naok: $naOk | split(" ") | map(select(. != ""));
 # A field this observer writes, or a FAIL naming it for an older observer.
@@ -339,6 +339,15 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (if any(after($y)[]; .name == "SendFeedDataRPC" and .on == $x.item)
        then "FAIL feed-refuse: B got a feed RPC for the refused \($x.item)"
        else "PASS feed-refuse: B got no feed RPC for the refused \($x.item)" end)
+    elif $x.name == "feed-dagger-dwell" then
+      # Nothing else in this window feeds (after vr.593 and the pack-off), and A drops the dagger before its checkpoint,
+      # so any feed RPC here is from the dagger.
+      (if any(after($y)[]; .name == "SendFeedDataRPC")
+       then "FAIL feed-dagger-dwell: B got a feed RPC (\([after($y)[] | select(.name == "SendFeedDataRPC") | .on] | unique | join(", ")))"
+       else "PASS feed-dagger-dwell: B got no feed RPC while A rested the dagger at its mouth" end),
+      (if $y.localDead == null then "FAIL feed-dagger-dwell: B wrote no localDead (old observer? mise run build-observer)"
+       elif $y.localDead then "FAIL feed-dagger-dwell: B was dead at the checkpoint after the dagger rested at its mouth"
+       else "PASS feed-dagger-dwell: B stayed alive" end)
     elif $x.name == "reach-deny" then
       (if any(after($y)[]; .name == "RPCA_Fall" and .local) then "FAIL reach-deny: B fell (RPCA_Fall) from a refused grip"
        else "PASS reach-deny: B was not knocked down" end)

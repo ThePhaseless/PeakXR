@@ -285,6 +285,10 @@ public sealed class HandOver
     private float outFor;
     private float inFor;
 
+    /// <summary>The item has rested in the zone, still and at its place, for the whole <see cref="Dwell"/> this visit:
+    /// the MP self-test's proof that a squeeze-only item sat through the dwell (#224), which Hint alone does not show.</summary>
+    public bool DwellReached => Dwell > 0f && inFor >= Dwell;
+
     /// <summary>The dwell applied or refused on this visit to the zone.</summary>
     private bool dwelt;
 

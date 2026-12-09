@@ -59,6 +59,7 @@ public static class SelfTestIds
         "eat",
         "emote",
         "feed",
+        "feed-dagger-dwell",
         "feed-fetch-front",
         "feed-held-ahead",
         "feed-refuse",

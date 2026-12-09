@@ -2974,6 +2974,157 @@ internal sealed partial class SelfTestRunner
             stepNote = "fed after a walk in with the food held ahead: " + note;
     }
 
+    /// <summary>
+    /// feed-dagger-dwell (#224): the ritual dagger (<see cref="Social.SocialHands.KillsWhenFed"/>) rests at the host's
+    /// mouth from their front with the trigger up until the hand-over's own dwell has finished
+    /// (<see cref="Social.SocialHands.FeedDwellReached"/>) and a while past it, and no use may start on them: a lethal
+    /// feed applies only on the squeeze (<see cref="HandOver.SqueezeOnly"/>, <see cref="Social.SocialHands.FeedSqueezeOnly"/>).
+    /// From behind the zone never opens (#119). The squeeze is never tried, since it kills the host.
+    /// </summary>
+    IEnumerator FeedDaggerDwell()
+    {
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        // A trigger a timed-out step left pressed (dropped without its finally) would stab with the dagger.
+        Script(true).Trigger = 0f;
+        Script(false).Trigger = 0f;
+        yield return null;
+        yield return GrabReachable(
+            i => i.name.StartsWith(MpDagger, StringComparison.Ordinal),
+            null,
+            NearItems,
+            3,
+            nextOnMiss: true,
+            spawn: MpDagger
+        );
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var item = HeldItem();
+        cpItemId = item.itemID;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var host = Host();
+        var social = Social.SocialHands.Instance;
+        float consumedBefore = c.data.lastConsumedItem;
+        Vector3 Mouth() => HostPart(host, BodypartType.Head);
+        // FeedHeldAhead's order: MpToHostFront only circles at the current radius, so the walk in comes first, at
+        // feed-refuse's stand-off, which keeps the blade off the host on the walk round.
+        yield return CarryFoodBack(LocalHold.ItemInLeftHand);
+        yield return WalkTo(HostCenter, MpSqueezeEye + 0.3f, true);
+        // Every exit drops the dagger: pal-jump, next, starts with whatever A holds.
+        if (!stepOk)
+        {
+            yield return MpDropHeld();
+            yield break;
+        }
+        yield return MpToHostFront(host);
+        if (!stepOk || stepSkip != null)
+        {
+            yield return MpDropHeld();
+            yield break;
+        }
+        bool left = LocalHold.ItemInLeftHand;
+        yield return HoldingHandSettled();
+        var grip = HeldGrip.Of(rig, Script(left), item);
+        yield return MpStepToMouth(host);
+        float gap = Vector3.Distance(rig.Head.position, Mouth());
+        if (gap > MpFeedReach)
+        {
+            Fail(
+                F(
+                    $"not in reach of the host's mouth after stepping in: A's eye {gap:0.00} m from it, reach {MpFeedReach:0.00} m; {mouthStepNote}; {mpFrontNote}"
+                )
+            );
+            yield return MpDropHeld();
+            yield break;
+        }
+        Face(Mouth());
+        LookAtPoint(Mouth());
+        HoldTurn(left, Script(left).Rotation);
+        // Five times the mouth dwell, and well past HandOver.Grace.
+        const float DaggerAfterDwell = 1.5f;
+        float end = Now + 10f;
+        float best = float.MaxValue;
+        float placeBest = float.MaxValue;
+        float inZoneFor = 0f;
+        float maxOff = 0f;
+        float dwellAt = -1f;
+        bool used = false;
+        var lastState = HandOverState.None;
+        while (
+            Now < end
+            && (dwellAt < 0f || Now < dwellAt + DaggerAfterDwell)
+            && item != null
+            && HeldItem() == item
+            && host != null
+            && !host.data.dead
+            && c.data.lastConsumedItem == consumedBefore
+        )
+        {
+            float gapNow = Social.SocialHands.FeedGap(item, Mouth());
+            best = Mathf.Min(best, gapNow);
+            if (gapNow <= Social.SocialHands.FeedRadius)
+            {
+                inZoneFor += Time.unscaledDeltaTime;
+                placeBest = Mathf.Min(placeBest, Social.SocialHands.FeedPlaceGap(item, Mouth()));
+                maxOff = Mathf.Max(maxOff, Social.SocialHands.OffFront(host, rig.Head.position));
+                lastState = social.FeedState;
+            }
+            if (dwellAt < 0f && social.FeedDwellReached)
+                dwellAt = Now;
+            used |=
+                item.isUsingSecondary
+                || item.isUsingPrimary
+                || social.FeedState == HandOverState.Apply;
+            // The item on the moving mouth, as feed-refuse drives it; the trigger and grip stay as they are.
+            var goal = rig.Origin.InverseTransformPoint(Mouth() - grip.World(rig, Script(left)));
+            goal =
+                VRInput.HeadPosition
+                + Vector3.ClampMagnitude(goal - VRInput.HeadPosition, MpFeedHold);
+            SetHand(
+                left,
+                Vector3.Distance(goal, Script(left).Position) > 0.25f
+                    ? HandScript
+                        .Approach(Script(left).Position.N(), goal.N(), 1.5f, Time.unscaledDeltaTime)
+                        .U()
+                    : goal
+            );
+            yield return null;
+        }
+        // A use the dwell started late still shows within a second, trigger up.
+        yield return Sampled(
+            Wait(1f),
+            () =>
+                used |=
+                    item != null
+                    && (
+                        item.isUsingSecondary
+                        || item.isUsingPrimary
+                        || social.FeedState == HandOverState.Apply
+                    )
+        );
+        var note = F(
+            $"{MpDagger} {inZoneFor:0.0} s in the zone at the host's mouth (closest {GapNote(best)}, its place {GapNote(placeBest)}, zone {Social.SocialHands.FeedRadius:0.00}), the dwell {(dwellAt >= 0f ? "finished" : "never finished")}, up to {maxOff:0} deg off their front, hand-over last {lastState}; {mouthStepNote}; {mpFrontNote}"
+        );
+        if (host != null && host.data.dead)
+            Fail("the dagger sacrificed the host on the dwell: " + note);
+        // A checkpoint sacrifice leaves the host alive: it shows only as a use.
+        else if (used || c.data.lastConsumedItem != consumedBefore || HeldItem() != item)
+            Fail("a use started on the host from the dwell, no squeeze: " + note);
+        else if (dwellAt < 0f)
+            Fail(
+                "the hand-over's dwell never finished at the host's mouth, so it went untested: "
+                    + note
+            );
+        else
+            stepNote =
+                "no use and the host alive after the dagger sat through the dwell at their mouth: "
+                + note;
+        // The checkpoint comes after this, so its item is empty; the dagger stays on the ground, no later step fetches.
+        yield return MpDropHeld();
+    }
+
     /// <summary>Brings the held item to rest just short of the host's mouth with the hand alone, speed from the measured
     /// gap, a short step in when the full hold falls short, until <paramref name="done"/>; the last gap in
     /// <see cref="bandGap"/>.</summary>
@@ -3245,6 +3396,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>A plain one-hand item with no use of its own (feed-refuse, a full hand).</summary>
     const string MpPlainItem = "Compass";
+
+    /// <summary>A lethal use-on-friend item for feed-dagger-dwell (#224).</summary>
+    const string MpDagger = "RitualDagger";
 
     /// <summary>An item a second hand can join (OptionalTwoHand, MP run 14's two-hand).</summary>
     const string MpTwoHandItem = "Guidebook";
@@ -3883,6 +4037,9 @@ internal sealed partial class SelfTestRunner
         // LAG_TOL, 1 s), where a drop would fail it.
         yield return Wait(1.5f);
         Safe("mp.pack-off", MpPackOff);
+        // After every step that fetches an item: the dropped dagger refuses a second hand and vr.423's fetch would take it (#224).
+        yield return MpStep("feed-dagger-dwell", 120f, true, FeedDaggerDwell());
+        yield return HostWake();
         yield return MpStep("pal-jump", 40f, true, PalJump());
         // A timed-out step is dropped without its finally: put the head back from the crouch dip.
         if (VRSession.Active && VRInput.TestOverride != null)
