@@ -73,20 +73,13 @@ public sealed class EyeCascadeMatch
             mismatch = true;
             return;
         }
-        if (!Same(values, kept))
-            mismatch = true;
-    }
-
-    /// <summary>Whether two value runs are the same length and agree within the cascade tolerance (relative, 1e-5).</summary>
-    public static bool Same(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        if (a.Length != b.Length)
-            return false;
-        for (int i = 0; i < a.Length; i++)
+        for (int i = 0; i < Values; i++)
         {
-            if (Math.Abs(a[i] - b[i]) > Tolerance * Math.Max(1f, Math.Abs(b[i])))
-                return false;
+            if (Math.Abs(values[i] - kept[i]) > Tolerance * Math.Max(1f, Math.Abs(kept[i])))
+            {
+                mismatch = true;
+                return;
+            }
         }
-        return true;
     }
 }

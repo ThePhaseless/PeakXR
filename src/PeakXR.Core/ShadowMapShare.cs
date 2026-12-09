@@ -7,8 +7,9 @@ namespace PeakXR.Core;
 /// of drawing its own (#6). URP draws the map once per eye pass. With shared eye culling both eyes fit the same cascades,
 /// so the second draw repeats the first. The decision goes by content, not by eye index: the second eye reuses the map
 /// only when the same camera drew it this frame, its render function actually ran, and the shadow values (map size,
-/// cascades, their matrices and spheres) match within <see cref="EyeCascadeMatch"/>'s tolerance. Anything else draws as
-/// vanilla does. Allocation-free after construction.
+/// cascades, their matrices and spheres) are bit for bit the same, as shared culling makes them: the second eye shades
+/// with its own matrices, so any difference would sample the map off its texels. Anything else draws as vanilla does.
+/// Allocation-free after construction.
 /// </summary>
 public sealed class ShadowMapShare
 {
@@ -42,6 +43,9 @@ public sealed class ShadowMapShare
 
         /// <summary>The eyes fitted different cascades or map sizes.</summary>
         OtherShadows,
+
+        /// <summary>The reuse was decided, but the kept map was gone when the pass recorded its texture.</summary>
+        NoKeptMap,
     }
 
     /// <summary>The most values one eye can keep.</summary>
@@ -84,7 +88,7 @@ public sealed class ShadowMapShare
             keptFrame != frame ? Miss.NoFirstEye
             : drawnFrame != frame ? Miss.NotDrawn
             : camera != keptCamera ? Miss.OtherCamera
-            : !EyeCascadeMatch.Same(shadows, kept.AsSpan(0, keptLength)) ? Miss.OtherShadows
+            : !shadows.SequenceEqual(kept.AsSpan(0, keptLength)) ? Miss.OtherShadows
             : Miss.None;
         LastMiss = miss;
         if (miss == Miss.None)
@@ -94,6 +98,14 @@ public sealed class ShadowMapShare
         }
         Drawn++;
         return Mode.Draw;
+    }
+
+    /// <summary>The last <see cref="Mode.Reuse"/> could not import the kept map and drew its own after all.</summary>
+    public void FellBack()
+    {
+        Reused--;
+        Drawn++;
+        LastMiss = Miss.NoKeptMap;
     }
 
     /// <summary>The first eye's render function drew into the kept map on <paramref name="frame"/>.</summary>

@@ -14,9 +14,11 @@ internal sealed partial class SelfTestRunner
     /// eyes here.</summary>
     IEnumerator SharedShadowMapStep()
     {
-        if (!RenderFixesFeature.SharedEyeCulling.Value)
+        if (!RenderFixesFeature.SharedEyeCulling.Value || !EyeCulling.Active)
         {
-            stepSkip = "Render.SharedEyeCulling is off";
+            stepSkip = RenderFixesFeature.SharedEyeCulling.Value
+                ? $"shared eye culling is not running ({EyeCulling.Problem})"
+                : "Render.SharedEyeCulling is off";
             yield break;
         }
         var share = SharedShadowMap.Share;

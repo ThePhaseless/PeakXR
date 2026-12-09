@@ -23,7 +23,7 @@ namespace PeakXR.Render;
 /// Unity.RenderPipelines.Universal.Runtime.dll (URP 17.3) decompiled with ilspycmd.
 /// With <see cref="EyeCulling"/> both eyes fit the same cascades, so the second draw repeats the first.
 /// <para>Here the first eye's pass draws into a kept RTHandle imported into its graph instead of the transient texture,
-/// and a later eye whose cascades, map size and camera match (Core <see cref="ShadowMapShare"/>) imports the same handle
+/// and a later eye whose cascades, map size and camera match (Core <see cref="ShadowMapShare"/>, bit for bit) imports the same handle
 /// without a clear and skips only the caster draws (ShadowUtils.RenderShadowSlice). Setup, the shadow keywords and the
 /// receiver constants still run in every eye, so a camera rendering between the eyes cannot leave stale globals behind.
 /// Anything that does not match, a non-XR camera or the setting off draws exactly as vanilla.</para>
@@ -219,6 +219,7 @@ internal static class SharedShadowMap
             {
                 // Nothing kept to read: this eye draws its own map after all.
                 recording = ShadowMapShare.Mode.Draw;
+                Share.FellBack();
                 return true;
             }
             __result = renderGraph.ImportTexture(

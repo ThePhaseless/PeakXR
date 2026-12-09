@@ -44,13 +44,27 @@ public class ShadowMapShareTests
     }
 
     [Fact]
-    public void ADifferenceUnderTheCascadeToleranceStillMatches()
+    public void EvenATinyDifferenceDraws()
     {
+        // Shared culling gives bit-identical cascades; anything else means eye 1 would sample with other matrices.
         var s = new ShadowMapShare();
         FirstEyeDrawn(s, 1, Shadows(100f));
         var near = Shadows(100f);
-        near[3] += 1e-4f; // 1e-6 of the value, under EyeCascadeMatch's 1e-5
-        Assert.Equal(ShadowMapShare.Mode.Reuse, s.Decide(1, 1, Camera, near));
+        near[3] += 1e-4f;
+        Assert.Equal(ShadowMapShare.Mode.Draw, s.Decide(1, 1, Camera, near));
+        Assert.Equal(ShadowMapShare.Miss.OtherShadows, s.LastMiss);
+    }
+
+    [Fact]
+    public void AReuseThatFellBackCountsAsDrawn()
+    {
+        var s = new ShadowMapShare();
+        FirstEyeDrawn(s, 1, Shadows(1f));
+        Assert.Equal(ShadowMapShare.Mode.Reuse, s.Decide(1, 1, Camera, Shadows(1f)));
+        s.FellBack();
+        Assert.Equal(0, s.Reused);
+        Assert.Equal(1, s.Drawn);
+        Assert.Equal(ShadowMapShare.Miss.NoKeptMap, s.LastMiss);
     }
 
     [Fact]
