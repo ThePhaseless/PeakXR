@@ -5,7 +5,7 @@
 # Exit status: 0 when everything passed, 1 on any FAIL, 2 with no FAIL but a SKIP or UNTESTED (the run did not test
 # everything). N/A lines (a game-data absence) and INFO lines do not count.
 # UNTESTED: the step ran and passed, but this run never reached what the check is about (a flat A boarded by shortcut,
-# no case opened, B's body never kept the food, A's arms off the tracked pose, A not hungry before eating).
+# no case opened, B's body never kept the food, A's arms off the tracked pose, A's hunger on B never above 0.01 in the eat step).
 # EXPECTED (space-separated checkpoint names) replaces the list of checkpoints A must write, for a fixture or a partial
 # run; unset or empty, every checkpoint MpScript writes is expected.
 # NA_OK (space-separated, default "scene-button kick-mode") names checkpoints whose SKIP is a game-data absence and
