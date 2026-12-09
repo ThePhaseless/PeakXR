@@ -1174,7 +1174,7 @@ internal sealed partial class SelfTestRunner
                 || (Now - warpAt < 4.3f && (c.warping || Time.time - c.timeLastWarped <= 1.2f))
             )
             {
-                if (item != null && Penetrates(item, shellCol))
+                if (item != null && InShell(item, shellCol))
                 {
                     lastIn9 = Now - warpAt;
                     in9 = item.Center();
@@ -1205,7 +1205,7 @@ internal sealed partial class SelfTestRunner
                 trace9 += F($", snapped out {fix9:0.00} s after the warp");
             if (
                 item == null
-                || (float.IsNaN(fix9) && (driver.HeldReleased || !Penetrates(item, shellCol)))
+                || (float.IsNaN(fix9) && (driver.HeldReleased || !InShell(item, shellCol)))
             )
                 harness9 = F(
                     $"the warp did not leave the welded torch in the shell ({trace9}; {driver.WeldWhy()})"
@@ -1226,7 +1226,7 @@ internal sealed partial class SelfTestRunner
             float t9 = float.NaN;
             while (Now - start < 1.5f)
             {
-                if (float.IsNaN(t9) && OnPose() && !Penetrates(item, shellCol))
+                if (float.IsNaN(t9) && OnPose() && !InShell(item, shellCol))
                     t9 = Now - start;
                 if (why9.Length == 0 && Now - start >= 1f)
                     why9 = driver.WeldWhy();
@@ -1591,6 +1591,22 @@ internal sealed partial class SelfTestRunner
     {
         var size = item.mainRenderer != null ? item.mainRenderer.bounds.extents : Vector3.zero;
         return Mathf.Clamp(0.9f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)), 0.02f, 0.15f);
+    }
+
+    /// <summary>Any of the item's solid colliders' world box meets case 9's <paramref name="shell"/>'s. No
+    /// ComputePenetration: through both faces of the thin concave shell it read the torch out and in again while the
+    /// torch moved under 1 mm, and the setup check called that a harness failure (b48 rc1, tc1, #295).</summary>
+    // shortcut: world-axis boxes; the shell turns about up only and its sides stand ShellSide clear of the torch, so
+    // only a sideways move that far reads wrong. Test the shell's own box if case 9 ever moves the torch sideways.
+    static bool InShell(Item item, Collider shell)
+    {
+        var box = shell.bounds;
+        foreach (var col in SolidColliders(item))
+        {
+            if (col.bounds.Intersects(box))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Any of the item's solid colliders penetrates <paramref name="mesh"/>.</summary>
