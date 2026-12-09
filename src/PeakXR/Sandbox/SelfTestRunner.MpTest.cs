@@ -2048,7 +2048,9 @@ internal sealed partial class SelfTestRunner
         mpItem = HeldItem();
     }
 
-    /// <summary>Faces the host and throws the held item at them (<see cref="ThrowHeld"/>).</summary>
+    /// <summary>Throws the held item (<see cref="ThrowHeld"/>) past the host: the first of <see cref="MpThrowAim"/>'s
+    /// headings, 60 to 120 degrees off the line to them, that vr.13's clear-flight test passes. Thrown at a host 1.4 m
+    /// away the item stopped on their body (#310). SKIP when no heading is clear.</summary>
     IEnumerator ThrowToHost()
     {
         var held = HeldItem();
@@ -2058,7 +2060,28 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         cpItemId = held.itemID;
-        Face(HostCenter());
+        var eye = VRRig.Instance.Head.position;
+        var toHostLevel = Flat(HostCenter() - eye);
+        bool left = LocalHold.ItemInLeftHand;
+        float yaw = float.NaN;
+        for (int i = 0; i < MpThrowAim.Count && float.IsNaN(yaw); i++)
+        {
+            float y = MpThrowAim.Heading(i, left);
+            if (!ThrowHeadingClosed(eye, Quaternion.Euler(0f, y, 0f) * toHostLevel))
+                yaw = y;
+        }
+        if (float.IsNaN(yaw))
+        {
+            SetupFailed(
+                F(
+                    $"no heading {MpThrowAim.Aside:0}-{MpThrowAim.Aside + 60f:0}° beside the host is {ThrowClear:0} m clear"
+                )
+            );
+            yield break;
+        }
+        var aim = Quaternion.Euler(0f, yaw, 0f) * toHostLevel;
+        Face(eye + aim);
+        Extra("aim", aim);
         yield return Wait(0.5f);
         var from = Character.localCharacter.Center;
         var toHost = HelperFunctions.ZeroY(HostCenter() - from);
@@ -2070,29 +2093,32 @@ internal sealed partial class SelfTestRunner
             if (host != null)
                 cpExtra["landingToHost"] = F(Vector3.Distance(landed, host.Center));
             mpItem = NearestGround(i => i.itemID == cpItemId, landed);
-            // The throw goes where the player faced, toward the host: a release that dropped it at the feet or sent it
-            // off to the side would land the same way on B (mp-check checks B's copy against A's landing).
+            // The throw goes where the player faced: a release that dropped it at the feet or sent it off to the side
+            // would land the same way on B (mp-check checks B's copy against A's landing).
             var flight = HelperFunctions.ZeroY(landed - from);
-            float off = Vector3.Angle(flight, toHost);
+            float off = Vector3.Angle(flight, aim);
+            float beside = Vector3.Angle(aim, toHost);
             if (!stepOk)
                 yield break;
             if (flight.magnitude < MpThrowMinFlight || off > MpThrowMaxOff)
                 Fail(
                     F(
-                        $"landed {flight.magnitude:0.0} m out, {off:0}° off the line to the host (want {MpThrowMinFlight:0} m or more within {MpThrowMaxOff:0}°)"
+                        $"landed {flight.magnitude:0.0} m out, {off:0}° off the aim {beside:0}° beside the host (want {MpThrowMinFlight:0} m or more within {MpThrowMaxOff:0}°)"
                     )
                 );
             else
-                Note(F($"{stepNote ?? "thrown"}; {off:0}° off the line to the host"));
+                Note(
+                    F($"{stepNote ?? "thrown"}; {off:0}° off the aim, {beside:0}° beside the host")
+                );
         }
     }
 
-    /// <summary>A throw toward the host lands at least this far (m, flat) from where A stood: a drop at the feet is not a
-    /// throw. The host stands about 1.5 m away (walk-to-host), so the item lands at or past them; MP run 13: 5.5 m.</summary>
+    /// <summary>A throw lands at least this far (m, flat) from where A stood: a drop at the feet is not a throw. MP run
+    /// 13: 5.5 m.</summary>
     const float MpThrowMinFlight = 1.5f;
 
-    /// <summary>How far (degrees) the landing may sit off the line from A to the host (a hand arc and a bounce); not yet
-    /// measured over runs.</summary>
+    /// <summary>How far (degrees) the landing may sit off the aimed heading (a hand arc and a bounce); b48 released
+    /// 11° off the line it faced.</summary>
     const float MpThrowMaxOff = 35f;
 
     IEnumerator Eat()

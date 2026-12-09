@@ -280,17 +280,23 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
     elif $x.name == "drop" or $x.name == "throw" then
       (if any(seen($y)[]; (.local | not) and .name == "DropItemRpc") then "PASS \($x.name): B got DropItemRpc from A"
        else "FAIL \($x.name): B got no DropItemRpc from A" end),
-      # A threw facing B: where it landed lies on the line from A to where B stands (MP run 13: 2 degrees off).
+      # A threw beside B, never at B (#310: at 1.4 m the item stopped on B): its aim stands at least 45 degrees off the line
+      # from A to where B stands (A turns 60 or more), and where it landed lies within 35 degrees of that aim.
       (if $x.name != "throw" then empty
+       elif $x.aim == null then "FAIL throw: A wrote no aim (older A build?)"
        elif $x.landing == null or $y.localPos == null then "FAIL throw: no landing from A or no position of B"
-       else [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
+       else def flatdeg($a; $b):
+              (($a[0] * $a[0] + $a[1] * $a[1]) | sqrt) as $al | (($b[0] * $b[0] + $b[1] * $b[1]) | sqrt) as $bl
+              | if $al * $bl == 0 then 180
+                else ((($a[0] * $b[0] + $a[1] * $b[1]) / ($al * $bl)) | if . > 1 then 1 elif . < -1 then -1 else . end
+                      | acos * 180 / 3.14159265) end;
+         [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
          | [$y.localPos[0] - $x.pos[0], $y.localPos[2] - $x.pos[2]] as $t
+         | [$x.aim[0], $x.aim[2]] as $a
          | (($f[0] * $f[0] + $f[1] * $f[1]) | sqrt) as $fl
-         | (($t[0] * $t[0] + $t[1] * $t[1]) | sqrt) as $tl
-         | (if $fl * $tl == 0 then 180
-            else ((($f[0] * $t[0] + $f[1] * $t[1]) / ($fl * $tl)) | if . > 1 then 1 elif . < -1 then -1 else . end
-                  | acos * 180 / 3.14159265) end) as $off
-         | "\(if $fl >= 1.5 and $off <= 35 then "PASS" else "FAIL" end) throw: landed \($fl | r2) m out, \($off | round) deg off the line to B" end)
+         | flatdeg($f; $a) as $off
+         | flatdeg($a; $t) as $beside
+         | "\(if $fl >= 1.5 and $off <= 35 and $beside >= 45 then "PASS" else "FAIL" end) throw: landed \($fl | r2) m out, \($off | round) deg off the aim, aimed \($beside | round) deg beside B" end)
     elif $x.name == "eat" then
       (if any(seen($y)[]; (.local | not) and .name == "Consume") then "PASS eat: B saw A consume it"
        else "FAIL eat: B got no Consume from A" end),
