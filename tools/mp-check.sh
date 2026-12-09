@@ -294,15 +294,14 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
     elif $x.name == "eat" then
       (if any(seen($y)[]; (.local | not) and .name == "Consume") then "PASS eat: B saw A consume it"
        else "FAIL eat: B got no Consume from A" end),
-      # B view of the hunger of A (SyncStatusesRPC): it must fall from the checkpoint before.
-      (prevcp($y) as $p
+      # B view of the hunger of A (SyncStatusesRPC): it must fall from the highest B sampled in the step. The step sets
+      # the hunger of A to 0.5 before eating (EatHeld), so the checkpoint before it is no baseline (#312).
+      (([$samples[] | select(.t > prevT($y) and .t <= $y.t) | .hunger | numbers] | max) as $peak
        | need($y; "eat"; "hunger")
-         // if $p == null then "FAIL eat: B logged no checkpoint before the step to compare the hunger of A with"
-            elif ($p.remotePresent | not) then "FAIL eat: B saw no remote player at its checkpoint before the step (\($p.name)), so it has no hunger of A from before"
-            elif $p.hunger == null then "FAIL eat: B wrote no hunger before the step (old observer?)"
-            elif $p.hunger <= 0.01 then "UNTESTED eat: A\u0027s hunger was <= 0.01 before eating"
-            elif $y.hunger < $p.hunger then "PASS eat: the hunger of A on B fell \($p.hunger | r2) -> \($y.hunger | r2)"
-            else "FAIL eat: the hunger of A on B did not fall (\($p.hunger | r2) -> \($y.hunger | r2))" end)
+         // if $peak == null then "FAIL eat: B sampled no hunger of A during the step (old observer?)"
+            elif $peak <= 0.01 then "UNTESTED eat: A\u0027s hunger on B stayed <= 0.01 during the step"
+            elif $y.hunger < $peak then "PASS eat: the hunger of A on B fell \($peak | r2) -> \($y.hunger | r2)"
+            else "FAIL eat: the hunger of A on B did not fall (peak \($peak | r2) in the step -> \($y.hunger | r2))" end)
     elif $x.name == "holster" then
       [seen($y)[] | from_a | select(.name == "EquipSlotRpc")] as $eq
       | ([$eq[] | select(.args[0] == -1) | .t] | min) as $stow
