@@ -1100,7 +1100,7 @@ internal sealed partial class SelfTestRunner
                 );
                 Physics.SyncTransforms();
                 shellCol = shell.GetComponent<MeshCollider>();
-                if (shellCol == null || !Penetrates(item, shellCol))
+                if (shellCol == null || !InShell(item, shellCol))
                     harness9 = "the shell's twin misses the torch's top";
                 else if (Touches(shell, HelperFunctions.CharacterMask))
                     harness9 = "the shell's twin touches the holder";
