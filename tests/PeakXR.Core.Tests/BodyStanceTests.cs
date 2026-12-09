@@ -46,7 +46,7 @@ public class BodyStanceTests
         // A neck under the walking speed (a lean's own motion, a glance) keeps the whole limit.
         Assert.Equal(full, BodyStance.LeanLimit(full, full, walk, 0.25f, 0.3f * scale, 0.02f));
         // A lower setting stays the limit while walking.
-        Assert.Equal(0.06f, BodyStance.LeanLimit(0.06f, 0.06f, walk, 0.5f, 0.06f, 0.02f));
+        Assert.Equal(0.04f, BodyStance.LeanLimit(0.04f, 0.04f, walk, 0.5f, 0.04f, 0.02f));
         Assert.Equal(full, BodyStance.LeanLimit(float.NaN, full, walk, 0f, 0f, 0.02f));
     }
 

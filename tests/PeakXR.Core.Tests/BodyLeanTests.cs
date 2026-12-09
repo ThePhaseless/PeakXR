@@ -304,6 +304,59 @@ public class BodyLeanHeldHeadTests
         TestUtil.Near(Level(head), Level(EyeAfter(Swing(head))), 2e-3f);
     }
 
+    /// <summary>
+    /// A held lean of <paramref name="want"/> along <paramref name="dir"/>, tick after tick, with the leg shift taking
+    /// the hip back by 0.30 of the eyes' move (0.302 in the traces) and the next tick aiming past it
+    /// (<see cref="BodyLean.Aim"/>). Its own geometry: the class's joint sits pitched forward, which needs more bend.
+    /// </summary>
+    static (Vector3 E, Vector3 Leg, float Angle) LeanWithLegShift(Vector3 dir, float want)
+    {
+        var pivot = Vector3.Zero;
+        var joint = new Vector3(0f, 0.56f, 0f);
+        var eye = joint + new Vector3(0f, 0.08f, 0.10f);
+        var leg = Vector3.Zero;
+        var e = Vector3.Zero;
+        var q = Quaternion.Identity;
+        for (int i = 0; i < 30; i++)
+        {
+            var target = eye + BodyLean.Aim(dir * want, leg, Up);
+            Assert.True(BodyLean.TrySwingHeld(pivot, joint, eye, target, Forward, Up, out q));
+            // The head keeps its world rotation, so the eye moves as the head joint does about the pivot.
+            e = Level(Vector3.Transform(joint - pivot, q) + pivot - joint);
+            leg = 0.30f * e;
+        }
+        float angle = 2f * MathF.Acos(MathF.Min(1f, MathF.Abs(q.W))) * 180f / MathF.PI;
+        return (e, leg, angle);
+    }
+
+    [Theory]
+    [InlineData(0.062f)] // the inside-band lean
+    [InlineData(0.228f)] // vr.45's forward lean
+    public void HeldLean_WithItsLegShift_LandsTheEyesOnTheWant(float want)
+    {
+        // #293: the leg shift took the hip back by 0.30 of the eyes' move, so they landed 0.145 of 0.228 m.
+        var (e, leg, angle) = LeanWithLegShift(Forward, want);
+        TestUtil.Near(want, Vector3.Dot(e - leg, Forward), 0.002f);
+        Assert.True(angle < BodyLean.MaxForwardDeg, $"bent {angle:0.0}");
+    }
+
+    [Fact]
+    public void WalkLeanLimit_BendsWhatTheHardBandDid()
+    {
+        // #293 lands the whole want and aims past the leg shift, so the room walk's cap must bend what 0.08 m less the
+        // old 0.02 m band did (0.06 m), or the walking torso leans further (vr.396 b45: 0.072 against master's 0.038 m).
+        var (e, _, _) = LeanWithLegShift(Forward, BodyStance.WalkLeanLimit);
+        Assert.InRange(Vector3.Dot(e, Forward), 0.055f, 0.066f);
+    }
+
+    [Fact]
+    public void HeldLean_PastTheSideLimit_StaysShort()
+    {
+        var (e, leg, angle) = LeanWithLegShift(Vector3.UnitX, 0.228f);
+        TestUtil.Near(BodyLean.MaxSideDeg, angle, 0.5f);
+        Assert.InRange(Vector3.Dot(e - leg, Vector3.UnitX), 0.150f, 0.180f);
+    }
+
     [Fact]
     public void FarLean_StopsAtTheLimit()
     {
@@ -349,25 +402,25 @@ public class BodyLeanHeldHeadTests
     [InlineData(25f)]
     [InlineData(-25f)]
     [InlineData(10f)]
-    public void TwistBack_OpposesTheNeckPointsSwing_ByTheShare(float twist)
+    public void TwistBack_OpposesTheNeckPointsSwing_Whole(float twist)
     {
         var spine = new Vector2(3f, -2f);
         var swing = BodyPivot.TurnAbout(spine + NeckAhead, spine, twist);
         var back = BodyLean.TwistBack(spine + NeckAhead, spine, twist);
-        TestUtil.Near(-BodyLean.TwistShare * swing.X, back.X, 1e-5f);
-        TestUtil.Near(-BodyLean.TwistShare * swing.Y, back.Y, 1e-5f);
+        TestUtil.Near(-swing.X, back.X, 1e-5f);
+        TestUtil.Near(-swing.Y, back.Y, 1e-5f);
     }
 
     [Fact]
-    public void TwistBack_AtTheTwistLimit_TiltsTheSpineAboutTenDegrees_AndLeavesUnderFourCentimetres()
+    public void TwistBack_AtTheTwistLimit_TiltsAtMostTheCap_AndLeavesUnderFourCentimetres()
     {
         float back = BodyLean.TwistBack(NeckAhead, Vector2.Zero, BodyTurn.TwistLimit).Length();
         float swing = BodyPivot.TurnAbout(NeckAhead, Vector2.Zero, BodyTurn.TwistLimit).Length();
-        // The lean moves the eyes by its want less the deadband, and its leg shift takes the hip back by 0.30 of that
-        // (vr.45 forward lean: want 0.183, eye shift 0.163, leg shift 0.049 m).
-        float eyes = back - BodyLean.WantDeadband;
+        // The lean aims past its leg shift, which takes the hip back by 0.30 of the eyes' move (0.302 in the traces),
+        // so the eyes move the want over 0.70, up to the cap.
+        float eyes = MathF.Min(back / 0.70f, BodyLean.TwistTiltReach(0.56f));
         float tilt = MathF.Asin(eyes / 0.56f) * 180f / MathF.PI;
-        Assert.InRange(tilt, 8f, 12f);
+        Assert.InRange(tilt, 8f, 12.01f);
         Assert.InRange(swing - 0.70f * eyes, -0.04f, 0.04f);
     }
 
@@ -428,9 +481,9 @@ public class BodyLeanHeldHeadTests
         );
 
     [Fact]
-    public void TheTwistTiltCap_IsTwelveDegreesOfSpineOverTheDeadband() =>
+    public void TheTwistTiltCap_IsTwelveDegreesOfSpine() =>
         TestUtil.Near(
-            0.56f * MathF.Sin(12f * MathF.PI / 180f) + 0.02f,
+            0.56f * MathF.Sin(12f * MathF.PI / 180f),
             BodyLean.TwistTiltReach(0.56f),
             1e-5f
         );
@@ -485,10 +538,9 @@ public class BodyLeanHeldHeadTests
     }
 
     [Fact]
-    public void TheTwistsLean_HasTheDecidedShareAndRates()
+    public void TheTwistsLean_HasTheDecidedRates()
     {
-        // #183: 1.25 of the swing, taken up at 0.6 m/s, let go at 0.25 m/s. 1.2 m/s was tried and did not help.
-        Assert.Equal(1.25f, BodyLean.TwistShare);
+        // #183: taken up at 0.6 m/s, let go at 0.25 m/s. 1.2 m/s was tried and did not help.
         Assert.Equal(0.6f, BodyLean.TwistBackRate);
         Assert.Equal(0.25f, BodyLean.TwistReleaseRate);
         Assert.Equal(12f, BodyLean.TwistTiltMost);

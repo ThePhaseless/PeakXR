@@ -194,8 +194,11 @@ public static class BodyStance
     /// <summary>Most the lean takes of the debt (real m, scaled by s like the lean limit) while the player's neck walks
     /// away in the room: the walk is about to close it, and with the lean solved onto the eyes
     /// (<see cref="BodyLean.TrySwingHeld"/>) the 0.35 m lean limit bends the spine about 40 degrees. A tester saw the
-    /// scout bend walking and wants it upright: 0.08 m bends about 6 degrees (run 15, vr.396: 0.12 m bent 9-13).</summary>
-    public const float WalkLeanLimit = 0.08f;
+    /// scout bend walking and wants it upright: before #293, 0.08 m less the 0.02 m band aimed 0.06 m, about 6 degrees
+    /// (run 15, vr.396: 0.12 m bent 9-13). The lean now lands its whole want and aims past the leg shift, so 0.045 m
+    /// aims that 0.06 m and lands the eyes where 0.08 m did (vr.396 b45: the torso 0.072 m forward at a 0.08 m cap,
+    /// master 0.038 m).</summary>
+    public const float WalkLeanLimit = 0.045f;
 
     /// <summary>Level speed (m/s) of the player's neck in the room past which it walks away and the lean takes at most
     /// <see cref="WalkLeanLimit"/>: vr.396's room walk passes it 0.1 s in (0.03 m out), and a held lean gets its full

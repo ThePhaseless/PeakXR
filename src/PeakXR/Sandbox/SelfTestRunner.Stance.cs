@@ -1242,6 +1242,10 @@ internal sealed partial class SelfTestRunner
     /// stick walk by at most the 0.1 m <c>Camera.BodySmoothing</c> lag, and room-scale's walk may coast a little past.</summary>
     const float MaxWalkLead = 0.15f;
 
+    /// <summary>vr.395: seconds into the stick walk before its torso is judged: the walk fade has taken the held lean
+    /// out (<see cref="BodyStance.WalkFadeSeconds"/>) and the ragdoll followed (#293).</summary>
+    const float WalkTorsoFrom = BodyStance.WalkFadeSeconds + 0.1f;
+
     /// <summary>Most the drawn eyes may trail the view walking in the room (I11, m): where a look 45 degrees down shows
     /// the ground in place of the own feet.</summary>
     const float MaxWalkLag = 0.5f;
@@ -1441,7 +1445,9 @@ internal sealed partial class SelfTestRunner
     /// head held 0.12 m forward (inside the band, along the walk), the move stick held forward 1.2 s
     /// (<c>vr.395-walk</c>: drawn eyes leading the view by at most 0.15 m, the physical torso within 0.05 m forward of
     /// the reference walk's peak, since the torso clause (#169) catches PeakXR's bend,
-    /// not the game's own run pose that a standing baseline counts; the legs' ratio 0.5-1.6; I18: the offset within
+    /// not the game's own run pose that a standing baseline counts; the torso read from
+    /// <see cref="WalkTorsoFrom"/> into the walk, once it has faded the held lean, a standing lean vr.45 judges (#293),
+    /// the line printing both torsos; the legs' ratio 0.5-1.6; I18: the offset within
     /// 0.05 m 1 s after the stop when the walk went past it, never larger than it started, and the view moving only along the body's own
     /// travel). Room: the scripted head and hands walk 1.2 m forward over 2 s (I11: the drawn eyes leading by at most
     /// 0.15 m and trailing by at most 0.5 m, the legs' ratio; <c>I11-torso</c>: the torso's peak within 0.05 m forward
@@ -1532,6 +1538,7 @@ internal sealed partial class SelfTestRunner
         var tick = new WaitForFixedUpdate();
         float seconds = room ? 2f : 1.2f;
         var w = StanceSampler.Open();
+        StanceWindow walking = null;
         var debt0 = RigDriver.StanceDebt;
         var root0 = StanceSampler.Root;
         float t0 = Now;
@@ -1539,6 +1546,8 @@ internal sealed partial class SelfTestRunner
             Script(hand).Stick = new Vector2(0f, 1f);
         while (Now - t0 < seconds)
         {
+            if (!room && walking == null && Now - t0 >= WalkTorsoFrom)
+                walking = StanceSampler.Open();
             if (room)
             {
                 var walked = forward * (1.2f * Mathf.SmoothStep(0f, 1f, (Now - t0) / seconds));
@@ -1554,6 +1563,8 @@ internal sealed partial class SelfTestRunner
         if (!room)
             yield return Wait(1f);
         StanceSampler.Close(w);
+        if (walking != null)
+            StanceSampler.Close(walking);
         var fails = new List<string>();
         var notes = new List<string>(homeNotes);
         float ratio = meter.Ratio;
@@ -1594,14 +1605,20 @@ internal sealed partial class SelfTestRunner
         }
         else
         {
+            // The torso is read once the walk has faded the held 0.12 m lean, a standing lean vr.45 judges (#293).
             StanceJudges.Judge(
                 "vr.395-walk",
                 walkLead <= MaxWalkLead
-                    && !(w.TorsoMost - torsoRef > StanceJudges.I11Torso)
+                    && walking != null
+                    && !(walking.TorsoMost - torsoRef > StanceJudges.I11Torso)
                     && legs,
-                F(
-                    $"stick walk: drawn eyes led {walkLead:0.000} m, the physical torso {w.TorsoMost:0.000} m forward of its baseline ({w.TorsoNote}) against {torsoRef:0.000} m on the reference walk, legs {ratio:0.00} x the ground"
-                ),
+                walking == null
+                    ? F(
+                        $"stick walk: the walk never ran {WalkTorsoFrom:0.0} s, so no walking torso was read (drawn eyes led {walkLead:0.000} m, legs {ratio:0.00} x the ground)"
+                    )
+                    : F(
+                        $"stick walk: drawn eyes led {walkLead:0.000} m, the physical torso {walking.TorsoMost:0.000} m forward of its baseline once the walk faded the lean ({walking.TorsoNote}) against {torsoRef:0.000} m on the reference walk ({w.TorsoMost:0.000} m with the held lean before it, {w.TorsoNote}), legs {ratio:0.00} x the ground"
+                    ),
                 F(
                     $"lead {MaxWalkLead:0.00} m, torso {StanceJudges.I11Torso:0.000} m past the reference walk, legs {MinLegRatio:0.0}-{MaxLegRatio:0.0}"
                 ),

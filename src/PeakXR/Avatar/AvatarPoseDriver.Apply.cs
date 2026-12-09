@@ -314,7 +314,8 @@ public partial class AvatarPoseDriver
     private float bodyMass;
     private float legMass;
 
-    /// <summary>This tick's <see cref="BodyLean.LegShift"/> (world, animated pose). Traced.</summary>
+    /// <summary>This tick's <see cref="BodyLean.LegShift"/> (world, animated pose): the next tick's lean aims past it.
+    /// Traced.</summary>
     internal Vector3 LegShiftNow { get; private set; }
 
     private void SplitForLegShift(System.Collections.Generic.List<Bodypart> parts)
@@ -734,8 +735,16 @@ public partial class AvatarPoseDriver
     /// </summary>
     private bool ApplyLean(float w)
     {
+        // The last step's leg shift (world), turned with the heading since: this step stands the pose on the new one
+        // (CharacterRagdoll.RotateCharacter, CharacterRagdoll.cs:201-205), as BodyLean.StepEye turns the eye.
+        var legShiftBefore =
+            Quaternion.AngleAxis(
+                Mathf.DeltaAngle(UnleanedYaw, Rig.RigDriver.BodyHeading(Owner, UnleanedYaw)),
+                Vector3.up
+            ) * LegShiftNow;
         EyeLeanShift = Vector3.zero;
         LeanDegrees = 0f;
+        LeanAimGap = 0f;
         LeanShoulderShift = Vector3.zero;
         // Until the bend below takes some of it: a closed lean leaves the whole swing.
         TwistSwingLeft = twistSwing;
@@ -761,12 +770,19 @@ public partial class AvatarPoseDriver
         // Back by the twist's swing of the neck point, so a chest turned over still hips keeps under the view, as far
         // as the whole bend stays within BodyLean.TwistTiltMost.
         var back = BodyLean.TwistWithin(
-            new System.Numerics.Vector2(headOffBody.x, headOffBody.z),
+            // The bend covers the leg shift too, so the cap counts it.
+            new System.Numerics.Vector2(
+                headOffBody.x + legShiftBefore.x,
+                headOffBody.z + legShiftBefore.z
+            ),
             new System.Numerics.Vector2(twistBack.x, twistBack.z),
             BodyLean.TwistTiltReach((head.transform.position - spine.transform.position).magnitude)
         );
         var twistKept = new Vector3(back.X, 0f, back.Y);
         target += twistKept;
+        // A still head bends nothing (BodyLean.WantDeadband), or the hip's own sway feeds back (MP run 9); the aim goes
+        // past the hip that the last tick's leg shift took back (#293).
+        var aim = BodyLean.Aim((target - eye).N(), legShiftBefore.N(), Vector3.up.N());
         LeanGate = ClosedGate(c, w, forward);
         bool allowed = false;
         if (
@@ -776,8 +792,7 @@ public partial class AvatarPoseDriver
                 spine.transform.position.N(),
                 head.transform.position.N(),
                 eye.N(),
-                // A still head bends nothing (BodyLean.WantDeadband), or the hip's own sway feeds back (MP run 9).
-                eye.N() + BodyLean.Deadband((target - eye).N(), Vector3.up.N()),
+                eye.N() + aim,
                 forward.normalized.N(),
                 Vector3.up.N(),
                 out var swing
@@ -786,6 +801,11 @@ public partial class AvatarPoseDriver
         {
             lastSwing = swing.U();
             allowed = true;
+            // Unclamped, the head joint (and so the eyes) moves level onto the aim; a bend limit leaves a gap (vr.45-reach).
+            var reach = head.transform.position - spine.transform.position;
+            var aimGap = aim.U() - (lastSwing * reach - reach);
+            aimGap.y = 0f;
+            LeanAimGap = aimGap.magnitude;
         }
         else
             LeanGate ??= "eye or head not above the spine";
@@ -810,8 +830,8 @@ public partial class AvatarPoseDriver
             moment += bentMass[i] * (bentParts[i].position - bentBefore[i]);
         ShiftLegs(BodyLean.LegShift(moment.N(), bodyMass, legMass).U());
         EyeLeanShift = head.transform.TransformPoint(eyeInHead) - eye;
-        // The lean aims TwistShare of the swing to take all of it: what it kept, at its weight, is that much taken.
-        TwistSwingLeft = twistSwing + twistKept * (amount / BodyLean.TwistShare);
+        // The lean lands what it kept whole, at its weight.
+        TwistSwingLeft = twistSwing + twistKept * amount;
         LeanShoulderShift = ShoulderMid() - shoulders;
         LeanDegrees = Quaternion.Angle(Quaternion.identity, q);
         TraceLean(target - eye, forward);
@@ -854,6 +874,11 @@ public partial class AvatarPoseDriver
     /// <summary>Degrees of spine bend applied this tick (weighted), and how far it moved the animated shoulders
     /// (world metres). Read by the self-test, which compares them with what the ragdoll does.</summary>
     internal float LeanDegrees { get; private set; }
+
+    /// <summary>How far (level world metres) this tick's full swing stopped short of its aim: 0 within the bend
+    /// limits, the stopped part where the elliptic cone or the reach held it. Read by the self-test (vr.45-reach),
+    /// which notes a lean held at its limit instead of failing it.</summary>
+    internal float LeanAimGap { get; private set; }
 
     internal Vector3 LeanShoulderShift { get; private set; }
 

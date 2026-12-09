@@ -92,23 +92,16 @@ public static class BodyLean
             && Vector3.Dot(head - pivot, up) > 1e-4f;
     }
 
-    /// <summary>How much of the twist's swing the lean aims back (<see cref="TwistBack"/>): over 1, as the lean loses its
-    /// deadband and its leg shift takes the hip back by 0.30 of the eyes' move (vr.45 forward lean: want 0.183, eye
-    /// shift 0.163, leg shift 0.049 m). At the 25 degree twist limit this tilts the spine about 10 degrees and leaves
-    /// under 0.04 m.</summary>
-    public const float TwistShare = 1.25f;
-
     /// <summary>
     /// What the lean's target stands back by under a chest twist of <paramref name="degrees"/> (level x, z): against
     /// the swing of the <paramref name="neck"/> point (the eyes less the neck offset) round the vertical through the
-    /// spine joint <paramref name="pivot"/>, times <see cref="TwistShare"/>. The scout's neck point stands 0.24 m ahead
+    /// spine joint <paramref name="pivot"/>. The scout's neck point stands 0.24 m ahead
     /// of its upright spine, so a twisted chest carries the shoulders out from under a view that turned in place
     /// (0.17 m at 40 degrees, #183); the feet stay, so the spine bends back. A twist past <see cref="BodyTurn.TwistLimit"/>
     /// counts as the limit: the feet are stepping under it. Zero for a twist that is 0 or not finite.
     /// </summary>
     public static Vector2 TwistBack(Vector2 neck, Vector2 pivot, float degrees) =>
-        -TwistShare
-        * BodyPivot.TurnAbout(
+        -BodyPivot.TurnAbout(
             neck,
             pivot,
             Math.Clamp(degrees, -BodyTurn.TwistLimit, BodyTurn.TwistLimit)
@@ -144,9 +137,9 @@ public static class BodyLean
     public const float TwistTiltMost = 12f;
 
     /// <summary>The level want (m) that bends a spine <paramref name="reach"/> long (spine joint to head joint) by
-    /// <see cref="TwistTiltMost"/>: the lean drops <see cref="WantDeadband"/> first.</summary>
-    public static float TwistTiltReach(float reach) =>
-        reach * MathF.Sin(TwistTiltMost * Deg2Rad) + WantDeadband;
+    /// <see cref="TwistTiltMost"/>. The stance given to <see cref="TwistWithin"/> includes the leg shift the lean aims
+    /// past (<see cref="Aim"/>), so the cap bounds the whole bend.</summary>
+    public static float TwistTiltReach(float reach) => reach * MathF.Sin(TwistTiltMost * Deg2Rad);
 
     /// <summary>
     /// As much of <paramref name="twist"/> (<see cref="TwistBack"/>) as keeps the lean's whole want, the
@@ -167,7 +160,7 @@ public static class BodyLean
     }
 
     /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up (m/s): over a hand-led twist
-    /// (25 degrees in 0.3 s is 0.131 m of want, <see cref="TwistShare"/> in it: 0.44 m/s), under a twist's jump (a model that halts, a rig turn's rebase).</summary>
+    /// (25 degrees in 0.3 s is 0.105 m of want: 0.35 m/s), under a twist's jump (a model that halts, a rig turn's rebase).</summary>
     public const float TwistBackRate = 0.6f;
 
     /// <summary>
@@ -230,19 +223,31 @@ public static class BodyLean
     }
 
     /// <summary>Horizontal head offset (m) the lean ignores: the hip's own sway and frame timing read as about
-    /// 0.01 m (MP run 9), and bending for it pushed the sway on (a still head, a body rocking at 0.04-0.15 m/s).</summary>
+    /// 0.01 m (MP run 9), and bending for it pushed the sway on (a still head, a body rocking at 0.04-0.15 m/s). Past
+    /// it the want ramps in, whole from twice this (<see cref="Deadband"/>).</summary>
     public const float WantDeadband = 0.02f;
 
     /// <summary>
-    /// <paramref name="want"/> (head minus the unbent eyes) with <see cref="WantDeadband"/> taken off its
-    /// horizontal length, continuously: a still head bends nothing, a real lean keeps its direction and loses 2 cm.
-    /// The vertical part (ducking, the crouch's) is kept.
+    /// <paramref name="want"/> (head minus the unbent eyes) with a soft <see cref="WantDeadband"/> on its horizontal
+    /// length: sway up to 0.02 m bends nothing, the band eases out at twice its slope, and a lean from 0.04 m keeps
+    /// all of its want and its direction (#293: taking the band off every lean left the eyes 0.02 m short). The
+    /// vertical part (ducking, the crouch's) is kept.
     /// </summary>
     public static Vector3 Deadband(Vector3 want, Vector3 up)
     {
         var vertical = up * Vector3.Dot(want, up);
         var flat = want - vertical;
         float len = flat.Length();
-        return len <= WantDeadband ? vertical : vertical + flat * ((len - WantDeadband) / len);
+        float keep = Math.Clamp(2f * (len - WantDeadband), 0f, len);
+        return len <= 1e-6f ? vertical : vertical + flat * (keep / len);
     }
+
+    /// <summary>
+    /// What the swing aims the eyes at, relative to them: <paramref name="want"/> through <see cref="Deadband"/>, plus
+    /// the last tick's level <paramref name="legShift"/> (<see cref="LegShift"/>). The leg shift takes the hip back by
+    /// that much and the eyes with it, so aiming past it lands the physical eyes on the want (#293: they landed
+    /// 0.145 of 0.228 m).
+    /// </summary>
+    public static Vector3 Aim(Vector3 want, Vector3 legShift, Vector3 up) =>
+        Deadband(want, up) + legShift;
 }
