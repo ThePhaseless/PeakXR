@@ -2365,9 +2365,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         var info = new ItemHoldInfo();
         // The nearest reachable one, walking around what blocks the way and passing over one it cannot reach (MP run
-        // 23: the walk to the nearest stopped 0.7 m short against a blocker and the step failed).
+        // 23: the walk to the nearest stopped 0.7 m short against a blocker and the step failed). Not a book: it takes a
+        // second hand only at its offered edge or tray, never at the centre TwoHandHeld closes on (#311).
         yield return GrabReachable(
-            i => info.Bind(i) && info.Profile.Handedness != Handedness.OneHand,
+            i => info.Bind(i) && info.Profile.Handedness != Handedness.OneHand && !info.IsBook,
             spawn: MpTwoHandItem
         );
         if (!stepOk || stepSkip != null)
@@ -3400,8 +3401,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>A lethal use-on-friend item for feed-dagger-dwell (#224).</summary>
     const string MpDagger = "RitualDagger";
 
-    /// <summary>An item a second hand can join (OptionalTwoHand, MP run 14's two-hand).</summary>
-    const string MpTwoHandItem = "Guidebook";
+    /// <summary>An item a second hand can join at its centre (OptionalTwoHand): vr.14's first pick. A book joins only at
+    /// its offered edge or tray since 1a98e41f (#311).</summary>
+    const string MpTwoHandItem = "RopeSpool";
 
     static bool NearHost(Item item)
     {
