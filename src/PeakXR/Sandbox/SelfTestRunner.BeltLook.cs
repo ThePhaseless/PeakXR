@@ -266,7 +266,17 @@ internal sealed partial class SelfTestRunner
         var held = HeldItem();
         bool left = LocalHold.ItemInLeftHand;
         var hand = rig.Hand(left);
-        // The hand goes where it puts the item's centre on the line, re-read each frame.
+        if (!BeltDrawnCentre(held, hand, left, out _))
+        {
+            Fail($"item: no drawn shape for {Name(held)} in the hand");
+            yield break;
+        }
+        yield return Wait(0.5f);
+        // Hands aside, the item at the hip (the b50 diag pose): noted only, to tell a miss from a depth reject.
+        beltLookNotes.Add(F($"{Name(held)} aside: {BeltItemCovers()}; {BeltOccluderNote(target)}"));
+        // The hand goes where it puts the drawn item's centre on the line, re-read each frame (the front turn follows
+        // the eyes). Item.Center() is the physics item, not where it is drawn: aimed with it, b50 parked the Compass
+        // by the shoulder and every cover read 1.
         yield return MoveTo(
             left,
             () =>
@@ -276,17 +286,26 @@ internal sealed partial class SelfTestRunner
                     BeltSlotWorld(target),
                     BeltCoverAt
                 );
-                return held != null ? point - (held.Center() - hand.position) : point;
+                return BeltDrawnCentre(held, hand, left, out var centre)
+                    ? point - (centre - hand.position)
+                    : point;
             },
             0.6f
         );
         yield return Wait(0.5f);
+        var inv = BodyInventory.Instance;
         float cover = SlotGhosts.Cover(target);
         float byItem = SlotGhosts.ItemCover(target);
         beltLookNotes.Add(
-            F($"{Name(held)} over {target} cover {cover:0.00} (item alone {byItem:0.00})")
+            F(
+                $"{Name(held)} over {target} cover {cover:0.00} (item alone {byItem:0.00}); {BeltOccluderNote(target)}"
+            )
         );
-        if (cover > BeltCoveredMax)
+        if (inv.Hovered(target) || inv.StowTarget == target)
+            Fail(
+                $"item: slot {target} hovered or the stow target with the item 45 % of the way to it"
+            );
+        else if (cover > BeltCoveredMax)
             Fail(
                 F($"item: slot {target} kept cover {cover:0.00} with the held item in front of it")
             );
@@ -300,6 +319,55 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return ShotAt("vr-634-belt-hold-look-item", beltPoint);
         yield return DropHeld();
+    }
+
+    /// <summary>The held item's bounds centre where it is drawn: on the tracked hand at its drawn size and turn
+    /// (<see cref="HeldItemPoints.World"/>), the frame the cover's occluder is built in.</summary>
+    static bool BeltDrawnCentre(Item held, Transform hand, bool left, out Vector3 centre)
+    {
+        centre = default;
+        var info = held != null ? HeldItemPoints.Info(held) : null;
+        return info != null
+            && info.BoundsMax != info.BoundsMin
+            && HeldItemPoints.World(
+                held,
+                hand,
+                left,
+                (info.BoundsMin + info.BoundsMax) * 0.5f,
+                out centre
+            );
+    }
+
+    /// <summary>Every hotbar slot's cover against the held item alone.</summary>
+    static string BeltItemCovers()
+    {
+        var inv = BodyInventory.Instance;
+        var parts = new List<string>();
+        for (int i = 0; i < inv.Count; i++)
+        {
+            if (inv.Slot(i).GameSlot < BodySlotLayout.MaxHotbar)
+                parts.Add(F($"{i} item {SlotGhosts.ItemCover(i):0.00}"));
+        }
+        return string.Join(", ", parts);
+    }
+
+    /// <summary>Where the held item's occluder sits against the eye-to-slot line: its centre's share of the line and
+    /// its distance off it, its radius and length.</summary>
+    static string BeltOccluderNote(int slot)
+    {
+        if (!SlotGhosts.HeldOccluder(out var a, out var b, out float radius, out var eye))
+            return "no item occluder";
+        var line = BeltSlotWorld(slot) - eye;
+        float dc = line.magnitude;
+        if (dc < 1e-4f)
+            return "slot at the eye";
+        var u = line / dc;
+        var mid = (a + b) * 0.5f;
+        float t = Vector3.Dot(mid - eye, u);
+        float off = Vector3.Distance(mid, eye + u * t);
+        return F(
+            $"occluder r {radius:0.000} m, {Vector3.Distance(a, b):0.000} m long, centre at {t / dc:0.00} of the {dc:0.00} m line to {slot}, {off:0.000} m off it"
+        );
     }
 
     /// <summary>A hand reaching into a slot keeps that slot drawn: the reach cue is about that hand.</summary>

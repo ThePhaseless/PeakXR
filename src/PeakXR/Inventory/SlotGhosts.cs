@@ -179,6 +179,24 @@ internal sealed class SlotGhosts : MonoBehaviour
             ? instance.CellCover(BodyInventory.Instance, i, 1)
             : 1f;
 
+    /// <summary>Self-test: the held item's occluder last frame (its long axis ends and radius) and the eye it was
+    /// tested from; false while none was gathered.</summary>
+    internal static bool HeldOccluder(
+        out Vector3 a,
+        out Vector3 b,
+        out float radius,
+        out Vector3 eyeAt
+    )
+    {
+        bool any = instance != null && instance.itemOccludes;
+        var o = any ? instance.occluders[0] : default;
+        a = o.A.U();
+        b = o.B.U();
+        radius = o.Radius;
+        eyeAt = any ? instance.eye : default;
+        return any;
+    }
+
     /// <summary>Self-test: slot <paramref name="i"/> is drawn with the game's light fill tile (selected, or the stow
     /// target).</summary>
     internal static bool TileShown(int i) =>
