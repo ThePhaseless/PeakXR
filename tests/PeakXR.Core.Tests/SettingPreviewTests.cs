@@ -124,6 +124,20 @@ public class SettingPreviewTests
     }
 
     [Fact]
+    public void End_stops_a_card_its_row_cannot_show_and_lets_the_waiting_hover_start()
+    {
+        // A rail switch or a closed menu after a restart-note change: the hidden card must not hold hovers for 15 s.
+        var clock = new PreviewClock();
+        clock.Play(15f);
+        clock.HoverEnter();
+        Assert.False(clock.Tick(PreviewClock.HoverDwell));
+        clock.End();
+        Assert.False(clock.Active);
+        Assert.True(clock.Tick(0.01f));
+        Assert.True(clock.FromHover);
+    }
+
+    [Fact]
     public void A_hover_that_waited_starts_when_the_card_ends()
     {
         var clock = new PreviewClock();

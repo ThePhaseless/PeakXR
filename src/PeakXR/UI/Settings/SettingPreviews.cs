@@ -225,12 +225,14 @@ internal sealed class PreviewStage : MonoBehaviour
         }
         if (change)
             StartChange(target);
+        // The width is fitted once per show: refitted on every slider tick, the text re-wrapped as the head moved.
+        bool fresh = !shown || entry != target;
         if (entry != target || kind != SettingPreviews.KindOf(target))
             HideVisuals();
         entry = target;
         kind = SettingPreviews.KindOf(target);
         visual = change || SettingPreviewTable.VisualOnHover(kind);
-        FillCard(cell);
+        FillCard(cell, fresh);
         if (change)
             OnChange(cell);
     }
@@ -288,6 +290,9 @@ internal sealed class PreviewStage : MonoBehaviour
         {
             if (shown)
                 HideAll();
+            // A card its row cannot show ends, so a long restart note held off the page does not hold hovers back.
+            if (clock.Active)
+                clock.End();
             return;
         }
         shown = true;
@@ -351,9 +356,10 @@ internal sealed class PreviewStage : MonoBehaviour
 
     // ---- info card ----
 
-    private void FillCard(SettingsUICell cell)
+    private void FillCard(SettingsUICell cell, bool fit)
     {
-        cardWidth = FitWidth((RectTransform)cell.transform);
+        if (fit || cardWidth <= 0f)
+            cardWidth = FitWidth((RectTransform)cell.transform);
         if (card == null)
             BuildCard();
         var label = cell.m_text;

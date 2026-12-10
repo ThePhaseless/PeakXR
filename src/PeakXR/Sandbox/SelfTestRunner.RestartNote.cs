@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.UI.Settings;
+using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
 using Zorro.Settings.UI;
@@ -56,16 +57,18 @@ internal sealed partial class SelfTestRunner
             fails.Add("no card 0.5 s after the change");
         else if (!text.Contains(note, StringComparison.Ordinal) || notes != 1)
             fails.Add($"the restart sentence shows {notes} time(s), want 1 in the red note");
-        var frame = new List<Vector3>();
+        var outline = new List<Vector3>();
         if (stage.Card is RectTransform card)
-            VisibleCorners(card, frame);
-        string view = "no stereo head camera";
-        if (EyeMargins(frame, out float left, out float right))
+            CardOutline(card, outline);
+        string view = "card view not measured";
+        if (EyeMargins(outline, out float left, out float right))
         {
             view = F($"card margin left eye {left:0.00}, right eye {right:0.00}");
             if (left < 0f || right < 0f)
                 fails.Add("the card runs past an eye's view; " + view);
         }
+        else
+            fails.Add("could not measure the card in the eyes (no card or no stereo head camera)");
         Plugin.Log.LogInfo(
             F(
                 $"[selftest] restart note {notes == 1} at 0.5 s; {view}; held {stage.ChangeShowSeconds:0.0} s; text: {text.Replace('\n', '|')}"
@@ -120,6 +123,21 @@ internal sealed partial class SelfTestRunner
         )
             n++;
         return n;
+    }
+
+    /// <summary>The card's own rect and its plate, which reaches past it by the plate's margin: <see cref="VisibleCorners"/>
+    /// leaves out graphics that fill their root, so it can drop both and measure nothing.</summary>
+    static void CardOutline(RectTransform card, List<Vector3> into)
+    {
+        var corners = new Vector3[4];
+        card.GetWorldCorners(corners);
+        into.AddRange(corners);
+        var plate = card.GetComponent<PanelPlate>();
+        if (plate != null && plate.Image != null)
+        {
+            plate.Image.rectTransform.GetWorldCorners(corners);
+            into.AddRange(corners);
+        }
     }
 
     /// <summary>The least margin of <paramref name="points"/> in each eye's view as the headset shows it, in that eye's

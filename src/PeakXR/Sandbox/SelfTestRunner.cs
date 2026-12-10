@@ -627,10 +627,14 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 {
                     // In both eyes as the headset shows it, before the framed shot re-aims (#316 b52: past the left eye).
                     var cardPoints = new List<Vector3>();
-                    VisibleCorners(card, cardPoints);
+                    CardOutline(card, cardPoints);
                     if (EyeMargins(cardPoints, out float leftEye, out float rightEye))
                         cardView = F(
                             $"card margin left eye {leftEye:0.00}, right eye {rightEye:0.00}"
+                        );
+                    else
+                        Fail(
+                            "could not measure the preview card in the eyes (no stereo head camera)"
                         );
                     if (leftEye < 0f || rightEye < 0f)
                         Fail($"the preview card runs past an eye's view; {cardView}");

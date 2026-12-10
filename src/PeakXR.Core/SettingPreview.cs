@@ -183,6 +183,9 @@ public sealed class PreviewClock
 
     public void HoverExit() => dwell = -1f;
 
+    /// <summary>Ends the preview on show but keeps a hover that is resting: its row went out of view.</summary>
+    public void End() => remaining = 0f;
+
     public void Stop()
     {
         remaining = 0f;
