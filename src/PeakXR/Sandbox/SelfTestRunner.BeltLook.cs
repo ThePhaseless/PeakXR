@@ -255,7 +255,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>A held Compass between the eye and a slot fades that cell out, and the item alone does it: the hand
-    /// holding it sits on the same line.</summary>
+    /// holding it sits outboard, off the line.</summary>
     IEnumerator BeltItemCover(int target)
     {
         yield return BeltLookAside();
@@ -281,7 +281,11 @@ internal sealed partial class SelfTestRunner
         // grip-to-centre lever: b51 landed it on the right share of the line but 0.34-0.37 m off it. The front turn is
         // fixed in the hand (AvatarPoseDriver.ItemInController), so a held turn makes the lever rigid. It is laid level
         // and inward, the hand outboard on its own side, off the line and clear of slot 2's catch sphere.
-        BeltHoldCentre(held, hand, left, out var start);
+        if (!BeltHoldCentre(held, hand, left, out var start))
+        {
+            Fail($"item: {Name(held)} left the hand before the aim");
+            yield break;
+        }
         var lever = start - hand.position;
         var level = Vector3.ProjectOnPlane(rig.HeadCamera.transform.right, Vector3.up).normalized;
         var swing = Quaternion.FromToRotation(lever, (left ? level : -level) * lever.magnitude);
