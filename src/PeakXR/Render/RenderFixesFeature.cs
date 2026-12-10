@@ -217,7 +217,7 @@ public sealed class RenderFixesFeature : Feature
             0,
             new ConfigDescription(
                 "Most soft-shadow filtering in VR: 1 low, 2 medium, 3 high; 0 keeps the game's. Lower filtering costs "
-                    + "less on every lit pixel, with harder shadow edges (#6).",
+                    + "less on every lit pixel, with harder shadow edges. No effect if the sun sets its own quality (#6).",
                 new AcceptableValueRange<int>(0, 3)
             )
         );
@@ -279,7 +279,7 @@ public sealed class RenderFixesFeature : Feature
             new ConfigDescription(
                 "Experimental (#6): skip the extra depth-and-normals pass that draws every object a second time in each "
                     + "eye. The fog effect asks for it without reading it, and the decal pass is only needed while a "
-                    + "spider's shadow is on screen. The picture should not change. Off until a frame-rate test shows it helps."
+                    + "decal is enabled in the level (only the spiders' shadows are decals). The picture should not change. Off until a frame-rate test shows it helps."
             )
         );
         EyeLockedOverlays = Plugin.Settings.Bind(

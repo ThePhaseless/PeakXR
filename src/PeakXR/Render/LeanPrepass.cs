@@ -20,7 +20,7 @@ namespace PeakXR.Render;
 /// shaders only HBAO, SC Edge Detection and SC 3D Hue Shift read the normals texture and only HBAO and motion blur read
 /// motion vectors (2026-12-10 scan of all 228 shaders). The only decal projectors in the game are the SpiderDropper
 /// shadow. The HBAO feature ships switched off (<c>m_Active</c> 0), so it never asks for anything.
-/// With the switch on in VR, the fog pass loses the inputs it never reads, the decal feature sits out while no
+/// With the switch on, in VR eyes only, the fog pass loses the inputs it never reads, the decal feature sits out while no
 /// <see cref="DecalProjector"/> is enabled (a spider's shadow brings it back the frame it appears, #308), and
 /// <see cref="EyeMatrixFeature"/> adds a depth reader at AfterRenderingSkybox so URP still copies each eye's depth
 /// before its transparents read it (CalculateDepthCopySchedule; #5). No prepass is left in that case.
@@ -78,14 +78,15 @@ internal static class LeanPrepass
         return true;
     }
 
-    /// <summary>DecalRendererFeature.AddRenderPasses (URP 17.3): enqueues its DBuffer passes for every camera, decals
-    /// or not.</summary>
+    /// <summary>DecalRendererFeature.AddRenderPasses (decompiled URP 17.3 DecalRendererFeature.cs:285): enqueues its
+    /// DBuffer passes for every camera, decals or not. Only XR eyes are trimmed: other cameras (the binocular lens, the
+    /// desktop view) get no early depth reader, so they keep their prepass.</summary>
     [HarmonyPatch(typeof(DecalRendererFeature), nameof(DecalRendererFeature.AddRenderPasses))]
     internal static class DecalSkip
     {
-        private static bool Prefix()
+        private static bool Prefix(ref RenderingData renderingData)
         {
-            if (!Engaged)
+            if (!Engaged || !renderingData.cameraData.xr.enabled)
                 return true;
             if (LiveDecals > 0)
             {
@@ -97,8 +98,8 @@ internal static class LeanPrepass
         }
     }
 
-    /// <summary>DecalProjector.OnEnable/OnDisable (private, URP 17.3): they register the projector with the decal
-    /// system.</summary>
+    /// <summary>DecalProjector.OnEnable/OnDisable (private; decompiled URP 17.3 DecalProjector.cs:281, :288): they
+    /// register the projector with the decal system.</summary>
     [HarmonyPatch]
     internal static class DecalOn
     {
@@ -117,8 +118,9 @@ internal static class LeanPrepass
         private static void Postfix() => LiveDecals = Math.Max(0, LiveDecals - 1);
     }
 
-    /// <summary>FullScreenPassRendererFeature.AddRenderPasses passes <c>requirements</c> to its pass's ConfigureInput;
-    /// the fog feature's is trimmed for that call only.</summary>
+    /// <summary>FullScreenPassRendererFeature.AddRenderPasses (decompiled URP 17.3 FullScreenPassRendererFeature.cs:202,
+    /// ConfigureInput at :212) passes <c>requirements</c> to its pass; the fog feature's is trimmed for that call only,
+    /// in XR eyes only (see <see cref="DecalSkip"/>), and a finalizer puts it back even if the call throws.</summary>
     [HarmonyPatch(
         typeof(FullScreenPassRendererFeature),
         nameof(FullScreenPassRendererFeature.AddRenderPasses)
@@ -127,17 +129,23 @@ internal static class LeanPrepass
     {
         private static void Prefix(
             FullScreenPassRendererFeature __instance,
+            ref RenderingData renderingData,
             out ScriptableRenderPassInput __state
         )
         {
             __state = __instance.requirements;
-            if (!Engaged || (__state & Unread) == 0 || !IsFog(__instance))
+            if (
+                !Engaged
+                || !renderingData.cameraData.xr.enabled
+                || (__state & Unread) == 0
+                || !IsFog(__instance)
+            )
                 return;
             __instance.requirements = __state & ~Unread;
             FogTrimmed++;
         }
 
-        private static void Postfix(
+        private static void Finalizer(
             FullScreenPassRendererFeature __instance,
             ScriptableRenderPassInput __state
         ) => __instance.requirements = __state;
@@ -149,6 +157,7 @@ internal static class LeanPrepass
     [HarmonyPatch]
     internal static class CountNormalPrepass
     {
+        // Decompiled URP 17.3 DepthNormalOnlyPass.cs:118, called from UniversalRenderer.cs:2232.
         private static MethodBase TargetMethod() =>
             AccessTools.Method(
                 "UnityEngine.Rendering.Universal.Internal.DepthNormalOnlyPass:Render"
@@ -160,6 +169,7 @@ internal static class LeanPrepass
     [HarmonyPatch]
     internal static class CountDepthPrepass
     {
+        // Decompiled URP 17.3 DepthOnlyPass.cs:60, called from UniversalRenderer.cs:1614.
         private static MethodBase TargetMethod() =>
             AccessTools.Method("UnityEngine.Rendering.Universal.Internal.DepthOnlyPass:Render")
             ?? throw new MissingMethodException("DepthOnlyPass", "Render");
@@ -170,6 +180,7 @@ internal static class LeanPrepass
     [HarmonyPatch]
     internal static class CountMotionPass
     {
+        // Decompiled URP 17.3 MotionVectorRenderPass.cs:147, called from UniversalRenderer.cs:1530.
         private static MethodBase TargetMethod() =>
             AccessTools.Method("UnityEngine.Rendering.Universal.MotionVectorRenderPass:Render")
             ?? throw new MissingMethodException("MotionVectorRenderPass", "Render");
@@ -177,7 +188,7 @@ internal static class LeanPrepass
         private static void Postfix() => MotionPasses++;
     }
 
-    /// <summary>ScriptableRenderer.AddRenderPasses (internal): after it the queue holds every pass this camera
+    /// <summary>ScriptableRenderer.AddRenderPasses (internal; decompiled URP 17.3 ScriptableRenderer.cs:902): after it the queue holds every pass this camera
     /// records.</summary>
     [HarmonyPatch]
     internal static class ListInputs
@@ -233,7 +244,7 @@ internal static class LeanPrepass
         catch (Exception e)
         {
             Plugin.Log.LogWarning(
-                $"{Tag} Render.LeanPrepass {(Available ? "readback" : "")} unavailable: {e.GetType().Name}: {e.Message}"
+                $"{Tag} Render.LeanPrepass{(Available ? " readback" : "")} unavailable: {e.GetType().Name}: {e.Message}"
             );
         }
     }
