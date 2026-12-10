@@ -916,7 +916,7 @@ internal sealed partial class SelfTestRunner
     /// <see cref="BeltViewCheck"/>'s cook verdict: a cooked apple on the belt shows the flat hotbar's cook tint
     /// (<c>ItemCooking.GetCookColor</c>, InventoryItemUI.cs:61-75), not a white icon. The apple is given, holstered
     /// into a free hotbar slot, marked cooked once on its slot data and emptied out again. RGB only: the icon's
-    /// alpha is 0.35 while its slot is selected.
+    /// alpha also carries the fade under a hand or held item in front of the slot (#313).
     /// </summary>
     IEnumerator BeltCookCheck(Character c, List<string> fails, List<string> notes)
     {

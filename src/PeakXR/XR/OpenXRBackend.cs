@@ -323,6 +323,16 @@ sealed class PeakXRSessionFeature : OpenXRFeature
     {
         Plugin.Log.LogInfo("[xr.bootstrap] OpenXR session begun");
         XRSessionState.ExitRequested = false;
+        // Before the first headset frame, also after a runtime restart (#316). Inside the loader's native callback:
+        // a throw would skip the other features and unwind into native code.
+        try
+        {
+            Render.RenderDriver.PresetForSession();
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError($"[xr.bootstrap] render scale preset failed: {e}");
+        }
     }
 
     protected override void OnSessionEnd(ulong xrSession) =>
@@ -334,7 +344,17 @@ sealed class PeakXRSessionFeature : OpenXRFeature
     protected override void OnSessionDestroy(ulong xrSession) =>
         Plugin.Log.LogInfo("[xr.bootstrap] OpenXR session destroyed");
 
-    protected override void OnSubsystemStop() =>
+    protected override void OnSubsystemStop()
+    {
         Plugin.Log.LogInfo("[xr.bootstrap] OpenXR subsystems stopping");
+        try
+        {
+            Render.RenderDriver.UndoPreset();
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError($"[xr.bootstrap] render scale preset undo failed: {e}");
+        }
+    }
 }
 #endif

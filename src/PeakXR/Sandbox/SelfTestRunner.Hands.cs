@@ -110,6 +110,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.19-laser", Budget(10f), LaserStep());
         yield return HandStep("vr.265-hand-reticle", 31f, HandReticleStep());
         yield return HandStep("vr.20-holster", 30f, HolsterStep());
+        yield return HandStep("vr.634-belt-hold-look", 40f, BeltLookStep());
         yield return HandStep("vr.450-throw-over-slot", 20f, ThrowOverSlotStep());
         // Restoring: its Chest repeat switches Inventory.SlotLayout, which goes back after it.
         yield return Restoring("vr.601-stow-ghost", 150f, StowGhostStep());

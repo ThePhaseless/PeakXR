@@ -261,4 +261,57 @@ public class SlotCellTests
             }
         }
     }
+
+    [Fact]
+    public void Grow_AtRest_IsOne() => Assert.Equal(1f, SlotCell.Grow(false, false, false));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Grow_Hovered_IsHoverScale(bool ringed) =>
+        Assert.Equal(SlotCell.HoverScale, SlotCell.Grow(true, false, ringed));
+
+    [Fact]
+    public void Grow_Selected_IsTheGamesSelectedScale() =>
+        Assert.Equal(SlotCell.SelectedScale, SlotCell.Grow(false, true, false));
+
+    /// <summary>A uses ring already frames its slot, and its disc must stay inside the hole.</summary>
+    [Fact]
+    public void Grow_SelectedRinged_DoesNotGrow() =>
+        Assert.Equal(1f, SlotCell.Grow(false, true, true));
+
+    [Fact]
+    public void Grow_HoveredAndSelected_TakesTheLargerNotTheProduct()
+    {
+        Assert.Equal(SlotCell.SelectedScale, SlotCell.Grow(true, true, false));
+        Assert.Equal(SlotCell.HoverScale, SlotCell.Grow(true, true, true));
+    }
+
+    // How far a slot's drawing reaches from its centre at rest, in catch diameters: a uses ring's outer edge, or the
+    // cell's backing corner.
+    static float Outer(bool ringed) =>
+        ringed ? SlotCell.UsesSize / 2f : SlotCell.Reach(T) * SlotCell.RingSize;
+
+    /// <summary>Neighbour centres sit at least one catch diameter apart (BodySlots spacing at least 2R). With one slot
+    /// hovered and one selected at most, any two neighbours' grown drawings still leave a gap.</summary>
+    [Fact]
+    public void NeighboursKeepAGap()
+    {
+        float worst = 0f;
+        foreach (bool ringA in new[] { false, true })
+        foreach (bool ringB in new[] { false, true })
+        foreach (int hovered in new[] { -1, 0, 1 })
+        foreach (int selected in new[] { -1, 0, 1 })
+        {
+            float a = Outer(ringA) * SlotCell.Grow(hovered == 0, selected == 0, ringA);
+            float b = Outer(ringB) * SlotCell.Grow(hovered == 1, selected == 1, ringB);
+            worst = MathF.Max(worst, a + b);
+            Assert.True(
+                a + b <= 1f,
+                $"ringed {ringA}/{ringB}, hovered {hovered}, selected {selected}: {a:0.0000} + {b:0.0000}"
+            );
+        }
+        // The plan's worst case: a selected cell (0.475) beside a hovered ringed slot (0.5175).
+        Assert.InRange(worst, 0.99f, 0.995f);
+    }
 }

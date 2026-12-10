@@ -170,6 +170,7 @@ public static class SelfTestIds
         "vr.149-knockback-side",
         "vr.14b-two-hand-between",
         "vr.633-hand-lag",
+        "vr.634-belt-hold-look",
         "vr.14c-second-grip-ring",
         "vr.14d-grip-ring-shots",
         "vr.597-fore-grip",
