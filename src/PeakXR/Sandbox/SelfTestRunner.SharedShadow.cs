@@ -4,6 +4,8 @@ using BepInEx.Configuration;
 using PeakXR.Core;
 using PeakXR.Render;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace PeakXR.Sandbox;
 
@@ -50,31 +52,92 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>vr.473 (#6): <see cref="IdleAoPass"/> keeps the switched-off HBAO pass out of the eyes, which drops the
-    /// depth-normal prepass; see <see cref="SamePictureStep"/>. The note says whether the prepass went. SKIP with
-    /// Render.AmbientOcclusion on.</summary>
-    IEnumerator IdleAoPassStep()
+    /// <summary>vr.473 (#6): <see cref="LeanPrepass"/> drops the depth-normal prepass and still copies each eye's
+    /// depth before its transparents; see <see cref="SamePictureStep"/>. FAIL when a prepass still runs (the note names
+    /// the passes asking for normals) or an eye has no early depth copy. Then a decal projector, switched on far below the
+    /// map, must bring the decal passes and the prepass back, and switched off must let them go (#308: a spider's shadow
+    /// warns of the spider).</summary>
+    IEnumerator LeanPrepassStep()
     {
-        if (RenderFixesFeature.AmbientOcclusion.Value)
-        {
-            stepSkip = "Render.AmbientOcclusion is on";
-            yield break;
-        }
-        int skipped0 = 0;
+        int kept0 = 0;
+        int trimmed0 = 0;
+        int normals0 = 0;
+        string offInputs = null;
+        LeanPrepass.ListRequesters = true;
         yield return SamePictureStep(
-            IdleAoPass.Setting,
-            IdleAoPass.Available,
+            LeanPrepass.Setting,
+            LeanPrepass.Available,
             "vr-473",
-            () => skipped0 = IdleAoPass.Skipped,
             () =>
             {
-                int skipped = IdleAoPass.Skipped - skipped0;
+                kept0 = LeanPrepass.DecalsKept;
+                trimmed0 = LeanPrepass.FogTrimmed;
+                normals0 = LeanPrepass.NormalPrepasses;
+                offInputs = LeanPrepass.Requesters;
+                LeanPrepass.ListRequesters = true;
+            },
+            () =>
+            {
+                int normals = LeanPrepass.NormalPrepasses - normals0;
                 var eyes = EyeMatrixFeature.Eyes;
                 string note =
-                    $"pass kept out {skipped} times, depth-normal prepass L {eyes[0].NormalsPrepass} R {eyes[1].NormalsPrepass}";
-                return (note, skipped == 0 ? "the pass was never kept out" : null, null);
+                    $"off: {offInputs}; on: {LeanPrepass.Requesters}, decals kept out {LeanPrepass.DecalsKept - kept0} (live {LeanPrepass.LiveDecals}), fog trimmed {LeanPrepass.FogTrimmed - trimmed0}, depth-normal prepasses {normals}, early depth L {eyes[0].EarlyDepth} R {eyes[1].EarlyDepth}; HBAO feature {HbaoFeature()}";
+                string failure =
+                    normals > 0 ? $"{normals} depth-normal prepasses still ran"
+                    : !eyes[0].EarlyDepth || !eyes[1].EarlyDepth
+                        ? "an eye had no early depth copy, so its transparents would read stale depth"
+                    : null;
+                return (note, failure, null);
             }
         );
+        if (!stepOk || stepSkip != null)
+            yield break;
+
+        bool was = LeanPrepass.Setting.Value;
+        var decal = new GameObject("PeakXR vr.473 decal");
+        decal.transform.position = new Vector3(0f, -10000f, 0f);
+        OnRestore(() =>
+        {
+            if (decal != null)
+                UnityEngine.Object.Destroy(decal);
+            LeanPrepass.Setting.Value = was;
+        });
+        LeanPrepass.Setting.Value = true;
+        yield return Frames(3);
+        int drawn0 = LeanPrepass.DecalsDrawn;
+        int normals1 = LeanPrepass.NormalPrepasses;
+        decal.AddComponent<DecalProjector>();
+        yield return Frames(5);
+        int drawn = LeanPrepass.DecalsDrawn - drawn0;
+        int back = LeanPrepass.NormalPrepasses - normals1;
+        UnityEngine.Object.Destroy(decal);
+        yield return Frames(3);
+        int kept1 = LeanPrepass.DecalsKept;
+        yield return Frames(5);
+        int keptAgain = LeanPrepass.DecalsKept - kept1;
+        LeanPrepass.Setting.Value = was;
+        stepNote +=
+            $"; a live decal projector let the decal passes through {drawn} times with {back} depth-normal prepasses, and once gone they were kept out {keptAgain} times";
+        if (drawn == 0 || back == 0)
+            Fail("a live decal projector did not bring the decal passes and their prepass back");
+        else if (keptAgain == 0)
+            Fail("the decal passes stayed after the projector went");
+    }
+
+    /// <summary>The shipped URP_Renderer's HBAO feature: on, off or absent.</summary>
+    static string HbaoFeature()
+    {
+        if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset urp)
+            return "absent";
+        foreach (var data in urp.rendererDataList)
+        {
+            if (data == null)
+                continue;
+            foreach (var feature in data.rendererFeatures)
+                if (feature != null && feature.GetType().Name == "HBAORendererFeature")
+                    return feature.isActive ? "on" : "off";
+        }
+        return "absent";
     }
 
     /// <summary>

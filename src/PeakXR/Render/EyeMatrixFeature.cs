@@ -22,7 +22,8 @@ namespace PeakXR.Render;
 internal sealed class EyeMatrixFeature : ScriptableRendererFeature
 {
     /// <summary>One MultiPass eye's last render: its matrices and viewport, the frame, and whether the depth-normal
-    /// prepass ran for it, which is what gives transparents that eye's own depth (issue #5).</summary>
+    /// prepass or <see cref="LeanPrepass"/>'s depth reader ran for it, either of which gives transparents that eye's own
+    /// depth (issue #5).</summary>
     internal struct EyeRecord
     {
         public Matrix4x4 View;
@@ -30,6 +31,7 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
         public Rect Viewport;
         public int Frame;
         public bool NormalsPrepass;
+        public bool EarlyDepth;
     }
 
     /// <summary>By multipass id: left, right.</summary>
@@ -39,17 +41,25 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
     private static readonly int InvProjectionId = Shader.PropertyToID("unity_CameraInvProjection");
 
     private EyeMatrixPass pass;
+    private EarlyDepthPass earlyDepth;
 
-    public override void Create() =>
+    public override void Create()
+    {
         pass = new EyeMatrixPass { renderPassEvent = RenderPassEvent.BeforeRenderingOpaques };
+        earlyDepth = new EarlyDepthPass { renderPassEvent = RenderPassEvent.AfterRenderingSkybox };
+        earlyDepth.ConfigureInput(ScriptableRenderPassInput.Depth);
+    }
 
     public override void AddRenderPasses(
         ScriptableRenderer renderer,
         ref RenderingData renderingData
     )
     {
-        if (renderingData.cameraData.xr.enabled)
-            renderer.EnqueuePass(pass);
+        if (!renderingData.cameraData.xr.enabled)
+            return;
+        renderer.EnqueuePass(pass);
+        if (LeanPrepass.Engaged)
+            renderer.EnqueuePass(earlyDepth);
     }
 
     /// <summary>Runs per XR pass with that eye's view already set (URP UniversalRenderPipeline.cs:818), right before its
@@ -85,9 +95,11 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
             if (!camera.xr.enabled)
                 return;
             // Only the depth-normal prepass creates this texture (URP UniversalRenderer.cs:2176), and it ran before this pass.
-            Eyes[camera.xr.multipassId & 1].NormalsPrepass = frameData
+            ref var eye = ref Eyes[camera.xr.multipassId & 1];
+            eye.NormalsPrepass = frameData
                 .Get<UniversalResourceData>()
                 .cameraNormalsTexture.IsValid();
+            eye.EarlyDepth = false;
             using var builder = renderGraph.AddUnsafePass<PassData>(
                 "PeakXR eye inverse projection",
                 out var data
@@ -104,6 +116,19 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
                     context.cmd.SetGlobalMatrix(InvProjectionId, d.InvProjection);
                 }
             );
+        }
+    }
+
+    /// <summary>Records nothing: its Depth input at AfterRenderingSkybox is what makes URP copy the eye's depth after
+    /// the skybox (UniversalRenderer.CalculateDepthCopySchedule) instead of after the transparents
+    /// (<c>m_CopyDepthMode</c> AfterTransparents in the shipped renderer) once no prepass writes it.</summary>
+    private sealed class EarlyDepthPass : ScriptableRenderPass
+    {
+        public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            var camera = frameData.Get<UniversalCameraData>();
+            if (camera.xr.enabled)
+                Eyes[camera.xr.multipassId & 1].EarlyDepth = true;
         }
     }
 }

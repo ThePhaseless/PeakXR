@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using BepInEx.Configuration;
+using HarmonyLib;
+using PeakXR.Framework;
+using PeakXR.VR;
+using UnityEngine.Rendering.Universal;
+
+namespace PeakXR.Render;
+
+/// <summary>
+/// Render.LeanPrepass (#6, experimental, off by default). Each eye draws every opaque object twice, once in a
+/// depth-normal prepass, because two of the game's renderer features ask for a normals texture
+/// (UniversalRenderer.GetRenderPassInputs, then RequirePrepassForTextures). The shipped URP_Renderer has the decal feature
+/// on the DBuffer technique, whose DBufferRenderPass asks for <c>Depth | Normal</c>, and a full-screen feature drawing
+/// <c>Shader Graphs/FogFeature</c> with <c>requirements</c> set to every input, so it asks for normals and motion
+/// vectors too. The fog shader reads only <c>_CameraDepthTexture</c> and <c>_BlitTexture</c>, and in the shipped
+/// shaders only HBAO, SC Edge Detection and SC 3D Hue Shift read the normals texture and only HBAO and motion blur read
+/// motion vectors (2026-12-10 scan of all 228 shaders). The only decal projectors in the game are the SpiderDropper
+/// shadow. The HBAO feature ships switched off (<c>m_Active</c> 0), so it never asks for anything.
+/// With the switch on in VR, the fog pass loses the inputs it never reads, the decal feature sits out while no
+/// <see cref="DecalProjector"/> is enabled (a spider's shadow brings it back the frame it appears, #308), and
+/// <see cref="EyeMatrixFeature"/> adds a depth reader at AfterRenderingSkybox so URP still copies each eye's depth
+/// before its transparents read it (CalculateDepthCopySchedule; #5). No prepass is left in that case.
+/// </summary>
+internal static class LeanPrepass
+{
+    private const string Tag = "[render.fixes]";
+    private const string FogShader = "Shader Graphs/FogFeature";
+    private const ScriptableRenderPassInput Unread =
+        ScriptableRenderPassInput.Normal | ScriptableRenderPassInput.Motion;
+
+    internal static ConfigEntry<bool> Setting;
+
+    internal static bool Available { get; private set; }
+
+    internal static bool Engaged => Available && Setting.Value && VRSession.Active;
+
+    /// <summary>Enabled decal projectors, from their OnEnable/OnDisable.</summary>
+    internal static int LiveDecals { get; private set; }
+
+    /// <summary>Decal feature calls kept out and let through while engaged, and fog passes trimmed (vr.473).</summary>
+    internal static int DecalsKept { get; private set; }
+
+    internal static int DecalsDrawn { get; private set; }
+
+    internal static int FogTrimmed { get; private set; }
+
+    /// <summary>Prepasses and motion-vector passes recorded, all cameras (self-test launches only).</summary>
+    internal static int NormalPrepasses { get; private set; }
+
+    internal static int DepthPrepasses { get; private set; }
+
+    internal static int MotionPasses { get; private set; }
+
+    /// <summary>Set by a self-test: the next XR eye lists its passes that ask for normals or motion vectors into
+    /// <see cref="Requesters"/>.</summary>
+    internal static bool ListRequesters;
+
+    internal static string Requesters { get; private set; } = "not listed";
+
+    private static FullScreenPassRendererFeature fog;
+    private static readonly List<FullScreenPassRendererFeature> Classified = new(4);
+
+    private static bool IsFog(FullScreenPassRendererFeature feature)
+    {
+        if (fog != null && feature == fog)
+            return true;
+        var material = feature.passMaterial;
+        if (material == null || Classified.Contains(feature))
+            return false;
+        Classified.Add(feature);
+        if (material.shader == null || material.shader.name != FogShader)
+            return false;
+        fog = feature;
+        return true;
+    }
+
+    /// <summary>DecalRendererFeature.AddRenderPasses (URP 17.3): enqueues its DBuffer passes for every camera, decals
+    /// or not.</summary>
+    [HarmonyPatch(typeof(DecalRendererFeature), nameof(DecalRendererFeature.AddRenderPasses))]
+    internal static class DecalSkip
+    {
+        private static bool Prefix()
+        {
+            if (!Engaged)
+                return true;
+            if (LiveDecals > 0)
+            {
+                DecalsDrawn++;
+                return true;
+            }
+            DecalsKept++;
+            return false;
+        }
+    }
+
+    /// <summary>DecalProjector.OnEnable/OnDisable (private, URP 17.3): they register the projector with the decal
+    /// system.</summary>
+    [HarmonyPatch]
+    internal static class DecalOn
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(DecalProjector), "OnEnable");
+
+        private static void Postfix() => LiveDecals++;
+    }
+
+    [HarmonyPatch]
+    internal static class DecalOff
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(DecalProjector), "OnDisable");
+
+        private static void Postfix() => LiveDecals = Math.Max(0, LiveDecals - 1);
+    }
+
+    /// <summary>FullScreenPassRendererFeature.AddRenderPasses passes <c>requirements</c> to its pass's ConfigureInput;
+    /// the fog feature's is trimmed for that call only.</summary>
+    [HarmonyPatch(
+        typeof(FullScreenPassRendererFeature),
+        nameof(FullScreenPassRendererFeature.AddRenderPasses)
+    )]
+    internal static class FogTrim
+    {
+        private static void Prefix(
+            FullScreenPassRendererFeature __instance,
+            out ScriptableRenderPassInput __state
+        )
+        {
+            __state = __instance.requirements;
+            if (!Engaged || (__state & Unread) == 0 || !IsFog(__instance))
+                return;
+            __instance.requirements = __state & ~Unread;
+            FogTrimmed++;
+        }
+
+        private static void Postfix(
+            FullScreenPassRendererFeature __instance,
+            ScriptableRenderPassInput __state
+        ) => __instance.requirements = __state;
+    }
+
+    // BHA0003: the analyzer cannot resolve these URP-internal members by name (they ship in URP 17.3). BHA0006: it compares the field type against
+    // the open List`1 and flags the matching closed List<ScriptableRenderPass>.
+#pragma warning disable BHA0003, BHA0006
+    [HarmonyPatch]
+    internal static class CountNormalPrepass
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method(
+                "UnityEngine.Rendering.Universal.Internal.DepthNormalOnlyPass:Render"
+            ) ?? throw new MissingMethodException("DepthNormalOnlyPass", "Render");
+
+        private static void Postfix() => NormalPrepasses++;
+    }
+
+    [HarmonyPatch]
+    internal static class CountDepthPrepass
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method("UnityEngine.Rendering.Universal.Internal.DepthOnlyPass:Render")
+            ?? throw new MissingMethodException("DepthOnlyPass", "Render");
+
+        private static void Postfix() => DepthPrepasses++;
+    }
+
+    [HarmonyPatch]
+    internal static class CountMotionPass
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method("UnityEngine.Rendering.Universal.MotionVectorRenderPass:Render")
+            ?? throw new MissingMethodException("MotionVectorRenderPass", "Render");
+
+        private static void Postfix() => MotionPasses++;
+    }
+
+    /// <summary>ScriptableRenderer.AddRenderPasses (internal): after it the queue holds every pass this camera
+    /// records.</summary>
+    [HarmonyPatch]
+    internal static class ListInputs
+    {
+        private static readonly AccessTools.FieldRef<
+            ScriptableRenderer,
+            List<ScriptableRenderPass>
+        > Queue = AccessTools.FieldRefAccess<ScriptableRenderer, List<ScriptableRenderPass>>(
+            "m_ActiveRenderPassQueue"
+        );
+
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method(typeof(ScriptableRenderer), "AddRenderPasses")
+            ?? throw new MissingMethodException("ScriptableRenderer", "AddRenderPasses");
+
+        private static void Postfix(ScriptableRenderer __instance, ref RenderingData renderingData)
+        {
+            if (!ListRequesters || !renderingData.cameraData.xr.enabled)
+                return;
+            ListRequesters = false;
+            var normals = new StringBuilder();
+            var motion = new StringBuilder();
+            foreach (var pass in Queue(__instance))
+            {
+                if (pass == null)
+                    continue;
+                if ((pass.input & ScriptableRenderPassInput.Normal) != 0)
+                    normals.Append(normals.Length > 0 ? ", " : "").Append(pass.GetType().Name);
+                if ((pass.input & ScriptableRenderPassInput.Motion) != 0)
+                    motion.Append(motion.Length > 0 ? ", " : "").Append(pass.GetType().Name);
+            }
+            Requesters = $"normals from [{normals}], motion vectors from [{motion}]";
+        }
+    }
+#pragma warning restore BHA0003, BHA0006
+
+    internal static void Install(Action<Type> patch, bool selfTest)
+    {
+        try
+        {
+            patch(typeof(DecalOn));
+            patch(typeof(DecalOff));
+            patch(typeof(DecalSkip));
+            patch(typeof(FogTrim));
+            Available = true;
+            if (!selfTest)
+                return;
+            patch(typeof(CountNormalPrepass));
+            patch(typeof(CountDepthPrepass));
+            patch(typeof(CountMotionPass));
+            patch(typeof(ListInputs));
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning(
+                $"{Tag} Render.LeanPrepass {(Available ? "readback" : "")} unavailable: {e.GetType().Name}: {e.Message}"
+            );
+        }
+    }
+
+    /// <summary>The perf window's prepass readback: per frame, from the passes that ran.</summary>
+    internal static string Readback(int normal0, int depth0, int motion0, int frames) =>
+        frames <= 0
+            ? "no frames"
+            : FormattableString.Invariant(
+                $"depth-normal {(NormalPrepasses - normal0) / (float)frames:0.0}/frame, depth {(DepthPrepasses - depth0) / (float)frames:0.0}, motion {(MotionPasses - motion0) / (float)frames:0.0}{(Engaged ? $", lean (decals live {LiveDecals})" : "")}"
+            );
+}

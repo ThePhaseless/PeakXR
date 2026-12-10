@@ -42,6 +42,9 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<bool> AmbientOcclusion;
     internal static ConfigEntry<bool> EdgeDetection;
     internal static ConfigEntry<float> ShadowDistance;
+    internal static ConfigEntry<int> ShadowCascades;
+    internal static ConfigEntry<int> ShadowResolution;
+    internal static ConfigEntry<int> ShadowSoftness;
     internal static ConfigEntry<bool> SteadyShadows;
     internal static ConfigEntry<bool> ComfortSettings;
     internal static ConfigEntry<bool> LensFlare;
@@ -188,6 +191,36 @@ public sealed class RenderFixesFeature : Feature
                 new AcceptableValueRange<float>(0f, 200f)
             )
         );
+        ShadowCascades = Plugin.Settings.Bind(
+            section,
+            "ShadowCascades",
+            0,
+            new ConfigDescription(
+                "Most shadow cascades in VR (1-4); 0 keeps the game's (2 on High and Medium, 1 on Low). Fewer cascades "
+                    + "draw the shadow casters fewer times per eye, with blurrier shadows up close (#6).",
+                new AcceptableValueRange<int>(0, 4)
+            )
+        );
+        ShadowResolution = Plugin.Settings.Bind(
+            section,
+            "ShadowResolution",
+            0,
+            new ConfigDescription(
+                "Largest sun shadow map in VR, in pixels; 0 keeps the game's 2048. A smaller map is cheaper to draw and "
+                    + "to read, with softer, blockier shadow edges (#6).",
+                new AcceptableValueList<int>(0, 512, 1024, 2048, 4096)
+            )
+        );
+        ShadowSoftness = Plugin.Settings.Bind(
+            section,
+            "ShadowSoftness",
+            0,
+            new ConfigDescription(
+                "Most soft-shadow filtering in VR: 1 low, 2 medium, 3 high; 0 keeps the game's. Lower filtering costs "
+                    + "less on every lit pixel, with harder shadow edges (#6).",
+                new AcceptableValueRange<int>(0, 3)
+            )
+        );
         ComfortSettings = Plugin.Settings.Bind(
             section,
             "ForceComfortSettings",
@@ -239,14 +272,14 @@ public sealed class RenderFixesFeature : Feature
                     + "the picture should not change. Off until a frame-rate test shows it helps."
             )
         );
-        IdleAoPass.Setting = Plugin.Settings.Bind(
+        LeanPrepass.Setting = Plugin.Settings.Bind(
             section,
-            "SkipIdleAOPass",
+            "LeanPrepass",
             false,
             new ConfigDescription(
-                "Experimental (#6): with AmbientOcclusion off, keep the game's switched-off ambient occlusion pass out of "
-                    + "the eyes. Off, it still asks for a normals texture, so every object is drawn a second time in each "
-                    + "eye. The picture should not change. Off until a frame-rate test shows it helps."
+                "Experimental (#6): skip the extra depth-and-normals pass that draws every object a second time in each "
+                    + "eye. The fog effect asks for it without reading it, and the decal pass is only needed while a "
+                    + "spider's shadow is on screen. The picture should not change. Off until a frame-rate test shows it helps."
             )
         );
         EyeLockedOverlays = Plugin.Settings.Bind(
@@ -327,14 +360,14 @@ public sealed class RenderFixesFeature : Feature
             );
         }
         SharedShadowMap.Install(Patch);
-        IdleAoPass.Install(Patch);
-        // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
-        if (
+        bool selfTest =
             System.Array.IndexOf(
                 System.Environment.GetCommandLineArgs(),
                 Sandbox.SelfTestFeature.LaunchFlag
-            ) >= 0
-        )
+            ) >= 0;
+        LeanPrepass.Install(Patch, selfTest);
+        // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
+        if (selfTest)
         {
             Patch(typeof(RenderPatches.DitherRecord));
             Patch(typeof(RenderPatches.EyeShadowCascades));
