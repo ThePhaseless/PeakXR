@@ -389,6 +389,8 @@ internal sealed class SlotGhosts : MonoBehaviour
             at = -1;
         if (show)
             GatherOccluders(c);
+        else
+            itemOccludes = false;
         for (int i = 0; i < Max; i++)
         {
             var look = i < count ? inv.Look(c, i) : SlotLook.Hidden;
