@@ -47,6 +47,14 @@ internal sealed class RenderDriver : MonoBehaviour
     private UniversalAdditionalCameraData boundCameraData;
     private AntialiasingMode savedAntialiasing;
     private const float QualityDelay = 0.4f;
+
+    /// <summary>Eye texture size last seen this session (0 until the first headset frame).</summary>
+    private int eyeWidth;
+    private int eyeHeight;
+
+    /// <summary>Times the eye textures changed size this session after the first headset frame: vr.00 expects none at
+    /// start, since a resize right after the first frame showed the picture in a corner of the eye (#316).</summary>
+    internal static int EyeTextureResizes { get; private set; }
     private float qualityDueAt = -1f;
 
     private EyeMatrixFeature eyeMatrices;
@@ -117,6 +125,9 @@ internal sealed class RenderDriver : MonoBehaviour
         }
         pacing = PacingVerdict.OnRate;
         pacingWindows = 0;
+        eyeWidth = 0;
+        eyeHeight = 0;
+        EyeTextureResizes = 0;
         FrameClock.ResetAll();
         ApplyQuality();
         AddEyeMatrices();
@@ -125,7 +136,7 @@ internal sealed class RenderDriver : MonoBehaviour
 
         XRSettings.renderViewportScale = 1f;
         Plugin.Log.LogInfo(
-            $"{Tag} Applied: renderScale {RenderFixesFeature.RenderScale.Value:0.00}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}x "
+            $"{Tag} Applied: renderScale {RenderFixesFeature.RenderScale.Value:0.00} (XR display {(XRRuntimeInfo.Display != null ? XRRuntimeInfo.Display.scaleOfAllRenderTargets : 0f):0.00}), MSAA {(urp != null ? urp.msaaSampleCount : 0)}x "
                 + $"(configured {RenderFixesFeature.Msaa.Value}x{(urp != null && IsDeferred(urp) ? ", Deferred forces 1" : "")}), "
                 + $"upscaling Linear, AA {RenderFixesFeature.Antialiasing.Value}, "
                 + "FPS cap and VSync off (the runtime paces frames)"
@@ -256,6 +267,13 @@ internal sealed class RenderDriver : MonoBehaviour
         if (urp == null)
             return;
         urp.renderScale = RenderFixesFeature.RenderScale.Value;
+        // URP passes the scale to the XR display only when a camera renders, so at VR start the runtime made its eye
+        // swapchains at full size for the first frame and then again at the scale; SteamVR 2.19 under Proton kept
+        // showing the full-size image with the game in its top-left corner (#316). Set here before the first headset
+        // frame, the swapchains are made once at their final size, as Unity's own dynamic resolution feature does.
+        var display = XRRuntimeInfo.Display;
+        if (display != null)
+            display.scaleOfAllRenderTargets = XrRenderScale.Display(urp.renderScale);
         urp.upscalingFilter = UpscalingFilterSelection.Linear;
         // Deferred renders without MSAA, but XR would still allocate multisampled eye textures and resolve them.
         urp.msaaSampleCount = IsDeferred(urp) ? 1 : RenderFixesFeature.Msaa.Value;
@@ -475,6 +493,7 @@ internal sealed class RenderDriver : MonoBehaviour
         }
         if (!applied || !VRSession.Active)
             return;
+        WatchEyeTextureSize();
         // Here, not in Apply: rig.camera's StereoWidth sets its layout override on VRSession.Started too, and the shared
         // culling must chain after it to see the widened eyes.
         EyeCulling.Install();
@@ -485,6 +504,24 @@ internal sealed class RenderDriver : MonoBehaviour
         FrameClock.Tick();
         LogFrameTiming();
         UpdatePacing();
+    }
+
+    /// <summary>Counts and logs eye texture resizes (<see cref="EyeTextureResizes"/>); a player's Render scale change is one.</summary>
+    private void WatchEyeTextureSize()
+    {
+        int w = XRSettings.eyeTextureWidth;
+        int h = XRSettings.eyeTextureHeight;
+        if (w <= 0 || h <= 0 || (w == eyeWidth && h == eyeHeight))
+            return;
+        if (eyeWidth > 0)
+        {
+            EyeTextureResizes++;
+            Plugin.Log.LogInfo(
+                $"{Tag} eye texture {eyeWidth}x{eyeHeight} -> {w}x{h} (render scale {CurrentScale:0.00})"
+            );
+        }
+        eyeWidth = w;
+        eyeHeight = h;
     }
 
     /// <summary>The game paces itself at <see cref="XRFocus.IdleHz"/>: the headset shows none of its frames (self-test).</summary>

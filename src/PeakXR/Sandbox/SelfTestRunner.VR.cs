@@ -8,6 +8,7 @@ using PeakXR.Avatar;
 using PeakXR.Comfort;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.Render;
 using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
 using PeakXR.UI.RunFlow;
@@ -126,6 +127,14 @@ internal sealed partial class SelfTestRunner
             Fail(
                 $"runtime never gave the app input focus ({XRBootstrapDriver.FocusSource}): input paused, fade 0.6; "
                     + "close the runtime's dashboard or put the headset on (presence)"
+            );
+        // A few headset frames: the eye textures of a scale set too late resize one frame after the first (#316).
+        yield return WaitFor(() => XRSettings.eyeTextureWidth > 0, Mathf.Max(1f, end - Now));
+        yield return Wait(0.5f);
+        if (RenderDriver.EyeTextureResizes > 0)
+            Fail(
+                $"eye textures resized {RenderDriver.EyeTextureResizes} time(s) since VR start (render scale {RenderDriver.CurrentScale:0.00}): "
+                    + "the runtime got the render scale after its first frame, and SteamVR showed the picture in the eye's top-left corner (#316)"
             );
         InputDevices.GetDevices(xrDevices);
         var names = new StringBuilder();
