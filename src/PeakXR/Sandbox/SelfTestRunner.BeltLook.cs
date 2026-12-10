@@ -277,10 +277,19 @@ internal sealed partial class SelfTestRunner
         beltLookNotes.Add(
             F($"{Name(held)} aside ({BeltCentreGap(held, hand, left)}): {BeltItemCovers()}")
         );
-        // The hand goes where its hold pose puts the item's centre on the line, re-read each frame (the front turn
-        // follows the eyes). The hold pose is rigid on the hand, so the aim cannot chase its own result: b50 aimed with
-        // Item.Center(), the welded body, and the Compass ended off the line, by the left shoulder. The checks below read
-        // the drawn item (the occluder), which a weld held back would leave off the line: a missed aim.
+        // A free scripted hand is re-aimed from the head on every move (SetHand), which swings the Compass's 0.34 m
+        // grip-to-centre lever: b51 landed it on the right share of the line but 0.34-0.37 m off it. The front turn is
+        // fixed in the hand (AvatarPoseDriver.ItemInController), so a held turn makes the lever rigid. It is laid level
+        // and inward, the hand outboard on its own side, off the line and clear of slot 2's catch sphere.
+        BeltHoldCentre(held, hand, left, out var start);
+        var lever = start - hand.position;
+        var level = Vector3.ProjectOnPlane(rig.HeadCamera.transform.right, Vector3.up).normalized;
+        var swing = Quaternion.FromToRotation(lever, (left ? level : -level) * lever.magnitude);
+        var toTrack = Quaternion.Inverse(rig.Origin.rotation);
+        HoldTurn(left, toTrack * swing * rig.Origin.rotation * Script(left).Rotation);
+        yield return null;
+        // The hand goes where its hold pose puts the item's centre on the line, re-read each frame. The checks read the
+        // drawn item (the occluder), which a weld held back would leave off the line: a missed aim.
         yield return MoveTo(
             left,
             () =>
@@ -297,6 +306,7 @@ internal sealed partial class SelfTestRunner
             0.6f
         );
         yield return Wait(0.5f);
+        FreeTurn(left);
         var inv = BodyInventory.Instance;
         float cover = SlotGhosts.Cover(target);
         float byItem = SlotGhosts.ItemCover(target);
