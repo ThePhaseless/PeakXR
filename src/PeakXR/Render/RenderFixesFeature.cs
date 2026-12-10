@@ -42,6 +42,9 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<bool> AmbientOcclusion;
     internal static ConfigEntry<bool> EdgeDetection;
     internal static ConfigEntry<float> ShadowDistance;
+    internal static ConfigEntry<int> ShadowCascades;
+    internal static ConfigEntry<int> ShadowResolution;
+    internal static ConfigEntry<int> ShadowSoftness;
     internal static ConfigEntry<bool> SteadyShadows;
     internal static ConfigEntry<bool> ComfortSettings;
     internal static ConfigEntry<bool> LensFlare;
@@ -189,6 +192,36 @@ public sealed class RenderFixesFeature : Feature
                 new AcceptableValueRange<float>(0f, 200f)
             )
         );
+        ShadowCascades = Plugin.Settings.Bind(
+            section,
+            "ShadowCascades",
+            0,
+            new ConfigDescription(
+                "Most shadow cascades in VR (1-4); 0 keeps the game's (2 on High and Medium, 1 on Low). Fewer cascades "
+                    + "draw the shadow casters fewer times per eye, with blurrier shadows up close (#6).",
+                new AcceptableValueRange<int>(0, 4)
+            )
+        );
+        ShadowResolution = Plugin.Settings.Bind(
+            section,
+            "ShadowResolution",
+            0,
+            new ConfigDescription(
+                "Largest sun shadow map in VR, in pixels; 0 keeps the game's 2048. A smaller map is cheaper to draw and "
+                    + "to read, with softer, blockier shadow edges (#6).",
+                new AcceptableValueList<int>(0, 512, 1024, 2048, 4096)
+            )
+        );
+        ShadowSoftness = Plugin.Settings.Bind(
+            section,
+            "ShadowSoftness",
+            0,
+            new ConfigDescription(
+                "Most soft-shadow filtering in VR: 1 low, 2 medium, 3 high; 0 keeps the game's. Lower filtering costs "
+                    + "less on every lit pixel, with harder shadow edges. No effect if the sun sets its own quality (#6).",
+                new AcceptableValueRange<int>(0, 3)
+            )
+        );
         ComfortSettings = Plugin.Settings.Bind(
             section,
             "ForceComfortSettings",
@@ -228,6 +261,27 @@ public sealed class RenderFixesFeature : Feature
             new ConfigDescription(
                 "Line the sun's shadow map up with a point near your head instead of the world's origin, so the "
                     + "turning sun does not drag a crawling pattern over lit ground. Turn off only to compare."
+            )
+        );
+        SharedShadowMap.Setting = Plugin.Settings.Bind(
+            section,
+            "SharedShadowMap",
+            false,
+            new ConfigDescription(
+                "Experimental (#6): draw the sun's shadow map once a frame for both eyes instead of once per eye. "
+                    + "Only takes effect with SharedEyeCulling on, on frames where both eyes fit the same shadow cascades; "
+                    + "the picture should not change. Off until a frame-rate test shows it helps."
+            )
+        );
+        LeanPrepass.Setting = Plugin.Settings.Bind(
+            section,
+            "LeanPrepass",
+            LeanPrepass.Mode.Off,
+            new ConfigDescription(
+                "Experimental (#6): a lighter extra pass before each eye's scene. The game asks for a depth-and-normals "
+                    + "pass it does not need in VR. DepthOnly draws a depth-only pass instead, and the picture should not "
+                    + "change. NoPrepass drops the pass: faster, but distant sky, hills and foliage look different. Off until a frame-rate "
+                    + "test shows it helps."
             )
         );
         EyeLockedOverlays = Plugin.Settings.Bind(
@@ -307,13 +361,15 @@ public sealed class RenderFixesFeature : Feature
                 $"[render.fixes] steady shadows off: {e.GetType().Name}: {e.Message}; the sun's shadows are vanilla"
             );
         }
-        // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
-        if (
+        SharedShadowMap.Install(Patch);
+        bool selfTest =
             System.Array.IndexOf(
                 System.Environment.GetCommandLineArgs(),
                 Sandbox.SelfTestFeature.LaunchFlag
-            ) >= 0
-        )
+            ) >= 0;
+        LeanPrepass.Install(Patch, selfTest);
+        // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
+        if (selfTest)
         {
             Patch(typeof(RenderPatches.DitherRecord));
             Patch(typeof(RenderPatches.EyeShadowCascades));

@@ -76,6 +76,16 @@ internal sealed class RenderDriver : MonoBehaviour
     private UpscalingFilterSelection savedUpscaling;
     private int savedMsaa;
     private float savedShadowDistance;
+    private int savedCascades;
+    private int savedShadowResolution;
+    private int savedSoftness;
+
+    /// <summary>UniversalRenderPipelineAsset.softShadowQuality is internal (URP 17.3).</summary>
+    private static readonly System.Reflection.PropertyInfo SoftShadowQuality =
+        typeof(UniversalRenderPipelineAsset).GetProperty(
+            "softShadowQuality",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+        );
     private int savedTargetFrameRate;
     private int savedVSync;
 
@@ -106,6 +116,9 @@ internal sealed class RenderDriver : MonoBehaviour
         RenderFixesFeature.Msaa.SettingChanged += OnQualityChanged;
         RenderFixesFeature.EdgeDetection.SettingChanged += OnQualityChanged;
         RenderFixesFeature.ShadowDistance.SettingChanged += OnQualityChanged;
+        RenderFixesFeature.ShadowCascades.SettingChanged += OnQualityChanged;
+        RenderFixesFeature.ShadowResolution.SettingChanged += OnQualityChanged;
+        RenderFixesFeature.ShadowSoftness.SettingChanged += OnQualityChanged;
         RenderFixesFeature.ComfortSettings.SettingChanged += OnComfortSettingsChanged;
         RenderFixesFeature.LensFlare.SettingChanged += OnLensFlareChanged;
         RenderFixesFeature.SharedEyeCulling.SettingChanged += OnSharedEyeCullingChanged;
@@ -122,6 +135,9 @@ internal sealed class RenderDriver : MonoBehaviour
         RenderFixesFeature.Msaa.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.EdgeDetection.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.ShadowDistance.SettingChanged -= OnQualityChanged;
+        RenderFixesFeature.ShadowCascades.SettingChanged -= OnQualityChanged;
+        RenderFixesFeature.ShadowResolution.SettingChanged -= OnQualityChanged;
+        RenderFixesFeature.ShadowSoftness.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.ComfortSettings.SettingChanged -= OnComfortSettingsChanged;
         RenderFixesFeature.LensFlare.SettingChanged -= OnLensFlareChanged;
         RenderFixesFeature.SharedEyeCulling.SettingChanged -= OnSharedEyeCullingChanged;
@@ -146,6 +162,9 @@ internal sealed class RenderDriver : MonoBehaviour
             savedUpscaling = urp.upscalingFilter;
             savedMsaa = urp.msaaSampleCount;
             savedShadowDistance = urp.shadowDistance;
+            savedCascades = urp.shadowCascadeCount;
+            savedShadowResolution = urp.mainLightShadowmapResolution;
+            savedSoftness = Softness;
         }
         else
         {
@@ -255,6 +274,9 @@ internal sealed class RenderDriver : MonoBehaviour
             urp.upscalingFilter = savedUpscaling;
             urp.msaaSampleCount = savedMsaa;
             urp.shadowDistance = savedShadowDistance;
+            urp.shadowCascadeCount = savedCascades;
+            urp.mainLightShadowmapResolution = savedShadowResolution;
+            Softness = savedSoftness;
         }
         foreach (var c in disabledComponents)
             if (c != null)
@@ -357,7 +379,7 @@ internal sealed class RenderDriver : MonoBehaviour
 
     /// <summary>URP asset and renderer features: the session's render scale (<see cref="sessionScale"/>), MSAA,
     /// linear upscaling (STP is temporal and needs TAA, which is off in VR),
-    /// and a shadow distance cap (the shadow maps render for each eye pass). API:
+    /// and the shadow caps: distance, cascades, map size and soft filtering (the shadow maps render for each eye pass). API:
     /// https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@17.0/api/UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset.html</summary>
     private void ApplyQuality()
     {
@@ -383,6 +405,15 @@ internal sealed class RenderDriver : MonoBehaviour
             savedShadowDistance,
             RenderFixesFeature.ShadowDistance.Value
         );
+        urp.shadowCascadeCount = ShadowCap.Apply(
+            savedCascades,
+            RenderFixesFeature.ShadowCascades.Value
+        );
+        urp.mainLightShadowmapResolution = ShadowCap.Apply(
+            savedShadowResolution,
+            RenderFixesFeature.ShadowResolution.Value
+        );
+        Softness = ShadowCap.Apply(savedSoftness, RenderFixesFeature.ShadowSoftness.Value);
 
         RestoreFeatures();
         foreach (var data in urp.rendererDataList)
@@ -400,6 +431,20 @@ internal sealed class RenderDriver : MonoBehaviour
                 toggledFeatureStates.Add(feature.isActive);
                 feature.SetActive(feature.isActive && RenderFixesFeature.EdgeDetection.Value);
             }
+        }
+    }
+
+    /// <summary>The asset's soft-shadow quality (1 low to 3 high); a sun light set to its own quality ignores it.</summary>
+    private int Softness
+    {
+        get => SoftShadowQuality != null ? (int)SoftShadowQuality.GetValue(urp) : 0;
+        set
+        {
+            if (SoftShadowQuality != null && value > 0)
+                SoftShadowQuality.SetValue(
+                    urp,
+                    System.Enum.ToObject(SoftShadowQuality.PropertyType, value)
+                );
         }
     }
 

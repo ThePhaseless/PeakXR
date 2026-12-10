@@ -128,6 +128,8 @@ public class SettingSweepTests
     [InlineData("Render", "FoveationEyeTracked")]
     [InlineData("Render", "FrameTimingLogSeconds")]
     [InlineData("Render", "PerfLogSeconds")]
+    [InlineData("Render", "SharedShadowMap")]
+    [InlineData("Render", "LeanPrepass")]
     [InlineData("Camera", "DesktopMirror")]
     public void KeptTesterValuesAreSweptButNotPinned(string section, string key)
     {

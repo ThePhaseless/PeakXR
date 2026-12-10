@@ -63,6 +63,9 @@ public static class SettingSweep
             case "FrameTimingLogSeconds":
             case "PerfLogSeconds":
                 return "this machine's GPU tuning";
+            case "SharedShadowMap":
+            case "LeanPrepass":
+                return "a #6 frame-rate experiment under test";
             default:
                 return null;
         }

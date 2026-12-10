@@ -297,11 +297,13 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.470-eye-shadow-cascades", 5f, EyeShadowCheck());
             if (!hold)
             {
-                yield return EyeStep("vr.480-eye-overlays", 50f, EyeOverlaysStep());
-                yield return EyeStep("vr.481-eye-mono-diff", 45f, EyeMonoDiffStep());
-                yield return EyeStep("vr.482-eye-effects", 120f, EyeEffectsStep());
-                yield return VRStep("vr.483-eye-state", 10f, EyeStateStep());
-                yield return EyeStep("vr.611-post-effects-off", 60f, PostFxOffStep());
+                yield return EyeStep("vr.472-shared-shadow-map", 50f, SharedShadowMapStep());
+                yield return EyeStep("vr.473-lean-prepass", 60f, LeanPrepassStep());
+                yield return EyeStep("vr.480-eye-overlays", 70f, EyeOverlaysStep());
+                yield return EyeStep("vr.481-eye-mono-diff", 65f, EyeMonoDiffStep());
+                yield return EyeStep("vr.482-eye-effects", 140f, EyeEffectsStep());
+                yield return VRStep("vr.483-eye-state", 30f, EyeStateStep());
+                yield return EyeStep("vr.611-post-effects-off", 80f, PostFxOffStep());
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
             yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());

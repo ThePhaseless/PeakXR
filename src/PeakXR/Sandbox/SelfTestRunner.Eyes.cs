@@ -29,8 +29,11 @@ internal sealed partial class SelfTestRunner
     private const int MonoDiffReads = 10;
 
     /// <summary>What <see cref="EyesSettled"/> allows: a first eye sample that waits for a fade waits 3 s
-    /// (<see cref="EyeCalibration.FadeWaitSeconds"/>) and its blink takes about 1 s, with the first still stand before it.</summary>
-    private const float EyeSettleSeconds = 8f;
+    /// (<see cref="EyeCalibration.FadeWaitSeconds"/>) and its blink takes about 1 s, with the first still stand before it.
+    /// The stand only lands while time runs, so a step settles before it freezes the world (b50 and b51: vr.472 and
+    /// vr.473 froze first and gave up at 8 s, then at 25 s). The wait ends the moment the view settles; each step that
+    /// waits has a budget above it.</summary>
+    private const float EyeSettleSeconds = 25f;
 
     /// <summary>Half the height of the rows P4 reads, in tangents: well inside the hole's radius of 0.5.</summary>
     private const float HoleBandTan = 0.15f;
@@ -1297,8 +1300,9 @@ internal sealed partial class SelfTestRunner
         return nearest;
     }
 
-    /// <summary>vr.483: over 30 frames each eye renders from its target's corner and with its own depth-normal prepass.
-    /// Without that prepass, from a disabled fog or decal feature, transparents would read another eye's stale depth,
+    /// <summary>vr.483: over 30 frames each eye renders from its target's corner and with its own depth-normal prepass,
+    /// or with Render.LeanPrepass its early depth copy (<see cref="LeanPrepass"/>). Without either, from a disabled fog or
+    /// decal feature, transparents would read another eye's stale depth,
     /// because the renderer copies depth only after them. The note's cant and tangents are what a real headset's bug report
     /// answers.</summary>
     IEnumerator EyeStateStep()
@@ -1337,7 +1341,9 @@ internal sealed partial class SelfTestRunner
     {
         if (eye.Viewport.x >= 0.5f || eye.Viewport.x <= -0.5f)
             return F($"{label} eye viewport starts at x {eye.Viewport.x:0}");
-        return eye.NormalsPrepass ? null : $"{label} eye had no depth-normal prepass";
+        return eye.NormalsPrepass || eye.EarlyDepth
+            ? null
+            : $"{label} eye had no depth-normal prepass and no early depth copy";
     }
 
     static string EyeStateNote(Camera cam, int eye)
