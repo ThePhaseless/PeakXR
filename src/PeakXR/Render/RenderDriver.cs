@@ -157,7 +157,9 @@ internal sealed class RenderDriver : MonoBehaviour
     /// at Render.RenderScale the next, and SteamVR 2.19 under Proton kept showing the full-size image with the game in
     /// its top-left corner (#316). <see cref="Apply"/> runs too late for that frame after a runtime restart (the
     /// session comes back in a coroutine; xr.bootstrap sees it a frame later), so the asset and the display get the VR
-    /// scale here, as Unity's own dynamic resolution feature does at instance creation.
+    /// scale here. The provider makes the swapchains at the first headset frame, not at display start: b50's
+    /// xrclient log shows CreateSwapchain 0.8 s after xrCreateSession, right before the first xrEndFrame. Unity's own
+    /// dynamic resolution feature presets the display scale too, earlier, at instance creation.
     /// </summary>
     internal static void PresetForSession()
     {
@@ -169,6 +171,9 @@ internal sealed class RenderDriver : MonoBehaviour
             instance.presetFlatScale = asset.renderScale;
         asset.renderScale = RenderFixesFeature.RenderScale.Value;
         XRSystem.SetRenderScale(XrRenderScale.Display(asset.renderScale));
+        Plugin.Log.LogInfo(
+            $"{Tag} session begun: render scale {asset.renderScale:0.00} preset (flat {instance.presetFlatScale:0.00})"
+        );
     }
 
     /// <summary>The session stopped before <see cref="Apply"/> (VR never came up): flat play gets its own scale back.</summary>
@@ -178,6 +183,9 @@ internal sealed class RenderDriver : MonoBehaviour
             return;
         if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset asset)
             asset.renderScale = instance.presetFlatScale;
+        Plugin.Log.LogInfo(
+            $"{Tag} VR stopped before it applied: flat render scale {instance.presetFlatScale:0.00} back"
+        );
         instance.presetFlatScale = -1f;
     }
 
