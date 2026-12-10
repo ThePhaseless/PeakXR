@@ -275,11 +275,12 @@ public sealed class RenderFixesFeature : Feature
         LeanPrepass.Setting = Plugin.Settings.Bind(
             section,
             "LeanPrepass",
-            false,
+            LeanPrepass.Mode.Off,
             new ConfigDescription(
-                "Experimental (#6): skip the extra depth-and-normals pass that draws every object a second time in each "
-                    + "eye. The fog effect asks for it without reading it, and the decal pass is only needed while a "
-                    + "decal is enabled in the level (only the spiders' shadows are decals). The picture should not change. Off until a frame-rate test shows it helps."
+                "Experimental (#6): a lighter extra pass before each eye's scene. The game asks for a depth-and-normals "
+                    + "pass it does not need in VR. DepthOnly draws a depth-only pass instead, and the picture should not "
+                    + "change. NoPrepass drops the pass: faster, but distant haze comes out darker. Off until a frame-rate "
+                    + "test shows it helps."
             )
         );
         EyeLockedOverlays = Plugin.Settings.Bind(

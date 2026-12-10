@@ -28,6 +28,9 @@ internal sealed partial class SelfTestRunner
         int drawn0 = 0;
         yield return SamePictureStep(
             SharedShadowMap.Setting,
+            false,
+            true,
+            null,
             SharedShadowMap.Available,
             "vr-472",
             () =>
@@ -52,20 +55,25 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>vr.473 (#6): <see cref="LeanPrepass"/> drops the depth-normal prepass and still copies each eye's
-    /// depth before its transparents; see <see cref="SamePictureStep"/>. FAIL when a prepass still runs (the note names
-    /// the passes asking for normals) or an eye has no early depth copy. Then a decal projector, switched on far below the
-    /// map, must bring the decal passes and the prepass back, and switched off must let them go (#308: a spider's shadow
-    /// warns of the spider).</summary>
+    /// <summary>vr.473 (#6): <see cref="LeanPrepass.Mode.DepthOnly"/> trades the depth-normal prepass for a depth-only
+    /// one; see <see cref="SamePictureStep"/>. FAIL when a depth-normal prepass still runs (the note names the passes
+    /// asking for normals), no depth-only one does, or an eye has no early depth. The note also gives
+    /// <see cref="LeanPrepass.Mode.NoPrepass"/>'s distance from the off read, which does not fail. Then a decal projector,
+    /// switched on far below the map, must bring the decal passes and the prepass back, and switched off must let them go
+    /// (#308: a spider's shadow warns of the spider).</summary>
     IEnumerator LeanPrepassStep()
     {
         int kept0 = 0;
         int trimmed0 = 0;
         int normals0 = 0;
+        int depths0 = 0;
         string offInputs = null;
         LeanPrepass.ListRequesters = true;
         yield return SamePictureStep(
             LeanPrepass.Setting,
+            LeanPrepass.Mode.Off,
+            LeanPrepass.Mode.DepthOnly,
+            LeanPrepass.Mode.NoPrepass,
             LeanPrepass.Available,
             "vr-473",
             () =>
@@ -73,17 +81,21 @@ internal sealed partial class SelfTestRunner
                 kept0 = LeanPrepass.DecalsKept;
                 trimmed0 = LeanPrepass.FogTrimmed;
                 normals0 = LeanPrepass.NormalPrepasses;
+                depths0 = LeanPrepass.DepthPrepasses;
                 offInputs = LeanPrepass.Requesters;
                 LeanPrepass.ListRequesters = true;
             },
             () =>
             {
                 int normals = LeanPrepass.NormalPrepasses - normals0;
+                int depths = LeanPrepass.DepthPrepasses - depths0;
                 var eyes = EyeMatrixFeature.Eyes;
                 string note =
-                    $"off: {offInputs}; on: {LeanPrepass.Requesters}, decals kept out {LeanPrepass.DecalsKept - kept0} (live {LeanPrepass.LiveDecals}), fog trimmed {LeanPrepass.FogTrimmed - trimmed0}, depth-normal prepasses {normals}, early depth L {eyes[0].EarlyDepth} R {eyes[1].EarlyDepth}; HBAO feature {HbaoFeature()}";
+                    $"off: {offInputs}; on: {LeanPrepass.Requesters}, decals kept out {LeanPrepass.DecalsKept - kept0} (live {LeanPrepass.LiveDecals}), fog trimmed {LeanPrepass.FogTrimmed - trimmed0}, depth-normal prepasses {normals}, depth-only {depths}, early depth L {eyes[0].EarlyDepth} R {eyes[1].EarlyDepth}; HBAO feature {HbaoFeature()}";
                 string failure =
                     normals > 0 ? $"{normals} depth-normal prepasses still ran"
+                    : depths == 0
+                        ? "no depth-only prepass ran, so the opaques would read stale depth"
                     : !eyes[0].EarlyDepth || !eyes[1].EarlyDepth
                         ? "an eye had no early depth copy, so its transparents would read stale depth"
                     : null;
@@ -93,7 +105,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk || stepSkip != null)
             yield break;
 
-        bool was = LeanPrepass.Setting.Value;
+        var was = LeanPrepass.Setting.Value;
         var decal = new GameObject("PeakXR vr.473 decal");
         decal.transform.position = new Vector3(0f, -10000f, 0f);
         OnRestore(() =>
@@ -102,7 +114,7 @@ internal sealed partial class SelfTestRunner
                 UnityEngine.Object.Destroy(decal);
             LeanPrepass.Setting.Value = was;
         });
-        LeanPrepass.Setting.Value = true;
+        LeanPrepass.Setting.Value = LeanPrepass.Mode.DepthOnly;
         yield return Frames(3);
         int drawn0 = LeanPrepass.DecalsDrawn;
         int normals1 = LeanPrepass.NormalPrepasses;
@@ -141,14 +153,18 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// A render switch that must leave the picture as it was. With the world frozen and the avatar hidden, two reads
-    /// with the switch off give each eye's noise floor (twice their luma RMS, at least 0.5 of 255); one read with it on
-    /// must sit within that floor of the second. <paramref name="begin"/> runs as the read with the switch on starts and
-    /// <paramref name="engaged"/> after it: the note, a failure (the switch did not engage) or a skip reason. The switch
-    /// goes back to what it was.
+    /// A render switch that must leave the picture as it was. Once the view settles, with the world frozen and the
+    /// avatar hidden, two reads at <paramref name="off"/> give each eye's noise floor (twice their luma RMS, at least
+    /// 0.5 of 255); one read at <paramref name="on"/> must sit within that floor of the second. <paramref name="begin"/>
+    /// runs as that read starts and <paramref name="engaged"/> after it: the note, a failure (the switch did not
+    /// engage) or a skip reason. A non-null <paramref name="measured"/> gets one more read whose distance only goes into
+    /// the note. The switch goes back to what it was.
     /// </summary>
-    IEnumerator SamePictureStep(
-        ConfigEntry<bool> setting,
+    IEnumerator SamePictureStep<T>(
+        ConfigEntry<T> setting,
+        T off,
+        T on,
+        object measured,
         bool available,
         string shot,
         Action begin,
@@ -164,14 +180,16 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        bool was = setting.Value;
+        var was = setting.Value;
         OnRestore(() => setting.Value = was);
-        setting.Value = false;
-        string avatar = HideAvatarFromReads();
-        FreezeWorld();
+        setting.Value = off;
+        // Settle before the freeze: the eye model's first stand only lands while time runs (b51: vr.472 and vr.473 gave
+        // up at 25 s with the world frozen).
         yield return EyesSettled();
         if (!stepOk)
             yield break;
+        string avatar = HideAvatarFromReads();
+        FreezeWorld();
 
         var first = new EyeImages(2);
         var second = new EyeImages(2);
@@ -190,16 +208,28 @@ internal sealed partial class SelfTestRunner
                 2f * EyeImageMatch.Rms(EyeLuma(first, eye), EyeLuma(second, eye))
             );
 
-        setting.Value = true;
+        setting.Value = on;
         yield return Frames(3);
         begin();
-        var on = new EyeImages(2);
-        yield return ReadEyes(cam, display, on);
+        var onRead = new EyeImages(2);
+        yield return ReadEyes(cam, display, onRead);
         var (note, failure, skip) = engaged();
-        setting.Value = was;
-        if (on.Problem != null)
+        string also = "";
+        if (measured is T value && onRead.Problem == null && skip == null)
         {
-            Fail("read with the switch on: " + on.Problem);
+            setting.Value = value;
+            yield return Frames(3);
+            var extra = new EyeImages(2);
+            yield return ReadEyes(cam, display, extra);
+            also =
+                extra.Problem != null
+                    ? $"; {value}: {extra.Problem}"
+                    : $"; {value} against off L {EyeImageMatch.Rms(EyeLuma(second, 0), EyeLuma(extra, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(second, 1), EyeLuma(extra, 1)):0.00} of 255";
+        }
+        setting.Value = was;
+        if (onRead.Problem != null)
+        {
+            Fail("read with the switch on: " + onRead.Problem);
             yield break;
         }
         if (skip != null)
@@ -207,10 +237,10 @@ internal sealed partial class SelfTestRunner
             stepSkip = skip;
             yield break;
         }
-        float left = EyeImageMatch.Rms(EyeLuma(second, 0), EyeLuma(on, 0));
-        float right = EyeImageMatch.Rms(EyeLuma(second, 1), EyeLuma(on, 1));
+        float left = EyeImageMatch.Rms(EyeLuma(second, 0), EyeLuma(onRead, 0));
+        float right = EyeImageMatch.Rms(EyeLuma(second, 1), EyeLuma(onRead, 1));
         stepNote = F(
-            $"{avatar}; floor L {floor[0]:0.00} R {floor[1]:0.00}, on against off L {left:0.00} R {right:0.00} of 255; {note}"
+            $"{avatar}; floor L {floor[0]:0.00} R {floor[1]:0.00}, {on} against off L {left:0.00} R {right:0.00} of 255{also}; {note}"
         );
         if (failure != null)
             Fail(failure);
@@ -218,7 +248,7 @@ internal sealed partial class SelfTestRunner
         {
             Fail($"{setting.Definition.Key} changed the picture");
             SavePair(second, shot + "-off");
-            SavePair(on, shot + "-on");
+            SavePair(onRead, shot + "-on");
         }
     }
 }

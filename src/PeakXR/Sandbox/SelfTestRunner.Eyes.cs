@@ -30,8 +30,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>What <see cref="EyesSettled"/> allows: a first eye sample that waits for a fade waits 3 s
     /// (<see cref="EyeCalibration.FadeWaitSeconds"/>) and its blink takes about 1 s, with the first still stand before it.
-    /// Right after the beach load that stand lands about 17 s in (b50: vr.472 and vr.473 ran first and gave up at 8 s), so
-    /// the wait allows 25 s; it ends the moment the view settles. Each step that waits has a budget above this.</summary>
+    /// The stand only lands while time runs, so a step settles before it freezes the world (b50 and b51: vr.472 and
+    /// vr.473 froze first and gave up at 8 s, then at 25 s). The wait ends the moment the view settles; each step that
+    /// waits has a budget above it.</summary>
     private const float EyeSettleSeconds = 25f;
 
     /// <summary>Half the height of the rows P4 reads, in tangents: well inside the hole's radius of 0.5.</summary>

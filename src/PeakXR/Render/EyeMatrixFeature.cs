@@ -46,7 +46,7 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
     public override void Create()
     {
         pass = new EyeMatrixPass { renderPassEvent = RenderPassEvent.BeforeRenderingOpaques };
-        earlyDepth = new EarlyDepthPass { renderPassEvent = RenderPassEvent.AfterRenderingSkybox };
+        earlyDepth = new EarlyDepthPass();
         earlyDepth.ConfigureInput(ScriptableRenderPassInput.Depth);
     }
 
@@ -58,8 +58,13 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
         if (!renderingData.cameraData.xr.enabled)
             return;
         renderer.EnqueuePass(pass);
-        if (LeanPrepass.Engaged)
-            renderer.EnqueuePass(earlyDepth);
+        if (!LeanPrepass.Engaged)
+            return;
+        earlyDepth.renderPassEvent =
+            LeanPrepass.Setting.Value == LeanPrepass.Mode.DepthOnly
+                ? RenderPassEvent.AfterRenderingPrePasses
+                : RenderPassEvent.AfterRenderingSkybox;
+        renderer.EnqueuePass(earlyDepth);
     }
 
     /// <summary>Runs per XR pass with that eye's view already set (URP UniversalRenderPipeline.cs:818), right before its
@@ -119,9 +124,11 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
         }
     }
 
-    /// <summary>Records nothing: its Depth input at AfterRenderingSkybox is what makes URP copy the eye's depth after
-    /// the skybox (UniversalRenderer.CalculateDepthCopySchedule) instead of after the transparents
-    /// (<c>m_CopyDepthMode</c> AfterTransparents in the shipped renderer) once no prepass writes it.</summary>
+    /// <summary>Records nothing: its Depth input is what gives the eye its depth before the transparents once no
+    /// depth-normal prepass writes it. Before the opaques (<see cref="LeanPrepass.Mode.DepthOnly"/>) it makes URP draw a
+    /// depth-only prepass (UniversalRenderer.GetRenderPassInputs); after the skybox
+    /// (<see cref="LeanPrepass.Mode.NoPrepass"/>) it makes URP copy the depth there (CalculateDepthCopySchedule) instead
+    /// of after the transparents (<c>m_CopyDepthMode</c> AfterTransparents in the shipped renderer).</summary>
     private sealed class EarlyDepthPass : ScriptableRenderPass
     {
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)

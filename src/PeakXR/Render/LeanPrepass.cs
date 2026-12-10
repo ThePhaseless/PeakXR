@@ -20,10 +20,18 @@ namespace PeakXR.Render;
 /// shaders only HBAO, SC Edge Detection and SC 3D Hue Shift read the normals texture and only HBAO and motion blur read
 /// motion vectors (2026-12-10 scan of all 228 shaders). The only decal projectors in the game are the SpiderDropper
 /// shadow. The HBAO feature ships switched off (<c>m_Active</c> 0), so it never asks for anything.
-/// With the switch on, in VR eyes only, the fog pass loses the inputs it never reads, the decal feature sits out while no
-/// <see cref="DecalProjector"/> is enabled (a spider's shadow brings it back the frame it appears, #308), and
-/// <see cref="EyeMatrixFeature"/> adds a depth reader at AfterRenderingSkybox so URP still copies each eye's depth
-/// before its transparents read it (CalculateDepthCopySchedule; #5). No prepass is left in that case.
+/// With the switch on, in VR eyes only, the fog pass loses the inputs it never reads and the decal feature sits out while
+/// no <see cref="DecalProjector"/> is enabled (a spider's shadow brings it back the frame it appears, #308).
+/// <see cref="Mode.DepthOnly"/> then has <see cref="EyeMatrixFeature"/> ask for depth at AfterRenderingPrePasses, so URP
+/// draws a depth-only prepass instead (UniversalRenderer.GetRenderPassInputs :745, RequirePrepassForTextures :1954):
+/// the depth texture keeps the prepass layer mask, its timing before the opaques and the GPU occlusion culling's
+/// occluders (:1590-1621), and only the normals target, the motion vectors and the DBuffer passes go.
+/// <see cref="Mode.NoPrepass"/> asks for depth at AfterRenderingSkybox instead, so no prepass runs and URP copies each
+/// eye's depth after its skybox (CalculateDepthCopySchedule :1494-1500; #5). Rig b51 measured that one at +5.6 fps
+/// with half the draws, but it changed the far sky, hills, clouds and foliage (vr.473: 5.7 of 255 per eye). Its depth
+/// texture differs from vanilla's in when and what: the opaque shaders that sample <c>_CameraDepthTexture</c>
+/// (W/Peak_*, GD/FoliageGD) draw before the copy, and the copy resolves the 2x MSAA depth attachment
+/// (UniversalRenderer :534) where the prepass wrote a separate depth. It stays a measurement.
 /// </summary>
 internal static class LeanPrepass
 {
@@ -32,11 +40,19 @@ internal static class LeanPrepass
     private const ScriptableRenderPassInput Unread =
         ScriptableRenderPassInput.Normal | ScriptableRenderPassInput.Motion;
 
-    internal static ConfigEntry<bool> Setting;
+    /// <summary>Off: vanilla. DepthOnly: a depth-only prepass, the picture as vanilla. NoPrepass: no prepass at all.</summary>
+    internal enum Mode
+    {
+        Off,
+        DepthOnly,
+        NoPrepass,
+    }
+
+    internal static ConfigEntry<Mode> Setting;
 
     internal static bool Available { get; private set; }
 
-    internal static bool Engaged => Available && Setting.Value && VRSession.Active;
+    internal static bool Engaged => Available && Setting.Value != Mode.Off && VRSession.Active;
 
     /// <summary>Enabled decal projectors, from their OnEnable/OnDisable.</summary>
     internal static int LiveDecals { get; private set; }
@@ -261,6 +277,6 @@ internal static class LeanPrepass
         frames <= 0
             ? "no frames"
             : FormattableString.Invariant(
-                $"depth-normal {(NormalPrepasses - normal0) / (float)frames:0.0}/frame, depth {(DepthPrepasses - depth0) / (float)frames:0.0}, motion {(MotionPasses - motion0) / (float)frames:0.0}{(Engaged ? $", lean (decals live {LiveDecals})" : "")}"
+                $"depth-normal {(NormalPrepasses - normal0) / (float)frames:0.0}/frame, depth {(DepthPrepasses - depth0) / (float)frames:0.0}, motion {(MotionPasses - motion0) / (float)frames:0.0}{(Engaged ? $", lean {Setting.Value} (decals live {LiveDecals})" : "")}"
             );
 }
