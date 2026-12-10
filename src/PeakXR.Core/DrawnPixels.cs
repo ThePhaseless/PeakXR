@@ -209,6 +209,77 @@ public static class DrawnPixels
         fill = inner > 0 ? (float)innerRead / inner : 0f;
         return rim >= MinShapeShare || fill >= MinShapeShare;
     }
+
+    /// <summary>The stow ghost must only darken what it covers, by the same share in every channel (#313): its
+    /// silhouette is black, which the item mesh's vertex paint cannot tint, while a pale fill took that paint (the pink
+    /// apple). Highest mean spread of the per-channel ratios shown/hidden; the black rim over the cream tile measured
+    /// 0.074 in the eye, the pink fill 0.188.</summary>
+    public const float MaxTintSpread = 0.12f;
+
+    /// <summary>Highest luminance of the ghost's pixels as a share of what they cover: the rim over the tile measured
+    /// 0.64, and anything near 1 or above is a pale layer that lightens.</summary>
+    public const float MaxGhostDarken = 0.8f;
+
+    /// <summary>Whether the stow ghost only darkens, untinted, the pixels <paramref name="solid"/> (the ghost drawn
+    /// opaque) changes from <paramref name="hidden"/>. <paramref name="spread"/> is the mean, over those pixels, of the
+    /// largest minus the smallest channel ratio shown/hidden (channels under 8 in <paramref name="hidden"/> are
+    /// skipped); <paramref name="darken"/> is their mean luminance shown over hidden (Rec. 709 weights on the stored
+    /// values). False for mismatched images or an empty silhouette.</summary>
+    public static bool GhostTone(
+        byte[] shown,
+        byte[] hidden,
+        byte[] solid,
+        out float spread,
+        out float darken
+    )
+    {
+        spread = darken = 0f;
+        if (
+            shown == null
+            || hidden == null
+            || solid == null
+            || hidden.Length != shown.Length
+            || solid.Length != shown.Length
+        )
+            return false;
+        int pixels = 0,
+            measured = 0;
+        float spreadSum = 0f,
+            lumShown = 0f,
+            lumHidden = 0f;
+        for (int i = 0; i + 3 < shown.Length; i += 4)
+        {
+            if (!Moved(solid, hidden, i))
+                continue;
+            pixels++;
+            lumShown += Luma(shown, i);
+            lumHidden += Luma(hidden, i);
+            float lo = float.MaxValue,
+                hi = float.MinValue;
+            for (int k = 0; k < 3; k++)
+            {
+                if (hidden[i + k] < 8)
+                    continue;
+                float ratio = (float)shown[i + k] / hidden[i + k];
+                lo = Math.Min(lo, ratio);
+                hi = Math.Max(hi, ratio);
+            }
+            if (hi >= lo)
+            {
+                spreadSum += hi - lo;
+                measured++;
+            }
+        }
+        if (pixels == 0)
+            return false;
+        spread = measured > 0 ? spreadSum / measured : 0f;
+        // Over black nothing can darken: count it as no darkening.
+        darken = lumHidden > 0f ? lumShown / lumHidden : 1f;
+        return spread <= MaxTintSpread && darken <= MaxGhostDarken;
+    }
+
+    private static float Luma(byte[] rgba, int i) =>
+        0.2126f * rgba[i] + 0.7152f * rgba[i + 1] + 0.0722f * rgba[i + 2];
 }
 
 /// <summary>Frames since a panel's look last changed; the look is any number that differs when the panel does.</summary>

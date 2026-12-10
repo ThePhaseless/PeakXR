@@ -121,6 +121,93 @@ public class DrawnPixelsTests
     public void ShapeReadsNothingWithoutASilhouette() =>
         Assert.False(DrawnPixels.ShapeReads(Hidden, Hidden, Hidden, Hidden, Hidden, out _, out _));
 
+    // The b49 screenshot (#313): the cream fill tile, the stow ghost's black rim over it and its pale fill over it,
+    // which the apple mesh's vertex paint turned pink. The solid probe paints the silhouette magenta.
+    private static readonly byte[] Tile = [243, 244, 223];
+    private static readonly byte[] Rim = [164, 156, 134];
+    private static readonly byte[] PinkFill = [198, 153, 152];
+    private static readonly byte[] Magenta = [255, 0, 255];
+
+    private static byte[] Pixels(params byte[][] pixels)
+    {
+        var data = new byte[pixels.Length * 4];
+        for (int p = 0; p < pixels.Length; p++)
+        {
+            pixels[p].CopyTo(data, p * 4);
+            data[p * 4 + 3] = 255;
+        }
+        return data;
+    }
+
+    private static bool Tone(byte[] over, out float spread, out float darken) =>
+        DrawnPixels.GhostTone(Pixels(over), Pixels(Tile), Pixels(Magenta), out spread, out darken);
+
+    [Fact]
+    public void GhostTonePassesTheBlackRimOverTheTile()
+    {
+        Assert.True(Tone(Rim, out var spread, out var darken));
+        Assert.Equal(0.074f, spread, 0.002f);
+        Assert.Equal(0.644f, darken, 0.002f);
+    }
+
+    [Fact]
+    public void GhostToneFailsThePinkFillTheVertexPaintTinted()
+    {
+        Assert.False(Tone(PinkFill, out var spread, out _));
+        Assert.Equal(0.188f, spread, 0.002f);
+    }
+
+    [Fact]
+    public void GhostTonePassesAPureGreyDarkening()
+    {
+        Assert.True(Tone([73, 73, 67], out var spread, out _));
+        Assert.True(spread < 0.01f);
+    }
+
+    [Fact]
+    public void GhostToneFailsAPaleOverlayOnItsLuminance()
+    {
+        // An untinted pale layer over a mid grey ground: no tint, but it lightens.
+        bool ok = DrawnPixels.GhostTone(
+            Pixels([230, 230, 230]),
+            Pixels([180, 180, 180]),
+            Pixels(Magenta),
+            out var spread,
+            out var darken
+        );
+        Assert.False(ok);
+        Assert.True(spread <= DrawnPixels.MaxTintSpread);
+        Assert.True(darken > DrawnPixels.MaxGhostDarken);
+    }
+
+    [Fact]
+    public void GhostToneIgnoresPixelsOffTheSilhouette()
+    {
+        // The second pixel is pink but the solid probe left it as the tile: not the ghost.
+        bool ok = DrawnPixels.GhostTone(
+            Pixels(Rim, PinkFill),
+            Pixels(Tile, Tile),
+            Pixels(Magenta, Tile),
+            out var spread,
+            out _
+        );
+        Assert.True(ok);
+        Assert.Equal(0.074f, spread, 0.002f);
+    }
+
+    [Fact]
+    public void GhostToneOfAnEmptySilhouetteFails() =>
+        Assert.False(DrawnPixels.GhostTone(Pixels(Rim), Pixels(Tile), Pixels(Tile), out _, out _));
+
+    [Fact]
+    public void GhostToneOfMismatchedImagesFails()
+    {
+        Assert.False(
+            DrawnPixels.GhostTone(Pixels(Rim), Pixels(Tile, Tile), Pixels(Magenta), out _, out _)
+        );
+        Assert.False(DrawnPixels.GhostTone(null, Pixels(Tile), Pixels(Magenta), out _, out _));
+    }
+
     [Fact]
     public void SteadyFramesCountsFramesSinceTheLastChange()
     {
