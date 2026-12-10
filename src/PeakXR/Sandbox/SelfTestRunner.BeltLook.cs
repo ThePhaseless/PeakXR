@@ -266,9 +266,9 @@ internal sealed partial class SelfTestRunner
         var held = HeldItem();
         bool left = LocalHold.ItemInLeftHand;
         var hand = rig.Hand(left);
-        if (!BeltDrawnCentre(held, hand, left, out _))
+        if (!BeltHoldCentre(held, hand, left, out _))
         {
-            Fail($"item: no drawn shape for {Name(held)} in the hand");
+            Fail($"item: no hold pose for {Name(held)} in the hand");
             yield break;
         }
         yield return Wait(0.5f);
@@ -277,9 +277,10 @@ internal sealed partial class SelfTestRunner
         beltLookNotes.Add(
             F($"{Name(held)} aside ({BeltCentreGap(held, hand, left)}): {BeltItemCovers()}")
         );
-        // The hand goes where it puts the drawn item's centre on the line, re-read each frame (the front turn follows
-        // the eyes): the frame the eye sees and the cover's occluder is built in. b50 aimed with Item.Center(), the
-        // physics item, and the Compass ended off the line, by the left shoulder.
+        // The hand goes where its hold pose puts the item's centre on the line, re-read each frame (the front turn
+        // follows the eyes). The hold pose is rigid on the hand, so the aim cannot chase its own result: b50 aimed with
+        // Item.Center(), the welded body, and the Compass ended off the line, by the left shoulder. The checks below read
+        // the drawn item (the occluder), which a weld held back would leave off the line: a missed aim.
         yield return MoveTo(
             left,
             () =>
@@ -289,7 +290,7 @@ internal sealed partial class SelfTestRunner
                     BeltSlotWorld(target),
                     BeltCoverAt
                 );
-                return BeltDrawnCentre(held, hand, left, out var centre)
+                return BeltHoldCentre(held, hand, left, out var centre)
                     ? point - (centre - hand.position)
                     : point;
             },
@@ -310,7 +311,7 @@ internal sealed partial class SelfTestRunner
         else if (Mathf.Abs(share - BeltCoverAt) > BeltAimShare || off > BeltAimOff)
             Fail(
                 F(
-                    $"item: aim missed, the held item's occluder is not on the line to {target} ({where})"
+                    $"item: aim missed, the drawn item is not on the line to {target} ({where}; {BeltCentreGap(held, hand, left)})"
                 )
             );
         else if (inv.Hovered(target))
@@ -339,9 +340,9 @@ internal sealed partial class SelfTestRunner
 
     const float BeltAimOff = 0.05f;
 
-    /// <summary>The held item's bounds centre where it is drawn: on the tracked hand at its drawn size and turn
-    /// (<see cref="HeldItemPoints.World"/>), the frame the cover's occluder is built in.</summary>
-    static bool BeltDrawnCentre(Item held, Transform hand, bool left, out Vector3 centre)
+    /// <summary>The held item's bounds centre in the controller's hold pose, at its drawn size and turn
+    /// (<see cref="HeldItemPoints.World"/>): where the weld carries it while nothing holds it back.</summary>
+    static bool BeltHoldCentre(Item held, Transform hand, bool left, out Vector3 centre)
     {
         centre = default;
         var info = held != null ? HeldItemPoints.Info(held) : null;
@@ -356,12 +357,13 @@ internal sealed partial class SelfTestRunner
             );
     }
 
-    /// <summary>How far the physics item's <c>Item.Center()</c> is from the drawn centre: the gap that misled the b50
-    /// aim.</summary>
+    /// <summary>How far the drawn item (the occluder's centre) is from its centre in the hand's hold pose: near 0
+    /// while welded, larger while the world holds it back.</summary>
     static string BeltCentreGap(Item held, Transform hand, bool left) =>
-        held != null && BeltDrawnCentre(held, hand, left, out var drawn)
-            ? F($"Center() {Vector3.Distance(held.Center(), drawn):0.000} m off the drawn centre")
-            : "no drawn centre";
+        BeltHoldCentre(held, hand, left, out var hold)
+        && SlotGhosts.HeldOccluder(out var a, out var b, out _, out _)
+            ? F($"drawn item {Vector3.Distance((a + b) * 0.5f, hold):0.000} m off its hold pose")
+            : "no hold pose or occluder";
 
     /// <summary>Every hotbar slot's cover against the held item alone, with where the item's occluder sits on the
     /// line to it.</summary>

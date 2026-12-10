@@ -420,7 +420,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         if (rig == null || rig.HeadCamera == null || !BindArms(c))
             return;
         eye = rig.HeadCamera.transform.position;
-        itemOccludes = HeldItemOccluder(c.data.currentItem, rig);
+        itemOccludes = HeldItemOccluder(c.data.currentItem);
         if (itemOccludes)
             occluderCount = 1;
         // Vanilla's first-person ghost leaves only the hands drawn (BodyGhost): an arm nobody sees fades nothing.
@@ -444,8 +444,10 @@ internal sealed class SlotGhosts : MonoBehaviour
     }
 
     /// <summary>Puts the held item's long axis in <see cref="occluders"/>[0], its ends pulled in by the middle
-    /// half-width, which becomes the capsule's radius; false while nothing with bounds is held.</summary>
-    private bool HeldItemOccluder(Item item, VRRig rig)
+    /// half-width, which becomes the capsule's radius; false while nothing with bounds is held. Taken where the eye sees
+    /// the item: its own transform, drawn smaller about its grip (<see cref="HeldItemScale.ToVisual"/>), which leaves the
+    /// controller's hold pose while the world holds the item back (AvatarPoseDriver.HeldBackReach).</summary>
+    private bool HeldItemOccluder(Item item)
     {
         var info = item != null ? HeldItemPoints.Info(item) : null;
         if (info == null || info.BoundsMax == info.BoundsMin)
@@ -456,14 +458,14 @@ internal sealed class SlotGhosts : MonoBehaviour
         float halfMid = size[mid] * 0.5f;
         var reach = Axis(longest) * Mathf.Max(0f, size[longest] * 0.5f - halfMid);
         var centre = (info.BoundsMin + info.BoundsMax) * 0.5f;
-        bool left = LocalHold.ItemInLeftHand;
-        var hand = rig.Hand(left);
-        if (
-            !HeldItemPoints.World(item, hand, left, centre - reach, out var a)
-            || !HeldItemPoints.World(item, hand, left, centre + reach, out var b)
-        )
-            return false;
-        occluders[0] = new Capsule(a.N(), b.N(), halfMid * HeldItemScale.Factor(item));
+        var t = item.transform;
+        var a = HeldItemScale.ToVisual(item, t.TransformPoint(centre - reach));
+        var b = HeldItemScale.ToVisual(item, t.TransformPoint(centre + reach));
+        occluders[0] = new Capsule(
+            a.N(),
+            b.N(),
+            halfMid * t.lossyScale.x * HeldItemScale.Factor(item)
+        );
         return true;
     }
 
