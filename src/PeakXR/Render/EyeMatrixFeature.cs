@@ -104,7 +104,6 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
             eye.NormalsPrepass = frameData
                 .Get<UniversalResourceData>()
                 .cameraNormalsTexture.IsValid();
-            eye.EarlyDepth = false;
             using var builder = renderGraph.AddUnsafePass<PassData>(
                 "PeakXR eye inverse projection",
                 out var data
