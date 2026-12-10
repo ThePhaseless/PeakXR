@@ -130,25 +130,32 @@ internal static class LeanPrepass
         private static void Prefix(
             FullScreenPassRendererFeature __instance,
             ref RenderingData renderingData,
-            out ScriptableRenderPassInput __state
+            out ScriptableRenderPassInput? __state
         )
         {
-            __state = __instance.requirements;
+            __state = null;
+            var requirements = __instance.requirements;
             if (
                 !Engaged
                 || !renderingData.cameraData.xr.enabled
-                || (__state & Unread) == 0
+                || (requirements & Unread) == 0
                 || !IsFog(__instance)
             )
                 return;
-            __instance.requirements = __state & ~Unread;
+            __state = requirements;
+            __instance.requirements = requirements & ~Unread;
             FogTrimmed++;
         }
 
+        // Only a call this prefix trimmed is put back: another mod's prefix throwing first leaves __state null.
         private static void Finalizer(
             FullScreenPassRendererFeature __instance,
-            ScriptableRenderPassInput __state
-        ) => __instance.requirements = __state;
+            ScriptableRenderPassInput? __state
+        )
+        {
+            if (__state is { } kept)
+                __instance.requirements = kept;
+        }
     }
 
     // BHA0003: the analyzer cannot resolve these URP-internal members by name (they ship in URP 17.3). BHA0006: it compares the field type against
