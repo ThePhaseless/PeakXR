@@ -21,6 +21,25 @@ public static class SlotCell
     /// <summary>The outline's opacity at rest; a hand in the slot raises it to full.</summary>
     public const float RestAlpha = 0.75f;
 
+    /// <summary>The belt cell's side (and its backing and frame) as a fraction of the slot's catch diameter: smaller
+    /// than the catch area, so neighbours keep a clear gap between them.</summary>
+    public const float RingSize = 0.65f;
+
+    /// <summary>A uses ring's outer diameter as a fraction of the catch diameter. It stops short of the catch circle,
+    /// so neighbours one catch diameter apart keep a gap even with one of them hovered (<see cref="HoverScale"/>).</summary>
+    public const float UsesSize = 0.9f;
+
+    /// <summary>A hovered slot's drawn scale.</summary>
+    public const float HoverScale = 1.15f;
+
+    /// <summary>The game's selected hotbar cell grows 1.2x (InventoryItemUI.SetSelected, InventoryItemUI.cs:255).</summary>
+    public const float SelectedScale = 1.2f;
+
+    /// <summary>A slot's drawn scale: the larger of hover and selection, never their product, and no selection growth
+    /// for a slot with a uses ring (its ring frames it, its disc must stay inside the hole), so neighbours keep a gap.</summary>
+    public static float Grow(bool hovered, bool selected, bool ringed) =>
+        MathF.Max(hovered ? HoverScale : 1f, selected && !ringed ? SelectedScale : 1f);
+
     /// <summary>Contrast of the outline stroke (luminance <paramref name="frame"/> at <paramref name="frameAlpha"/>)
     /// against the backing beside it (black at <paramref name="backingAlpha"/>), both over ground of luminance
     /// <paramref name="ground"/>. Blends in luminance, as the linear-space eye buffer does.</summary>
