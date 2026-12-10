@@ -134,7 +134,7 @@ internal sealed partial class SelfTestRunner
         if (RenderDriver.EyeTextureResizes > 0)
             Fail(
                 $"eye textures resized {RenderDriver.EyeTextureResizes} time(s) since VR start (render scale {RenderDriver.CurrentScale:0.00}): "
-                    + "the runtime got the render scale after its first frame, and SteamVR showed the picture in the eye's top-left corner (#316)"
+                    + "the runtime remade the eye swapchains after its first frame (on SteamVR under Proton that showed the picture in the eye's top-left corner, #316)"
             );
         InputDevices.GetDevices(xrDevices);
         var names = new StringBuilder();

@@ -323,6 +323,8 @@ sealed class PeakXRSessionFeature : OpenXRFeature
     {
         Plugin.Log.LogInfo("[xr.bootstrap] OpenXR session begun");
         XRSessionState.ExitRequested = false;
+        // Before the first headset frame, also after a runtime restart (#316).
+        Render.RenderDriver.PresetForSession();
     }
 
     protected override void OnSessionEnd(ulong xrSession) =>
@@ -334,7 +336,10 @@ sealed class PeakXRSessionFeature : OpenXRFeature
     protected override void OnSessionDestroy(ulong xrSession) =>
         Plugin.Log.LogInfo("[xr.bootstrap] OpenXR session destroyed");
 
-    protected override void OnSubsystemStop() =>
+    protected override void OnSubsystemStop()
+    {
         Plugin.Log.LogInfo("[xr.bootstrap] OpenXR subsystems stopping");
+        Render.RenderDriver.UndoPreset();
+    }
 }
 #endif

@@ -5,6 +5,7 @@ using PeakXR.UI.Common;
 using PeakXR.VR;
 using PeakXR.XR;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
@@ -37,6 +38,18 @@ internal sealed class RenderDriver : MonoBehaviour
     private bool applied;
     private UniversalRenderPipelineAsset urp;
     private float savedRenderScale;
+
+    /// <summary>The game's flat render scale, kept by <see cref="PresetForSession"/> when it wrote the VR one before
+    /// <see cref="Apply"/>; -1 when nothing is preset.</summary>
+    private float presetFlatScale = -1f;
+
+    /// <summary>Eye texture width and height last seen this session (0 until the first headset frame).</summary>
+    private int eyeWidth;
+    private int eyeHeight;
+
+    /// <summary>Times the eye textures changed size this session after the first headset frame: vr.00 expects none at
+    /// start, since a resize right after the first frame showed the picture in a corner of the eye (#316).</summary>
+    internal static int EyeTextureResizes { get; private set; }
     private UpscalingFilterSelection savedUpscaling;
     private int savedMsaa;
     private float savedShadowDistance;
@@ -47,14 +60,6 @@ internal sealed class RenderDriver : MonoBehaviour
     private UniversalAdditionalCameraData boundCameraData;
     private AntialiasingMode savedAntialiasing;
     private const float QualityDelay = 0.4f;
-
-    /// <summary>Eye texture size last seen this session (0 until the first headset frame).</summary>
-    private int eyeWidth;
-    private int eyeHeight;
-
-    /// <summary>Times the eye textures changed size this session after the first headset frame: vr.00 expects none at
-    /// start, since a resize right after the first frame showed the picture in a corner of the eye (#316).</summary>
-    internal static int EyeTextureResizes { get; private set; }
     private float qualityDueAt = -1f;
 
     private EyeMatrixFeature eyeMatrices;
@@ -114,7 +119,7 @@ internal sealed class RenderDriver : MonoBehaviour
         urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
         if (urp != null)
         {
-            savedRenderScale = urp.renderScale;
+            savedRenderScale = presetFlatScale >= 0f ? presetFlatScale : urp.renderScale;
             savedUpscaling = urp.upscalingFilter;
             savedMsaa = urp.msaaSampleCount;
             savedShadowDistance = urp.shadowDistance;
@@ -123,6 +128,7 @@ internal sealed class RenderDriver : MonoBehaviour
         {
             Plugin.Log.LogWarning($"{Tag} No URP asset active; render scale and MSAA left alone");
         }
+        presetFlatScale = -1f;
         pacing = PacingVerdict.OnRate;
         pacingWindows = 0;
         eyeWidth = 0;
@@ -141,6 +147,38 @@ internal sealed class RenderDriver : MonoBehaviour
                 + $"upscaling Linear, AA {RenderFixesFeature.Antialiasing.Value}, "
                 + "FPS cap and VSync off (the runtime paces frames)"
         );
+    }
+
+    /// <summary>
+    /// Called as the OpenXR session begins (PeakXRSessionFeature.OnSessionBegin, inside the provider's start), before the
+    /// first headset frame. URP passes its render scale to the XR display only while a camera renders
+    /// (UniversalRenderPipeline.InitializeStackedCameraData, shipped URP 17.3), and the provider sizes the eye swapchains
+    /// before that: with the flat scale still on the asset, the runtime made them at full size for one frame and again
+    /// at Render.RenderScale the next, and SteamVR 2.19 under Proton kept showing the full-size image with the game in
+    /// its top-left corner (#316). <see cref="Apply"/> runs too late for that frame after a runtime restart (the
+    /// session comes back in a coroutine; xr.bootstrap sees it a frame later), so the asset and the display get the VR
+    /// scale here, as Unity's own dynamic resolution feature does at instance creation.
+    /// </summary>
+    internal static void PresetForSession()
+    {
+        if (instance == null || instance.applied)
+            return;
+        if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset asset)
+            return;
+        if (instance.presetFlatScale < 0f)
+            instance.presetFlatScale = asset.renderScale;
+        asset.renderScale = RenderFixesFeature.RenderScale.Value;
+        XRSystem.SetRenderScale(XrRenderScale.Display(asset.renderScale));
+    }
+
+    /// <summary>The session stopped before <see cref="Apply"/> (VR never came up): flat play gets its own scale back.</summary>
+    internal static void UndoPreset()
+    {
+        if (instance == null || instance.applied || instance.presetFlatScale < 0f)
+            return;
+        if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset asset)
+            asset.renderScale = instance.presetFlatScale;
+        instance.presetFlatScale = -1f;
     }
 
     private void Revert()
@@ -267,13 +305,8 @@ internal sealed class RenderDriver : MonoBehaviour
         if (urp == null)
             return;
         urp.renderScale = RenderFixesFeature.RenderScale.Value;
-        // URP passes the scale to the XR display only when a camera renders, so at VR start the runtime made its eye
-        // swapchains at full size for the first frame and then again at the scale; SteamVR 2.19 under Proton kept
-        // showing the full-size image with the game in its top-left corner (#316). Set here before the first headset
-        // frame, the swapchains are made once at their final size, as Unity's own dynamic resolution feature does.
-        var display = XRRuntimeInfo.Display;
-        if (display != null)
-            display.scaleOfAllRenderTargets = XrRenderScale.Display(urp.renderScale);
+        // The value URP passes to the XR display at its next camera render; written now too (#316, PresetForSession).
+        XRSystem.SetRenderScale(XrRenderScale.Display(urp.renderScale));
         urp.upscalingFilter = UpscalingFilterSelection.Linear;
         // Deferred renders without MSAA, but XR would still allocate multisampled eye textures and resolve them.
         urp.msaaSampleCount = IsDeferred(urp) ? 1 : RenderFixesFeature.Msaa.Value;
