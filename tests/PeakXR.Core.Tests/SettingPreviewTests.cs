@@ -69,6 +69,16 @@ public class SettingPreviewTests
     }
 
     [Fact]
+    public void Render_scale_note_says_it_waits_for_a_restart()
+    {
+        // A smaller eye size mid-session showed in a corner of the eye on SteamVR 2.19 (#316): the scale waits.
+        Assert.Equal(
+            SettingPreviewTable.ApplyNote("XR", "DepthSubmission"),
+            SettingPreviewTable.ApplyNote("Render", "RenderScale")
+        );
+    }
+
+    [Fact]
     public void Change_shows_at_once_then_ends()
     {
         var clock = new PreviewClock();

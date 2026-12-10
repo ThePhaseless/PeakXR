@@ -228,6 +228,8 @@ internal sealed partial class SelfTestRunner
         var noise = new List<string>();
         try
         {
+            // The variants measure what a scale costs, so it applies mid-session here (#316: shots show a corner).
+            RenderDriver.BeginLiveRenderScale();
             yield return DrainShots(3f);
             PerfProbe.Hold = true;
             // The baseline is what a player runs: no debug traces.
@@ -306,11 +308,20 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
-            harmony.UnpatchSelf();
-            PerfProbe.Hold = hold;
-            // A sweep cut off in the menu regime leaves no menu open.
-            ClosePause();
-            var left = PerfRestore(saved);
+            // Restored first, then the live scale ends with the restored value; a throw on the way still ends it.
+            string left;
+            try
+            {
+                harmony.UnpatchSelf();
+                PerfProbe.Hold = hold;
+                // A sweep cut off in the menu regime leaves no menu open.
+                ClosePause();
+                left = PerfRestore(saved);
+            }
+            finally
+            {
+                RenderDriver.EndLiveRenderScale();
+            }
             if (left != null)
                 Fail("settings not restored: " + left);
         }

@@ -932,6 +932,8 @@ Results:
 
 ### Clauses added to existing steps
 
+Every step fails when the eye textures resize while it runs (`RenderDriver.UnplannedEyeResizes`, #316): a VR session keeps its eye size, since SteamVR 2.19 under Proton showed a smaller one in a corner of the eye. Only the perf sweeps (`vr.506`, `vr.507`, `-peakxr-perf-variants`) apply `Render.RenderScale` live, to measure its cost; their headset shots after a drop show that corner.
+
 Checks on steps listed in the tables above (#216, #217, #170 item 11):
 
 - `vr.07-comfort` and `vr.235-ragdoll-vignette`: the comfort vignette must have relaxed (`VignetteBoost` 0) before the knockback or the fall, else the step fails "vignette never relaxed before the trigger".
@@ -983,10 +985,9 @@ Probes read whether a flip took effect live. Each polls every frame until its re
 |---|---|---|
 | `Camera.NearClip` | the head camera's near clip plane | 0.3 s |
 | `Render.ShadowDistance` (off value 0) | the URP asset's shadow distance | 1.0 s |
-| `Render.RenderScale` (off value 0.5) | the URP render scale | 1.0 s |
 | `Render.MSAA` | the URP MSAA sample count (`deferred: unused` on a deferred renderer) | 1.0 s |
 
-All four run in VR only. The Render keys reach URP through `RenderDriver`'s 0.4 s quality debounce, and the apply waits while the headset shows no frames, so when the deadline passes with `RenderDriver.IdlePacing` on, the probe notes "not checked: headset hidden" instead of failing. Keys without a probe, `Camera.DesktopMirror` among them, are checked for errors only.
+All three run in VR only. `Render.RenderScale` has no probe: it applies at the next VR start (#316). The Render keys reach URP through `RenderDriver`'s 0.4 s quality debounce, and the apply waits while the headset shows no frames, so when the deadline passes with `RenderDriver.IdlePacing` on, the probe notes "not checked: headset hidden" instead of failing. Keys without a probe, `Camera.DesktopMirror` among them, are checked for errors only.
 
 #### The coverage line
 
