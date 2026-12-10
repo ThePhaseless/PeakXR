@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace PeakXR.Core.Tests;
 
 public class SettingPreviewTests
@@ -69,13 +71,68 @@ public class SettingPreviewTests
     }
 
     [Fact]
-    public void Render_scale_note_says_it_waits_for_a_restart()
+    public void Render_scale_note_says_it_waits_for_a_restart_and_why()
     {
-        // A smaller eye size mid-session showed in a corner of the eye on SteamVR 2.19 (#316): the scale waits.
-        Assert.Equal(
-            SettingPreviewTable.ApplyNote("XR", "DepthSubmission"),
-            SettingPreviewTable.ApplyNote("Render", "RenderScale")
+        // A smaller eye size mid-session showed in a corner of the eye on SteamVR 2.19 (#316): the scale waits, and
+        // the note carries the reason, so the description need not repeat the restart (b52: it said it twice).
+        var note = SettingPreviewTable.ApplyNote("Render", "RenderScale");
+        Assert.StartsWith(
+            SettingPreviewTable.ApplyNote("XR", "DepthSubmission").TrimEnd('.'),
+            note,
+            StringComparison.Ordinal
         );
+        Assert.Contains("corner of the eye", note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Read_seconds_give_a_long_card_time_to_be_read()
+    {
+        // 40 words at 4 a second, plus a second to find the card.
+        var text = string.Join(' ', Enumerable.Repeat("word", 40));
+        Assert.Equal(11f, PreviewClock.ReadSeconds(text), 3);
+    }
+
+    [Fact]
+    public void Read_seconds_never_drop_below_a_change_preview()
+    {
+        Assert.Equal(PreviewClock.ChangeSeconds, PreviewClock.ReadSeconds("Short."));
+        Assert.Equal(PreviewClock.ChangeSeconds, PreviewClock.ReadSeconds(null));
+    }
+
+    [Fact]
+    public void Read_seconds_count_words_not_spaces()
+    {
+        Assert.Equal(
+            PreviewClock.ReadSeconds("one two three four five six seven eight nine"),
+            PreviewClock.ReadSeconds("  one two\nthree   four five six seven eight nine "),
+            3
+        );
+    }
+
+    [Fact]
+    public void A_hover_never_shortens_a_card_on_show()
+    {
+        // b52: a card held for reading must not drop to the 1.2 s hover when the laser rests on a row meanwhile.
+        var clock = new PreviewClock();
+        clock.Play(10f);
+        clock.HoverEnter();
+        Assert.False(clock.Tick(PreviewClock.HoverDwell + 0.01f));
+        Assert.False(clock.FromHover);
+        clock.Tick(5f);
+        Assert.True(clock.Active);
+        TestUtil.Near(5f + PreviewClock.HoverDwell + 0.01f, clock.Elapsed);
+    }
+
+    [Fact]
+    public void A_hover_that_waited_starts_when_the_card_ends()
+    {
+        var clock = new PreviewClock();
+        clock.Change();
+        clock.HoverEnter();
+        Assert.False(clock.Tick(PreviewClock.HoverDwell));
+        Assert.True(clock.Tick(PreviewClock.ChangeSeconds));
+        Assert.True(clock.FromHover);
+        Assert.True(clock.Active);
     }
 
     [Fact]

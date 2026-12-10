@@ -228,6 +228,7 @@ public static class SelfTestIds
         "vr.220-first-refusal-label",
         "vr.221-colorblind-names",
         "vr.222-menu-backplate",
+        "vr.651-restart-note",
         "vr.223-vr-tab-layout",
         "vr.224-quit-confirm",
         "vr.22b-bandage-forearm",

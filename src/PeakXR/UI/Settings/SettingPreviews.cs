@@ -90,16 +90,26 @@ internal sealed class RowHover : MonoBehaviour, IPointerEnterHandler, IPointerEx
 /// </summary>
 internal sealed class PreviewStage : MonoBehaviour
 {
-    private const float CardWidth = 760f;
-
     /// <summary>Least card height; a longer description grows it (<see cref="cardHeight"/>).</summary>
     private const float CardHeight = 320f;
 
+    /// <summary>Between the column (or the rail) and the card.</summary>
+    private const float CardGap = 0.04f;
+
+    /// <summary>Set per show by <see cref="FitWidth"/>: b52's fixed 760 units ran to about 51 deg beside the rail
+    /// and column, past the left eye's view (#316).</summary>
+    private float cardWidth;
     private float cardHeight = CardHeight;
     private PanelPlate cardPlate;
 
     /// <summary>The info card while one shows (self-test framing).</summary>
     internal Transform Card => card != null && card.activeSelf ? card.transform : null;
+
+    /// <summary>Seconds the last change keeps its card up (self-test).</summary>
+    internal float ChangeShowSeconds { get; private set; }
+
+    /// <summary>A change's card is on show, not a hover's (self-test).</summary>
+    internal bool ShowsChange => clock.Active && !clock.FromHover;
     private const float LineWidth = 0.004f;
     private const float SnapStepSeconds = 0.6f;
     private const float PreviewFade = 0.6f;
@@ -214,7 +224,7 @@ internal sealed class PreviewStage : MonoBehaviour
             return;
         }
         if (change)
-            clock.Change();
+            StartChange(target);
         if (entry != target || kind != SettingPreviews.KindOf(target))
             HideVisuals();
         entry = target;
@@ -223,6 +233,24 @@ internal sealed class PreviewStage : MonoBehaviour
         FillCard(cell);
         if (change)
             OnChange(cell);
+    }
+
+    /// <summary>A change that waits for a restart stays up until its card can be read through: at 1.8 s, one
+    /// click flashed the note by unread (b52, #316).</summary>
+    private void StartChange(ConfigEntryBase target)
+    {
+        var def = target.Definition;
+        var note = SettingPreviewTable.ApplyNote(def.Section, def.Key);
+        if (note == null)
+        {
+            clock.Change();
+            ChangeShowSeconds = PreviewClock.ChangeSeconds;
+            return;
+        }
+        ChangeShowSeconds = PreviewClock.ReadSeconds(
+            $"{def.Key} {target.BoxedValue} {target.Description?.Description} {note}"
+        );
+        clock.Play(ChangeShowSeconds);
     }
 
     private void Update()
@@ -325,6 +353,7 @@ internal sealed class PreviewStage : MonoBehaviour
 
     private void FillCard(SettingsUICell cell)
     {
+        cardWidth = FitWidth((RectTransform)cell.transform);
         if (card == null)
             BuildCard();
         var label = cell.m_text;
@@ -351,9 +380,9 @@ internal sealed class PreviewStage : MonoBehaviour
         float dial = kind == PreviewKind.Turn ? CardHeight * 0.5f : 20f;
         cardHeight = Mathf.Max(
             CardHeight,
-            text.GetPreferredValues(text.text, CardWidth - 48f, 0f).y + dial + 20f
+            text.GetPreferredValues(text.text, cardWidth - 48f, 0f).y + dial + 20f
         );
-        ((RectTransform)card.transform).sizeDelta = new Vector2(CardWidth, cardHeight);
+        ((RectTransform)card.transform).sizeDelta = new Vector2(cardWidth, cardHeight);
         cardText.offsetMin = new Vector2(24f, dial);
     }
 
@@ -379,7 +408,7 @@ internal sealed class PreviewStage : MonoBehaviour
         canvas.renderMode = RenderMode.WorldSpace;
         // Over the converted settings menu it sits beside (DrawOrder.WorldCanvas) and the world's transparents.
         canvas.sortingOrder = DrawOrder.HandUi;
-        ((RectTransform)card.transform).sizeDelta = new Vector2(CardWidth, CardHeight);
+        ((RectTransform)card.transform).sizeDelta = new Vector2(cardWidth, CardHeight);
         cardGroup = card.AddComponent<CanvasGroup>();
         cardGroup.interactable = false;
         cardGroup.blocksRaycasts = false;
@@ -451,13 +480,9 @@ internal sealed class PreviewStage : MonoBehaviour
     /// <summary>Beside the row's outer edge (<see cref="VRTabGrid.RowOuterEdge"/>), in the menu's plane and pixel scale,
     /// so it reads like the menu; past the rail on the left instead when the right side would run out of comfortable
     /// view (<see cref="VRTabColumn.CardOnRight"/>).</summary>
-    private void PlaceCard(RectTransform row, float alpha)
+    /// <summary>The rail beside <paramref name="row"/>'s column, looked up once per row.</summary>
+    private RectTransform RailOf(RectTransform row)
     {
-        VRTabGrid.RowOuterEdge(row, corners, out var edge, out var outward);
-        var mpp = row.lossyScale.x;
-        float half = CardWidth * 0.5f * mpp;
-        var at = edge + outward * (0.04f + half);
-        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
         if (!ReferenceEquals(row, cardRow))
         {
             cardRow = row;
@@ -467,12 +492,59 @@ internal sealed class PreviewStage : MonoBehaviour
                     ? layout.Rail.transform as RectTransform
                     : null;
         }
-        if (head != null && cardRail != null)
+        return cardRail;
+    }
+
+    /// <summary>As wide as the row, narrowed to the room the wider side leaves within
+    /// <see cref="VRTabColumn.CardComfortDegrees"/> of the view, never under half the row (the side rule then takes
+    /// the nearer side). Once per show, not per frame, so the text does not re-wrap as the head moves.</summary>
+    private float FitWidth(RectTransform row)
+    {
+        float rowWidth = row.rect.width;
+        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
+        if (head == null)
+            return rowWidth;
+        VRTabGrid.RowOuterEdge(row, corners, out var edge, out var outward);
+        var eye = head.position.N();
+        var forward = head.forward.N();
+        float room = VRTabColumn.CardRoom(
+            eye,
+            forward,
+            (edge + outward * CardGap).N(),
+            outward.N()
+        );
+        var rail = RailOf(row);
+        if (rail != null)
         {
-            cardRail.GetWorldCorners(railCorners);
+            rail.GetWorldCorners(railCorners);
+            var railLeft = (railCorners[0] + railCorners[1]) * 0.5f;
+            room = Mathf.Max(
+                room,
+                VRTabColumn.CardRoom(
+                    eye,
+                    forward,
+                    (railLeft - outward * CardGap).N(),
+                    (-outward).N()
+                )
+            );
+        }
+        return Mathf.Clamp(room / Mathf.Max(row.lossyScale.x, 1e-6f), rowWidth * 0.5f, rowWidth);
+    }
+
+    private void PlaceCard(RectTransform row, float alpha)
+    {
+        VRTabGrid.RowOuterEdge(row, corners, out var edge, out var outward);
+        var mpp = row.lossyScale.x;
+        float half = cardWidth * 0.5f * mpp;
+        var at = edge + outward * (CardGap + half);
+        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
+        var rail = RailOf(row);
+        if (head != null && rail != null)
+        {
+            rail.GetWorldCorners(railCorners);
             var railLeft = (railCorners[0] + railCorners[1]) * 0.5f;
             railLeft.y = edge.y;
-            var left = railLeft - outward * (0.04f + half);
+            var left = railLeft - outward * (CardGap + half);
             if (
                 !VRTabColumn.CardOnRight(
                     head.position.N(),

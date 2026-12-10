@@ -36,6 +36,37 @@ public static class VRTabColumn
         return right <= CardComfortDegrees || right <= Yaw(leftFar - eye, forward);
     }
 
+    /// <summary>Metres a preview card may run from its inner edge <paramref name="inner"/> along
+    /// <paramref name="outward"/> before its far edge passes <see cref="CardComfortDegrees"/> of yaw from
+    /// <paramref name="forward"/>: 0 when the inner edge is already past it, infinite when the card never gets there.
+    /// A fixed-width card beside the rail and column ran to about 51 deg, past the left eye's view (#316 b52).</summary>
+    public static float CardRoom(
+        System.Numerics.Vector3 eye,
+        System.Numerics.Vector3 forward,
+        System.Numerics.Vector3 inner,
+        System.Numerics.Vector3 outward
+    )
+    {
+        var p = inner - eye;
+        float ahead = MathF.Atan2(forward.X, forward.Z);
+        float side =
+            MathF.IEEERemainder(MathF.Atan2(outward.X, outward.Z) - ahead, 2f * MathF.PI) < 0f
+                ? -1f
+                : 1f;
+        float limit = CardComfortDegrees * UnityQuat.Deg2Rad;
+        if (side * MathF.IEEERemainder(MathF.Atan2(p.X, p.Z) - ahead, 2f * MathF.PI) >= limit)
+            return 0f;
+        // Where the card's line meets the ray at the comfort yaw, in the horizontal plane.
+        float a = ahead + side * limit;
+        float dx = MathF.Sin(a),
+            dz = MathF.Cos(a);
+        float across = outward.X * dz - outward.Z * dx;
+        float t = MathF.Abs(across) < 1e-6f ? -1f : -(p.X * dz - p.Z * dx) / across;
+        return t < 0f || (p.X + t * outward.X) * dx + (p.Z + t * outward.Z) * dz <= 0f
+            ? float.PositiveInfinity
+            : t;
+    }
+
     static float Yaw(System.Numerics.Vector3 to, System.Numerics.Vector3 forward)
     {
         float a = MathF.Atan2(to.X, to.Z) - MathF.Atan2(forward.X, forward.Z);

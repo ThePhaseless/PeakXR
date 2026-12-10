@@ -30,6 +30,10 @@ public static class SettingPreviewTable
 {
     const string Restart = "Applies after restarting the game.";
 
+    // A smaller eye size mid-session showed in a corner of the eye on SteamVR 2.19 (#316).
+    const string RestartRenderScale =
+        "Applies after restarting the game: SteamVR showed a smaller eye size set mid-session in a corner of the eye.";
+
     public static PreviewKind KindFor(string section, string key)
     {
         if (key.Contains("Haptic", StringComparison.OrdinalIgnoreCase))
@@ -101,8 +105,7 @@ public static class SettingPreviewTable
             ("XR", "PauseInputOnFocusLoss") => null,
             ("XR", _) => Restart,
             ("UI", "TitleOnBeach") => "Applies the next time the title screen loads.",
-            // A smaller eye size mid-session showed in a corner of the eye on SteamVR 2.19 (#316).
-            ("Render", "RenderScale") => Restart,
+            ("Render", "RenderScale") => RestartRenderScale,
             _ => null,
         };
 }
@@ -117,6 +120,12 @@ public sealed class PreviewClock
     public const float HoverSeconds = 1.2f;
     public const float HoverDwell = 0.25f;
     public const float FadeOut = 0.25f;
+
+    /// <summary>Average silent reading speed of adults, about 240 words a minute.</summary>
+    public const float WordsPerSecond = 4f;
+
+    /// <summary>Time to notice the card beside the row and move the eyes to it.</summary>
+    public const float FindSeconds = 1f;
 
     float remaining;
     float duration;
@@ -138,6 +147,22 @@ public sealed class PreviewClock
     /// <summary>0 at the start, 1 after <paramref name="seconds"/>: eases a sample in instead of popping it.</summary>
     public float RampIn(float seconds) =>
         seconds <= 0f ? 1f : MathF.Min(1f, MathF.Max(0f, Elapsed / seconds));
+
+    /// <summary>How long a card with <paramref name="text"/> stays up so it can be read through, never less than
+    /// a change preview: a 1.8 s change card with a restart note flashed by unread (b52).</summary>
+    public static float ReadSeconds(string text)
+    {
+        int words = 0;
+        bool inWord = false;
+        foreach (char c in text ?? "")
+        {
+            bool letter = !char.IsWhiteSpace(c);
+            if (letter && !inWord)
+                words++;
+            inWord = letter;
+        }
+        return MathF.Max(ChangeSeconds, FindSeconds + words / WordsPerSecond);
+    }
 
     public void Change()
     {
@@ -164,7 +189,8 @@ public sealed class PreviewClock
         dwell = -1f;
     }
 
-    /// <summary>Advances time; true on the frame a hover has rested long enough to start its preview.</summary>
+    /// <summary>Advances time; true on the frame a hover has rested long enough to start its preview. A hover waits
+    /// for a change or demo on show to end, so resting on a row never cuts a card being read.</summary>
     public bool Tick(float dt)
     {
         if (remaining > 0f)
@@ -172,7 +198,7 @@ public sealed class PreviewClock
         if (dwell < 0f)
             return false;
         dwell += dt;
-        if (dwell < HoverDwell)
+        if (dwell < HoverDwell || (Active && !FromHover))
             return false;
         dwell = -1f;
         duration = remaining = HoverSeconds;

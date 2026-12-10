@@ -104,4 +104,51 @@ public class PreviewCardSideTests
                 At(-20f)
             )
         );
+
+    // b52: the menu 1.65 m ahead, the rail and the 30 deg column centred together, so the column's right edge and
+    // the card's inner edge 0.04 m past it sit about 0.73 m right of the view's centre line.
+    const float D = 1.65f;
+    static readonly System.Numerics.Vector3 Right = new(1f, 0f, 0f);
+    static readonly System.Numerics.Vector3 Inner = new(0.73f, 0f, D);
+
+    [Fact]
+    public void CardRoom_EndsTheCardAtTheComfortAngle()
+    {
+        float room = VRTabColumn.CardRoom(Eye, Ahead, Inner, Right);
+        // tan(40 deg) * 1.65 - 0.73.
+        Assert.Equal(0.6545f, room, 3);
+        Assert.True(VRTabColumn.CardOnRight(Eye, Ahead, Inner + Right * room, At(-1f)));
+    }
+
+    [Fact]
+    public void CardRoom_WasLessThanB52sCard() =>
+        // 760 units at 0.00173 m: 1.31 m, about 51 deg at its far edge, past the left eye's view.
+        Assert.True(760f * 0.00173f > VRTabColumn.CardRoom(Eye, Ahead, Inner, Right));
+
+    [Fact]
+    public void CardRoom_GrowsWhenTheHeadTurnsTowardTheCard() =>
+        Assert.True(
+            VRTabColumn.CardRoom(Eye, At(15f), Inner, Right)
+                > VRTabColumn.CardRoom(Eye, Ahead, Inner, Right)
+        );
+
+    [Fact]
+    public void CardRoom_IsTheSameOnTheLeft() =>
+        Assert.Equal(
+            VRTabColumn.CardRoom(Eye, Ahead, Inner, Right),
+            VRTabColumn.CardRoom(Eye, Ahead, new System.Numerics.Vector3(-0.73f, 0f, D), -Right),
+            4
+        );
+
+    [Fact]
+    public void CardRoom_IsNoneWhenTheInnerEdgeIsAlreadyPastIt() =>
+        Assert.Equal(
+            0f,
+            VRTabColumn.CardRoom(Eye, Ahead, new System.Numerics.Vector3(2f, 0f, D), Right)
+        );
+
+    [Fact]
+    public void CardRoom_IsUnboundedWhenTheCardNeverReachesTheAngle() =>
+        // A plane turned toward the eye: its outward direction stays within 40 deg of the view.
+        Assert.True(float.IsPositiveInfinity(VRTabColumn.CardRoom(Eye, Ahead, Inner, At(30f))));
 }

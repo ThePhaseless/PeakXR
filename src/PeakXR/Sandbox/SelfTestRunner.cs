@@ -260,6 +260,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.222-menu-backplate", 30f, BackplateCheck());
             ClosePause();
+            yield return VRStep("vr.651-restart-note", 45f, RestartNoteStep());
+            ClosePause();
             yield return VRStep("vr.266-menu-plate-masks", 30f, PlateMaskCheck());
             ClosePause();
             yield return VRStep("vr.224-quit-confirm", 20f, QuitConfirmCheck());
@@ -582,6 +584,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
         // A preview opening beside a Comfort row.
         ConfigEntryBase hovered = null;
+        string cardView = null;
         foreach (var pair in Plugin.Settings)
         {
             if (
@@ -621,14 +624,25 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 if (canvas != null)
                     VisibleCorners((RectTransform)canvas.rootCanvas.transform, frame);
                 if (PreviewStage.Instance.Card is RectTransform card)
-                    VisibleCorners(card, frame);
+                {
+                    // In both eyes as the headset shows it, before the framed shot re-aims (#316 b52: past the left eye).
+                    var cardPoints = new List<Vector3>();
+                    VisibleCorners(card, cardPoints);
+                    if (EyeMargins(cardPoints, out float leftEye, out float rightEye))
+                        cardView = F(
+                            $"card margin left eye {leftEye:0.00}, right eye {rightEye:0.00}"
+                        );
+                    if (leftEye < 0f || rightEye < 0f)
+                        Fail($"the preview card runs past an eye's view; {cardView}");
+                    frame.AddRange(cardPoints);
+                }
                 yield return ShotFraming("02-settings-vr-preview", frame);
             }
             PreviewStage.Instance.HoverExit(hovered);
         }
 
         var note =
-            $"{groups.Count} rail entries, longest {longest} ({most} rows), preview row {hovered?.Definition.Key ?? "none"}";
+            $"{groups.Count} rail entries, longest {longest} ({most} rows), preview row {hovered?.Definition.Key ?? "none"}, {cardView ?? "card view not measured"}";
         if (outside.Count > 0)
             Fail($"rows outside the settings window: {string.Join(", ", outside)}; {note}");
         else if (cut.Count > 0)

@@ -80,8 +80,7 @@ public sealed class RenderFixesFeature : Feature
             new ConfigDescription(
                 "Eye buffer resolution multiplier in VR (on top of SteamVR's own resolution setting). Lower it, "
                     + "down to 0.5, when the headset drops frames; nothing changes it on its own. Higher is sharper "
-                    + "but costs frame rate. Applies after restarting the game: SteamVR showed a smaller eye size "
-                    + "set mid-session in a corner of the eye.",
+                    + "but costs frame rate.",
                 new AcceptableValueRange<float>(0.5f, 2f)
             )
         );
