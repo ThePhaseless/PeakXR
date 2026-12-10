@@ -899,7 +899,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 );
                 yield break;
             }
-            SelfTestInputPatch.DropOnce = true;
+            // An MP run installs MpTestFeature, not the input patch (#309): there A presses the VR drop button.
+            if (MpDirectory != null)
+                yield return TapDrop();
+            else
+                SelfTestInputPatch.DropOnce = true;
             yield return Wait(0.3f);
         }
     }

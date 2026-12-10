@@ -5,7 +5,7 @@
 # Exit status: 0 when everything passed, 1 on any FAIL, 2 with no FAIL but a SKIP or UNTESTED (the run did not test
 # everything). N/A lines (a game-data absence) and INFO lines do not count.
 # UNTESTED: the step ran and passed, but this run never reached what the check is about (a flat A boarded by shortcut,
-# no case opened, B's body never kept the food, A's arms off the tracked pose, A not hungry before eating).
+# no case opened, B's body never kept the food, A's arms off the tracked pose, A's hunger on B never above 0.01 in the eat step).
 # EXPECTED (space-separated checkpoint names) replaces the list of checkpoints A must write, for a fixture or a partial
 # run; unset or empty, every checkpoint MpScript writes is expected.
 # NA_OK (space-separated, default "scene-button kick-mode") names checkpoints whose SKIP is a game-data absence and
@@ -280,29 +280,34 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
     elif $x.name == "drop" or $x.name == "throw" then
       (if any(seen($y)[]; (.local | not) and .name == "DropItemRpc") then "PASS \($x.name): B got DropItemRpc from A"
        else "FAIL \($x.name): B got no DropItemRpc from A" end),
-      # A threw facing B: where it landed lies on the line from A to where B stands (MP run 13: 2 degrees off).
+      # A threw beside B, never at B (#310: at 1.4 m the item stopped on B): its aim stands at least 45 degrees off the line
+      # from A to where B stands (A turns 60 or more), and where it landed lies within 35 degrees of that aim.
       (if $x.name != "throw" then empty
+       elif $x.aim == null then "FAIL throw: A wrote no aim (older A build?)"
        elif $x.landing == null or $y.localPos == null then "FAIL throw: no landing from A or no position of B"
-       else [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
+       else def flatdeg($a; $b):
+              (($a[0] * $a[0] + $a[1] * $a[1]) | sqrt) as $al | (($b[0] * $b[0] + $b[1] * $b[1]) | sqrt) as $bl
+              | if $al * $bl == 0 then 180
+                else ((($a[0] * $b[0] + $a[1] * $b[1]) / ($al * $bl)) | if . > 1 then 1 elif . < -1 then -1 else . end
+                      | acos * 180 / 3.14159265) end;
+         [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
          | [$y.localPos[0] - $x.pos[0], $y.localPos[2] - $x.pos[2]] as $t
+         | [$x.aim[0], $x.aim[2]] as $a
          | (($f[0] * $f[0] + $f[1] * $f[1]) | sqrt) as $fl
-         | (($t[0] * $t[0] + $t[1] * $t[1]) | sqrt) as $tl
-         | (if $fl * $tl == 0 then 180
-            else ((($f[0] * $t[0] + $f[1] * $t[1]) / ($fl * $tl)) | if . > 1 then 1 elif . < -1 then -1 else . end
-                  | acos * 180 / 3.14159265) end) as $off
-         | "\(if $fl >= 1.5 and $off <= 35 then "PASS" else "FAIL" end) throw: landed \($fl | r2) m out, \($off | round) deg off the line to B" end)
+         | flatdeg($f; $a) as $off
+         | flatdeg($a; $t) as $beside
+         | "\(if $fl >= 1.5 and $off <= 35 and $beside >= 45 then "PASS" else "FAIL" end) throw: landed \($fl | r2) m out, \($off | round) deg off the aim, aimed \($beside | round) deg beside B" end)
     elif $x.name == "eat" then
       (if any(seen($y)[]; (.local | not) and .name == "Consume") then "PASS eat: B saw A consume it"
        else "FAIL eat: B got no Consume from A" end),
-      # B view of the hunger of A (SyncStatusesRPC): it must fall from the checkpoint before.
-      (prevcp($y) as $p
+      # B view of the hunger of A (SyncStatusesRPC): it must fall from the highest B sampled in the step. The step sets
+      # the hunger of A to 0.5 before eating (EatHeld), so the checkpoint before it is no baseline (#312).
+      (([$samples[] | select(.t > prevT($y) and .t <= $y.t) | .hunger | numbers] | max) as $peak
        | need($y; "eat"; "hunger")
-         // if $p == null then "FAIL eat: B logged no checkpoint before the step to compare the hunger of A with"
-            elif ($p.remotePresent | not) then "FAIL eat: B saw no remote player at its checkpoint before the step (\($p.name)), so it has no hunger of A from before"
-            elif $p.hunger == null then "FAIL eat: B wrote no hunger before the step (old observer?)"
-            elif $p.hunger <= 0.01 then "UNTESTED eat: A\u0027s hunger was <= 0.01 before eating"
-            elif $y.hunger < $p.hunger then "PASS eat: the hunger of A on B fell \($p.hunger | r2) -> \($y.hunger | r2)"
-            else "FAIL eat: the hunger of A on B did not fall (\($p.hunger | r2) -> \($y.hunger | r2))" end)
+         // if $peak == null then "FAIL eat: B sampled no hunger of A during the step (old observer?)"
+            elif $peak <= 0.01 then "UNTESTED eat: A\u0027s hunger on B stayed <= 0.01 during the step"
+            elif $y.hunger < $peak then "PASS eat: the hunger of A on B fell \($peak | r2) -> \($y.hunger | r2)"
+            else "FAIL eat: the hunger of A on B did not fall (peak \($peak | r2) in the step -> \($y.hunger | r2))" end)
     elif $x.name == "holster" then
       [seen($y)[] | from_a | select(.name == "EquipSlotRpc")] as $eq
       | ([$eq[] | select(.args[0] == -1) | .t] | min) as $stow

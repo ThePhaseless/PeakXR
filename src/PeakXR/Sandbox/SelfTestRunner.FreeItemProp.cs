@@ -13,7 +13,8 @@ namespace PeakXR.Sandbox;
 /// vr.509: a free held torch pushed into a hollow concave prop never ends with its centre inside it, and with the
 /// controller back at rest it comes back to its pose and weld (#206: a free torch snapped or carried into the scout
 /// cannon's concave mesh stayed there). Cases 3-7 cover the guard gaps #206 left (#295), case 8 the narrow phase
-/// behind the probe box.
+/// behind the probe box, case 9 a welded torch a warp lands through a thin concave shell is back on its pose and weld
+/// within 1 s of its place opening.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -22,6 +23,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>How far the torch's centre may go inside the box, metres, before it counts as inside.</summary>
     const float PropInside = 0.02f;
+
+    /// <summary>Case 9's shell side faces past the torch's box, metres: past the 0.06-0.09 m its place moved as the
+    /// body settled after the warp (b46).</summary>
+    const float ShellSide = 0.15f;
 
     /// <summary>
     /// vr.509: a Torch in the right hand at vr.504's neutral pose, with a hollow 0.6 m box (a concave MeshCollider on
@@ -39,8 +44,9 @@ internal sealed partial class SelfTestRunner
     /// out behind a panel goes to its clear place by a snap, with no far rejoin and no release loop after; case 7
     /// (gap 3) the Scout Cannon item snaps (<see cref="AvatarPoseDriver.SnapCount"/>); case 8 an Apple Berry follows
     /// its controller along a slab its probe box's corner reaches but its own collider clears, and stays out of it when
-    /// pushed in. The rig origin moves with the body, so every case after the set-up reads its rest point fresh and
-    /// slides the controller in the world.
+    /// pushed in; case 9 a welded torch a warp lands through a thin concave shell is back on its pose and weld within
+    /// 1 s of its place opening. The rig origin moves with the body, so every case after the set-up reads its rest
+    /// point fresh and slides the controller in the world.
     /// </summary>
     IEnumerator FreeItemPropStep()
     {
@@ -1012,6 +1018,250 @@ internal sealed partial class SelfTestRunner
         );
         Plugin.Log.LogInfo("[selftest] vr.509 " + notes[^1]);
 
+        // Case 9 (#295, the unguarded warp): the game's warp moves the held torch with its colliders off and turns them
+        // on wherever it lands (Character.cs:1934-1940, 1966-1975, 1994-2000). Landed through a thin concave shell, the
+        // welded keep held it there until the hand pulled 0.5 m away for 0.9 s (vr.87, b41 g1). Once its place is
+        // clear and reachable it must be back on its pose and weld within 1 s.
+        string back9 = "not run";
+        string why9 = "";
+        string route9 = "";
+        int snaps9 = -1;
+        string harness9 = null;
+        var berryView = item != null ? item.GetComponent<PhotonView>() : null;
+        if (berryView != null && (berryView.IsMine || PhotonNetwork.IsMasterClient))
+            PhotonNetwork.Destroy(item.gameObject);
+        yield return WaitFor(() => HeldItem() == null, 2f);
+        EmptyHotbar(c);
+        if (HeldItem() != null || torch == null || !SandboxActions.GiveItem(torch, false))
+            harness9 = "the berry would not go or no torch to give";
+        else
+        {
+            LocalHold.ItemInLeftHand = false;
+            LocalHold.TwoHand = false;
+            yield return WaitFor(() => Holding(torch), 5f);
+            item = HeldItem();
+            yield return Wait(1.2f);
+            torchBox = item != null ? SoleBox(item) : null;
+            if (torchBox == null)
+                harness9 = "the torch is not one solid BoxCollider or convex MeshCollider";
+        }
+        if (harness9 == null)
+        {
+            yield return TurnLong(Vector3.up);
+            harness9 = TurnHarness(Vector3.up);
+        }
+        if (harness9 == null)
+        {
+            SetHand(false, rest);
+            yield return WaitFor(OnPose, 2f);
+            if (!OnPose())
+                harness9 = "the upright torch is not on its pose and weld";
+        }
+        GameObject shell = null;
+        MeshCollider shellCol = null;
+        var from9 = Vector3.zero;
+        bool warped9 = false;
+        if (harness9 == null)
+        {
+            // No earlier prop may meet the warped body.
+            foreach (var p in made)
+                Remove(p);
+            made.Clear();
+            var ctr9 = item.Center();
+            var solid9 = SolidColliders(item);
+            var tb9 = solid9[0].bounds;
+            foreach (var col in solid9)
+                tb9.Encapsulate(col.bounds);
+            float top9 = tb9.max.y;
+            var aheadF = Flat(ahead);
+            var v9 = Vector3.zero;
+            // The shell's top at +0.18 m, plus 0.03 m.
+            if (top9 - ctr9.y < 0.21f)
+                harness9 = F(
+                    $"the upright torch's top is only {top9 - ctr9.y:0.000} m above its centre"
+                );
+            else
+            {
+                // The shell's twin, built and checked here, before the warp vector is picked; no yield until the warp.
+                // Centred on the torch's box with each side face ShellSide clear of it, so only the top and bottom
+                // faces cross the torch and their contacts push opposite ways. Set 0.05 m ahead and 0.2 m deep, its
+                // back face cut the torch's back half and the contact pushed the held (non-kinematic, Item.cs:767-770)
+                // torch out that way 0.10-0.11 m once the warp turned its colliders on, in every b46 run.
+                shell = MakeHollowProp(
+                    new Vector3(tb9.center.x, ctr9.y + 0.15f, tb9.center.z),
+                    Quaternion.LookRotation(aheadF, Vector3.up)
+                );
+                shell.name = "PeakXR_TestWarpShell";
+                var st9 = shell.transform;
+                st9.localScale = new Vector3(
+                    2f * (Reach(tb9, st9.right) + ShellSide),
+                    0.06f,
+                    2f * (Reach(tb9, st9.forward) + ShellSide)
+                );
+                Physics.SyncTransforms();
+                shellCol = shell.GetComponent<MeshCollider>();
+                if (shellCol == null || !InShell(item, shellCol))
+                    harness9 = "the shell's twin misses the torch's top";
+                else if (Touches(shell, HelperFunctions.CharacterMask))
+                    harness9 = "the shell's twin touches the holder";
+                else
+                {
+                    // Left first, then right: level ground 0.8 m away, the torch's and the shell's landing boxes clear.
+                    harness9 = "no flat, clear spot 0.8 m to either side";
+                    foreach (var side in new[] { -0.8f, 0.8f })
+                    {
+                        var v = Flat(rightW) * side;
+                        if (
+                            Terrain(Feet(c) + Vector3.up * 3f, Vector3.down, 8f, out var g0)
+                            && Terrain(Feet(c) + v + Vector3.up * 3f, Vector3.down, 8f, out var g1)
+                            && Mathf.Abs(g1.point.y - g0.point.y) <= 0.05f
+                            && !Physics.CheckBox(
+                                tb9.center + v,
+                                tb9.extents,
+                                Quaternion.identity,
+                                HelperFunctions.terrainMapMask,
+                                QueryTriggerInteraction.Ignore
+                            )
+                            && !Physics.CheckBox(
+                                shellCol.bounds.center + v,
+                                shellCol.bounds.extents,
+                                Quaternion.identity,
+                                HelperFunctions.terrainMapMask,
+                                QueryTriggerInteraction.Ignore
+                            )
+                        )
+                        {
+                            v9 = v;
+                            harness9 = null;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (harness9 == null)
+            {
+                shell.transform.position += v9;
+                Physics.SyncTransforms();
+                made.Add(shell);
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.509 case 9: a warp of {v9.magnitude:0.00} m lands the welded torch through a thin concave shell 0.12-0.18 m above its centre (its top {top9 - ctr9.y:0.000} m), the controller at rest"
+                    )
+                );
+                snaps9 = driver.SnapCount;
+                from9 = c.Center;
+                warped9 = SandboxActions.Warp(c, c.Center + v9);
+                if (!warped9)
+                    harness9 = "the warp needs the master client";
+            }
+        }
+        string trace9 = "";
+        if (warped9)
+        {
+            // Past the driver's 1 s Warped window. Traced each frame: the last frame the torch's colliders, back on,
+            // met the shell, the first frame after that they did not, and where it was then, so a harness red names
+            // its mover. A snap after the window, the torch seen in the shell before it, is the fix's Place exit
+            // taking it out before this check (b47 rc2, rc4: 1.12 and 1.14 s): the case was set up. The twin has no
+            // such exit, so a red there still needs the torch in the shell here.
+            float warpAt = Now;
+            float lastIn9 = float.NaN;
+            float out9 = float.NaN;
+            float fix9 = float.NaN;
+            int snapsSeen9 = snaps9;
+            var in9 = Vector3.zero;
+            while (
+                Now - warpAt < 0.3f
+                || (Now - warpAt < 4.3f && (c.warping || Time.time - c.timeLastWarped <= 1.2f))
+            )
+            {
+                if (item != null && InShell(item, shellCol))
+                {
+                    lastIn9 = Now - warpAt;
+                    in9 = item.Center();
+                }
+                else if (!float.IsNaN(lastIn9) && float.IsNaN(out9))
+                    out9 = Now - warpAt;
+                yield return null;
+                // After the frame, before this frame's shell read: lastIn9 holds the frames before the snap, and a
+                // snap in the loop's last frame is still seen.
+                if (driver.SnapCount != snapsSeen9)
+                {
+                    snapsSeen9 = driver.SnapCount;
+                    if (
+                        float.IsNaN(fix9)
+                        && !float.IsNaN(lastIn9)
+                        && !c.warping
+                        && Time.time - c.timeLastWarped >= 1f
+                    )
+                        fix9 = Now - warpAt;
+                }
+            }
+            trace9 = float.IsNaN(lastIn9)
+                ? "never in the shell after the warp"
+                : F(
+                    $"in the shell last {lastIn9:0.00} s after the warp, out from {(float.IsNaN(out9) ? "never" : F($"{out9:0.00} s"))}, moved {(item != null ? item.Center() - in9 : Vector3.zero):F3} m since (world)"
+                );
+            if (!float.IsNaN(fix9))
+                trace9 += F($", snapped out {fix9:0.00} s after the warp");
+            if (
+                item == null
+                || (float.IsNaN(fix9) && (driver.HeldReleased || !InShell(item, shellCol)))
+            )
+                harness9 = F(
+                    $"the warp did not leave the welded torch in the shell ({trace9}; {driver.WeldWhy()})"
+                );
+        }
+        if (harness9 == null)
+        {
+            Plugin.Log.LogInfo(
+                F($"[selftest] vr.509 case 9 landed ({trace9}): {driver.WeldWhy()}")
+            );
+            // The controller drops 0.3 m in one frame, as case 4 jumps, so the hand lags at once: the place's box is
+            // then under the shell, and the shoulder-to-place line passes under it.
+            SetHand(
+                false,
+                origin.InverseTransformPoint(origin.TransformPoint(rest) + Vector3.down * 0.3f)
+            );
+            start = Now;
+            float t9 = float.NaN;
+            while (Now - start < 1.5f)
+            {
+                if (float.IsNaN(t9) && OnPose() && !InShell(item, shellCol))
+                    t9 = Now - start;
+                if (why9.Length == 0 && Now - start >= 1f)
+                    why9 = driver.WeldWhy();
+                yield return null;
+            }
+            if (why9.Length == 0)
+                why9 = driver.WeldWhy();
+            back9 = float.IsNaN(t9) ? "never" : F($"{t9:0.00} s");
+            int snaps = driver.SnapCount - snaps9;
+            route9 = F($"snaps {snaps}");
+            string stay9 = float.IsNaN(t9) ? "over 1.5" : F($"{t9:0.00}");
+            if (float.IsNaN(t9) || t9 > 1f)
+                fails.Add(
+                    $"case 9: the torch the warp put in the shell stayed there {stay9} s after its place opened (kept by the weld: {why9})"
+                );
+            else if (snaps == 0)
+                route9 += ", dragged out by the weld";
+        }
+        else
+        {
+            fails.Add("case 9: harness, " + harness9);
+        }
+        Remove(shell);
+        SetHand(false, rest);
+        if (warped9)
+        {
+            SandboxActions.Warp(c, from9);
+            yield return WaitFor(() => !c.warping, 4f);
+            yield return Wait(1f);
+        }
+        notes.Add(
+            F($"case 9 warp into a prop: back {back9} after its place opened, {route9} ({why9})")
+        );
+        Plugin.Log.LogInfo("[selftest] vr.509 " + notes[^1]);
+
         var note = string.Join("; ", notes);
         if (fails.Count > 0)
             Fail(string.Join("; ", fails) + ": " + note);
@@ -1341,6 +1591,22 @@ internal sealed partial class SelfTestRunner
     {
         var size = item.mainRenderer != null ? item.mainRenderer.bounds.extents : Vector3.zero;
         return Mathf.Clamp(0.9f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)), 0.02f, 0.15f);
+    }
+
+    /// <summary>Any of the item's solid colliders' world box meets case 9's <paramref name="shell"/>'s. No
+    /// ComputePenetration: through both faces of the thin concave shell it read the torch out and in again while the
+    /// torch moved under 1 mm, and the setup check called that a harness failure (b48 rc1, tc1, #295).</summary>
+    // shortcut: world-axis boxes; the shell turns about up only and its sides stand ShellSide clear of the torch, so
+    // only a sideways move that far reads wrong. Test the shell's own box if case 9 ever moves the torch sideways.
+    static bool InShell(Item item, Collider shell)
+    {
+        var box = shell.bounds;
+        foreach (var col in SolidColliders(item))
+        {
+            if (col.bounds.Intersects(box))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Any of the item's solid colliders penetrates <paramref name="mesh"/>.</summary>
