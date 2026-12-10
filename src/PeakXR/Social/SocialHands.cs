@@ -1639,9 +1639,16 @@ internal sealed class SocialHands : IGripExtension
             return;
         keepMissWhy = why;
         keepMissAt = Time.unscaledTime;
+        // Fronts skips the angle off the mouth and for exempt items or friends: no angle to read there.
+        string frontNote =
+            part == BodypartType.Head && Gated(item, body)
+                ? System.FormattableString.Invariant(
+                    $"{OffFront(body, placeCentre):0} deg off their front (limit {FeedZone.FrontDegrees:0})"
+                )
+                : "front rule n/a";
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[interact.social] {item.name} kept by a friend's body, not counted at the spot (#119): item {Gap(box, spot) - grow:0.00} m from it, its place {placeGap:0.00} m (zone {HandOver.PlaceRadius:0.00}), the place {OffFront(body, placeCentre):0} deg off their front (limit {FeedZone.FrontDegrees:0}), item {driver.HeldItemGap:0.00} m from its place"
+                $"[interact.social] {item.name} kept by a friend's body, not counted at the spot (#119): item {Gap(box, spot) - grow:0.00} m from it, its place {placeGap:0.00} m (zone {HandOver.PlaceRadius:0.00}), the place {frontNote}, item {driver.HeldItemGap:0.00} m from its place"
             )
         );
     }

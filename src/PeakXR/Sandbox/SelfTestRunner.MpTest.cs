@@ -2891,8 +2891,6 @@ internal sealed partial class SelfTestRunner
 
     const float FetchFrontMostPast = 0.9f;
 
-    /// <summary>A measured gap, or says none was: <c>float.MaxValue</c> is the start of a minimum no frame lowered, and
-    /// printed as a number it reads as a result (#119).</summary>
     /// <summary>The <see cref="HandOverState"/>s a bit mask holds (bit = the state's value), for a note; "nothing"
     /// when the loop never ran.</summary>
     static string SaidNote(int said)
@@ -2906,6 +2904,8 @@ internal sealed partial class SelfTestRunner
         return string.Join("/", names);
     }
 
+    /// <summary>A measured gap, or says none was: <c>float.MaxValue</c> is the start of a minimum no frame lowered, and
+    /// printed as a number it reads as a result (#119).</summary>
     static string GapNote(float gap) => gap == float.MaxValue ? "not measured" : F($"{gap:0.00} m");
 
     /// <summary>
