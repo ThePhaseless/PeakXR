@@ -305,7 +305,9 @@ internal sealed partial class SelfTestRunner
                 $"{Name(held)} over {target} cover {cover:0.00} (item alone {byItem:0.00}); {where}; {BeltCentreGap(held, hand, left)}; hand {Vector3.Distance(hand.position, BeltSlotWorld(target)):0.000} m from the slot"
             )
         );
-        if (!on || Mathf.Abs(share - BeltCoverAt) > BeltAimShare || off > BeltAimOff)
+        if (!on)
+            Fail($"item: no held-item occluder gathered ({where})");
+        else if (Mathf.Abs(share - BeltCoverAt) > BeltAimShare || off > BeltAimOff)
             Fail(
                 F(
                     $"item: aim missed, the held item's occluder is not on the line to {target} ({where})"
@@ -379,7 +381,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Where the held item's occluder sits against the eye-to-slot line: its centre's share of the line and
-    /// distance off it, and the share past which the depth margin (one catch radius, as SlotGhosts.CellCover) rejects
+    /// distance off it, the share of its axis point nearest the line, and the share past which the depth margin (one catch radius, as SlotGhosts.CellCover) rejects
     /// it; false while there is none.</summary>
     static bool BeltOccluderOn(int slot, out float share, out float off, out string note)
     {
@@ -401,10 +403,19 @@ internal sealed partial class SelfTestRunner
         float t = Vector3.Dot(mid - eye, u);
         share = t / dc;
         off = Vector3.Distance(mid, eye + u * t);
+        // The depth test reads the axis point nearest the line, as Core SlotCover does.
+        var v = b - a;
+        float vv = Vector3.Dot(v, v);
+        float vu = Vector3.Dot(v, u);
+        float den = vv - vu * vu;
+        var w0 = a - eye;
+        float at =
+            den > 1e-8f ? Mathf.Clamp01((vu * Vector3.Dot(u, w0) - Vector3.Dot(v, w0)) / den) : 0f;
+        float near = Vector3.Dot(w0 + at * v, u) / dc;
         float margin =
             BodyInventory.Instance.Slot(slot).Radius * VRRig.Instance.Origin.lossyScale.x;
         note = F(
-            $"occluder r {radius:0.000} m, {Vector3.Distance(a, b):0.000} m long, centre at {share:0.00} of the {dc:0.00} m line to {slot}, {off:0.000} m off it, depth reject past {(dc - margin) / dc:0.00}"
+            $"occluder r {radius:0.000} m, {Vector3.Distance(a, b):0.000} m long, centre at {share:0.00} of the {dc:0.00} m line to {slot}, {off:0.000} m off it, nearest point at {near:0.00}, depth reject past {(dc - margin) / dc:0.00}"
         );
         return true;
     }
