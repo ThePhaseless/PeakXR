@@ -982,10 +982,9 @@ Probes read whether a flip took effect live. Each polls every frame until its re
 |---|---|---|
 | `Camera.NearClip` | the head camera's near clip plane | 0.3 s |
 | `Render.ShadowDistance` (off value 0) | the URP asset's shadow distance | 1.0 s |
-| `Render.RenderScale` (off value 0.5) | the URP render scale | 1.0 s |
 | `Render.MSAA` | the URP MSAA sample count (`deferred: unused` on a deferred renderer) | 1.0 s |
 
-All four run in VR only. The Render keys reach URP through `RenderDriver`'s 0.4 s quality debounce, and the apply waits while the headset shows no frames, so when the deadline passes with `RenderDriver.IdlePacing` on, the probe notes "not checked: headset hidden" instead of failing. Keys without a probe, `Camera.DesktopMirror` among them, are checked for errors only.
+All three run in VR only. `Render.RenderScale` has no probe: it applies at the next VR start (#316). The Render keys reach URP through `RenderDriver`'s 0.4 s quality debounce, and the apply waits while the headset shows no frames, so when the deadline passes with `RenderDriver.IdlePacing` on, the probe notes "not checked: headset hidden" instead of failing. Keys without a probe, `Camera.DesktopMirror` among them, are checked for errors only.
 
 #### The coverage line
 

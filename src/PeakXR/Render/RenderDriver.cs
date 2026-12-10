@@ -50,6 +50,23 @@ internal sealed class RenderDriver : MonoBehaviour
     /// <summary>Times the eye textures changed size this session after the first headset frame: vr.00 expects none at
     /// start, since a resize right after the first frame showed the picture in a corner of the eye (#316).</summary>
     internal static int EyeTextureResizes { get; private set; }
+
+    /// <summary>Eye texture resizes while <see cref="LiveRenderScale"/> was off, over the whole launch: a session
+    /// keeps its eye size, so each one is a bug (self-test steps fail on it).</summary>
+    internal static int UnplannedEyeResizes { get; private set; }
+
+    /// <summary>
+    /// The render scale this VR session runs at, taken from <c>Render.RenderScale</c> when it starts; -1 between
+    /// sessions. A change waits for the next session: on SteamVR 2.19 under Proton a smaller eye size set mid-session
+    /// showed in the top-left corner of the eye over the old picture (#316, b51 rs2 and mc1). SteamVR makes new images
+    /// for a swapchain only when it grows past the session's largest (xrclient: "Created remote Vulkan image" after a
+    /// grow, none after a shrink), and shows the whole of the larger image.
+    /// </summary>
+    private float sessionScale = -1f;
+
+    /// <summary>Self-test only (perf A/B variants): <c>Render.RenderScale</c> applies mid-session, which still sets
+    /// the rendered pixel count the variants measure; headset shots after a drop show the corner (#316).</summary>
+    internal static bool LiveRenderScale { get; private set; }
     private UpscalingFilterSelection savedUpscaling;
     private int savedMsaa;
     private float savedShadowDistance;
@@ -129,6 +146,8 @@ internal sealed class RenderDriver : MonoBehaviour
             Plugin.Log.LogWarning($"{Tag} No URP asset active; render scale and MSAA left alone");
         }
         presetFlatScale = -1f;
+        if (sessionScale < 0f)
+            sessionScale = RenderFixesFeature.RenderScale.Value;
         pacing = PacingVerdict.OnRate;
         pacingWindows = 0;
         eyeWidth = 0;
@@ -142,7 +161,7 @@ internal sealed class RenderDriver : MonoBehaviour
 
         XRSettings.renderViewportScale = 1f;
         Plugin.Log.LogInfo(
-            $"{Tag} Applied: renderScale {RenderFixesFeature.RenderScale.Value:0.00} (XR display {(XRRuntimeInfo.Display != null ? XRRuntimeInfo.Display.scaleOfAllRenderTargets : 0f):0.00}), MSAA {(urp != null ? urp.msaaSampleCount : 0)}x "
+            $"{Tag} Applied: renderScale {sessionScale:0.00} (XR display {(XRRuntimeInfo.Display != null ? XRRuntimeInfo.Display.scaleOfAllRenderTargets : 0f):0.00}), MSAA {(urp != null ? urp.msaaSampleCount : 0)}x "
                 + $"(configured {RenderFixesFeature.Msaa.Value}x{(urp != null && IsDeferred(urp) ? ", Deferred forces 1" : "")}), "
                 + $"upscaling Linear, AA {RenderFixesFeature.Antialiasing.Value}, "
                 + "FPS cap and VSync off (the runtime paces frames)"
@@ -169,7 +188,8 @@ internal sealed class RenderDriver : MonoBehaviour
             return;
         if (instance.presetFlatScale < 0f)
             instance.presetFlatScale = asset.renderScale;
-        asset.renderScale = RenderFixesFeature.RenderScale.Value;
+        instance.sessionScale = RenderFixesFeature.RenderScale.Value;
+        asset.renderScale = instance.sessionScale;
         XRSystem.SetRenderScale(XrRenderScale.Display(asset.renderScale));
         Plugin.Log.LogInfo(
             $"{Tag} session begun: render scale {asset.renderScale:0.00} preset (flat {instance.presetFlatScale:0.00})"
@@ -187,6 +207,22 @@ internal sealed class RenderDriver : MonoBehaviour
             $"{Tag} VR stopped before it applied: flat render scale {instance.presetFlatScale:0.00} back"
         );
         instance.presetFlatScale = -1f;
+        instance.sessionScale = -1f;
+    }
+
+    /// <summary>Self-test: <c>Render.RenderScale</c> changes apply mid-session from now on (<see cref="LiveRenderScale"/>).</summary>
+    internal static void BeginLiveRenderScale() => LiveRenderScale = true;
+
+    /// <summary>Self-test: the session keeps the setting's value as it is now, applied at once, and later changes wait
+    /// for the next session again.</summary>
+    internal static void EndLiveRenderScale()
+    {
+        if (instance != null && instance.applied)
+        {
+            instance.qualityDueAt = -1f;
+            instance.ApplyQuality();
+        }
+        LiveRenderScale = false;
     }
 
     private void Revert()
@@ -195,6 +231,7 @@ internal sealed class RenderDriver : MonoBehaviour
             return;
         applied = false;
         IdlePacing = false;
+        sessionScale = -1f;
 
         Application.targetFrameRate = savedTargetFrameRate;
         QualitySettings.vSyncCount = savedVSync;
@@ -312,7 +349,14 @@ internal sealed class RenderDriver : MonoBehaviour
     {
         if (urp == null)
             return;
-        urp.renderScale = RenderFixesFeature.RenderScale.Value;
+        float wanted = RenderFixesFeature.RenderScale.Value;
+        if (LiveRenderScale || sessionScale < 0f)
+            sessionScale = wanted;
+        else if (wanted != sessionScale)
+            Plugin.Log.LogInfo(
+                $"{Tag} Render.RenderScale {wanted:0.00} applies at the next VR start; this session keeps {sessionScale:0.00} (#316)"
+            );
+        urp.renderScale = sessionScale;
         // The value URP passes to the XR display at its next camera render; written now too (#316, PresetForSession).
         XRSystem.SetRenderScale(XrRenderScale.Display(urp.renderScale));
         urp.upscalingFilter = UpscalingFilterSelection.Linear;
@@ -547,7 +591,7 @@ internal sealed class RenderDriver : MonoBehaviour
         UpdatePacing();
     }
 
-    /// <summary>Counts and logs eye texture resizes (<see cref="EyeTextureResizes"/>); a player's Render scale change is one.</summary>
+    /// <summary>Counts and logs eye texture resizes (<see cref="EyeTextureResizes"/>, <see cref="UnplannedEyeResizes"/>).</summary>
     private void WatchEyeTextureSize()
     {
         int w = XRSettings.eyeTextureWidth;
@@ -557,8 +601,10 @@ internal sealed class RenderDriver : MonoBehaviour
         if (eyeWidth > 0)
         {
             EyeTextureResizes++;
+            if (!LiveRenderScale)
+                UnplannedEyeResizes++;
             Plugin.Log.LogInfo(
-                $"{Tag} eye texture {eyeWidth}x{eyeHeight} -> {w}x{h} (render scale {CurrentScale:0.00})"
+                $"{Tag} eye texture {eyeWidth}x{eyeHeight} -> {w}x{h} (render scale {CurrentScale:0.00}{(LiveRenderScale ? ", self-test live scale" : "")})"
             );
         }
         eyeWidth = w;
@@ -677,9 +723,9 @@ internal sealed class RenderDriver : MonoBehaviour
         string advice = (canLower, refresh) switch
         {
             (true, true) => System.FormattableString.Invariant(
-                $". Lower Render scale in the VR tab, or set the headset to {fits:0} Hz"
+                $". Lower Render scale in the VR tab and restart, or set the headset to {fits:0} Hz"
             ),
-            (true, false) => ". Lower Render scale in the VR tab",
+            (true, false) => ". Lower Render scale in the VR tab and restart",
             (false, true) => System.FormattableString.Invariant(
                 $". Set the headset to {fits:0} Hz"
             ),

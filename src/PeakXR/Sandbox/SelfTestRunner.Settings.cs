@@ -262,9 +262,9 @@ internal sealed partial class SelfTestRunner
     );
 
     /// <summary>
-    /// The three Render keys reach URP through RenderDriver.OnQualityChanged's 0.4 s debounce and ApplyQuality
-    /// (RenderDriver.cs:71, :285-286, :537), hence 1 s. No Camera.DesktopMirror probe: the mirror is PeakXR's own blit
-    /// chosen per frame (DesktopMirror.cs:96), so no cheap reading shows the flip.
+    /// The two Render keys reach URP through RenderDriver.OnQualityChanged's 0.4 s debounce and ApplyQuality, hence
+    /// 1 s. No Render.RenderScale probe: it applies at the next VR start (#316). No Camera.DesktopMirror probe: the
+    /// mirror is PeakXR's own blit chosen per frame (DesktopMirror.cs:96), so no cheap reading shows the flip.
     /// </summary>
     static readonly Probe[] Probes =
     {
@@ -277,7 +277,6 @@ internal sealed partial class SelfTestRunner
             true,
             () => ReadUrp(u => Show(u.shadowDistance))
         ),
-        new("Render.RenderScale", 0.5f, 1f, true, true, () => ReadUrp(u => Show(u.renderScale))),
         new(
             "Render.MSAA",
             null,

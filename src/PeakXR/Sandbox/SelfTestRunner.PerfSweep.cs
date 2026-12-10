@@ -228,6 +228,8 @@ internal sealed partial class SelfTestRunner
         var noise = new List<string>();
         try
         {
+            // The variants measure what a scale costs, so it applies mid-session here (#316: shots show a corner).
+            RenderDriver.BeginLiveRenderScale();
             yield return DrainShots(3f);
             PerfProbe.Hold = true;
             // The baseline is what a player runs: no debug traces.
@@ -311,6 +313,7 @@ internal sealed partial class SelfTestRunner
             // A sweep cut off in the menu regime leaves no menu open.
             ClosePause();
             var left = PerfRestore(saved);
+            RenderDriver.EndLiveRenderScale();
             if (left != null)
                 Fail("settings not restored: " + left);
         }

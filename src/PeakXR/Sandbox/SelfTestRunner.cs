@@ -1408,7 +1408,13 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Interact.PulseTrace.On = VRSession.Active;
         float pulseFrom = Time.unscaledTime;
         int pulseMark = Interact.PulseTrace.Mark;
+        int resizeMark = Render.RenderDriver.UnplannedEyeResizes;
         yield return Guard(body, Now + timeout, OnStepFailure);
+        // A VR session keeps its eye size (#316); only the perf sweep's live render scale may change it.
+        if (Render.RenderDriver.UnplannedEyeResizes != resizeMark)
+            Fail(
+                $"eye textures resized {Render.RenderDriver.UnplannedEyeResizes - resizeMark} time(s) mid-session: a smaller size shows in a corner of the eye on SteamVR under Proton (#316)"
+            );
         // vr.504 blocks every use while it runs; a sweep that failed or ran out of time must not leave it on.
         SelfTestInputPatch.BlockUse = false;
         Avatar.ItemHoldInfo.LogDrawnPlanes = false;
