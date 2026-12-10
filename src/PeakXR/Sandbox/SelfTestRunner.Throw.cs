@@ -83,6 +83,28 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>Something within <see cref="ThrowClear"/> of the eye level or 10 degrees above it along
+    /// <paramref name="dir"/> (level), or a <see cref="LowObstacle"/>: a throw that way would stop short.</summary>
+    static bool ThrowHeadingClosed(Vector3 eye, Vector3 dir)
+    {
+        var up = Quaternion.AngleAxis(-10f, Vector3.Cross(Vector3.up, dir)) * dir;
+        return Physics.Raycast(
+                eye,
+                dir,
+                ThrowClear,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+            || Physics.Raycast(
+                eye,
+                up,
+                ThrowClear,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+            || LowObstacle(eye, dir);
+    }
+
     static string FaceOpenThrow()
     {
         var rig = VRRig.Instance;
@@ -91,25 +113,7 @@ internal sealed partial class SelfTestRunner
         for (int i = 0; i < 8; i++)
         {
             float yaw = (i + 1) / 2 * 45f * (i % 2 == 0 ? 1f : -1f);
-            var dir = Quaternion.Euler(0f, yaw, 0f) * start;
-            var up = Quaternion.AngleAxis(-10f, Vector3.Cross(Vector3.up, dir)) * dir;
-            bool closed =
-                Physics.Raycast(
-                    eye,
-                    dir,
-                    ThrowClear,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-                || Physics.Raycast(
-                    eye,
-                    up,
-                    ThrowClear,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-                || LowObstacle(eye, dir);
-            if (closed)
+            if (ThrowHeadingClosed(eye, Quaternion.Euler(0f, yaw, 0f) * start))
                 continue;
             rig.RotateYaw(yaw);
             return F($"threw {yaw:0} deg off the home heading, {ThrowClear:0} m clear");

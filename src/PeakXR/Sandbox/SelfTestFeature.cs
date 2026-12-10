@@ -436,6 +436,7 @@ static class SelfTestStartGamePatch
 /// <c>CharacterItems.DoUsing</c> (CharacterItems.cs:201) and <c>DoDropping</c> (:252) read them the same frame.
 /// <c>HoldPrimary</c> is flat play's use button only: it ORs in after the mod's VR bindings, so in VR a step drives
 /// the scripted controller instead (<c>SelfTestRunner.UseWay</c>) and the mod's gates run.
+/// Only the self-test installs it: on an MP run (<see cref="MpTestFeature"/>) nothing reads these fields (#309).
 /// </summary>
 [HarmonyPatch]
 static class SelfTestInputPatch
