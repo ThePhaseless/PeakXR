@@ -931,6 +931,8 @@ Results:
 
 ### Clauses added to existing steps
 
+Every step fails when the eye textures resize while it runs (`RenderDriver.UnplannedEyeResizes`, #316): a VR session keeps its eye size, since SteamVR 2.19 under Proton showed a smaller one in a corner of the eye. Only the perf sweeps (`vr.506`, `vr.507`, `-peakxr-perf-variants`) apply `Render.RenderScale` live, to measure its cost; their headset shots after a drop show that corner.
+
 Checks on steps listed in the tables above (#216, #217, #170 item 11):
 
 - `vr.07-comfort` and `vr.235-ragdoll-vignette`: the comfort vignette must have relaxed (`VignetteBoost` 0) before the knockback or the fall, else the step fails "vignette never relaxed before the trigger".

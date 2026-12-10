@@ -64,6 +64,12 @@ internal sealed class RenderDriver : MonoBehaviour
     /// </summary>
     private float sessionScale = -1f;
 
+    /// <summary>The pending Render.RenderScale last logged as waiting for the next VR start (-1: none).</summary>
+    private float loggedPending = -1f;
+
+    /// <summary>Frame <see cref="EndLiveRenderScale"/> ran: the restore it applies resizes the eyes a frame or two later.</summary>
+    private static int liveEndFrame = -10;
+
     /// <summary>Self-test only (perf A/B variants): <c>Render.RenderScale</c> applies mid-session, which still sets
     /// the rendered pixel count the variants measure; headset shots after a drop show the corner (#316).</summary>
     internal static bool LiveRenderScale { get; private set; }
@@ -217,12 +223,19 @@ internal sealed class RenderDriver : MonoBehaviour
     /// for the next session again.</summary>
     internal static void EndLiveRenderScale()
     {
-        if (instance != null && instance.applied)
+        LiveRenderScale = false;
+        liveEndFrame = Time.frameCount;
+        if (instance == null || !instance.applied)
+            return;
+        instance.sessionScale = RenderFixesFeature.RenderScale.Value;
+        // With the headset off the apply waits in Update, as every quality change does.
+        if (IdlePacing)
+            instance.qualityDueAt = Time.unscaledTime;
+        else
         {
             instance.qualityDueAt = -1f;
             instance.ApplyQuality();
         }
-        LiveRenderScale = false;
     }
 
     private void Revert()
@@ -232,6 +245,7 @@ internal sealed class RenderDriver : MonoBehaviour
         applied = false;
         IdlePacing = false;
         sessionScale = -1f;
+        loggedPending = -1f;
 
         Application.targetFrameRate = savedTargetFrameRate;
         QualitySettings.vSyncCount = savedVSync;
@@ -327,8 +341,8 @@ internal sealed class RenderDriver : MonoBehaviour
             EyeCulling.Uninstall();
     }
 
-    /// <summary>Debounced: a slider drag in the settings tab fires every tick, and each render scale change
-    /// reallocates the eye textures, so the value is applied once it has been still for a moment.</summary>
+    /// <summary>Debounced: a slider drag in the settings tab fires every tick, and an MSAA change reallocates the eye
+    /// textures, so the value is applied once it has been still for a moment.</summary>
     private void OnQualityChanged(object sender, System.EventArgs e) =>
         qualityDueAt = Time.unscaledTime + QualityDelay;
 
@@ -341,7 +355,7 @@ internal sealed class RenderDriver : MonoBehaviour
         FrameClock.Pacing.Reset();
     }
 
-    /// <summary>URP asset and renderer features: render scale once (it reallocates eye buffers), MSAA,
+    /// <summary>URP asset and renderer features: the session's render scale (<see cref="sessionScale"/>), MSAA,
     /// linear upscaling (STP is temporal and needs TAA, which is off in VR),
     /// and a shadow distance cap (the shadow maps render for each eye pass). API:
     /// https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@17.0/api/UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset.html</summary>
@@ -352,10 +366,13 @@ internal sealed class RenderDriver : MonoBehaviour
         float wanted = RenderFixesFeature.RenderScale.Value;
         if (LiveRenderScale || sessionScale < 0f)
             sessionScale = wanted;
-        else if (wanted != sessionScale)
+        else if (wanted != sessionScale && wanted != loggedPending)
+        {
+            loggedPending = wanted;
             Plugin.Log.LogInfo(
                 $"{Tag} Render.RenderScale {wanted:0.00} applies at the next VR start; this session keeps {sessionScale:0.00} (#316)"
             );
+        }
         urp.renderScale = sessionScale;
         // The value URP passes to the XR display at its next camera render; written now too (#316, PresetForSession).
         XRSystem.SetRenderScale(XrRenderScale.Display(urp.renderScale));
@@ -567,9 +584,9 @@ internal sealed class RenderDriver : MonoBehaviour
 
     private void Update()
     {
-        // Not while the headset is off: render scale and MSAA make the provider recreate the eye swapchains, which a
-        // session past STOPPING may be losing (xrCreateSwapchain: XR_ERROR_SESSION_LOST) and which nothing would show
-        // anyway; the change lands once the headset shows frames again.
+        // Not while the headset is off: MSAA (and the perf sweep's live render scale) make the provider recreate the
+        // eye swapchains, which a session past STOPPING may be losing (xrCreateSwapchain: XR_ERROR_SESSION_LOST) and
+        // which nothing would show anyway; the change lands once the headset shows frames again.
         if (qualityDueAt >= 0f && Time.unscaledTime >= qualityDueAt && !IdlePacing)
         {
             qualityDueAt = -1f;
@@ -601,10 +618,11 @@ internal sealed class RenderDriver : MonoBehaviour
         if (eyeWidth > 0)
         {
             EyeTextureResizes++;
-            if (!LiveRenderScale)
+            bool live = LiveRenderScale || Time.frameCount - liveEndFrame <= 3;
+            if (!live)
                 UnplannedEyeResizes++;
             Plugin.Log.LogInfo(
-                $"{Tag} eye texture {eyeWidth}x{eyeHeight} -> {w}x{h} (render scale {CurrentScale:0.00}{(LiveRenderScale ? ", self-test live scale" : "")})"
+                $"{Tag} eye texture {eyeWidth}x{eyeHeight} -> {w}x{h} (render scale {CurrentScale:0.00}{(live ? ", self-test live scale" : "")})"
             );
         }
         eyeWidth = w;

@@ -308,12 +308,20 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
-            harmony.UnpatchSelf();
-            PerfProbe.Hold = hold;
-            // A sweep cut off in the menu regime leaves no menu open.
-            ClosePause();
-            var left = PerfRestore(saved);
-            RenderDriver.EndLiveRenderScale();
+            // Restored first, then the live scale ends with the restored value; a throw on the way still ends it.
+            string left;
+            try
+            {
+                harmony.UnpatchSelf();
+                PerfProbe.Hold = hold;
+                // A sweep cut off in the menu regime leaves no menu open.
+                ClosePause();
+                left = PerfRestore(saved);
+            }
+            finally
+            {
+                RenderDriver.EndLiveRenderScale();
+            }
             if (left != null)
                 Fail("settings not restored: " + left);
         }
