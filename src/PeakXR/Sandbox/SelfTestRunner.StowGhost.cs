@@ -364,8 +364,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Right-hand (a): a probe camera at the eye, time held, proves the ghost's shape reads: hiding only the
-    /// ghost changes most of its rim band or most of its fill, each found by drawing it opaque for one render (Core
-    /// <see cref="DrawnPixels.ShapeReads"/>). A share of its box passed a ghost the sand swallowed (#271).</summary>
+    /// ghost changes most of its silhouette, found by drawing it opaque for one render (Core
+    /// <see cref="DrawnPixels.ShapeReads"/>). A share of its box passed a ghost the sand swallowed (#271). It must also
+    /// only darken what it covers, untinted (<see cref="DrawnPixels.GhostTone"/>): the item's vertex paint turned the
+    /// old pale fill pink (#313).</summary>
     IEnumerator GhostPixels(int own)
     {
         var rig = VRRig.Instance;
@@ -408,12 +410,9 @@ internal sealed partial class SelfTestRunner
             probe.Render();
             var shown = ReadRect(texture, rect);
             // Same frame: only the colours differ, and they are back before the eye renders.
-            SlotGhosts.StowGhostSolidForTest(true, rim: true);
+            SlotGhosts.StowGhostSolidForTest(true);
             probe.Render();
             var solid = ReadRect(texture, rect);
-            SlotGhosts.StowGhostSolidForTest(true, rim: false);
-            probe.Render();
-            var fillSolid = ReadRect(texture, rect);
             SlotGhosts.StowGhostSolidForTest(false);
             SlotGhosts.StowGhostHiddenForTest = true;
             // That frame's LateUpdate turns the ghost root off.
@@ -427,22 +426,38 @@ internal sealed partial class SelfTestRunner
             var off = ReadRect(texture, rect);
             float noise = DrawnPixels.ChangedShare(before, shown);
             float signal = DrawnPixels.ChangedShare(shown, off);
+            // One dark silhouette now (#313): no fill part (off as fillSolid), so the silhouette's share decides.
             bool reads = DrawnPixels.ShapeReads(
                 before,
                 shown,
                 off,
                 solid,
-                fillSolid,
+                off,
                 out float rim,
-                out float fill
+                out _
+            );
+            bool tone = DrawnPixels.GhostTone(
+                shown,
+                off,
+                solid,
+                out float spread,
+                out float darken
             );
             string read = F(
-                $"hiding the ghost changed {rim:P0} of its rim band and {fill:P0} of its fill ({signal:P1} of its {rect.width}x{rect.height} px, the frame before {noise:P1})"
+                $"hiding the ghost changed {rim:P0} of its silhouette ({signal:P1} of its {rect.width}x{rect.height} px, the frame before {noise:P1}); channel spread {spread:0.00}, luminance x{darken:0.00}"
             );
             stowNotes.Add("pixels: " + read);
             if (!reads)
                 Fail(
-                    $"pixel proof: the ghost's shape does not read: {read}; want {DrawnPixels.MinShapeShare:P0} of either"
+                    F(
+                        $"pixel proof: the ghost's shape does not read: {read}; want {DrawnPixels.MinShapeShare:P0}"
+                    )
+                );
+            else if (!tone)
+                Fail(
+                    F(
+                        $"pixel proof: the ghost tints or lightens what it covers (channel spread {spread:0.00} > {DrawnPixels.MaxTintSpread:0.00} or luminance x{darken:0.00} > {DrawnPixels.MaxGhostDarken:0.00}); a black silhouette only darkens"
+                    )
                 );
         }
         finally

@@ -1,0 +1,326 @@
+using System.Collections;
+using System.Collections.Generic;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Inventory;
+using PeakXR.VR;
+using UnityEngine;
+using Zorro.Core;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>vr.634 (#313): the belt while something is held. A selected slot keeps the game's selected cell (the icon
+/// at full colour on the light tile, 1.2x), and since the cells skip the depth test, a cell fades where a hand, arm or
+/// held item lies between the eye and it. The slot a hand is in stays drawn. The scene: three items on the belt, the head
+/// 60 degrees down.</summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>Share of the eye-to-slot line where the hand or held item is put to cover a slot.</summary>
+    const float BeltCoverAt = 0.45f;
+
+    /// <summary>Highest cover (and alpha) a covered cell may keep.</summary>
+    const float BeltCoveredMax = 0.05f;
+
+    readonly List<string> beltLookNotes = new();
+
+    /// <summary>The world point the head looks at: 1 m out, <see cref="BeltViewPitch"/> down.</summary>
+    Vector3 beltPoint;
+
+    IEnumerator BeltLookStep()
+    {
+        var c = Character.localCharacter;
+        var inv = BodyInventory.Instance;
+        if (!inv.Valid || !SlotGhosts.Showing)
+        {
+            stepSkip = "body slots or slot ghosts off";
+            yield break;
+        }
+        beltLookNotes.Clear();
+        try
+        {
+            // Body slot per hotbar slot.
+            var body = new[] { -1, -1, -1 };
+            for (int i = 0; i < inv.Count; i++)
+            {
+                if (inv.Slot(i).GameSlot < BodySlotLayout.MaxHotbar)
+                    body[inv.Slot(i).GameSlot] = i;
+            }
+            for (int g = 0; g < body.Length; g++)
+            {
+                if (body[g] < 0)
+                {
+                    Fail($"no body slot for hotbar slot {g}");
+                    yield break;
+                }
+            }
+            EmptyHotbar(c);
+            var fragments = new[] { AppleFragment, "Bandages", "Lantern" };
+            var games = new byte[fragments.Length];
+            for (int k = 0; k < fragments.Length; k++)
+            {
+                var item = FindItem(SandboxActions.Items, fragments[k]);
+                if (
+                    item == null
+                    || !c.player.AddItem(item.itemID, null, out var slot)
+                    || slot == null
+                )
+                {
+                    Fail($"could not put a {fragments[k]} on the belt");
+                    yield break;
+                }
+                games[k] = slot.itemSlotID;
+            }
+            yield return HandsAside();
+            HeadFrame(out var head, out var level, out var side);
+            beltPoint = VRRig.Instance.Origin.TransformPoint(
+                head + Quaternion.AngleAxis(BeltViewPitch, side) * level
+            );
+            LookAtPoint(beltPoint, exact: true);
+            yield return GlanceSettled(2f);
+            yield return Wait(1f);
+
+            BeltRest(body);
+            if (!stepOk)
+                yield break;
+            yield return ShotAt("vr-634-belt-hold-look-rest", beltPoint);
+
+            yield return BeltSelected(c, body[games[0]], body[games[2]], games[0], games[2]);
+            if (!stepOk)
+                yield break;
+
+            yield return BeltHandCover(body[1]);
+            if (!stepOk)
+                yield break;
+
+            yield return BeltItemCover(body[2]);
+            if (!stepOk)
+                yield break;
+
+            yield return BeltReach(head, side, body[0]);
+            if (!stepOk)
+                yield break;
+
+            yield return HandsAside();
+        }
+        finally
+        {
+            // A red case may leave a belt item drawn; the Compass (not a hotbar slot) drops in the step's teardown.
+            var selected = c.refs.items.currentSelectedSlot;
+            if (selected.IsSome && selected.Value < BodySlotLayout.MaxHotbar)
+                c.refs.items.EquipSlot(Optionable<byte>.None);
+            EmptyHotbar(c);
+            Note(string.Join("; ", beltLookNotes));
+        }
+    }
+
+    /// <summary>Hands aside, the head back on the belt: <see cref="HandsAside"/> ends the glance.</summary>
+    IEnumerator BeltLookAside()
+    {
+        yield return HandsAside();
+        LookAtPoint(beltPoint, exact: true);
+        // The glance starts on the level heading and aims at the point from the next frame on.
+        yield return null;
+        yield return GlanceSettled(2f);
+        yield return Wait(0.5f);
+    }
+
+    static Vector3 BeltSlotWorld(int i) =>
+        VRRig.Instance.Origin.TransformPoint(BodyInventory.Instance.Anchor(i));
+
+    /// <summary>A slot's drawn size over its catch diameter (1 at rest), or -1 while it is hidden.</summary>
+    static float BeltGrow(int i)
+    {
+        var drawn = SlotGhosts.Drawn(i);
+        return drawn != null
+            ? drawn.localScale.x / (BodyInventory.Instance.Slot(i).Radius * 2f)
+            : -1f;
+    }
+
+    /// <summary>Hands aside: every hotbar slot drawn whole, at rest size. A fade here would empty the belt.</summary>
+    void BeltRest(int[] body)
+    {
+        var parts = new List<string>();
+        foreach (int i in body)
+        {
+            float grow = BeltGrow(i);
+            float cover = SlotGhosts.Cover(i);
+            parts.Add(F($"{i} cover {cover:0.00} x{grow:0.00}"));
+            if (grow < 0f)
+                Fail($"rest: slot {i} not drawn");
+            else if (cover < 1f)
+                Fail(F($"rest: slot {i} faded to {cover:0.00} with the hands aside"));
+            else if (Mathf.Abs(grow - 1f) > 0.02f)
+                Fail(F($"rest: slot {i} drawn at x{grow:0.00} of its catch size, want x1"));
+            if (!stepOk)
+                break;
+        }
+        beltLookNotes.Add("rest " + string.Join(", ", parts));
+    }
+
+    /// <summary>The game's selected cell: the Apple drawn into a hand keeps its icon at full colour on the light tile,
+    /// grown <see cref="SlotCell.SelectedScale"/>; the Lantern's slot, framed by its uses ring, does not grow.</summary>
+    IEnumerator BeltSelected(Character c, int apple, int lantern, byte appleGame, byte lanternGame)
+    {
+        c.refs.items.EquipSlot(Optionable<byte>.Some(appleGame));
+        yield return Wait(1f);
+        // The Apple in hand must not cover its own slot.
+        yield return BeltLookAside();
+        var inv = BodyInventory.Instance;
+        float alpha = SlotGhosts.IconTint(apple).a;
+        float grow = BeltGrow(apple);
+        float cover = SlotGhosts.Cover(apple);
+        beltLookNotes.Add(
+            F($"selected {apple} icon a {alpha:0.00} x{grow:0.00} cover {cover:0.00}")
+        );
+        if (alpha < 0.9f)
+            Fail(F($"selected: the selected slot's icon faded to a {alpha:0.00}"));
+        else if (!SlotGhosts.TileShown(apple))
+            Fail($"selected: slot {apple} shows no fill tile");
+        else if (!inv.Hovered(apple) && Mathf.Abs(grow - SlotCell.SelectedScale) > 0.02f)
+            Fail(
+                F(
+                    $"selected: slot {apple} drawn at x{grow:0.00}, want x{SlotCell.SelectedScale:0.00}"
+                )
+            );
+        else if (cover < 1f)
+            Fail(F($"selected: slot {apple} faded to {cover:0.00} with the hands aside"));
+        if (!stepOk)
+            yield break;
+        yield return ShotAt("vr-634-belt-hold-look-selected", beltPoint);
+
+        c.refs.items.EquipSlot(Optionable<byte>.Some(lanternGame));
+        yield return Wait(1f);
+        yield return BeltLookAside();
+        alpha = SlotGhosts.IconTint(lantern).a;
+        grow = BeltGrow(lantern);
+        bool ringed = SlotGhosts.UsesDrawn(lantern, out _) != null;
+        beltLookNotes.Add(
+            F($"selected lantern {lantern} icon a {alpha:0.00} x{grow:0.00} uses ring {ringed}")
+        );
+        if (alpha < 0.9f)
+            Fail(F($"selected: the selected Lantern's icon faded to a {alpha:0.00}"));
+        else if (ringed && !inv.Hovered(lantern) && Mathf.Abs(grow - 1f) > 0.02f)
+            Fail(
+                F(
+                    $"selected: the Lantern's slot inside its uses ring drawn at x{grow:0.00}, want x1"
+                )
+            );
+        c.refs.items.EquipSlot(Optionable<byte>.None);
+        yield return Wait(0.5f);
+    }
+
+    /// <summary>The open left hand between the eye and the middle slot fades that cell out: its frame, backing and
+    /// icon.</summary>
+    IEnumerator BeltHandCover(int middle)
+    {
+        var rig = VRRig.Instance;
+        yield return GripTo(true, 0f, 0.1f);
+        yield return MoveTo(
+            true,
+            () =>
+                Vector3.Lerp(rig.HeadCamera.transform.position, BeltSlotWorld(middle), BeltCoverAt),
+            0.6f
+        );
+        yield return Wait(0.5f);
+        var inv = BodyInventory.Instance;
+        float cover = SlotGhosts.Cover(middle);
+        bool cell = SlotGhosts.CellDrawn(middle, out var frame, out var backing);
+        float icon = SlotGhosts.IconTint(middle).a;
+        var others = new List<string>();
+        for (int i = 0; i < inv.Count; i++)
+        {
+            if (i != middle && inv.Slot(i).GameSlot < BodySlotLayout.MaxHotbar)
+                others.Add(F($"{i} {SlotGhosts.Cover(i):0.00}"));
+        }
+        beltLookNotes.Add(
+            F(
+                $"hand over {middle} cover {cover:0.00} frame a {frame.a:0.00} backing a {backing.a:0.00} icon a {icon:0.00} (others {string.Join(", ", others)})"
+            )
+        );
+        if (inv.Hovered(middle))
+            Fail($"hand: slot {middle} hovered with the hand halfway to it");
+        else if (cover > BeltCoveredMax)
+            Fail(F($"hand: slot {middle} kept cover {cover:0.00} with the hand in front of it"));
+        else if (!cell)
+            Fail($"hand: slot {middle} not drawn as the game cell");
+        else if (frame.a > BeltCoveredMax || backing.a > BeltCoveredMax || icon > BeltCoveredMax)
+            Fail(
+                F(
+                    $"hand: slot {middle} drawn over the hand (frame a {frame.a:0.00}, backing a {backing.a:0.00}, icon a {icon:0.00})"
+                )
+            );
+        if (!stepOk)
+            yield break;
+        yield return ShotAt("vr-634-belt-hold-look-hand", beltPoint);
+    }
+
+    /// <summary>A held Compass between the eye and a slot fades that cell out, and the item alone does it: the hand
+    /// holding it sits on the same line.</summary>
+    IEnumerator BeltItemCover(int target)
+    {
+        yield return BeltLookAside();
+        yield return GiveAndHold(FindItem(SandboxActions.Items, "Compass"));
+        if (!stepOk)
+            yield break;
+        var rig = VRRig.Instance;
+        var held = HeldItem();
+        bool left = LocalHold.ItemInLeftHand;
+        var hand = rig.Hand(left);
+        // The hand goes where it puts the item's centre on the line, re-read each frame.
+        yield return MoveTo(
+            left,
+            () =>
+            {
+                var point = Vector3.Lerp(
+                    rig.HeadCamera.transform.position,
+                    BeltSlotWorld(target),
+                    BeltCoverAt
+                );
+                return held != null ? point - (held.Center() - hand.position) : point;
+            },
+            0.6f
+        );
+        yield return Wait(0.5f);
+        float cover = SlotGhosts.Cover(target);
+        float byItem = SlotGhosts.ItemCover(target);
+        beltLookNotes.Add(
+            F($"{Name(held)} over {target} cover {cover:0.00} (item alone {byItem:0.00})")
+        );
+        if (cover > BeltCoveredMax)
+            Fail(
+                F($"item: slot {target} kept cover {cover:0.00} with the held item in front of it")
+            );
+        else if (byItem > BeltCoveredMax)
+            Fail(
+                F(
+                    $"item: the held item alone leaves slot {target} at cover {byItem:0.00}; only its hand covers it"
+                )
+            );
+        if (!stepOk)
+            yield break;
+        yield return ShotAt("vr-634-belt-hold-look-item", beltPoint);
+        yield return DropHeld();
+    }
+
+    /// <summary>A hand reaching into a slot keeps that slot drawn: the reach cue is about that hand.</summary>
+    IEnumerator BeltReach(Vector3 head, Vector3 side, int slot)
+    {
+        var inv = BodyInventory.Instance;
+        yield return BeltLookAside();
+        // The hand on the slot's own side.
+        bool left = Vector3.Dot(inv.Anchor(slot) - head, side) < 0f;
+        yield return GripTo(left, 0f, 0.1f);
+        yield return MoveTo(left, () => BeltSlotWorld(slot), 0.6f);
+        yield return Wait(0.5f);
+        float cover = SlotGhosts.Cover(slot);
+        bool hovered = inv.Hovered(slot);
+        beltLookNotes.Add(F($"reach {slot} hovered {hovered} cover {cover:0.00}"));
+        if (!hovered)
+            Fail($"reach: slot {slot} not hovered with the {Side(left)} hand in it");
+        else if (cover < 1f)
+            Fail(F($"reach: slot {slot} faded to {cover:0.00} with the hand in it"));
+        if (!stepOk)
+            yield break;
+        yield return ShotAt("vr-634-belt-hold-look-reach", beltPoint);
+    }
+}

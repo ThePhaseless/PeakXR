@@ -15,8 +15,9 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>The belt as drawn reads on bright sand at least as well as before the game's look: each game cell's
     /// outline against its backing (colours read back from the materials, Core <see cref="SlotCell"/>) and the uses
-    /// rings' dark edge against white, and no cell's corners cross its uses ring's band. Adds a note, and a fail for
-    /// each slot or edge that does not.</summary>
+    /// rings' dark edge against white, and no cell's corners cross its uses ring's band. The alphas are judged without
+    /// the cover fade (<see cref="SlotGhosts.Cover"/>), which is about a hand in front, not the cell's look. Adds a
+    /// note, and a fail for each slot or edge that does not.</summary>
     static void BeltContrast(List<string> fails, List<string> notes)
     {
         float old = SlotCell.OldRingContrast(SlotCell.BrightGround);
@@ -31,16 +32,25 @@ internal sealed partial class SelfTestRunner
                 );
             if (!SlotGhosts.CellDrawn(i, out var frame, out var backing))
                 continue;
+            float cover = SlotGhosts.Cover(i);
+            // Below the floor the material's alpha can lag the cover (Pose skips a colour change under ~1e-5).
+            if (cover < BeltCoveredMax)
+            {
+                notes.Add($"cell {i}: covered by a hand, arm or held item, contrast not checked");
+                continue;
+            }
             cells++;
+            float outline = frame.a / cover;
+            float under = backing.a / cover;
             float ratio = SlotCell.StrokeContrast(
                 Contrast.Luminance(new System.Numerics.Vector3(frame.r, frame.g, frame.b)),
-                frame.a,
-                backing.a,
+                outline,
+                under,
                 SlotCell.BrightGround
             );
             notes.Add(
                 F(
-                    $"cell {i}: outline a {frame.a:0.00} over backing a {backing.a:0.00}, {ratio:0.00}:1 on sand (old ring {old:0.00}:1)"
+                    $"cell {i}: outline a {outline:0.00} over backing a {under:0.00}, {ratio:0.00}:1 on sand (old ring {old:0.00}:1, cover {cover:0.00})"
                 )
             );
             if (ratio < old)
@@ -219,7 +229,7 @@ internal sealed partial class SelfTestRunner
                 if (
                     last != null
                     && Vector3.Distance(last.position, ghost.position)
-                        < (ghost.lossyScale.x + last.lossyScale.x) * SlotGhosts.UsesSize * 0.5f
+                        < (ghost.lossyScale.x + last.lossyScale.x) * SlotCell.UsesSize * 0.5f
                             - 0.001f
                 )
                     fails.Add($"slot {game}'s ring reaches its neighbour's");
