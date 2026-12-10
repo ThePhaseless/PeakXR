@@ -772,6 +772,151 @@ public class ItemFollowTests
         );
     }
 
+    [Fact]
+    public void AWarpLandsTheHeldItemUntilAProbeSeesItClear()
+    {
+        // #295 b41 g1: a warp moves the held item with its colliders off and drops it wherever it lands.
+        Assert.True(
+            ItemFollow.WarpLanded(landed: false, warped: true, seenClear: true, sinceWarp: 1f)
+        );
+        Assert.True(
+            ItemFollow.WarpLanded(landed: true, warped: false, seenClear: false, sinceWarp: 1f)
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(landed: true, warped: false, seenClear: true, sinceWarp: 1f)
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(landed: false, warped: false, seenClear: false, sinceWarp: 1f)
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(landed: false, warped: false, seenClear: true, sinceWarp: 1f)
+        );
+        // Never seen clear (a Glider whose own pose lies in the ground): the latch still goes after its time.
+        Assert.True(
+            ItemFollow.WarpLanded(
+                landed: true,
+                warped: false,
+                seenClear: false,
+                sinceWarp: ItemFollow.WarpLandedFor - 0.1f
+            )
+        );
+        Assert.False(
+            ItemFollow.WarpLanded(
+                landed: true,
+                warped: false,
+                seenClear: false,
+                sinceWarp: ItemFollow.WarpLandedFor
+            )
+        );
+    }
+
+    [Fact]
+    public void AWarpLandedItemIsSeenClearOnlyFreeAndOutOfTheMap()
+    {
+        // #295 b46 w6, b47 rc3: held back at any room (behind the shell, or pressed on a face its box starts in) is
+        // not clear, so the latch stays and the item still leaves through its place.
+        Assert.False(ItemFollow.WarpSeenClear(itemBlocked: true, boxInMap: false));
+        Assert.False(ItemFollow.WarpSeenClear(itemBlocked: true, boxInMap: true));
+        // b47 rc2 9924: through the shell's two faces, read not held back (its own shape test missed the shell) while
+        // its box still starts in it.
+        Assert.False(ItemFollow.WarpSeenClear(itemBlocked: false, boxInMap: true));
+        Assert.True(ItemFollow.WarpSeenClear(itemBlocked: false, boxInMap: false));
+        Assert.True(
+            ItemFollow.WarpLanded(
+                landed: true,
+                warped: false,
+                seenClear: ItemFollow.WarpSeenClear(itemBlocked: true, boxInMap: false),
+                sinceWarp: 1.2f
+            )
+        );
+    }
+
+    [Fact]
+    public void AWarpLandedItemWhoseBoxIsInTheMapIsHeldBackAndLeavesThroughItsPlace()
+    {
+        // #295 b48 rc3: through the shell's two faces, its own-shape test and sweep read only a graze (not held back),
+        // the latch still on: held back, so it is shut in and takes its clear place.
+        bool heldBack = ItemFollow.WarpHeldBack(itemBlocked: false, landed: true, boxInMap: true);
+        Assert.True(heldBack);
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.2f,
+                warped: false,
+                itemBlocked: heldBack,
+                stuck: true,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+        // Its place shut off from the shoulder (#124): it stays.
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.2f,
+                warped: false,
+                itemBlocked: heldBack,
+                stuck: true,
+                placeBlocked: true,
+                pastKeep: false
+            )
+        );
+        // Without the latch a box in the map is only grazed (vr.246's apple on a wall): not held back.
+        Assert.False(ItemFollow.WarpHeldBack(itemBlocked: false, landed: false, boxInMap: true));
+        Assert.False(ItemFollow.WarpHeldBack(itemBlocked: false, landed: true, boxInMap: false));
+        Assert.True(ItemFollow.WarpHeldBack(itemBlocked: true, landed: false, boxInMap: false));
+    }
+
+    [Fact]
+    public void AnItemAWarpLandedIsProbedWithItsHandOnItsController()
+    {
+        // #295: the warp moved the hand with the item, so no lag ever asks.
+        var g = new WeldGate();
+        Assert.True(g.ProbesHeldBack(0f, equipSettled: true, landed: true));
+        Assert.False(g.ProbesHeldBack(0f, equipSettled: false, landed: true));
+        Assert.False(g.ProbesHeldBack(0f, equipSettled: true));
+    }
+
+    [Fact]
+    public void AnItemAWarpLeftInAPropGoesToItsClearPlaceOnlyAfterTheWindow()
+    {
+        // #295: a landed item counts as inside; in the warp window its place is stale, so it waits.
+        Assert.True(ItemFollow.Stuck(inside: true, ridesFree: false, room: 0.2f));
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: false,
+                itemBlocked: true,
+                stuck: true,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: false,
+                itemBlocked: true,
+                stuck: true,
+                placeBlocked: true,
+                pastKeep: false
+            )
+        );
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.15f,
+                warped: true,
+                itemBlocked: true,
+                stuck: true,
+                placeBlocked: false,
+                pastKeep: false
+            )
+        );
+    }
+
     [Theory]
     [InlineData(0.1f)]
     [InlineData(0.5f)]
