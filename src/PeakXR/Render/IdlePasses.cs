@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BepInEx.Configuration;
 using HarmonyLib;
 using PeakXR.Core;
@@ -35,19 +36,21 @@ internal static class IdlePasses
     /// <summary>The Scary pass's material once an eye has met it (vr.476).</summary>
     internal static Material ScaryMaterial => scary != null ? scary.passMaterial : null;
 
+    // Shader.name allocates a string per read, so each feature is classified once (as LeanPrepass.IsFog does).
+    private static readonly List<FullScreenPassRendererFeature> Classified = new(4);
+
     private static bool IsScary(FullScreenPassRendererFeature feature)
     {
         if (scary != null && feature == scary)
             return true;
         var material = feature.passMaterial;
-        if (material == null || material.shader == null)
+        if (material == null || Classified.Contains(feature))
             return false;
-        if (material.shader.name == ScaryShader)
-        {
-            scary = feature;
-            return true;
-        }
-        return false;
+        Classified.Add(feature);
+        if (material.shader == null || material.shader.name != ScaryShader)
+            return false;
+        scary = feature;
+        return true;
     }
 
     /// <summary>FullScreenPassRendererFeature.AddRenderPasses (decompiled URP 17.3 FullScreenPassRendererFeature.cs:202):
@@ -71,7 +74,10 @@ internal static class IdlePasses
                 || !IsScary(__instance)
             )
                 return true;
-            if (IdlePass.ScaryIdle(__instance.passMaterial.GetFloat(StrengthId)))
+            var material = __instance.passMaterial;
+            if (material == null)
+                return true;
+            if (IdlePass.ScaryIdle(material.GetFloat(StrengthId)))
             {
                 ScaryKept++;
                 return false;
