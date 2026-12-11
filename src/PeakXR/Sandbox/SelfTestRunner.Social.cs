@@ -38,7 +38,12 @@ internal sealed partial class SelfTestRunner
         yield return SocialStep("vr.104-struggle", 30f, StruggleStep());
         yield return SocialStep("vr.105-give-up", 40f, GiveUpStep());
         // After vr.105 the body is dead or down: the settle revives it and waits out the eye guard first (run 51 timed out
-        // at 15 s inside that settle), so the budget starts from the settle's own.
+        // at 15 s inside that settle), so the budget starts from the settle's own. vr.105b leaves it down too.
+        yield return SocialStep(
+            "vr.105b-give-up-fists-closed",
+            Budget(15f),
+            GiveUpClosedFistsStep()
+        );
         yield return HandStep("vr.106-social-clean", Budget(10f), SocialCleanStep());
     }
 
@@ -614,6 +619,125 @@ internal sealed partial class SelfTestRunner
         if (stepOk)
             stepNote =
                 $"single grip refused (death timer {gripRate:0.00}/s), squeeze armed {armed:0.00} s then gives up ({squeezeRate:0.00}/s, timer {c.data.deathTimer:0.00})";
+    }
+
+    /// <summary>
+    /// vr.105b (issue #80): fists already closed when the body passes out are not a choice. The held chord is refused
+    /// with "Open your hands first" (a NotNow cue on both hands, SocialHands.GuardGiveUp's DenyKept block) and never
+    /// arms, however long it is held. Opening all four and closing them again is a fresh chord, which arms and gives up
+    /// as in vr.105. The label text is not checked: CueCapture records no text.
+    /// </summary>
+    IEnumerator GiveUpClosedFistsStep()
+    {
+        var c = Character.localCharacter;
+        if (!SandboxActions.PassOut())
+        {
+            SetupFailed(SandboxActions.LastMessage);
+            yield break;
+        }
+        // Closed before fullyPassedOut flips: GuardGiveUp resets the chord until then (SocialHands.cs:1129-1135), so
+        // NeedsOpen latches. Closed while standing they would press a fallback Interact (GripIntent.cs:297-299).
+        Script(true).Grip = Script(false).Grip = 1f;
+        Script(true).Trigger = Script(false).Trigger = 1f;
+        // The NotNow cue fires once, on the frame GuardGiveUp first sees fullyPassedOut: mark the cue clock on every
+        // frame before it, so the mark never lands after the cue whatever frame this body resumes on.
+        float since = CueMark();
+        for (float end = Now + 6f; !c.data.fullyPassedOut; )
+        {
+            if (Now > end)
+            {
+                Fail("never fully passed out");
+                yield break;
+            }
+            since = CueMark();
+            yield return null;
+        }
+        if (
+            VRInput.Left.Grip <= 0.6f
+            || VRInput.Right.Grip <= 0.6f
+            || VRInput.Left.Trigger <= 0.6f
+            || VRInput.Right.Trigger <= 0.6f
+        )
+        {
+            Fail("staging: fists not closed at pass-out");
+            yield break;
+        }
+        float holdStart = Now;
+        float t0 = Time.time;
+        float d0 = c.data.deathTimer;
+        // Both hands are told in the same frame; the body is faded to black, so the ring is unseen (as Affordance.cs:136).
+        yield return ExpectCue(true, DenyReason.NotNow, since, 0.5f, seen: false);
+        string refusedNote = cueNote;
+        if (stepOk)
+            yield return ExpectCue(false, DenyReason.NotNow, since, 0.5f, seen: false);
+        if (!stepOk)
+            yield break;
+        // Held 2 s, past the 1 s arming second: a chord that armed anyway holds interact within it.
+        while (Now < holdStart + 2f)
+        {
+            if (c.input.interactIsPressed)
+            {
+                Fail($"closed fists gave up {Now - holdStart:0.00} s in");
+                yield break;
+            }
+            yield return null;
+        }
+        float heldRate = (c.data.deathTimer - d0) / Mathf.Max(Time.time - t0, 1e-3f);
+        if (heldRate > GiveUpRate * 0.5f)
+        {
+            Fail(
+                $"the death timer ran {heldRate:0.00}/s under the refused chord (giving up runs {GiveUpRate:0.00}/s)"
+            );
+            yield break;
+        }
+        // A fresh chord: open all four, then close them again.
+        Script(true).Grip = Script(false).Grip = 0f;
+        Script(true).Trigger = Script(false).Trigger = 0f;
+        yield return Wait(0.3f);
+        float squeeze = CueMark();
+        Script(true).Grip = Script(false).Grip = 1f;
+        Script(true).Trigger = Script(false).Trigger = 1f;
+        float armStart = Now;
+        for (float end = Now + 0.7f; Now < end; )
+        {
+            if (c.input.interactIsPressed)
+            {
+                Fail(
+                    $"the fresh chord gave up {Now - armStart:0.00} s in, before its arming second"
+                );
+                yield break;
+            }
+            yield return null;
+        }
+        bool off = VRInput.OffHandLeft;
+        yield return ExpectFeel(off, CueFeel.Progress, squeeze);
+        if (stepOk && !Unfelt(!off, CueFeel.Progress, squeeze))
+            Fail("the give-up ramp also played on the main hand (body cues go to the off hand)");
+        if (!stepOk)
+            yield break;
+        yield return Until(
+            () => c.input.interactIsPressed,
+            1f,
+            "the fresh chord did not hold interact after the refused one"
+        );
+        float armed = Now - armStart;
+        float squeezeRate = 0f;
+        if (stepOk)
+        {
+            float t1 = Time.time;
+            float d1 = c.data.deathTimer;
+            yield return Wait(0.6f);
+            squeezeRate = (c.data.deathTimer - d1) / Mathf.Max(Time.time - t1, 1e-3f);
+            if (squeezeRate < GiveUpRate * 0.8f)
+                Fail(
+                    $"the fresh chord held interact but the death timer ran only {squeezeRate:0.00}/s (giving up runs {GiveUpRate:0.00}/s)"
+                );
+        }
+        Script(true).Trigger = Script(false).Trigger = 0f;
+        Script(true).Grip = Script(false).Grip = 0f;
+        if (stepOk)
+            stepNote =
+                $"closed fists refused for 2 s (death timer {heldRate:0.00}/s; {refusedNote}), fresh chord armed {armed:0.00} s then gives up ({squeezeRate:0.00}/s, timer {c.data.deathTimer:0.00})";
     }
 
     /// <summary>Death timer per game second while a passed-out player holds interact (Character.cs:1221).</summary>

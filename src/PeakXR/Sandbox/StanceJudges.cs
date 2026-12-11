@@ -112,6 +112,9 @@ internal static class StanceJudges
         "vr.309-wall",
         "vr.395-walk",
         "I1-height",
+        // #107: standing still, the view less the ground under a probe pinned at the baseline stays within 0.03 m.
+        // Expected red until #107 is resolved.
+        "I1-view-ground",
         // #169 M9c: the step warning ticks on the off hand only in the last stretch before a step, and never for a
         // glance, a turn, a stick walk or a room walk.
         "I19",
@@ -453,10 +456,12 @@ internal static class StanceJudges
                 calmFrom = Time.unscaledTime;
             else if (Time.unscaledTime - calmFrom >= 0.5f)
             {
+                StanceSampler.PinViewGround();
                 StanceSampler.Baseline = StanceSampler.TorsoHipOf(c);
                 yield break;
             }
         }
+        StanceSampler.PinViewGround();
         StanceSampler.Baseline = StanceSampler.TorsoHipOf(c);
         stepNotes.Add("I4 baseline taken unsettled");
     }
@@ -539,6 +544,19 @@ internal static class StanceJudges
                         $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; running range {StanceSampler.HeightRange:0.000} m (note)"
                     ),
                     F($"the follow's rate, {I1HeightSettle:0.000} m"),
+                    fails,
+                    notes
+                );
+            // #107: a still stand's view follows only the ground under a probe pinned at the baseline; under 60 still
+            // frames (no baseline, or a walk the whole time) reads as not measured and fails.
+            if (step is "vr.45-lean" or "vr.45b-head-turn" or "vr.273-look-down-step-back")
+                Judge(
+                    "I1-view-ground",
+                    StillViewGround.Judge(StanceSampler.StillRange, StanceSampler.StillFrames),
+                    F(
+                        $"view less the fixed-probe ground {StanceSampler.StillRange:0.000} m over {StanceSampler.StillFrames} still frames (view alone {StanceSampler.ViewSpan:0.000} m, fixed ground {StanceSampler.FixedGroundSpan:0.000} m)"
+                    ),
+                    "0.03 m",
                     fails,
                     notes
                 );

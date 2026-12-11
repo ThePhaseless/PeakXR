@@ -283,6 +283,9 @@ internal static class StanceSampler
     static readonly RunSpan groundRun = new();
     static readonly RunSpan fixedRun = new();
     static readonly RunSpan fixedGroundRun = new();
+
+    // I1-view-ground (#107): the fixed-probe rule summed only over still frames near a pin the baseline sets.
+    static readonly StillViewGround stillView = new();
     static int topCount;
     static int heightLines;
     static int fixedFrames;
@@ -409,6 +412,7 @@ internal static class StanceSampler
         groundRun.Reset();
         fixedRun.Reset();
         fixedGroundRun.Reset();
+        stillView.Clear();
         topCount = heightLines = fixedFrames = heightMinFrame = heightMaxFrame = 0;
         haveFixed = false;
         AtRest = false;
@@ -648,6 +652,26 @@ internal static class StanceSampler
         haveFixed = true;
         lastFixedGround = fixedGround = Probe(fixedAt, out fixedHit, out fixedDist);
     }
+
+    /// <summary>Re-pins the fixed probe under today's feet and starts <c>I1-view-ground</c> there (the step's baseline,
+    /// after any warp). The next fixed step reads 0, so the running fixed-probe note goes on without a jump.</summary>
+    internal static void PinViewGround()
+    {
+        FixProbe();
+        stillView.Pin();
+    }
+
+    /// <summary><c>I1-view-ground</c>'s range since the pin (m).</summary>
+    internal static float StillRange => stillView.Range;
+
+    /// <summary><c>I1-view-ground</c>'s still frames since the pin.</summary>
+    internal static int StillFrames => stillView.Frames;
+
+    /// <summary>The view's own vertical steps summed over the session: the range's split, beside the fixed ground.</summary>
+    internal static float ViewSpan => viewRun.Span;
+
+    /// <summary>The pinned probe's ground steps summed over the session.</summary>
+    internal static float FixedGroundSpan => fixedGroundRun.Span;
 
     static float Level(Vector3 v) => new Vector2(v.x, v.z).magnitude;
 
@@ -1026,6 +1050,12 @@ internal static class StanceSampler
             fixedRun.Add(viewY - fixedStep);
             fixedGroundRun.Add(fixedStep);
             fixedFrames++;
+            stillView.Add(
+                viewY,
+                fixedStep,
+                RigDriver.StanceWalking || LocomotionInput.StanceOwed,
+                Level(Feet - fixedAt)
+            );
         }
         var h = new HeightFrame
         {

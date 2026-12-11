@@ -56,6 +56,57 @@ internal sealed partial class SelfTestRunner
         UnpinPassInHand();
     }
 
+    /// <summary>True while <see cref="Right"/> runs a card step that must put the card in the right hand.</summary>
+    bool cardRight;
+
+    /// <summary>
+    /// vr.623b and vr.624b (#275): runs a card step with the card in the right hand. Every other run holds an item in
+    /// the right hand, so vr.623 and vr.624 only ever see the left card. Restores the hand flag whatever the verdict
+    /// (the guard disposes a cut-off step, so the finally also runs on a timeout).
+    /// </summary>
+    IEnumerator Right(IEnumerator body)
+    {
+        var pointer = UIWorldFeature.Settings?.PointerHand.Value ?? PointerHandMode.LastUsed;
+        // A laser fixed to the right hand keeps that hand busy, so the card never takes it (PassCard.cs:200-212).
+        if (pointer == PointerHandMode.Right)
+        {
+            stepSkip = "UI.Pointer.PointerHand is Right: the card never takes the right hand";
+            yield break;
+        }
+        // Nothing to move off the opener: a free left opener takes the card, unless the left laser keeps it busy.
+        if (HeldItem() == null && VRInput.LeftHanded && pointer != PointerHandMode.Left)
+        {
+            stepSkip = "left-handed with nothing held: the left opener takes the card";
+            yield break;
+        }
+        bool saved = LocalHold.ItemInLeftHand;
+        cardRight = true;
+        try
+        {
+            // The held item to the left hand: the right hand is free and takes the card (#275).
+            if (HeldItem() != null)
+                LocalHold.ItemInLeftHand = true;
+            yield return body;
+        }
+        finally
+        {
+            cardRight = false;
+            LocalHold.ItemInLeftHand = saved;
+        }
+    }
+
+    /// <summary>Fails the step when <see cref="Right"/> asked for the right card and it opened in the left hand.</summary>
+    bool CardNotRight(PassCard card)
+    {
+        if (!cardRight || card.Hand == 1)
+            return false;
+        var held = HeldItem();
+        Fail(
+            $"staging: the card opened in hand {card.Hand}, not the right (item {(held != null ? held.GetItemName() : "none")}, ItemInLeftHand {LocalHold.ItemInLeftHand})"
+        );
+        return true;
+    }
+
     /// <summary>
     /// vr.623: opened by hand, the pass is a card in the expected hand (the opener, else the other when the opener
     /// holds the item or is the fixed laser hand), near that hand, in view and readable, and with the free hand parked
@@ -69,7 +120,7 @@ internal sealed partial class SelfTestRunner
         yield return OpenCard();
         var card = PassCard.Instance;
         var pass = GUIManager.instance != null ? GUIManager.instance.boardingPass : null;
-        if (!stepOk || stepSkip != null || card == null || pass == null)
+        if (!stepOk || stepSkip != null || card == null || pass == null || CardNotRight(card))
             yield break;
         bool cardLeft = card.Hand == 0;
         bool free = !cardLeft;
@@ -267,7 +318,7 @@ internal sealed partial class SelfTestRunner
     {
         yield return OpenCard();
         var card = PassCard.Instance;
-        if (!stepOk || stepSkip != null || card == null)
+        if (!stepOk || stepSkip != null || card == null || CardNotRight(card))
             yield break;
         bool cardLeft = card.Hand == 0;
         // The other hand rests low and out of the way: its laser over the card would tick it.

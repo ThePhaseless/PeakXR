@@ -186,6 +186,8 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("drop", 15f, true, DropByButton(), after: "grab");
         yield return MpStep("pickup", 40f, true, PickUpAgain(), after: "drop");
         yield return MpStep("throw", 60f, true, ThrowToHost(), after: "pickup");
+        // Its own Compass, never mpItem: holster still finds the thrown one where throw left it.
+        yield return MpStep("vr.249b-mp-button-throw", 90f, true, MpButtonThrowAim());
         yield return MpStep("eat", 150f, true, Eat());
         // 120 s: the walk back from eat's food to the thrown item can be 100 m (MP run 35 timed out at 60 s on it).
         yield return MpStep("holster", 120f, true, Holster());
@@ -2121,6 +2123,226 @@ internal sealed partial class SelfTestRunner
     /// 11° off the line it faced.</summary>
     const float MpThrowMaxOff = 35f;
 
+    /// <summary>
+    /// vr.249b-mp-button-throw (#30): a client's button throw flies along the holding hand's aim even while the look
+    /// still turns. Before abe301d0 the client kept the charge and took the look force off along its own look, while
+    /// the master added it back along its copy of the look, a package behind (CharacterItems.cs:391-395, :426). A
+    /// static look cancels, so the step releases mid-flick: the look starts <see cref="FlickFrom"/> off the aim and
+    /// turns toward it at <see cref="FlickRate"/>, and the throw goes on the frame it is <see cref="FlickRelease"/>
+    /// off. The master's copy then sits farther off than the client's look, which bends the old flight toward the look
+    /// (about 12 degrees at a 20 degree lag; a flick turning away from the aim stays under 8, MpThrowAimJudgeTests).
+    /// The copy A sees is the master's, so <see cref="MpThrowAim.Judge"/> reads its first 0.25 s of flight.
+    /// </summary>
+    IEnumerator MpButtonThrowAim()
+    {
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return GrabReachable(
+            i => i != mpItem && i.name.StartsWith(MpPlainItem, StringComparison.Ordinal),
+            null,
+            NearItems,
+            3,
+            nextOnMiss: true,
+            spawn: MpPlainItem
+        );
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var c = Character.localCharacter;
+        var held = HeldItem();
+        if (held == null)
+        {
+            Fail("staging: nothing in hand after the fetch");
+            yield break;
+        }
+        // A sticky item keeps its charge by design, and a backpack is sent still (HandThrow.ChargeKept).
+        if (held is Backpack || c.data.currentStickyItem != null)
+        {
+            Fail(
+                "staging: " + held.name + " is a backpack or sticky, which keep a charge by design"
+            );
+            yield break;
+        }
+        cpItemId = held.itemID;
+        var rig = VRRig.Instance;
+        var eye = rig.Head.position;
+        var toHostLevel = Flat(HostCenter() - eye);
+        bool left = LocalHold.ItemInLeftHand;
+        float yaw = float.NaN;
+        for (int i = 0; i < MpThrowAim.Count && float.IsNaN(yaw); i++)
+        {
+            float y = MpThrowAim.Heading(i, left);
+            if (!ThrowHeadingClosed(eye, Quaternion.Euler(0f, y, 0f) * toHostLevel))
+                yaw = y;
+        }
+        if (float.IsNaN(yaw))
+        {
+            SetupFailed(
+                F(
+                    $"no heading {MpThrowAim.Aside:0}-{MpThrowAim.Aside + 60f:0}° beside the host is {ThrowClear:0} m clear"
+                )
+            );
+            yield break;
+        }
+        var aim = Quaternion.Euler(0f, yaw, 0f) * toHostLevel;
+        Face(eye + aim);
+        Extra("aim", aim);
+        yield return Wait(0.5f);
+        yield return GripTo(left, 1f, 0.1f);
+        HeadFrame(out var head, out var forward, out var right);
+        SetHand(
+            left,
+            head + forward * 0.3f + Vector3.down * 0.2f + right * (left ? -0.15f : 0.15f)
+        );
+        var target = rig.Head.position + aim * 10f + Vector3.up * 2f;
+        AimHand(rig, left, target);
+        // The look turns away on the side opposite the holding hand.
+        float side = left ? 1f : -1f;
+        var headAtNow = VRInput.HeadPosition;
+        var level = LevelNow();
+        ScriptHead(headAtNow, level * Quaternion.Euler(0f, side * FlickFrom, 0f));
+        bool dropHand = VRInput.LeftHanded;
+        try
+        {
+            for (float end = Now + 0.4f; Now < end; )
+            {
+                AimHand(rig, left, target);
+                yield return null;
+            }
+            SnapshotItems();
+            Script(dropHand).Secondary = true;
+            for (float end = Now + 2.5f; Now < end && c.refs.items.throwChargeLevel < 0.6f; )
+            {
+                AimHand(rig, left, target);
+                yield return null;
+            }
+            float charge = c.refs.items.throwChargeLevel;
+            if (charge < 0.6f)
+            {
+                Fail(F($"staging: the throw charged only to {charge:0.00} in 2.5 s"));
+                yield break;
+            }
+            // The flick, toward the aim, and the release on the frame the look is FlickRelease off it.
+            float flickStart = Now;
+            float lastAt = Now;
+            var lastLook = PeakXR.Interact.ThrowAimCue.LookDirection(c);
+            var releaseLook = lastLook;
+            float releaseRate = 0f;
+            bool released = false;
+            ushort heldId = held.itemID;
+            string heldName = held.name; // the throw destroys `held` before the flight checks read it
+            while (HeldItem() != null && Now < flickStart + 1f)
+            {
+                float t = Now - flickStart;
+                float turn = Mathf.Max(FlickFrom - FlickRate * t, FlickFrom - FlickSweep);
+                ScriptHead(headAtNow, level * Quaternion.Euler(0f, side * turn, 0f));
+                AimHand(rig, left, target);
+                var look = PeakXR.Interact.ThrowAimCue.LookDirection(c);
+                float dt = Now - lastAt;
+                float rate =
+                    dt > 1e-4f
+                        ? Mathf.Abs(Vector3.SignedAngle(Flat(lastLook), Flat(look), Vector3.up))
+                            / dt
+                        : 0f;
+                releaseLook = look;
+                releaseRate = rate;
+                lastLook = look;
+                lastAt = Now;
+                if (
+                    !released
+                    && (
+                        MpThrowAim.FlatOff(look.N(), aim.N()) <= FlickRelease
+                        || t >= FlickSweep / FlickRate
+                    )
+                )
+                {
+                    Script(dropHand).Secondary = false;
+                    released = true;
+                }
+                yield return null;
+            }
+            Script(dropHand).Secondary = false;
+            float lookOff = MpThrowAim.FlatOff(releaseLook.N(), aim.N());
+            Extra("look", Flat(releaseLook));
+            if (HeldItem() != null)
+            {
+                Fail(F($"staging: the button release threw nothing (charge {charge:0.00})"));
+                yield break;
+            }
+            if (releaseRate < 200f || lookOff < 45f)
+            {
+                Fail(
+                    F(
+                        $"staging: at the release the look turned {releaseRate:0}°/s (want 200 or more) and stood {lookOff:0}° off the aim (want 45 or more)"
+                    )
+                );
+                yield break;
+            }
+            // A's copy of the thrown item (the master's), from its first sighting to 0.25 s later.
+            Item thrown = null;
+            for (float end = Now + 1.5f; Now < end && (thrown = NewItem(heldId)) == null; )
+                yield return null;
+            if (thrown == null)
+            {
+                Fail("no thrown " + heldName + " in the world");
+                yield break;
+            }
+            var seenAt = thrown.Center();
+            for (float end = Now + 0.25f; Now < end && thrown != null; )
+                yield return null;
+            if (thrown == null)
+            {
+                Fail("the thrown " + heldName + " vanished in flight");
+                yield break;
+            }
+            var flight = thrown.Center() - seenAt;
+            float offAim = MpThrowAim.FlatOff(flight.N(), aim.N());
+            float offLook = MpThrowAim.FlatOff(flight.N(), releaseLook.N());
+            // Where it came to rest, for mp-check's own reading on B.
+            float still = 0f;
+            for (float end = Now + 5f; thrown != null && Now < end && still < 0.3f; )
+            {
+                float speed = thrown.rig != null ? thrown.rig.linearVelocity.magnitude : 0f;
+                still = speed < 0.2f ? still + Time.unscaledDeltaTime : 0f;
+                yield return null;
+            }
+            if (thrown != null)
+                Extra("landing", thrown.Center());
+            string note = F(
+                $"charge {charge:0.00}, look {lookOff:0}° off the aim turning {releaseRate:0}°/s at the release; the first 0.25 s flew {LevelOf(flight):0.00} m, {offAim:0}° off the aim and {offLook:0}° off the look"
+            );
+            if (MpAHosts)
+                note += "; A is the master: the look lag is zero, so this run cannot catch #30";
+            if (LevelOf(flight) < 0.5f)
+                Fail("staging: the copy flew under 0.5 m level in its first 0.25 s: " + note);
+            else if (!MpThrowAim.Judge(flight.N(), aim.N(), releaseLook.N()))
+                Fail(
+                    "the button throw bent toward the turning look (want 8° or less off the aim, 45° or more off the look): "
+                        + note
+                );
+            else
+                Note(note);
+        }
+        finally
+        {
+            Script(dropHand).Secondary = false;
+            ReleaseHead();
+        }
+    }
+
+    /// <summary>vr.249b's look at the flick's start, degrees off the aim on the side away from the holding hand.</summary>
+    const float FlickFrom = 90f;
+
+    /// <summary>vr.249b's flick toward the aim (degrees per second), and how far it turns at most.</summary>
+    const float FlickRate = 300f;
+
+    const float FlickSweep = 45f;
+
+    /// <summary>vr.249b releases on the frame the look is this far off the aim: 0.1 s into the flick, so a copy of
+    /// the look a package or two behind sits 10-30 degrees farther off, and 13 degrees over the judge's 45 so a
+    /// fixed throw's landing keeps a margin in mp-check.</summary>
+    const float FlickRelease = 58f;
+
     IEnumerator Eat()
     {
         yield return FreeHands();
@@ -4044,7 +4266,10 @@ internal sealed partial class SelfTestRunner
         // The reach-out (#70) from 3 m: the no-catch steps first, so one web lasts.
         yield return MpStep("vr.421-reach-out-cone", 50f, true, MpReachOutCone());
         yield return MpStep("vr.422-reach-out-idle", 50f, true, MpReachOutIdle());
-        yield return MpStep("vr.423-reach-out-hands-full", 120f, true, MpReachOutHandsFull());
+        // 130 s: the #149 phase (the Compass in the reaching arm's path) adds about 3 s.
+        yield return MpStep("vr.423-reach-out-hands-full", 130f, true, MpReachOutHandsFull());
+        // Expected RED until #79 is fixed; its grip opens again on any verdict, and vr.424 re-webs B and walks out itself.
+        yield return MpStep("vr.425-reach-out-grace-fist", 50f, true, MpReachOutGraceFist());
         yield return MpStep("vr.424-reach-out-far", 50f, true, MpReachOutFar());
         yield return HostWake();
         yield return MpStep("kick-mode", 40f, true, KickMode());
