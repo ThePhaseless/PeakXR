@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Text;
 using BepInEx.Configuration;
 using PeakXR.Core;
 using PeakXR.Render;
@@ -152,13 +153,19 @@ internal sealed partial class SelfTestRunner
         return "absent";
     }
 
+    /// <summary>Off reads taken, past the first two, while the frozen view still moves (#6: b52's vr.472 compared
+    /// against a 7 of 255 floor right after the freeze).</summary>
+    const int SamePictureStillReads = 6;
+
     /// <summary>
-    /// A render switch that must leave the picture as it was. Once the view settles, with the world frozen and the
-    /// avatar hidden, two reads at <paramref name="off"/> give each eye's noise floor (twice their luma RMS, at least
-    /// 0.5 of 255); one read at <paramref name="on"/> must sit within that floor of the second. <paramref name="begin"/>
-    /// runs as that read starts and <paramref name="engaged"/> after it: the note, a failure (the switch did not
-    /// engage) or a skip reason. A non-null <paramref name="measured"/> gets one more read whose distance only goes into
-    /// the note. The switch goes back to what it was.
+    /// A render switch that must leave the picture as it was (Core <see cref="SamePicture"/>). Once the view settles,
+    /// with the world frozen and the avatar hidden, the eyes are read at <paramref name="off"/> until two reads in a row
+    /// agree within <see cref="SamePicture.StillLimit"/> (FAIL with both saved if they never do), then once at
+    /// <paramref name="on"/> and once at <paramref name="off"/> again: the on read is judged against the off read before
+    /// it, whole eye and per tile, and the off read after it says how far the view moved meanwhile.
+    /// <paramref name="begin"/> runs as the on read starts and <paramref name="engaged"/> after it: the note, a failure
+    /// (the switch did not engage) or a skip reason. A non-null <paramref name="measured"/> gets one more read whose
+    /// distance only goes into the note. The switch goes back to what it was.
     /// </summary>
     IEnumerator SamePictureStep<T>(
         ConfigEntry<T> setting,
@@ -191,22 +198,39 @@ internal sealed partial class SelfTestRunner
         string avatar = HideAvatarFromReads();
         FreezeWorld();
 
-        var first = new EyeImages(2);
-        var second = new EyeImages(2);
-        yield return ReadEyes(cam, display, first);
-        yield return ReadEyes(cam, display, second);
-        string problem = ReadsProblem(first, second);
+        var before = new EyeImages(2);
+        var offRead = new EyeImages(2);
+        yield return ReadEyes(cam, display, before);
+        yield return ReadEyes(cam, display, offRead);
+        int extraReads = 0;
+        while (
+            ReadsProblem(before, offRead) == null
+            && !StillPair(before, offRead)
+            && extraReads < SamePictureStillReads
+        )
+        {
+            before = offRead;
+            offRead = new EyeImages(2);
+            yield return ReadEyes(cam, display, offRead);
+            extraReads++;
+        }
+        string problem = ReadsProblem(before, offRead);
         if (problem != null)
         {
             Fail("read with the switch off: " + problem);
             yield break;
         }
-        var floor = new float[2];
-        for (int eye = 0; eye < 2; eye++)
-            floor[eye] = Mathf.Max(
-                0.5f,
-                2f * EyeImageMatch.Rms(EyeLuma(first, eye), EyeLuma(second, eye))
+        if (!StillPair(before, offRead))
+        {
+            Fail(
+                F(
+                    $"{SamePicture.NotStill}: {extraReads + 2} off reads, the last two L {EyeImageMatch.Rms(EyeLuma(before, 0), EyeLuma(offRead, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(before, 1), EyeLuma(offRead, 1)):0.00} of 255 apart"
+                )
             );
+            SavePair(before, shot + "-still-a");
+            SavePair(offRead, shot + "-still-b");
+            yield break;
+        }
 
         setting.Value = on;
         yield return Frames(3);
@@ -214,6 +238,10 @@ internal sealed partial class SelfTestRunner
         var onRead = new EyeImages(2);
         yield return ReadEyes(cam, display, onRead);
         var (note, failure, skip) = engaged();
+        setting.Value = off;
+        yield return Frames(3);
+        var after = new EyeImages(2);
+        yield return ReadEyes(cam, display, after);
         string also = "";
         if (measured is T value && onRead.Problem == null && skip == null)
         {
@@ -224,12 +252,13 @@ internal sealed partial class SelfTestRunner
             also =
                 extra.Problem != null
                     ? $"; {value}: {extra.Problem}"
-                    : $"; {value} against off L {EyeImageMatch.Rms(EyeLuma(second, 0), EyeLuma(extra, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(second, 1), EyeLuma(extra, 1)):0.00} of 255";
+                    : $"; {value} against off L {EyeImageMatch.Rms(EyeLuma(offRead, 0), EyeLuma(extra, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(offRead, 1), EyeLuma(extra, 1)):0.00} of 255";
         }
         setting.Value = was;
-        if (onRead.Problem != null)
+        problem = ReadsProblem(offRead, onRead, after);
+        if (problem != null)
         {
-            Fail("read with the switch on: " + onRead.Problem);
+            Fail("read with the switch on or after it: " + problem);
             yield break;
         }
         if (skip != null)
@@ -237,18 +266,48 @@ internal sealed partial class SelfTestRunner
             stepSkip = skip;
             yield break;
         }
-        float left = EyeImageMatch.Rms(EyeLuma(second, 0), EyeLuma(onRead, 0));
-        float right = EyeImageMatch.Rms(EyeLuma(second, 1), EyeLuma(onRead, 1));
+        int w = offRead.Width / EyeLumaStep;
+        int h = offRead.Height / EyeLumaStep;
+        var verdicts = new string[2];
+        var text = new StringBuilder();
+        for (int eye = 0; eye < 2; eye++)
+        {
+            var reading = EyeImageMatch.ReadSwap(
+                EyeLuma(onRead, eye),
+                EyeLuma(offRead, eye),
+                EyeLuma(after, eye),
+                w,
+                h,
+                0f,
+                0f
+            );
+            verdicts[eye] = SamePicture.Judge(reading);
+            text.Append(eye == 0 ? "L " : ", R ")
+                .Append(
+                    F(
+                        $"{reading.Rms:0.00} (tile {reading.WorstTile:0.00}, {reading.TilesPastNoise} past noise; off before/after {reading.StillRms:0.00})"
+                    )
+                );
+        }
         stepNote = F(
-            $"{avatar}; floor L {floor[0]:0.00} R {floor[1]:0.00}, {on} against off L {left:0.00} R {right:0.00} of 255{also}; {note}"
+            $"{avatar}; {extraReads + 2} off reads to still; {on} against off {text} of 255{also}; {note}"
         );
         if (failure != null)
             Fail(failure);
-        if (left > floor[0] || right > floor[1])
+        string changed = verdicts[0] != null ? "L: " + verdicts[0] : null;
+        if (verdicts[1] != null)
+            changed = (changed != null ? changed + "; " : "") + "R: " + verdicts[1];
+        if (changed != null)
         {
-            Fail($"{setting.Definition.Key} changed the picture");
-            SavePair(second, shot + "-off");
+            Fail($"{setting.Definition.Key}: {changed}");
+            SavePair(offRead, shot + "-off");
             SavePair(onRead, shot + "-on");
+            SavePair(after, shot + "-after");
         }
     }
+
+    /// <summary>Two reads of the frozen view that agree in both eyes (<see cref="SamePicture.Still"/>).</summary>
+    static bool StillPair(EyeImages a, EyeImages b) =>
+        SamePicture.Still(EyeImageMatch.Rms(EyeLuma(a, 0), EyeLuma(b, 0)))
+        && SamePicture.Still(EyeImageMatch.Rms(EyeLuma(a, 1), EyeLuma(b, 1)));
 }

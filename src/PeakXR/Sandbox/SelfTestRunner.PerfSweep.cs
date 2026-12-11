@@ -491,6 +491,7 @@ internal sealed partial class SelfTestRunner
             Baseline = variant == null,
         };
         var undo = new List<(ConfigEntryBase Entry, string Was)>();
+        var dropped = new List<ScriptableRendererFeature>();
         var applied = new StringBuilder();
         float turned = 0f;
         float sampleSeconds = PerfSampleSeconds;
@@ -513,6 +514,14 @@ internal sealed partial class SelfTestRunner
                         )
                             sampleSeconds = s;
                         applied.Append(' ').Append(set.Key).Append('=').Append(sampleSeconds);
+                        continue;
+                    }
+                    if (set.Section == PerfDropSection)
+                    {
+                        int off = PerfDropFeatures(set.Value, dropped);
+                        applied.Append(" drop ").Append(set.Value).Append('=').Append(off);
+                        if (off == 0)
+                            missing = $"renderer feature {set.Value}";
                         continue;
                     }
                     if (set.Section == PerfHeadSection)
@@ -691,6 +700,9 @@ internal sealed partial class SelfTestRunner
         {
             for (int i = undo.Count - 1; i >= 0; i--)
                 undo[i].Entry.SetSerializedValue(undo[i].Was);
+            foreach (var feature in dropped)
+                if (feature != null)
+                    feature.SetActive(true);
             if (turned != 0f && VRRig.Instance != null)
                 VRRig.Instance.RotateYaw(-turned);
         }
@@ -780,6 +792,41 @@ internal sealed partial class SelfTestRunner
             SaveEye(worstB, $"perf-still-{place}-b-left", 0);
             SaveEye(worstB, $"perf-still-{place}-b-right", 1);
         }
+    }
+
+    /// <summary><c>Drop.Feature=Fog</c> in a variant is no setting: for that window every active renderer feature whose
+    /// name, type or full-screen material name holds the value (any case) is switched off, and back on after it. It
+    /// changes the picture: a measurement of what a pass costs, never a candidate itself (#6).</summary>
+    const string PerfDropSection = "Drop";
+
+    static int PerfDropFeatures(string match, List<ScriptableRendererFeature> dropped)
+    {
+        if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset urp)
+            return 0;
+        int count = 0;
+        foreach (var data in urp.rendererDataList)
+        {
+            if (data == null)
+                continue;
+            foreach (var feature in data.rendererFeatures)
+            {
+                if (feature == null || !feature.isActive)
+                    continue;
+                string material = feature is FullScreenPassRendererFeature { passMaterial: { } m }
+                    ? m.name
+                    : "";
+                if (
+                    feature.name.IndexOf(match, StringComparison.OrdinalIgnoreCase) < 0
+                    && feature.GetType().Name.IndexOf(match, StringComparison.OrdinalIgnoreCase) < 0
+                    && material.IndexOf(match, StringComparison.OrdinalIgnoreCase) < 0
+                )
+                    continue;
+                feature.SetActive(false);
+                dropped.Add(feature);
+                count++;
+            }
+        }
+        return count;
     }
 
     /// <summary><c>Head.Face=mirror</c> or <c>Head.Face=away</c> in a variant is no setting: the rig turns so the head

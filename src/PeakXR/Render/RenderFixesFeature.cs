@@ -372,6 +372,7 @@ public sealed class RenderFixesFeature : Feature
         {
             Patch(typeof(RenderPatches.DitherRecord));
             Patch(typeof(RenderPatches.EyeShadowCascades));
+            FrameCensus.Install(Patch);
         }
         Patch(typeof(RenderPatches.ScoutmasterGrain));
         Patch(typeof(RenderPatches.HazardSmokeStarts));
