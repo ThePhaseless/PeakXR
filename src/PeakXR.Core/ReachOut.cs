@@ -109,7 +109,10 @@ public static class ReachOut
 
 /// <summary>
 /// One hand's reach-out pick: which friend the arm line points at, with hysteresis on angle and stretch, a dwell
-/// before it arms and a grace after it is lost, so an arm swing never arms and a wobble never drops a ready pick.
+/// before it arms and a grace after it is lost, so an arm swing never arms and a wobble keeps
+/// <see cref="ArmedFriend"/> (a pointed item pick on that hand waits, SocialHands.ReachOutArmed). A grip reaches only
+/// for <see cref="ArmedNow"/>, which the grace does not keep: a pick lost while the grip is half closed stays lost,
+/// since re-acquiring needs an open hand (#79).
 /// Per frame: <see cref="Begin"/>, one <see cref="Offer"/> per friend, then <see cref="Step"/>. Allocation-free.
 /// </summary>
 public sealed class ReachOutTracker
