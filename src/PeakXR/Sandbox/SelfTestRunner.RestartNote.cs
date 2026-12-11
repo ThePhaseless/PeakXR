@@ -95,10 +95,14 @@ internal sealed partial class SelfTestRunner
         try
         {
             // Unity's yaw: + turns right. Ahead, left, right, ahead again, while the card shows.
-            first.Look(0f, hard: false);
-            yield return first.Turn(yaw, -10f, 10f, 0f);
+            first.Look(0f, hard: true);
+            yield return first.Turn(yaw, this, -10f, 10f, 0f);
             lost = first.Lost;
-            Plugin.Log.LogInfo("[selftest] vr.651 sweep 1 done: " + first.Note);
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.651 sweep 1 done (tracked head yaw at takeover {yaw.TakenYaw:0.0}): {first.Note}"
+                )
+            );
             yaw.Release();
 
             // The card stays up for its reading time, then a change no longer holds it.
@@ -118,10 +122,14 @@ internal sealed partial class SelfTestRunner
                 fails.Add(
                     "a change shown with the head turned 20 deg left did not put the card left of the rail"
                 );
-            Plugin.Log.LogInfo("[selftest] vr.651 hold show 2 at -20 deg: " + second.Note);
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.651 hold show 2 at -20 deg (tracked head yaw at takeover {yaw.TakenYaw:0.0}): {second.Note}"
+                )
+            );
             yield return Shot("vr.651-left-yaw-20");
             yield return Wait(2.5f);
-            yield return second.Turn(yaw, 0f, 10f, 0f);
+            yield return second.Turn(yaw, this, 0f, 10f, 0f);
             lost |= second.Lost;
             Plugin.Log.LogInfo("[selftest] vr.651 sweep 2 done: " + second.Note);
         }
@@ -261,18 +269,10 @@ internal sealed partial class SelfTestRunner
         List<(string Name, Rect Rect)> header
     )
     {
-        if (card is not RectTransform rect || space == null)
+        if (CardBox(card, space) is not { } box)
             return null;
-        var points = new List<Vector3>();
-        CardOutline(rect, points);
-        Vector2 min = new(float.MaxValue, float.MaxValue),
-            max = new(float.MinValue, float.MinValue);
-        foreach (var p in points)
-        {
-            Vector2 local = space.InverseTransformPoint(p);
-            min = Vector2.Min(min, local);
-            max = Vector2.Max(max, local);
-        }
+        Vector2 min = box.min,
+            max = box.max;
         string hit = null;
         foreach (var (name, r) in header)
             if (
@@ -287,6 +287,75 @@ internal sealed partial class SelfTestRunner
                         $"{name} (y {r.yMin:0}..{r.yMax:0} under card y {min.y:0}..{max.y:0}, x {min.x:0}..{max.x:0})"
                     );
         return hit;
+    }
+
+    /// <summary>The card and its plate as a rect in <paramref name="space"/>'s plane; null with no card.</summary>
+    static Rect? CardBox(Transform card, Transform space)
+    {
+        if (card is not RectTransform rect || space == null)
+            return null;
+        var points = new List<Vector3>();
+        CardOutline(rect, points);
+        Vector2 min = new(float.MaxValue, float.MaxValue),
+            max = new(float.MinValue, float.MinValue);
+        foreach (var p in points)
+        {
+            Vector2 local = space.InverseTransformPoint(p);
+            min = Vector2.Min(min, local);
+            max = Vector2.Max(max, local);
+        }
+        return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+    }
+
+    /// <summary>Where the card's plate top should be: level with its row's centre, unless header items above its own
+    /// span hold it lower (their lowest bottom). Says so when the top sits more than 16 units under that: b54's right
+    /// card waited under Back, 84 units below the tab row it had to clear, and its last line went behind a glove.</summary>
+    static string TooLow(
+        Transform card,
+        RectTransform row,
+        Transform space,
+        List<(string Name, Rect Rect)> header
+    )
+    {
+        if (CardBox(card, space) is not { } box || row == null)
+            return null;
+        float centred =
+            space.InverseTransformPoint(row.TransformPoint(row.rect.center)).y + box.height * 0.5f;
+        float ceiling = float.PositiveInfinity;
+        foreach (var (_, r) in header)
+            if (r.xMin < box.xMax - 1f && r.xMax > box.xMin + 1f)
+                ceiling = Mathf.Min(ceiling, r.yMin);
+        float want = Mathf.Min(centred, ceiling);
+        return box.yMax < want - 16f
+            ? F(
+                $"card top {box.yMax:0}, want about {want:0} (level with its row {centred:0}, header above its span from {ceiling:0})"
+            )
+            : null;
+    }
+
+    /// <summary>The farthest the card and its plate reach sideways from the menu's centre as the eye sees it, in deg
+    /// of yaw: <see cref="VRTabColumn.CardComfortDegrees"/> at most, whatever the head did when it was picked.</summary>
+    static float FarFromMenu(Transform card, Transform space)
+    {
+        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
+        var inside = space != null ? space.GetComponentInParent<Canvas>() : null;
+        if (card is not RectTransform rect || head == null || inside == null)
+            return float.NaN;
+        var window = (RectTransform)inside.rootCanvas.transform;
+        var home = window.TransformPoint(window.rect.center) - head.position;
+        float ahead = Mathf.Atan2(home.x, home.z);
+        var points = new List<Vector3>();
+        CardOutline(rect, points);
+        float far = 0f;
+        foreach (var p in points)
+        {
+            var to = p - head.position;
+            float yaw = Mathf.Abs(
+                Mathf.DeltaAngle(0f, (Mathf.Atan2(to.x, to.z) - ahead) * Mathf.Rad2Deg)
+            );
+            far = Mathf.Max(far, yaw);
+        }
+        return far;
     }
 
     /// <summary>Whether the card stands right of <paramref name="row"/>'s centre; null with no card.</summary>
@@ -304,12 +373,16 @@ internal sealed partial class SelfTestRunner
         Quaternion from;
         public float Degrees;
 
+        /// <summary>The tracked head's yaw (tracking space) when the script last took over: the 0 of its turns.</summary>
+        public float TakenYaw;
+
         public void Take()
         {
             if (apply != null && VRInput.TestOverride == apply)
                 return;
             before = VRInput.TestOverride;
             from = VRInput.HeadRotation;
+            TakenYaw = from.eulerAngles.y;
             Degrees = 0f;
             apply = () =>
             {
@@ -411,17 +484,30 @@ internal sealed partial class SelfTestRunner
             string covered = space != null ? CoveredHeader(card, space, header) : null;
             if (covered != null && !Fails.Exists(f => f.Contains("covers the menu header")))
                 Fails.Add(F($"{name}: the card covers the menu header at {at:0} deg: {covered}"));
+            string low = space != null ? TooLow(card, row, space, header) : null;
+            if (low != null && !Fails.Exists(f => f.Contains("sits lower than its side needs")))
+                Fails.Add(F($"{name}: the card sits lower than its side needs: {low}"));
+            float far = FarFromMenu(card, space);
+            if (
+                far > VRTabColumn.CardComfortDegrees + 1.5f
+                && !Fails.Exists(f => f.Contains("from the menu's centre"))
+            )
+                Fails.Add(
+                    F(
+                        $"{name}: the card reaches {far:0.0} deg from the menu's centre, past {VRTabColumn.CardComfortDegrees:0}"
+                    )
+                );
             looks.Append(
                 F(
-                    $"{at:0} deg {(side == true ? "right" : "left")} {margins}{(covered != null ? ", covers header" : "")}; "
+                    $"{at:0} deg {(side == true ? "right" : "left")} {margins}, far edge {far:0.0} deg from the menu{(covered != null ? ", covers header" : "")}{(low != null ? ", low" : "")}; "
                 )
             );
             return side;
         }
 
-        /// <summary>Turns through <paramref name="yaws"/> (0.4 s each, held 0.5 s), sampling the side every frame and
-        /// looking at each hold.</summary>
-        public IEnumerator Turn(ScriptedYaw head, params float[] yaws)
+        /// <summary>Turns through <paramref name="yaws"/> (0.4 s each, held 0.5 s), sampling the side every frame,
+        /// looking at each hold and, given <paramref name="shots"/>, taking an eye shot there.</summary>
+        public IEnumerator Turn(ScriptedYaw head, SelfTestRunner shots, params float[] yaws)
         {
             foreach (float to in yaws)
             {
@@ -440,7 +526,10 @@ internal sealed partial class SelfTestRunner
                     Sample();
                     yield return null;
                 }
-                Look(to, hard: false);
+                // Hard at 0: back on the menu, a card picked with the head turned must be inside both eyes too.
+                Look(to, hard: to == 0f);
+                if (shots != null)
+                    yield return shots.Shot(F($"vr.651-{name.Replace(' ', '-')}-yaw{to:+0;-0;0}"));
             }
         }
     }
