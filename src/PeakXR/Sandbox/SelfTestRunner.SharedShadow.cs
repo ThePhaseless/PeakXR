@@ -353,6 +353,10 @@ internal sealed partial class SelfTestRunner
             }
             if (
                 (SamePicture.Unjudged(verdicts[0]) || SamePicture.Unjudged(verdicts[1]))
+                // A change one eye or engaged() already proved fails now; only a cycle with nothing judged runs again.
+                && (verdicts[0] == null || SamePicture.Unjudged(verdicts[0]))
+                && (verdicts[1] == null || SamePicture.Unjudged(verdicts[1]))
+                && failure == null
                 && retries < SamePictureRetries
             )
             {
