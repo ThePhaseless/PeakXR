@@ -554,7 +554,7 @@ internal static class StanceJudges
                     "I1-view-ground",
                     StillViewGround.Judge(StanceSampler.StillRange, StanceSampler.StillFrames),
                     F(
-                        $"view less the fixed-probe ground {StanceSampler.StillRange:0.000} m over {StanceSampler.StillFrames} still frames (view alone {StanceSampler.ViewSpan:0.000} m, fixed ground {StanceSampler.FixedGroundSpan:0.000} m)"
+                        $"view less the fixed-probe ground {StanceSampler.StillRange:0.000} m over {StanceSampler.StillFrames} still frames (view alone {StanceSampler.ViewSpan:0.000} m, fixed ground {StanceSampler.FixedGroundSpan:0.000} m, {StanceSampler.StillRangeWithEase:0.000} m with the walk's ease counted)"
                     ),
                     "0.03 m",
                     fails,

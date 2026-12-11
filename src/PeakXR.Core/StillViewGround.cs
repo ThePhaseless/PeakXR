@@ -7,7 +7,7 @@ namespace PeakXR.Core;
 /// vertical step less the step of the ground under a probe pinned at the baseline sums to a range that stays within
 /// <c>limit</c>. A probe that stays put cannot jump as the feet shift, so a range here is the view moving over flat
 /// ground (the view still riding the hip) or the ground under the stand changing, not the mid-feet ray's noise.
-/// Frames while walking (or a stance walk is owed) and frames with the feet past <see cref="MaxFeetFromPin"/> from the
+/// Frames while walking (a stance walk walks, is owed, or its reached ground is still being followed) and frames with the feet past <see cref="MaxFeetFromPin"/> from the
 /// pin are skipped: those move the view on purpose or measure another patch of ground.
 /// </summary>
 public sealed class StillViewGround

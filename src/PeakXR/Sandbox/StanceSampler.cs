@@ -286,6 +286,12 @@ internal static class StanceSampler
 
     // I1-view-ground (#107): the fixed-probe rule summed only over still frames near a pin the baseline sets.
     static readonly StillViewGround stillView = new();
+
+    // The same sum with the walk's ease counted as still: a note beside the judged one.
+    static readonly StillViewGround stillViewEase = new();
+
+    // Time.time of the last frame the stance walk walked.
+    static float walkedAt = float.NegativeInfinity;
     static int topCount;
     static int heightLines;
     static int fixedFrames;
@@ -413,6 +419,8 @@ internal static class StanceSampler
         fixedRun.Reset();
         fixedGroundRun.Reset();
         stillView.Clear();
+        stillViewEase.Clear();
+        walkedAt = float.NegativeInfinity;
         topCount = heightLines = fixedFrames = heightMinFrame = heightMaxFrame = 0;
         haveFixed = false;
         AtRest = false;
@@ -659,6 +667,7 @@ internal static class StanceSampler
     {
         FixProbe();
         stillView.Pin();
+        stillViewEase.Pin();
     }
 
     /// <summary><c>I1-view-ground</c>'s range since the pin (m).</summary>
@@ -666,6 +675,10 @@ internal static class StanceSampler
 
     /// <summary><c>I1-view-ground</c>'s still frames since the pin.</summary>
     internal static int StillFrames => stillView.Frames;
+
+    /// <summary><c>I1-view-ground</c>'s range with the walk's ease (<see cref="RigMath.WalkEaseSeconds"/>) counted as
+    /// still (m): a note.</summary>
+    internal static float StillRangeWithEase => stillViewEase.Range;
 
     /// <summary>The view's own vertical steps summed over the session: the range's split, beside the fixed ground.</summary>
     internal static float ViewSpan => viewRun.Span;
@@ -1050,12 +1063,19 @@ internal static class StanceSampler
             fixedRun.Add(viewY - fixedStep);
             fixedGroundRun.Add(fixedStep);
             fixedFrames++;
+            bool walking = RigDriver.StanceWalking || LocomotionInput.StanceOwed;
+            if (RigDriver.StanceWalking)
+                walkedAt = Time.time;
+            // The view follows the ground a stance walk reached at the walk's slow rate, easing to the grounded one
+            // over RigMath.WalkEaseSeconds after it ("the ground the walk reached is still owed"): that height is the
+            // walk's (#107, b55: vr.45's slope pushes paid 0.01-0.03 m after the walk flag fell).
             stillView.Add(
                 viewY,
                 fixedStep,
-                RigDriver.StanceWalking || LocomotionInput.StanceOwed,
+                walking || Time.time - walkedAt < RigMath.WalkEaseSeconds,
                 Level(Feet - fixedAt)
             );
+            stillViewEase.Add(viewY, fixedStep, walking, Level(Feet - fixedAt));
         }
         var h = new HeightFrame
         {
