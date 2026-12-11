@@ -19,23 +19,29 @@ public static class VRTabColumn
     /// <summary>How far the rail turns toward the eye about its edge next to the column.</summary>
     public const float RailDegrees = 18f;
 
-    /// <summary>Farthest off the view, sideways, a setting's preview card may reach before it moves to the panel's
-    /// other side: run 4's card beside the right edge of a menu turned off the view ran out of the frame.</summary>
+    /// <summary>Farthest off the view, sideways, a setting's preview card may reach: run 4's card beside the right
+    /// edge of a menu turned off the view ran out of the frame. At 40 deg the card keeps about 0.15 of the nearer eye's
+    /// half-width inside it (b54), so a head turned 10 deg further away carries its far edge out of that eye: the card
+    /// stays with the menu, as the menu's own edges do.</summary>
     public const float CardComfortDegrees = 40f;
 
-    /// <summary>Whether a preview card goes on the panel's right: yes while its far edge
-    /// (<paramref name="rightFar"/>) stays within <see cref="CardComfortDegrees"/> of <paramref name="forward"/>, else
-    /// on whichever side reaches less far off the view. Yaw only: a low or high row does not move the card.</summary>
-    public static bool CardOnRight(
+    /// <summary>Whether a preview card goes on the panel's right: yes when the whole card (<paramref name="full"/>
+    /// metres) fits in the room right of it (<see cref="CardRoom(System.Numerics.Vector3, System.Numerics.Vector3,
+    /// System.Numerics.Vector3, System.Numerics.Vector3, System.Numerics.Vector3)"/>), else on the side with more
+    /// room, the right on a tie.</summary>
+    public static bool CardSide(float roomRight, float roomLeft, float full) =>
+        roomRight >= full || roomRight >= roomLeft;
+
+    /// <summary>The room a card has from both where the head looks (<paramref name="forward"/>) and where the menu
+    /// stands (<paramref name="home"/>): the lesser, so a card picked with the head turned toward it still ends inside
+    /// <see cref="CardComfortDegrees"/> once the head is back on the menu (#316 b54: 0.04 past the right eye).</summary>
+    public static float CardRoom(
         System.Numerics.Vector3 eye,
         System.Numerics.Vector3 forward,
-        System.Numerics.Vector3 rightFar,
-        System.Numerics.Vector3 leftFar
-    )
-    {
-        float right = Yaw(rightFar - eye, forward);
-        return right <= CardComfortDegrees || right <= Yaw(leftFar - eye, forward);
-    }
+        System.Numerics.Vector3 home,
+        System.Numerics.Vector3 inner,
+        System.Numerics.Vector3 outward
+    ) => MathF.Min(CardRoom(eye, forward, inner, outward), CardRoom(eye, home, inner, outward));
 
     /// <summary>Metres a preview card may run from its inner edge <paramref name="inner"/> along
     /// <paramref name="outward"/> before its far edge passes <see cref="CardComfortDegrees"/> of yaw from
@@ -68,20 +74,22 @@ public static class VRTabColumn
             : t;
     }
 
-    /// <summary>The highest a preview card may reach in the menu's plane: <paramref name="gap"/> under the lowest of the
-    /// settings page's header items (each its bottom and top), counting only items that rise above the rows' area top
-    /// <paramref name="areaTop"/>; infinite with none. b53's card, centred on the first row, covered the tab names on
-    /// the right and Back and the title on the left (#316).</summary>
+    /// <summary>The highest a preview card spanning <paramref name="left"/>..<paramref name="right"/> may reach in the
+    /// menu's plane: <paramref name="gap"/> under the lowest header item above it (each its span across, bottom and
+    /// top), counting only items that rise above the rows' area top <paramref name="areaTop"/>; infinite with none.
+    /// Each side its own: Back and the title held b54's right card 84 units under the tab row it had to clear.</summary>
     public static float CardCeiling(
         float areaTop,
-        IReadOnlyList<(float Bottom, float Top)> header,
+        IReadOnlyList<(float Left, float Right, float Bottom, float Top)> header,
+        float left,
+        float right,
         float gap
     )
     {
         float ceiling = float.PositiveInfinity;
-        foreach (var (bottom, top) in header)
-            if (top > areaTop)
-                ceiling = MathF.Min(ceiling, bottom - gap);
+        foreach (var item in header)
+            if (item.Top > areaTop && item.Left < right && item.Right > left)
+                ceiling = MathF.Min(ceiling, item.Bottom - gap);
         return ceiling;
     }
 
@@ -89,13 +97,6 @@ public static class VRTabColumn
     /// until its top (<paramref name="reach"/> above the centre) is under <paramref name="ceiling"/>.</summary>
     public static float CardCentre(float rowCentre, float reach, float ceiling) =>
         MathF.Min(rowCentre, ceiling - reach);
-
-    static float Yaw(System.Numerics.Vector3 to, System.Numerics.Vector3 forward)
-    {
-        float a = MathF.Atan2(to.X, to.Z) - MathF.Atan2(forward.X, forward.Z);
-        a = MathF.Abs(MathF.IEEERemainder(a, 2f * MathF.PI));
-        return a / UnityQuat.Deg2Rad;
-    }
 
     /// <summary>Local units spanning <paramref name="degrees"/> at <paramref name="distance"/> metres, for a panel of
     /// <paramref name="metersPerUnit"/>.</summary>

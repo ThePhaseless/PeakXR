@@ -82,28 +82,21 @@ public class PreviewCardSideTests
     static System.Numerics.Vector3 At(float degrees) =>
         new(MathF.Sin(degrees * MathF.PI / 180f), 0f, MathF.Cos(degrees * MathF.PI / 180f));
 
+    // The card's side, from the room each side leaves and the card's full width.
     [Fact]
-    public void Right_WhileItsFarEdgeIsComfortable() =>
-        Assert.True(VRTabColumn.CardOnRight(Eye, Ahead, At(30f), At(-10f)));
+    public void Right_WhenTheFullCardFitsThere() =>
+        Assert.True(VRTabColumn.CardSide(0.6f, 0.9f, 0.5f));
 
     [Fact]
-    public void Left_WhenTheRightRunsOutOfViewAndTheLeftHasRoom() =>
-        Assert.False(VRTabColumn.CardOnRight(Eye, Ahead, At(55f), At(-35f)));
+    public void Left_WhenTheRightIsShortAndTheLeftHasMore() =>
+        Assert.False(VRTabColumn.CardSide(0.2f, 0.4f, 0.5f));
 
     [Fact]
-    public void Right_WhenNeitherSideIsComfortableButItIsNearer() =>
-        Assert.True(VRTabColumn.CardOnRight(Eye, Ahead, At(50f), At(-60f)));
+    public void Right_WhenNeitherSideFitsButTheRightHasMore() =>
+        Assert.True(VRTabColumn.CardSide(0.3f, 0.2f, 0.5f));
 
     [Fact]
-    public void HeightDoesNotCount() =>
-        Assert.True(
-            VRTabColumn.CardOnRight(
-                Eye,
-                Ahead,
-                At(30f) + new System.Numerics.Vector3(0f, -2f, 0f),
-                At(-20f)
-            )
-        );
+    public void Right_OnATie() => Assert.True(VRTabColumn.CardSide(0.2f, 0.2f, 0.5f));
 
     // b52: the menu 1.65 m ahead, the rail and the 30 deg column centred together, so the column's right edge and
     // the card's inner edge 0.04 m past it sit about 0.73 m right of the view's centre line.
@@ -117,8 +110,32 @@ public class PreviewCardSideTests
         float room = VRTabColumn.CardRoom(Eye, Ahead, Inner, Right);
         // tan(40 deg) * 1.65 - 0.73.
         Assert.Equal(0.6545f, room, 3);
-        Assert.True(VRTabColumn.CardOnRight(Eye, Ahead, Inner + Right * room, At(-1f)));
+        var far = Inner + Right * room;
+        Assert.Equal(
+            VRTabColumn.CardComfortDegrees,
+            MathF.Atan2(far.X, far.Z) * 180f / MathF.PI,
+            2
+        );
     }
+
+    [Fact]
+    public void CardRoom_FromTwoViews_IsTheLesser()
+    {
+        // Picked with the head 20 deg toward the card, it must still end inside 40 deg once the head is back on the
+        // menu (#316 b54: 0.04 past the right eye).
+        float turned = VRTabColumn.CardRoom(Eye, At(20f), Inner, Right);
+        float home = VRTabColumn.CardRoom(Eye, Ahead, Inner, Right);
+        Assert.True(turned > home);
+        Assert.Equal(home, VRTabColumn.CardRoom(Eye, At(20f), Ahead, Inner, Right));
+        Assert.Equal(home, VRTabColumn.CardRoom(Eye, Ahead, At(20f), Inner, Right));
+    }
+
+    [Fact]
+    public void CardRoom_FromTwoViews_TurnedAway_IsTheHeadsRoom() =>
+        Assert.Equal(
+            VRTabColumn.CardRoom(Eye, At(-20f), Inner, Right),
+            VRTabColumn.CardRoom(Eye, At(-20f), Ahead, Inner, Right)
+        );
 
     [Fact]
     public void CardRoom_WasLessThanB52sCard() =>
@@ -155,39 +172,63 @@ public class PreviewCardSideTests
 
 public class PreviewCardHeightTests
 {
-    // b53's settings page in its rows' area units: the rows from y 0 down, the tab names at 10..40, Back at -12..14
-    // (level with the first row's top), the title at 20..50.
-    const float AreaTop = 0f;
-    static readonly (float Bottom, float Top)[] Header = [(10f, 40f), (-12f, 14f), (20f, 50f)];
+    // b54's pause menu settings page in its rows' area units (area top 458): the tab buttons and names across
+    // x -681..681 at y 475..525, the title at x -1010..-746 y 466..531, Back at x -1013..-863 y 391..468.
+    const float AreaTop = 458f;
+    static readonly (float Left, float Right, float Bottom, float Top)[] Header =
+    [
+        (-681f, 681f, 475f, 525f),
+        (-1010f, -746f, 466f, 531f),
+        (-1013f, -863f, 391f, 468f),
+    ];
 
     [Fact]
-    public void Ceiling_IsUnderTheLowestHeaderItem() =>
-        Assert.Equal(-20f, VRTabColumn.CardCeiling(AreaTop, Header, 8f));
+    public void RightCard_ClearsOnlyTheTabs() =>
+        // b54's right card spanned x 420..957: only the tab row is above it, so Back does not lower it.
+        Assert.Equal(467f, VRTabColumn.CardCeiling(AreaTop, Header, 420f, 957f, 8f));
+
+    [Fact]
+    public void LeftCard_ClearsBackAndTheTitle() =>
+        Assert.Equal(383f, VRTabColumn.CardCeiling(AreaTop, Header, -1440f, -705f, 8f));
 
     [Fact]
     public void Ceiling_SkipsWhatStaysInsideTheRowsArea() =>
         // A scrollbar beside the rows reaches no higher than their top: not header.
-        Assert.Equal(2f, VRTabColumn.CardCeiling(AreaTop, [(10f, 40f), (-600f, 0f)], 8f));
+        Assert.Equal(
+            467f,
+            VRTabColumn.CardCeiling(
+                AreaTop,
+                [(-681f, 681f, 475f, 525f), (690f, 720f, -458f, 458f)],
+                420f,
+                957f,
+                8f
+            )
+        );
 
     [Fact]
-    public void Ceiling_IsUnboundedWithNoHeader() =>
-        Assert.True(float.IsPositiveInfinity(VRTabColumn.CardCeiling(AreaTop, [], 8f)));
+    public void Ceiling_IsUnboundedWithNothingAboveTheCard()
+    {
+        Assert.True(float.IsPositiveInfinity(VRTabColumn.CardCeiling(AreaTop, [], 420f, 957f, 8f)));
+        Assert.True(
+            float.IsPositiveInfinity(VRTabColumn.CardCeiling(AreaTop, Header, 700f, 957f, 8f))
+        );
+    }
 
     [Fact]
     public void FirstRowsCard_DropsUnderTheHeader()
     {
-        // The first row centred at -30, a card reaching 160 above its centre: b53 centred it there, over the header.
-        float ceiling = VRTabColumn.CardCeiling(AreaTop, Header, 8f);
-        float centre = VRTabColumn.CardCentre(-30f, 160f, ceiling);
+        // The first row centred at 428, a card reaching 160 above its centre: b53 centred it there, over the header.
+        float ceiling = VRTabColumn.CardCeiling(AreaTop, Header, 420f, 957f, 8f);
+        float centre = VRTabColumn.CardCentre(428f, 160f, ceiling);
         Assert.Equal(ceiling, centre + 160f);
-        Assert.True(centre < -30f);
+        Assert.True(centre < 428f);
     }
 
     [Fact]
     public void LowerRowsCard_StaysLevelWithItsRow() =>
-        Assert.Equal(-400f, VRTabColumn.CardCentre(-400f, 160f, -20f));
+        Assert.Equal(-400f, VRTabColumn.CardCentre(-400f, 160f, 467f));
 
     [Fact]
     public void NoHeader_KeepsTheCardLevelWithItsRow() =>
-        Assert.Equal(-30f, VRTabColumn.CardCentre(-30f, 160f, float.PositiveInfinity));
+        Assert.Equal(428f, VRTabColumn.CardCentre(428f, 160f, float.PositiveInfinity));
 }
