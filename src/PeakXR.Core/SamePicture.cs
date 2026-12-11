@@ -26,11 +26,6 @@ public static class SamePicture
 
     public static bool Still(float rms) => rms <= StillLimit;
 
-    /// <summary>A <see cref="Judge"/> verdict that judged nothing because the view moved (b57 d1: a screen-edge
-    /// vignette changed by 3.5 between two off reads), so the read is worth taking again.</summary>
-    public static bool Unjudged(string verdict) =>
-        verdict != null && verdict.StartsWith(NotStill, StringComparison.Ordinal);
-
     /// <summary>Null when the picture held; else why not, starting with <see cref="NotStill"/> when it could not be
     /// judged.</summary>
     public static string Judge(in EyeSwapReading reading)

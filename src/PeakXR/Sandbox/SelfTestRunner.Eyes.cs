@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using Peak;
 using PeakXR.Core;
 using PeakXR.Diagnostics;
+using PeakXR.Locomotion;
 using PeakXR.Render;
 using PeakXR.Rig;
 using PeakXR.UI.Common;
@@ -231,13 +232,20 @@ internal sealed partial class SelfTestRunner
     IEnumerator EyesSettled()
     {
         float end = Now + EyeSettleSeconds;
-        while (VRFade.Target > 0f || FadeView.Alpha > FadedAbove || !RigDriver.EyeCalibrated)
+        // The comfort ring too: a step that freezes the world stops the motion that closed it, and it then opens on real
+        // time across the reads (b57: vr.472's off reads 3.5 apart, the eye's edge and corners brightening).
+        while (
+            VRFade.Target > 0f
+            || FadeView.Alpha > FadedAbove
+            || !RigDriver.EyeCalibrated
+            || LocomotionDriver.Intensity > VignetteMesh.HiddenAtOrBelow
+        )
         {
             if (Now > end)
             {
                 Fail(
                     F(
-                        $"the view did not settle in {EyeSettleSeconds:0} s: fade target {VRFade.Target:0.00}, drawn {FadeView.Alpha:0.00}, eye model's first still stand {(RigDriver.EyeCalibrated ? "landed" : "not landed")}"
+                        $"the view did not settle in {EyeSettleSeconds:0} s: fade target {VRFade.Target:0.00}, drawn {FadeView.Alpha:0.00}, eye model's first still stand {(RigDriver.EyeCalibrated ? "landed" : "not landed")}, comfort ring {LocomotionDriver.Intensity:0.000}"
                     )
                 );
                 yield break;

@@ -213,10 +213,6 @@ internal sealed partial class SelfTestRunner
     /// against a 7 of 255 floor right after the freeze).</summary>
     const int SamePictureStillReads = 6;
 
-    /// <summary>Off-on-off cycles taken again when the view moved around the on read, so nothing was judged (b57 d1:
-    /// the beach's screen-edge vignette changed by 3.5 between two off reads while the on read matched by 0.33).</summary>
-    const int SamePictureRetries = 2;
-
     /// <summary>
     /// A render switch that must leave the picture as it was (Core <see cref="SamePicture"/>). Once the view settles,
     /// with the world frozen and the avatar hidden, the eyes are read at <paramref name="off"/> until two reads in a row
@@ -258,128 +254,111 @@ internal sealed partial class SelfTestRunner
         string avatar = HideAvatarFromReads();
         FreezeWorld();
 
-        for (int retries = 0; ; retries++)
+        var before = new EyeImages(2);
+        var offRead = new EyeImages(2);
+        yield return ReadEyes(cam, display, before);
+        yield return ReadEyes(cam, display, offRead);
+        int extraReads = 0;
+        while (
+            ReadsProblem(before, offRead) == null
+            && !StillPair(before, offRead)
+            && extraReads < SamePictureStillReads
+        )
         {
-            var before = new EyeImages(2);
-            var offRead = new EyeImages(2);
-            yield return ReadEyes(cam, display, before);
+            before = offRead;
+            offRead = new EyeImages(2);
             yield return ReadEyes(cam, display, offRead);
-            int extraReads = 0;
-            while (
-                ReadsProblem(before, offRead) == null
-                && !StillPair(before, offRead)
-                && extraReads < SamePictureStillReads
-            )
-            {
-                before = offRead;
-                offRead = new EyeImages(2);
-                yield return ReadEyes(cam, display, offRead);
-                extraReads++;
-            }
-            string problem = ReadsProblem(before, offRead);
-            if (problem != null)
-            {
-                Fail("read with the switch off: " + problem);
-                yield break;
-            }
-            if (!StillPair(before, offRead))
-            {
-                Fail(
+            extraReads++;
+        }
+        string problem = ReadsProblem(before, offRead);
+        if (problem != null)
+        {
+            Fail("read with the switch off: " + problem);
+            yield break;
+        }
+        if (!StillPair(before, offRead))
+        {
+            Fail(
+                F(
+                    $"{SamePicture.NotStill}: {extraReads + 2} off reads, the last two L {EyeImageMatch.Rms(EyeLuma(before, 0), EyeLuma(offRead, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(before, 1), EyeLuma(offRead, 1)):0.00} of 255 apart"
+                )
+            );
+            SavePair(before, shot + "-still-a");
+            SavePair(offRead, shot + "-still-b");
+            yield break;
+        }
+
+        setting.Value = on;
+        yield return Frames(3);
+        begin();
+        var onRead = new EyeImages(2);
+        yield return ReadEyes(cam, display, onRead);
+        var (note, failure, skip) = engaged();
+        setting.Value = off;
+        yield return Frames(3);
+        var after = new EyeImages(2);
+        yield return ReadEyes(cam, display, after);
+        string also = "";
+        if (measured is T value && onRead.Problem == null && skip == null)
+        {
+            setting.Value = value;
+            yield return Frames(3);
+            var extra = new EyeImages(2);
+            yield return ReadEyes(cam, display, extra);
+            also =
+                extra.Problem != null
+                    ? $"; {value}: {extra.Problem}"
+                    : $"; {value} against off L {EyeImageMatch.Rms(EyeLuma(offRead, 0), EyeLuma(extra, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(offRead, 1), EyeLuma(extra, 1)):0.00} of 255";
+        }
+        setting.Value = was;
+        problem = ReadsProblem(offRead, onRead, after);
+        if (problem != null)
+        {
+            Fail("read with the switch on or after it: " + problem);
+            yield break;
+        }
+        if (skip != null)
+        {
+            stepSkip = skip;
+            yield break;
+        }
+        int w = offRead.Width / EyeLumaStep;
+        int h = offRead.Height / EyeLumaStep;
+        var verdicts = new string[2];
+        var text = new StringBuilder();
+        for (int eye = 0; eye < 2; eye++)
+        {
+            var reading = EyeImageMatch.ReadSwap(
+                EyeLuma(onRead, eye),
+                EyeLuma(offRead, eye),
+                EyeLuma(after, eye),
+                w,
+                h,
+                0f,
+                0f
+            );
+            verdicts[eye] = SamePicture.Judge(reading);
+            text.Append(eye == 0 ? "L " : ", R ")
+                .Append(
                     F(
-                        $"{SamePicture.NotStill}: {extraReads + 2} off reads, the last two L {EyeImageMatch.Rms(EyeLuma(before, 0), EyeLuma(offRead, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(before, 1), EyeLuma(offRead, 1)):0.00} of 255 apart"
+                        $"{reading.Rms:0.00} (tile {reading.WorstTile:0.00}, {reading.TilesPastNoise} past noise; off before/after {reading.StillRms:0.00})"
                     )
                 );
-                SavePair(before, shot + "-still-a");
-                SavePair(offRead, shot + "-still-b");
-                yield break;
-            }
-
-            setting.Value = on;
-            yield return Frames(3);
-            begin();
-            var onRead = new EyeImages(2);
-            yield return ReadEyes(cam, display, onRead);
-            var (note, failure, skip) = engaged();
-            setting.Value = off;
-            yield return Frames(3);
-            var after = new EyeImages(2);
-            yield return ReadEyes(cam, display, after);
-            string also = "";
-            if (measured is T value && onRead.Problem == null && skip == null)
-            {
-                setting.Value = value;
-                yield return Frames(3);
-                var extra = new EyeImages(2);
-                yield return ReadEyes(cam, display, extra);
-                also =
-                    extra.Problem != null
-                        ? $"; {value}: {extra.Problem}"
-                        : $"; {value} against off L {EyeImageMatch.Rms(EyeLuma(offRead, 0), EyeLuma(extra, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(offRead, 1), EyeLuma(extra, 1)):0.00} of 255";
-            }
-            setting.Value = was;
-            problem = ReadsProblem(offRead, onRead, after);
-            if (problem != null)
-            {
-                Fail("read with the switch on or after it: " + problem);
-                yield break;
-            }
-            if (skip != null)
-            {
-                stepSkip = skip;
-                yield break;
-            }
-            int w = offRead.Width / EyeLumaStep;
-            int h = offRead.Height / EyeLumaStep;
-            var verdicts = new string[2];
-            var text = new StringBuilder();
-            for (int eye = 0; eye < 2; eye++)
-            {
-                var reading = EyeImageMatch.ReadSwap(
-                    EyeLuma(onRead, eye),
-                    EyeLuma(offRead, eye),
-                    EyeLuma(after, eye),
-                    w,
-                    h,
-                    0f,
-                    0f
-                );
-                verdicts[eye] = SamePicture.Judge(reading);
-                text.Append(eye == 0 ? "L " : ", R ")
-                    .Append(
-                        F(
-                            $"{reading.Rms:0.00} (tile {reading.WorstTile:0.00}, {reading.TilesPastNoise} past noise; off before/after {reading.StillRms:0.00})"
-                        )
-                    );
-            }
-            if (
-                (SamePicture.Unjudged(verdicts[0]) || SamePicture.Unjudged(verdicts[1]))
-                // A change one eye or engaged() already proved fails now; only a cycle with nothing judged runs again.
-                && (verdicts[0] == null || SamePicture.Unjudged(verdicts[0]))
-                && (verdicts[1] == null || SamePicture.Unjudged(verdicts[1]))
-                && failure == null
-                && retries < SamePictureRetries
-            )
-            {
-                setting.Value = off;
-                yield return Frames(3);
-                continue;
-            }
-            stepNote = F(
-                $"{avatar}; {extraReads + 2} off reads to still; {on} against off {text} of 255{also}; {note}; {retries} cycle(s) taken again after the view moved"
-            );
-            if (failure != null)
-                Fail(failure);
-            string changed = verdicts[0] != null ? "L: " + verdicts[0] : null;
-            if (verdicts[1] != null)
-                changed = (changed != null ? changed + "; " : "") + "R: " + verdicts[1];
-            if (changed != null)
-            {
-                Fail($"{setting.Definition.Key}: {changed}");
-                SavePair(offRead, shot + "-off");
-                SavePair(onRead, shot + "-on");
-                SavePair(after, shot + "-after");
-            }
-            yield break;
+        }
+        stepNote = F(
+            $"{avatar}; {extraReads + 2} off reads to still; {on} against off {text} of 255{also}; {note}"
+        );
+        if (failure != null)
+            Fail(failure);
+        string changed = verdicts[0] != null ? "L: " + verdicts[0] : null;
+        if (verdicts[1] != null)
+            changed = (changed != null ? changed + "; " : "") + "R: " + verdicts[1];
+        if (changed != null)
+        {
+            Fail($"{setting.Definition.Key}: {changed}");
+            SavePair(offRead, shot + "-off");
+            SavePair(onRead, shot + "-on");
+            SavePair(after, shot + "-after");
         }
     }
 

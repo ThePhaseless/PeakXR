@@ -28,11 +28,14 @@ internal sealed class VignetteMesh
     private Transform parent;
     private float shownAngle = -1f;
 
+    /// <summary>Closing at or under which the ring is not drawn (also the eye self-tests' settle gate).</summary>
+    internal const float HiddenAtOrBelow = 0.005f;
+
     /// <param name="head">Head-locked transform (the stereo camera's).</param>
     /// <param name="intensity">0 = hidden, 1 = closed to <see cref="VignetteShape.ClosedAngle"/>.</param>
     public void Show(Transform head, float intensity)
     {
-        bool visible = head != null && intensity > 0.005f;
+        bool visible = head != null && intensity > HiddenAtOrBelow;
         if (!visible)
         {
             if (go != null && go.activeSelf)
