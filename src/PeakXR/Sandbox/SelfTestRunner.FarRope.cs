@@ -83,7 +83,7 @@ internal sealed partial class SelfTestRunner
         // it only now and then: 1 in 3 runs alone never hovered it in 3 s, or lost it in the 0.3 s before the
         // fist (#321).
         // HeadFrame's forward is in tracking space; the segments are in the world, where the rig's origin is turned.
-        var aim = AimRopeSegment(rig.Origin.TransformDirection(forward));
+        var aim = AimRopeSegment(Flat(rig.Origin.TransformDirection(forward)));
         if (aim == null)
         {
             SetupSkip(

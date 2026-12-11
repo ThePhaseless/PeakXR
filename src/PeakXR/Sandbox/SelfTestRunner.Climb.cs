@@ -1359,7 +1359,7 @@ internal sealed partial class SelfTestRunner
                 continue;
             }
             // At the body's centre over the stand, where the game asks (WindChillZone.cs:135).
-            wind += CalmWind(feet + Vector3.up);
+            wind += CalmWind(feet + Vector3.up, wind);
             ledge.transform.SetPositionAndRotation(feet + Vector3.down * 0.1f, Quaternion.identity);
             ledge.SetActive(true);
             Physics.SyncTransforms();
@@ -1392,19 +1392,22 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Switches off, until the step's <see cref="Restoring"/>, each game wind zone (<c>WindChillZone</c>) over
-    /// <paramref name="at"/> not already off, and names them (empty with none). Its wind turns on and off at random
-    /// (WindChillZone.cs:153-161) and pushed a body standing on the 2 m vine ledge off it within 0.6 s on all three
-    /// tries, along (±0.97, 0, 0.24) as
-    /// RandomWindDirection gives (WindChillZone.cs:259-262; #142, b58 and 2026-11-16). A disabled zone sends no push
-    /// (FixedUpdate) and drops its wind (OnDisable, :148-151). Offline only: online the master's zone switches the
-    /// wind for every player, so there it stays on and is named.
+    /// <paramref name="at"/> not already off or named in <paramref name="named"/>, and names them (empty with none). Its
+    /// wind turns on and off at random (WindChillZone.cs:153-161) and pushed a body standing on the 2 m vine ledge off
+    /// it within 0.6 s on all three tries, along (±0.97, 0, 0.24) as RandomWindDirection gives (WindChillZone.cs:259-262;
+    /// #142, b58 and 2026-11-16). A disabled zone sends no push (FixedUpdate) and drops its wind (OnDisable, :148-151).
+    /// Offline only: online the master's zone switches the wind for every player, so there it stays on and is named.
     /// </summary>
-    string CalmWind(Vector3 at)
+    string CalmWind(Vector3 at, string named)
     {
         string note = "";
         foreach (var zone in FindObjectsByType<WindChillZone>(FindObjectsSortMode.None))
         {
-            if (!zone.enabled || !zone.windZoneBounds.Contains(at))
+            if (
+                !zone.enabled
+                || !zone.windZoneBounds.Contains(at)
+                || named.Contains(zone.name, StringComparison.Ordinal)
+            )
                 continue;
             if (!PhotonNetwork.OfflineMode)
             {
