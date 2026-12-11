@@ -58,7 +58,11 @@ internal sealed partial class SelfTestRunner
         // #275: the pass as a card in the free hand, boarded on the kiosk's card pad (the kiosk's start stubbed).
         yield return ScreenHandStep("vr.623-pass-card", 45f, PassCardStep());
         EndCardStep();
+        yield return ScreenHandStep("vr.623b-pass-card-right", 45f, Right(PassCardStep()));
+        EndCardStep();
         yield return ScreenHandStep("vr.624-pass-card-deny", 30f, PassCardDenyStep());
+        EndCardStep();
+        yield return ScreenHandStep("vr.624b-pass-card-deny-right", 30f, Right(PassCardDenyStep()));
         EndCardStep();
         yield return WarpBack();
         yield return VRStep("vr.72-keyboard", 10f, KeyboardShot());
