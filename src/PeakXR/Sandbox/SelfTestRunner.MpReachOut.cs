@@ -135,11 +135,13 @@ internal sealed partial class SelfTestRunner
     IEnumerator ReachOutArmed(bool left, Func<Vector3> world) =>
         ReachOutHold(left, world, 0.95f, ReachOut.Dwell + 0.1f);
 
-    /// <summary>After a grip that must not reach: no Extension claim, no reach for 0.5 s, no catch.</summary>
-    IEnumerator ReachOutNoCatch(bool left, string what)
+    /// <summary>After a grip that must not reach: no Extension claim, no reach for 0.5 s, no catch. With
+    /// <paramref name="claimed"/> the reach-out claimed the press on purpose and refused it itself (HandsFull), so only
+    /// the no-reach part counts.</summary>
+    IEnumerator ReachOutNoCatch(bool left, string what, bool claimed = false)
     {
         var c = Character.localCharacter;
-        if (PhysicalInteraction.HandAction(left) == GripPressAction.Extension)
+        if (!claimed && PhysicalInteraction.HandAction(left) == GripPressAction.Extension)
         {
             Fail($"{what}: an extension took the grip");
             yield break;
@@ -373,9 +375,126 @@ internal sealed partial class SelfTestRunner
             if (stepOk)
                 stepNote = "free hand refused HandsFull: " + cueNote;
         }
+        if (stepOk)
+        {
+            yield return ReachOutOpen(free);
+            yield return ReachOutCompassInPath(free, host);
+        }
         EndGlance();
         yield return ReachOutOpen(free);
         yield return FreeHands();
+    }
+
+    /// <summary>
+    /// vr.423's #149 phase: the held Compass brought into the reaching arm's path, its second grip inside
+    /// <see cref="TwoHandPose.SecondGripReach"/> of the reaching hand but outside the tight grab radius. The armed
+    /// reach-out must stay armed and take the press (Extension, refused HandsFull) instead of the second grip.
+    /// Mutant: drop <c>&amp;&amp; !reachWins</c> at src/PeakXR.Core/GripIntent.cs:222 and the press reads SecondHand,
+    /// or the preview's second grip makes the hand busy and drops the armed pick (SocialHands.cs:775-780).
+    /// </summary>
+    IEnumerator ReachOutCompassInPath(bool free, Character host)
+    {
+        var c = Character.localCharacter;
+        var item = c.data.currentItem;
+        var info = new ItemHoldInfo();
+        if (
+            item == null
+            || !item.name.StartsWith(MpPlainItem, StringComparison.Ordinal)
+            || !info.Bind(item)
+            || !ItemHoldTable.AcceptsSecondHand(info.Profile.Handedness, !item.rightHandOnly)
+            || !info.SecondLineWorld(!free, out _, out _)
+        )
+        {
+            Fail(
+                "staging: #149 phase needs a held Compass with a second grip, held "
+                    + (item != null ? item.name : "nothing")
+            );
+            yield break;
+        }
+        var rig = VRRig.Instance;
+        float grab = InteractConfig.Instance.GrabRadius;
+        bool touch = Script(free).TriggerTouch;
+        bool thumb = Script(free).ThumbrestTouch;
+        // A finger on the trigger and a thumb on the rest: not pointing, so aimsElsewhere cannot hide the second grip
+        // from the mutant (GripIntent.cs:201).
+        Script(free).TriggerTouch = true;
+        Script(free).ThumbrestTouch = true;
+        try
+        {
+            yield return ReachOutArmed(free, () => host.Center);
+            for (float end = Now + 0.5f; Now < end; )
+            {
+                ReachOutPose(free, host.Center, 0.95f);
+                var pf = rig.Hand(free).position;
+                info.SecondLineWorld(!free, out var a, out var b);
+                var q = NearestOnSegment(pf, a, b);
+                // Beside the arm line on the holding hand's side, where the Compass would swing in.
+                var side = Vector3.Cross(Vector3.up, Flat(host.Center - pf)) * (free ? 1f : -1f);
+                var move = Vector3.ClampMagnitude(pf + side * 0.18f - q, 0.05f);
+                Script(!free).Position += rig.Origin.InverseTransformVector(move);
+                yield return null;
+            }
+            ReachOutPose(free, host.Center, 0.95f);
+            float d = SecondGripFromHand();
+            float near = grab + 0.02f;
+            float far = TwoHandPose.SecondGripReach - 0.02f;
+            if (d <= near || d >= far)
+            {
+                Fail(
+                    F(
+                        $"staging: Compass second grip {d:0.00} m from the reaching hand, want {near:0.00}-{far:0.00}"
+                    )
+                );
+                yield break;
+            }
+            if (GripIntent.IsPointing(LocalAvatar.ControllerCurls(free)))
+            {
+                Fail("staging: the reaching hand reads as pointing");
+                yield break;
+            }
+            if (!SocialHands.Instance.ReachOutArmed(free))
+            {
+                Fail(
+                    "#149: the Compass in the path dropped the armed reach ("
+                        + PhysicalInteraction.PreviewNote(free)
+                        + ")"
+                );
+                yield break;
+            }
+            float mark = CueMark();
+            yield return GripTo(free, 1f, 0.1f);
+            var action = PhysicalInteraction.HandAction(free);
+            if (action != GripPressAction.Extension)
+            {
+                Fail($"#149: the press read {action}, not the reach-out");
+                yield break;
+            }
+            if (LocalHold.TwoHand)
+            {
+                Fail("#149: the reaching hand joined the Compass two-handed");
+                yield break;
+            }
+            yield return ExpectCue(free, DenyReason.HandsFull, mark);
+            if (!stepOk)
+                yield break;
+            yield return ReachOutNoCatch(free, "#149 Compass in the path", claimed: true);
+            if (stepOk)
+                stepNote += F(
+                    $"; #149: Compass second grip {d:0.00} m from the reaching hand, Extension, HandsFull"
+                );
+        }
+        finally
+        {
+            Script(free).TriggerTouch = touch;
+            Script(free).ThumbrestTouch = thumb;
+        }
+
+        float SecondGripFromHand()
+        {
+            var pf = rig.Hand(free).position;
+            info.SecondLineWorld(!free, out var a, out var b);
+            return Vector3.Distance(pf, NearestOnSegment(pf, a, b));
+        }
     }
 
     /// <summary>vr.424-reach-out-far: the full gesture at the webbed host 3 m away, then a slow squeeze (0.45 s from
