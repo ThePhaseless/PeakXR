@@ -30,7 +30,7 @@ public sealed class WeldGate
 
     /// <summary>How long the arm must stay out of reach before the weld lets go, seconds: a stuck arm, not one catching
     /// up with a fast swing or a jump of the controller (mp31: 0.2 s let the passport flap while standing). The ghost
-    /// hand shows the real hand meanwhile.</summary>
+    /// hand shows the real hand meanwhile. After a keep, see <see cref="KeptQuiet"/>.</summary>
     public float ReleaseHold = 0.9f;
 
     /// <summary>The hold when terrain lies between the shoulder and the controller: stuck at once.</summary>
@@ -56,10 +56,21 @@ public sealed class WeldGate
     /// the limit keeps through <c>blocked</c> (#124).</summary>
     public float KeepLag => Release + ItemFollow.SnapGap;
 
+    /// <summary>How long a hand may stay within <see cref="KeepLag"/> with the world off its item before it lets go,
+    /// once it has been past <see cref="Release"/> for <see cref="ReleaseHold"/>, its time on a keep included, seconds.
+    /// The arm's limit lingers 0.3 s after the last held-back tick and a freed arm gets 0.2 s to close in; a probe
+    /// drops out for up to 0.16 s on an item a wall still holds. Left to a hold started again at the keep's end, a
+    /// torch jammed on a cannon stayed welded: the arm's push moved the body back, the lag fell under
+    /// <see cref="Release"/> as the shortfall grew, and the torch stayed 0.25-0.28 m off its place (#193). A hand
+    /// farther off has the hold's own 0.9 s to swing in (vr.246's wind-down, 0.9 m off).</summary>
+    public float KeptQuiet = 0.5f;
+
     private float timer;
     private float settle;
     private float still;
     private float best = float.PositiveInfinity;
+    private float off;
+    private float clear = float.PositiveInfinity;
 
     public bool Released { get; private set; }
 
@@ -72,7 +83,9 @@ public sealed class WeldGate
     /// <param name="itemBlocked">The world holds the item itself back from where its controller puts it (a wall the
     /// walk presses it on, #17): a free carry could not get it there either, and a snap would put it inside the wall.
     /// Up to <see cref="KeepLag"/>, or past it with <paramref name="blocked"/> or <paramref name="placeBlocked"/>, the
-    /// weld does not let go of it and a free item rejoins its hand; the ghost hand shows the controller.</param>
+    /// weld does not let go of it and a free item rejoins its hand; the ghost hand shows the controller. Once it has
+    /// been false for <see cref="KeptQuiet"/> with the hand within <see cref="KeepLag"/>, the hand's time on the keep
+    /// counts toward the hold.</param>
     /// <param name="placeBlocked">Where the item goes is shut off: terrain between the shoulder and the item's place,
     /// or another player's body in the sweep (#124, #119).</param>
     /// <param name="inside">The free item is inside a closed shape (the held-back probe's inside read), or a warp left
@@ -109,6 +122,10 @@ public sealed class WeldGate
             ? kept || (lag < Rejoin && itemLag < Release)
             : !kept && settle <= 0f && lag > Release;
         timer = toward ? timer + dt : 0f;
+        // The welded hand's whole time past Release, kept or not, and its time in the keep's band with the world off
+        // the item.
+        off = !Released && settle <= 0f && lag > Release ? off + dt : 0f;
+        clear = itemBlocked || lag > KeepLag ? 0f : clear + dt;
         if (Released && lag < Release && itemLag < Release)
         {
             if (lag < best - SettledStep)
@@ -132,10 +149,12 @@ public sealed class WeldGate
                     : ReleaseHold
                 )
             || still >= SettledHold
+            || (off >= ReleaseHold && clear >= KeptQuiet)
         )
         {
             Released = !Released;
             timer = 0f;
+            off = 0f;
             still = 0f;
             best = float.PositiveInfinity;
             if (!Released)
@@ -165,6 +184,8 @@ public sealed class WeldGate
         settle = 0f;
         still = 0f;
         best = float.PositiveInfinity;
+        off = 0f;
+        clear = float.PositiveInfinity;
     }
 
     /// <summary>Hands the item to the free carry now, as a release would; the rejoin rules weld it again once it has
@@ -176,6 +197,8 @@ public sealed class WeldGate
         settle = 0f;
         still = 0f;
         best = float.PositiveInfinity;
+        off = 0f;
+        clear = float.PositiveInfinity;
     }
 
     /// <summary>How far a straight arm of <paramref name="armLength"/> from <paramref name="shoulder"/> falls short of
