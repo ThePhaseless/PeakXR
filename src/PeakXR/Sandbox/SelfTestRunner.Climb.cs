@@ -2231,7 +2231,9 @@ internal sealed partial class SelfTestRunner
         }
 
         // The lowest hand: the controller on the real floor over the Frisbee's near half, a resting fist that does not
-        // point, so neither the hand's reach nor a pointed pick could take it.
+        // point, so neither the hand's reach nor a pointed pick could take it. Aimed at the sky: the pointed pick walks
+        // the aim whatever the fingers (PointPickup.Walk), and SetHand's aim from the head ran down onto the Frisbee
+        // (b55 h2: a pointed glow on it).
         var over = slabCentre + outward * (nearDist + 0.10f);
         Script(false).TriggerTouch = true;
         Script(false).ThumbrestTouch = true;
@@ -2239,7 +2241,12 @@ internal sealed partial class SelfTestRunner
         var low = rig.Origin.InverseTransformPoint(over);
         low.y = realFloor;
         SetHand(false, low);
-        yield return Wait(0.3f);
+        for (float until = Now + 0.3f; Now < until; )
+        {
+            yield return null;
+            AimHand(rig, false, rig.RightHand.position + Vector3.up);
+        }
+        yield return null;
         float handGap = rig.RightHand.position.y - b.max.y;
         float grab = Interact.InteractConfig.Instance.GrabRadius;
         if (handGap <= grab + 0.02f)
