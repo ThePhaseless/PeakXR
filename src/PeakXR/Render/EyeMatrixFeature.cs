@@ -58,6 +58,7 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
         if (!renderingData.cameraData.xr.enabled)
             return;
         renderer.EnqueuePass(pass);
+        renderer.EnqueuePass(HiddenAreaMask.Pass);
         if (!LeanPrepass.Engaged)
             return;
         earlyDepth.renderPassEvent =

@@ -384,13 +384,15 @@ sealed class XRBootstrapDriver : MonoBehaviour
     static void ConfigureStereo()
     {
         // The game build has no XR occlusion-mesh or mirror shaders (stripped by URP, stack.md section 4):
-        // turn the visibility mesh off and let rig.camera draw the desktop mirror itself. API:
+        // keep URP's visibility and occlusion mesh draws off and let rig.camera draw the desktop mirror itself.
+        // Render.HiddenAreaMask draws the runtime's occlusion mesh with a shader the build has, so the mesh is
+        // asked for only while it is on. API:
         // https://docs.unity3d.com/Packages/com.unity.render-pipelines.core@17.0/api/UnityEngine.Rendering.XRSRPSettings.html
         // and https://docs.unity3d.com/6000.3/Documentation/ScriptReference/XR.XRSettings.html
         XRSRPSettings.useVisibilityMesh = false;
         XRSRPSettings.occlusionMeshScale = 0f;
         XRSRPSettings.mirrorViewMode = XRMirrorViewBlitMode.None;
-        XRSettings.useOcclusionMesh = false;
+        HiddenAreaMask.ApplyDisplay();
     }
 
     static void WarnGraphicsApi()

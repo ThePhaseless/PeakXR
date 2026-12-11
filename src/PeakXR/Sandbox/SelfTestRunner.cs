@@ -303,6 +303,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 yield return EyeStep("vr.472-shared-shadow-map", 50f, SharedShadowMapStep());
                 yield return EyeStep("vr.473-lean-prepass", 60f, LeanPrepassStep());
                 yield return EyeStep("vr.476-idle-passes", 50f, IdlePassesStep());
+                yield return EyeStep("vr.477-hidden-area", 60f, HiddenAreaStep());
                 yield return EyeStep("vr.480-eye-overlays", 70f, EyeOverlaysStep());
                 yield return EyeStep("vr.481-eye-mono-diff", 65f, EyeMonoDiffStep());
                 yield return EyeStep("vr.482-eye-effects", 140f, EyeEffectsStep());

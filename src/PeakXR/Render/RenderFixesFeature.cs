@@ -288,6 +288,7 @@ public sealed class RenderFixesFeature : Feature
         // Off was the default while #6's rig A/B was pending; it showed a gain with the same picture.
         ConfigMigration.FromOldDefault(LeanPrepass.Setting, LeanPrepass.Mode.Off);
         IdlePasses.Bind(section);
+        HiddenAreaMask.Bind(section);
         EyeLockedOverlays = Plugin.Settings.Bind(
             section,
             "EyeLockedOverlays",

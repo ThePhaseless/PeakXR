@@ -131,6 +131,7 @@ public class SettingSweepTests
     [InlineData("Render", "SharedShadowMap")]
     [InlineData("Render", "LeanPrepass")]
     [InlineData("Render", "SkipIdlePasses")]
+    [InlineData("Render", "HiddenAreaMask")]
     [InlineData("Camera", "DesktopMirror")]
     public void KeptTesterValuesAreSweptButNotPinned(string section, string key)
     {

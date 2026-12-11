@@ -687,8 +687,8 @@ internal sealed class ReachGhost : MonoBehaviour
     private const float FlatAlpha = 0.3f;
 
     /// <summary>The twin's material: writes depth and no colour. Null without URP/Unlit (the UI shaders have no
-    /// depth write to switch on).</summary>
-    private static Material DepthMaterial() =>
+    /// depth write to switch on). Also Render.HiddenAreaMask's.</summary>
+    internal static Material DepthMaterial() =>
         Shader.Find("Universal Render Pipeline/Unlit") != null
             ? Unlit(RenderQueue, depthOnly: true, CullMode.Off)
             : null;

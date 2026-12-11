@@ -66,6 +66,7 @@ public static class SettingSweep
             case "SharedShadowMap":
             case "LeanPrepass":
             case "SkipIdlePasses":
+            case "HiddenAreaMask":
                 return "a #6 frame-rate switch under test";
             default:
                 return null;

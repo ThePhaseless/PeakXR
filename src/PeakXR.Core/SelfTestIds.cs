@@ -320,6 +320,7 @@ public static class SelfTestIds
         "vr.473-lean-prepass",
         "vr.474-frame-census",
         "vr.476-idle-passes",
+        "vr.477-hidden-area",
         "vr.471-fallback-exclusive",
         "vr.530-foveation-state",
         "vr.480-eye-overlays",

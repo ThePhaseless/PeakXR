@@ -231,7 +231,8 @@ internal sealed partial class SelfTestRunner
         bool available,
         string shot,
         Action begin,
-        Func<(string Note, string Failure, string Skip)> engaged
+        Func<(string Note, string Failure, string Skip)> engaged,
+        Func<EyeImages, int, bool, HiddenCells> hidden = null
     )
     {
         if (!EyesReady(out var cam, out var display))
@@ -328,20 +329,20 @@ internal sealed partial class SelfTestRunner
         var text = new StringBuilder();
         for (int eye = 0; eye < 2; eye++)
         {
-            var reading = EyeImageMatch.ReadSwap(
-                EyeLuma(onRead, eye),
-                EyeLuma(offRead, eye),
-                EyeLuma(after, eye),
-                w,
-                h,
-                0f,
-                0f
-            );
-            verdicts[eye] = SamePicture.Judge(reading);
+            var onLuma = EyeLuma(onRead, eye);
+            var offLuma = EyeLuma(offRead, eye);
+            var afterLuma = EyeLuma(after, eye);
+            string maskNote = null;
+            string masked =
+                hidden != null
+                    ? LeaveOutHidden(hidden, offRead, eye, onLuma, offLuma, afterLuma, out maskNote)
+                    : null;
+            var reading = EyeImageMatch.ReadSwap(onLuma, offLuma, afterLuma, w, h, 0f, 0f);
+            verdicts[eye] = masked ?? SamePicture.Judge(reading);
             text.Append(eye == 0 ? "L " : ", R ")
                 .Append(
                     F(
-                        $"{reading.Rms:0.00} (tile {reading.WorstTile:0.00}, {reading.TilesPastNoise} past noise; off before/after {reading.StillRms:0.00})"
+                        $"{reading.Rms:0.00} (tile {reading.WorstTile:0.00}, {reading.TilesPastNoise} past noise; off before/after {reading.StillRms:0.00}{maskNote})"
                     )
                 );
         }
@@ -360,6 +361,155 @@ internal sealed partial class SelfTestRunner
             SavePair(onRead, shot + "-on");
             SavePair(after, shot + "-after");
         }
+    }
+
+    /// <summary>Boxed luma cells a switch may change because the lens never shows them (vr.477): any part of the cell
+    /// (<see cref="Touched"/>) or all of it (<see cref="Covered"/>).</summary>
+    private sealed class HiddenCells
+    {
+        public bool[] Touched;
+        public bool[] Covered;
+    }
+
+    /// <summary>
+    /// For <see cref="SamePictureStep"/>: takes the cells <paramref name="hidden"/> names out of the judgement
+    /// (Core <see cref="HiddenArea.Neutralize"/>), with the read's rows in the order <see cref="ShotWriter.TopRowFirst"/>
+    /// gives. Null, or why not: the cells the switch covers must change by more than 2 of 255 and three times what the
+    /// frozen view moved there between the off reads, and the same cells read in the other row order (the control) must
+    /// not change clearly more, which a mask drawn or read upside down would. On a mask the same both ways up the two
+    /// read the same. <paramref name="note"/> gives the numbers.
+    /// </summary>
+    static string LeaveOutHidden(
+        Func<EyeImages, int, bool, HiddenCells> hidden,
+        EyeImages read,
+        int eye,
+        float[] on,
+        float[] off,
+        float[] after,
+        out string note
+    )
+    {
+        note = null;
+        bool top = ShotWriter.TopRowFirst;
+        var cells = hidden(read, eye, top);
+        var control = hidden(read, eye, !top);
+        if (cells == null || control == null)
+            return null;
+        float changed = HiddenArea.MeanChange(on, off, cells.Covered);
+        float mirrored = HiddenArea.MeanChange(on, off, control.Covered);
+        float still = HiddenArea.MeanChange(after, off, cells.Covered);
+        HiddenArea.Neutralize(on, after, off, cells.Touched);
+        note = F(
+            $"; hidden cells changed {changed:0.0}, still {still:0.0}, the same read upside down {mirrored:0.0}"
+        );
+        if (Array.IndexOf(cells.Covered, true) < 0)
+        {
+            note += "; no cell fully hidden: where it landed is not judged";
+            return null;
+        }
+        if (changed <= Mathf.Max(2f, 3f * still))
+            return F($"the mask left the cells it covers as they were ({changed:0.0} of 255)");
+        return mirrored > 1.25f * changed + 1f
+            ? F(
+                $"the mask landed upside down: its cells changed {changed:0.0}, the same read upside down {mirrored:0.0}"
+            )
+            : null;
+    }
+
+    /// <summary>vr.477 (#6): <see cref="HiddenAreaMask"/> keeps each eye from drawing the corners its lens never
+    /// shows; see <see cref="SamePictureStep"/>, judged only over the cells the mask does not reach
+    /// (<see cref="LeaveOutHidden"/>). SKIP when the runtime gives no mesh. FAIL when an eye's mesh was refused (it
+    /// covers the eye's axis) or never drew.</summary>
+    IEnumerator HiddenAreaStep()
+    {
+        int drawn0 = 0;
+        int noMesh0 = 0;
+        // Whether the runtime gives the mesh with the switch as the run started (see the docs' rig steps).
+        int seen0 = HiddenAreaMask.MeshSeen;
+        int missing0 = HiddenAreaMask.MeshMissing;
+        yield return Frames(3);
+        string atStart = F(
+            $"with the switch {(HiddenAreaMask.Setting.Value ? "on" : "off")} the runtime gave a mesh in {HiddenAreaMask.MeshSeen - seen0} of {HiddenAreaMask.MeshSeen - seen0 + HiddenAreaMask.MeshMissing - missing0} eye passes"
+        );
+        yield return SamePictureStep(
+            HiddenAreaMask.Setting,
+            false,
+            true,
+            null,
+            true,
+            "vr-477",
+            () =>
+            {
+                drawn0 = HiddenAreaMask.Drawn;
+                noMesh0 = HiddenAreaMask.NoMesh;
+            },
+            () =>
+            {
+                int drawn = HiddenAreaMask.Drawn - drawn0;
+                int noMesh = HiddenAreaMask.NoMesh - noMesh0;
+                if (HiddenAreaMask.Problem != null)
+                    return (null, HiddenAreaMask.Problem, null);
+                if (drawn == 0 && noMesh > 0)
+                    return (
+                        null,
+                        null,
+                        $"the runtime gave no hidden-area mesh in {noMesh} eye passes; {atStart}"
+                    );
+                var text = new StringBuilder(atStart).Append("; ");
+                string failure = null;
+                for (int eye = 0; eye < 2; eye++)
+                {
+                    var e = HiddenAreaMask.Eyes[eye];
+                    text.Append(eye == 0 ? "L " : ", R ")
+                        .Append(
+                            F(
+                                $"{e.SourceVertices} vertices, {(e.Triangles?.Length ?? 0) / 3} triangles, {e.Fraction * 100f:0.0}% hidden, hole ({e.Hole.x:0.000}, {e.Hole.y:0.000}) axis ({e.Axis.x:0.000}, {e.Axis.y:0.000})"
+                            )
+                        );
+                    if (e.Refused != null)
+                        failure ??= $"{(eye == 0 ? "left" : "right")} mask not drawn: {e.Refused}";
+                }
+                text.Append(
+                    F(
+                        $"; mask drawn in {drawn} eye passes, built {HiddenAreaMask.Builds} times so far"
+                    )
+                );
+                if (drawn == 0)
+                    failure ??= "the mask never drew";
+                return (text.ToString(), failure, null);
+            },
+            HiddenAreaCellsOf
+        );
+    }
+
+    /// <summary>The cells eye <paramref name="eye"/>'s mask reaches in <paramref name="read"/>, or null without a
+    /// built mask.</summary>
+    static HiddenCells HiddenAreaCellsOf(EyeImages read, int eye, bool rowsFromTop)
+    {
+        var e = HiddenAreaMask.Eyes[eye];
+        if (e.U == null || e.Refused != null)
+            return null;
+        int w = read.Width / EyeLumaStep;
+        int h = read.Height / EyeLumaStep;
+        var cells = new HiddenCells { Touched = new bool[w * h], Covered = new bool[w * h] };
+        var view = read.Viewports[eye];
+        HiddenArea.Cells(
+            e.U,
+            e.V,
+            e.Triangles,
+            w,
+            h,
+            EyeLumaStep,
+            view.x,
+            view.y,
+            view.width,
+            view.height,
+            read.Height,
+            rowsFromTop,
+            cells.Touched,
+            cells.Covered
+        );
+        return cells;
     }
 
     /// <summary>Two reads of the frozen view that agree in both eyes (<see cref="SamePicture.Still"/>).</summary>
