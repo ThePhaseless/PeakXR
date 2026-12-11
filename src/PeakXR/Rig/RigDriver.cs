@@ -2490,9 +2490,9 @@ internal sealed class RigDriver : MonoBehaviour
     {
         var feet = FeetMid(c);
         var drift = pivotDrift.Update(
-            new System.Numerics.Vector2(PivotDrawn.x, PivotDrawn.z),
             new System.Numerics.Vector2(feet.x, feet.z),
             viewHeight.Holding,
+            RigMath.MovesTheFeet(false, Time.time - AvatarPatches.BodyFacing.LastPieceAt),
             StanceWalking
         );
         groundY = Physics.Raycast(
