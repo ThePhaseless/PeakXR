@@ -402,18 +402,22 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The label's text component, for the self-test to measure its angular size.</summary>
     public static TMP_Text Label => instance != null ? instance.label : null;
 
-    /// <summary>A refusal or notice cue (its ring, glyph, edge copy and label) drawn this frame, for the self-test's eye
-    /// reads: it fades on real time and reads as a change between two reads (#320). <paramref name="what"/> names it.</summary>
-    public static bool CueDrawn(out string what)
+    /// <summary>A refusal cue, or a notice shown as one (<see cref="Affordance.Inform"/>: its ring, glyph, edge copy and
+    /// label), drawn this frame, for the self-test's eye reads: it fades on real time and reads as a change between two
+    /// reads (#320). Hover and grip rings are not counted. <paramref name="reason"/> and <paramref name="text"/> (its
+    /// label text in place of the reason's, or null) name it.</summary>
+    public static bool CueDrawn(out DenyReason reason, out string text)
     {
-        what = null;
+        reason = default;
+        text = null;
         var self = instance;
         if (self == null || !self.built || !Affordance.Enabled)
             return false;
         foreach (var d in self.denials)
             if (d.Alpha > 0.001f) // PoseCue's own threshold
             {
-                what = d.Text ?? d.Reason.ToString();
+                reason = d.Reason;
+                text = d.Text;
                 return true;
             }
         return false;

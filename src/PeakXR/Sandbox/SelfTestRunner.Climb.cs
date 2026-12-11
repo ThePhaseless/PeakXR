@@ -1329,7 +1329,7 @@ internal sealed partial class SelfTestRunner
         yield return ToVine(warp: false);
         if (testVine == null)
             yield break;
-        string wind = CalmWind(testVine.GetPosition(0.5f, 1, 1) + Vector3.down * 2f);
+        string wind = "";
         var marker = new GameObject("PeakXR_TestVineSpot").transform;
         OnRestore(() => UnityEngine.Object.Destroy(marker.gameObject));
         var ledge = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -1358,6 +1358,8 @@ internal sealed partial class SelfTestRunner
                 tried += F($"{along:0.0} along it: no room at {feet}; ");
                 continue;
             }
+            // At the body's centre over the stand, where the game asks (WindChillZone.cs:135).
+            wind += CalmWind(feet + Vector3.up);
             ledge.transform.SetPositionAndRotation(feet + Vector3.down * 0.1f, Quaternion.identity);
             ledge.SetActive(true);
             Physics.SyncTransforms();
@@ -1372,7 +1374,7 @@ internal sealed partial class SelfTestRunner
                 vineSpot = marker;
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {standLift:0.00} m; {wind}"
+                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {standLift:0.00} m; {(wind.Length > 0 ? wind : "no wind zone over the stand")}"
                     )
                 );
                 yield break;
@@ -1381,13 +1383,18 @@ internal sealed partial class SelfTestRunner
                 $"{along:0.0} along it: the body settled {off:0.00} m off {feet}, lift {standLift:0.00} m; "
             );
         }
-        Fail("setup: no stand under the vine held: " + tried + wind);
+        Fail(
+            "setup: no stand under the vine held: "
+                + tried
+                + (wind.Length > 0 ? wind : "no wind zone over the stands")
+        );
     }
 
     /// <summary>
     /// Switches off, until the step's <see cref="Restoring"/>, each game wind zone (<c>WindChillZone</c>) over
-    /// <paramref name="at"/>, and names them. Its wind turns on and off at random (WindChillZone.cs:153-161) and pushed
-    /// a body standing on the 2 m vine ledge off it within 0.6 s on all three tries, along (±0.97, 0, 0.24) as
+    /// <paramref name="at"/> not already off, and names them (empty with none). Its wind turns on and off at random
+    /// (WindChillZone.cs:153-161) and pushed a body standing on the 2 m vine ledge off it within 0.6 s on all three
+    /// tries, along (±0.97, 0, 0.24) as
     /// RandomWindDirection gives (WindChillZone.cs:259-262; #142, b58 and 2026-11-16). A disabled zone sends no push
     /// (FixedUpdate) and drops its wind (OnDisable, :148-151). Offline only: online the master's zone switches the
     /// wind for every player, so there it stays on and is named.
@@ -1412,7 +1419,7 @@ internal sealed partial class SelfTestRunner
                     zone.enabled = true;
             });
         }
-        return note.Length > 0 ? note : "no wind zone over the stand; ";
+        return note;
     }
 
     /// <summary>

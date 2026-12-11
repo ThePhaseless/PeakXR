@@ -444,12 +444,12 @@ internal sealed partial class SelfTestRunner
                 fadedAt = FadeView.Alpha;
                 return;
             }
-            if (!faded && AffordanceRuntime.CueDrawn(out var cue))
+            if (!faded && AffordanceRuntime.CueDrawn(out var reason, out var text))
             {
                 if (cueSince < 0f)
                 {
                     cueSince = Time.unscaledTime;
-                    cueName = cue;
+                    cueName = text ?? reason.ToString();
                 }
                 return;
             }
@@ -516,7 +516,7 @@ internal sealed partial class SelfTestRunner
                 : fadedAt > 0f
                     ? F($"every frame for {seconds:0.0} s was inside a fade (drawn {fadedAt:0.00})")
                 : cueSince >= 0f
-                    ? $"every frame for {F($"{seconds:0.0}")} s had the cue '{cueName}' drawn"
+                    ? F($"every frame for {seconds:0.0} s had the cue '{cueName}' drawn")
                 : "the head camera did not render";
     }
 

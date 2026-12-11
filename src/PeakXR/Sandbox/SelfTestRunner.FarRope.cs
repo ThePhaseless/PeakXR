@@ -21,9 +21,9 @@ internal sealed partial class SelfTestRunner
     const int FarRopeHoverFrames = 2;
 
     /// <summary>The test rope's climbable segment (<c>RopeSegment.IsInteractible</c>, RopeSegment.cs:49-52) the head can
-    /// look at with the least turn off the level <paramref name="forward"/>, <see cref="FarRopeLookNear"/> to
-    /// <see cref="FarRopeLookFar"/> from the eye; null without one. The least turn keeps it off the coil at the feet,
-    /// inside the hand's reach.</summary>
+    /// look at with the least turn off the level world <paramref name="forward"/>, <see cref="FarRopeLookNear"/> to
+    /// <see cref="FarRopeLookFar"/> from the eye; null without one. The least turn picks the hanging part ahead over
+    /// the coil at the feet, which a fist at the side could reach.</summary>
     Transform AimRopeSegment(Vector3 forward)
     {
         var c = Character.localCharacter;
@@ -82,7 +82,8 @@ internal sealed partial class SelfTestRunner
         // somewhere else every run, partly coiled on the ground and still moving, and the fixed head ray hovered
         // it only now and then: 1 in 3 runs alone never hovered it in 3 s, or lost it in the 0.3 s before the
         // fist (#321).
-        var aim = AimRopeSegment(forward);
+        // HeadFrame's forward is in tracking space; the segments are in the world, where the rig's origin is turned.
+        var aim = AimRopeSegment(rig.Origin.TransformDirection(forward));
         if (aim == null)
         {
             SetupSkip(
@@ -92,14 +93,15 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        Component segment = null;
+        RopeSegment segment = null;
         int held = 0;
         float lookAt = Now;
         for (float until = Now + 3f; Now < until && held < FarRopeHoverFrames; )
         {
             LookAtPoint(aim.position, exact: true);
+            // The test rope's own segment: another rope in the map does not count.
             segment = Interaction.instance.currentHovered as RopeSegment;
-            held = segment != null ? held + 1 : 0;
+            held = segment != null && segment.rope == testRope ? held + 1 : 0;
             yield return null;
         }
         if (held < FarRopeHoverFrames)
