@@ -109,7 +109,10 @@ public static class ReachOut
 
 /// <summary>
 /// One hand's reach-out pick: which friend the arm line points at, with hysteresis on angle and stretch, a dwell
-/// before it arms and a grace after it is lost, so an arm swing never arms and a wobble never drops a ready pick.
+/// before it arms and a grace after it is lost, so an arm swing never arms and a wobble keeps
+/// <see cref="ArmedFriend"/> (a pointed item pick on that hand waits, SocialHands.ReachOutArmed). A grip reaches only
+/// for <see cref="ArmedNow"/>, which the grace does not keep: a pick lost while the grip is half closed stays lost,
+/// since re-acquiring needs an open hand (#79).
 /// Per frame: <see cref="Begin"/>, one <see cref="Offer"/> per friend, then <see cref="Step"/>. Allocation-free.
 /// </summary>
 public sealed class ReachOutTracker
@@ -148,6 +151,10 @@ public sealed class ReachOutTracker
     /// <summary><see cref="Friend"/> once it has held <see cref="ReachOut.Dwell"/>, or the armed pick lost within
     /// <see cref="ReachOut.Grace"/>; -1 none.</summary>
     public int ArmedFriend { get; private set; } = -1;
+
+    /// <summary>The pick is armed this frame, not a lost pick's grace: what the ring shows, and the only pick a grip
+    /// may reach for, since a grip with no ring showing must not catch anyone (#79).</summary>
+    public bool ArmedNow => Friend >= 0 && ArmedFriend == Friend;
 
     /// <summary>This Step armed a friend this hand had not armed within <see cref="ReachOut.ReTick"/>: the tick.</summary>
     public bool Acquired { get; private set; }

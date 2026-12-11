@@ -212,6 +212,8 @@ public class ReachOutTests
             Frame(t, now, 0.8f, false, (7, 5f, true));
         Assert.Equal(7, t.Friend);
         Assert.Equal(7, t.ArmedFriend);
+        // The squeeze still reaches (#79): only the lost pick's grace stops counting.
+        Assert.True(t.ArmedNow);
     }
 
     [Fact]
@@ -239,6 +241,32 @@ public class ReachOutTests
         Assert.Equal(7, t.ArmedFriend);
         Frame(t, 1.26f, 0.8f, true);
         Assert.Equal(-1, t.ArmedFriend);
+    }
+
+    [Fact]
+    public void Tracker_TheGraceIsNotArmedNow()
+    {
+        // #79: a grip in the grace reaches no one, since no ring shows then.
+        var t = new ReachOutTracker();
+        Frame(t, 0f, 0.8f, true, (7, 5f, true));
+        Frame(t, 0.2f, 0.8f, true, (7, 5f, true));
+        Assert.True(t.ArmedNow);
+        Frame(t, 0.3f, 0.8f, true);
+        Assert.Equal(7, t.ArmedFriend);
+        Assert.False(t.ArmedNow);
+    }
+
+    [Fact]
+    public void Tracker_ANewPickDwellingInTheGraceIsNotArmedNow()
+    {
+        // The arm moved on to 8, still dwelling, while 7's grace runs: ArmedFriend is 7, the pick 8, no ring (#79).
+        var t = new ReachOutTracker();
+        Frame(t, 0f, 0.8f, true, (7, 5f, true));
+        Frame(t, 0.2f, 0.8f, true, (7, 5f, true));
+        Frame(t, 0.3f, 0.8f, true, (8, 5f, true));
+        Assert.Equal(8, t.Friend);
+        Assert.Equal(7, t.ArmedFriend);
+        Assert.False(t.ArmedNow);
     }
 
     [Fact]

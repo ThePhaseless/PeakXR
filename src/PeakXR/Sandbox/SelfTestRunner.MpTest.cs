@@ -4268,7 +4268,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("vr.422-reach-out-idle", 50f, true, MpReachOutIdle());
         // 130 s: the #149 phase (the Compass in the reaching arm's path) adds about 3 s.
         yield return MpStep("vr.423-reach-out-hands-full", 130f, true, MpReachOutHandsFull());
-        // Expected RED until #79 is fixed; its grip opens again on any verdict, and vr.424 re-webs B and walks out itself.
+        // #79's grace fist; its grip opens again on any verdict, and vr.424 re-webs B and walks out itself.
         yield return MpStep("vr.425-reach-out-grace-fist", 50f, true, MpReachOutGraceFist());
         yield return MpStep("vr.424-reach-out-far", 50f, true, MpReachOutFar());
         yield return HostWake();
