@@ -2013,7 +2013,7 @@ internal sealed partial class SelfTestRunner
     /// platform (<see cref="TestSlope"/> at 0 degrees) the step warps onto first, so the ground past the slab is level on
     /// any spawn, and the Frisbee's ground must be that platform. The player stands on a test slab
     /// sized from the measured ground bias and the live seated mapping, so the ground past it lies 0.34 m under where a
-    /// controller on the real floor puts the hand (0.29 m under the virtual floor at eye 1.15 m), less the hip's sag on
+    /// controller on the real floor puts the hand (0.29 m under the virtual floor at eye 1.15 m), less the rig's drop on
     /// the slab: the 0.074 m Frisbee needs about 0.20 m before that hand misses it. Every geometry term is a
     /// "staging:" failure, so a miss names the term and is no product verdict.
     /// </summary>
@@ -2100,8 +2100,9 @@ internal sealed partial class SelfTestRunner
         float handOver =
             SeatedReach.Y(realFloor, seatedEye, virtualFloor, rig.SeatedReachGain, true)
             - virtualFloor;
-        // 0.07 m deeper than the 0.27 the Frisbee needs: the virtual floor rides the hip, which stood 0.50 m over the
-        // platform but settled 0.43-0.47 m over the slab's top, so g read 0.07 m short of g0's forecast (#128, b55 h1).
+        // 0.07 m deeper than the 0.27 the Frisbee needs: the virtual floor rides the rig, whose height over the ground
+        // was 0.35 m on the platform, where g0 is read, but 0.23-0.34 m over the slab's top (b55; ViewHeight held it
+        // up to 0.07 m under the body in one run), so g came out up to 0.07 m short of g0's forecast (#128).
         float s = Mathf.Clamp(g0 + 0.34f - handOver, 0.15f, 0.50f);
         float slabTop = feet.y + s;
         // As vr.152's bounce pad (Body.cs BounceStep), axis-aligned to the outward facing, its bottom on the ground.
