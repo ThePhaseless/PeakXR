@@ -2133,6 +2133,18 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        // The virtual floor rides the rig, which kept sinking for a second after the feet landed (b55 h4: 0.10 m, 0.04 m
+        // of it between g's reading and the hand's): wait until it holds within 5 mm for 0.5 s, at most 3 s.
+        float settledY = rig.Origin.position.y;
+        for (float calm = Now, until = Now + 3f; Now < until && Now - calm < 0.5f; )
+        {
+            yield return null;
+            if (Mathf.Abs(rig.Origin.position.y - settledY) > 0.005f)
+            {
+                settledY = rig.Origin.position.y;
+                calm = Now;
+            }
+        }
 
         // The Frisbee, placed by its live bounds and held still (SpawnTestItem makes it kinematic): its near edge 0.05 m
         // past the slab's face, lying flat on the ground there.
