@@ -2009,10 +2009,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.460b (#128): seated, a thin item on ground below the virtual floor lies out of the lowered hand's reach, and a
     /// fist closed while the head looks at it takes it through the fallback interact on the head's pick
-    /// (GripIntent.cs:297-299, the game's ray from the camera, Interaction.cs:204-221). The player stands on a test slab
-    /// sized from the measured ground bias and the live seated mapping, so the ground past it lies 0.27 m under where a
-    /// controller on the real floor puts the hand (0.22 m under the virtual floor at eye 1.15 m): the 0.074 m Frisbee
-    /// needs about 0.20 m before that hand misses it. Every geometry term is a
+    /// (GripIntent.cs:297-299, the game's ray from the camera, Interaction.cs:204-221). It all happens on a level test
+    /// platform (<see cref="TestSlope"/> at 0 degrees) the step warps onto first, so the ground past the slab is level on
+    /// any spawn, and the Frisbee's ground must be that platform. The player stands on a test slab
+    /// sized from the measured ground bias and the live seated mapping, so the ground past it lies 0.34 m under where a
+    /// controller on the real floor puts the hand (0.29 m under the virtual floor at eye 1.15 m), less the rig's drop on
+    /// the slab: the 0.074 m Frisbee needs about 0.20 m before that hand misses it. Every geometry term is a
     /// "staging:" failure, so a miss names the term and is no product verdict.
     /// </summary>
     IEnumerator SeatedLowThinStep()
@@ -2025,6 +2027,26 @@ internal sealed partial class SelfTestRunner
             stepSkip = setting == null ? "player.locomotion not installed" : "run already seated";
             yield break;
         }
+        // Level ground it builds itself, as LevelStand's slab (Stance.cs) but on every spawn: on the beach spawn the sand
+        // rose 0.21 m from the feet to the Frisbee on the first open heading and on none was it level (#128, b54).
+        // Downhill first, so the 3 by 6 m platform floats clear of the ground; it goes at the step's restore.
+        var downhill = Flat(c.data.groundNormal);
+        RaycastHit platformTop = default;
+        bool built = false;
+        for (int i = 0; i < 8 && !built; i++)
+            built = TestSlope(
+                Feet(c),
+                Quaternion.Euler(0f, i * 45f, 0f) * downhill,
+                0f,
+                out platformTop
+            );
+        if (!built)
+        {
+            RemoveTestSlab();
+            Fail("staging: no heading takes the level test platform");
+            yield break;
+        }
+        yield return WarpStand(c, platformTop.point);
         // Both hands open from the start: the glow (GripPreview) is only read for an open, free hand.
         yield return GripTo(false, 0f, 0.1f);
         yield return GripTo(true, 0f, 0.1f);
@@ -2078,7 +2100,10 @@ internal sealed partial class SelfTestRunner
         float handOver =
             SeatedReach.Y(realFloor, seatedEye, virtualFloor, rig.SeatedReachGain, true)
             - virtualFloor;
-        float s = Mathf.Clamp(g0 + 0.27f - handOver, 0.15f, 0.40f);
+        // 0.07 m deeper than the 0.27 the Frisbee needs: the virtual floor rides the rig, whose height over the ground
+        // was 0.35 m on the platform, where g0 is read, but 0.23-0.34 m over the slab's top (b55; ViewHeight held it
+        // up to 0.07 m under the body in one run), so g came out up to 0.07 m short of g0's forecast (#128).
+        float s = Mathf.Clamp(g0 + 0.34f - handOver, 0.15f, 0.50f);
         float slabTop = feet.y + s;
         // As vr.152's bounce pad (Body.cs BounceStep), axis-aligned to the outward facing, its bottom on the ground.
         slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -2108,6 +2133,18 @@ internal sealed partial class SelfTestRunner
                 )
             );
             yield break;
+        }
+        // The virtual floor rides the rig, which kept sinking for a second after the feet landed (b55 h4: 0.10 m, 0.04 m
+        // of it between g's reading and the hand's): wait until it holds within 5 mm for 0.5 s, at most 3 s.
+        float settledY = rig.Origin.position.y;
+        for (float calm = Now, until = Now + 3f; Now < until && Now - calm < 0.5f; )
+        {
+            yield return null;
+            if (Mathf.Abs(rig.Origin.position.y - settledY) > 0.005f)
+            {
+                settledY = rig.Origin.position.y;
+                calm = Now;
+            }
         }
 
         // The Frisbee, placed by its live bounds and held still (SpawnTestItem makes it kinematic): its near edge 0.05 m
@@ -2168,6 +2205,22 @@ internal sealed partial class SelfTestRunner
         string geometry = F(
             $"g0 {g0:0.00} m, floor hand {handOver:0.00} m, slab {s:0.00} m, ground {g:0.00} m over the virtual floor, Frisbee {b.size.y:0.000} m thick, {SolidBottom(item) - itemGround:0.000} m over the ground, near edge {nearDist:0.00} m from the slab centre"
         );
+        // Ground poking through the platform would pass the level check on its own top.
+        var under =
+            groundHit.collider.gameObject != testSlab ? groundHit.collider
+            : nearLevel && nearGround.collider.gameObject != testSlab ? nearGround.collider
+            : midLevel && midGround.collider.gameObject != testSlab ? midGround.collider
+            : null;
+        if (under != null)
+        {
+            Fail(
+                "staging: the Frisbee's ground is "
+                    + under.name
+                    + ", not the test platform: "
+                    + geometry
+            );
+            yield break;
+        }
         if (!nearLevel || !midLevel || Mathf.Abs(nearGround.point.y - midGround.point.y) > 0.05f)
         {
             Fail(
@@ -2191,7 +2244,9 @@ internal sealed partial class SelfTestRunner
         }
 
         // The lowest hand: the controller on the real floor over the Frisbee's near half, a resting fist that does not
-        // point, so neither the hand's reach nor a pointed pick could take it.
+        // point, so neither the hand's reach nor a pointed pick could take it. Aimed at the sky: the pointed pick walks
+        // the aim whatever the fingers (PointPickup.Walk), and SetHand's aim from the head ran down onto the Frisbee
+        // (b55 h2: a pointed glow on it).
         var over = slabCentre + outward * (nearDist + 0.10f);
         Script(false).TriggerTouch = true;
         Script(false).ThumbrestTouch = true;
@@ -2199,7 +2254,12 @@ internal sealed partial class SelfTestRunner
         var low = rig.Origin.InverseTransformPoint(over);
         low.y = realFloor;
         SetHand(false, low);
-        yield return Wait(0.3f);
+        for (float until = Now + 0.3f; Now < until; )
+        {
+            yield return null;
+            AimHand(rig, false, rig.RightHand.position + Vector3.up);
+        }
+        yield return null;
         float handGap = rig.RightHand.position.y - b.max.y;
         float grab = Interact.InteractConfig.Instance.GrabRadius;
         if (handGap <= grab + 0.02f)
