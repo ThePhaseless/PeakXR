@@ -283,6 +283,7 @@ public sealed class RenderFixesFeature : Feature
                     + "test shows it helps."
             )
         );
+        IdlePasses.Bind(section);
         EyeLockedOverlays = Plugin.Settings.Bind(
             section,
             "EyeLockedOverlays",
@@ -367,6 +368,7 @@ public sealed class RenderFixesFeature : Feature
                 Sandbox.SelfTestFeature.LaunchFlag
             ) >= 0;
         LeanPrepass.Install(Patch, selfTest);
+        IdlePasses.Install(Patch);
         // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
         if (selfTest)
         {

@@ -16,8 +16,10 @@ public static class SamePicture
     /// shadow map and the depth-only prepass.</summary>
     public const float Limit = 0.5f;
 
-    /// <summary>RMS (of 255) two off reads of the frozen view may differ by for a read to be judged.</summary>
-    public const float StillLimit = 0.5f;
+    /// <summary>RMS (of 255) two off reads of the frozen view may differ by for a read to be judged. The beach's
+    /// frozen view still moves by 0.14-0.51 between reads (b57 a1c); a view moving more than <see cref="Limit"/> can
+    /// only make the switch's read fail, never pass, so this gate only spares a read that cannot be judged.</summary>
+    public const float StillLimit = 1f;
 
     /// <summary>How a verdict starts when the view moved: nothing was judged.</summary>
     public const string NotStill = "the frozen view moved";

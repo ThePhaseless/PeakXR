@@ -319,6 +319,7 @@ public static class SelfTestIds
         "vr.472-shared-shadow-map",
         "vr.473-lean-prepass",
         "vr.474-frame-census",
+        "vr.476-idle-passes",
         "vr.471-fallback-exclusive",
         "vr.530-foveation-state",
         "vr.480-eye-overlays",

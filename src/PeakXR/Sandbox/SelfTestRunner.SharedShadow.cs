@@ -137,6 +137,62 @@ internal sealed partial class SelfTestRunner
             Fail("the decal passes stayed after the projector went");
     }
 
+    /// <summary>vr.476 (#6): <see cref="IdlePasses"/> keeps the Scary pass out of the eyes while its strength is 0; see
+    /// <see cref="SamePictureStep"/>. FAIL when it was never kept out. Then, with the switch on, the material's
+    /// strength at <see cref="IdlePass.ScaryThreshold"/> must let the pass back through, and back at 0 keep it out.</summary>
+    IEnumerator IdlePassesStep()
+    {
+        int kept0 = 0;
+        yield return SamePictureStep(
+            IdlePasses.Setting,
+            false,
+            true,
+            null,
+            IdlePasses.Available,
+            "vr-476",
+            () => kept0 = IdlePasses.ScaryKept,
+            () =>
+            {
+                int kept = IdlePasses.ScaryKept - kept0;
+                return (
+                    $"Scary pass kept out of {kept} eye passes",
+                    kept == 0
+                        ? "the Scary pass was never kept out (strength not 0, or no such feature)"
+                        : null,
+                    null
+                );
+            }
+        );
+        if (!stepOk || stepSkip != null || IdlePasses.ScaryMaterial == null)
+            yield break;
+        var material = IdlePasses.ScaryMaterial;
+        var id = Shader.PropertyToID("_Strength");
+        float strength = material.GetFloat(id);
+        var was = IdlePasses.Setting.Value;
+        OnRestore(() =>
+        {
+            if (material != null)
+                material.SetFloat(id, strength);
+            IdlePasses.Setting.Value = was;
+        });
+        IdlePasses.Setting.Value = true;
+        material.SetFloat(id, IdlePass.ScaryThreshold);
+        int drawn0 = IdlePasses.ScaryDrawn;
+        yield return Frames(4);
+        int drawn = IdlePasses.ScaryDrawn - drawn0;
+        material.SetFloat(id, strength);
+        int kept1 = IdlePasses.ScaryKept;
+        yield return Frames(4);
+        int keptAgain = IdlePasses.ScaryKept - kept1;
+        IdlePasses.Setting.Value = was;
+        stepNote +=
+            $"; at strength {IdlePass.ScaryThreshold} it drew {drawn} times, back at {strength} kept out {keptAgain}";
+        if (drawn == 0)
+            Fail("the Scary pass stayed out at its threshold strength");
+        else if (keptAgain == 0)
+            Fail("the Scary pass was not kept out again at strength 0");
+    }
+
     /// <summary>The shipped URP_Renderer's HBAO feature: on, off or absent.</summary>
     static string HbaoFeature()
     {

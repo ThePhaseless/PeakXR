@@ -65,7 +65,8 @@ public static class SettingSweep
                 return "this machine's GPU tuning";
             case "SharedShadowMap":
             case "LeanPrepass":
-                return "a #6 frame-rate experiment under test";
+            case "SkipIdlePasses":
+                return "a #6 frame-rate switch under test";
             default:
                 return null;
         }

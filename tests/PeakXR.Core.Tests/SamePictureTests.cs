@@ -57,7 +57,7 @@ public class SamePictureTests
     public void ViewMovingAroundTheOnReadVoids()
     {
         var off = Field(100f);
-        string verdict = SamePicture.Judge(Read(Field(100f), off, Field(101f)));
+        string verdict = SamePicture.Judge(Read(Field(100f), off, Field(101.5f)));
         Assert.NotNull(verdict);
         Assert.StartsWith(SamePicture.NotStill, verdict, StringComparison.Ordinal);
     }
@@ -65,7 +65,7 @@ public class SamePictureTests
     [Fact]
     public void StillReadsAreStillUnderTheLimit()
     {
-        Assert.True(SamePicture.Still(0.2f));
-        Assert.False(SamePicture.Still(0.6f));
+        Assert.True(SamePicture.Still(0.6f));
+        Assert.False(SamePicture.Still(1.1f));
     }
 }
