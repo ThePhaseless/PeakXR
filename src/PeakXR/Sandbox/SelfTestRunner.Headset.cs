@@ -12,6 +12,7 @@ using PeakXR.XR;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.InputSystem.XR;
 using UnityEngine.Rendering.Universal;
 
@@ -1079,5 +1080,202 @@ internal sealed partial class SelfTestRunner
         }
         notes.Insert(0, $"{VRSession.Running}, head camera '{cam.name}'");
         Conclude(fails, notes);
+    }
+
+    /// <summary>
+    /// vr.360b: with the headset off and the flat view on the desktop, a real mouse click lands on the pause menu
+    /// button under the cursor (#132). The laser stays parked on Resume while the cursor clicks Settings, so a click
+    /// routed through the laser's camera hits Resume, and a click the laser-only raycast blocks hits nothing. vr.360
+    /// checks the event camera (WorldPatches.cs:51); only a real click proves the raycast lets the mouse through
+    /// (LaserOnlyRaycastPatch's flat-view pass-through, WorldPatches.cs:76).
+    /// </summary>
+    IEnumerator MouseClickFlatStep()
+    {
+        var rig = VRRig.Instance;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (cam == null)
+        {
+            stepSkip = "no head camera";
+            yield break;
+        }
+        if (CameraFeature.Mirror.Value == MirrorEye.Off)
+        {
+            stepSkip = "Camera.DesktopMirror Off";
+            yield break;
+        }
+        var mouse = Mouse.current;
+        if (mouse == null)
+        {
+            SetupSkip("no mouse device");
+            yield break;
+        }
+        var c = Character.localCharacter;
+        var gui = GUIManager.instance;
+        int savedState = XRSessionState.OpenXRState;
+        bool savedLost = XRSessionState.OpenVRFocusLost;
+        bool savedIdle = XRSessionState.OpenVRIdle;
+        var savedBackground = InputSystem.settings.backgroundBehavior;
+        bool enabledMouse = false;
+        int resumed = 0;
+        int opened = 0;
+        UnityEngine.Events.UnityAction onResume = () => resumed++;
+        UnityEngine.Events.UnityAction onSettings = () => opened++;
+        UnityEngine.UI.Button resume = null;
+        UnityEngine.UI.Button settings = null;
+        try
+        {
+            // The pause menu opened as LaserPull does (Hands.cs).
+            c.input.pauseWasPressed = true;
+            gui.UpdatePaused();
+            yield return Until(
+                () => GUIManager.InPauseMenu && FindAnyObjectByType<PauseMenuHandler>() != null,
+                5f,
+                "pause menu did not open"
+            );
+            if (!stepOk)
+                yield break;
+            var page = gui.pauseMenuMainPage;
+            if (page == null || !page.gameObject.activeInHierarchy)
+                page = FindAnyObjectByType<PauseMenuHandler>()
+                    .TransistionToPage<PauseMenuMainPage>();
+            // ui.world places the panel; let it settle before aiming.
+            yield return Wait(0.8f);
+            resume = page != null ? page.resumeButton : null;
+            if (resume == null)
+            {
+                Fail("no PauseMenuMainPage.resumeButton");
+                yield break;
+            }
+            // Its click only opens the settings page (PauseMenuMainPage.cs:159-162), which ClosePause undoes.
+            settings = GameMember.Field<PauseMenuMainPage, UnityEngine.UI.Button>(
+                "m_settingsButton"
+            )(page);
+            if (settings == null || !settings.isActiveAndEnabled || !settings.interactable)
+            {
+                SetupSkip("no Settings button on the pause menu");
+                yield break;
+            }
+            // Both lasers on Resume, so whichever hand UI.Pointer.PointerHand makes active parks the laser camera there.
+            AimLasers(CentreOf(resume.transform));
+            yield return WaitFor(() => LaserOn(resume), 1f);
+            if (!LaserOn(resume))
+            {
+                var over = UI.World.LaserPointer.Over;
+                Fail(
+                    $"staging: laser not on Resume (over '{(over != null ? over.name : "nothing")}')"
+                );
+                yield break;
+            }
+
+            Play(3);
+            yield return Wait(0.3f);
+            var flat = Rig.DesktopMirror.Flat;
+            if (flat == null)
+            {
+                Fail("staging: no flat view");
+                yield break;
+            }
+            resume.onClick.AddListener(onResume);
+            settings.onClick.AddListener(onSettings);
+
+            var system = UnityEngine.EventSystems.EventSystem.current;
+            bool systemFocused = system != null && system.isFocused;
+            string focus =
+                $"app focused {Application.isFocused}, event system focused {systemFocused}, run in background {Application.runInBackground}, background {InputSystem.settings.backgroundBehavior}";
+            // The UI module drops pointer input while unfocused unless focus is ignored (InputSystemUIInputModule.Process).
+            if (
+                !systemFocused
+                && !Application.runInBackground
+                && InputSystem.settings.backgroundBehavior
+                    != InputSettings.BackgroundBehavior.IgnoreFocus
+            )
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings
+                    .BackgroundBehavior
+                    .IgnoreFocus;
+                focus += " (set IgnoreFocus)";
+            }
+            if (!mouse.enabled)
+            {
+                InputSystem.EnableDevice(mouse);
+                enabledMouse = true;
+                focus += " (mouse enabled)";
+            }
+
+            var target = CentreOf(settings.transform);
+            var p = flat.WorldToScreenPoint(target);
+            // Off screen, the click would read "reached no button", the blocked raycast's signature.
+            if (
+                p.z <= 0f
+                || p.x < 0f
+                || p.x >= flat.pixelWidth
+                || p.y < 0f
+                || p.y >= flat.pixelHeight
+            )
+            {
+                Fail(
+                    F(
+                        $"staging: the Settings button is off the flat view ({p}, view {flat.pixelWidth}x{flat.pixelHeight})"
+                    )
+                );
+                yield break;
+            }
+            var point = new Vector2(p.x, p.y);
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return Frames(2);
+            InputSystem.QueueStateEvent(
+                mouse,
+                new MouseState { position = point }.WithButton(MouseButton.Left)
+            );
+            yield return Frames(2);
+            bool pressed = mouse.leftButton.isPressed;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return Frames(2);
+            var read = mouse.position.ReadValue();
+            // The headset shown again before the next step, as vr.360 ends.
+            Play(5);
+            yield return Wait(0.3f);
+            if (Vector2.Distance(read, point) > 2f || !pressed)
+            {
+                stepSkip = SelfTestReport.CouldNotSetUp(
+                    F(
+                        $"the mouse event did not reach the Input System (queued {point}, read {read}, pressed {pressed}; {focus})"
+                    )
+                );
+                yield break;
+            }
+            string where = F($"cursor {point} on Settings; {focus}");
+            if (resumed > 0)
+                Fail(
+                    $"the click landed at the laser, not the cursor (Resume fired {resumed}, Settings {opened}; {where})"
+                );
+            else if (opened == 0)
+                Fail($"the click reached no button ({where})");
+            else if (opened > 1)
+                Fail($"one click fired Settings {opened} times ({where})");
+            else
+                stepNote = $"the headset-off click opened Settings under the cursor; {where}";
+        }
+        finally
+        {
+            XRSessionState.OpenXRState = savedState;
+            XRSessionState.OpenVRFocusLost = savedLost;
+            XRSessionState.OpenVRIdle = savedIdle;
+            if (resume != null)
+                resume.onClick.RemoveListener(onResume);
+            if (settings != null)
+                settings.onClick.RemoveListener(onSettings);
+            InputSystem.settings.backgroundBehavior = savedBackground;
+            if (enabledMouse)
+                InputSystem.DisableDevice(mouse);
+            ClosePause();
+        }
+    }
+
+    /// <summary>The laser is over <paramref name="button"/> (<c>Over</c> is the hit graphic, usually a child).</summary>
+    static bool LaserOn(UnityEngine.UI.Button button)
+    {
+        var over = UI.World.LaserPointer.Over;
+        return over != null && over.GetComponentInParent<UnityEngine.UI.Button>() == button;
     }
 }

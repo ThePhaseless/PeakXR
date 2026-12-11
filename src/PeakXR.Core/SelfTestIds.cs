@@ -277,6 +277,7 @@ public static class SelfTestIds
         "vr.267-piton-close-wall",
         "vr.262-wear-sensor-off",
         "vr.360-headset-off-flat-view",
+        "vr.360b-headset-off-mouse-click",
         "vr.489-xr-state-isolated",
         "vr.505-controller-sampling",
         "vr.506-perf-ab-airport",
