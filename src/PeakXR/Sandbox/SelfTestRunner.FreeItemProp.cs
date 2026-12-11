@@ -28,8 +28,8 @@ internal sealed partial class SelfTestRunner
     /// body settled after the warp (b46).</summary>
     const float ShellSide = 0.15f;
 
-    /// <summary>Case 9's warp lengths, metres, tried in order. At the beach home spot (x 16.6) neither side 0.8 m away
-    /// was level and clear (b53), so farther spots are tried too.</summary>
+    /// <summary>Case 9's warp lengths, metres, tried in order. Where vr.509 starts alone and in a full run (x 16.6, z
+    /// -373.2), neither side 0.8 m away was level and clear (b53), so farther spots are tried too.</summary>
     static readonly float[] WarpReach = { 0.8f, 1.15f, 1.5f };
 
     /// <summary>Case 9's warp headings per length, every 22.5 deg, so one lies within 11.25 deg of level on a plane
