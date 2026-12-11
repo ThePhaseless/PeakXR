@@ -823,35 +823,8 @@ internal sealed class RigDriver : MonoBehaviour
         if (c == null)
             return false;
         var d = c.data;
-        if (
-            !d.fullyConscious
-            || !d.isGrounded
-            || d.isClimbingAnything
-            || d.isCrouching
-            || d.fallSeconds > 0f
-            || d.currentRagdollControll < 0.9f
-            || Mathf.Abs(d.lookDirection.y) > LevelLookY
-            || d.lookDirection_Flat.sqrMagnitude < 1e-4f
-            // Mid-turn the look heading is new but the ragdoll still faces the old one: a skewed sample.
-            // Past BodyTurn's band a turn is due: within it the body stands on its own heading, which the sample uses.
-            || Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f)))
-                > BodyTurn.HeadSlack
-            // A chest twisted over the hips skews the torso the sample is taken in (NaN while off: no twist).
-            || Mathf.Abs(AvatarPatches.BodyFacing.Twist) > BodyTurn.HeadSlack
-            // A pivot on its way moves the body under the eyes, and a heading that just turned has not settled.
-            || PivotOwed.sqrMagnitude > 1e-6f
-            || AvatarPatches.BodyFacing.HeadingStillSeconds < 0.6f
-            // The first sample (taken whole) waits for a still stand, past the beach wake-up: the first upright frame after
-            // the wake-up fall reads a body still rising (eyes 1.32-1.43 m over the ground against 1.77 m standing),
-            // and the calibration kept what that frame said (run 21: eyes 0.16 m ahead of the mass centre on that
-            // frame, 0.12 m for the whole beach, a taller back-tilted stand and a hip bobbing 0.03 m; run 20: 0.25 m).
-            || !massEyes.Have && d.passedOutOnTheBeach > 0f
-            // Every sample waits for a still stand: the model is the standing pose's eyes, which the stance and the lean
-            // use. The lean is on whenever the body stands, so a sample taken walking was kept for good (run 17: the
-            // stick walk's eyes 0.13 m ahead of the mass centre, the spawn's random idle, CharacterCustomization.cs:110,
-            // 0.29 m; the drawn eyes then stood 0.16 m off the view after every stance step).
-            || d.avarageVelocity.sqrMagnitude >= StillSpeed * StillSpeed
-        )
+        EyeGate = EyeStandGate(c, d);
+        if (EyeGate != null)
             return false;
         // Only unbent eyes with the hands in (as EyeCalibration.StandsStill): a bend puts them on the headset, which
         // would carry the head's offset into the anchor, and a reaching arm pulls the body after it. The reach is
@@ -870,6 +843,11 @@ internal sealed class RigDriver : MonoBehaviour
         );
         float bend = driver != null ? driver.LeanDegrees : 0f;
         bool leaning = !(bend < EyeCalibration.MaxBendDegrees && handsIn);
+        EyeBend = bend;
+        EyeReach = Mathf.Max(
+            VRInput.Left.Tracked ? EyeCalibration.LevelReach(head, left) : 0f,
+            VRInput.Right.Tracked ? EyeCalibration.LevelReach(head, right) : 0f
+        );
         // A first sample the hands hold back is logged once per character (cleared on the new-character reset), never
         // silent, and never again for a hand swaying across the limit.
         if (!massEyes.Have && !handsIn && !eyeHandsOut)
@@ -885,13 +863,25 @@ internal sealed class RigDriver : MonoBehaviour
                     .LevelReach(head, hand)
                     .ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m"
                 : "untracked";
-        if (leaning || !TryEyePoint(c, out eye))
+        if (leaning)
+        {
+            EyeGate = handsIn ? "spine bent" : "hands out";
             return false;
+        }
+        if (!TryEyePoint(c, out eye))
+        {
+            EyeGate = "no eye point";
+            return false;
+        }
         float facing = BodyHeading(c, 0f);
         var sample = RigMath.EyeOffset(eye.N(), mass, facing);
         var torsoSample = RigMath.EyeOffset(eye.N(), c.Center.N(), facing);
         if (!(sample.Y > 0.1f && sample.Y < 2f && Mathf.Abs(sample.X) < 0.5f))
+        {
+            EyeGate = "sample out of range";
             return false;
+        }
+        EyeGate = null;
         // One first sample waits for its blink; newer ones would not match the line logged for it.
         if (pendingEyes)
             return true;
@@ -915,6 +905,7 @@ internal sealed class RigDriver : MonoBehaviour
         {
             massEyes.Sample(sample, leaning, dt);
             torsoEyes.Sample(torsoSample, leaning, dt);
+            EyeSamples++;
         }
         if (first)
         {
@@ -945,6 +936,55 @@ internal sealed class RigDriver : MonoBehaviour
                 Plugin.Log.LogInfo(line + "; applied at once (too small a change to see)");
         }
         return true;
+    }
+
+    /// <summary>Why the last frame took no eye sample (null: it took one; a literal, nothing allocated), the spine
+    /// bend and the farthest tracked hand's level reach from the head it last weighed, and how many samples the mass
+    /// model took this session: the self-test prints them beside a stance it judges (vr.45c, #318).</summary>
+    internal static string EyeGate { get; private set; } = "not run";
+
+    internal static float EyeBend { get; private set; }
+    internal static float EyeReach { get; private set; }
+    internal static int EyeSamples { get; private set; }
+
+    /// <summary>The still stand <see cref="UpdateEyeOffset"/> samples on, or the first gate that holds it back.</summary>
+    private string EyeStandGate(Character c, CharacterData d)
+    {
+        if (!d.fullyConscious)
+            return "not conscious";
+        if (!d.isGrounded || d.isClimbingAnything || d.isCrouching || d.fallSeconds > 0f)
+            return "not standing";
+        if (d.currentRagdollControll < 0.9f)
+            return "ragdoll";
+        if (Mathf.Abs(d.lookDirection.y) > LevelLookY || d.lookDirection_Flat.sqrMagnitude < 1e-4f)
+            return "look not level";
+        // Mid-turn the look heading is new but the ragdoll still faces the old one: a skewed sample.
+        // Past BodyTurn's band a turn is due: within it the body stands on its own heading, which the sample uses.
+        if (
+            Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f))) > BodyTurn.HeadSlack
+        )
+            return "turn due";
+        // A chest twisted over the hips skews the torso the sample is taken in (NaN while off: no twist).
+        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > BodyTurn.HeadSlack)
+            return "chest twisted";
+        // A pivot on its way moves the body under the eyes, and a heading that just turned has not settled.
+        if (PivotOwed.sqrMagnitude > 1e-6f)
+            return "pivot owed";
+        if (AvatarPatches.BodyFacing.HeadingStillSeconds < 0.6f)
+            return "heading settling";
+        // The first sample (taken whole) waits for a still stand, past the beach wake-up: the first upright frame after
+        // the wake-up fall reads a body still rising (eyes 1.32-1.43 m over the ground against 1.77 m standing),
+        // and the calibration kept what that frame said (run 21: eyes 0.16 m ahead of the mass centre on that
+        // frame, 0.12 m for the whole beach, a taller back-tilted stand and a hip bobbing 0.03 m; run 20: 0.25 m).
+        if (!massEyes.Have && d.passedOutOnTheBeach > 0f)
+            return "beach wake-up";
+        // Every sample waits for a still stand: the model is the standing pose's eyes, which the stance and the lean
+        // use. The lean is on whenever the body stands, so a sample taken walking was kept for good (run 17: the
+        // stick walk's eyes 0.13 m ahead of the mass centre, the spawn's random idle, CharacterCustomization.cs:110,
+        // 0.29 m; the drawn eyes then stood 0.16 m off the view after every stance step).
+        if (d.avarageVelocity.sqrMagnitude >= StillSpeed * StillSpeed)
+            return "moving";
+        return null;
     }
 
     /// <summary>

@@ -2303,6 +2303,55 @@ public partial class AvatarPoseDriver
     internal float PackPoseSwing { get; private set; }
     internal float PackPoseLift { get; private set; }
 
+    /// <summary>Self-test (vr.594, #317): what the last <see cref="PackWorldPose"/> solved from, the strap pose in world
+    /// before the ground took it and the fist's height, so two reads seconds apart can be solved again side by side
+    /// (<see cref="StrapSolveFresh"/>).</summary>
+    internal Vector3 PackPoseHangPos { get; private set; }
+    internal Quaternion PackPoseHangRot { get; private set; } = Quaternion.identity;
+    internal float PackPoseFistY { get; private set; }
+
+    /// <summary>Self-test (vr.594, #317): the last fresh strap solve started from an empty ground memory (another pack,
+    /// a warp or a pause in the solves).</summary>
+    internal bool StrapMemoryFresh { get; private set; }
+
+    /// <summary>
+    /// Self-test (vr.594, #317): the strap solve of one hanging pose from an empty ground memory, touching none of the
+    /// kept state (<see cref="strapSolved"/>, <see cref="groundMemory"/>, <see cref="PackPoseSwing"/>). Degrees toward
+    /// plumb, with the lay; <paramref name="strap"/> is the item-frame strap point (Core <see cref="PackStrap.StrapOf"/>).
+    /// </summary>
+    internal static float StrapSolveFresh(
+        Vector3[] feet,
+        Vector3 strap,
+        float fistY,
+        Vector3 pos,
+        Quaternion rot,
+        out float lift,
+        out float asked
+    )
+    {
+        lift = asked = 0f;
+        if (feet == null || feet.Length == 0)
+            return 0f;
+        var probe = new FeetProbe(feet);
+        var p = pos.N();
+        var r = rot.N();
+        var memory = default(PackStrap.GroundMemory);
+        PackStrap.OutOfGround(
+            ref probe,
+            feet.Length,
+            strap.N(),
+            fistY,
+            ref p,
+            ref r,
+            ref memory,
+            0f,
+            out float swing,
+            out lift,
+            out asked
+        );
+        return swing * Mathf.Rad2Deg;
+    }
+
     /// <summary>
     /// Takes the strap pose <paramref name="pos"/>, <paramref name="rot"/> of a pack out of the ground as a bag held
     /// by its strap comes out of it (#257): swung about the strap, its item-frame <paramref name="top"/>, toward plumb
@@ -2355,7 +2404,8 @@ public partial class AvatarPoseDriver
                 packId != System.Guid.Empty
                     ? packId == groundMemoryId
                     : ReferenceEquals(groundMemoryPack, pack);
-            if (!same || Warped || now - groundMemoryAt > GroundMemoryGap)
+            StrapMemoryFresh = !same || Warped || now - groundMemoryAt > GroundMemoryGap;
+            if (StrapMemoryFresh)
                 groundMemory = default;
             groundMemoryId = packId;
             groundMemoryPack = pack;
@@ -3000,6 +3050,9 @@ public partial class AvatarPoseDriver
         pos = ctrlPos + ctrlRot * xPos;
         // Swung and lifted clear of the ground as the held pack is (TryGetItemWorldPose), so the two agree.
         (left ? leftRig : rightRig).BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
+        PackPoseHangPos = pos;
+        PackPoseHangRot = rot;
+        PackPoseFistY = fist.y;
         // The pack this stand-in draws is the one in the back slot: its memory is the Held pack's.
         var slotData =
             Owner.player != null && Owner.player.backpackSlot != null

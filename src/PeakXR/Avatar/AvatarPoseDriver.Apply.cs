@@ -769,16 +769,23 @@ public partial class AvatarPoseDriver
         headOffBody = target - eye;
         // Back by the twist's swing of the neck point, so a chest turned over still hips keeps under the view, as far
         // as the whole bend stays within BodyLean.TwistTiltMost.
+        // The bend covers the leg shift too, so the cap counts it.
+        var stance = new System.Numerics.Vector2(
+            headOffBody.x + legShiftBefore.x,
+            headOffBody.z + legShiftBefore.z
+        );
+        float tiltReach = BodyLean.TwistTiltReach(
+            (head.transform.position - spine.transform.position).magnitude
+        );
         var back = BodyLean.TwistWithin(
-            // The bend covers the leg shift too, so the cap counts it.
-            new System.Numerics.Vector2(
-                headOffBody.x + legShiftBefore.x,
-                headOffBody.z + legShiftBefore.z
-            ),
+            stance,
             new System.Numerics.Vector2(twistBack.x, twistBack.z),
-            BodyLean.TwistTiltReach((head.transform.position - spine.transform.position).magnitude)
+            tiltReach
         );
         var twistKept = new Vector3(back.X, 0f, back.Y);
+        TwistStance = stance.Length();
+        TwistReach = tiltReach;
+        TwistKeptLength = twistKept.magnitude;
         target += twistKept;
         // A still head bends nothing (BodyLean.WantDeadband), or the hip's own sway feeds back (MP run 9); the aim goes
         // past the hip that the last tick's leg shift took back (#293).
@@ -811,6 +818,7 @@ public partial class AvatarPoseDriver
             LeanGate ??= "eye or head not above the spine";
         leanWeight = Mathf.MoveTowards(leanWeight, allowed ? 1f : 0f, tickDt / LeanFadeSeconds);
         float amount = leanWeight * w;
+        LeanAmount = amount;
         if (amount <= 0f)
         {
             TraceLean(target - eye, forward);
@@ -870,6 +878,17 @@ public partial class AvatarPoseDriver
 
     /// <summary>Why the lean is off this tick, or null while it may run. Read by the self-test.</summary>
     internal string LeanGate { get; private set; } = "not run";
+
+    /// <summary>The twist's lean this tick (vr.45c, #318): the stance's own want with the leg shift (level m), the cap
+    /// the whole bend stays within (<see cref="BodyLean.TwistTiltReach"/>), and how much of the twist's lean
+    /// (<see cref="TwistLean"/>) that left room for (<see cref="BodyLean.TwistWithin"/>). Read by the self-test.</summary>
+    internal float TwistStance { get; private set; }
+
+    internal float TwistReach { get; private set; }
+    internal float TwistKeptLength { get; private set; }
+
+    /// <summary>The share of the bend this tick lands (the lean's fade times its weight; 0 with a gate shut).</summary>
+    internal float LeanAmount { get; private set; }
 
     /// <summary>Degrees of spine bend applied this tick (weighted), and how far it moved the animated shoulders
     /// (world metres). Read by the self-test, which compares them with what the ragdoll does.</summary>

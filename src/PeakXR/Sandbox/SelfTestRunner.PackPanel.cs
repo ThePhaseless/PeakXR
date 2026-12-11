@@ -3689,9 +3689,18 @@ internal sealed partial class SelfTestRunner
                 // ground as it lies and at its target (a pack pressed on the ground cannot reach it), and where the
                 // rig stood (the stand-in is read seconds later).
                 string heldWhy = "no driver";
+                // #317: the Held read's input to the strap solve, solved again beside the Worn one's at the Worn read.
+                var heldHangPos = Vector3.zero;
+                var heldHangRot = Quaternion.identity;
+                float heldFistY = float.NaN;
+                bool heldFresh = false;
                 if (driver != null)
                 {
                     bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
+                    heldHangPos = driver.PackPoseHangPos;
+                    heldHangRot = driver.PackPoseHangRot;
+                    heldFistY = driver.PackPoseFistY;
+                    heldFresh = driver.StrapMemoryFresh;
                     heldWhy = F(
                         $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {asLies:0.000} m over the ground ({atTarget:0.00} m at the target, the stand-in's pose swung {driver.PackPoseSwing:0.0} deg and lifted {driver.PackPoseLift:0.000} m); {driver.WeldWhy()}"
                     );
@@ -3792,6 +3801,26 @@ internal sealed partial class SelfTestRunner
                 why += F(
                     $"; controller moved {Vector3.Distance(Script(a).Position, ctrlPos):0.000} m {Quaternion.Angle(Script(a).Rotation, ctrlRot):0.0} deg, rig {Vector3.Distance(VRRig.Instance.Origin.position, rigAt):0.000} m, drawn fist {Vector3.Distance(sFist, fist):0.000} m; {heldWhy}"
                 );
+                if (driver != null)
+                {
+                    string inputs = StrapInputs(
+                        driver,
+                        a,
+                        prefab,
+                        heldHangPos,
+                        heldHangRot,
+                        heldFistY,
+                        heldFresh,
+                        rigAt,
+                        rigRotAt,
+                        swing,
+                        sSwing
+                    );
+                    Plugin.Log.LogInfo(
+                        F($"[selftest] vr.594 {type} {Side(a)} strap inputs: {inputs}")
+                    );
+                    why += "; " + inputs;
+                }
                 yield return ShotAt($"vr-594-{typeName}-{Side(a)}", sPos);
                 if (capped)
                     yield return ShotAt($"vr-594-capped-worn-{typeName}-{Side(a)}", sPos, 1f);
@@ -3830,6 +3859,80 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>
+    /// vr.594 (#317): why the Worn stand-in's strap solve lands off the Held one. Reads the Worn input now (the hanging
+    /// pose and fist height <see cref="AvatarPoseDriver.PackWorldPose"/> solves from) against the Held read's, in the
+    /// rig's frame and in world, and solves again from an empty ground memory (<see cref="AvatarPoseDriver.StrapSolveFresh"/>):
+    /// the Held input as read, the Held input carried with the rig to where it stands now, and the Worn input. The
+    /// Held input solved off its kept swing says the ground or the memory changed it; carried off the Held input, the
+    /// rig's move over the ground alone; the Worn input off the carried one, a hand pose that moved in the rig's frame;
+    /// the Worn input off its kept swing, the memory (an eased turn, a kept lay side).
+    /// </summary>
+    static string StrapInputs(
+        AvatarPoseDriver driver,
+        bool left,
+        Backpack prefab,
+        Vector3 heldHangPos,
+        Quaternion heldHangRot,
+        float heldFistY,
+        bool heldFresh,
+        Vector3 rigAt,
+        Quaternion rigRotAt,
+        float heldSwing,
+        float wornSwing
+    )
+    {
+        if (!driver.PackWorldPose(left, prefab, out _, out _))
+            return "no Worn strap pose to compare";
+        var wornHangPos = driver.PackPoseHangPos;
+        var wornHangRot = driver.PackPoseHangRot;
+        float wornFistY = driver.PackPoseFistY;
+        bool wornFresh = driver.StrapMemoryFresh;
+        var origin = VRRig.Instance.Origin;
+        var fromHeldRig = Quaternion.Inverse(rigRotAt);
+        var heldLocal = fromHeldRig * (heldHangPos - rigAt);
+        var heldLocalRot = fromHeldRig * heldHangRot;
+        var wornLocal = Quaternion.Inverse(origin.rotation) * (wornHangPos - origin.position);
+        var wornLocalRot = Quaternion.Inverse(origin.rotation) * wornHangRot;
+        // The Held input where the rig stands now: the hand and fist ride the rig, so only the ground under them moves.
+        var carriedPos = origin.position + origin.rotation * heldLocal;
+        var carriedRot = origin.rotation * heldLocalRot;
+        float carriedFistY = heldFistY + (carriedPos.y - heldHangPos.y);
+        var feet = ItemHoldInfo.PackFeet(prefab);
+        var strap = PackStrap.StrapOf(left, ItemHoldInfo.PackTop(prefab).N()).U();
+        float asRead = AvatarPoseDriver.StrapSolveFresh(
+            feet,
+            strap,
+            heldFistY,
+            heldHangPos,
+            heldHangRot,
+            out float readLift,
+            out float readAsked
+        );
+        float carried = AvatarPoseDriver.StrapSolveFresh(
+            feet,
+            strap,
+            carriedFistY,
+            carriedPos,
+            carriedRot,
+            out float carriedLift,
+            out float carriedAsked
+        );
+        float worn = AvatarPoseDriver.StrapSolveFresh(
+            feet,
+            strap,
+            wornFistY,
+            wornHangPos,
+            wornHangRot,
+            out float wornLift,
+            out float wornAsked
+        );
+        float toPlumb = PackStrap.ToPlumb(heldHangRot.N(), out _) * Mathf.Rad2Deg;
+        return F(
+            $"hang {Vector3.Distance(heldLocal, wornLocal):0.000} m {Quaternion.Angle(heldLocalRot, wornLocalRot):0.0} deg apart in the rig's frame ({Vector3.Distance(heldHangPos, wornHangPos):0.000} m in world, fist height {wornFistY - heldFistY:+0.000;-0.000} m, rig {Vector3.Distance(origin.position, rigAt):0.000} m yaw {Quaternion.Angle(rigRotAt, origin.rotation):0.00} deg), {toPlumb:0.0} deg from plumb as it hangs; solved again from an empty memory: the Held input {asRead:0.0} deg (lift {readLift:0.000} of {readAsked:0.000} m; kept {heldSwing:0.0}), carried with the rig {carried:0.0} deg (lift {carriedLift:0.000} of {carriedAsked:0.000} m), the Worn input {worn:0.0} deg (lift {wornLift:0.000} of {wornAsked:0.000} m; kept {wornSwing:0.0}); memory fresh at the Held / Worn read {heldFresh}/{wornFresh}"
+        );
     }
 
     // ---------------------------------------------------------------- vr.594b

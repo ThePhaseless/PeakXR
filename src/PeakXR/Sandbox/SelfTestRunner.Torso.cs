@@ -387,7 +387,26 @@ internal sealed partial class SelfTestRunner
     }
 
     static void TcLog(string at) =>
-        Plugin.Log.LogInfo("[selftest] vr.45c " + at + ": " + TorsoHandsLine());
+        Plugin.Log.LogInfo(
+            "[selftest] vr.45c " + at + ": " + TorsoHandsLine() + "; " + EyeModelNote()
+        );
+
+    /// <summary>The eye model the stance reads and what last held a sample back (#318): a model learned with the arms
+    /// hanging and kept at the rest pose leaves a debt the lean bends for, which in turn shuts the sample's bend
+    /// gate.</summary>
+    static string EyeModelNote() =>
+        F(
+            $"eye model f{RigDriver.EyeModel.X:0.000} after {RigDriver.EyeSamples} samples, last gate {RigDriver.EyeGate ?? "open"} (bend {RigDriver.EyeBend:0.00} deg of {EyeCalibration.MaxBendDegrees:0.0}, hands {RigDriver.EyeReach:0.00} m of {EyeCalibration.MaxHandReach:0.00})"
+        );
+
+    /// <summary>vr.45c-slots-32 (#318): what moves the chest's slots off the belt's, the stance the lean bends for and
+    /// the room <c>BodyLean.TwistWithin</c> leaves the twist's lean within the tilt cap.</summary>
+    static string SlotsLeanNote(AvatarPoseDriver d) =>
+        d == null
+            ? "no pose driver"
+            : F(
+                $"stance debt {RigDriver.HeadOffBodyDebt:0.000} m, lean offset {LevelOf(RigDriver.LeanOffset):0.000} m, twist lean {d.TwistLean:0.000} m kept {d.TwistKeptLength:0.000} m (stance {d.TwistStance:0.000} m within the cap {d.TwistReach:0.000} m), lean {d.LeanDegrees:0.0} deg at {d.LeanAmount:0.00} gate {d.LeanGate ?? "open"}, swing left {LevelOf(d.TwistSwingLeft):0.000} m, chest slots {LevelOf(RigDriver.ChestFromView - RigDriver.BodyFromView):0.000} m off the belt's; {EyeModelNote()}"
+            );
 
     static string HandName(bool left) => left ? "left hand" : "right hand";
 
@@ -847,6 +866,12 @@ internal sealed partial class SelfTestRunner
             float yaw0 = inv.SlotYaw;
             var anchor0 = MeanAnchor(inv);
             var view0 = RigDriver.BodyFromView;
+            // #318: each slot's own move, and the lean's terms at both reads.
+            var slots0 = new Vector3[inv.Count];
+            for (int i = 0; i < slots0.Length; i++)
+                slots0[i] = inv.Anchor(i);
+            var tcDriver = AvatarPoseDriver.Of(tcC);
+            string lean0 = SlotsLeanNote(tcDriver);
             tcWatch.Begin();
             yield return TcHandTo(left, TcSide(left, 0.25f), 0.5f);
             yield return Wait(1f);
@@ -855,6 +880,14 @@ internal sealed partial class SelfTestRunner
             float yawMoved = Mathf.Abs(Mathf.DeltaAngle(yaw0, inv.SlotYaw));
             float anchorMoved = LevelOf(MeanAnchor(inv) - anchor0);
             float viewMoved = LevelOf(RigDriver.BodyFromView - view0);
+            var slotMoves = new string[Mathf.Min(slots0.Length, inv.Count)];
+            for (int i = 0; i < slotMoves.Length; i++)
+                slotMoves[i] = F($"{LevelOf(inv.Anchor(i) - slots0[i]):0.000}");
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.45c-slots-32 {at}: each slot moved [{string.Join(" ", slotMoves)}] m level; at the end of the pitch {lean0}; at the end of the hold {SlotsLeanNote(tcDriver)}"
+                )
+            );
             StanceJudges.Judge(
                 "vr.45c-slots-32",
                 lockedPitch == 0
