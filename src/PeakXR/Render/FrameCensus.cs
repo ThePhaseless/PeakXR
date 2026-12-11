@@ -113,20 +113,19 @@ internal static class FrameCensus
     private static readonly double TickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 
     /// <summary>Main-thread time (ms) summed while listening, and calls: each camera pass whole
-    /// (UniversalRenderPipeline.RenderSingleCamera, decompiled URP 17.3 UniversalRenderPipeline.cs:614), its
-    /// <c>context.Cull</c> (:680) and its shadow-caster culling (ShadowCulling.CullShadowCasters, ShadowCulling.cs:10,
-    /// called from :730).</summary>
+    /// (UniversalRenderPipeline.RenderSingleCamera, decompiled URP 17.3 UniversalRenderPipeline.cs:614) and its
+    /// shadow-caster culling (ShadowCulling.CullShadowCasters, ShadowCulling.cs:10, called from :730).
+    /// <c>ScriptableRenderContext.Cull</c> is not timed: a Harmony patch on that struct method crashed the player in
+    /// native Internal_Cull (b57 a1).</summary>
     internal static double CameraMs;
-    internal static double CullMs;
     internal static double ShadowCullMs;
     internal static int CameraCalls;
-    internal static int CullCalls;
     internal static int ShadowCullCalls;
 
     internal static void ResetTimes()
     {
-        CameraMs = CullMs = ShadowCullMs = 0;
-        CameraCalls = CullCalls = ShadowCullCalls = 0;
+        CameraMs = ShadowCullMs = 0;
+        CameraCalls = ShadowCullCalls = 0;
     }
 
     private static long Now() => System.Diagnostics.Stopwatch.GetTimestamp();
@@ -157,27 +156,6 @@ internal static class FrameCensus
     }
 
     [HarmonyPatch]
-    internal static class TimeCull
-    {
-        private static MethodBase TargetMethod() =>
-            AccessTools.Method(
-                typeof(ScriptableRenderContext),
-                nameof(ScriptableRenderContext.Cull),
-                new[] { typeof(ScriptableCullingParameters).MakeByRefType() }
-            ) ?? throw new MissingMethodException("ScriptableRenderContext", "Cull");
-
-        private static void Prefix(out long __state) => __state = Now();
-
-        private static void Postfix(long __state)
-        {
-            if (!Listening)
-                return;
-            CullMs += (Now() - __state) * TickMs;
-            CullCalls++;
-        }
-    }
-
-    [HarmonyPatch]
     internal static class TimeShadowCull
     {
         private static MethodBase TargetMethod() =>
@@ -198,13 +176,7 @@ internal static class FrameCensus
     internal static void Install(Action<Type> patch)
     {
         foreach (
-            var type in new[]
-            {
-                typeof(ListGraph),
-                typeof(TimeCamera),
-                typeof(TimeCull),
-                typeof(TimeShadowCull),
-            }
+            var type in new[] { typeof(ListGraph), typeof(TimeCamera), typeof(TimeShadowCull) }
         )
             try
             {

@@ -90,7 +90,7 @@ internal sealed partial class SelfTestRunner
         PerfLog("census counters " + line);
         PerfLog(
             F(
-                $"census cpu per frame: camera passes {FrameCensus.CameraCalls / (float)CensusFrames:0.00} taking {FrameCensus.CameraMs / CensusFrames:0.00} ms, of which context.Cull {FrameCensus.CullCalls / (float)CensusFrames:0.00} calls {FrameCensus.CullMs / CensusFrames:0.00} ms and shadow-caster culling {FrameCensus.ShadowCullCalls / (float)CensusFrames:0.00} calls {FrameCensus.ShadowCullMs / CensusFrames:0.00} ms"
+                $"census cpu per frame: camera passes {FrameCensus.CameraCalls / (float)CensusFrames:0.00} taking {FrameCensus.CameraMs / CensusFrames:0.00} ms, of which shadow-caster culling {FrameCensus.ShadowCullCalls / (float)CensusFrames:0.00} calls {FrameCensus.ShadowCullMs / CensusFrames:0.00} ms"
             )
         );
         CensusFeatures();
