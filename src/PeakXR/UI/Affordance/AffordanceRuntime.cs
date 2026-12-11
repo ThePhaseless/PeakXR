@@ -402,6 +402,23 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The label's text component, for the self-test to measure its angular size.</summary>
     public static TMP_Text Label => instance != null ? instance.label : null;
 
+    /// <summary>A refusal or notice cue (its ring, glyph, edge copy and label) drawn this frame, for the self-test's eye
+    /// reads: it fades on real time and reads as a change between two reads (#320). <paramref name="what"/> names it.</summary>
+    public static bool CueDrawn(out string what)
+    {
+        what = null;
+        var self = instance;
+        if (self == null || !self.built || !Affordance.Enabled)
+            return false;
+        foreach (var d in self.denials)
+            if (d.Alpha > 0.001f) // PoseCue's own threshold
+            {
+                what = d.Text ?? d.Reason.ToString();
+                return true;
+            }
+        return false;
+    }
+
     /// <summary>The reach ray is drawn now, for the self-test.</summary>
     public static bool RayShown => instance != null && instance.built && instance.ray.enabled;
 

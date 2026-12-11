@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using PeakXR.Core;
 using PeakXR.Render;
+using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
 using PeakXR.UI.World;
@@ -412,7 +413,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>One frame of every eye target, read when the render context ends: endCameraRendering fires after the
     /// first eye pass, with the second eye's target still holding an older frame. A frame under a fade is skipped: its
     /// blink would read as a change in whatever two reads compare (a red on #5 was one), and
-    /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>. With
+    /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>. So is a frame with a
+    /// refusal or notice cue drawn (<see cref="AffordanceRuntime.CueDrawn"/>): it fades in 1.62 s of real time, and the
+    /// one-time GPU pacing notice landing between two of vr.611's reads blamed the effect it toggled (#320). With
     /// <paramref name="faded"/> a frame under a fade is read too: the fade's own dark proof (#216).</summary>
     static IEnumerator ReadEyes(
         Camera cam,
@@ -423,7 +426,10 @@ internal sealed partial class SelfTestRunner
     )
     {
         bool started = false;
-        float fadedAt = 0f;
+        float fadedAt = 0f,
+            cueSince = -1f,
+            startedAt = 0f;
+        string cueName = null;
         Action<ScriptableRenderContext, List<Camera>> hook = null;
         hook = (_, cameras) =>
         {
@@ -438,8 +444,18 @@ internal sealed partial class SelfTestRunner
                 fadedAt = FadeView.Alpha;
                 return;
             }
+            if (!faded && AffordanceRuntime.CueDrawn(out var cue))
+            {
+                if (cueSince < 0f)
+                {
+                    cueSince = Time.unscaledTime;
+                    cueName = cue;
+                }
+                return;
+            }
             RenderPipelineManager.endContextRendering -= hook;
             started = true;
+            startedAt = Time.unscaledTime;
             into.Cam = ShotWriter.Cam(eyeCam);
             into.RenderScale = RenderDriver.CurrentScale;
             for (int i = 0; i < into.Pixels.Length; i++)
@@ -488,11 +504,19 @@ internal sealed partial class SelfTestRunner
         {
             RenderPipelineManager.endContextRendering -= hook;
         }
+        if (started && cueSince >= 0f)
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] eye read waited {startedAt - cueSince:0.00} s for the cue '{cueName}' to fade"
+                )
+            );
         if (!started || into.Pending > 0)
             into.Problem ??=
                 started ? "eye readback never came back"
                 : fadedAt > 0f
                     ? F($"every frame for {seconds:0.0} s was inside a fade (drawn {fadedAt:0.00})")
+                : cueSince >= 0f
+                    ? $"every frame for {F($"{seconds:0.0}")} s had the cue '{cueName}' drawn"
                 : "the head camera did not render";
     }
 
