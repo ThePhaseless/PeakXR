@@ -580,6 +580,8 @@ internal sealed class RigDriver : MonoBehaviour
             massEyes.Reset();
             torsoEyes.Reset();
             pendingEyes = false;
+            EyeSamples = 0;
+            EyeSampleAt = float.NegativeInfinity;
             eyeHandsOut = false;
             standingEye.Reset();
             shareDebt = Vector3.zero;
@@ -885,7 +887,10 @@ internal sealed class RigDriver : MonoBehaviour
         EyeGate = EyeStillGate = null;
         // One first sample waits for its blink; newer ones would not match the line logged for it.
         if (pendingEyes)
+        {
+            EyeGate = EyeStillGate = "first sample waits for a blink";
             return true;
+        }
         bool first = !massEyes.Have;
         // The first sample replaces the starting guess outright: a glide from the guess is the slow drift the still
         // stand gate exists to avoid. It comes long after the view was placed, so a change big enough to see lands
@@ -942,7 +947,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>Why the last frame took no eye sample (null: it took one; a literal, nothing allocated), the spine
     /// bend and the farthest tracked hand's level reach from the head it last weighed, and how many samples the mass
-    /// model took this session: the self-test prints them beside a stance it judges (vr.45c, #318).</summary>
+    /// model took since the character was bound: the self-test prints them beside a stance it judges (vr.45c, #318).</summary>
     internal static string EyeGate { get; private set; } = "not run";
 
     internal static float EyeBend { get; private set; }
@@ -1027,6 +1032,8 @@ internal sealed class RigDriver : MonoBehaviour
         pendingEyes = false;
         massEyes.Sample(pendingMassEyes, false, dt);
         torsoEyes.Sample(pendingTorsoEyes, false, dt);
+        EyeSamples++;
+        EyeSampleAt = Time.unscaledTime;
         Plugin.Log.LogInfo($"{pendingEyesLog}; {how}");
     }
 

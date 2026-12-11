@@ -3698,19 +3698,23 @@ internal sealed partial class SelfTestRunner
                 if (driver != null)
                 {
                     bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
-                    heldHangPos = driver.PackPoseHangPos;
-                    heldHangRot = driver.PackPoseHangRot;
-                    heldFistY = driver.PackPoseFistY;
-                    heldFresh = driver.StrapMemoryFresh;
-                    heldThen = AvatarPoseDriver.StrapSolveFresh(
-                        ItemHoldInfo.PackFeet(prefab),
-                        PackStrap.StrapOf(a, top.N()).U(),
-                        heldFistY,
-                        heldHangPos,
-                        heldHangRot,
-                        out _,
-                        out _
-                    );
+                    // Without a pose the solve's inputs are the last pack's or hand's: leave them NaN.
+                    if (havePose)
+                    {
+                        heldHangPos = driver.PackPoseHangPos;
+                        heldHangRot = driver.PackPoseHangRot;
+                        heldFistY = driver.PackPoseFistY;
+                        heldFresh = driver.StrapMemoryFresh;
+                        heldThen = AvatarPoseDriver.StrapSolveFresh(
+                            ItemHoldInfo.PackFeet(prefab),
+                            PackStrap.StrapOf(a, top.N()).U(),
+                            heldFistY,
+                            heldHangPos,
+                            heldHangRot,
+                            out _,
+                            out _
+                        );
+                    }
                     heldWhy = F(
                         $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {asLies:0.000} m over the ground ({atTarget:0.00} m at the target, the stand-in's pose swung {driver.PackPoseSwing:0.0} deg and lifted {driver.PackPoseLift:0.000} m); {driver.WeldWhy()}"
                     );
@@ -3873,8 +3877,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.594 (#317): why the Worn stand-in's strap solve lands off the Held one. Reads the Worn input now (the hanging
-    /// pose and fist height <see cref="AvatarPoseDriver.PackWorldPose"/> solves from) against the Held read's, in the
+    /// vr.594 (#317): why the Worn stand-in's strap solve lands off the Held one. Reads the Worn input the stand-in's last
+    /// draw solved from (the hanging pose and fist height <see cref="AvatarPoseDriver.PackWorldPose"/> keeps) against the Held read's, in the
     /// rig's frame and in world, and solves again from an empty ground memory (<see cref="AvatarPoseDriver.StrapSolveFresh"/>):
     /// the Held input as read, the Held input carried with the rig to where it stands now, and the Worn input. The
     /// Held input solved now off its fresh solve at the Held read (<paramref name="heldThen"/>) says the ground changed;
@@ -3897,8 +3901,9 @@ internal sealed partial class SelfTestRunner
         float wornSwing
     )
     {
-        if (!driver.PackWorldPose(left, prefab, out _, out _))
-            return "no Worn strap pose to compare";
+        // The stand-in's own draw (PackHold) solved last, as sSwing reads: a solve here would move its memory.
+        if (float.IsNaN(heldFistY))
+            return "no Held strap pose to compare";
         var wornHangPos = driver.PackPoseHangPos;
         var wornHangRot = driver.PackPoseHangRot;
         float wornFistY = driver.PackPoseFistY;
