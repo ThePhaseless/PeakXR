@@ -2009,7 +2009,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.460b (#128): seated, a thin item on ground below the virtual floor lies out of the lowered hand's reach, and a
     /// fist closed while the head looks at it takes it through the fallback interact on the head's pick
-    /// (GripIntent.cs:297-299, the game's ray from the camera, Interaction.cs:204-221). The player stands on a test slab
+    /// (GripIntent.cs:297-299, the game's ray from the camera, Interaction.cs:204-221). It all happens on a level test
+    /// platform (<see cref="TestSlope"/> at 0 degrees) the step warps onto first, so the ground past the slab is level on
+    /// any spawn, and the Frisbee's ground must be that platform. The player stands on a test slab
     /// sized from the measured ground bias and the live seated mapping, so the ground past it lies 0.27 m under where a
     /// controller on the real floor puts the hand (0.22 m under the virtual floor at eye 1.15 m): the 0.074 m Frisbee
     /// needs about 0.20 m before that hand misses it. Every geometry term is a
@@ -2025,6 +2027,26 @@ internal sealed partial class SelfTestRunner
             stepSkip = setting == null ? "player.locomotion not installed" : "run already seated";
             yield break;
         }
+        // Level ground it builds itself, as LevelStand's slab (Stance.cs) but on every spawn: on the beach spawn the sand
+        // rose 0.21 m from the feet to the Frisbee on the first open heading and on none was it level (#128, b54).
+        // Downhill first, so the 3 by 6 m platform floats clear of the ground; it goes at the step's restore.
+        var downhill = Flat(c.data.groundNormal);
+        RaycastHit platformTop = default;
+        bool built = false;
+        for (int i = 0; i < 8 && !built; i++)
+            built = TestSlope(
+                Feet(c),
+                Quaternion.Euler(0f, i * 45f, 0f) * downhill,
+                0f,
+                out platformTop
+            );
+        if (!built)
+        {
+            RemoveTestSlab();
+            Fail("staging: no heading takes the level test platform");
+            yield break;
+        }
+        yield return WarpStand(c, platformTop.point);
         // Both hands open from the start: the glow (GripPreview) is only read for an open, free hand.
         yield return GripTo(false, 0f, 0.1f);
         yield return GripTo(true, 0f, 0.1f);
@@ -2168,6 +2190,22 @@ internal sealed partial class SelfTestRunner
         string geometry = F(
             $"g0 {g0:0.00} m, floor hand {handOver:0.00} m, slab {s:0.00} m, ground {g:0.00} m over the virtual floor, Frisbee {b.size.y:0.000} m thick, {SolidBottom(item) - itemGround:0.000} m over the ground, near edge {nearDist:0.00} m from the slab centre"
         );
+        // Ground poking through the platform would pass the level check on its own top.
+        var under =
+            groundHit.collider.gameObject != testSlab ? groundHit.collider
+            : nearLevel && nearGround.collider.gameObject != testSlab ? nearGround.collider
+            : midLevel && midGround.collider.gameObject != testSlab ? midGround.collider
+            : null;
+        if (under != null)
+        {
+            Fail(
+                "staging: the Frisbee's ground is "
+                    + under.name
+                    + ", not the test platform: "
+                    + geometry
+            );
+            yield break;
+        }
         if (!nearLevel || !midLevel || Mathf.Abs(nearGround.point.y - midGround.point.y) > 0.05f)
         {
             Fail(
