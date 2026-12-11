@@ -447,6 +447,9 @@ internal static class ComfortEventsPatches
         private static MeshRenderer blocked;
         private static readonly MaterialPropertyBlock block = new();
 
+        /// <summary>The alpha last copied onto <see cref="blocked"/>'s block; NaN until a write for this effect.</summary>
+        private static float blockedAlpha = float.NaN;
+
         /// <summary>The effect whose quad was last looked at, so <c>GetComponent</c> runs once per effect.</summary>
         private static IllegalScreenEffect quadOf;
         private static bool quadHas;
@@ -481,6 +484,7 @@ internal static class ComfortEventsPatches
                 quadOf = __instance;
                 quadHas = rend.GetComponent<CameraQuad>() != null;
                 alphaId = Shader.PropertyToID(__instance.shaderVarName);
+                blockedAlpha = float.NaN;
                 Plugin.Log.LogInfo(
                     quadHas
                         ? "BLIND: the game's quad has a CameraQuad; it draws white and capped while StatusOverlays places it"
@@ -503,10 +507,16 @@ internal static class ComfortEventsPatches
                     hidden = null;
                 }
                 float alpha = ComfortPolicy.BlindHaze(strength);
-                block.SetFloat(alphaId, alpha);
-                block.SetColor(Color1Id, Color.white);
-                block.SetColor(Color2Id, Color.white);
-                rend.SetPropertyBlock(block);
+                // Only this patch writes the quad's block (#6): the same alpha on the same renderer would copy what it
+                // already holds. Every place that clears the block also clears blocked.
+                if (!ReferenceEquals(rend, blocked) || alpha != blockedAlpha)
+                {
+                    block.SetFloat(alphaId, alpha);
+                    block.SetColor(Color1Id, Color.white);
+                    block.SetColor(Color2Id, Color.white);
+                    rend.SetPropertyBlock(block);
+                    blockedAlpha = alpha;
+                }
                 blocked = rend;
                 shownAlpha = rend.enabled ? alpha : 0f;
                 return;

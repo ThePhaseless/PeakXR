@@ -2275,10 +2275,7 @@ public partial class AvatarPoseDriver
                 out float asked,
                 // While the game's weld holds it (an equip as the arms blend back), the ground's turn eases from where
                 // the weld put it once the carry takes it, instead of jumping to its laid place (vr.594b).
-                GameWeld(BodypartType.Hand_L, item.rig, false)
-                || GameWeld(BodypartType.Hand_R, item.rig, false)
-                    ? item.rig
-                    : null
+                item.rig
             );
             StrapSwing = swing;
             StrapLift = lift;
@@ -2334,7 +2331,7 @@ public partial class AvatarPoseDriver
         out float swing,
         out float lift,
         out float asked,
-        Rigidbody welded = null
+        Rigidbody weldedBody = null
     )
     {
         swing = lift = asked = 0f;
@@ -2363,8 +2360,15 @@ public partial class AvatarPoseDriver
             groundMemoryId = packId;
             groundMemoryPack = pack;
             groundMemoryAt = now;
-            if (welded != null)
-                groundMemory.Seed(r, welded.rotation.N(), now);
+            // The weld test only matters for a fresh solve: a hit reuses what this tick's solve seeded (#6).
+            if (
+                weldedBody != null
+                && (
+                    GameWeld(BodypartType.Hand_L, weldedBody, false)
+                    || GameWeld(BodypartType.Hand_R, weldedBody, false)
+                )
+            )
+                groundMemory.Seed(r, weldedBody.rotation.N(), now);
             var probe = new FeetProbe(feet);
             var outPos = p;
             var outRot = r;

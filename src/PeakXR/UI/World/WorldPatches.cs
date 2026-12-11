@@ -68,7 +68,11 @@ internal static class LaserOnlyRaycastPatch
 {
     private static bool mouseIgnoredLogged;
 
-    private static bool Prefix(GraphicRaycaster __instance, PointerEventData eventData)
+    private static bool Prefix(
+        GraphicRaycaster __instance,
+        PointerEventData eventData,
+        Canvas ___m_Canvas
+    )
     {
         if (
             !UIWorldRuntime.Ready
@@ -76,7 +80,8 @@ internal static class LaserOnlyRaycastPatch
             || DesktopMirror.Flat != null
         )
             return true;
-        var canvas = __instance.GetComponent<Canvas>();
+        // m_Canvas is the raycaster's own cache of this same lookup, filled by its canvas getter (#6).
+        var canvas = ___m_Canvas != null ? ___m_Canvas : __instance.GetComponent<Canvas>();
         if (canvas == null || !WorldCanvases.IsConverted(canvas.rootCanvas))
             return true;
         // A click that does nothing on a panel in view says why, once: a press with no panel up is just a press.
