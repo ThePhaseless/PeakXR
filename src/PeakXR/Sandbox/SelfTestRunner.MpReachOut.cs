@@ -589,6 +589,84 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
+    /// vr.425-reach-out-grace-fist (#79, expected RED until fixed): the armed arm drops to 0.55 stretch, below the
+    /// pick's exit, and the grip closes inside the 0.25 s grace (<see cref="ReachOut.Grace"/>) while no ring shows.
+    /// The user sees nothing, so the press must not reach. Today <c>ReachOutGrip.ClaimPress</c> claims on
+    /// <c>ArmedFriend &gt;= 0</c> alone (SocialHands.cs:1017) and catches B. The grip opens again whatever the verdict,
+    /// so the checkpoint and vr.424 after it start from a released reach.
+    /// </summary>
+    IEnumerator MpReachOutGraceFist()
+    {
+        // The ring is the only thing that tells the grace from a live pick, and it draws only with hints on
+        // (SocialHands.cs:915-920).
+        if (!Affordance.Hints)
+        {
+            stepSkip = SelfTestReport.CouldNotSetUp(
+                "hints off: the grace cannot be told from a live pick"
+            );
+            yield break;
+        }
+        yield return ReachOutWebbed();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        yield return ReachOutStandOff();
+        if (stepSkip != null || !stepOk)
+            yield break;
+        var c = Character.localCharacter;
+        var host = Host();
+        LookAtPoint(host.Center);
+        try
+        {
+            yield return ReachOutArmed(false, () => host.Center);
+            // Below enter - StretchExit (0.75 - 0.10, ReachOut.cs:21, SocialConfig.cs:37): the pick is lost, the grace
+            // starts, the hand still on the arm line.
+            ReachOutPose(false, host.Center, 0.55f);
+            float t0 = Now;
+            yield return null;
+            // Read on the last open-grip frame: HandBusy turns true once the press acts (PhysicalInteraction.cs:3180).
+            var social = SocialHands.Instance;
+            if (!social.ReachOutArmed(false) || social.ReachOutShown(false))
+            {
+                Fail("staging: not in the reach-out grace (" + ReachOutState(false) + ")");
+                yield break;
+            }
+            if (PhysicalInteraction.HandBusy(c, false, out _))
+            {
+                Fail("staging: hand busy (" + ReachOutState(false) + ")");
+                yield break;
+            }
+            // The same press as vr.424, with no thumbs-up pose: mp-check fails any emote outside the emote step.
+            yield return GripTo(false, 1f, 0.05f);
+            float pressed = Now - t0;
+            var action = PhysicalInteraction.HandAction(false);
+            // No yield break from here on: the grip opens below whatever the verdict.
+            if (action == GripPressAction.None)
+                Fail("staging: no press");
+            else if (pressed > ReachOut.Grace)
+                Fail(
+                    F(
+                        $"staging: pressed {pressed:0.00} s after the jump, past the {ReachOut.Grace:0.00} s grace"
+                    )
+                );
+            else
+                yield return ReachOutNoCatch(false, "grace fist");
+            bool ok = stepOk;
+            yield return ReachOutOpen(false);
+            yield return WaitFor(() => !c.data.isReaching, 0.5f);
+            if (c.data.isReaching)
+                Fail("grace fist: the reach went on after the grip opened");
+            else if (ok)
+                stepNote = F(
+                    $"grip closed {pressed:0.00} s after the jump into the grace: {action}, no reach"
+                );
+        }
+        finally
+        {
+            EndGlance();
+        }
+    }
+
+    /// <summary>
     /// vr.420-reach-out-ledge (the issue's pose): A stands at a lip over a 2.3-4 m steep drop, the host warped
     /// onto the face below (<see cref="MpRequest.HangBelow"/>) and climbing (<see cref="MpRequest.StartClimb"/>), so
     /// helpable (TargetCanBeHelped: climbing below, CharacterGrabbing.cs:304). A looks down at them and reaches; the

@@ -302,6 +302,7 @@ public static class SelfTestIds
         "vr.422-reach-out-idle",
         "vr.423-reach-out-hands-full",
         "vr.424-reach-out-far",
+        "vr.425-reach-out-grace-fist",
         "vr.450-throw-over-slot",
         "vr.601-stow-ghost",
         "vr.451-slot-yields-to-item",

@@ -174,8 +174,8 @@ def moddedb:
 # Every checkpoint MpScript writes (SelfTestRunner.MpTest.cs); one A never wrote means its script stopped early.
 # EXPECTED replaces the list (a fixture, a partial run).
 def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
-  "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
-  "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.424-reach-out-far",
+  "drop", "pickup", "throw", "vr.249b-mp-button-throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
+  "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
 def naok: $naOk | split(" ") | map(select(. != ""));
@@ -383,7 +383,8 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        elif $y.localDead then "FAIL vr.586-cannibal-hold: B is dead after the cannibal hold from A"
        else "PASS vr.586-cannibal-hold: B was not eaten" end)
     # The no-catch reach-out steps: B stays webbed. Never an absolute localSinceGrab, which reads the earlier reach.
-    elif $x.name == "vr.421-reach-out-cone" or $x.name == "vr.422-reach-out-idle" or $x.name == "vr.423-reach-out-hands-full" then
+    elif $x.name == "vr.421-reach-out-cone" or $x.name == "vr.422-reach-out-idle" or $x.name == "vr.423-reach-out-hands-full"
+      or $x.name == "vr.425-reach-out-grace-fist" then
       (if $y.localWeb == null then "FAIL \($x.name): B logged no Web state (old observer?)"
        elif $y.localWeb > 0.05 then "PASS \($x.name): B is still webbed (\($y.localWeb | r2)), nothing caught it"
        else "FAIL \($x.name): B is no longer webbed (\($y.localWeb | r2)): something caught it" end)
