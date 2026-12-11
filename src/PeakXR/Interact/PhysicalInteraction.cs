@@ -902,6 +902,15 @@ internal static class PhysicalInteraction
     /// one it squeezed with a closing fist or on the climber. For cues that answer a press.</summary>
     internal static bool UsePressed(bool left) => (left ? LeftHand : RightHand).Use.Pressed;
 
+    /// <summary>This hand's grip is held and its closing fist is over (<see cref="UseTrigger.InFist"/>, as the use pass
+    /// reads it): a trigger pressed from now on is a use. For a scripted use, which must wait on this clock, not its
+    /// own.</summary>
+    internal static bool FistSettled(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        return hand.Grip.Held && !UseTrigger.InFist(true, Time.unscaledTime - hand.GripAt);
+    }
+
     /// <summary>The body flies or falls free: not grounded, and not on a wall, rope, vine or handle.</summary>
     private static bool Airborne(Character c) =>
         !c.data.isGrounded

@@ -2496,11 +2496,16 @@ internal sealed partial class SelfTestRunner
     /// <summary>Closes the grip on the held item and waits out the closing fist before a scripted trigger use: a
     /// trigger squeezed within <see cref="UseTrigger.SettleSeconds"/> of its grip is part of the fist and no use until
     /// it opens (<see cref="UseTrigger.InFist"/>, issue #48), which is not the deliberate squeeze these steps
-    /// play.</summary>
+    /// play. Waited out on the mod's clock: its window runs from the frame it saw the grip close, and a wait timed
+    /// from this ramp ended inside it in 2 of 20 launches, so the torch never lit (vr.87, #63).</summary>
     IEnumerator GripForUse(bool left)
     {
         yield return GripTo(left, 1f, 0.1f);
-        yield return Wait(UseTrigger.SettleSeconds);
+        yield return WaitFor(() => PhysicalInteraction.FistSettled(left), 2f);
+        if (!PhysicalInteraction.FistSettled(left))
+            Plugin.Log.LogWarning(
+                "[selftest] the grip never read as a settled fist in 2 s: a trigger use that follows may be muted"
+            );
     }
 
     /// <summary>The head and its level forward and right in tracking space.</summary>
