@@ -50,4 +50,21 @@ public class SeatedReachTests
             last = y;
         }
     }
+
+    // Issue #128's numbers: eye 1.15 m, gain 2, the controller on the real floor. The 0.12 m is the plugin's default
+    // Interaction.GrabRadius (InteractConfig.cs), which Core cannot see.
+    [Fact]
+    public void ThinItemOnLowerGround_OutOfHandReach()
+    {
+        const float eye = 1.15f;
+        const float floor = eye - HeightCalibration.DefaultStandingEyeHeight;
+        const float grabRadius = 0.12f;
+        const float top = 0.03f;
+        float hand = SeatedReach.Y(0f, eye, floor, 2f, true);
+        TestUtil.Near(0.05f, hand - floor, 1e-5f);
+        // Ground g over the virtual floor: the item's top stands at floor + g + top. At g = -0.10 the gap equals the
+        // radius, so any lower ground is out of reach. vr.460b's Frisbee is 0.074 m thick, so it aims at g = -0.22.
+        Assert.True(hand - (floor - 0.11f + top) > grabRadius);
+        Assert.True(hand - (floor - 0.09f + top) < grabRadius);
+    }
 }

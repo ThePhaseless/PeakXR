@@ -81,6 +81,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.47-climb-deny-reach", 30f, ClimbDenyReachStep());
         yield return Restoring("vr.47b-free-hand-pocket", 25f, FreeHandPocketStep());
         yield return Restoring("vr.460-point-at-item", 45f, PointAtItemStep());
+        yield return Restoring("vr.460b-seated-low-thin-item", 45f, SeatedLowThinStep());
         yield return Restoring("vr.602-point-pickup", 130f, PointPickupStep());
         yield return Restoring("vr.618-feed-front", 10f, FeedFrontStep());
         yield return Restoring("vr.47e-arrive-in-closed-grip", 30f, ArriveInClosedGripStep());
@@ -2003,6 +2004,336 @@ internal sealed partial class SelfTestRunner
                 ? note
                 : "a pointed grip with the thumb lifted did not interact cleanly: " + note;
         }
+    }
+
+    /// <summary>
+    /// vr.460b (#128): seated, a thin item on ground below the virtual floor lies out of the lowered hand's reach, and a
+    /// fist closed while the head looks at it takes it through the fallback interact on the head's pick
+    /// (GripIntent.cs:297-299, the game's ray from the camera, Interaction.cs:204-221). The player stands on a test slab
+    /// sized from the measured ground bias and the live seated mapping, so the ground past it lies 0.27 m under where a
+    /// controller on the real floor puts the hand (0.22 m under the virtual floor at eye 1.15 m): the 0.074 m Frisbee
+    /// needs about 0.20 m before that hand misses it. Every geometry term is a
+    /// "staging:" failure, so a miss names the term and is no product verdict.
+    /// </summary>
+    IEnumerator SeatedLowThinStep()
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var setting = ComfortConfig.SeatedSetting;
+        if (setting == null || rig.SeatedMode)
+        {
+            stepSkip = setting == null ? "player.locomotion not installed" : "run already seated";
+            yield break;
+        }
+        // Both hands open from the start: the glow (GripPreview) is only read for an open, free hand.
+        yield return GripTo(false, 0f, 0.1f);
+        yield return GripTo(true, 0f, 0.1f);
+        Script(false).StickTouch = false;
+        // vr.460's seated staging (above), with vr.239's real floor (Body.cs SeatedReachStep) read while standing.
+        float eye = RigMath.TrackedEyeHeight(rig.HeightOffset);
+        float realFloor = XRRuntimeInfo.FloorTracking
+            ? 0f
+            : eye - HeightCalibration.DefaultStandingEyeHeight;
+        HeadFrame(out var head, out _, out _);
+        var seatedHead = new Vector3(head.x, eye - 0.45f, head.z);
+        GameObject slab = null;
+        OnRestore(() =>
+        {
+            setting.Value = false;
+            ReleaseHead();
+            if (slab != null)
+                UnityEngine.Object.Destroy(slab);
+        });
+        ScriptHead(seatedHead, VRInput.HeadRotation);
+        yield return null;
+        float before = rig.HeightOffset;
+        setting.Value = true;
+        yield return WaitFor(() => rig.HeightOffset > before + 0.3f, 3f);
+        if (rig.HeightOffset <= before + 0.3f)
+        {
+            Fail(
+                F(
+                    $"staging: seated height did not recalibrate in 3 s (offset {before:0.00} -> {rig.HeightOffset:0.00} m)"
+                )
+            );
+            yield break;
+        }
+        float seatedEye = RigMath.TrackedEyeHeight(rig.HeightOffset);
+        float virtualFloor = seatedEye - HeightCalibration.DefaultStandingEyeHeight;
+        if (!FaceOpenGround(c, rig))
+        {
+            Fail("staging: no open, level ground ahead");
+            yield break;
+        }
+        yield return Wait(0.6f);
+
+        // The slab's frame, read once before it stands: Feet(c) meets the slab after (layer Map), and the rig is not
+        // turned again, so the outward axis is never re-read from the head after the warp.
+        var feet = Feet(c);
+        float g0 = feet.y - VfWorld();
+        var outward = Flat(rig.Head.forward);
+        var slabCentre = feet;
+        // How high a controller on the real floor puts the hand over the virtual floor: 0.05 m at eye 1.15, none from
+        // 1.175 at gain 2 (runs read 1.15 and 1.20), so a fixed depth left the hand gap 3 mm over its bound at 1.20.
+        float handOver =
+            SeatedReach.Y(realFloor, seatedEye, virtualFloor, rig.SeatedReachGain, true)
+            - virtualFloor;
+        float s = Mathf.Clamp(g0 + 0.27f - handOver, 0.15f, 0.40f);
+        float slabTop = feet.y + s;
+        // As vr.152's bounce pad (Body.cs BounceStep), axis-aligned to the outward facing, its bottom on the ground.
+        slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        slab.name = "PeakXR_TestSeatedSlab";
+        slab.layer = LayerMask.NameToLayer("Map");
+        slab.transform.SetPositionAndRotation(
+            feet + Vector3.up * (s * 0.5f),
+            Quaternion.LookRotation(outward)
+        );
+        slab.transform.localScale = new Vector3(0.6f, s, 0.6f);
+        Physics.SyncTransforms();
+        // The same frame: the slab stands around the legs until the warp lifts the body onto it.
+        if (!SandboxActions.Warp(c, CentreOver(c, feet + Vector3.up * (s + 0.1f))))
+        {
+            Fail("staging: warp refused (not the master client)");
+            yield break;
+        }
+        yield return Wait(0.5f);
+        yield return WaitFor(() => !c.warping, 3f);
+        yield return WaitFor(() => c.data.isGrounded, 3f);
+        yield return Wait(0.5f);
+        if (Mathf.Abs(Feet(c).y - slabTop) > 0.05f)
+        {
+            Fail(
+                F(
+                    $"staging: not standing on the slab (feet {Feet(c).y - slabTop:0.00} m off its top, grounded {c.data.isGrounded})"
+                )
+            );
+            yield break;
+        }
+
+        // The Frisbee, placed by its live bounds and held still (SpawnTestItem makes it kinematic): its near edge 0.05 m
+        // past the slab's face, lying flat on the ground there.
+        if (
+            !Terrain(
+                slabCentre + outward * 0.75f + Vector3.up * (s + 0.5f),
+                Vector3.down,
+                4f,
+                out var groundHit
+            )
+        )
+        {
+            Fail("staging: no ground past the slab");
+            yield break;
+        }
+        float itemGround = groundHit.point.y;
+        var item = SpawnTestItem("Frisbee", groundHit.point + Vector3.up * 0.25f);
+        if (!stepOk)
+            yield break;
+        item.transform.rotation = Quaternion.identity;
+        if (item.rig != null)
+            item.rig.rotation = Quaternion.identity;
+        yield return null;
+        Physics.SyncTransforms();
+        var col = FirstSolid(item);
+        if (col == null)
+        {
+            Fail("staging: the Frisbee has no solid collider");
+            yield break;
+        }
+        float halfW = Mathf.Max(col.bounds.extents.x, col.bounds.extents.z);
+        var want = slabCentre + outward * (0.30f + 0.05f + halfW);
+        item.transform.position += new Vector3(
+            want.x - col.bounds.center.x,
+            itemGround + 0.003f - SolidBottom(item),
+            want.z - col.bounds.center.z
+        );
+        if (item.rig != null)
+            item.rig.position = item.transform.position;
+        Physics.SyncTransforms();
+        yield return null;
+        var b = col.bounds;
+        float nearDist = Vector3.Dot(b.center - slabCentre, outward) - halfW;
+        bool nearLevel = Terrain(
+            slabCentre + outward * 0.40f + Vector3.up * (s + 0.5f),
+            Vector3.down,
+            4f,
+            out var nearGround
+        );
+        bool midLevel = Terrain(
+            new Vector3(b.center.x, slabTop + 0.5f, b.center.z),
+            Vector3.down,
+            4f,
+            out var midGround
+        );
+        float g = itemGround - VfWorld();
+        string geometry = F(
+            $"g0 {g0:0.00} m, floor hand {handOver:0.00} m, slab {s:0.00} m, ground {g:0.00} m over the virtual floor, Frisbee {b.size.y:0.000} m thick, {SolidBottom(item) - itemGround:0.000} m over the ground, near edge {nearDist:0.00} m from the slab centre"
+        );
+        if (!nearLevel || !midLevel || Mathf.Abs(nearGround.point.y - midGround.point.y) > 0.05f)
+        {
+            Fail(
+                F(
+                    $"staging: the ground under the Frisbee is not level (near edge {(nearLevel ? nearGround.point.y - itemGround : float.NaN):0.00} m, centre {(midLevel ? midGround.point.y - itemGround : float.NaN):0.00} m): {geometry}"
+                )
+            );
+            yield break;
+        }
+        string staging =
+            g > -0.10f ? "the ground is not 0.10 m under the virtual floor"
+            : b.size.y > 0.08f ? "the Frisbee is not thin"
+            : Mathf.Abs(SolidBottom(item) - itemGround) > 0.02f
+                ? "the Frisbee does not rest on the ground"
+            : nearDist < 0.33f ? "the Frisbee is not clear of the slab"
+            : null;
+        if (staging != null)
+        {
+            Fail("staging: " + staging + ": " + geometry);
+            yield break;
+        }
+
+        // The lowest hand: the controller on the real floor over the Frisbee's near half, a resting fist that does not
+        // point, so neither the hand's reach nor a pointed pick could take it.
+        var over = slabCentre + outward * (nearDist + 0.10f);
+        Script(false).TriggerTouch = true;
+        Script(false).ThumbrestTouch = true;
+        Script(false).Trigger = 0f;
+        var low = rig.Origin.InverseTransformPoint(over);
+        low.y = realFloor;
+        SetHand(false, low);
+        yield return Wait(0.3f);
+        float handGap = rig.RightHand.position.y - b.max.y;
+        float grab = Interact.InteractConfig.Instance.GrabRadius;
+        if (handGap <= grab + 0.02f)
+        {
+            Fail(
+                F(
+                    $"staging: the lowered hand is only {handGap:0.00} m over the Frisbee's top (grab radius {grab:0.00}): {geometry}"
+                )
+            );
+            yield break;
+        }
+        if (Interact.PhysicalInteraction.GripPreview(false) is Item lit && lit == item)
+        {
+            Fail(
+                "staging: the lowered hand can grab the Frisbee ("
+                    + Interact.PhysicalInteraction.PreviewNote(false)
+                    + ")"
+            );
+            yield break;
+        }
+
+        // The press: the hand back beside the head, aimed at the sky, and the head looking at the Frisbee's near half.
+        // The scripted head wins over a glance (ScriptHead writes the rotation after the hands), so it is pitched here.
+        var aimPoint = new Vector3(over.x, b.max.y - 0.005f, over.z);
+        HandBesideHead(false);
+        for (float until = Now + 0.5f; Now < until; )
+        {
+            Look(aimPoint);
+            AimHand(rig, false, EyeNow() + Vector3.up);
+            yield return null;
+        }
+        var cam = MainCamera.instance != null ? MainCamera.instance.transform : null;
+        var interaction = Interaction.instance;
+        if (cam == null || interaction == null)
+        {
+            Fail("staging: no game camera or Interaction");
+            yield break;
+        }
+        float eyeToAim = Vector3.Distance(cam.position, aimPoint);
+        if (!col.Raycast(new Ray(cam.position, cam.forward), out _, interaction.distance))
+        {
+            Fail(
+                F(
+                    $"staging: the head ray misses the Frisbee within {interaction.distance:0.00} m (eye-to-aim {eyeToAim:0.00} m, {Vector3.Angle(cam.forward, aimPoint - cam.position):0.0} deg off the aim point): {geometry}"
+                )
+            );
+            yield break;
+        }
+        if (!(interaction.currentHovered is Item hovered && hovered == item))
+        {
+            Fail(
+                "staging: the head hovers "
+                    + (
+                        interaction.currentHovered is UnityEngine.Object o && o != null
+                            ? o.name
+                            : "nothing"
+                    )
+                    + ", not the Frisbee"
+            );
+            yield break;
+        }
+        if (
+            GripIntent.IsPointing(LocalAvatar.ControllerCurls(false))
+            || Interact.PhysicalInteraction.PreviewPointed(false)
+        )
+        {
+            Fail(
+                "staging: the fist reads as pointing ("
+                    + Interact.PhysicalInteraction.PreviewNote(false)
+                    + ")"
+            );
+            yield break;
+        }
+
+        float closedAt = Now;
+        yield return GripTo(false, 1f, 0.1f);
+        yield return null;
+        var action = GripPressAction.None;
+        for (float until = Now + 0.3f; Now < until && action == GripPressAction.None; )
+        {
+            action = Interact.PhysicalInteraction.HandAction(false);
+            Look(aimPoint);
+            yield return null;
+        }
+        if (action == GripPressAction.Climb)
+        {
+            Fail(
+                "staging: the hand was near a climbable: "
+                    + Interact.PhysicalInteraction.LastGripNote
+            );
+            yield break;
+        }
+        if (action is not (GripPressAction.Interact or GripPressAction.GrabItem))
+        {
+            Fail(
+                "the fist did nothing: "
+                    + action
+                    + " ("
+                    + Interact.PhysicalInteraction.LastGripNote
+                    + ")"
+            );
+            yield break;
+        }
+        // The world Frisbee goes on pickup (Item.cs:612) and a new one appears in the hand: matched by its item id.
+        for (float until = Now + 2f; Now < until && !Holding(item); )
+        {
+            Look(aimPoint);
+            yield return null;
+        }
+        string note = F(
+            $"{geometry}, lowered hand {handGap:0.00} m over its top, eye-to-aim {eyeToAim:0.00} m, press {action}, taken {Holding(item)} {Now - closedAt:0.00} s after the grip closed"
+        );
+        if (!Holding(item))
+            Fail("the fist's fallback interact did not take the Frisbee in 2 s: " + note);
+        else
+            stepNote = note;
+
+        float VfWorld() => rig.Origin.TransformPoint(new Vector3(0f, virtualFloor, 0f)).y;
+
+        // Points the scripted seated head straight at a world point from where the game camera is now.
+        void Look(Vector3 world)
+        {
+            var dir = Quaternion.Inverse(rig.Origin.rotation) * (world - EyeNow());
+            ScriptHead(seatedHead, Quaternion.LookRotation(dir, Vector3.up));
+        }
+    }
+
+    /// <summary>An item's first enabled solid collider, as <see cref="CentreOf"/> picks it; null when it has none.</summary>
+    static Collider FirstSolid(Item item)
+    {
+        foreach (var col in item.colliders)
+            if (col != null && col.enabled && !col.isTrigger)
+                return col;
+        return null;
     }
 
     /// <summary>The centre of an item's first solid collider's bounds (its pivot when it has none).</summary>

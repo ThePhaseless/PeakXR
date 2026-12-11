@@ -394,6 +394,7 @@ public static class SelfTestIds
         "vr.47-climb-deny-reach",
         "vr.47b-free-hand-pocket",
         "vr.460-point-at-item",
+        "vr.460b-seated-low-thin-item",
         "vr.602-point-pickup",
         "vr.47e-arrive-in-closed-grip",
         "vr.47f-grab-on-slope",
