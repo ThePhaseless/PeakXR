@@ -260,7 +260,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.222-menu-backplate", 30f, BackplateCheck());
             ClosePause();
-            yield return VRStep("vr.651-restart-note", 45f, RestartNoteStep());
+            yield return VRStep("vr.651-restart-note", 70f, RestartNoteStep());
             ClosePause();
             yield return VRStep("vr.266-menu-plate-masks", 30f, PlateMaskCheck());
             ClosePause();
@@ -644,6 +644,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                         );
                     if (leftEye < 0f || rightEye < 0f)
                         Fail($"the preview card runs past an eye's view; {cardView}");
+                    // Beside a top row it reached up over the header: the tab names, or Back and the title (#316 b53).
+                    var header = new List<(string Name, Rect Rect)>();
+                    var space = HeaderRects(row, header);
+                    if (space != null && CoveredHeader(card, space, header) is { } covered)
+                        Fail("the preview card covers the menu header: " + covered);
                     frame.AddRange(cardPoints);
                 }
                 yield return ShotFraming("02-settings-vr-preview", frame);

@@ -152,3 +152,42 @@ public class PreviewCardSideTests
         // A plane turned toward the eye: its outward direction stays within 40 deg of the view.
         Assert.True(float.IsPositiveInfinity(VRTabColumn.CardRoom(Eye, Ahead, Inner, At(30f))));
 }
+
+public class PreviewCardHeightTests
+{
+    // b53's settings page in its rows' area units: the rows from y 0 down, the tab names at 10..40, Back at -12..14
+    // (level with the first row's top), the title at 20..50.
+    const float AreaTop = 0f;
+    static readonly (float Bottom, float Top)[] Header = [(10f, 40f), (-12f, 14f), (20f, 50f)];
+
+    [Fact]
+    public void Ceiling_IsUnderTheLowestHeaderItem() =>
+        Assert.Equal(-20f, VRTabColumn.CardCeiling(AreaTop, Header, 8f));
+
+    [Fact]
+    public void Ceiling_SkipsWhatStaysInsideTheRowsArea() =>
+        // A scrollbar beside the rows reaches no higher than their top: not header.
+        Assert.Equal(2f, VRTabColumn.CardCeiling(AreaTop, [(10f, 40f), (-600f, 0f)], 8f));
+
+    [Fact]
+    public void Ceiling_IsUnboundedWithNoHeader() =>
+        Assert.True(float.IsPositiveInfinity(VRTabColumn.CardCeiling(AreaTop, [], 8f)));
+
+    [Fact]
+    public void FirstRowsCard_DropsUnderTheHeader()
+    {
+        // The first row centred at -30, a card reaching 160 above its centre: b53 centred it there, over the header.
+        float ceiling = VRTabColumn.CardCeiling(AreaTop, Header, 8f);
+        float centre = VRTabColumn.CardCentre(-30f, 160f, ceiling);
+        Assert.Equal(ceiling, centre + 160f);
+        Assert.True(centre < -30f);
+    }
+
+    [Fact]
+    public void LowerRowsCard_StaysLevelWithItsRow() =>
+        Assert.Equal(-400f, VRTabColumn.CardCentre(-400f, 160f, -20f));
+
+    [Fact]
+    public void NoHeader_KeepsTheCardLevelWithItsRow() =>
+        Assert.Equal(-30f, VRTabColumn.CardCentre(-30f, 160f, float.PositiveInfinity));
+}
