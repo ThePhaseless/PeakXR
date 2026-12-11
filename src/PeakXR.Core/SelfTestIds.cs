@@ -268,6 +268,7 @@ public static class SelfTestIds
         "vr.247-own-head-mirror",
         "vr.250-binocular-near-eye",
         "vr.249-button-throw-aim",
+        "vr.249b-mp-button-throw",
         "vr.251-hook-pull-first-person",
         "vr.353-hook-hand-catch",
         "vr.252-flare-cap-pull",

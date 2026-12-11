@@ -179,6 +179,12 @@ def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
 def naok: $naOk | split(" ") | map(select(. != ""));
+# The level angle (degrees) between two [x, z] directions; 180 when either has no length.
+def flatdeg($a; $b):
+  (($a[0] * $a[0] + $a[1] * $a[1]) | sqrt) as $al | (($b[0] * $b[0] + $b[1] * $b[1]) | sqrt) as $bl
+  | if $al * $bl == 0 then 180
+    else ((($a[0] * $b[0] + $a[1] * $b[1]) / ($al * $bl)) | if . > 1 then 1 elif . < -1 then -1 else . end
+          | acos * 180 / 3.14159265) end;
 # A field this observer writes, or a FAIL naming it for an older observer.
 def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrote no \($field) (old observer?)" else empty end;
 ($b | map(select(.type == "checkpoint")) | sort_by(.t)) as $bcps
@@ -285,18 +291,27 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (if $x.name != "throw" then empty
        elif $x.aim == null then "FAIL throw: A wrote no aim (older A build?)"
        elif $x.landing == null or $y.localPos == null then "FAIL throw: no landing from A or no position of B"
-       else def flatdeg($a; $b):
-              (($a[0] * $a[0] + $a[1] * $a[1]) | sqrt) as $al | (($b[0] * $b[0] + $b[1] * $b[1]) | sqrt) as $bl
-              | if $al * $bl == 0 then 180
-                else ((($a[0] * $b[0] + $a[1] * $b[1]) / ($al * $bl)) | if . > 1 then 1 elif . < -1 then -1 else . end
-                      | acos * 180 / 3.14159265) end;
-         [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
+       else [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
          | [$y.localPos[0] - $x.pos[0], $y.localPos[2] - $x.pos[2]] as $t
          | [$x.aim[0], $x.aim[2]] as $a
          | (($f[0] * $f[0] + $f[1] * $f[1]) | sqrt) as $fl
          | flatdeg($f; $a) as $off
          | flatdeg($a; $t) as $beside
          | "\(if $fl >= 1.5 and $off <= 35 and $beside >= 45 then "PASS" else "FAIL" end) throw: landed \($fl | r2) m out, \($off | round) deg off the aim, aimed \($beside | round) deg beside B" end)
+    # A button throw from A, a client, released mid-flick (#30): no charge reaches the master, so it adds no force along its
+    # lagging copy of the look, and the item lands along the aim, well off the look.
+    elif $x.name == "vr.249b-mp-button-throw" then
+      ([seen($y)[] | from_a | select(.name == "DropItemRpc")] | last) as $drop
+      | if $drop == null then "FAIL \($x.name): B got no DropItemRpc from A"
+        elif $x.aim == null or $x.look == null or $x.landing == null then "FAIL \($x.name): A wrote no aim, look or landing (older A build?)"
+        else [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
+          | flatdeg($f; [$x.aim[0], $x.aim[2]]) as $offAim
+          | flatdeg($f; [$x.look[0], $x.look[2]]) as $offLook
+          | if $drop.args[0] != 0 then "FAIL \($x.name): A sent charge \($drop.args[0]), so the master added force along its copy of the look"
+            elif $offAim > 20 then "FAIL \($x.name): landed \($offAim | round) deg off the aim (want 20 or less)"
+            elif $offLook < 45 then "FAIL \($x.name): landed \($offLook | round) deg off the look (want 45 or more)"
+            else "PASS \($x.name): charge 0, landed \($offAim | round) deg off the aim, \($offLook | round) deg off the look" end
+        end
     elif $x.name == "eat" then
       (if any(seen($y)[]; (.local | not) and .name == "Consume") then "PASS eat: B saw A consume it"
        else "FAIL eat: B got no Consume from A" end),
