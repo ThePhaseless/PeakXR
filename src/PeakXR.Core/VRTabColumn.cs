@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace PeakXR.Core;
 
@@ -66,6 +67,28 @@ public static class VRTabColumn
             ? float.PositiveInfinity
             : t;
     }
+
+    /// <summary>The highest a preview card may reach in the menu's plane: <paramref name="gap"/> under the lowest of the
+    /// settings page's header items (each its bottom and top), counting only items that rise above the rows' area top
+    /// <paramref name="areaTop"/>; infinite with none. b53's card, centred on the first row, covered the tab names on
+    /// the right and Back and the title on the left (#316).</summary>
+    public static float CardCeiling(
+        float areaTop,
+        IReadOnlyList<(float Bottom, float Top)> header,
+        float gap
+    )
+    {
+        float ceiling = float.PositiveInfinity;
+        foreach (var (bottom, top) in header)
+            if (top > areaTop)
+                ceiling = MathF.Min(ceiling, bottom - gap);
+        return ceiling;
+    }
+
+    /// <summary>A preview card's centre height: level with its row's centre <paramref name="rowCentre"/>, lowered
+    /// until its top (<paramref name="reach"/> above the centre) is under <paramref name="ceiling"/>.</summary>
+    public static float CardCentre(float rowCentre, float reach, float ceiling) =>
+        MathF.Min(rowCentre, ceiling - reach);
 
     static float Yaw(System.Numerics.Vector3 to, System.Numerics.Vector3 forward)
     {

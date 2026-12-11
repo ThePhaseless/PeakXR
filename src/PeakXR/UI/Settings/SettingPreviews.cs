@@ -12,6 +12,8 @@ using PeakXR.XR;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using Zorro.UI;
 
 namespace PeakXR.UI.Settings;
 
@@ -101,6 +103,21 @@ internal sealed class PreviewStage : MonoBehaviour
     private float cardWidth;
     private float cardHeight = CardHeight;
     private PanelPlate cardPlate;
+
+    /// <summary>Between the settings page's header and the card's plate, in the rows' area's units.</summary>
+    private const float HeaderGap = 8f;
+
+    /// <summary>The side, picked at the card's first placement in a show and kept to its end: picked every frame, a
+    /// 6 deg head turn moved it past the rail and over the header (#316 b53).</summary>
+    private bool? cardRight;
+
+    /// <summary>The rows' area the header was measured in, and the highest the card may reach there
+    /// (<see cref="VRTabColumn.CardCeiling"/>); both set once per show.</summary>
+    private RectTransform cardSpace;
+    private Transform cardWindow;
+    private float cardCeiling = float.PositiveInfinity;
+    private readonly List<Graphic> pageGraphics = new();
+    private readonly List<(float Bottom, float Top)> header = new();
 
     /// <summary>The info card while one shows (self-test framing).</summary>
     internal Transform Card => card != null && card.activeSelf ? card.transform : null;
@@ -359,7 +376,11 @@ internal sealed class PreviewStage : MonoBehaviour
     private void FillCard(SettingsUICell cell, bool fit)
     {
         if (fit || cardWidth <= 0f)
+        {
             cardWidth = FitWidth((RectTransform)cell.transform);
+            cardRight = null;
+            MeasureHeader(cell);
+        }
         if (card == null)
             BuildCard();
         var label = cell.m_text;
@@ -483,9 +504,6 @@ internal sealed class PreviewStage : MonoBehaviour
         return line;
     }
 
-    /// <summary>Beside the row's outer edge (<see cref="VRTabGrid.RowOuterEdge"/>), in the menu's plane and pixel scale,
-    /// so it reads like the menu; past the rail on the left instead when the right side would run out of comfortable
-    /// view (<see cref="VRTabColumn.CardOnRight"/>).</summary>
     /// <summary>The rail beside <paramref name="row"/>'s column, looked up once per row.</summary>
     private RectTransform RailOf(RectTransform row)
     {
@@ -537,6 +555,43 @@ internal sealed class PreviewStage : MonoBehaviour
         return Mathf.Clamp(room / Mathf.Max(row.lossyScale.x, 1e-6f), rowWidth * 0.5f, rowWidth);
     }
 
+    /// <summary>The settings page's header in its rows' area: every button and text on the page outside that area
+    /// that rises above its top (Back, the tabs, the title). Once per show.</summary>
+    private void MeasureHeader(SettingsUICell cell)
+    {
+        cardSpace = null;
+        cardCeiling = float.PositiveInfinity;
+        var inside = cell.GetComponentInParent<Canvas>();
+        cardWindow = inside != null ? inside.rootCanvas.transform : null;
+        var menu = cell.GetComponentInParent<SharedSettingsMenu>();
+        var space = menu != null ? menu.m_settingsContentParent as RectTransform : null;
+        var page = menu != null ? menu.GetComponentInParent<UIPage>() : null;
+        if (space == null || page == null)
+            return;
+        header.Clear();
+        page.GetComponentsInChildren(false, pageGraphics);
+        foreach (var g in pageGraphics)
+        {
+            if (!g.enabled || g.color.a < 0.01f || g.transform.IsChildOf(space))
+                continue;
+            if (
+                g is TMP_Text label
+                    ? string.IsNullOrWhiteSpace(label.text)
+                    : g.GetComponentInParent<Selectable>() == null
+            )
+                continue;
+            var r = ControlsNote.LocalRect(space, g.rectTransform);
+            header.Add((r.yMin, r.yMax));
+        }
+        pageGraphics.Clear();
+        cardSpace = space;
+        cardCeiling = VRTabColumn.CardCeiling(space.rect.yMax, header, HeaderGap);
+    }
+
+    /// <summary>Beside the row's outer edge (<see cref="VRTabGrid.RowOuterEdge"/>), in the menu's plane and pixel scale,
+    /// so it reads like the menu; past the rail on the left instead when, as the show starts, the right side would run
+    /// out of comfortable view (<see cref="VRTabColumn.CardOnRight"/>). Level with the row, but never up over the
+    /// page's header (<see cref="VRTabColumn.CardCentre"/>).</summary>
     private void PlaceCard(RectTransform row, float alpha)
     {
         VRTabGrid.RowOuterEdge(row, corners, out var edge, out var outward);
@@ -551,15 +606,25 @@ internal sealed class PreviewStage : MonoBehaviour
             var railLeft = (railCorners[0] + railCorners[1]) * 0.5f;
             railLeft.y = edge.y;
             var left = railLeft - outward * (CardGap + half);
-            if (
-                !VRTabColumn.CardOnRight(
-                    head.position.N(),
-                    head.forward.N(),
-                    (at + outward * half).N(),
-                    (left - outward * half).N()
-                )
-            )
+            cardRight ??= VRTabColumn.CardOnRight(
+                head.position.N(),
+                head.forward.N(),
+                (at + outward * half).N(),
+                (left - outward * half).N()
+            );
+            if (cardRight == false)
                 at = left;
+        }
+        // Under the header: the first row's card, centred on it, reached up over the tab names or Back and the title.
+        float windowScale = cardWindow != null ? cardWindow.lossyScale.x : mpp;
+        if (cardSpace != null && !float.IsPositiveInfinity(cardCeiling))
+        {
+            var local = cardSpace.InverseTransformPoint(at);
+            float unit = Mathf.Max(Mathf.Abs(cardSpace.lossyScale.y), 1e-6f);
+            float reach =
+                (cardHeight * 0.5f * mpp + MenuBackplate.MarginPixels * windowScale) / unit;
+            local.y = VRTabColumn.CardCentre(local.y, reach, cardCeiling);
+            at = cardSpace.TransformPoint(local);
         }
         var t = card.transform;
         t.SetPositionAndRotation(at - row.forward * 0.002f, row.rotation);
@@ -567,9 +632,6 @@ internal sealed class PreviewStage : MonoBehaviour
         // margin and corners match theirs.
         if (cardPlate == null)
         {
-            var inside = row.GetComponentInParent<Canvas>();
-            var window = inside != null ? inside.rootCanvas : null;
-            float windowScale = window != null ? window.transform.lossyScale.x : mpp;
             cardPlate = PanelPlate.Add(
                 (RectTransform)card.transform,
                 mpp / Mathf.Max(windowScale, 1e-6f)
