@@ -1319,7 +1319,8 @@ internal sealed partial class SelfTestRunner
     /// the hand landed past the reach guard by a varying amount (#142). The stand needs room and the body has to land
     /// on it, or the next point along the vine is tried; with none the step fails as setup. A retry after a fall
     /// lifted the centre by a near-zero read of the fallen body, so it sank into the ledge and slid off (#142): the
-    /// warp now takes <see cref="standLift"/>, and each try names the lift it used.
+    /// warp now takes <see cref="standLift"/>, and each try names the lift it used. The game's wind blew the body off
+    /// the ledge on every try of a step now and then (#142): <see cref="CalmWind"/> stills it for the step.
     /// </summary>
     IEnumerator VineLedge()
     {
@@ -1328,6 +1329,7 @@ internal sealed partial class SelfTestRunner
         yield return ToVine(warp: false);
         if (testVine == null)
             yield break;
+        string wind = CalmWind(testVine.GetPosition(0.5f, 1, 1) + Vector3.down * 2f);
         var marker = new GameObject("PeakXR_TestVineSpot").transform;
         OnRestore(() => UnityEngine.Object.Destroy(marker.gameObject));
         var ledge = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -1370,7 +1372,7 @@ internal sealed partial class SelfTestRunner
                 vineSpot = marker;
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {standLift:0.00} m"
+                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {standLift:0.00} m; {wind}"
                     )
                 );
                 yield break;
@@ -1379,7 +1381,38 @@ internal sealed partial class SelfTestRunner
                 $"{along:0.0} along it: the body settled {off:0.00} m off {feet}, lift {standLift:0.00} m; "
             );
         }
-        Fail("setup: no stand under the vine held: " + tried);
+        Fail("setup: no stand under the vine held: " + tried + wind);
+    }
+
+    /// <summary>
+    /// Switches off, until the step's <see cref="Restoring"/>, each game wind zone (<c>WindChillZone</c>) over
+    /// <paramref name="at"/>, and names them. Its wind turns on and off at random (WindChillZone.cs:153-161) and pushed
+    /// a body standing on the 2 m vine ledge off it within 0.6 s on all three tries, along (±0.97, 0, 0.24) as
+    /// RandomWindDirection gives (WindChillZone.cs:259-262; #142, b58 and 2026-11-16). A disabled zone sends no push
+    /// (FixedUpdate) and drops its wind (OnDisable, :148-151). Offline only: online the master's zone switches the
+    /// wind for every player, so there it stays on and is named.
+    /// </summary>
+    string CalmWind(Vector3 at)
+    {
+        string note = "";
+        foreach (var zone in FindObjectsByType<WindChillZone>(FindObjectsSortMode.None))
+        {
+            if (!zone.enabled || !zone.windZoneBounds.Contains(at))
+                continue;
+            if (!PhotonNetwork.OfflineMode)
+            {
+                note += F($"wind zone {zone.name} left on online (wind {zone.windActive}); ");
+                continue;
+            }
+            note += F($"wind zone {zone.name} calmed (wind {zone.windActive}); ");
+            zone.enabled = false;
+            OnRestore(() =>
+            {
+                if (zone != null)
+                    zone.enabled = true;
+            });
+        }
+        return note.Length > 0 ? note : "no wind zone over the stand; ";
     }
 
     /// <summary>
