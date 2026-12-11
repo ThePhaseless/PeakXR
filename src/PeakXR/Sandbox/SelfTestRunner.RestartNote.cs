@@ -358,6 +358,31 @@ internal sealed partial class SelfTestRunner
         return far;
     }
 
+    /// <summary>The plate's far yaw at its top and bottom corners and the menu's pitch: the menu leans back, so the
+    /// bottom reaches further (#316 b55: 44.4 deg there, 40.1 at the top).</summary>
+    static string Spread(List<Vector3> points, Transform space)
+    {
+        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
+        var inside = space != null ? space.GetComponentInParent<Canvas>() : null;
+        if (head == null || inside == null || points.Count < 8)
+            return "no spread";
+        var window = (RectTransform)inside.rootCanvas.transform;
+        var home = window.TransformPoint(window.rect.center) - head.position;
+        float ahead = Mathf.Atan2(home.x, home.z);
+        float Yaw(Vector3 p) =>
+            Mathf.Abs(
+                Mathf.DeltaAngle(
+                    0f,
+                    (Mathf.Atan2(p.x - head.position.x, p.z - head.position.z) - ahead)
+                        * Mathf.Rad2Deg
+                )
+            );
+        float top = Mathf.Max(Yaw(points[5]), Yaw(points[6]));
+        float bottom = Mathf.Max(Yaw(points[4]), Yaw(points[7]));
+        float pitch = Mathf.Asin(Mathf.Clamp(window.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
+        return F($"plate top {top:0.0} bottom {bottom:0.0}, menu pitch {pitch:0.0}");
+    }
+
     /// <summary>Whether the card stands right of <paramref name="row"/>'s centre; null with no card.</summary>
     static bool? SideOf(Transform card, RectTransform row) =>
         card == null || row == null
@@ -435,12 +460,13 @@ internal sealed partial class SelfTestRunner
         float flipYaw = float.NaN;
         float yaw;
         readonly StringBuilder looks = new();
+        string fit;
         public bool Lost;
         public readonly List<string> Fails = new();
 
         public string Note =>
             F(
-                $"{name}: {(side == true ? "right" : side == false ? "left" : "no card")}, side changes {flips}{(flips > 0 ? F($" (first at {flipYaw:0} deg)") : "")}; {looks}"
+                $"{name}: {(side == true ? "right" : side == false ? "left" : "no card")}, side changes {flips}{(flips > 0 ? F($" (first at {flipYaw:0} deg)") : "")}; fit {fit}; {looks}"
             );
 
         void Sample()
@@ -474,6 +500,7 @@ internal sealed partial class SelfTestRunner
                 looks.Append(F($"{at:0} deg no card; "));
                 return null;
             }
+            fit ??= stage.FitNote;
             var points = new List<Vector3>();
             CardOutline(rect, points);
             string margins = EyeMargins(points, out float l, out float r)
@@ -499,7 +526,7 @@ internal sealed partial class SelfTestRunner
                 );
             looks.Append(
                 F(
-                    $"{at:0} deg {(side == true ? "right" : "left")} {margins}, far edge {far:0.0} deg from the menu{(covered != null ? ", covers header" : "")}{(low != null ? ", low" : "")}; "
+                    $"{at:0} deg {(side == true ? "right" : "left")} {margins}, far edge {far:0.0} deg from the menu ({Spread(points, space)}){(covered != null ? ", covers header" : "")}{(low != null ? ", low" : "")}; "
                 )
             );
             return side;

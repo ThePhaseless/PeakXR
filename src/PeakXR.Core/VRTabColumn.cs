@@ -43,6 +43,24 @@ public static class VRTabColumn
         System.Numerics.Vector3 outward
     ) => MathF.Min(CardRoom(eye, forward, inner, outward), CardRoom(eye, home, inner, outward));
 
+    /// <summary>The room a card has whose inner edge runs from <paramref name="below"/> to <paramref name="above"/>
+    /// metres along the menu's <paramref name="up"/>: the lesser of its two ends. The menu leans back, so the card's
+    /// bottom sits nearer the eye than its row's line; fitted on that line, b55's card reached 44.4 deg there.</summary>
+    public static float CardRoom(
+        System.Numerics.Vector3 eye,
+        System.Numerics.Vector3 forward,
+        System.Numerics.Vector3 home,
+        System.Numerics.Vector3 inner,
+        System.Numerics.Vector3 outward,
+        System.Numerics.Vector3 up,
+        float below,
+        float above
+    ) =>
+        MathF.Min(
+            CardRoom(eye, forward, home, inner + up * below, outward),
+            CardRoom(eye, forward, home, inner + up * above, outward)
+        );
+
     /// <summary>Metres a preview card may run from its inner edge <paramref name="inner"/> along
     /// <paramref name="outward"/> before its far edge passes <see cref="CardComfortDegrees"/> of yaw from
     /// <paramref name="forward"/>: 0 when the inner edge is already past it, infinite when the card never gets there.
