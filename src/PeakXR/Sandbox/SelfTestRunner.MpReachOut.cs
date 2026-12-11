@@ -589,10 +589,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.425-reach-out-grace-fist (#79, expected RED until fixed): the armed arm drops to 0.55 stretch, below the
-    /// pick's exit, and the grip closes inside the 0.25 s grace (<see cref="ReachOut.Grace"/>) while no ring shows.
-    /// The user sees nothing, so the press must not reach. Today <c>ReachOutGrip.ClaimPress</c> claims on
-    /// <c>ArmedFriend &gt;= 0</c> alone (SocialHands.cs:1017) and catches B. The grip opens again whatever the verdict,
+    /// vr.425-reach-out-grace-fist (#79): the armed arm drops to 0.55 stretch, below the pick's exit, and the grip
+    /// closes inside the 0.25 s grace (<see cref="ReachOut.Grace"/>) while no ring shows. The user sees nothing, so the
+    /// press must not reach. <c>ReachOutGrip.ClaimPress</c> claimed on <c>ArmedFriend &gt;= 0</c> alone and caught B;
+    /// it now needs <see cref="ReachOutTracker.ArmedNow"/>, the ring's own test. The grip opens again whatever the verdict,
     /// so the checkpoint and vr.424 after it start from a released reach.
     /// </summary>
     IEnumerator MpReachOutGraceFist()

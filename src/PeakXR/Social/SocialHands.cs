@@ -672,6 +672,10 @@ internal sealed class SocialHands : IGripExtension
     internal bool ReachOutArmed(bool left) =>
         SocialConfig.Instance.ReachOut && !KickMode && reachPick[left ? 0 : 1].ArmedFriend >= 0;
 
+    /// <summary><see cref="ReachOutArmed"/> without the lost pick's grace: the ring shows and a grip reaches (#79).</summary>
+    internal bool ReachOutArmedNow(bool left) =>
+        SocialConfig.Instance.ReachOut && !KickMode && reachPick[left ? 0 : 1].ArmedNow;
+
     /// <summary>Why the game's reach would not catch <see cref="ReachOutFriend"/>, or None.</summary>
     internal DenyReason ReachOutWhy(bool left) => reachOutWhy[left ? 0 : 1];
 
@@ -799,7 +803,7 @@ internal sealed class SocialHands : IGripExtension
                         (friend.Center - c.Center).N()
                     );
             // Ring only once armed, so a ring always means the grip reaches.
-            if (friend != null && !holder && pick.Friend >= 0 && armedId == pick.Friend)
+            if (friend != null && !holder && pick.ArmedNow)
                 DrawReachOut(c, rig, h, friend, shoulder, hand);
             // The holding hand never draws; its regrip is asked of no extension, so it would be silent.
             bool down = state.Grip > 0.6f;
@@ -1014,7 +1018,8 @@ internal sealed class SocialHands : IGripExtension
                 && !KickMode
                 // The press runs before this frame's Tick: repeat its gate.
                 && !Climbing(c)
-                && Instance.reachPick[ctx.Left ? 0 : 1].ArmedFriend >= 0;
+                // Armed now, not in the grace: no ring shows then, so the grip must not catch anyone (#79).
+                && Instance.reachPick[ctx.Left ? 0 : 1].ArmedNow;
         }
 
         public void BeginPress(in GripHookContext ctx) => Instance.BeginReachOut(ctx);

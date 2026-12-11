@@ -1063,7 +1063,8 @@ internal static class PhysicalInteraction
         // Right at the held item's second grip, within the grab radius: the one place a pointing hand still joins it.
         ctx.AtSecondGripTight =
             holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t), cfg.GrabRadius);
-        ctx.ReachingOut = !thisHolds && Social.SocialHands.Instance.ReachOutArmed(hand.Left);
+        // Armed now only: in the grace the reach-out claims nothing, so the second-hand join must not yield to it (#79).
+        ctx.ReachingOut = !thisHolds && Social.SocialHands.Instance.ReachOutArmedNow(hand.Left);
         if (cfg.PhysicalClimb)
         {
             d.Hold = ProbeHold(c, rig, pos, t, cfg, d.Held);

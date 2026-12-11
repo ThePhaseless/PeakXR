@@ -149,6 +149,10 @@ public sealed class ReachOutTracker
     /// <see cref="ReachOut.Grace"/>; -1 none.</summary>
     public int ArmedFriend { get; private set; } = -1;
 
+    /// <summary>The pick is armed this frame, not a lost pick's grace: what the ring shows, and the only pick a grip
+    /// may reach for, since a grip with no ring showing must not catch anyone (#79).</summary>
+    public bool ArmedNow => Friend >= 0 && ArmedFriend == Friend;
+
     /// <summary>This Step armed a friend this hand had not armed within <see cref="ReachOut.ReTick"/>: the tick.</summary>
     public bool Acquired { get; private set; }
 
