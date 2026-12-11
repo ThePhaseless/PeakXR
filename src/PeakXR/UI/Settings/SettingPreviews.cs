@@ -375,6 +375,12 @@ internal sealed class PreviewStage : MonoBehaviour
 
     private void FillCard(SettingsUICell cell, bool fit)
     {
+        if (fit || cardWidth <= 0f)
+        {
+            MeasureHeader(cell);
+            cardWidth = FitWidth((RectTransform)cell.transform);
+            FitCeiling((RectTransform)cell.transform);
+        }
         if (card == null)
             BuildCard();
         var label = cell.m_text;
@@ -399,30 +405,13 @@ internal sealed class PreviewStage : MonoBehaviour
             + (note != null ? $"\n<size=80%><color=#FF7575>{note}</color></size>" : "");
         // The turn dial takes the lower part of the card; the card grows to fit the text above it.
         float dial = kind == PreviewKind.Turn ? CardHeight * 0.5f : 20f;
-        if (fit || cardWidth <= 0f)
-        {
-            var row = (RectTransform)cell.transform;
-            MeasureHeader(cell);
-            cardCeiling = float.PositiveInfinity;
-            // The width fits the card's top and bottom (FitWidth), which hang on its height and ceiling, which hang on
-            // its width: a few passes settle all three.
-            for (int pass = 0; pass < 3; pass++)
-            {
-                cardWidth = FitWidth(row);
-                FitCeiling(row);
-                cardHeight = CardHeightFor(dial);
-            }
-        }
-        cardHeight = CardHeightFor(dial);
-        ((RectTransform)card.transform).sizeDelta = new Vector2(cardWidth, cardHeight);
-        cardText.offsetMin = new Vector2(24f, dial);
-    }
-
-    private float CardHeightFor(float dial) =>
-        Mathf.Max(
+        cardHeight = Mathf.Max(
             CardHeight,
             text.GetPreferredValues(text.text, cardWidth - 48f, 0f).y + dial + 20f
         );
+        ((RectTransform)card.transform).sizeDelta = new Vector2(cardWidth, cardHeight);
+        cardText.offsetMin = new Vector2(24f, dial);
+    }
 
     /// <summary>The label's font size in <paramref name="row"/>'s units: what makes the card text, drawn at the row's
     /// scale, read at the label's angular size.</summary>
@@ -549,16 +538,12 @@ internal sealed class PreviewStage : MonoBehaviour
         var home = cardWindow is RectTransform window
             ? (window.TransformPoint(window.rect.center) - head.position).N()
             : forward;
-        CardSpan(row, edge, out var up, out float below, out float above);
         float right = VRTabColumn.CardRoom(
             eye,
             forward,
             home,
             (edge + outward * CardGap).N(),
-            outward.N(),
-            up.N(),
-            below,
-            above
+            outward.N()
         );
         float left = 0f;
         var rail = RailOf(row);
@@ -571,49 +556,19 @@ internal sealed class PreviewStage : MonoBehaviour
                 forward,
                 home,
                 (railLeft - outward * CardGap).N(),
-                (-outward).N(),
-                up.N(),
-                below,
-                above
+                (-outward).N()
             );
         }
         float scale = Mathf.Max(row.lossyScale.x, 1e-6f);
-        // The plate runs this far past the card's far edge: counted, it held b55's card 2 deg past the limit.
-        float plate = MenuBackplate.MarginPixels * WindowScale(scale);
-        cardRight = VRTabColumn.CardSide(right - plate, left - plate, rowWidth * scale);
-        float width = ((cardRight ? right : left) - plate) / scale;
+        cardRight = VRTabColumn.CardSide(right, left, rowWidth * scale);
+        float width = (cardRight ? right : left) / scale;
         FitNote = System.FormattableString.Invariant(
-            $"room right {right / scale:0} left {left / scale:0}, plate {plate / scale:0}, row {rowWidth:0} units{(width < rowWidth * 0.5f ? ", floor" : "")}"
+            $"room right {right / scale:0} left {left / scale:0}, row {rowWidth:0} units{(width < rowWidth * 0.5f ? ", floor" : "")}"
         );
         return Mathf.Clamp(width, rowWidth * 0.5f, rowWidth);
     }
 
-    /// <summary>The plate's bottom and top, in metres along the menu's <paramref name="up"/> from the row's line at
-    /// <paramref name="edge"/>, where <see cref="PlaceCard"/> puts them at the current height and ceiling.</summary>
-    private void CardSpan(
-        RectTransform row,
-        Vector3 edge,
-        out Vector3 up,
-        out float below,
-        out float above
-    )
-    {
-        float mpp = row.lossyScale.x;
-        float reach = cardHeight * 0.5f * mpp + MenuBackplate.MarginPixels * WindowScale(mpp);
-        up = row.up;
-        below = -reach;
-        above = reach;
-        if (cardSpace == null || float.IsPositiveInfinity(cardCeiling))
-            return;
-        float unit = Mathf.Max(Mathf.Abs(cardSpace.lossyScale.y), 1e-6f);
-        float y = cardSpace.InverseTransformPoint(edge).y;
-        float lift = (VRTabColumn.CardCentre(y, reach / unit, cardCeiling) - y) * unit;
-        up = cardSpace.up;
-        below = lift - reach;
-        above = lift + reach;
-    }
-
-    /// <summary>The rooms and plate the last <see cref="FitWidth"/> saw, in the row's units (self-test).</summary>
+    /// <summary>The rooms the last <see cref="FitWidth"/> saw, in the row's units (self-test).</summary>
     internal string FitNote { get; private set; } = "";
 
     /// <summary>The highest the card may reach on its side (<see cref="VRTabColumn.CardCeiling"/>): under only the

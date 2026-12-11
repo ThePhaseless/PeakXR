@@ -333,29 +333,38 @@ internal sealed partial class SelfTestRunner
             : null;
     }
 
-    /// <summary>The farthest the card and its plate reach sideways from the menu's centre as the eye sees it, in deg
-    /// of yaw: <see cref="VRTabColumn.CardComfortDegrees"/> at most, whatever the head did when it was picked.</summary>
-    static float FarFromMenu(Transform card, Transform space)
+    /// <summary>The card's far edge at its row's height, in deg of yaw from the menu's centre as the eye sees it:
+    /// the line the width is fitted on, held to <see cref="VRTabColumn.CardComfortDegrees"/> whatever the head did
+    /// when it was picked. The menu leans back, so the plate's bottom corner reaches further (<see cref="Spread"/>);
+    /// fitting that corner to 40 deg left the card too narrow to read past the glove (#316 b55 g4).</summary>
+    static float FarFromMenu(Transform card, RectTransform row, Transform space)
     {
         var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
         var inside = space != null ? space.GetComponentInParent<Canvas>() : null;
-        if (card is not RectTransform rect || head == null || inside == null)
+        if (card is not RectTransform rect || row == null || head == null || inside == null)
             return float.NaN;
         var window = (RectTransform)inside.rootCanvas.transform;
         var home = window.TransformPoint(window.rect.center) - head.position;
         float ahead = Mathf.Atan2(home.x, home.z);
-        var points = new List<Vector3>();
-        CardOutline(rect, points);
-        float far = 0f;
-        foreach (var p in points)
-        {
-            var to = p - head.position;
-            float yaw = Mathf.Abs(
-                Mathf.DeltaAngle(0f, (Mathf.Atan2(to.x, to.z) - ahead) * Mathf.Rad2Deg)
+        float Yaw(Vector3 p) =>
+            Mathf.Abs(
+                Mathf.DeltaAngle(
+                    0f,
+                    (Mathf.Atan2(p.x - head.position.x, p.z - head.position.z) - ahead)
+                        * Mathf.Rad2Deg
+                )
             );
-            far = Mathf.Max(far, yaw);
-        }
-        return far;
+        var corners = new Vector3[4];
+        rect.GetWorldCorners(corners);
+        // Corners run bottom-left, top-left, top-right, bottom-right: the far edge is the side reaching further.
+        bool right = Yaw(corners[2]) > Yaw(corners[1]);
+        var bottom = right ? corners[3] : corners[0];
+        var edge = (right ? corners[2] : corners[1]) - bottom;
+        float along = Mathf.Clamp01(
+            Vector3.Dot(row.TransformPoint(row.rect.center) - bottom, edge)
+                / Mathf.Max(edge.sqrMagnitude, 1e-9f)
+        );
+        return Yaw(bottom + edge * along);
     }
 
     /// <summary>The plate's far yaw at its top and bottom corners and the menu's pitch: the menu leans back, so the
@@ -514,19 +523,19 @@ internal sealed partial class SelfTestRunner
             string low = space != null ? TooLow(card, row, space, header) : null;
             if (low != null && !Fails.Exists(f => f.Contains("sits lower than its side needs")))
                 Fails.Add(F($"{name}: the card sits lower than its side needs: {low}"));
-            float far = FarFromMenu(card, space);
+            float far = FarFromMenu(card, row, space);
             if (
                 far > VRTabColumn.CardComfortDegrees + 1.5f
                 && !Fails.Exists(f => f.Contains("from the menu's centre"))
             )
                 Fails.Add(
                     F(
-                        $"{name}: the card reaches {far:0.0} deg from the menu's centre, past {VRTabColumn.CardComfortDegrees:0}"
+                        $"{name}: the card's far edge at its row reaches {far:0.0} deg from the menu's centre, past {VRTabColumn.CardComfortDegrees:0}"
                     )
                 );
             looks.Append(
                 F(
-                    $"{at:0} deg {(side == true ? "right" : "left")} {margins}, far edge {far:0.0} deg from the menu ({Spread(points, space)}){(covered != null ? ", covers header" : "")}{(low != null ? ", low" : "")}; "
+                    $"{at:0} deg {(side == true ? "right" : "left")} {margins}, far edge {far:0.0} deg from the menu at its row ({Spread(points, space)}){(covered != null ? ", covers header" : "")}{(low != null ? ", low" : "")}; "
                 )
             );
             return side;

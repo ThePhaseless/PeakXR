@@ -138,43 +138,6 @@ public class PreviewCardSideTests
         );
 
     [Fact]
-    public void CardRoom_OnAMenuTiltedBack_EndsItsNearerCornerAtTheComfortAngle()
-    {
-        // The menu leans back 8 deg (#316 b55): the card's bottom, 0.4 m under its row, is nearer the eye than the
-        // row's line, so a card fitted on that line reached 44.4 deg there.
-        float tilt = 8f * MathF.PI / 180f;
-        var up = new System.Numerics.Vector3(0f, MathF.Cos(tilt), MathF.Sin(tilt));
-        float line = VRTabColumn.CardRoom(Eye, Ahead, Inner, Right);
-        float room = VRTabColumn.CardRoom(Eye, Ahead, Ahead, Inner, Right, up, -0.4f, 0.1f);
-        Assert.True(room < line);
-        var bottom = Inner + up * -0.4f + Right * room;
-        var top = Inner + up * 0.1f + Right * room;
-        Assert.Equal(
-            VRTabColumn.CardComfortDegrees,
-            MathF.Atan2(bottom.X, bottom.Z) * 180f / MathF.PI,
-            2
-        );
-        Assert.True(MathF.Atan2(top.X, top.Z) * 180f / MathF.PI < VRTabColumn.CardComfortDegrees);
-    }
-
-    [Fact]
-    public void CardRoom_OnAnUprightMenu_IsTheRowLinesRoom() =>
-        Assert.Equal(
-            VRTabColumn.CardRoom(Eye, Ahead, Inner, Right),
-            VRTabColumn.CardRoom(
-                Eye,
-                Ahead,
-                Ahead,
-                Inner,
-                Right,
-                System.Numerics.Vector3.UnitY,
-                -0.4f,
-                0.1f
-            ),
-            4
-        );
-
-    [Fact]
     public void CardRoom_WasLessThanB52sCard() =>
         // 760 units at 0.00173 m: 1.31 m, about 51 deg at its far edge, past the left eye's view.
         Assert.True(760f * 0.00173f > VRTabColumn.CardRoom(Eye, Ahead, Inner, Right));
