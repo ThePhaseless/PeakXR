@@ -265,24 +265,28 @@ public sealed class RenderFixesFeature : Feature
         SharedShadowMap.Setting = Plugin.Settings.Bind(
             section,
             "SharedShadowMap",
-            false,
+            true,
             new ConfigDescription(
-                "Experimental (#6): draw the sun's shadow map once a frame for both eyes instead of once per eye. "
-                    + "Only takes effect with SharedEyeCulling on, on frames where both eyes fit the same shadow cascades; "
-                    + "the picture should not change. Off until a frame-rate test shows it helps."
+                "Draw the sun's shadow map once a frame for both eyes instead of once per eye (#6): a few frames a "
+                    + "second faster, same picture. Only takes effect with SharedEyeCulling on, on frames where both eyes "
+                    + "fit the same shadow cascades. Turn off only to compare."
             )
         );
+        // Off was the default while #6's rig A/B was pending; it showed a gain with the same picture.
+        ConfigMigration.FromOldDefault(SharedShadowMap.Setting, false);
         LeanPrepass.Setting = Plugin.Settings.Bind(
             section,
             "LeanPrepass",
-            LeanPrepass.Mode.Off,
+            LeanPrepass.Mode.DepthOnly,
             new ConfigDescription(
-                "Experimental (#6): a lighter extra pass before each eye's scene. The game asks for a depth-and-normals "
-                    + "pass it does not need in VR. DepthOnly draws a depth-only pass instead, and the picture should not "
-                    + "change. NoPrepass drops the pass: faster, but distant sky, hills and foliage look different. Off until a frame-rate "
-                    + "test shows it helps."
+                "A lighter extra pass before each eye's scene (#6). The game asks for a depth-and-normals pass it does "
+                    + "not need in VR. DepthOnly draws a depth-only pass instead: a few frames a second faster, same "
+                    + "picture. NoPrepass drops the pass: faster still, but distant sky, hills and foliage look different. "
+                    + "Off draws the game's own pass; use it only to compare."
             )
         );
+        // Off was the default while #6's rig A/B was pending; it showed a gain with the same picture.
+        ConfigMigration.FromOldDefault(LeanPrepass.Setting, LeanPrepass.Mode.Off);
         IdlePasses.Bind(section);
         EyeLockedOverlays = Plugin.Settings.Bind(
             section,

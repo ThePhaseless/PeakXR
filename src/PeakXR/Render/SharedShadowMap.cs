@@ -13,7 +13,7 @@ using UnityEngine.Rendering.Universal.Internal;
 namespace PeakXR.Render;
 
 /// <summary>
-/// Render.SharedShadowMap (#6, experimental, off by default): the sun's shadow map drawn once a frame for both MultiPass
+/// Render.SharedShadowMap (#6, on by default): the sun's shadow map drawn once a frame for both MultiPass
 /// eyes. URP renders each XR pass as its own camera (UniversalRenderPipeline.RenderCameraStack loops
 /// <c>xRLayout.GetActivePasses()</c> and calls RenderSingleCamera per pass), every pass culls
 /// (RenderSingleCamera, <c>context.Cull</c>) and records MainLightShadowCasterPass.Render (UniversalRenderer

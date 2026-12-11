@@ -11,7 +11,7 @@ using UnityEngine.Rendering.Universal;
 namespace PeakXR.Render;
 
 /// <summary>
-/// Render.LeanPrepass (#6, experimental, off by default). Each eye draws every opaque object twice, once in a
+/// Render.LeanPrepass (#6, DepthOnly by default). Each eye draws every opaque object twice, once in a
 /// depth-normal prepass, because two of the game's renderer features ask for a normals texture
 /// (UniversalRenderer.GetRenderPassInputs, then RequirePrepassForTextures). The shipped URP_Renderer has the decal feature
 /// on the DBuffer technique, whose DBufferRenderPass asks for <c>Depth | Normal</c>, and a full-screen feature drawing
