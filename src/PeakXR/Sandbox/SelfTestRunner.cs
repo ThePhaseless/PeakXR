@@ -649,6 +649,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                     var space = HeaderRects(row, header);
                     if (space != null && CoveredHeader(card, space, header) is { } covered)
                         Fail("the preview card covers the menu header: " + covered);
+                    if (
+                        space != null
+                        && TooLow(card, (RectTransform)row.transform, space, header) is { } low
+                    )
+                        Fail("the preview card sits lower than its side needs: " + low);
                     frame.AddRange(cardPoints);
                 }
                 yield return ShotFraming("02-settings-vr-preview", frame);

@@ -107,9 +107,9 @@ internal sealed class PreviewStage : MonoBehaviour
     /// <summary>Between the settings page's header and the card's plate, in the rows' area's units.</summary>
     private const float HeaderGap = 8f;
 
-    /// <summary>The side, picked at the card's first placement in a show and kept to its end: picked every frame, a
-    /// 6 deg head turn moved it past the rail and over the header (#316 b53).</summary>
-    private bool? cardRight;
+    /// <summary>The side, picked with the width once per show (<see cref="FitWidth"/>) and kept to its end: picked
+    /// every frame, a 6 deg head turn moved it past the rail and over the header (#316 b53).</summary>
+    private bool cardRight = true;
 
     /// <summary>The rows' area the header was measured in, and the highest the card may reach there
     /// (<see cref="VRTabColumn.CardCeiling"/>); both set once per show.</summary>
@@ -117,7 +117,7 @@ internal sealed class PreviewStage : MonoBehaviour
     private Transform cardWindow;
     private float cardCeiling = float.PositiveInfinity;
     private readonly List<Graphic> pageGraphics = new();
-    private readonly List<(float Bottom, float Top)> header = new();
+    private readonly List<(float Left, float Right, float Bottom, float Top)> header = new();
 
     /// <summary>The info card while one shows (self-test framing).</summary>
     internal Transform Card => card != null && card.activeSelf ? card.transform : null;
@@ -377,9 +377,9 @@ internal sealed class PreviewStage : MonoBehaviour
     {
         if (fit || cardWidth <= 0f)
         {
-            cardWidth = FitWidth((RectTransform)cell.transform);
-            cardRight = null;
             MeasureHeader(cell);
+            cardWidth = FitWidth((RectTransform)cell.transform);
+            FitCeiling((RectTransform)cell.transform);
         }
         if (card == null)
             BuildCard();
@@ -519,41 +519,93 @@ internal sealed class PreviewStage : MonoBehaviour
         return cardRail;
     }
 
-    /// <summary>As wide as the row, narrowed to the room the wider side leaves within
-    /// <see cref="VRTabColumn.CardComfortDegrees"/> of the view, never under half the row (the side rule then takes
-    /// the nearer side). Once per show, not per frame, so the text does not re-wrap as the head moves.</summary>
+    /// <summary>Picks the card's side (<see cref="cardRight"/>, <see cref="VRTabColumn.CardSide"/>) and returns its
+    /// width: as wide as the row, narrowed to the room that side leaves within
+    /// <see cref="VRTabColumn.CardComfortDegrees"/> both of where the head looks and of the menu (a card picked with
+    /// the head turned 20 deg left ran 0.04 past the right eye once the head came back, #316 b54), never under half
+    /// the row. Once per show, not per frame, so the text does not re-wrap and the card does not jump as the head
+    /// moves.</summary>
     private float FitWidth(RectTransform row)
     {
         float rowWidth = row.rect.width;
+        cardRight = true;
         var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
         if (head == null)
             return rowWidth;
         VRTabGrid.RowOuterEdge(row, corners, out var edge, out var outward);
         var eye = head.position.N();
         var forward = head.forward.N();
-        float room = VRTabColumn.CardRoom(
+        var home = cardWindow is RectTransform window
+            ? (window.TransformPoint(window.rect.center) - head.position).N()
+            : forward;
+        float right = VRTabColumn.CardRoom(
             eye,
             forward,
+            home,
             (edge + outward * CardGap).N(),
             outward.N()
         );
+        float left = 0f;
         var rail = RailOf(row);
         if (rail != null)
         {
             rail.GetWorldCorners(railCorners);
             var railLeft = (railCorners[0] + railCorners[1]) * 0.5f;
-            room = Mathf.Max(
-                room,
-                VRTabColumn.CardRoom(
-                    eye,
-                    forward,
-                    (railLeft - outward * CardGap).N(),
-                    (-outward).N()
-                )
+            left = VRTabColumn.CardRoom(
+                eye,
+                forward,
+                home,
+                (railLeft - outward * CardGap).N(),
+                (-outward).N()
             );
         }
-        return Mathf.Clamp(room / Mathf.Max(row.lossyScale.x, 1e-6f), rowWidth * 0.5f, rowWidth);
+        float scale = Mathf.Max(row.lossyScale.x, 1e-6f);
+        cardRight = VRTabColumn.CardSide(right, left, rowWidth * scale);
+        float width = (cardRight ? right : left) / scale;
+        FitNote = System.FormattableString.Invariant(
+            $"room right {right / scale:0} left {left / scale:0}, row {rowWidth:0} units{(width < rowWidth * 0.5f ? ", floor" : "")}"
+        );
+        return Mathf.Clamp(width, rowWidth * 0.5f, rowWidth);
     }
+
+    /// <summary>The rooms the last <see cref="FitWidth"/> saw, in the row's units (self-test).</summary>
+    internal string FitNote { get; private set; } = "";
+
+    /// <summary>The highest the card may reach on its side (<see cref="VRTabColumn.CardCeiling"/>): under only the
+    /// header items above its span, plate included. After <see cref="FitWidth"/>, once per show.</summary>
+    private void FitCeiling(RectTransform row)
+    {
+        cardCeiling = float.PositiveInfinity;
+        if (cardSpace == null)
+            return;
+        VRTabGrid.RowOuterEdge(row, corners, out var edge, out var outward);
+        var inner = edge + outward * CardGap;
+        var rail = RailOf(row);
+        if (!cardRight && rail != null)
+        {
+            rail.GetWorldCorners(railCorners);
+            inner = (railCorners[0] + railCorners[1]) * 0.5f - outward * CardGap;
+            outward = -outward;
+        }
+        float margin = MenuBackplate.MarginPixels * WindowScale(row.lossyScale.x);
+        float a = cardSpace.InverseTransformPoint(inner - outward * margin).x,
+            b =
+                cardSpace
+                    .InverseTransformPoint(
+                        inner + outward * (cardWidth * row.lossyScale.x + margin)
+                    )
+                    .x;
+        cardCeiling = VRTabColumn.CardCeiling(
+            cardSpace.rect.yMax,
+            header,
+            Mathf.Min(a, b),
+            Mathf.Max(a, b),
+            HeaderGap
+        );
+    }
+
+    private float WindowScale(float fallback) =>
+        cardWindow != null ? cardWindow.lossyScale.x : fallback;
 
     /// <summary>The settings page's header in its rows' area: every button and text on the page outside that area
     /// that rises above its top (Back, the tabs, the title). Once per show.</summary>
@@ -581,42 +633,32 @@ internal sealed class PreviewStage : MonoBehaviour
             )
                 continue;
             var r = ControlsNote.LocalRect(space, g.rectTransform);
-            header.Add((r.yMin, r.yMax));
+            header.Add((r.xMin, r.xMax, r.yMin, r.yMax));
         }
         pageGraphics.Clear();
         cardSpace = space;
-        cardCeiling = VRTabColumn.CardCeiling(space.rect.yMax, header, HeaderGap);
     }
 
     /// <summary>Beside the row's outer edge (<see cref="VRTabGrid.RowOuterEdge"/>), in the menu's plane and pixel scale,
-    /// so it reads like the menu; past the rail on the left instead when, as the show starts, the right side would run
-    /// out of comfortable view (<see cref="VRTabColumn.CardOnRight"/>). Level with the row, but never up over the
-    /// page's header (<see cref="VRTabColumn.CardCentre"/>).</summary>
+    /// so it reads like the menu; past the rail on the left instead when the show picked that side
+    /// (<see cref="FitWidth"/>). Level with the row, but never up over the page's header above its side
+    /// (<see cref="VRTabColumn.CardCentre"/>).</summary>
     private void PlaceCard(RectTransform row, float alpha)
     {
         VRTabGrid.RowOuterEdge(row, corners, out var edge, out var outward);
         var mpp = row.lossyScale.x;
         float half = cardWidth * 0.5f * mpp;
         var at = edge + outward * (CardGap + half);
-        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
         var rail = RailOf(row);
-        if (head != null && rail != null)
+        if (!cardRight && rail != null)
         {
             rail.GetWorldCorners(railCorners);
             var railLeft = (railCorners[0] + railCorners[1]) * 0.5f;
             railLeft.y = edge.y;
-            var left = railLeft - outward * (CardGap + half);
-            cardRight ??= VRTabColumn.CardOnRight(
-                head.position.N(),
-                head.forward.N(),
-                (at + outward * half).N(),
-                (left - outward * half).N()
-            );
-            if (cardRight == false)
-                at = left;
+            at = railLeft - outward * (CardGap + half);
         }
         // Under the header: the first row's card, centred on it, reached up over the tab names or Back and the title.
-        float windowScale = cardWindow != null ? cardWindow.lossyScale.x : mpp;
+        float windowScale = WindowScale(mpp);
         if (cardSpace != null && !float.IsPositiveInfinity(cardCeiling))
         {
             var local = cardSpace.InverseTransformPoint(at);
