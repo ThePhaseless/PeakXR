@@ -1416,7 +1416,11 @@ internal sealed class SocialHands : IGripExtension
                 && HeldOffAtSpot(c, body, item, box, part, point, grow, FeedZone.FrontDegrees)
             )
                 feedCandidate = body;
+            else
+                LogKeepMiss(driver, body, item, box, part, point, grow);
         }
+        else
+            keepMissWhy = -1;
         bool left = LocalHold.ItemInLeftHand;
         bool trigger = VRInput.Hand(left).Trigger > HandOverTrigger;
         // Off their front at the mouth (#119): no feed, and a squeeze says so at their mouth instead of eating it
@@ -1606,6 +1610,54 @@ internal sealed class SocialHands : IGripExtension
             );
     }
 
+    /// <summary>The gates the last <see cref="LogKeepMiss"/> line named (1 place off, 2 off their front); -1 when no
+    /// friend's body keeps the item uncounted.</summary>
+    private int keepMissWhy = -1;
+
+    private float keepMissAt = float.NegativeInfinity;
+
+    /// <summary>A friend's body keeps the item in the hand and the keep does not count as at their mouth
+    /// (<see cref="HeldOffAtSpot"/>): which gate held it back, when that changes, at most every 0.5 s. #119: in
+    /// feed-held-ahead's raise the host's body kept the food 0.42 m off its place for 10 s and no visit opened, so
+    /// nothing said whether the place or the front rule refused it.</summary>
+    private void LogKeepMiss(
+        Avatar.AvatarPoseDriver driver,
+        Character body,
+        Item item,
+        Bounds box,
+        BodypartType part,
+        Vector3 point,
+        float grow
+    )
+    {
+        if (body == null)
+        {
+            keepMissWhy = -1;
+            return;
+        }
+        var spot = PartPosition(body, part, point);
+        float placeGap = PlaceGap(Character.localCharacter, item, box, spot) - grow;
+        var placeCentre = box.center + (driver.HeldItemPlace - item.rig.position);
+        bool front = Fronts(body, part, item, placeCentre, FeedZone.FrontDegrees);
+        int why = (placeGap <= HandOver.PlaceRadius ? 0 : 1) | (front ? 0 : 2);
+        if (why == keepMissWhy || Time.unscaledTime - keepMissAt < 0.5f)
+            return;
+        keepMissWhy = why;
+        keepMissAt = Time.unscaledTime;
+        // Fronts skips the angle off the mouth and for exempt items or friends: no angle to read there.
+        string frontNote =
+            part == BodypartType.Head && Gated(item, body)
+                ? System.FormattableString.Invariant(
+                    $"{OffFront(body, placeCentre):0} deg off their front (limit {FeedZone.FrontDegrees:0})"
+                )
+                : "front rule n/a";
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[interact.social] {item.name} kept by a friend's body, not counted at the spot (#119): item {Gap(box, spot) - grow:0.00} m from it, its place {placeGap:0.00} m (zone {HandOver.PlaceRadius:0.00}), the place {frontNote}, item {driver.HeldItemGap:0.00} m from its place"
+            )
+        );
+    }
+
     private static float LevelSpeed(Character ch)
     {
         var v = ch.data.avarageVelocity;
@@ -1748,6 +1800,7 @@ internal sealed class SocialHands : IGripExtension
         nearFriendSpot = null;
         feedCandidate = null;
         lastNear = null;
+        keepMissWhy = -1;
         handOver.Reset();
         offFrontPress.Reset();
         offFrontLogged = false;

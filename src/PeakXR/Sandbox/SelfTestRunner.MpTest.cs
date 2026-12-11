@@ -3113,6 +3113,19 @@ internal sealed partial class SelfTestRunner
 
     const float FetchFrontMostPast = 0.9f;
 
+    /// <summary>The <see cref="HandOverState"/>s a bit mask holds (bit = the state's value), for a note; "nothing"
+    /// when the loop never ran.</summary>
+    static string SaidNote(int said)
+    {
+        if (said == 0)
+            return "nothing";
+        var names = new List<string>();
+        for (int i = 0; i < 8; i++)
+            if ((said & (1 << i)) != 0)
+                names.Add(((HandOverState)i).ToString());
+        return string.Join("/", names);
+    }
+
     /// <summary>A measured gap, or says none was: <c>float.MaxValue</c> is the start of a minimum no frame lowered, and
     /// printed as a number it reads as a result (#119).</summary>
     static string GapNote(float gap) => gap == float.MaxValue ? "not measured" : F($"{gap:0.00} m");
@@ -3182,6 +3195,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return Sampled(MpStepToMouth(host), Sample);
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
+        // The raise alone (#119): b50 and b51 failed here with no hand-over visit at all, and the whole-step minima
+        // above come from the walk.
+        var social = Social.SocialHands.Instance;
+        float raiseFor = 0f;
+        float raiseBest = float.MaxValue;
+        float raisePlaceBest = float.MaxValue;
+        float raiseKept = 0f;
+        float raiseShort = 0f;
+        int raiseSaid = 0;
         while (
             item != null
             && HeldItem() == item
@@ -3192,7 +3214,17 @@ internal sealed partial class SelfTestRunner
         {
             var mouth = HostPart(host, BodypartType.Head);
             Sample();
+            raiseFor += Time.unscaledDeltaTime;
+            raiseBest = Mathf.Min(raiseBest, Social.SocialHands.FeedGap(item, mouth));
+            raisePlaceBest = Mathf.Min(
+                raisePlaceBest,
+                Social.SocialHands.FeedPlaceGap(item, mouth)
+            );
+            if (driver != null && driver.HeldBackBody == host)
+                raiseKept += Time.unscaledDeltaTime;
+            raiseSaid |= 1 << (int)social.FeedState;
             var goal = rig.Origin.InverseTransformPoint(mouth - grip.World(rig, Script(left)));
+            raiseShort = Mathf.Max(0f, (goal - VRInput.HeadPosition).magnitude - MpFeedHold);
             goal =
                 VRInput.HeadPosition
                 + Vector3.ClampMagnitude(goal - VRInput.HeadPosition, MpFeedHold);
@@ -3215,7 +3247,7 @@ internal sealed partial class SelfTestRunner
         if (c.data.lastConsumedItem != consumedBefore)
             yield return WaitFor(() => HeldItem() != item, 2f);
         var note = F(
-            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}"
+            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}; in the raise ({raiseFor:0.0} s): item closest {GapNote(raiseBest)}, its place {GapNote(raisePlaceBest)}, kept {raiseKept:0.0} s, the hand last held {raiseShort:0.00} m short of the place's aim, hand-over said {SaidNote(raiseSaid)}"
         );
         if (c.data.lastConsumedItem == consumedBefore)
             Fail("raised to the host's mouth after the walk in, the food did not feed: " + note);
