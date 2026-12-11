@@ -68,4 +68,16 @@ public class SamePictureTests
         Assert.True(SamePicture.Still(0.6f));
         Assert.False(SamePicture.Still(1.1f));
     }
+
+    [Fact]
+    public void OnlyAMovedViewIsUnjudged()
+    {
+        Assert.True(
+            SamePicture.Unjudged(SamePicture.Judge(Read(Field(100f), Field(100f), Field(101.5f))))
+        );
+        Assert.False(
+            SamePicture.Unjudged(SamePicture.Judge(Read(Field(100.6f), Field(100f), Field(100f))))
+        );
+        Assert.False(SamePicture.Unjudged(null));
+    }
 }
