@@ -33,7 +33,7 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="EyeCalibration.FadeWaitSeconds"/>) and its blink takes about 1 s, with the first still stand before it.
     /// The stand only lands while time runs, so a step settles before it freezes the world (b50 and b51: vr.472 and
     /// vr.473 froze first and gave up at 8 s, then at 25 s). The wait ends the moment the view settles; each step that
-    /// waits has a budget above it.</summary>
+    /// waits has a budget above it. The comfort ring opens in about 1.3 s from fully closed.</summary>
     private const float EyeSettleSeconds = 25f;
 
     /// <summary>Half the height of the rows P4 reads, in tangents: well inside the hole's radius of 0.5.</summary>
@@ -224,8 +224,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// Waits for no fade to be asked for or drawn and for the eye model's first still stand to have landed, a
-    /// fail by name past <see cref="EyeSettleSeconds"/>. That landing blinks and moves the view by up to 0.25 m (#5:
+    /// Waits for no fade to be asked for or drawn, for the eye model's first still stand to have landed and for the
+    /// comfort ring to be hidden, a fail by name past <see cref="EyeSettleSeconds"/>. That landing blinks and moves the view by up to 0.25 m (#5:
     /// <c>applied inside a fade</c> 0.11 s after vr.470, in vr.480's first reads, the floor at 21 of 255). A later fade
     /// is <see cref="ReadEyes"/>'s to skip.
     /// </summary>
