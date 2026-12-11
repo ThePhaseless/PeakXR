@@ -28,6 +28,14 @@ internal sealed partial class SelfTestRunner
     /// body settled after the warp (b46).</summary>
     const float ShellSide = 0.15f;
 
+    /// <summary>Case 9's warp lengths, metres, tried in order. Where vr.509 starts alone and in a full run (x 16.6, z
+    /// -373.2), neither side 0.8 m away was level and clear (b53), so farther spots are tried too.</summary>
+    static readonly float[] WarpReach = { 0.8f, 1.15f, 1.5f };
+
+    /// <summary>Case 9's warp headings per length, every 22.5 deg, so one lies within 11.25 deg of level on a plane
+    /// slope (0.03 m over 0.8 m on a 10 deg face).</summary>
+    const int WarpHeadings = 16;
+
     /// <summary>
     /// vr.509: a Torch in the right hand at vr.504's neutral pose, with a hollow 0.6 m box (a concave MeshCollider on
     /// Map, as both of the scout cannon's colliders are) whose near face is 0.03 m past the torch. Case 1: the weld is
@@ -1106,23 +1114,41 @@ internal sealed partial class SelfTestRunner
                     harness9 = "the shell's twin touches the holder";
                 else
                 {
-                    // Left first, then right: level ground 0.8 m away, the torch's and the shell's landing boxes clear.
-                    harness9 = "no flat, clear spot 0.8 m to either side";
-                    foreach (var side in new[] { -0.8f, 0.8f })
+                    // Level ground (0.05 m), the torch's and the shell's landing boxes clear of the map, the shell clear
+                    // of the holder: left then right 0.8 m first (b50-b52's spot), then each opposite pair of headings
+                    // 22.5 deg on, then 1.15 and 1.5 m. Each miss is counted by its first failed check.
+                    int offLevel = 0,
+                        torchIn = 0,
+                        shellIn = 0,
+                        onHolder = 0;
+                    var feet9 = Feet(c);
+                    bool g0Hit = Terrain(feet9 + Vector3.up * 3f, Vector3.down, 8f, out var g0);
+                    for (int k = 0; k < WarpReach.Length * WarpHeadings && v9 == Vector3.zero; k++)
                     {
-                        var v = Flat(rightW) * side;
+                        int h = k % WarpHeadings;
+                        float turn = (h % 2 == 0 ? 180f : 0f) + h / 2 * 22.5f;
+                        var v =
+                            Quaternion.AngleAxis(turn, Vector3.up)
+                            * Flat(rightW)
+                            * WarpReach[k / WarpHeadings];
                         if (
-                            Terrain(Feet(c) + Vector3.up * 3f, Vector3.down, 8f, out var g0)
-                            && Terrain(Feet(c) + v + Vector3.up * 3f, Vector3.down, 8f, out var g1)
-                            && Mathf.Abs(g1.point.y - g0.point.y) <= 0.05f
-                            && !Physics.CheckBox(
+                            !g0Hit
+                            || !Terrain(feet9 + v + Vector3.up * 3f, Vector3.down, 8f, out var g1)
+                            || Mathf.Abs(g1.point.y - g0.point.y) > 0.05f
+                        )
+                            offLevel++;
+                        else if (
+                            Physics.CheckBox(
                                 tb9.center + v,
                                 tb9.extents,
                                 Quaternion.identity,
                                 HelperFunctions.terrainMapMask,
                                 QueryTriggerInteraction.Ignore
                             )
-                            && !Physics.CheckBox(
+                        )
+                            torchIn++;
+                        else if (
+                            Physics.CheckBox(
                                 shellCol.bounds.center + v,
                                 shellCol.bounds.extents,
                                 Quaternion.identity,
@@ -1130,12 +1156,18 @@ internal sealed partial class SelfTestRunner
                                 QueryTriggerInteraction.Ignore
                             )
                         )
-                        {
+                            shellIn++;
+                        else if (Touches(shell, HelperFunctions.CharacterMask, v))
+                            onHolder++;
+                        else
                             v9 = v;
-                            harness9 = null;
-                            break;
-                        }
                     }
+                    if (v9 == Vector3.zero)
+                        harness9 = !g0Hit
+                            ? F($"no ground under the feet at {feet9}")
+                            : F(
+                                $"no flat, clear spot 0.8-1.5 m around {feet9}: of {WarpReach.Length * WarpHeadings}, off level or no ground {offLevel}, torch box in the map {torchIn}, shell box in the map {shellIn}, shell on the holder {onHolder}"
+                            );
                 }
             }
             if (harness9 == null)
@@ -1145,7 +1177,7 @@ internal sealed partial class SelfTestRunner
                 made.Add(shell);
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.509 case 9: a warp of {v9.magnitude:0.00} m lands the welded torch through a thin concave shell 0.12-0.18 m above its centre (its top {top9 - ctr9.y:0.000} m), the controller at rest"
+                        $"[selftest] vr.509 case 9: a warp of {v9.magnitude:0.00} m, {Vector3.SignedAngle(Flat(rightW), v9, Vector3.up):0} deg from the holder's right, lands the welded torch through a thin concave shell 0.12-0.18 m above its centre (its top {top9 - ctr9.y:0.000} m), the controller at rest"
                     )
                 );
                 snaps9 = driver.SnapCount;
@@ -1502,10 +1534,10 @@ internal sealed partial class SelfTestRunner
         Object.Destroy(prop);
     }
 
-    /// <summary>A test prop's box touches something on <paramref name="mask"/>.</summary>
-    static bool Touches(GameObject prop, int mask) =>
+    /// <summary>A test prop's box, moved by <paramref name="offset"/>, touches something on <paramref name="mask"/>.</summary>
+    static bool Touches(GameObject prop, int mask, Vector3 offset = default) =>
         Physics.CheckBox(
-            prop.transform.position,
+            prop.transform.position + offset,
             0.5f * prop.transform.lossyScale,
             prop.transform.rotation,
             mask,
