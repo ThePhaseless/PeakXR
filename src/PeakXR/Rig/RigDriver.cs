@@ -152,6 +152,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// cumulative: <c>BodyFacing.Applied - PivotDrawn</c> is L.</summary>
     internal static Vector3 PivotDrawn { get; private set; }
 
+    /// <summary>How far the ground <see cref="ViewHeight"/> reads sits off the feet (level world, <see cref="PivotDrift"/>):
+    /// the self-test's height judges read the held offset this intends.</summary>
+    internal static Vector3 GroundDrift { get; private set; }
+
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
     /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. The hips' neck, the held twist
     /// taken out (<see cref="BodyPivot.HeldTwist"/>): the belt rides it. Zero while the view is elsewhere.</summary>
@@ -1421,6 +1425,7 @@ internal sealed class RigDriver : MonoBehaviour
         {
             viewHold.Reset();
             viewHeight.Reset();
+            GroundDrift = Vector3.zero;
             viewHoldWhy = ViewHoldWhy = "view";
             ViewHeld = Vector3.zero;
             ViewHoldBand = ViewHold.Deadband;
@@ -2495,8 +2500,9 @@ internal sealed class RigDriver : MonoBehaviour
             RigMath.MovesTheFeet(false, Time.time - AvatarPatches.BodyFacing.LastPieceAt),
             StanceWalking
         );
+        GroundDrift = new Vector3(drift.X, 0f, drift.Y);
         groundY = Physics.Raycast(
-            feet - new Vector3(drift.X, 0f, drift.Y) + Vector3.up * 0.3f,
+            feet - GroundDrift + Vector3.up * 0.3f,
             Vector3.down,
             out var hit,
             3f,

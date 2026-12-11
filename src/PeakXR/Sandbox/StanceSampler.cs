@@ -630,6 +630,17 @@ internal static class StanceSampler
             ? hit.point.y
             : float.NaN;
 
+    /// <summary>The ground <see cref="ViewHeight"/> reads less the ground under the feet (m), 0 without a drift or a
+    /// ground under either.</summary>
+    static float DriftHeight()
+    {
+        var drift = RigDriver.GroundDrift;
+        if (drift.sqrMagnitude < 1e-8f)
+            return 0f;
+        float d = Probe(Feet - drift, out _, out _) - Probe(Feet, out _, out _);
+        return float.IsNaN(d) ? 0f : d;
+    }
+
     /// <summary><see cref="SelfTestRunner.GroundY"/>'s ray, keeping what it hit for the <c>I1-height</c> lines.</summary>
     static float Probe(Vector3 at, out Collider hitCollider, out float distance)
     {
@@ -969,8 +980,9 @@ internal static class StanceSampler
 
     /// <summary><c>I1-height</c>'s settle clause: 2 s after PeakXR last moved the feet, with the stick idle, out of its
     /// coast and every frame judged, the view's anchor sits within <see cref="StanceJudges.I1HeightSettle"/> of the body's eye height (the follow's
-    /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal). A goal moving faster
-    /// than <see cref="GoalStillSpeed"/> restarts the 2 s.</summary>
+    /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal), less the held offset
+    /// the pivot's drift intends (<see cref="RigDriver.GroundDrift"/>: the ground the view reads less the ground under
+    /// the feet, #107). A goal moving faster than <see cref="GoalStillSpeed"/> restarts the 2 s.</summary>
     static void HeightSettle(bool judged, RigDriver.ViewStepTrace step, float dt)
     {
         float goalSpeed =
@@ -991,7 +1003,7 @@ internal static class StanceSampler
         settledFor = feetMoving ? 0f : settledFor + dt;
         if (settledFor < 2f || step.Frame != Time.frameCount)
             return;
-        float gap = Mathf.Abs(step.Held.y - step.LagOut.y);
+        float gap = Mathf.Abs(step.Held.y - step.LagOut.y - DriftHeight());
         HeightSettleFrames++;
         if (gap > HeightSettleMost)
         {
