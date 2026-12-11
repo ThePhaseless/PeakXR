@@ -844,6 +844,7 @@ internal sealed class RigDriver : MonoBehaviour
         float bend = driver != null ? driver.LeanDegrees : 0f;
         bool leaning = !(bend < EyeCalibration.MaxBendDegrees && handsIn);
         EyeBend = bend;
+        EyeStillAt = Time.unscaledTime;
         EyeReach = Mathf.Max(
             VRInput.Left.Tracked ? EyeCalibration.LevelReach(head, left) : 0f,
             VRInput.Right.Tracked ? EyeCalibration.LevelReach(head, right) : 0f
@@ -865,12 +866,12 @@ internal sealed class RigDriver : MonoBehaviour
                 : "untracked";
         if (leaning)
         {
-            EyeGate = handsIn ? "spine bent" : "hands out";
+            EyeGate = EyeStillGate = handsIn ? "spine bent" : "hands out";
             return false;
         }
         if (!TryEyePoint(c, out eye))
         {
-            EyeGate = "no eye point";
+            EyeGate = EyeStillGate = "no eye point";
             return false;
         }
         float facing = BodyHeading(c, 0f);
@@ -878,10 +879,10 @@ internal sealed class RigDriver : MonoBehaviour
         var torsoSample = RigMath.EyeOffset(eye.N(), c.Center.N(), facing);
         if (!(sample.Y > 0.1f && sample.Y < 2f && Mathf.Abs(sample.X) < 0.5f))
         {
-            EyeGate = "sample out of range";
+            EyeGate = EyeStillGate = "sample out of range";
             return false;
         }
-        EyeGate = null;
+        EyeGate = EyeStillGate = null;
         // One first sample waits for its blink; newer ones would not match the line logged for it.
         if (pendingEyes)
             return true;
@@ -906,6 +907,7 @@ internal sealed class RigDriver : MonoBehaviour
             massEyes.Sample(sample, leaning, dt);
             torsoEyes.Sample(torsoSample, leaning, dt);
             EyeSamples++;
+            EyeSampleAt = Time.unscaledTime;
         }
         if (first)
         {
@@ -946,6 +948,13 @@ internal sealed class RigDriver : MonoBehaviour
     internal static float EyeBend { get; private set; }
     internal static float EyeReach { get; private set; }
     internal static int EyeSamples { get; private set; }
+
+    /// <summary>The verdict of the last frame that stood still enough to weigh the bend and the hands (the case's rest
+    /// pose, where the model re-learns or stays), when that was and when the last sample landed (unscaled seconds).</summary>
+    internal static string EyeStillGate { get; private set; } = "no still stand yet";
+
+    internal static float EyeStillAt { get; private set; } = float.NegativeInfinity;
+    internal static float EyeSampleAt { get; private set; } = float.NegativeInfinity;
 
     /// <summary>The still stand <see cref="UpdateEyeOffset"/> samples on, or the first gate that holds it back.</summary>
     private string EyeStandGate(Character c, CharacterData d)

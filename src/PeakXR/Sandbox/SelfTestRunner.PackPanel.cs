@@ -3694,6 +3694,7 @@ internal sealed partial class SelfTestRunner
                 var heldHangRot = Quaternion.identity;
                 float heldFistY = float.NaN;
                 bool heldFresh = false;
+                float heldThen = float.NaN;
                 if (driver != null)
                 {
                     bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
@@ -3701,6 +3702,15 @@ internal sealed partial class SelfTestRunner
                     heldHangRot = driver.PackPoseHangRot;
                     heldFistY = driver.PackPoseFistY;
                     heldFresh = driver.StrapMemoryFresh;
+                    heldThen = AvatarPoseDriver.StrapSolveFresh(
+                        ItemHoldInfo.PackFeet(prefab),
+                        PackStrap.StrapOf(a, top.N()).U(),
+                        heldFistY,
+                        heldHangPos,
+                        heldHangRot,
+                        out _,
+                        out _
+                    );
                     heldWhy = F(
                         $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {asLies:0.000} m over the ground ({atTarget:0.00} m at the target, the stand-in's pose swung {driver.PackPoseSwing:0.0} deg and lifted {driver.PackPoseLift:0.000} m); {driver.WeldWhy()}"
                     );
@@ -3811,6 +3821,7 @@ internal sealed partial class SelfTestRunner
                         heldHangRot,
                         heldFistY,
                         heldFresh,
+                        heldThen,
                         rigAt,
                         rigRotAt,
                         swing,
@@ -3866,7 +3877,8 @@ internal sealed partial class SelfTestRunner
     /// pose and fist height <see cref="AvatarPoseDriver.PackWorldPose"/> solves from) against the Held read's, in the
     /// rig's frame and in world, and solves again from an empty ground memory (<see cref="AvatarPoseDriver.StrapSolveFresh"/>):
     /// the Held input as read, the Held input carried with the rig to where it stands now, and the Worn input. The
-    /// Held input solved off its kept swing says the ground or the memory changed it; carried off the Held input, the
+    /// Held input solved now off its fresh solve at the Held read (<paramref name="heldThen"/>) says the ground changed;
+    /// that fresh solve off the kept swing, the memory; carried off the Held input, the
     /// rig's move over the ground alone; the Worn input off the carried one, a hand pose that moved in the rig's frame;
     /// the Worn input off its kept swing, the memory (an eased turn, a kept lay side).
     /// </summary>
@@ -3878,6 +3890,7 @@ internal sealed partial class SelfTestRunner
         Quaternion heldHangRot,
         float heldFistY,
         bool heldFresh,
+        float heldThen,
         Vector3 rigAt,
         Quaternion rigRotAt,
         float heldSwing,
@@ -3931,7 +3944,7 @@ internal sealed partial class SelfTestRunner
         );
         float toPlumb = PackStrap.ToPlumb(heldHangRot.N(), out _) * Mathf.Rad2Deg;
         return F(
-            $"hang {Vector3.Distance(heldLocal, wornLocal):0.000} m {Quaternion.Angle(heldLocalRot, wornLocalRot):0.0} deg apart in the rig's frame ({Vector3.Distance(heldHangPos, wornHangPos):0.000} m in world, fist height {wornFistY - heldFistY:+0.000;-0.000} m, rig {Vector3.Distance(origin.position, rigAt):0.000} m yaw {Quaternion.Angle(rigRotAt, origin.rotation):0.00} deg), {toPlumb:0.0} deg from plumb as it hangs; solved again from an empty memory: the Held input {asRead:0.0} deg (lift {readLift:0.000} of {readAsked:0.000} m; kept {heldSwing:0.0}), carried with the rig {carried:0.0} deg (lift {carriedLift:0.000} of {carriedAsked:0.000} m), the Worn input {worn:0.0} deg (lift {wornLift:0.000} of {wornAsked:0.000} m; kept {wornSwing:0.0}); memory fresh at the Held / Worn read {heldFresh}/{wornFresh}"
+            $"hang {Vector3.Distance(heldLocal, wornLocal):0.000} m {Quaternion.Angle(heldLocalRot, wornLocalRot):0.0} deg apart in the rig's frame ({Vector3.Distance(heldHangPos, wornHangPos):0.000} m in world, fist height {wornFistY - heldFistY:+0.000;-0.000} m, rig {Vector3.Distance(origin.position, rigAt):0.000} m yaw {Quaternion.Angle(rigRotAt, origin.rotation):0.00} deg), {toPlumb:0.0} deg from plumb as it hangs; solved again from an empty memory: the Held input {asRead:0.0} deg (lift {readLift:0.000} of {readAsked:0.000} m; {heldThen:0.0} solved so at the Held read, kept {heldSwing:0.0}), carried with the rig {carried:0.0} deg (lift {carriedLift:0.000} of {carriedAsked:0.000} m), the Worn input {worn:0.0} deg (lift {wornLift:0.000} of {wornAsked:0.000} m; kept {wornSwing:0.0}); memory fresh at the Held / Worn read {heldFresh}/{wornFresh}"
         );
     }
 

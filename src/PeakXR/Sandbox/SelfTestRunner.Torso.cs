@@ -396,7 +396,7 @@ internal sealed partial class SelfTestRunner
     /// gate.</summary>
     static string EyeModelNote() =>
         F(
-            $"eye model f{RigDriver.EyeModel.X:0.000} after {RigDriver.EyeSamples} samples, last gate {RigDriver.EyeGate ?? "open"} (bend {RigDriver.EyeBend:0.00} deg of {EyeCalibration.MaxBendDegrees:0.0}, hands {RigDriver.EyeReach:0.00} m of {EyeCalibration.MaxHandReach:0.00})"
+            $"eye model f{RigDriver.EyeModel.X:0.000} after {RigDriver.EyeSamples} samples (the last {Time.unscaledTime - RigDriver.EyeSampleAt:0.0} s ago), gate now {RigDriver.EyeGate ?? "open"}; last still stand {Time.unscaledTime - RigDriver.EyeStillAt:0.0} s ago: {RigDriver.EyeStillGate ?? "sampled"} (bend {RigDriver.EyeBend:0.00} deg of {EyeCalibration.MaxBendDegrees:0.0}, hands {RigDriver.EyeReach:0.00} m of {EyeCalibration.MaxHandReach:0.00})"
         );
 
     /// <summary>vr.45c-slots-32 (#318): what moves the chest's slots off the belt's, the stance the lean bends for and
