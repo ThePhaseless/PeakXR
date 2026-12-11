@@ -286,6 +286,12 @@ internal static class StanceSampler
 
     // I1-view-ground (#107): the fixed-probe rule summed only over still frames near a pin the baseline sets.
     static readonly StillViewGround stillView = new();
+
+    // The same sum with the walk's ease counted as still: a note beside the judged one.
+    static readonly StillViewGround stillViewEase = new();
+
+    // Time.time of the last frame the stance walk walked.
+    static float walkedAt = float.NegativeInfinity;
     static int topCount;
     static int heightLines;
     static int fixedFrames;
@@ -413,6 +419,8 @@ internal static class StanceSampler
         fixedRun.Reset();
         fixedGroundRun.Reset();
         stillView.Clear();
+        stillViewEase.Clear();
+        walkedAt = float.NegativeInfinity;
         topCount = heightLines = fixedFrames = heightMinFrame = heightMaxFrame = 0;
         haveFixed = false;
         AtRest = false;
@@ -622,6 +630,17 @@ internal static class StanceSampler
             ? hit.point.y
             : float.NaN;
 
+    /// <summary>The ground <see cref="ViewHeight"/> reads less the ground under the feet (m), 0 without a drift or a
+    /// ground under either.</summary>
+    static float DriftHeight()
+    {
+        var drift = RigDriver.GroundDrift;
+        if (drift.sqrMagnitude < 1e-8f)
+            return 0f;
+        float d = Probe(Feet - drift, out _, out _) - Probe(Feet, out _, out _);
+        return float.IsNaN(d) ? 0f : d;
+    }
+
     /// <summary><see cref="SelfTestRunner.GroundY"/>'s ray, keeping what it hit for the <c>I1-height</c> lines.</summary>
     static float Probe(Vector3 at, out Collider hitCollider, out float distance)
     {
@@ -659,6 +678,7 @@ internal static class StanceSampler
     {
         FixProbe();
         stillView.Pin();
+        stillViewEase.Pin();
     }
 
     /// <summary><c>I1-view-ground</c>'s range since the pin (m).</summary>
@@ -666,6 +686,10 @@ internal static class StanceSampler
 
     /// <summary><c>I1-view-ground</c>'s still frames since the pin.</summary>
     internal static int StillFrames => stillView.Frames;
+
+    /// <summary><c>I1-view-ground</c>'s range with the walk's ease (<see cref="RigMath.WalkEaseSeconds"/>) counted as
+    /// still (m): a note.</summary>
+    internal static float StillRangeWithEase => stillViewEase.Range;
 
     /// <summary>The view's own vertical steps summed over the session: the range's split, beside the fixed ground.</summary>
     internal static float ViewSpan => viewRun.Span;
@@ -956,8 +980,9 @@ internal static class StanceSampler
 
     /// <summary><c>I1-height</c>'s settle clause: 2 s after PeakXR last moved the feet, with the stick idle, out of its
     /// coast and every frame judged, the view's anchor sits within <see cref="StanceJudges.I1HeightSettle"/> of the body's eye height (the follow's
-    /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal). A goal moving faster
-    /// than <see cref="GoalStillSpeed"/> restarts the 2 s.</summary>
+    /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal), less the held offset
+    /// the pivot's drift intends (<see cref="RigDriver.GroundDrift"/>: the ground the view reads less the ground under
+    /// the feet, #107). A goal moving faster than <see cref="GoalStillSpeed"/> restarts the 2 s.</summary>
     static void HeightSettle(bool judged, RigDriver.ViewStepTrace step, float dt)
     {
         float goalSpeed =
@@ -978,7 +1003,7 @@ internal static class StanceSampler
         settledFor = feetMoving ? 0f : settledFor + dt;
         if (settledFor < 2f || step.Frame != Time.frameCount)
             return;
-        float gap = Mathf.Abs(step.Held.y - step.LagOut.y);
+        float gap = Mathf.Abs(step.Held.y - step.LagOut.y - DriftHeight());
         HeightSettleFrames++;
         if (gap > HeightSettleMost)
         {
@@ -1050,12 +1075,19 @@ internal static class StanceSampler
             fixedRun.Add(viewY - fixedStep);
             fixedGroundRun.Add(fixedStep);
             fixedFrames++;
+            bool walking = RigDriver.StanceWalking || LocomotionInput.StanceOwed;
+            if (RigDriver.StanceWalking)
+                walkedAt = Time.time;
+            // The view follows the ground a stance walk reached at the walk's slow rate, easing to the grounded one
+            // over RigMath.WalkEaseSeconds after it ("the ground the walk reached is still owed"): that height is the
+            // walk's (#107, b55: vr.45's slope pushes paid 0.01-0.03 m after the walk flag fell).
             stillView.Add(
                 viewY,
                 fixedStep,
-                RigDriver.StanceWalking || LocomotionInput.StanceOwed,
+                walking || Time.time - walkedAt < RigMath.WalkEaseSeconds,
                 Level(Feet - fixedAt)
             );
+            stillViewEase.Add(viewY, fixedStep, walking, Level(Feet - fixedAt));
         }
         var h = new HeightFrame
         {

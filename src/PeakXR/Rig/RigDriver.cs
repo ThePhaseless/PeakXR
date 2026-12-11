@@ -152,6 +152,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// cumulative: <c>BodyFacing.Applied - PivotDrawn</c> is L.</summary>
     internal static Vector3 PivotDrawn { get; private set; }
 
+    /// <summary>How far the ground <see cref="ViewHeight"/> reads sits off the feet (level world, <see cref="PivotDrift"/>):
+    /// the self-test's height judges read the held offset this intends.</summary>
+    internal static Vector3 GroundDrift { get; private set; }
+
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
     /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. The hips' neck, the held twist
     /// taken out (<see cref="BodyPivot.HeldTwist"/>): the belt rides it. Zero while the view is elsewhere.</summary>
@@ -662,7 +666,7 @@ internal sealed class RigDriver : MonoBehaviour
         var seen = RenderersFromModel(c);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} pivot-drift {pivotDrift.Offset.Length():0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
             )
         );
     }
@@ -1421,6 +1425,7 @@ internal sealed class RigDriver : MonoBehaviour
         {
             viewHold.Reset();
             viewHeight.Reset();
+            GroundDrift = Vector3.zero;
             viewHoldWhy = ViewHoldWhy = "view";
             ViewHeld = Vector3.zero;
             ViewHoldBand = ViewHold.Deadband;
@@ -2476,17 +2481,28 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>A deliberate recenter's placement: re-arm the view hold while the screen is black (#290).</summary>
     private bool holdAtOnce;
     private readonly ViewHeight viewHeight = new();
+    private readonly PivotDrift pivotDrift = new();
     private ViewHoldInputs viewHoldIn;
     private float groundY = float.NaN;
     private float sinceWalk = float.PositiveInfinity;
 
     /// <summary>The terrain under the feet (<see cref="FeetMid"/>), NaN without any within reach: what
     /// <see cref="ViewHeight"/> keeps the view's height over. A lean leaves the feet planted; under the hip, which a
-    /// bend slides back, the ray read 0.127 m of sand in vr.45's leans and the view followed it (#107, run 15). Traced.</summary>
+    /// bend slides back, the ray read 0.127 m of sand in vr.45's leans and the view followed it (#107, run 15). While
+    /// the height holds, the feet less the pivot's swing (<see cref="PivotDrift"/>): a head turned in place moved them
+    /// 0.3 m up the sand in b54's vr.45b. Traced.</summary>
     private float GroundUnder(Character c)
     {
+        var feet = FeetMid(c);
+        var drift = pivotDrift.Update(
+            new System.Numerics.Vector2(feet.x, feet.z),
+            viewHeight.Holding,
+            RigMath.MovesTheFeet(false, Time.time - AvatarPatches.BodyFacing.LastPieceAt),
+            StanceWalking
+        );
+        GroundDrift = new Vector3(drift.X, 0f, drift.Y);
         groundY = Physics.Raycast(
-            FeetMid(c) + Vector3.up * 0.3f,
+            feet - GroundDrift + Vector3.up * 0.3f,
             Vector3.down,
             out var hit,
             3f,
