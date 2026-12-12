@@ -3563,7 +3563,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.594: for the Backpack, Fannypack and Jetpack, in each hand, Held then Worn: the drawn fist lies within
     /// 0.06 m of the pack's top (<see cref="ItemHoldInfo.PackTop"/>), the drawn pack's centre below the fist; the Held
-    /// pack and the Worn stand-in take the same pose for the same controller pose (0.02 m, 5 degrees); the free
+    /// pack and the Worn stand-in take the same pose for the same controller pose over the same ground (0.02 m,
+    /// 5 degrees; the rig moves between the two reads, so the Held input is solved again where it stands now); the free
     /// hand's grip beside the Held pack joins no second hand, and the pack draws at game size
     /// (<see cref="HeldItemScale"/>). The strap pose is swung about the strap toward plumb until it clears the ground
     /// (<see cref="AvatarPoseDriver.StrapSwing"/>), then lifted no further than the pack's top reaching the fist
@@ -3695,12 +3696,21 @@ internal sealed partial class SelfTestRunner
                 float heldFistY = float.NaN;
                 bool heldFresh = false;
                 float heldThen = float.NaN;
+                // The strap's solve at the Held read and what it knew of the ground then, for the Worn read's judge.
+                bool heldPose = false;
+                var heldSolvePos = Vector3.zero;
+                var heldSolveRot = Quaternion.identity;
+                var heldMemory = default(PackStrap.GroundMemory);
                 if (driver != null)
                 {
                     bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
                     // Without a pose the solve's inputs are the last pack's or hand's: leave them NaN.
                     if (havePose)
                     {
+                        heldPose = true;
+                        heldSolvePos = nowPos;
+                        heldSolveRot = nowRot;
+                        heldMemory = driver.StrapMemory;
                         heldHangPos = driver.PackPoseHangPos;
                         heldHangRot = driver.PackPoseHangRot;
                         heldFistY = driver.PackPoseFistY;
@@ -3790,17 +3800,35 @@ internal sealed partial class SelfTestRunner
                 float sSwing = driver != null ? driver.PackPoseSwing : 0f;
                 float sLift = driver != null ? driver.PackPoseLift : 0f;
                 bool sBelow = DrawnCentre(standIn, out var sCentre) && sCentre.y < sFist.y + sLift;
-                // In the rig's frame, each at its own read: the controller holds still, but the body and rig model
+                // Against the Held pack carried with the rig: the controller holds still, but the body and rig model
                 // can move the origin between the Held read and the Worn one (0.317 m in after11), carrying the hand
-                // and the stand-in with it.
-                var origin = VRRig.Instance.Origin;
-                var heldLocal = Quaternion.Inverse(rigRotAt) * (heldPos - rigAt);
-                var standLocal = Quaternion.Inverse(origin.rotation) * (sPos - origin.position);
-                float gap = Vector3.Distance(standLocal, heldLocal);
-                float turn = Quaternion.Angle(
-                    Quaternion.Inverse(origin.rotation) * sRot,
-                    Quaternion.Inverse(rigRotAt) * heldRot
-                );
+                // and the stand-in over other ground.
+                var carriedPos = CarryWithRig(heldPos, rigAt, rigRotAt);
+                float carriedSwing = swing;
+                if (heldPose)
+                {
+                    // Over other ground the strap's solve lands on another of its steps (4 mm moved it 1.6 degrees,
+                    // #317), so the Held input is solved again there, from the memory the Held read had: a Worn carry
+                    // that lost the memory still shows. The Held pack keeps its offset from its own solve.
+                    var solvePos = CarryWithRig(heldHangPos, rigAt, rigRotAt);
+                    var solveRot = CarryWithRig(heldHangRot, rigRotAt);
+                    carriedSwing = AvatarPoseDriver.StrapSolve(
+                        ItemHoldInfo.PackFeet(prefab),
+                        PackStrap.StrapOf(a, top.N()).U(),
+                        heldFistY + (solvePos.y - heldHangPos.y),
+                        heldMemory,
+                        ref solvePos,
+                        ref solveRot,
+                        out _,
+                        out _
+                    );
+                    var moved = solveRot * Quaternion.Inverse(heldSolveRot);
+                    carriedPos = solvePos + moved * (heldPos - heldSolvePos);
+                }
+                float gap = Vector3.Distance(sPos, carriedPos);
+                // The turn stays against the Held pack itself: a few steps of the solve fit its limit, a pack that
+                // flips over a few millimetres of ground does not.
+                float turn = Quaternion.Angle(sRot, CarryWithRig(heldRot, rigRotAt));
                 float sOnFist = Vector3.Distance(sFist, sTop);
                 // Capped, judged by what the player sees: the strap no higher than the fist, and resting on the ground
                 // (its held colliders' corners, what the strap solve probes, neither deeper than StrapInGround nor
@@ -3841,7 +3869,8 @@ internal sealed partial class SelfTestRunner
                     yield return ShotAt($"vr-594-capped-worn-{typeName}-{Side(a)}", sPos, 1f);
                 yield return DropHeld();
                 yield return ClearBack();
-                // Held and Worn share one solve, capped too: they match either way (0.02 m, 5 degrees).
+                // Held and Worn share one solve, capped too: over the same ground they match either way (0.02 m,
+                // 5 degrees).
                 bool matched = gap <= StrapPoseGap && turn <= StrapPoseTurn;
                 bool sOk = capped
                     // A NaN clearance means no ground under any corner: not a pass.
@@ -3855,14 +3884,14 @@ internal sealed partial class SelfTestRunner
                 {
                     poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose in the rig's frame (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
+                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose carried with the rig (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {carriedSwing:0.0} carried, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
                         )
                     );
                     continue;
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
+                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg ({carriedSwing:0.0} carried with the rig) toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
                     )
                 );
             }
@@ -3875,6 +3904,18 @@ internal sealed partial class SelfTestRunner
         }
         stepNote = string.Join("; ", notes);
     }
+
+    /// <summary>A world point read when the rig stood at <paramref name="rigAt"/>, <paramref name="rigRotAt"/>, where the
+    /// rig carries it now.</summary>
+    static Vector3 CarryWithRig(Vector3 point, Vector3 rigAt, Quaternion rigRotAt)
+    {
+        var origin = VRRig.Instance.Origin;
+        return origin.position + origin.rotation * (Quaternion.Inverse(rigRotAt) * (point - rigAt));
+    }
+
+    /// <inheritdoc cref="CarryWithRig(Vector3, Vector3, Quaternion)"/>
+    static Quaternion CarryWithRig(Quaternion rotation, Quaternion rigRotAt) =>
+        VRRig.Instance.Origin.rotation * Quaternion.Inverse(rigRotAt) * rotation;
 
     /// <summary>
     /// vr.594 (#317): why the Worn stand-in's strap solve lands off the Held one. Reads the Worn input the stand-in's last
@@ -3915,8 +3956,8 @@ internal sealed partial class SelfTestRunner
         var wornLocal = Quaternion.Inverse(origin.rotation) * (wornHangPos - origin.position);
         var wornLocalRot = Quaternion.Inverse(origin.rotation) * wornHangRot;
         // The Held input where the rig stands now: the hand and fist ride the rig, so only the ground under them moves.
-        var carriedPos = origin.position + origin.rotation * heldLocal;
-        var carriedRot = origin.rotation * heldLocalRot;
+        var carriedPos = CarryWithRig(heldHangPos, rigAt, rigRotAt);
+        var carriedRot = CarryWithRig(heldHangRot, rigRotAt);
         float carriedFistY = heldFistY + (carriedPos.y - heldHangPos.y);
         var feet = ItemHoldInfo.PackFeet(prefab);
         var strap = PackStrap.StrapOf(left, ItemHoldInfo.PackTop(prefab).N()).U();
