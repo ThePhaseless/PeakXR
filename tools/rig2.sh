@@ -71,7 +71,7 @@ cmd_setup() {
     local dist="${2:?usage: setup N DIST}" cfg
     [[ -f $dist/PeakXR/BepInEx/plugins/PeakXR/PeakXR.dll ]] || die "no packaged build in $dist"
     running && die "instance $N runs"
-    mkdir -p "$I/config/monado" "$I/runs"
+    mkdir -p "$I/config/monado" "$I/config/openvr" "$I/config/openxr/1" "$I/runs"
     rm -rf "$I/game"
     mkdir "$I/game"
     # Copy on write: on btrfs the copy costs no space until a file changes.
@@ -86,9 +86,13 @@ cmd_setup() {
     sed -i 's/^OpenVRFallback = true/OpenVRFallback = false/' "$I/game/BepInEx/config/PeakXR.Preloader.cfg"
     cp "$cfg" "$I/peakxr.cfg"
     cp "$I/game/PEAK_Data/boot.config" "$I/boot.config"
-    # Proton reads its OpenVR folder from here: Monado's own, never SteamVR's.
+    # config/ is the instance's XDG_CONFIG_HOME. Proton reads its OpenVR folder from it: Monado's own, never SteamVR's.
     printf '{"version":1,"jsonid":"vrpathreg","runtime":["%s"],"config":["%s"],"log":["%s"]}\n' \
-        "$MONADO/share/st-openvr" "$I/config" "$I/config" > "$I/openvrpaths.vrpath"
+        "$MONADO/share/st-openvr" "$I/config" "$I/config" > "$I/config/openvr/openvrpaths.vrpath"
+    # The Linux OpenXR loader reads this one. XR_RUNTIME_JSON would reach the game's Windows loader too, which has to
+    # find Proton's wineopenxr and cannot load Monado.
+    printf '{"file_format_version":"1.0.0","runtime":{"name":"Monado","library_path":"%s"}}\n' \
+        "$MONADO/lib64/monado/libopenxr_monado.so" > "$I/config/openxr/1/active_runtime.json"
     # Monado's "remote" device: a headset and two Index controllers that take poses and buttons over TCP.
     # 1536x1720 per eye is the SteamVR rig's eye texture. Each Monado has its own network namespace, so the port
     # is the same in every instance and closed to the host and the LAN.
@@ -124,7 +128,7 @@ cmd_run() {
     cp "$I/boot.config" "$I/game/PEAK_Data/boot.config"
     before="$(account_state)"
     # A scope of its own: stop ends exactly these processes, and systemd counts their CPU time and RAM.
-    systemd-run --user --scope --quiet --unit="$UNIT" -p TimeoutStopSec=10 \
+    systemd-run --user --scope --collect --quiet --unit="$UNIT" -p TimeoutStopSec=10 \
         "$HERE/rig2.sh" _inner "$N" "$out" "$@" > "$out/launch.log" 2>&1 &
     local pid=$! start=$SECONDS end="" log="$I/game/BepInEx/PeakXR-selftest.log"
     nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw,clocks.sm --format=csv,noheader,nounits -l 2 \
@@ -136,6 +140,7 @@ cmd_run() {
         sleep 2
         if grep -q '^summary:' "$log" 2>/dev/null; then end=SUMMARY
         elif ! kill -0 "$pid" 2>/dev/null; then end=GONE
+        elif grep -q 'No XR runtime started' "$I/game/BepInEx/LogOutput.log" 2>/dev/null; then end=FLAT
         elif ((SECONDS - start > max)); then end=TIMEOUT
         fi
         if running; then
@@ -143,7 +148,7 @@ cmd_run() {
         fi
     done
     # The game quits by itself after the summary; its last log lines come then.
-    for _ in {1..60}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    [[ $end != SUMMARY ]] || for _ in {1..60}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
     systemctl --user stop "$UNIT.scope" 2>/dev/null || true
     kill "$gpu" 2>/dev/null || true
     trap - EXIT
@@ -165,11 +170,13 @@ cmd__inner() {
     local out=$2 api=(-force-d3d11) window=()
     shift 2
     [[ ${RIG_API:-d3d11} == vulkan ]] && api=(-force-vulkan)
-    export XDG_RUNTIME_DIR="$RUN" VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json:/usr/share/vulkan/icd.d/nvidia_icd.i686.json
+    # Steam records pipelines into one folder for all; leave the first rig's alone.
+    export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
+    export XDG_RUNTIME_DIR="$RUN" XDG_CONFIG_HOME="$I/config" VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json:/usr/share/vulkan/icd.d/nvidia_icd.i686.json
     rm -f "$RUN/monado_comp_ipc"
     # shellcheck disable=SC2016 # expanded by the inner sh
     # Its own network namespace keeps the remote device's port private; the game reaches Monado by a socket file.
-    XDG_CONFIG_HOME="$I/config" LD_LIBRARY_PATH="$RIG_HOME/monado/lib" \
+    LD_LIBRARY_PATH="$RIG_HOME/monado/lib" \
         XRT_COMPOSITOR_NULL=1 XRT_COMPOSITOR_NULL_FPS="${RIG_HZ:-72}" XRT_NO_STDIN=1 \
         unshare --user --map-root-user --net sh -c 'ip link set lo up; exec "$0"' "$MONADO/bin/monado-service" \
         > "$out/monado.log" 2>&1 &
@@ -186,9 +193,9 @@ cmd__inner() {
     for ((i = 0; i < 100; i++)); do grep -q ready "$out/remote.log" && break; sleep 0.1; done
     grep -q ready "$out/remote.log" || die "no headset: $(tail -1 "$out/remote.log")"
 
-    export XR_RUNTIME_JSON="$MONADO/share/openxr/1/openxr_monado.json" VR_PATHREG_OVERRIDE="$I/openvrpaths.vrpath" \
-        STEAM_COMPAT_DATA_PATH="$I/compat" STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM" SteamAppId=$APP SteamGameId=$APP \
-        WINEDLLOVERRIDES="winhttp=n,b" PROTON_ENABLE_WAYLAND=0 LD_LIBRARY_PATH="$RIG_HOME/monado/lib"
+    unset XR_RUNTIME_JSON VR_OVERRIDE VR_PATHREG_OVERRIDE
+    export STEAM_COMPAT_DATA_PATH="$I/compat" STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM" SteamAppId=$APP SteamGameId=$APP \
+        WINEDLLOVERRIDES="winhttp=n,b" PROTON_ENABLE_WAYLAND=0
     mkdir -p "$I/compat"
     if [[ ${RIG_WINDOW:-headless} == headless ]]; then
         # No window on the desktop: it cannot take the focus or the cursor, and the Radeon has nothing to draw for it.
@@ -196,7 +203,8 @@ cmd__inner() {
         unset WAYLAND_DISPLAY
     fi
     cd "$I/game"
-    "${window[@]}" "$PROTON/proton" waitforexitandrun "$I/game/PEAK.exe" "${api[@]}" -peakxr-openxr -peakxr-selftest "$@" \
+    # Set here: gamescope has file capabilities, so the dynamic linker drops the variable on its way in.
+    "${window[@]}" env LD_LIBRARY_PATH="$RIG_HOME/monado/lib" "$PROTON/proton" waitforexitandrun "$I/game/PEAK.exe" "${api[@]}" -peakxr-openxr -peakxr-selftest "$@" \
         > "$out/proton.log" 2>&1 || echo "game ended with $?"
     kill %1 %2 2>/dev/null || true
 }
