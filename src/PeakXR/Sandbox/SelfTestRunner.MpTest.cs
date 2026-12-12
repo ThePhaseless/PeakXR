@@ -42,6 +42,9 @@ internal sealed partial class SelfTestRunner
 
     const float NearItems = 40f;
 
+    /// <summary>How far (m) A walks to a closed suitcase.</summary>
+    const float LuggageFar = 80f;
+
     /// <summary>How far (m) from the head a scripted hand may reach toward a friend: about a real arm.</summary>
     const float MpArmReach = 0.85f;
 
@@ -1953,8 +1956,10 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>Lifts suitcase lids (<see cref="LiftLid"/>) until enough food and other items lie around, trying at
-    /// most six cases. A case the walk cannot reach (terrain, another case in the way) is passed over for the next.
+    /// <summary>Lifts suitcase lids (<see cref="LiftLid"/>): always one, then more until enough food and other items lie
+    /// around, trying at most six cases. The first does not wait for a shortage: the beach spawns enough items by
+    /// itself, so no run opened a case and B never saw one open over the network (#332). A case the walk cannot reach
+    /// (terrain, another case in the way) is passed over for the next; SKIP by name when none could be opened.
     /// The checkpoint's <c>openedAt</c> names where each opened case stands, so mp-check finds each one open on B
     /// however far apart they are.</summary>
     IEnumerator OpenLuggage()
@@ -1964,13 +1969,13 @@ internal sealed partial class SelfTestRunner
         var openedAt = new List<string>();
         int opened = 0;
         int unreached = 0;
-        while (tried.Count < 6 && !EnoughItems())
+        while (tried.Count < 6 && (opened == 0 || !EnoughItems()))
         {
             var lug = Nearest<Luggage>(
                 c.Center,
                 l => !l.IsOpen && l is not RespawnChest && !tried.Contains(l)
             );
-            if (lug == null || (lug.Center() - c.Center).sqrMagnitude > 80f * 80f)
+            if (lug == null || (lug.Center() - c.Center).sqrMagnitude > LuggageFar * LuggageFar)
                 break;
             tried.Add(lug);
             // The SP step stands 0.8 m from the centre; online the case's own collider can stop the body farther out
@@ -2008,6 +2013,8 @@ internal sealed partial class SelfTestRunner
         if (food + other == 0)
             Fail(note);
         else
+        else if (opened == 0)
+            SetupSkip($"{note}; {tried.Count} closed case(s) within {LuggageFar:0} m tried");
             stepNote = note;
     }
 
