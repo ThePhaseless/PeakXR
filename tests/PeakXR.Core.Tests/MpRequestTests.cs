@@ -27,6 +27,19 @@ public class MpRequestTests
     }
 
     [Fact]
+    public void WarpRemote_IsKnownAndCarriesItsPoint()
+    {
+        // #95: B, the master, warps A's character to the spot behind the lip, where A cannot walk.
+        var line = MpRequest.Line(7, MpRequest.WarpRemote, 9.0, 0.0, 1.0, 12.5, 4.6, -380.25);
+        Assert.True(MpRequest.TryRead(line, out _, out var what, out _));
+        Assert.True(MpRequest.Known(what));
+        Assert.True(MpRequest.TryReadPoint(line, out double px, out double py, out double pz));
+        Assert.Equal(12.5, px, 6);
+        Assert.Equal(4.6, py, 6);
+        Assert.Equal(-380.25, pz, 6);
+    }
+
+    [Fact]
     public void RequestLine_CarriesALipPoint()
     {
         var line = MpRequest.Line(5, MpRequest.HangBelow, 9.0, 0.0, -1.0, 12.5, 3.25, -370.75);

@@ -225,6 +225,11 @@ public static class MpRequest
     /// WarpPlayerRPC), for the reach-out over a ledge.</summary>
     public const string HangBelow = "hang-below";
 
+    /// <summary>Warp A's character to the request's point (the game's WarpPlayerRPC on A's view): only the master may
+    /// send it (Character.cs:1867-1876), and a warp A makes locally leaves B's copy of A behind, so B, hosting, sends it
+    /// (#95: vr.420's lip, which A cannot walk to from the beach).</summary>
+    public const string WarpRemote = "warp-remote";
+
     /// <summary>Start a wall climb on the face between B and A (the game's StartClimbRpc). Not A's <c>climb</c>
     /// checkpoint.</summary>
     public const string StartClimb = "start-climb";
@@ -269,6 +274,7 @@ public static class MpRequest
                 or Wake
                 or StandOn
                 or HangBelow
+                or WarpRemote
                 or StartClimb
                 or WearPack
                 or SpawnItem

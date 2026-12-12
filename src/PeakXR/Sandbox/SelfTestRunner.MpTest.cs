@@ -42,6 +42,9 @@ internal sealed partial class SelfTestRunner
 
     const float NearItems = 40f;
 
+    /// <summary>How far (m) A walks to a closed suitcase.</summary>
+    const float LuggageFar = 80f;
+
     /// <summary>How far (m) from the head a scripted hand may reach toward a friend: about a real arm.</summary>
     const float MpArmReach = 0.85f;
 
@@ -832,7 +835,8 @@ internal sealed partial class SelfTestRunner
     {
         var host = Host();
         var c = Character.localCharacter;
-        if (host == null || c == null)
+        // A warp home is owed (the step timed out or ended at a far spot): that moves A, not a walk of up to 550 m.
+        if (host == null || c == null || warpHome != null)
             yield break;
         float from = FlatDistance(c.Center, host.Center);
         if (from <= MpBackFar)
@@ -1690,16 +1694,26 @@ internal sealed partial class SelfTestRunner
         }
         string shortcut = "no VR";
         string untested = null;
+        string handMiss = null;
         if (VRSession.Active)
         {
             // Inside the game's 2 m interact reach (Interaction.cs:7).
             yield return MpWalkAround(() => kiosk.transform.position, 1.6f, 15f, 6);
-            yield return BoardByHand(kiosk, s => shortcut = s);
+            yield return BoardByHand(kiosk, s => handMiss = s);
+            // A card that went in before the miss was noted may already be loading on its round trip to the host
+            // (b51: the card started the game, then the reach check failed, and a second StartGame followed).
+            if (handMiss != null)
+            {
+                shortcut = handMiss;
+                yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
+                // In VR the step stands for the hand path, so any miss leaves it untested (#96): a SKIP once the
+                // island is up, also when a load already started (under a-host the start is local and immediate).
+                untested = "hand path: " + handMiss;
+            }
         }
         if (!LoadingScreenHandler.loading)
         {
-            // The island load is asked for directly; the note says which part of the hand path failed. In VR the step
-            // stands for the hand path, so a shortcut there leaves it untested (#96): a SKIP once the island is up.
+            // The island load is asked for directly; the note says which part of the hand path failed.
             string why = "shortcut: StartGame called directly, " + shortcut;
             if (VRSession.Active)
                 untested = why;
@@ -1789,6 +1803,11 @@ internal sealed partial class SelfTestRunner
         }
         // BoardingPass.OnOpen fades it in over 0.5 s (BoardingPass.cs:147).
         yield return Wait(0.8f);
+        // The solo vr.653 stubs the kiosk's StartGame (SelfTestStartGamePatch): a call there is the start.
+        int callsBefore = SelfTestStartGamePatch.Calls;
+        bool Started() =>
+            LoadingScreenHandler.loading
+            || (SelfTestStartGamePatch.Stub && SelfTestStartGamePatch.Calls > callsBefore);
         // #275: with the pass a card in a hand, the card goes onto the kiosk's card pad, a real start into the host.
         var card = PeakXR.UI.Lobby.PassCard.Instance;
         if (card != null && card.Hand >= 0)
@@ -1804,8 +1823,8 @@ internal sealed partial class SelfTestRunner
                 failed("the boarding card did not reach the kiosk slot: " + cardMiss);
                 yield break;
             }
-            yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
-            if (!LoadingScreenHandler.loading)
+            yield return WaitFor(Started, 3f);
+            if (!Started())
                 failed(
                     F(
                         $"the boarding card on the kiosk slot did not start the load (inserts {card.Inserts}, refusals {card.Refusals}, {card.NearestDistance:0.00} m from the {(card.SlotValid ? "counter pad" : "top-centre fallback")})"
@@ -1816,8 +1835,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return LaserPress(pass.startGameButton);
-        yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
-        if (!LoadingScreenHandler.loading)
+        yield return WaitFor(Started, 3f);
+        if (!Started())
             failed("the laser press on Start did not start the load");
         else
             Note("boarded by hand: grip opened the pass, laser pressed Start");
@@ -1848,11 +1867,16 @@ internal sealed partial class SelfTestRunner
             if (Terrain(spot, Vector3.down, top - bounds.min.y + 1f, out var floor))
                 spots.Add(floor.point);
         }
-        spots.Sort((a, b) => FlatDistance(a, c.Center).CompareTo(FlatDistance(b, c.Center)));
+        // Front first, then round from it, as the solo ToKiosk tries them: the card pad lies toward the kiosk's front, and
+        // from its back the card hand needed 1.05-1.07 m from the eye, past a player's reach (#96: b48, b50, b51,
+        // always the back, the spot nearest a walk from the spawn).
         bool there = false;
+        var walkFrom = c.Center;
+        var lastSpot = bounds.center;
         for (int i = 0; i < spots.Count && i < 3 && !there; i++)
         {
             var spot = spots[i];
+            lastSpot = spot;
             yield return MpWalkAround(() => spot, 0.25f, 12f);
             there = FlatDistance(c.Center, spot) <= 0.45f;
         }
@@ -1860,7 +1884,7 @@ internal sealed partial class SelfTestRunner
         {
             failed(
                 F(
-                    $"no spot at the kiosk reached on foot ({FlatDistance(c.Center, bounds.center):0.0} m from it, stopped at {c.Center:F1}, kiosk at {bounds.center:F1})"
+                    $"no spot at the kiosk reached on foot ({FlatDistance(c.Center, bounds.center):0.0} m from it, stopped at {c.Center:F1}, {FlatDistance(c.Center, walkFrom):0.0} m from where this walk began, kiosk at {bounds.center:F1}; {WalkBlocker(c, lastSpot)})"
                 )
             );
             yield break;
@@ -1903,8 +1927,40 @@ internal sealed partial class SelfTestRunner
             failed(far);
     }
 
-    /// <summary>Lifts suitcase lids (<see cref="LiftLid"/>) until enough food and other items lie around, trying at
-    /// most six cases. A case the walk cannot reach (terrain, another case in the way) is passed over for the next.
+    /// <summary>What stands in the straight walk from A toward <paramref name="goal"/>, for a stalled walk's note (#96:
+    /// A stopped at the same spawn spot in several runs, and the detour's capsule ignores characters): the first hit of
+    /// a knee-to-chest capsule over 3 m on every layer, with the host's place.</summary>
+    static string WalkBlocker(Character c, Vector3 goal)
+    {
+        var to = goal - c.Center;
+        to.y = 0f;
+        var host = Host();
+        string hostNote = host != null ? F($"the host at {host.Center:F1}") : "no host";
+        if (to.sqrMagnitude < 1e-4f)
+            return hostNote;
+        if (
+            !Physics.CapsuleCast(
+                c.Center + Vector3.up * 0.3f,
+                c.Center + Vector3.down * 0.4f,
+                0.25f,
+                to.normalized,
+                out var hit,
+                3f,
+                ~0,
+                QueryTriggerInteraction.Ignore
+            )
+        )
+            return "nothing within 3 m toward the spot, " + hostNote;
+        var root = hit.collider.GetComponentInParent<Character>();
+        return F(
+            $"toward the spot {hit.distance:0.00} m: {hit.collider.name} on {LayerMask.LayerToName(hit.collider.gameObject.layer)}{(root != null ? $" (character {(root == c ? "A itself" : root == host ? "the host" : root.characterName)})" : "")}, {hostNote}"
+        );
+    }
+
+    /// <summary>Lifts suitcase lids (<see cref="LiftLid"/>): always one, then more until enough food and other items lie
+    /// around, trying at most six cases. The first does not wait for a shortage: the beach spawns enough items by
+    /// itself, so no run opened a case and B never saw one open over the network (#332). A case the walk cannot reach
+    /// (terrain, another case in the way) is passed over for the next; SKIP by name when none could be opened.
     /// The checkpoint's <c>openedAt</c> names where each opened case stands, so mp-check finds each one open on B
     /// however far apart they are.</summary>
     IEnumerator OpenLuggage()
@@ -1914,13 +1970,13 @@ internal sealed partial class SelfTestRunner
         var openedAt = new List<string>();
         int opened = 0;
         int unreached = 0;
-        while (tried.Count < 6 && !EnoughItems())
+        while (tried.Count < 6 && (opened == 0 || !EnoughItems()))
         {
             var lug = Nearest<Luggage>(
                 c.Center,
                 l => !l.IsOpen && l is not RespawnChest && !tried.Contains(l)
             );
-            if (lug == null || (lug.Center() - c.Center).sqrMagnitude > 80f * 80f)
+            if (lug == null || (lug.Center() - c.Center).sqrMagnitude > LuggageFar * LuggageFar)
                 break;
             tried.Add(lug);
             // The SP step stands 0.8 m from the centre; online the case's own collider can stop the body farther out
@@ -1957,6 +2013,8 @@ internal sealed partial class SelfTestRunner
             $"opened {opened} suitcase(s), {unreached} out of reach; {food} food and {other} other items within {NearItems:0} m";
         if (food + other == 0)
             Fail(note);
+        else if (opened == 0)
+            SetupSkip($"{note}; {tried.Count} closed case(s) within {LuggageFar:0} m tried");
         else
             stepNote = note;
     }
@@ -2736,14 +2794,41 @@ internal sealed partial class SelfTestRunner
         int bandSteps = 0;
         float shortFor = 0f;
         bool ringInBand = false;
+        // The item's place on the controller from the mouth, its nearest, and how long it sat in the band with the item
+        // itself kept farther off (#119).
+        float placeMin = float.MaxValue;
+        float offFor = 0f;
+        string offNote = null;
+        var driver = AvatarPoseDriver.Of(c);
+        void NoteUse(float gap)
+        {
+            if (
+                useNote == null
+                && item != null
+                && (item.isUsingSecondary || c.input.useSecondaryIsPressed)
+            )
+                useNote = F(
+                    $"use-on-friend on {(bandMark >= 0f ? "after" : "before")} the squeeze at gap {gap:0.00} m, hand-over feeding {Social.SocialHands.Instance.FeedReady}, hand-over owns the trigger {Social.SocialHands.Instance.HandOverOwnsTrigger}, trigger {VRInput.Hand(left).Trigger:0.00}"
+                );
+        }
         // A destroyed item is == null, and so is HeldItem() once it is gone: test the item first (MP run 17, #111).
         while (Now < bandEnd && item != null && HeldItem() == item && host != null)
         {
             var mouthNow = HostPart(host, BodypartType.Head);
             bandEye = Vector3.Distance(rig.Head.position, mouthNow);
             float d = Social.SocialHands.FeedGap(item, mouthNow);
+            // The item at its place on the controller; with no held pose (infinite) the item's own gap.
+            float place = Social.SocialHands.FeedPlaceGap(item, mouthNow);
+            if (float.IsInfinity(place))
+                place = d;
+            // Steered by the nearer: the host's body can keep the item off while the controller goes on into the zone,
+            // where the dwell counts the keep as at the mouth (#119, b48: kept 0.72 m off, its place 0.22 m, fed).
+            float steer = HandScript.BandGap(d, place);
             if (bandMark < 0f)
+            {
                 approachMin = Mathf.Min(approachMin, d);
+                placeMin = Mathf.Min(placeMin, place);
+            }
             // The hand's speed comes from the real gap, so it never runs ahead of an arm still catching up (MP run 19,
             // #119: a standoff wound 1 cm a frame while the food rose from the carry put the target on the mouth).
             var fullHold =
@@ -2752,14 +2837,14 @@ internal sealed partial class SelfTestRunner
                     rig.Origin.InverseTransformPoint(mouthNow) - VRInput.HeadPosition,
                     MpFeedHold
                 );
-            float speed = HandScript.BandSpeed(d, bandLow, bandHigh);
+            float speed = HandScript.BandSpeed(steer, bandLow, bandHigh);
             // In the band but too near A's own mouth for a squeeze to be about the host's (vanilla B: 0.23 m of the 0.25 m
             // it needs, the food 0.36 m from the host's): on through the band's near half, not back out of it.
             if (
                 bandMark < 0f
                 && ownGap < PeakXR.Interact.Physical.HeldGestures.AwayFromMouth + 0.05f
-                && d > bandLow + 0.01f
-                && d < bandHigh
+                && steer > bandLow + 0.01f
+                && steer < bandHigh
             )
                 speed = 0.15f;
             SetHand(
@@ -2774,19 +2859,35 @@ internal sealed partial class SelfTestRunner
                     .U()
             );
             shortFor =
-                d > bandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
+                steer > bandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
                     ? shortFor + Time.unscaledDeltaTime
                     : 0f;
+            // The place rests in the band and the item stays past it: the hand holds still there, so nothing else would
+            // end the loop. Named by what keeps the item off, not as "never rested".
+            offFor =
+                bandMark < 0f && d > bandHigh && place > bandLow && place < bandHigh
+                    ? offFor + Time.unscaledDeltaTime
+                    : 0f;
+            if (offFor >= 1f)
+            {
+                var keeper = driver != null ? driver.HeldBackBody : null;
+                offNote = F(
+                    $"the food stayed {d:0.00} m from the host's mouth with its place on the controller {place:0.00} m off, in the band, for {offFor:0.0} s: {(keeper == host ? "the host's body kept it" : keeper != null ? "another body kept it" : "no body kept it")}, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short of its controller, the item {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place"
+                );
+                break;
+            }
             // Too far off for the full hold: a short step with the food carried back, never walked in held out.
             if (bandMark < 0f && shortFor >= 1f && bandSteps < 3)
             {
                 bandSteps++;
                 shortFor = 0f;
-                yield return CarryFoodBack(left);
                 var toward = mouthNow - c.Center;
                 toward.y = 0f;
-                var to = c.Center + toward.normalized * (d - 0.5f * (bandLow + bandHigh) + 0.1f);
-                yield return MpWalkBounded(() => to, 0.1f, 3f);
+                var to =
+                    c.Center + toward.normalized * (steer - 0.5f * (bandLow + bandHigh) + 0.1f);
+                // A cast can start and end inside these yields, where the loop does not look (b48).
+                yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
+                yield return Sampled(MpWalkBounded(() => to, 0.1f, 3f), () => NoteUse(d));
                 Face(HostPart(host, BodypartType.Head));
                 bandEnd = Now + MpBandBudget;
                 continue;
@@ -2798,8 +2899,8 @@ internal sealed partial class SelfTestRunner
                     PeakXR.Interact.Physical.HeldGestures.OwnMouth(rig.Head)
                 );
             placedFor =
-                d > bandLow
-                && d < bandHigh
+                steer > bandLow
+                && Mathf.Max(d, place) < bandHigh
                 && ownGap >= PeakXR.Interact.Physical.HeldGestures.AwayFromMouth + 0.05f
                     ? placedFor + Time.unscaledDeltaTime
                     : 0f;
@@ -2819,10 +2920,10 @@ internal sealed partial class SelfTestRunner
                 bandMin = Mathf.Min(bandMin, d);
                 bandMax = Mathf.Max(bandMax, d);
             }
-            if (useNote == null && (item.isUsingSecondary || c.input.useSecondaryIsPressed))
-                useNote = F(
-                    $"use-on-friend on {(bandMark >= 0f ? "after" : "before")} the squeeze at gap {d:0.00} m, hand-over feeding {Social.SocialHands.Instance.FeedReady}, hand-over owns the trigger {Social.SocialHands.Instance.HandOverOwnsTrigger}, trigger {VRInput.Hand(left).Trigger:0.00}"
-                );
+            NoteUse(d);
+            // A use before the squeeze is the bug this step guards (#93, #119), whether or not it finishes.
+            if (bandMark < 0f && useNote != null)
+                break;
             // What the refusal reads (HeldGestures.MouthHint), the frame after the press's use pass.
             if (
                 bandMark >= 0f
@@ -2839,9 +2940,16 @@ internal sealed partial class SelfTestRunner
         Script(left).Trigger = 0f;
         // What the zone saw before and during the squeeze, for every verdict below.
         string bandGaps = F(
-            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in"
+            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth, its place within {GapNote(placeMin)} (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in"
         );
         Plugin.Log.LogInfo("[mptest] feed band: " + bandGaps);
+        // Before the fed check: the loop breaks on the use's first frame, so isUsingSecondary still reads true here,
+        // and a cast that has fed no one yet is this, not a feed.
+        if (bandMark < 0f && useNote != null && c.data.lastConsumedItem == consumedBefore)
+        {
+            Fail($"{walkNote}a use-on-friend started before the squeeze: {useNote}; {bandGaps}");
+            yield break;
+        }
         if (item == null || item.isUsingSecondary || c.data.lastConsumedItem != consumedBefore)
         {
             Fail(
@@ -2851,11 +2959,17 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        string useSeen = useNote ?? "no use-on-friend seen in the band";
+        if (offNote != null)
+        {
+            Fail($"{walkNote}{offNote}; {bandGaps}");
+            yield break;
+        }
         if (bandMark < 0f)
         {
             Fail(
                 F(
-                    $"the food never rested {bandLow:0.00}-{bandHigh:0.00} m from the host's mouth, clear of A's own ({ownGap:0.00} m), for the beside-the-mouth squeeze: {bandGaps}"
+                    $"{walkNote}the food never rested {bandLow:0.00}-{bandHigh:0.00} m from the host's mouth, clear of A's own ({ownGap:0.00} m), for the beside-the-mouth squeeze: {bandGaps}; {useSeen}"
                 )
             );
             yield break;
@@ -2864,7 +2978,7 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"no ring on the host's mouth with the food rested just short of it for {MpRingWait:0.0} s: {bandGaps}"
+                    $"no ring on the host's mouth with the food rested just short of it for {MpRingWait:0.0} s: {bandGaps}; {useSeen}"
                 )
             );
             yield break;
@@ -2872,7 +2986,8 @@ internal sealed partial class SelfTestRunner
         yield return ExpectCue(left, DenyReason.OutOfReach, bandMark, false, 1.5f);
         if (!stepOk)
         {
-            failNote += "; " + (pressNote ?? "the trigger made no use press (muted)");
+            failNote +=
+                "; " + (pressNote ?? "the trigger made no use press (muted)") + "; " + useSeen;
             yield break;
         }
         var bandCue = cueNote;
@@ -3113,6 +3228,19 @@ internal sealed partial class SelfTestRunner
 
     const float FetchFrontMostPast = 0.9f;
 
+    /// <summary>The <see cref="HandOverState"/>s a bit mask holds (bit = the state's value), for a note; "nothing"
+    /// when the loop never ran.</summary>
+    static string SaidNote(int said)
+    {
+        if (said == 0)
+            return "nothing";
+        var names = new List<string>();
+        for (int i = 0; i < 8; i++)
+            if ((said & (1 << i)) != 0)
+                names.Add(((HandOverState)i).ToString());
+        return string.Join("/", names);
+    }
+
     /// <summary>A measured gap, or says none was: <c>float.MaxValue</c> is the start of a minimum no frame lowered, and
     /// printed as a number it reads as a result (#119).</summary>
     static string GapNote(float gap) => gap == float.MaxValue ? "not measured" : F($"{gap:0.00} m");
@@ -3182,6 +3310,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return Sampled(MpStepToMouth(host), Sample);
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
+        // The raise alone (#119): b50 and b51 failed here with no hand-over visit at all, and the whole-step minima
+        // above come from the walk.
+        var social = Social.SocialHands.Instance;
+        float raiseFor = 0f;
+        float raiseBest = float.MaxValue;
+        float raisePlaceBest = float.MaxValue;
+        float raiseKept = 0f;
+        float raiseShort = 0f;
+        int raiseSaid = 0;
         while (
             item != null
             && HeldItem() == item
@@ -3192,7 +3329,17 @@ internal sealed partial class SelfTestRunner
         {
             var mouth = HostPart(host, BodypartType.Head);
             Sample();
+            raiseFor += Time.unscaledDeltaTime;
+            raiseBest = Mathf.Min(raiseBest, Social.SocialHands.FeedGap(item, mouth));
+            raisePlaceBest = Mathf.Min(
+                raisePlaceBest,
+                Social.SocialHands.FeedPlaceGap(item, mouth)
+            );
+            if (driver != null && driver.HeldBackBody == host)
+                raiseKept += Time.unscaledDeltaTime;
+            raiseSaid |= 1 << (int)social.FeedState;
             var goal = rig.Origin.InverseTransformPoint(mouth - grip.World(rig, Script(left)));
+            raiseShort = Mathf.Max(0f, (goal - VRInput.HeadPosition).magnitude - MpFeedHold);
             goal =
                 VRInput.HeadPosition
                 + Vector3.ClampMagnitude(goal - VRInput.HeadPosition, MpFeedHold);
@@ -3215,7 +3362,7 @@ internal sealed partial class SelfTestRunner
         if (c.data.lastConsumedItem != consumedBefore)
             yield return WaitFor(() => HeldItem() != item, 2f);
         var note = F(
-            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}"
+            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}; in the raise ({raiseFor:0.0} s): item closest {GapNote(raiseBest)}, its place {GapNote(raisePlaceBest)}, kept {raiseKept:0.0} s, the hand last held {raiseShort:0.00} m short of the place's aim, hand-over said {SaidNote(raiseSaid)}"
         );
         if (c.data.lastConsumedItem == consumedBefore)
             Fail("raised to the host's mouth after the walk in, the food did not feed: " + note);
@@ -3526,6 +3673,8 @@ internal sealed partial class SelfTestRunner
     {
         var c = Character.localCharacter;
         string spawnNote = "";
+        // The item this step spawned itself (not one a caller found lying on the ground).
+        bool spawnedFirst = false;
         if (spawn != null && first == null)
         {
             // Under a-host B is not the master and cannot spawn: A does it here, with the ask's optional outcome.
@@ -3555,8 +3704,9 @@ internal sealed partial class SelfTestRunner
             }
             else
                 spawnNote = "; " + askNote;
+            spawnedFirst = first != null;
             // The nearest match goes first then, whatever it is (#112: a Frisbee on a run that asked for a Compass).
-            if (first == null || !OnReachableGround(first))
+            if (first == null || !OnReachableGround(first, spawnedFirst))
                 Plugin.Log.LogInfo(
                     $"[mptest] {spawn} is not the first reach{(first != null ? ": " + GroundNote(first) : spawnNote)}"
                 );
@@ -3570,7 +3720,7 @@ internal sealed partial class SelfTestRunner
         {
             // Nearest first, and only one a player can pick up off the ground (OnReachableGround).
             var item =
-                i == 0 && first != null && OnReachableGround(first)
+                i == 0 && first != null && OnReachableGround(first, spawnedFirst)
                     ? first
                     : NearestGround(
                         x => ok(x) && !tried.Contains(x) && NearHost(x) && OnReachableGround(x),
@@ -4023,32 +4173,25 @@ internal sealed partial class SelfTestRunner
         public float Length => local.magnitude;
     }
 
-    /// <summary>Steepest ground (deg from level) a fetched item may lie on, and how far above that ground its centre may
-    /// sit (an item caught in a bush or on a ledge).</summary>
-    const float FetchSlope = 35f;
-
-    const float FetchAboveGround = 0.5f;
-
     /// <summary>
-    /// A ground item a player can walk up to and pick up: terrain under it no steeper than <see cref="FetchSlope"/>,
-    /// not a bush (MP run 33: an apple in a berry bush on a 48 degree slope, 1.82 m from the reaching hand), and its
-    /// centre at most <see cref="FetchAboveGround"/> above that ground.
+    /// A ground item a player can walk up to and pick up (<see cref="SelfTestChecks.FetchReachable"/>): the terrain under
+    /// it, whether that is a bush, and how far over it the item's centre sits. <paramref name="spawnedHere"/>: the step
+    /// spawned this item itself, so its centre's height is its own length (#224: the upright ritual dagger).
     /// </summary>
-    static bool OnReachableGround(Item item)
+    static bool OnReachableGround(Item item, bool spawnedHere = false)
     {
         if (item == null)
             return false;
         var at = item.Center();
         if (!Terrain(at + Vector3.up * 0.5f, Vector3.down, 3f, out var ground))
             return false;
-        if (Vector3.Angle(ground.normal, Vector3.up) > FetchSlope)
-            return false;
-        if (
+        return SelfTestChecks.FetchReachable(
+            Vector3.Angle(ground.normal, Vector3.up),
+            at.y - ground.point.y,
             ground.collider.GetComponentInParent<BerryBush>() != null
-            || ground.collider.name.Contains("bush", StringComparison.OrdinalIgnoreCase)
-        )
-            return false;
-        return at.y - ground.point.y <= FetchAboveGround;
+                || ground.collider.name.Contains("bush", StringComparison.OrdinalIgnoreCase),
+            spawnedHere
+        );
     }
 
     /// <summary>Where a ground item lies, for a failed pickup's note: the terrain under it (its collider, tilt from
@@ -4299,8 +4442,12 @@ internal sealed partial class SelfTestRunner
             VRInput.TestOverride = applyHands;
         // Its warp strands B on a face: after kick-mode, carry and pack, and after the crouch dip is put back.
         yield return MpStep("vr.420-reach-out-ledge", 120f, true, MpReachOutLedge());
+        // Outside the step, so a timeout or SKIP still brings A back from a lip up to 60 m off.
+        yield return WarpHome();
         yield return HostWake();
-        yield return MpStep("campfire-far", 60f, true, CampfireFar());
+        yield return MpStep("campfire-far", 120f, true, CampfireFar());
+        // The step warps A home itself; this one is for a step that timed out up there.
+        yield return WarpHome();
         // Last: A passes out to spectate, then wakes.
         yield return MpStep("spectate", 40f, true, MpSpectate());
         yield return MpStep("save-untouched", 10f, false, SaveUntouched());
@@ -4728,10 +4875,23 @@ internal sealed partial class SelfTestRunner
         // the look 60 deg down (MP run 17).
         LookAtPoint(Mouth());
         // A hand-over (HandOver): resting at the mouth with the trigger up is the try, as with food (issue #14), so
-        // after the mouth dwell it is refused with no squeeze. Until then a cue may still be the near band's, on a new
-        // visit (the walk back can end the last), so only one from inside the zone counts as the mouth's.
-        float mark = CueMark();
-        bool inZoneYet = false;
+        // after the mouth dwell it is refused with no squeeze. Only the dwell's own refusal proves that (#112): a near
+        // band's on a new visit (the walk back can end the last) or a ring still standing does not. The product's zone
+        // also counts a friend's body keeping the item with its place at the mouth (HandOver.HeldOffAtSpot), so the
+        // step reads which rule refused (SocialHands.FeedRefusals), not its own measure of the zone.
+        Affordance.ResetGate();
+        float prevMark = CueMark();
+        var social = Social.SocialHands.Instance;
+        int dwellBefore = social.FeedRefusals(HandOverRefusal.Dwell);
+        int nearBefore = social.FeedRefusals(HandOverRefusal.Near);
+        int nearSeen = nearBefore;
+        float nearAt = float.NegativeInfinity;
+        // The buzz counts from the frame before the dwell's refusal was seen, and past a near band's buzz triple
+        // (0.17 s) just before it, so the near band's pulses cannot stand in for it.
+        float dwellMark = -1f;
+        float dwellGap = 0f;
+        float dwellPlace = 0f;
+        bool dwellKept = false;
         bool mouthCue = false;
         float end = Now + 8f;
         float best = float.MaxValue;
@@ -4744,19 +4904,25 @@ internal sealed partial class SelfTestRunner
         var standAt = c.Center;
         float shortMax = 0f;
         var driver = AvatarPoseDriver.Of(c);
-        var social = Social.SocialHands.Instance;
         while (Now < end && item != null && HeldItem() == item)
         {
-            // The zone's own measure (SocialHands.UpdateFeed): the item's nearest point, as feed counts it.
+            // The item's nearest point from the mouth, for the note (SocialHands.UpdateFeed's measure).
             float gapNow = Social.SocialHands.FeedGap(item, Mouth());
             best = Mathf.Min(best, gapNow);
             bool inZone = gapNow <= Social.SocialHands.FeedRadius;
-            if (inZone && !inZoneYet)
+            if (social.FeedRefusals(HandOverRefusal.Near) != nearSeen)
             {
-                inZoneYet = true;
-                // The near band's cue a moment ago must not swallow the mouth's in the rate limit.
+                nearSeen = social.FeedRefusals(HandOverRefusal.Near);
+                nearAt = CueMark();
+                // The near band's cue a moment ago must not swallow the mouth's in the rate limit (DenyGate).
                 Affordance.ResetGate();
-                mark = CueMark();
+            }
+            if (dwellMark < 0f && social.FeedRefusals(HandOverRefusal.Dwell) > dwellBefore)
+            {
+                dwellMark = Mathf.Max(prevMark, nearAt + 0.2f);
+                dwellGap = gapNow;
+                dwellPlace = Social.SocialHands.FeedPlaceGap(item, Mouth());
+                dwellKept = driver != null && driver.HeldBackBody == host;
             }
             atMouth = inZone ? atMouth + Time.unscaledDeltaTime : atMouth;
             if (inZone)
@@ -4781,35 +4947,53 @@ internal sealed partial class SelfTestRunner
                         .U()
                     : goal
             );
-            if (inZoneYet && CueLog.Capture.Buzzed(left, DenyReason.CantUse, mark, out _))
+            if (
+                dwellMark >= 0f
+                && CueLog.Capture.Buzzed(left, DenyReason.CantUse, dwellMark, out _)
+            )
             {
                 mouthCue = true;
                 break;
             }
-            // A refusal that stands is the answer too, with the item kept short of the zone: once the hand has had time
-            // to bring it in, there is nothing more to wait for.
-            if (!inZoneYet && standsFor >= 3f)
-                break;
+            prevMark = CueMark();
             yield return null;
         }
         string itemName = item != null ? item.name : "the item";
         string held = F(
             $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller"
         );
-        // Silence is the failure (#112): the mouth's own refusal, or the near band's still standing.
-        if (!mouthCue && standsFor <= 0f)
+        // Only the mouth dwell's own refusal passes (#112): a near band's, a standing ring or silence fails by name.
+        string counts = F(
+            $"refusals in the hold: near {social.FeedRefusals(HandOverRefusal.Near) - nearBefore}, dwell {social.FeedRefusals(HandOverRefusal.Dwell) - dwellBefore}; last hand-over state {social.FeedState}"
+        );
+        if (!mouthCue)
         {
-            Fail("nothing said while the item rested against the host: " + held);
+            Fail(
+                (
+                    dwellMark >= 0f
+                        ? "the mouth dwell refused the item but no CantUse buzz came: "
+                        : "no refusal from the mouth dwell while the item rested against the host: "
+                )
+                    + held
+                    + "; "
+                    + counts
+            );
             yield break;
         }
-        var restCue = mouthCue ? cueNote : "the near band's refusal still standing";
-        if (mouthCue)
-        {
-            yield return ExpectBuzz(left, DenyReason.CantUse, mark, 0.5f);
-            if (!stepOk)
-                yield break;
-            restCue = cueNote;
-        }
+        yield return ExpectBuzz(left, DenyReason.CantUse, dwellMark, 0.5f);
+        if (!stepOk)
+            yield break;
+        // In the zone by the item's own nearest point, or by the host's body keeping it with its place at the mouth
+        // (HandOver.HeldOffAtSpot): mp-check reads the second as UNTESTED, since #112 asks for the first. Past the stay
+        // radius only the keep holds the zone (SocialHands.UpdateFeed), so the gap decides there: dwellKept, read a
+        // frame later, could miss a keep. Kept and past the entry radius is the keep too, as the stay also needs the
+        // front cone (FrontKeepDegrees); both err to UNTESTED, never to a pass.
+        bool keptOnly =
+            dwellGap > Social.SocialHands.FeedExitRadius
+            || (dwellKept && dwellGap > Social.SocialHands.FeedRadius);
+        var restCue = F(
+            $"dwell CantUse {(keptOnly ? "with the host's body keeping the item off" : "in the zone")} (item {dwellGap:0.00} m from the mouth, its place {GapNote(dwellPlace)}, the host keeping it a frame later {dwellKept}): {cueNote}"
+        );
         // The squeeze is the other try: buzzed on each press, wherever the body kept the item (HandOver.Step at
         // the mouth, the item's own refusal beside it).
         Affordance.ResetGate();
@@ -6076,10 +6260,13 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// campfire-far (Campfire.cs:327-338, EveryoneInRange :387-398): A grips an unlit campfire within reach while the
+    /// campfire-far (Campfire.cs:327-338, EveryoneInRange :387-398): A grips the nearest unlit campfire while the
     /// host stays outside its <c>moraleBoostRadius</c>: the FriendsFar buzz (no ring; the game's prompt names who is
-    /// away), the fire stays
-    /// unlit and B sees no Light_Rpc. SKIP when no unlit fire is within walking range.
+    /// away), the fire stays unlit and B sees no Light_Rpc. A fire past <see cref="NearItems"/> m is reached by a warp
+    /// (<see cref="MpWarp"/>), never a walk: from the beach the only unlit one is the camp at the segment's end, some
+    /// 475 m off and 280 m up, so the step skipped in every run (#333; the fire at the plane wreck is always lit,
+    /// <c>forceLit</c>). A warps home before the checkpoint, which compares where B sees it. SKIP by name when the level
+    /// has no such fire, no ground lies beside it or the warp is refused.
     /// </summary>
     IEnumerator CampfireFar()
     {
@@ -6088,46 +6275,81 @@ internal sealed partial class SelfTestRunner
             yield break;
         var c = Character.localCharacter;
         var host = Host();
-        Campfire fire = null;
-        float bestSq = NearItems * NearItems;
-        foreach (var f in FindObjectsByType<Campfire>(FindObjectsSortMode.None))
+        if (host == null)
         {
-            float sq = (f.transform.position - c.Center).sqrMagnitude;
-            if (
-                f.state == Campfire.FireState.Off
-                && sq < bestSq
-                && host != null
-                && Vector3.Distance(host.Center, f.transform.position) > f.moraleBoostRadius
-            )
-            {
-                bestSq = sq;
-                fire = f;
-            }
-        }
-        if (fire == null)
-        {
-            SetupSkip($"no unlit campfire within {NearItems:0} m with the host away from it");
+            SetupSkip("no host");
             yield break;
         }
+        var fire = Nearest<Campfire>(
+            c.Center,
+            f =>
+                !f.Lit
+                && f.state == Campfire.FireState.Off
+                && Vector3.Distance(host.Center, f.transform.position) > f.moraleBoostRadius
+        );
+        if (fire == null)
+        {
+            SetupSkip("no unlit campfire in the level with the host away from it");
+            yield break;
+        }
+        var at = fire.transform.position;
+        float off = Vector3.Distance(at, c.Center);
+        if (off > NearItems)
+        {
+            // Beside the fire on the side A came from, just outside the walk's stop.
+            var beside = at + Flat(c.Center - at) * 2f;
+            if (!Terrain(beside + Vector3.up * 3f, Vector3.down, 8f, out var ground))
+            {
+                SetupSkip(F($"no ground beside {fire.name} {off:0} m off at {at:F1}"));
+                yield break;
+            }
+            warpHome = c.Center;
+            yield return MpWarp(
+                c,
+                CentreOver(c, ground.point + Vector3.up * 0.1f),
+                F($"{fire.name} {off:0} m off")
+            );
+        }
+        if (stepOk && stepSkip == null)
+            yield return GripFarFire(host, fire, off);
+        yield return WarpHome();
+    }
+
+    IEnumerator GripFarFire(Character host, Campfire fire, float off)
+    {
         yield return WalkTo(() => fire.transform.position, 1.2f, true);
         if (!stepOk)
             yield break;
+        float away = Vector3.Distance(host.Center, fire.transform.position);
+        if (away <= fire.moraleBoostRadius)
+        {
+            SetupSkip(F($"the host is {away:0.0} m from {fire.name}, inside its radius"));
+            yield break;
+        }
         Face(fire.Center());
         bool left = VRInput.LeftHanded; // the dominant hand
-        var logs = fire.Center();
-        yield return MoveTo(left, () => logs, 0.5f);
+        // Stooped onto the near side, as vr.80: the pile's centre is past a standing player's reach.
+        yield return GripLogs(left, fire);
+        if (!stepOk)
+        {
+            headDrop = 0f;
+            yield break;
+        }
         LookAtHand(left);
         float mark = CueMark();
         yield return GripTo(left, 1f, 0.1f);
         yield return ExpectBuzz(left, DenyReason.FriendsFar, mark, 2f);
         var cue = cueNote;
         Script(left).Grip = 0f;
+        headDrop = 0f;
         if (!stepOk)
             yield break;
         if (fire.state != Campfire.FireState.Off)
             Fail($"{fire.name} lit with the host away");
         else
-            stepNote = $"{fire.name} refused: {cue}";
+            stepNote = F(
+                $"{fire.name} {off:0} m from where A began{(off > NearItems ? " (reached by a warp)" : "")}, host {away:0} m from it (radius {fire.moraleBoostRadius:0}), refused: {cue}"
+            );
     }
 
     /// <summary>
