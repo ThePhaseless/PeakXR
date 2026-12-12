@@ -15,8 +15,9 @@ public readonly struct LoadingLayout
     /// <summary>Horizontal half angle the art may span.</summary>
     public const float MaxHalfAngleH = 35f;
 
-    /// <summary>Lowest the art may come to the room floor, in metres.</summary>
-    public const float FloorMargin = 0.25f;
+    /// <summary>Lowest the art may come to the room floor, in metres: the progress ring (0.41 m at the panel distance)
+    /// with its gap and floor room still fits under it, also for a seated eye.</summary>
+    public const float FloorMargin = 0.55f;
 
     /// <summary>The progress and skip rings' size from the eye. The game's thin ring at the old 0.12 m drew 2.3 degrees
     /// (about 12 px of the eye shot, where the bar it replaced ran 100 px): too small to tell a load is running.</summary>

@@ -250,6 +250,19 @@ public class LoadingRingTests
         Assert.True(layout.RingCenter(size) + size * 0.5f > layout.ContentBottom);
     }
 
+    [Theory]
+    [InlineData(0.5f)] // lying down
+    [InlineData(1f)]
+    [InlineData(1.15f)] // seated
+    [InlineData(1.6f)]
+    public void ProgressRing_FitsUnderAFullScreen_AtAnyEyeHeight(float eye)
+    {
+        var size = RingSize(2.95f);
+        // Art that fills a 16:9 canvas.
+        var layout = LoadingLayout.Fit(-960f, 960f, -540f, 540f, 1920f, 2.4f, 3f, eye);
+        Assert.True(layout.RingCenter(size) + size * 0.5f <= layout.ContentBottom + 1e-4f);
+    }
+
     [Fact]
     public void UnderEye_AtTheEyesLevel_IsTheEye() =>
         Assert.Equal(1.6f, LoadingLayout.UnderEye(1.6f, 0f, 1.5f), 4);
