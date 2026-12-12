@@ -4434,6 +4434,8 @@ internal sealed partial class SelfTestRunner
             VRInput.TestOverride = applyHands;
         // Its warp strands B on a face: after kick-mode, carry and pack, and after the crouch dip is put back.
         yield return MpStep("vr.420-reach-out-ledge", 120f, true, MpReachOutLedge());
+        // Outside the step, so a timeout or SKIP still brings A back from a lip up to 60 m off.
+        yield return LedgeHome();
         yield return HostWake();
         yield return MpStep("campfire-far", 60f, true, CampfireFar());
         // Last: A passes out to spectate, then wakes.
@@ -4972,9 +4974,10 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         // In the zone by the item's own nearest point, or by the host's body keeping it with its place at the mouth
-        // (HandOver.HeldOffAtSpot): mp-check reads the second as UNTESTED, since #112 asks for the first. Only a kept
-        // item past the stay radius is the second: within FeedExitRadius the zone holds the item by its own gap.
-        bool keptOnly = dwellKept && dwellGap > Social.SocialHands.FeedExitRadius;
+        // (HandOver.HeldOffAtSpot): mp-check reads the second as UNTESTED, since #112 asks for the first. Past the stay
+        // radius only the keep holds the zone (SocialHands.UpdateFeed), so the gap alone decides: dwellKept, read a
+        // frame later, could miss a keep and turn an untested refusal into a pass.
+        bool keptOnly = dwellGap > Social.SocialHands.FeedExitRadius;
         var restCue = F(
             $"dwell CantUse {(keptOnly ? "with the host's body keeping the item off" : "in the zone")} (item {dwellGap:0.00} m from the mouth, its place {GapNote(dwellPlace)}, held back by the host {dwellKept}): {cueNote}"
         );

@@ -679,6 +679,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         var c = Character.localCharacter;
+        ledgeHome = c.Center;
         yield return LedgeSpot(c);
         if (!stepOk || stepSkip != null)
             yield break;
@@ -789,6 +790,34 @@ internal sealed partial class SelfTestRunner
             $"warped {FlatDistance(from, c.Center):0.0} m to {LedgeBack:0.0} m behind the {lip}, {atLip:0.00} m off the spot"
         );
     }
+
+    /// <summary>After <see cref="MpReachOutLedge"/>, A warped back to where it began (the same master or
+    /// <see cref="MpRequest.WarpRemote"/> split): campfire-far looks for a fire within <see cref="NearItems"/> m of A,
+    /// and the lip can be 60 m off. Only logs when the warp is refused.</summary>
+    IEnumerator LedgeHome()
+    {
+        if (ledgeHome is not { } home)
+            yield break;
+        ledgeHome = null;
+        var c = Character.localCharacter;
+        if (c == null || FlatDistance(c.Center, home) < 2f)
+            yield break;
+        var to = home + Vector3.up * 0.1f;
+        if (PhotonNetwork.IsMasterClient)
+            SandboxActions.Warp(c, to);
+        else
+        {
+            yield return Ask(MpRequest.WarpRemote, from: to, optional: true);
+            if (AskFailed)
+                yield break;
+        }
+        yield return WaitFor(() => c.warping || FlatDistance(c.Center, home) < 2f, 3f);
+        yield return WaitFor(() => !c.warping, 3f);
+        yield return Wait(1f);
+    }
+
+    /// <summary>Where A stood when <see cref="MpReachOutLedge"/> began, for <see cref="LedgeHome"/>.</summary>
+    Vector3? ledgeHome;
 
     /// <summary>vr.420b (#95): <see cref="LedgeSpot"/> on one client, from the beach spawn. Offline A is the master, so
     /// the local warp is the one <see cref="MpReachOutLedge"/> makes when A hosts; with B hosting that step asks B
