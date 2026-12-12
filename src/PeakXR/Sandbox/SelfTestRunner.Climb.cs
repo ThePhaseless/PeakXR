@@ -52,7 +52,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.309c-stick-right", 40f, StickHeldStep(right: true));
         yield return Restoring("vr.309d-stick-wall", 30f, StickWallStep());
         yield return Restoring("vr.309e-stick-hand", 40f, StickHandStep());
-        yield return Restoring("vr.310-roomscale-off", 70f, RoomScaleOffStep());
+        yield return Restoring("vr.310-body-held", 70f, BodyHeldStep());
         yield return Restoring("vr.311-item-snap", 80f, ItemSnapStep());
         yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());
         yield return Restoring("vr.317-step-warning", 240f, StepWarningStep());
@@ -1654,6 +1654,13 @@ internal sealed partial class SelfTestRunner
             before?.Invoke();
             undo();
         };
+    }
+
+    /// <summary>Holds the standing body where it is for the rest of the step (<see cref="LocomotionInput.BodyFollows"/>).</summary>
+    void HoldBodyStill()
+    {
+        OnRestore(() => LocomotionInput.BodyFollows = true);
+        LocomotionInput.BodyFollows = false;
     }
 
     /// <summary>Where the game's aim rays start: the camera (CharacterClimbing.cs:556), or the head before it exists.</summary>
@@ -5386,8 +5393,8 @@ internal sealed partial class SelfTestRunner
         );
         if (onTop)
             yield return Witness("C22-on-ledge");
-        if (LocomotionConfig.RoomScaleSetting == null || !LocomotionConfig.RoomScale)
-            topOut.Skip = "RoomScaleWalking off: the body does not walk by itself";
+        if (LocomotionConfig.LeanRadiusSetting == null)
+            topOut.Skip = "player.locomotion missing: the body does not walk by itself";
         else if (onTop && !float.IsNaN(topOut.ClimbEnd))
             yield return StepOnLedge(c, rig, topOut);
         // vr.54-topout reads the hold gate to 1.5 s after the top-out.

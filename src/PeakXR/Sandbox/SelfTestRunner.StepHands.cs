@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using BepInEx.Configuration;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Locomotion;
@@ -69,8 +68,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.628, with no use reaching the game (<see cref="SelfTestInputPatch.BlockUse"/>). The Book of Bones is picked up
     /// at its edge and joined at the free hand's edge (vr.598's <see cref="BookPickup"/> and <see cref="BookJoin"/>,
-    /// with <c>Locomotion.RoomScaleWalking</c> off, as vr.598 holds it), in the right hand, then the left. Then the walk
-    /// is pinned on and allowed to rest, and the scripted head turns 60 degrees on its neck toward the free hand's side,
+    /// with the body held still (<see cref="LocomotionInput.BodyFollows"/>), as in vr.598), in the right hand, then the
+    /// left. Then the body follows again and its walk is allowed to rest, and the scripted head turns 60 degrees on its neck toward the free hand's side,
     /// then the walk the turn owes is waited out, and its eye moves level along the chest's forward, as read after that
     /// settle, until the head stands
     /// <see cref="StepHandsDebt"/> off the body and the debt has left that rest (at most <see cref="StepHandsMove"/>),
@@ -96,8 +95,11 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator StepHandsStep()
     {
-        var walk = LocomotionConfig.RoomScaleSetting;
-        if (!VRSession.Active || VRRig.Instance == null || walk == null)
+        if (
+            !VRSession.Active
+            || VRRig.Instance == null
+            || LocomotionConfig.LeanRadiusSetting == null
+        )
         {
             stepSkip = "flat play or player.locomotion missing";
             yield break;
@@ -105,8 +107,7 @@ internal sealed partial class SelfTestRunner
         bool wasBlock = SelfTestInputPatch.BlockUse;
         OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
         SelfTestInputPatch.BlockUse = true;
-        bool walkWas = walk.Value;
-        OnRestore(() => walk.Value = walkWas);
+        HoldBodyStill();
         OnRestore(ReleaseHead);
         var book = FindItem(SandboxActions.Items, "BookOfBones");
         if (book == null || !string.Equals(book.name, "BookOfBones", StringComparison.Ordinal))
@@ -120,10 +121,9 @@ internal sealed partial class SelfTestRunner
         for (int h = 0; h < 2; h++)
         {
             bool left = h == 1;
-            // Off through the pickup and the join: vr.598's looks pushed the body and broke the join (#269).
-            walk.Value = false;
-            yield return StepHandsPass(book, left, walk, notes, failures);
-            walk.Value = false;
+            // Held through the pickup and the join: vr.598's looks pushed the body and broke the join (#269).
+            yield return StepHandsPass(book, left, notes, failures);
+            LocomotionInput.BodyFollows = false;
             yield return BookLetGo(!left);
             ReleaseHead();
             yield return ReleaseHeld();
@@ -142,13 +142,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>One side of vr.628: the book in the <paramref name="left"/> hand, joined, the step, its clauses.</summary>
-    IEnumerator StepHandsPass(
-        Item prefab,
-        bool left,
-        ConfigEntry<bool> walk,
-        List<string> notes,
-        List<string> failures
-    )
+    IEnumerator StepHandsPass(Item prefab, bool left, List<string> notes, List<string> failures)
     {
         var c = Character.localCharacter;
         var driver = AvatarPoseDriver.Of(c);
@@ -178,8 +172,8 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        // The walk on, and whatever the join's reaches owe walked out before the step.
-        walk.Value = true;
+        // The body follows again, and whatever the join's reaches owe is walked out before the step.
+        LocomotionInput.BodyFollows = true;
         yield return StanceSettle();
         // A walk still pushing here would open the judged window and set the baselines mid-push.
         if (stanceTimedOut)
@@ -187,13 +181,10 @@ internal sealed partial class SelfTestRunner
             failures.Add(what + ": could not set up: the walk the join owed was still running");
             yield break;
         }
-        if (!LocomotionConfig.RoomScale || !LocalHold.TwoHand)
+        if (!LocalHold.TwoHand)
         {
             failures.Add(
-                what
-                    + F(
-                        $": could not set up: room-scale walk {LocomotionConfig.RoomScale}, two-hand {LocalHold.TwoHand} after the walk rested"
-                    )
+                what + ": could not set up: the two-hand hold let go before the walk rested"
             );
             yield break;
         }

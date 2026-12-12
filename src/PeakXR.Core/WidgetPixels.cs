@@ -116,6 +116,30 @@ public static class WidgetPixels
         return signal - noise >= MinShare;
     }
 
+    /// <summary>Share of the pixels a dark part covers that it must darken (vr.137's beam edge).</summary>
+    public const float MinDarker = 0.9f;
+
+    /// <summary>Of the pixels in <paramref name="box"/> that hiding a widget changed (as <see cref="Drawn"/> counts
+    /// them), the share that is darker with it on; 0 when none changed. A pale edge lightens them.</summary>
+    public static float DarkerShare(byte[] on, byte[] off, byte[] again, int width, PixelBox box)
+    {
+        int changed = 0,
+            darker = 0;
+        for (int y = box.Y; y < box.Y + box.Height; y++)
+        {
+            int end = (y * width + box.X + box.Width) * 4;
+            for (int i = (y * width + box.X) * 4; i < end; i += 4)
+            {
+                if (!DrawnPixels.Moved(on, off, i) || !DrawnPixels.Moved(again, off, i))
+                    continue;
+                changed++;
+                if (on[i] + on[i + 1] + on[i + 2] < off[i] + off[i + 1] + off[i + 2])
+                    darker++;
+            }
+        }
+        return changed > 0 ? darker / (float)changed : 0f;
+    }
+
     /// <summary>Why a widget's pixels cannot prove it, with what was measured, or null when they can:
     /// <paramref name="strongest"/> names its most opaque graphic, at <paramref name="alpha"/>.</summary>
     public static string Refusal(string strongest, float alpha, float inside, int area)

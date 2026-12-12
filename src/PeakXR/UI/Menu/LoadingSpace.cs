@@ -565,15 +565,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             InkLightArt();
         else
             InkDarkArt(target);
-        eyeHeight = EyeHeight;
+        eyeHeight = HeightCalibration.LayoutEye(
+            VRInput.HeadTracked ? VRInput.HeadPosition.y : float.NaN,
+            EyeHeight
+        );
         ringDistance = RingDistance;
         if (look == LoadingLook.Plane)
-        {
             planetarium.Find(canvas, kept);
-            var head = VRInput.HeadPosition.y;
-            if (VRInput.HeadTracked && float.IsFinite(head))
-                eyeHeight = Mathf.Clamp(head, 0.5f, 2.2f);
-        }
         // Fit once to know the scale, grow the text against it, then fit again so the grown text is inside the
         // bounds (the second fit may shrink a little: the text then lands just under the minimum, never over the art).
         Fit(root);

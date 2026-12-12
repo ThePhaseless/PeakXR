@@ -679,7 +679,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         return mats;
     }
 
-    /// <summary>As ControllerGhosts.NewMaterial (ControllerGhosts.cs:339-345): drawn over the body, far faces culled.</summary>
+    /// <summary>As ControllerGhosts.NewMaterial: drawn over the body, far faces culled.</summary>
     private static Material GhostMaterial(Color tint, int queue)
     {
         var material = UIMaterials.Create(tint, drawOnTop: true, renderQueue: queue);

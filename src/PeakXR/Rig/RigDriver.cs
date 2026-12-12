@@ -1991,7 +1991,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Why the stick share is closed this frame, null when the stick walks the body on its feet: the
     /// stick past 0.1 or its coast (<see cref="Locomotion.LocomotionInput.StickWalking"/>), upright, grounded within
     /// 0.25 s, not climbing, carried or on a handle (<see cref="Upright"/>), no shove or impulse holding the pivot off,
-    /// and no slide or steep or moving ground (<see cref="StickShareGate"/>). Room-scale walking on or off: it is the
+    /// and no slide or steep or moving ground (<see cref="StickShareGate"/>): it is the
     /// player's own stick. The stance walk's own input never counts: that travel is own.</summary>
     private static string StickShareWhy(Character c)
     {

@@ -32,7 +32,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator IdleEyesStep()
     {
         Character c = null;
-        yield return CaseSetup(x => c = x, needRoomScale: false);
+        yield return CaseSetup(x => c = x);
         if (c == null)
             yield break;
         var rig = VRRig.Instance;
@@ -71,14 +71,10 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
 
-        // Lean off (ClosedGate "setting off"); the eye model learns each idle meanwhile, so the walk is pinned off too or
+        // Lean off (ClosedGate "setting off"); the eye model learns each idle meanwhile, so the body is held too or
         // the view gliding off the still head would push the body.
         var leanBack = SetForStep("Avatar", "BodyLean", false);
-        var walk = LocomotionConfig.RoomScaleSetting;
-        bool walkWas = walk.Value;
-        Action walkBack = () => walk.Value = walkWas;
-        OnRestore(walkBack);
-        walk.Value = false;
+        HoldBodyStill();
         var driver = AvatarPoseDriver.Of(c);
         yield return WaitFor(() => driver == null || driver.LeanWeight <= 0f, 2f);
         if (leanBack == null || driver != null && driver.LeanWeight > 0f)
@@ -154,7 +150,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(3f);
         }
         leanBack?.Invoke();
-        walkBack();
+        LocomotionInput.BodyFollows = true;
         yield return WaitFor(() => driver == null || driver.LeanWeight >= 1f, 2f);
 
         EmptyHotbar(c);
@@ -318,7 +314,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator PivotProbeStep()
     {
         Character c = null;
-        yield return CaseSetup(x => c = x, needRoomScale: false);
+        yield return CaseSetup(x => c = x);
         if (c == null)
             yield break;
         var fails = new List<string>();

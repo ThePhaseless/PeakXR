@@ -349,7 +349,7 @@ public static class SelfTestIds
         "vr.309b-stick-forward",
         "vr.309c-stick-right",
         "vr.309d-stick-wall",
-        "vr.310-roomscale-off",
+        "vr.310-body-held",
         "vr.311-item-snap",
         "vr.312-glance-from-rest",
         "vr.314-idle-eyes",

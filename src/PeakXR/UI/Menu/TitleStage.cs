@@ -130,7 +130,7 @@ internal sealed class TitleStage : ICanvasPlacement
             originFixed = VRInput.HeadTracked;
             // Latched with the origin: a panel that follows the head's height while crouching is head-locked.
             if (originFixed)
-                eyeHeight = Mathf.Clamp(head.y, 0.8f, 2.2f);
+                eyeHeight = HeightCalibration.LayoutEye(head.y, eyeHeight);
         }
         rig.Origin.SetPositionAndRotation(originPosition, originRotation);
     }

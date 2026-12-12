@@ -29,6 +29,14 @@ public static class HeightCalibration
             eye = mode == HeightMode.Seated ? DefaultSeatedEyeHeight : DefaultStandingEyeHeight;
         return avatarEyeHeight - eye;
     }
+
+    /// <summary>
+    /// The eye height (metres over the tracking floor) to lay out a room with no body in it for (the title stage, the
+    /// loading space): the tracked head's, so a seated or short player's screen stands at their own eyes. Kept to
+    /// [0.5, 2.2] m; <paramref name="untracked"/> for a <paramref name="headY"/> that is not a number (no head yet).
+    /// </summary>
+    public static float LayoutEye(float headY, float untracked) =>
+        float.IsFinite(headY) ? Math.Clamp(headY, MinPlausibleEyeHeight, 2.2f) : untracked;
 }
 
 /// <summary>

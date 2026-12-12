@@ -65,7 +65,7 @@ public sealed class StepWarn
     /// One frame at <paramref name="now"/> with the walk <paramref name="toStep"/> metres from its next step (zero or
     /// less while it waits out its delay). <paramref name="suppressed"/> covers the stick moved within
     /// <see cref="StickQuiet"/>, the neck faster than <see cref="NeckWalkSpeed"/>, the walk blocked, suppressed or
-    /// waiting out tracking loss, room-scale walking off and the setting off. While <paramref name="glancing"/> (the
+    /// waiting out tracking loss, a body that cannot follow and the setting off. While <paramref name="glancing"/> (the
     /// head turned on its neck) the warning starts only within the last <c>Stretch - GlanceMargin</c>: the dwell alone
     /// let a glance held longer than it start the warning (vr.302), so a glance's error cannot
     /// start it, and a real lean still warns before its step. A warning already on stops by the usual rule. True on

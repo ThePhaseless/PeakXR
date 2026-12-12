@@ -9,7 +9,6 @@ internal static class LocomotionConfig
     private static ConfigEntry<string> sprintMode;
     private static ConfigEntry<string> crouchMode;
     private static ConfigEntry<float> deadzone;
-    private static ConfigEntry<bool> roomScale;
     private static ConfigEntry<float> leanRadius;
     private static ConfigEntry<bool> stepWarning;
 
@@ -17,17 +16,13 @@ internal static class LocomotionConfig
     public static bool SprintToggle => (sprintMode?.Value ?? "Toggle") == "Toggle";
     public static bool CrouchToggle => (crouchMode?.Value ?? "Toggle") == "Toggle";
     public static float Deadzone => deadzone?.Value ?? 0.15f;
-    public static bool RoomScale => roomScale?.Value ?? true;
     public static float LeanRadius => leanRadius?.Value ?? 0.35f;
     public static bool StepWarning => stepWarning?.Value ?? true;
-
-    /// <summary>The room-scale setting, so the self-test can hold the body still for its blocked step.</summary>
-    internal static ConfigEntry<bool> RoomScaleSetting => roomScale;
 
     /// <summary>The sprint mode setting; the self-test switches it.</summary>
     internal static ConfigEntry<string> SprintModeSetting => sprintMode;
 
-    /// <summary>The lean limit setting, so the self-test can lean against its default.</summary>
+    /// <summary>The lean limit setting, so the self-test can lean against its default; null without player.locomotion.</summary>
     internal static ConfigEntry<float> LeanRadiusSetting => leanRadius;
 
     public static void Bind(ConfigFile file)
@@ -69,14 +64,16 @@ internal static class LocomotionConfig
                 new AcceptableValueRange<float>(0.05f, 0.4f)
             )
         );
-        roomScale = file.Bind(
-            s,
-            "RoomScaleWalking",
-            true,
-            "Your character steps under your head when you walk around your play space, lean or look down, "
-                + "without moving your view. Off: your character never walks by itself and your view can drift from "
-                + "it; past 1 m it fades and re-centres on the character."
-        );
+        // The body always steps under the head (#52): an old file's key leaves it, and a player who had it off is told.
+        if (
+            bool.TryParse(
+                Framework.ConfigMigration.Removed(file, s, "RoomScaleWalking"),
+                out bool walked
+            ) && !walked
+        )
+            Plugin.Log.LogInfo(
+                "[config] Locomotion.RoomScaleWalking is removed: your character always steps under your head"
+            );
         // A new key, not LeanDistance: its saved 0.2 m walked the character on every lean and back on standing up.
         leanRadius = file.Bind(
             s,
