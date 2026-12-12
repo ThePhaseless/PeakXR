@@ -246,6 +246,12 @@ public static class HandScript
     /// up does not carry the item through it (#119).</summary>
     public static float BandSpeed(float gap, float low, float high) =>
         Math.Clamp((gap - 0.5f * (low + high)) * 1.2f, -0.5f, 0.5f);
+
+    /// <summary>The gap a scripted hand steers by to rest a held item just short of a friend's mouth: the nearer of the
+    /// item's own gap and its gap at its place on the controller (infinite with no held pose). A friend's body can hold
+    /// the item off while the controller goes on to the zone, where the dwell counts the keep as at the mouth (#119,
+    /// b48: the apple kept 0.72 m off, its place 0.22 m, the host fed before the squeeze).</summary>
+    public static float BandGap(float itemGap, float placeGap) => Math.Min(itemGap, placeGap);
 }
 
 /// <summary>vr.13's verdict on a throw (<see cref="SelfTestChecks.JudgeThrow"/>).</summary>

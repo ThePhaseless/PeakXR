@@ -2736,14 +2736,41 @@ internal sealed partial class SelfTestRunner
         int bandSteps = 0;
         float shortFor = 0f;
         bool ringInBand = false;
+        // The item's place on the controller from the mouth, its nearest, and how long it sat in the band with the item
+        // itself kept farther off (#119).
+        float placeMin = float.MaxValue;
+        float offFor = 0f;
+        string offNote = null;
+        var driver = AvatarPoseDriver.Of(c);
+        void NoteUse(float gap)
+        {
+            if (
+                useNote == null
+                && item != null
+                && (item.isUsingSecondary || c.input.useSecondaryIsPressed)
+            )
+                useNote = F(
+                    $"use-on-friend on {(bandMark >= 0f ? "after" : "before")} the squeeze at gap {gap:0.00} m, hand-over feeding {Social.SocialHands.Instance.FeedReady}, hand-over owns the trigger {Social.SocialHands.Instance.HandOverOwnsTrigger}, trigger {VRInput.Hand(left).Trigger:0.00}"
+                );
+        }
         // A destroyed item is == null, and so is HeldItem() once it is gone: test the item first (MP run 17, #111).
         while (Now < bandEnd && item != null && HeldItem() == item && host != null)
         {
             var mouthNow = HostPart(host, BodypartType.Head);
             bandEye = Vector3.Distance(rig.Head.position, mouthNow);
             float d = Social.SocialHands.FeedGap(item, mouthNow);
+            // The item at its place on the controller; with no held pose (infinite) the item's own gap.
+            float place = Social.SocialHands.FeedPlaceGap(item, mouthNow);
+            if (float.IsInfinity(place))
+                place = d;
+            // Steered by the nearer: the host's body can keep the item off while the controller goes on into the zone,
+            // where the dwell counts the keep as at the mouth (#119, b48: kept 0.72 m off, its place 0.22 m, fed).
+            float steer = HandScript.BandGap(d, place);
             if (bandMark < 0f)
+            {
                 approachMin = Mathf.Min(approachMin, d);
+                placeMin = Mathf.Min(placeMin, place);
+            }
             // The hand's speed comes from the real gap, so it never runs ahead of an arm still catching up (MP run 19,
             // #119: a standoff wound 1 cm a frame while the food rose from the carry put the target on the mouth).
             var fullHold =
@@ -2752,14 +2779,14 @@ internal sealed partial class SelfTestRunner
                     rig.Origin.InverseTransformPoint(mouthNow) - VRInput.HeadPosition,
                     MpFeedHold
                 );
-            float speed = HandScript.BandSpeed(d, bandLow, bandHigh);
+            float speed = HandScript.BandSpeed(steer, bandLow, bandHigh);
             // In the band but too near A's own mouth for a squeeze to be about the host's (vanilla B: 0.23 m of the 0.25 m
             // it needs, the food 0.36 m from the host's): on through the band's near half, not back out of it.
             if (
                 bandMark < 0f
                 && ownGap < PeakXR.Interact.Physical.HeldGestures.AwayFromMouth + 0.05f
-                && d > bandLow + 0.01f
-                && d < bandHigh
+                && steer > bandLow + 0.01f
+                && steer < bandHigh
             )
                 speed = 0.15f;
             SetHand(
@@ -2774,19 +2801,35 @@ internal sealed partial class SelfTestRunner
                     .U()
             );
             shortFor =
-                d > bandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
+                steer > bandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
                     ? shortFor + Time.unscaledDeltaTime
                     : 0f;
+            // The place rests in the band and the item stays past it: the hand holds still there, so nothing else would
+            // end the loop. Named by what keeps the item off, not as "never rested".
+            offFor =
+                bandMark < 0f && d > bandHigh && place > bandLow && place < bandHigh
+                    ? offFor + Time.unscaledDeltaTime
+                    : 0f;
+            if (offFor >= 1f)
+            {
+                var keeper = driver != null ? driver.HeldBackBody : null;
+                offNote = F(
+                    $"the food stayed {d:0.00} m from the host's mouth with its place on the controller {place:0.00} m off, in the band, for {offFor:0.0} s: {(keeper == host ? "the host's body kept it" : keeper != null ? "another body kept it" : "no body kept it")}, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short of its controller, the item {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place"
+                );
+                break;
+            }
             // Too far off for the full hold: a short step with the food carried back, never walked in held out.
             if (bandMark < 0f && shortFor >= 1f && bandSteps < 3)
             {
                 bandSteps++;
                 shortFor = 0f;
-                yield return CarryFoodBack(left);
                 var toward = mouthNow - c.Center;
                 toward.y = 0f;
-                var to = c.Center + toward.normalized * (d - 0.5f * (bandLow + bandHigh) + 0.1f);
-                yield return MpWalkBounded(() => to, 0.1f, 3f);
+                var to =
+                    c.Center + toward.normalized * (steer - 0.5f * (bandLow + bandHigh) + 0.1f);
+                // A cast can start and end inside these yields, where the loop does not look (b48).
+                yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
+                yield return Sampled(MpWalkBounded(() => to, 0.1f, 3f), () => NoteUse(d));
                 Face(HostPart(host, BodypartType.Head));
                 bandEnd = Now + MpBandBudget;
                 continue;
@@ -2798,8 +2841,8 @@ internal sealed partial class SelfTestRunner
                     PeakXR.Interact.Physical.HeldGestures.OwnMouth(rig.Head)
                 );
             placedFor =
-                d > bandLow
-                && d < bandHigh
+                steer > bandLow
+                && Mathf.Max(d, place) < bandHigh
                 && ownGap >= PeakXR.Interact.Physical.HeldGestures.AwayFromMouth + 0.05f
                     ? placedFor + Time.unscaledDeltaTime
                     : 0f;
@@ -2819,10 +2862,10 @@ internal sealed partial class SelfTestRunner
                 bandMin = Mathf.Min(bandMin, d);
                 bandMax = Mathf.Max(bandMax, d);
             }
-            if (useNote == null && (item.isUsingSecondary || c.input.useSecondaryIsPressed))
-                useNote = F(
-                    $"use-on-friend on {(bandMark >= 0f ? "after" : "before")} the squeeze at gap {d:0.00} m, hand-over feeding {Social.SocialHands.Instance.FeedReady}, hand-over owns the trigger {Social.SocialHands.Instance.HandOverOwnsTrigger}, trigger {VRInput.Hand(left).Trigger:0.00}"
-                );
+            NoteUse(d);
+            // A use before the squeeze is the bug this step guards (#93, #119), whether or not it finishes.
+            if (bandMark < 0f && useNote != null)
+                break;
             // What the refusal reads (HeldGestures.MouthHint), the frame after the press's use pass.
             if (
                 bandMark >= 0f
@@ -2839,7 +2882,7 @@ internal sealed partial class SelfTestRunner
         Script(left).Trigger = 0f;
         // What the zone saw before and during the squeeze, for every verdict below.
         string bandGaps = F(
-            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in"
+            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth, its place within {GapNote(placeMin)} (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in"
         );
         Plugin.Log.LogInfo("[mptest] feed band: " + bandGaps);
         if (item == null || item.isUsingSecondary || c.data.lastConsumedItem != consumedBefore)
@@ -2851,11 +2894,22 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        string useSeen = useNote ?? "no use-on-friend seen in the band";
+        if (bandMark < 0f && useNote != null)
+        {
+            Fail($"{walkNote}a use-on-friend started before the squeeze: {useNote}; {bandGaps}");
+            yield break;
+        }
+        if (offNote != null)
+        {
+            Fail($"{walkNote}{offNote}; {bandGaps}");
+            yield break;
+        }
         if (bandMark < 0f)
         {
             Fail(
                 F(
-                    $"the food never rested {bandLow:0.00}-{bandHigh:0.00} m from the host's mouth, clear of A's own ({ownGap:0.00} m), for the beside-the-mouth squeeze: {bandGaps}"
+                    $"{walkNote}the food never rested {bandLow:0.00}-{bandHigh:0.00} m from the host's mouth, clear of A's own ({ownGap:0.00} m), for the beside-the-mouth squeeze: {bandGaps}; {useSeen}"
                 )
             );
             yield break;
@@ -2864,7 +2918,7 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"no ring on the host's mouth with the food rested just short of it for {MpRingWait:0.0} s: {bandGaps}"
+                    $"no ring on the host's mouth with the food rested just short of it for {MpRingWait:0.0} s: {bandGaps}; {useSeen}"
                 )
             );
             yield break;
@@ -2872,7 +2926,8 @@ internal sealed partial class SelfTestRunner
         yield return ExpectCue(left, DenyReason.OutOfReach, bandMark, false, 1.5f);
         if (!stepOk)
         {
-            failNote += "; " + (pressNote ?? "the trigger made no use press (muted)");
+            failNote +=
+                "; " + (pressNote ?? "the trigger made no use press (muted)") + "; " + useSeen;
             yield break;
         }
         var bandCue = cueNote;
