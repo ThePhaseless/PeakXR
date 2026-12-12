@@ -1868,9 +1868,11 @@ internal sealed partial class SelfTestRunner
         // always the back, the spot nearest a walk from the spawn).
         bool there = false;
         var walkFrom = c.Center;
+        var lastSpot = bounds.center;
         for (int i = 0; i < spots.Count && i < 3 && !there; i++)
         {
             var spot = spots[i];
+            lastSpot = spot;
             yield return MpWalkAround(() => spot, 0.25f, 12f);
             there = FlatDistance(c.Center, spot) <= 0.45f;
         }
@@ -1878,7 +1880,7 @@ internal sealed partial class SelfTestRunner
         {
             failed(
                 F(
-                    $"no spot at the kiosk reached on foot ({FlatDistance(c.Center, bounds.center):0.0} m from it, stopped at {c.Center:F1}, {FlatDistance(c.Center, walkFrom):0.0} m from where this walk began, kiosk at {bounds.center:F1}; {WalkBlocker(c, spots.Count > 0 ? spots[0] : bounds.center)})"
+                    $"no spot at the kiosk reached on foot ({FlatDistance(c.Center, bounds.center):0.0} m from it, stopped at {c.Center:F1}, {FlatDistance(c.Center, walkFrom):0.0} m from where this walk began, kiosk at {bounds.center:F1}; {WalkBlocker(c, lastSpot)})"
                 )
             );
             yield break;
@@ -2933,6 +2935,13 @@ internal sealed partial class SelfTestRunner
             $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth, its place within {GapNote(placeMin)} (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in"
         );
         Plugin.Log.LogInfo("[mptest] feed band: " + bandGaps);
+        // Before the fed check: the loop breaks on the use's first frame, so isUsingSecondary still reads true here,
+        // and a cast that has fed no one yet is this, not a feed.
+        if (bandMark < 0f && useNote != null && c.data.lastConsumedItem == consumedBefore)
+        {
+            Fail($"{walkNote}a use-on-friend started before the squeeze: {useNote}; {bandGaps}");
+            yield break;
+        }
         if (item == null || item.isUsingSecondary || c.data.lastConsumedItem != consumedBefore)
         {
             Fail(
@@ -2943,11 +2952,6 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         string useSeen = useNote ?? "no use-on-friend seen in the band";
-        if (bandMark < 0f && useNote != null)
-        {
-            Fail($"{walkNote}a use-on-friend started before the squeeze: {useNote}; {bandGaps}");
-            yield break;
-        }
         if (offNote != null)
         {
             Fail($"{walkNote}{offNote}; {bandGaps}");
@@ -4968,9 +4972,11 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         // In the zone by the item's own nearest point, or by the host's body keeping it with its place at the mouth
-        // (HandOver.HeldOffAtSpot): mp-check reads the second as UNTESTED, since #112 asks for the first.
+        // (HandOver.HeldOffAtSpot): mp-check reads the second as UNTESTED, since #112 asks for the first. Only a kept
+        // item past the stay radius is the second: within FeedExitRadius the zone holds the item by its own gap.
+        bool keptOnly = dwellKept && dwellGap > Social.SocialHands.FeedExitRadius;
         var restCue = F(
-            $"dwell CantUse {(dwellGap <= Social.SocialHands.FeedRadius ? "in the zone" : "with the host's body keeping the item off")} (item {dwellGap:0.00} m from the mouth, its place {GapNote(dwellPlace)}, held back by the host {dwellKept}): {cueNote}"
+            $"dwell CantUse {(keptOnly ? "with the host's body keeping the item off" : "in the zone")} (item {dwellGap:0.00} m from the mouth, its place {GapNote(dwellPlace)}, held back by the host {dwellKept}): {cueNote}"
         );
         // The squeeze is the other try: buzzed on each press, wherever the body kept the item (HandOver.Step at
         // the mouth, the item's own refusal beside it).

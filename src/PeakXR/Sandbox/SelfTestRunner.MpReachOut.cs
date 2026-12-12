@@ -746,11 +746,11 @@ internal sealed partial class SelfTestRunner
         var outward = ledgeOutward;
         var behind = stand - outward * LedgeBack;
         var from = c.Center;
-        Note(
-            F(
-                $"lip at ({stand.x:0.00}, {stand.y:0.00}, {stand.z:0.00}) on {ledgeGround}, {FlatDistance(from, stand):0.0} m from A: {LipNote(stand, outward)}"
-            )
+        // The collider rides in every verdict's note: is the lip the plane wreck's roof (#95)?
+        string lip = F(
+            $"lip at ({stand.x:0.00}, {stand.y:0.00}, {stand.z:0.00}) on {ledgeGround}, {FlatDistance(from, stand):0.0} m from A: {LipNote(stand, outward)}"
         );
+        Note(lip);
         var target = CentreOver(c, behind + Vector3.up * 0.1f);
         if (PhotonNetwork.IsMasterClient)
             SandboxActions.Warp(c, target);
@@ -760,14 +760,15 @@ internal sealed partial class SelfTestRunner
             if (AskFailed)
                 yield break;
         }
-        yield return Wait(0.5f);
+        // B's ack comes by file and can beat its RPC here: wait for the warp to start (or A to have moved) first.
+        yield return WaitFor(() => c.warping || FlatDistance(c.Center, from) > 1f, 3f);
         yield return WaitFor(() => !c.warping, 3f);
         yield return Wait(1.5f);
         // The face ray and the reach read the eye, so the view must be back on the body (as the kiosk warp, #246).
         yield return WaitFor(() => RigDriver.ViewOnBody, 5f);
         if (!RigDriver.ViewOnBody)
         {
-            Fail("the view stayed off the body after the warp to the lip");
+            Fail("the view stayed off the body after the warp to the " + lip);
             yield break;
         }
         Face(stand + outward * 3f);
@@ -779,13 +780,13 @@ internal sealed partial class SelfTestRunner
         {
             SetupSkip(
                 F(
-                    $"after the warp A stands {atLip:0.00} m from the spot {LedgeBack:0.0} m behind the lip ({c.Center.y - stand.y:0.00} m over the lip's ground)"
+                    $"after the warp A stands {atLip:0.00} m from the spot {LedgeBack:0.0} m behind the lip ({c.Center.y - stand.y:0.00} m over the lip's ground; {lip})"
                 )
             );
             yield break;
         }
         stepNote = F(
-            $"warped {FlatDistance(from, c.Center):0.0} m to {LedgeBack:0.0} m behind a lip ({LipNote(stand, outward)}), {atLip:0.00} m off the spot"
+            $"warped {FlatDistance(from, c.Center):0.0} m to {LedgeBack:0.0} m behind the {lip}, {atLip:0.00} m off the spot"
         );
     }
 

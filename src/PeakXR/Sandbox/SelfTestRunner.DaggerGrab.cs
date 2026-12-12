@@ -36,17 +36,34 @@ internal sealed partial class SelfTestRunner
             Fail("the fetch would pass over the dagger it spawned: " + ground);
         else
         {
+            // By id: the pickup destroys the ground dagger (Item.cs:620-623) and equips a new one (CharacterItems.cs:530).
+            ushort id = dagger.itemID;
             yield return GrabWorld(dagger);
-            if (stepOk && HeldItem() != dagger)
+            var held = HeldItem();
+            if (stepOk && (held == null || held.itemID != id))
                 Fail(
-                    $"the grip did not take the dagger (holding {(HeldItem() != null ? HeldItem().name : "nothing")}); {ground}"
+                    $"the grip did not take the dagger (holding {(held != null ? held.name : "nothing")}); {ground}"
                 );
             else if (stepOk)
                 stepNote = "spawned upright and grabbed: " + ground;
         }
-        // Nothing later fetches it, and a dagger left lying would be the next fetch's first reach.
+        // Nothing later fetches it, and a dagger left lying would be the next fetch's first reach. The drop is yet
+        // another instance (CharacterItems.cs:360), so every ground dagger within 3 m goes, held or missed alike.
         yield return MpDropHeld();
-        if (dagger != null)
-            Photon.Pun.PhotonNetwork.Destroy(dagger.gameObject);
+        yield return Wait(1f);
+        var at = Character.localCharacter.Center;
+        var lying = new System.Collections.Generic.List<Item>();
+        foreach (var x in Item.ALL_ITEMS)
+        {
+            if (
+                x != null
+                && x.itemState == ItemState.Ground
+                && Dagger(x)
+                && (x.Center() - at).sqrMagnitude < 9f
+            )
+                lying.Add(x);
+        }
+        foreach (var x in lying)
+            Photon.Pun.PhotonNetwork.Destroy(x.gameObject);
     }
 }

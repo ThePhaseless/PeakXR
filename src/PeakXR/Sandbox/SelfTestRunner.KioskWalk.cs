@@ -43,12 +43,19 @@ internal sealed partial class SelfTestRunner
         var from = c.Center;
         yield return MpWalkAround(() => kiosk.transform.position, 1.6f, 15f, 6);
         string miss = null;
+        int insertsBefore = PassCard.Instance.Inserts;
         yield return BoardByHand(kiosk, s => miss = s);
         string walked = F(
             $"from seat 2's spawn at {from:F1}, walked {FlatDistance(from, c.Center):0.0} m"
         );
         if (miss != null)
             Fail(walked + ": " + miss);
+        // No free hand for the card (the pointer hand pinned, or both busy): the laser started it, the card never ran.
+        else if (PassCard.Instance.Inserts == insertsBefore)
+            SetupSkip(
+                walked
+                    + ": the card took no hand (laser pressed Start), so the card path did not run"
+            );
         else if (SelfTestStartGamePatch.Calls != 1)
             Fail(F($"{walked}: StartGame reached {SelfTestStartGamePatch.Calls} times, not once"));
         else
