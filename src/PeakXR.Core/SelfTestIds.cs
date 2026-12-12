@@ -106,6 +106,7 @@ public static class SelfTestIds
         "vr.137-beam-on-panel",
         "vr.138-title-touch",
         "vr.341-title-recenter",
+        "vr.342-title-step-away",
         "vr.343-title-floor",
         "vr.03-canvases",
         "vr.04-settings-panel",

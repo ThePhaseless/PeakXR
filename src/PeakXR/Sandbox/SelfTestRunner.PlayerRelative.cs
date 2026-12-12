@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.Rig;
 using PeakXR.UI.Common;
+using PeakXR.UI.Keyboard;
 using PeakXR.UI.Menu;
 using PeakXR.UI.World;
 using PeakXR.VR;
@@ -15,7 +16,8 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// Nothing may depend on the room (#52): a recenter from the SteamVR or headset menu on the title, in a loading room
-/// and in a run (#341, <c>vr.341</c>, <c>vr.341b</c>, <c>vr.341c</c>), and the title's floor without floor tracking or lying down (#343, <c>vr.343</c>). The runtime's
+/// and in a run (#341, <c>vr.341</c>, <c>vr.341b</c>, <c>vr.341c</c>), the title following a player who stepped away
+/// (#342, <c>vr.342</c>), and the title's floor without floor tracking or lying down (#343, <c>vr.343</c>). The runtime's
 /// part is played here, a scripted head that jumps and the event PeakXR makes of the runtime's own
 /// (<see cref="XRSessionState.Recenter"/>); docs/testing.md says how to raise the real one on a rig.
 /// </summary>
@@ -159,6 +161,140 @@ internal sealed partial class SelfTestRunner
             EndJumps();
         }
         Conclude(fails, notes);
+    }
+
+    /// <summary>
+    /// vr.342 (#342): the title at touch reach, <c>UI.MenuFollow</c> LazyFollow. A 0.3 m lean, swayed and then held,
+    /// moves it less than 1 cm, and so do a 0.6 m step back with a trigger held and one with the keyboard up. Once the
+    /// player stands still with nothing pressed, the eye point is at the head and a button within reach again.
+    /// </summary>
+    IEnumerator TitleStepAwayCheck()
+    {
+        if (SelfTestFeature.Hold)
+        {
+            stepSkip = "hold mode: the head is a person's";
+            yield break;
+        }
+        if (!Plugin.Settings.TryGetEntry<float>("UI", "TitleReach", out var reach))
+        {
+            Fail("no UI.TitleReach setting");
+            yield break;
+        }
+        yield return TitleHead();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var rig = VRRig.Instance;
+        var stage = TitleStage.Instance;
+        var follow = UIWorldFeature.Settings.MenuFollow;
+        var followWas = follow.Value;
+        float reachWas = reach.Value;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        try
+        {
+            follow.Value = MenuFollowMode.LazyFollow;
+            reach.Value = TitleLayout.TouchReach;
+            rig.Recenter();
+            yield return Wait(1f);
+            var home = headAt;
+            var level = headTurn;
+            var back = level * Vector3.back;
+
+            var eye = stage.Eye;
+            for (float t0 = Now, t = 0f; t < 3f; t = Now - t0)
+            {
+                // Out and back twice, then held out.
+                float lean = t < 2f ? 0.5f - 0.5f * Mathf.Cos(t * 2f * Mathf.PI) : 1f;
+                ScriptHead(home - back * (0.3f * (t < 2f ? lean : Mathf.Clamp01(t - 2f))), level);
+                yield return null;
+            }
+            yield return Wait(1f);
+            Still("a 0.3 m lean", eye, stage.Eye, fails, notes);
+            ScriptHead(home, level);
+            yield return Wait(0.5f);
+
+            Script(false).Trigger = 1f;
+            yield return StepHead(home, home + back * 0.6f, level);
+            yield return Wait(1.5f);
+            Still("a step back with a trigger held", eye, stage.Eye, fails, notes);
+            Script(false).Trigger = 0f;
+            yield return Followed(stage, rig, "the trigger let go", fails, notes);
+            yield return Shot("vr-342-title-step-away");
+
+            eye = stage.Eye;
+            if (VRKeyboard.TryOpenDialog("vr.342", 8, (_, _) => { }))
+            {
+                yield return StepHead(home + back * 0.6f, home, level);
+                yield return Wait(1.5f);
+                Still("a step with the keyboard up", eye, stage.Eye, fails, notes);
+                VRKeyboard.CancelDialog();
+                yield return Followed(stage, rig, "the keyboard closed", fails, notes);
+            }
+            else
+                notes.Add("no keyboard to open");
+        }
+        finally
+        {
+            VRKeyboard.CancelDialog();
+            follow.Value = followWas;
+            reach.Value = reachWas;
+            EndJumps();
+        }
+        Conclude(fails, notes);
+    }
+
+    /// <summary>A step in the room over half a second.</summary>
+    IEnumerator StepHead(Vector3 from, Vector3 to, Quaternion level)
+    {
+        for (float t0 = Now; Now - t0 < 0.5f; )
+        {
+            ScriptHead(Vector3.Lerp(from, to, Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.5f)), level);
+            yield return null;
+        }
+        ScriptHead(to, level);
+    }
+
+    static void Still(
+        string what,
+        Vector3 before,
+        Vector3 after,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        float moved = Vector3.Distance(before, after);
+        notes.Add(F($"{what}: moved {moved:0.000} m"));
+        if (moved > 0.01f)
+            fails.Add(F($"{what} moved the title {moved:0.000} m, want none"));
+    }
+
+    static IEnumerator Followed(
+        TitleStage stage,
+        VRRig rig,
+        string after,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        const float budget = 0.4f + LazyFollow.CatchUpBudget + CatchUpSlack;
+        float Gap() => Vector3.Distance(stage.Eye, rig.Head.position);
+        float t0 = Now;
+        yield return WaitFor(() => Gap() <= InFrontGap, 3f);
+        float took = Now - t0;
+        // The buttons ride the panel's pose of the frame before.
+        yield return Wait(0.1f);
+        float button = stage.Depth.NearestButton(rig.Head.position);
+        notes.Add(
+            F(
+                $"{after}: eye point {Gap():0.00} m off the head in {took:0.00} s, nearest button {button:0.00} m"
+            )
+        );
+        if (Gap() > InFrontGap || took > budget)
+            fails.Add(
+                F($"{after}: the title was not back within {budget:0.0} s ({Gap():0.00} m off)")
+            );
+        else if (button > TitleLayout.TouchReach + 0.25f)
+            fails.Add(F($"{after}: the nearest button is {button:0.00} m away, out of reach"));
     }
 
     /// <summary>

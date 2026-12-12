@@ -318,6 +318,16 @@ public sealed class EyeFollow
     /// <summary>Exponential catch-up rate, per second: 3 m closes in about 0.6 s.</summary>
     public float Rate = 8f;
 
+    /// <summary>Seconds the head must stand still (within <see cref="StillRadius"/>) past the dead zone before a glide
+    /// starts; 0 starts at once, walking or not.</summary>
+    public float Dwell;
+
+    /// <summary>Metres a standing head sways.</summary>
+    public const float StillRadius = 0.05f;
+
+    private Vector3 stood;
+    private float stillFor;
+
     public bool Gliding { get; private set; }
 
     /// <returns>The eye point after this frame.</returns>
@@ -326,11 +336,20 @@ public sealed class EyeFollow
         if (hold || dt <= 0f)
         {
             if (hold)
+            {
                 Gliding = false;
+                stillFor = 0f;
+            }
             return eye;
         }
+        stillFor += dt;
+        if (Vector3.Distance(stood, head) > StillRadius)
+        {
+            stood = head;
+            stillFor = 0f;
+        }
         float gap = Vector3.Distance(eye, head);
-        if (!Gliding && gap <= DeadZone)
+        if (!Gliding && (gap <= DeadZone || stillFor < Dwell))
             return eye;
         Gliding = true;
         eye = Vector3.Lerp(eye, head, ExpSmooth.Factor(Rate, dt));

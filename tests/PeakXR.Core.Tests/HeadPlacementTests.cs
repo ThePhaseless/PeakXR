@@ -92,4 +92,60 @@ public class EyeFollowTests
         Assert.Equal(Vector3.Zero, eye);
         Assert.False(f.Gliding);
     }
+
+    /// <summary>Runs <paramref name="f"/> with the head at <paramref name="head"/>(seconds since the start).</summary>
+    static Vector3 Run(
+        EyeFollow f,
+        Vector3 eye,
+        Func<float, Vector3> head,
+        float seconds,
+        bool hold = false
+    )
+    {
+        for (float t = 0f; t < seconds; t += 1f / 90f)
+            eye = f.Update(eye, head(t), hold, 1f / 90f);
+        return eye;
+    }
+
+    [Fact]
+    public void WithADwell_WaitsForTheHeadToStop()
+    {
+        var f = new EyeFollow { DeadZone = 0.4f, Dwell = 0.4f };
+        // Walking off at 0.6 m/s: past the dead zone for over a second, never still.
+        var eye = Run(f, Vector3.Zero, t => new Vector3(0.6f * t, 0f, 0f), 2f);
+        Assert.Equal(Vector3.Zero, eye);
+        // Stopped at 1.2 m, with a standing head's sway.
+        var stop = new Vector3(1.2f, 0f, 0f);
+        eye = Run(f, eye, t => stop + new Vector3(0f, 0f, 0.01f * MathF.Sin(6f * t)), 0.3f);
+        Assert.Equal(Vector3.Zero, eye);
+        eye = Run(f, eye, _ => stop, 1f);
+        Assert.Equal(stop, eye);
+    }
+
+    [Fact]
+    public void WithADwell_ALeanOutAndBackLeavesItStill()
+    {
+        var f = new EyeFollow { DeadZone = 0.4f, Dwell = 0.4f };
+        // 0.6 m out and back in a second, over and over.
+        var eye = Run(
+            f,
+            Vector3.Zero,
+            t => new Vector3(0f, 0f, 0.6f * MathF.Sin(MathF.PI * t)),
+            6f
+        );
+        Assert.Equal(Vector3.Zero, eye);
+    }
+
+    [Fact]
+    public void WithADwell_AHoldStartsItAgain()
+    {
+        var f = new EyeFollow { DeadZone = 0.4f, Dwell = 0.4f };
+        var away = new Vector3(1f, 0f, 0f);
+        var eye = Run(f, Vector3.Zero, _ => away, 3f, hold: true);
+        Assert.Equal(Vector3.Zero, eye);
+        // Let go: still a moment before anything moves under the finger.
+        eye = Run(f, eye, _ => away, 0.3f);
+        Assert.Equal(Vector3.Zero, eye);
+        Assert.Equal(away, Run(f, eye, _ => away, 1.5f));
+    }
 }

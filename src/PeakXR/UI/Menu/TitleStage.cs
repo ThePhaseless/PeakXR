@@ -1,6 +1,7 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Common;
+using PeakXR.UI.Keyboard;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XR;
@@ -12,7 +13,8 @@ namespace PeakXR.UI.Menu;
 /// Title scene: stands the player where the title camera looks out over the beach and floats the
 /// main menu in front of them. The pose comes from the title scene's <see cref="MainCamera"/> at load,
 /// before anything moves it; the research doc's (31.70, 4.63, -405.84), yaw -46.4 is only a sanity check.
-/// The panel is world-locked at the eyes measured once the headset tracks: one big screen
+/// The panel is world-locked at the eyes measured once the headset tracks, and comes along once the player has stepped
+/// away from there (<c>UI.MenuFollow</c>): one big screen
 /// (<see cref="ScreenWidth"/> times its distance wide) with the game's own intro, or, with <c>UI.TitleReach</c> set
 /// nearer than the screen, <see cref="TitleMenuDepth"/> brings its button groups to hand.
 /// </summary>
@@ -40,6 +42,10 @@ internal sealed class TitleStage : ICanvasPlacement
     /// look past its edge (it spans about 29 degrees each side), back toward the stage when you look there.</summary>
     private readonly LazyFollow follow = new();
 
+    /// <summary>The eye point under LazyFollow: past a lean (the run's lean limit is 0.35 m) and stopped there, the
+    /// screen and its buttons glide to where the player stands now. The beach stays still.</summary>
+    private readonly EyeFollow eyeFollow = new() { DeadZone = 0.4f, Dwell = 0.4f };
+
     public TitleStage(UIMenuSettings cfg)
     {
         this.cfg = cfg;
@@ -56,7 +62,7 @@ internal sealed class TitleStage : ICanvasPlacement
     public bool Interactive => true;
 
     /// <summary>The eye point the title is laid out for: over <see cref="feet"/> at the player's own eye height on
-    /// arrival and after a recenter.</summary>
+    /// arrival and after a recenter, then where they have stepped to.</summary>
     public Vector3 Eye => eye;
 
     /// <summary>The spot on the beach the player is stood on (self-test).</summary>
@@ -180,10 +186,11 @@ internal sealed class TitleStage : ICanvasPlacement
         if (!active)
             return PlacementResult.Default;
 
+        var screenYaw = Follow();
         var distance = cfg.TitleMenuDistance.Value;
         var reach = cfg.TitleReach.Value;
         depth.Tick(canvas, eye, reach, oneScreen: reach >= distance);
-        rotation = Quaternion.Euler(0f, ScreenYaw(), 0f);
+        rotation = Quaternion.Euler(0f, screenYaw, 0f);
         var offset = PanelMath.InFront(0f, distance, MenuTilt).ToUnity();
         position = eye + rotation * offset;
         rotation = Quaternion.LookRotation(rotation * offset, Vector3.up);
@@ -191,8 +198,10 @@ internal sealed class TitleStage : ICanvasPlacement
         return PlacementResult.Placed;
     }
 
-    /// <summary>The stage's heading, or with <c>UI.MenuFollow</c> LazyFollow where the screen has glided to.</summary>
-    private float ScreenYaw()
+    /// <summary>The screen's heading: the stage's, or with <c>UI.MenuFollow</c> LazyFollow where it has glided to, its eye
+    /// point (<see cref="Eye"/>) with it. The laser resting on the panel keeps the heading, as on every menu, but not the
+    /// eye point: this screen fills the view, so a hand held forward would keep it behind for good.</summary>
+    private float Follow()
     {
         var rig = VRRig.Instance;
         var head = rig != null ? rig.Head : null;
@@ -204,10 +213,14 @@ internal sealed class TitleStage : ICanvasPlacement
         }
         float halfSpan = Mathf.Atan(0.5f * ScreenWidth) * Mathf.Rad2Deg;
         follow.Threshold = LazyFollow.ThresholdFor(ui.MenuFollowAngle.Value, halfSpan);
+        bool hold = LaserPointer.Pressing || VRKeyboard.IsOpen;
+        eye = eyeFollow
+            .Update(eye.ToNumerics(), head.position.ToNumerics(), hold, Time.unscaledDeltaTime)
+            .ToUnity();
         follow.Update(
             PanelMath.YawOf(head.forward.ToNumerics(), head.up.ToNumerics()),
             0f,
-            LaserPointer.Engaged,
+            hold || LaserPointer.Engaged,
             Time.unscaledDeltaTime
         );
         return follow.Yaw;

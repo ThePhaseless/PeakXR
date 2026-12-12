@@ -225,6 +225,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return VRStep("vr.137-beam-on-panel", 45f, BeamOnPanelCheck());
         yield return VRStep("vr.138-title-touch", 75f, TitleTouchCheck());
         yield return VRStep("vr.341-title-recenter", 45f, TitleRuntimeRecenterCheck());
+        yield return VRStep("vr.342-title-step-away", 60f, TitleStepAwayCheck());
         yield return VRStep("vr.343-title-floor", 45f, TitleFloorCheck());
         if (!hold)
             yield return TutorialSteps();
