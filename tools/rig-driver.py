@@ -49,7 +49,11 @@ class Mcp:
 
     def _read(self):
         for line in self.proc.stdout:
-            message = json.loads(line)
+            try:
+                message = json.loads(line)
+            except ValueError:
+                print(f"SteamVR-MCP printed: {line.rstrip()}", file=sys.stderr)
+                continue
             if "method" in message:
                 if "id" in message:  # a request from the server; it needs an answer, and only ping has a real one
                     answer = {"result": {}} if message["method"] == "ping" else {"error": {"code": -32601, "message": "no"}}
@@ -273,6 +277,7 @@ def call(tool, arguments, sock=SOCK):
 FAKE = r"""
 import json, sys
 fired = []
+print("not json", flush=True)
 for line in sys.stdin:
     m = json.loads(line)
     if "id" not in m: continue

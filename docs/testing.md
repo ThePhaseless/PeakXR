@@ -155,7 +155,7 @@ tools/haptics-check.py <BepInEx>/PeakXR-selftest OUT/haptics.jsonl
 
 It gives each runtime event to one sent pulse on the same hand, at most 0.25 s later (`WINDOW`). It prints `FAIL <step> <hand>` for a Cue or Alert pulse with no event, a judged cue whose pulse never left the game, and an event on a hand whose pulse was muted. Environment and Ambient pulses are only counted. Exit 0: every judged cue was felt. Exit 1: a `FAIL`. Exit 2: nothing to judge, or a judged pulse fell outside the recording. The `INFO lag` line gives the median and the longest delay; bring `WINDOW` down to about three times the median once a run has shown it.
 
-A FAIL in a step that takes the runtime's focus away (`vr.260`) is expected: an unfocused OpenXR session plays no haptics.
+OpenXR plays no haptics for an unfocused session, so a step that takes the focus away (`vr.260`) may FAIL. No run has shown it yet.
 
 To see the check fail on the rig, switch ALVR's haptics off in mid-run and on again a minute later (it applies at once, with no SteamVR restart); the game still sends its pulses and the steps of that minute must come out as `FAIL`:
 
@@ -163,7 +163,7 @@ To see the check fail on the rig, switch ALVR's haptics off in mid-run and on ag
 tools/rig-driver.py call set_alvr_settings '{"values": [{"path": "session_settings.headset.controllers.content.haptics.enabled", "value": false}]}'
 ```
 
-`Interaction.Haptics` off is no such seed: the game then sends nothing and logs `muted`. `tools/haptics-check.py --self-check` covers six seeded defects without a rig.
+`Interaction.Haptics` off is no such seed: the game then sends nothing and logs `muted`. `tools/haptics-check.py --self-check` covers seven seeded defects without a rig.
 
 ### Running only some steps
 
@@ -226,7 +226,7 @@ Each drive is two log lines: the prose `[selftest] <id>: drive <what>`, then `[s
 3. Launch the game: `tools/rig-driver.py call launch_app '{"app_id": "3527290", "via": "proton", "exe": "PEAK.exe", "args": ["-force-vulkan", "-peakxr-selftest", "-peakxr-rig-driver"], "env": {"WINEDLLOVERRIDES": "winhttp=n,b"}}'`. `launch_app` closes SteamVR's dashboard by itself; after a launch any other way, run `call close_dashboard`. `call` runs every other SteamVR-MCP tool in the same session too and saves the images it returns to `OUT`.
 4. Any number of launches can follow in one session. Stop it with SIGINT or SIGTERM, which runs `vr_stop`.
 
-`OUT/drives.jsonl` has one line per drive: `n`, `at`, `seconds` and `error` (null when every step was applied). `OUT/haptics.jsonl` has the runtime's haptic events. `tools/rig-driver.py --self-check` tests the script against a stub server, without a headset.
+`OUT/drives.jsonl` has one line per drive: `n`, `at`, `seconds` and `error` (null when every step was applied). `OUT/haptics.jsonl` has the runtime's haptic events. `tools/rig-driver.py --self-check` tests the script against a stub server, without a headset. Until a rig run has shown the script working, an agent can still do its job by hand in its own session: `wait_for_log` on `rig-drive (\d+) (\[.*\])`, then `run_sequence` with the array, each `n` once and in order.
 
 Each read waits up to 30 s for its drive; the driver starts one within 0.1 s of its line reaching the log file. Start from a fresh `vr_start`, with no `set_finger_curl` or `set_hand_gesture` earlier in the session: their curls stay until `vr_stop` and win over the ones ALVR derives from trigger and grip, so `vr.650`'s grip can read as pointing.
 
@@ -995,7 +995,7 @@ A full VR run writes about 2,600 images. After each one, rank them and have a pe
 mise run shots-check -- RUN/shots PREVIOUS/shots OLDER/shots
 ```
 
-Each argument is a copy of a `PeakXR-selftest` folder; keep `PeakXR-selftest.log` in or next to the first, so a step without any shot is found too. Two previous runs are better than one (94 changed images instead of 220 in one full run), since spawns, weather and walks differ between any two. The script writes `shots-review.tsv` next to `RUN/shots`, worst first, and prints what has to be explained (exit 1): missing shots, and black or flat ones that neither the fade, the loading room nor a previous run accounts for. The list goes on with the shots of failed steps, shots the last run had and this one lacks, changed ones, SKIPs, witness shots whose body is hidden, and 15 % of the rest, a different share in each run (`--sample`).
+Each argument is a copy of a `PeakXR-selftest` folder; keep `PeakXR-selftest.log` in or next to the first, so a step without any shot is found too. Two previous runs are better than one (94 changed images instead of 220 in one full run), since spawns, weather and walks differ between any two. The script writes `shots-review.tsv` next to `RUN/shots`, worst first, and prints what has to be explained (exit 1): missing shots, and black or flat ones that neither the fade, the loading room nor a previous run accounts for (so a shot that comes out black in two runs running is listed lower, as `black: as in a previous run`). The list goes on with the shots of failed steps, shots the last run had and this one lacks, changed ones, SKIPs, witness shots whose body is hidden, and 15 % of the rest, a different share in each run (`--sample`).
 
 What it can see: on a copy of a full run, a blackened, a greyed and a deleted image were the only three lines to explain, and a swapped one came 11th of 95 changed. Three untouched full runs gave none to explain. What it cannot see: a missing hand or a small panel changes a picture less than the weather does. Those are the reviewer's part.
 

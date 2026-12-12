@@ -19,6 +19,7 @@ import bisect, datetime, json, os, statistics, sys
 
 WINDOW = float(os.environ.get("WINDOW", 0.25))
 EARLY = 0.02  # two clock reads, each rounded to a millisecond
+STRONG = ("Cue", "Alert")  # what a step can judge; the rest is background
 FRAME = 0.5  # a judged cue's pulse leaves in its own frame or the next; the slowest frames of a run take this long
 
 
@@ -76,7 +77,7 @@ def check(log, runtime):
         match(sent, mine)
         judged = {}
         for cue in of("judged", hand):
-            due = next((p for p in sent if -0.002 <= p["at"] - cue["at"] <= FRAME), None)
+            due = next((p for p in sent if p["prio"] in STRONG and -0.002 <= p["at"] - cue["at"] <= FRAME), None)
             if due is None:
                 fails.append((cue["unix"], f"FAIL {cue['step']} {hand}: {cue['cue']} was judged felt, but no pulse left the game"))
             else:
@@ -85,7 +86,7 @@ def check(log, runtime):
             named = judged.get(id(pulse), [])
             # A pulse late in the recording may still be on its way when it stops.
             seen = any(a <= pulse["unix"] and pulse["unix"] + WINDOW <= b for a, b in recorded)
-            strong = pulse["prio"] in ("Cue", "Alert")
+            strong = pulse["prio"] in STRONG
             if event := pulse.get("event"):
                 lags.append((event["unix"] - pulse["unix"], pulse["step"]))
                 altered += not same(pulse, event)
@@ -149,6 +150,9 @@ def self_check():
         ("the pulse on the other hand", log, played[:4] + [event(9, 0.2, 0.025, "right")], "vr.2 left"),
         ("the pulse far too late", log, played[:4] + [event(9.5, 0.2, 0.025)], "vr.2 left"),
         ("a judged cue never sent", [r for r in log if r["kind"] != "sent" or r["step"] != "vr.2"], played[:4], "vr.2 left"),
+        ("a judged cue never sent, a rumble after it",
+         [r for r in log if r["kind"] != "sent" or r["step"] != "vr.2"] + [sent(9.1, "vr.2", 0.1, 0.2, "Environment")],
+         played[:4] + [event(9.1, 0.1, 0.2)], "vr.2 left"),
         ("a pulse while muted", log, played + [event(20.05)], "vr.3 left"),
     ):
         status, fails = verdict(bad_log, bad_played)
@@ -157,7 +161,7 @@ def self_check():
     assert verdict(log, played[:3] + played[4:]) == (0, [])
     assert verdict(log, played[:4], (start, {"recording": False, "at": iso(8)})) == (2, [])
     assert verdict([], []) == (2, [])
-    print("haptics-check self-check ok: 6 seeded defects found")
+    print("haptics-check self-check ok: 7 seeded defects found")
 
 
 def main():

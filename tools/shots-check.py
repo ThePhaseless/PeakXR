@@ -49,11 +49,13 @@ def thumb(path):
 
 def load(folder):
     """The run's shots, each with its key (step, tag, view, and its place among equals) and thumbnail."""
-    manifest = next((p for n in MANIFESTS if os.path.exists(p := os.path.join(folder, n))), None)
-    if manifest is None:
+    manifests = [p for n in MANIFESTS if os.path.exists(p := os.path.join(folder, n))]
+    if not manifests:
         sys.exit(f"no {' or '.join(MANIFESTS)} in {folder}")
-    with open(manifest) as f:
-        shots = [json.loads(line) for line in f if line.strip()]
+    shots = []
+    for manifest in manifests:
+        with open(manifest) as f:
+            shots += [json.loads(line) for line in f if line.strip()]
     seen = collections.Counter()
     for shot in shots:
         key = (shot["step"], shot["tag"], shot["view"])
@@ -86,11 +88,11 @@ def change(a, b):
 
 def steps_of(folder):
     """Steps with a verdict in the run's results file, when it lies next to the folder."""
-    for name in ("PeakXR-selftest.log", "../PeakXR-selftest.log"):
+    for name in ("PeakXR-selftest.log", "../PeakXR-selftest.log", "a-mptest.log"):
         path = os.path.join(folder, name)
         if os.path.exists(path):
             with open(path, errors="replace") as f:
-                return re.findall(r"^(\S+) (?:PASS|FAIL|SKIP)\b", f.read(), re.M)
+                return re.findall(r"^(?!judge )(\S.*?) (?:PASS|FAIL|SKIP) \d+\.\d\ds", f.read(), re.M)
     return []
 
 
