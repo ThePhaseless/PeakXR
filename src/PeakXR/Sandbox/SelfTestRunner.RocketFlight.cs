@@ -155,8 +155,8 @@ internal sealed partial class SelfTestRunner
         /// <summary>Seconds after the light <see cref="FuseTiltMax"/> was read; -1 when the window was empty.</summary>
         public float FuseTiltAt;
 
-        /// <summary>The largest movement input the game read (<c>c.input.movementInput</c>) from the light to the
-        /// landing, and when (seconds after the light): the script's sticks sit at zero, and the burn reads that input
+        /// <summary>The largest movement input the game read (<c>c.input.movementInput</c>) from the light to
+        /// burn-out, the frames <see cref="AvatarPoseDriver.RocketRide"/> covers, and when (seconds after the light): the script's sticks sit at zero, and the burn reads that input
         /// as steering torque (CharacterMovement.cs:555-564), so anything here moved the body on the ride (#300).</summary>
         public float RideMove;
         public float RideMoveAt;
@@ -679,7 +679,8 @@ internal sealed partial class SelfTestRunner
             bool firing = mv.rocketActive;
             float arm = driver != null ? driver.ArmWeight : 0f;
             float moveIn = c.input != null ? c.input.movementInput.magnitude : 0f;
-            if (moveIn > r.RideMove)
+            // The ride ends at burn-out (fired, no longer firing): the walk may come back after it.
+            if (moveIn > r.RideMove && !(fired && !firing))
             {
                 r.RideMove = moveIn;
                 r.RideMoveAt = Now - lit;
