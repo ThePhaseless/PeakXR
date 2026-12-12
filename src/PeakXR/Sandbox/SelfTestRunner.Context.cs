@@ -839,20 +839,19 @@ internal sealed partial class SelfTestRunner
                 yield break;
             var zombie = Fresh<MushroomZombie>(before);
             spawned.Add(zombie.gameObject);
-            // Early: where the Peak segment's floor does not hold it, it is 13 m down 3 s later (b61).
-            yield return Wait(0.5f);
-            if (zombie != null)
-                yield return ShotAt(
-                    "05-mob-MushroomZombie_Player",
-                    zombie.GetComponent<Character>().Center,
-                    2.5f
-                );
-            yield return Wait(2.5f);
+            yield return Wait(3f);
             if (zombie == null)
             {
                 Fail("the zombie was gone before the revive");
                 yield break;
             }
+            // Before the revive, which removes the zombie and blacks the view for its warp. It has dropped 13 m through
+            // the segment's floor by now (b61); half a second after it rose the camera was inside that floor, all black.
+            yield return ShotAt(
+                "05-mob-MushroomZombie_Player",
+                zombie.GetComponent<Character>().Center,
+                2.5f
+            );
             ReviveAt(c, home);
             yield return Until(
                 () => !c.data.dead && zombie == null,
