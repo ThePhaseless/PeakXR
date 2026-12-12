@@ -48,6 +48,31 @@ public class SelfTestChecksTests
     public void OnLip_ReadsTheTorsoOverTheLipsGround(float over, bool expected) =>
         Assert.Equal(expected, SelfTestChecks.OnLip(over));
 
+    [Theory]
+    // A ground item: level, on the ground.
+    [InlineData(14f, 0.2f, false, false, true)]
+    // MP run 33: an apple in a berry bush, or on a 48 degree slope.
+    [InlineData(14f, 0.2f, true, false, false)]
+    [InlineData(48f, 0.2f, false, false, false)]
+    // Caught on a ledge or in a bush: its centre well over the ground.
+    [InlineData(14f, 0.7f, false, false, false)]
+    // #224: the dagger the step spawned itself stands upright, its centre 0.70 m up; that is its length.
+    [InlineData(14f, 0.7f, false, true, true)]
+    // Spawned or not, the slope and the bush still rule it out.
+    [InlineData(48f, 0.7f, false, true, false)]
+    [InlineData(14f, 0.7f, true, true, false)]
+    public void FetchReachable_ExemptsOnlyTheHeightOfAnItemTheStepSpawned(
+        float slope,
+        float aboveGround,
+        bool bush,
+        bool spawnedHere,
+        bool expected
+    ) =>
+        Assert.Equal(
+            expected,
+            SelfTestChecks.FetchReachable(slope, aboveGround, bush, spawnedHere)
+        );
+
     [Fact]
     public void PanelStraightAhead_IsInFront()
     {

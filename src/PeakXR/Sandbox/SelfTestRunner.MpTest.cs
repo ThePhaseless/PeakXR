@@ -3558,6 +3558,8 @@ internal sealed partial class SelfTestRunner
     {
         var c = Character.localCharacter;
         string spawnNote = "";
+        // The item this step spawned itself (not one a caller found lying on the ground).
+        bool spawnedFirst = false;
         if (spawn != null && first == null)
         {
             // Under a-host B is not the master and cannot spawn: A does it here, with the ask's optional outcome.
@@ -3587,8 +3589,9 @@ internal sealed partial class SelfTestRunner
             }
             else
                 spawnNote = "; " + askNote;
+            spawnedFirst = first != null;
             // The nearest match goes first then, whatever it is (#112: a Frisbee on a run that asked for a Compass).
-            if (first == null || !OnReachableGround(first))
+            if (first == null || !OnReachableGround(first, spawnedFirst))
                 Plugin.Log.LogInfo(
                     $"[mptest] {spawn} is not the first reach{(first != null ? ": " + GroundNote(first) : spawnNote)}"
                 );
@@ -3602,7 +3605,7 @@ internal sealed partial class SelfTestRunner
         {
             // Nearest first, and only one a player can pick up off the ground (OnReachableGround).
             var item =
-                i == 0 && first != null && OnReachableGround(first)
+                i == 0 && first != null && OnReachableGround(first, spawnedFirst)
                     ? first
                     : NearestGround(
                         x => ok(x) && !tried.Contains(x) && NearHost(x) && OnReachableGround(x),
@@ -4055,32 +4058,25 @@ internal sealed partial class SelfTestRunner
         public float Length => local.magnitude;
     }
 
-    /// <summary>Steepest ground (deg from level) a fetched item may lie on, and how far above that ground its centre may
-    /// sit (an item caught in a bush or on a ledge).</summary>
-    const float FetchSlope = 35f;
-
-    const float FetchAboveGround = 0.5f;
-
     /// <summary>
-    /// A ground item a player can walk up to and pick up: terrain under it no steeper than <see cref="FetchSlope"/>,
-    /// not a bush (MP run 33: an apple in a berry bush on a 48 degree slope, 1.82 m from the reaching hand), and its
-    /// centre at most <see cref="FetchAboveGround"/> above that ground.
+    /// A ground item a player can walk up to and pick up (<see cref="SelfTestChecks.FetchReachable"/>): the terrain under
+    /// it, whether that is a bush, and how far over it the item's centre sits. <paramref name="spawnedHere"/>: the step
+    /// spawned this item itself, so its centre's height is its own length (#224: the upright ritual dagger).
     /// </summary>
-    static bool OnReachableGround(Item item)
+    static bool OnReachableGround(Item item, bool spawnedHere = false)
     {
         if (item == null)
             return false;
         var at = item.Center();
         if (!Terrain(at + Vector3.up * 0.5f, Vector3.down, 3f, out var ground))
             return false;
-        if (Vector3.Angle(ground.normal, Vector3.up) > FetchSlope)
-            return false;
-        if (
+        return SelfTestChecks.FetchReachable(
+            Vector3.Angle(ground.normal, Vector3.up),
+            at.y - ground.point.y,
             ground.collider.GetComponentInParent<BerryBush>() != null
-            || ground.collider.name.Contains("bush", StringComparison.OrdinalIgnoreCase)
-        )
-            return false;
-        return at.y - ground.point.y <= FetchAboveGround;
+                || ground.collider.name.Contains("bush", StringComparison.OrdinalIgnoreCase),
+            spawnedHere
+        );
     }
 
     /// <summary>Where a ground item lies, for a failed pickup's note: the terrain under it (its collider, tilt from

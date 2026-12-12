@@ -72,6 +72,21 @@ public static class SelfTestChecks
     /// about 1 m over the feet. Under it is A at the foot of the face (#95); well above is A on something next to it.</summary>
     public static bool OnLip(float over) => over is >= 0f and <= 1.4f;
 
+    /// <summary>A ground item a player can walk up to and pick up: terrain under it no steeper than
+    /// <see cref="FetchSlope"/>, not a bush (MP run 33: an apple in a berry bush on a 48 degree slope), and its centre at
+    /// most <see cref="FetchAboveGround"/> over that ground (one caught in a bush or on a ledge). An item the step spawned
+    /// itself is held still at a known spot, so its centre's height is its own length, not a ledge (#224: the ritual
+    /// dagger stands upright, its centre 0.70 m up).</summary>
+    public static bool FetchReachable(
+        float slopeDegrees,
+        float aboveGround,
+        bool bush,
+        bool spawnedHere
+    ) => slopeDegrees <= FetchSlope && !bush && (spawnedHere || aboveGround <= FetchAboveGround);
+
+    const float FetchSlope = 35f;
+    const float FetchAboveGround = 0.5f;
+
     /// <summary>Fixed slack on every game duration (s): frame hitches, a network round trip, the step's own polls.</summary>
     public const float GameMargin = 1f;
 
