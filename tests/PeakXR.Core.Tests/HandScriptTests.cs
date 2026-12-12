@@ -115,4 +115,30 @@ public class HandScriptTests
             place -= HandScript.BandSpeed(HandScript.BandGap(0.72f, place), low, high) / 60f;
         Assert.InRange(place, low, high);
     }
+
+    [Theory]
+    [InlineData(1f / 25f, 0.3f)]
+    [InlineData(1f / 72f, 0.3f)]
+    [InlineData(1f / 45f, 0.1f)]
+    public void Steer_BringsALaggingItemOntoItsTargetAndKeepsItThere(float dt, float lag)
+    {
+        // #149: a step of 5 cm a frame on the measured error wound up against the arm's lag, and the Compass ended
+        // 0.12 to 0.42 m from the hand by chance.
+        var hand = new Vector3(0.3f, -0.6f, 0f);
+        var item = hand;
+        var target = new Vector3(-0.1f, 0f, 0.5f);
+        for (float t = 0f; t < 4f; t += dt)
+        {
+            hand += HandScript.Steer(target - item, dt);
+            item += (hand - item) * MathF.Min(1f, dt / lag);
+            if (t > 3f)
+                Assert.True(Vector3.Distance(item, target) < 0.03f, $"{t:0.0} s");
+        }
+    }
+
+    [Fact]
+    public void Steer_NeverRunsFasterThanAPlayersHand()
+    {
+        Assert.Equal(0.6f * 0.02f, HandScript.Steer(new Vector3(0f, 0f, 9f), 0.02f).Length(), 5);
+    }
 }

@@ -6,6 +6,7 @@
 #                       make a fresh MP_DIR and grant B's user the X display
 #   start [game args]   launch B's Steam and PEAK; wait for lobby.json (b-observer.jsonl under -mprole a-host)
 #   pipes               read-only: which Steam holds 127.0.0.1:57343 on each side, Steam3Master of every PEAK.exe
+#   selftest            check the launch decision; needs no B
 #   teardown <out-dir>  stop B, revoke the X grants, collect logs, restore B's install as found, remove MP_DIR
 # B's Steam runs in its own network namespace (pasta + unshare): a game finds its Steam at 127.0.0.1:57343, and
 # loopback is shared by all OS users, so without it both games attach to whichever Steam started first (#182).
@@ -244,6 +245,10 @@ cmd_check() {
             block "no dist/PeakXR/BepInEx/{plugins,patchers}/PeakXR: mise run package"
         fi
     fi
+    # A WARN, not a BLOCK: the rounds that study #345 load it on purpose.
+    for f in "$PEAK_DIR"/BepInEx/plugins/*PEAK_MX*; do
+        [[ ! -e $f ]] || warn "A loads PEAK_MX ($(basename "$f")): while A hosts it writes room properties every 2 s, and B reloads the airport and can lose its copy of A (#345); take it out of A's BepInEx/plugins"
+    done
     for f in "${LOADER[@]}"; do
         [[ -e $PEAK_DIR/$f ]] || block "A's PEAK_DIR has no $f (install BepInExPack_PEAK on A)"
     done
@@ -357,8 +362,14 @@ cmd_prep() {
     say "ready: B $( ((modded)) && echo modded || echo vanilla), B's build $(acf_get buildid <<<"$b_acf"), MP_DIR $MP_DIR, ${#paths[@]} found paths kept"
 }
 
+# launch_dropped <seconds since the last send> <PEAK seen 0|1> <silent re-sends so far> <StateFlags>: B's Steam dropped the
+# launch without a word. Up to three times: StateFlags is PEAK's alone, and the update that dropped it can outlast one.
+launch_dropped() {
+    (($1 >= 60 && !$2 && $3 < 3)) && [[ $4 == 4 ]]
+}
+
 cmd_start() {
-    local want=lobby.json arg t0 now m b_acf ended="" seen=0 next since fails handled=0 resent=0
+    local want=lobby.json arg t0 now m b_acf ended="" seen=0 next since fails handled=0 resent=0 sent silent=0 why
     asb test -e "$SNAP/found.tar" || die "no snapshot of B's install: run prep first"
     if b_steam_runs; then die "B's Steam already runs; run teardown, then prep"; fi
     [[ -d $MP_DIR ]] || die "$MP_DIR missing: run prep first"
@@ -375,7 +386,7 @@ cmd_start() {
     fi
     say "B's Steam launching (log $MP_DIR/steam-b.log); waiting up to ${B_WAIT:-900} s for $want"
 
-    next=$((t0 + 30))
+    next=$((t0 + 30)) sent=$t0
     while :; do
         now="$(date +%s)"
         if m="$(stat -c %Y "$MP_DIR/$want" 2>/dev/null)" && ((m >= t0)); then
@@ -406,18 +417,27 @@ cmd_start() {
             fails="$(asb awk -v s="$since" -v a="AppID $APP," 'substr($0, 1, 21) >= s && index($0, a) &&
                 /LaunchApp failed with AppError_/ { n++ } END { print n + 0 }' \
                 "$B_HOME/.local/share/Steam/logs/console_log.txt" 2>/dev/null)" || fails=0
+            why=""
             if ((fails > handled)); then
-                if ((resent)); then
+                why="LaunchApp failed with AppError_ in console_log.txt"
+            # Busy with any update (the Steam runtime, another app), Steam also drops a launch with no AppError_ line
+            # (#347): LaunchApp goes to DownloadingDepots and nothing follows. PEAK is up within 30 s of a good launch.
+            elif launch_dropped $((now - sent)) "$seen" "$silent" "$(acf_get StateFlags <<<"$b_acf")"; then
+                why="no PEAK $((now - sent)) s after it, no AppError_ line" silent=$((silent + 1))
+            fi
+            if [[ -n $why ]]; then
+                if ((fails > handled && resent)); then
                     ended="failure: B's Steam refused the launch again after the re-send (LaunchApp failed, see B's console_log.txt)"
                     break
                 fi
                 # StateFlags 4: fully installed, so the update is over and a new launch can go through.
                 if [[ $(acf_get StateFlags <<<"$b_acf") == 4 ]]; then
-                    say "B's Steam dropped the launch (LaunchApp failed with AppError_ in console_log.txt); sending -applaunch again"
+                    say "B's Steam dropped the launch ($why); sending -applaunch again"
                     # shellcheck disable=SC2016 # expanded by the bash that runs as B
                     b_ns timeout 30 env -u XAUTHORITY DISPLAY="$DISPLAY" \
                         bash -c 'exec steam -applaunch '"$APP"' "$@" </dev/null' _ "$@" >>"$MP_DIR/steam-b.log" 2>&1 || true
-                    resent=1 handled=$fails
+                    if ((fails > handled)); then resent=1; fi
+                    handled=$fails sent=$now
                 fi
             fi
         fi
@@ -587,6 +607,16 @@ cmd_teardown() {
 cmd="${1:-}"
 shift || true
 case $cmd in
+    selftest)
+        # No B, no Steam: the launch decision alone, on b60's void round (StateFlags 4, PEAK never up) and a good one.
+        launch_dropped 62 0 0 4 || die "selftest: a silent drop was not seen"
+        ! launch_dropped 31 0 0 4 || die "selftest: a launch still starting read as dropped"
+        ! launch_dropped 62 1 0 4 || die "selftest: a running PEAK read as dropped"
+        launch_dropped 62 0 2 4 || die "selftest: a re-send dropped too was given up"
+        ! launch_dropped 62 0 3 4 || die "selftest: sent without end"
+        ! launch_dropped 62 0 0 1026 || die "selftest: re-sent while B's PEAK updates"
+        say "selftest passed"
+        ;;
     check)
         init
         sudo_init || exit 1

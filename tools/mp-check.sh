@@ -252,7 +252,7 @@ def moddedb:
     end;
 # Every checkpoint MpScript writes (SelfTestRunner.MpTest.cs); one A never wrote means its script stopped early.
 # EXPECTED replaces the list (a fixture, a partial run).
-def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
+def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
   "drop", "pickup", "throw", "vr.249b-mp-button-throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
@@ -335,6 +335,24 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        | if $pr == null then "FAIL ping-seen: B logged no ping probe for its own ping (old observer?)"
          elif $pr.marker and $pr.rendererOn then "PASS ping-seen: B has its own marker, visible \($pr.visible)"
          else "FAIL ping-seen: own marker \($pr.marker), renderer on \($pr.rendererOn)" end)
+    elif $x.name == "vr.632-peer-gaze" then
+      # The pupil offset B draws on the copy of A (_EyePosition) against the gaze A sent, scaled by that copy by its own
+      # limits with the signs of the game (EyeGaze.PupilTarget: XMax * right, -YMax * up). The first second of each gaze is
+      # the pose delay and the easing. A vanilla B draws the own look of the game.
+      if ($modded | not) then "N/A vr.632-peer-gaze: a vanilla B reads no gaze"
+      elif ($x.gazes // []) == [] then "FAIL vr.632-peer-gaze: A wrote no gazes"
+      else $x.gazes[] as $g
+        | [$samples[] | select(.t >= $g[0] + 1 and .t < $g[1])] as $in
+        | [$in[] | select(.eye != null and .eyeMax != null)] as $S
+        | "gaze (\($g[2] | r2), \($g[3] | r2))" as $at
+        | if $in == [] then "FAIL vr.632-peer-gaze: B took no sample during \($at)"
+          elif $S == [] then "FAIL vr.632-peer-gaze: B wrote no eye (old observer? mise run build-observer)"
+          else ([$S[] | [.eyeMax[0] * $g[2], -.eyeMax[1] * $g[3]] as $want
+                 | [(.eye[0] - $want[0] | fabs) - 0.15 * ($want[0] | fabs), (.eye[1] - $want[1] | fabs) - 0.15 * ($want[1] | fabs)] | max] | max) as $over
+            | ($S | last) as $l
+            | "\(if $over <= 0.01 then "PASS" else "FAIL" end) vr.632-peer-gaze: \($at) from A, B draws the pupils at (\($l.eye[0] | r2), \($l.eye[1] | r2)), want (\($l.eyeMax[0] * $g[2] | r2), \(-$l.eyeMax[1] * $g[3] | r2)) within 15% and 0.01, over \($S | length) sample(s)"
+          end
+      end
     elif $x.name == "vr.306-glance-peer" then
       # A glances with its body left behind; its copy here faces the look (src/PeakXR/Sandbox/SelfTestRunner.MpTest.cs).
       # A vanilla B: its verdicts are the vr.306-vanilla and I8 words over the whole-glance windows (peers below).
@@ -450,7 +468,12 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        else "PASS feed-dagger-dwell: B got no feed RPC while A rested the dagger at its mouth" end),
       (if $y.localDead == null then "FAIL feed-dagger-dwell: B wrote no localDead (old observer? mise run build-observer)"
        elif $y.localDead then "FAIL feed-dagger-dwell: B was dead at the checkpoint after the dagger rested at its mouth"
-       else "PASS feed-dagger-dwell: B stayed alive" end)
+       else "PASS feed-dagger-dwell: B stayed alive" end),
+      # #224 asks for the dagger itself in the zone for the mouth dwell (HandOver.MouthDwell), not its place with the body of
+      # B keeping it off.
+      (if ($x.mouthDwell | not)
+       then "UNTESTED feed-dagger-dwell: the dagger never rested at the mouth of B itself (\(if $x.mouthDwell == null then "A wrote no mouthDwell" else "no mouth dwell finished on it" end)): \($x.note)"
+       else empty end)
     elif $x.name == "reach-deny" then
       (if any(after($y)[]; .name == "RPCA_Fall" and .local) then "FAIL reach-deny: B fell (RPCA_Fall) from a refused grip"
        else "PASS reach-deny: B was not knocked down" end)
