@@ -122,7 +122,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             SaveEye(eyes, shot);
-            bool cue = Rig.WallCue.Showing;
+            bool cue = eyes.WallCue;
             for (int i = 0; i < passes && i < 2; i++)
             {
                 float share = DrawnPixels.DarkShare(eyes.Pixels[i]);
@@ -325,6 +325,7 @@ internal sealed partial class SelfTestRunner
         // Also at the step's end: a timeout that stops this coroutine must not leave the product's fix off.
         bodyRestore += () =>
         {
+            FrameCensus.Stop();
             FadeSphere.KeepPostForTest = false;
             VRFade.Clear(owner);
         };
@@ -356,7 +357,11 @@ internal sealed partial class SelfTestRunner
             return $"({r}, {g}, {b}), post {(eyes.PostOff ? "off" : "kept")}";
         }
         notes.Add($"A/B at full fade: post kept {Read(kept)}; post off {Read(off)}");
-        if (
+        if (off.Problem == null && off.Pixels[0] != null && !off.PostOff)
+            notes.Add(
+                "A/B at full fade: post was not dropped for the second read (wall cue up, or post already off)"
+            );
+        else if (
             off.Problem == null
             && off.Pixels[0] != null
             && !DrawnPixels.MeanBlack(DrawnPixels.MeanColour(off.Pixels[0]))
@@ -366,7 +371,11 @@ internal sealed partial class SelfTestRunner
             );
         yield return WaitFor(() => FadeClear, 2f);
         yield return null;
-        if (data.renderPostProcessing != postBefore || FadeSphere.PostOff)
+        if (!FadeClear)
+            notes.Add(
+                $"post-processing after the full fade: not checked, the view stays dark ({VRFade.Holder})"
+            );
+        else if (data.renderPostProcessing != postBefore || FadeSphere.PostOff)
             fails.Add(
                 $"post-processing not back after the full fade: head camera {data.renderPostProcessing} (was {postBefore}), dropped this frame {FadeSphere.PostOff}"
             );

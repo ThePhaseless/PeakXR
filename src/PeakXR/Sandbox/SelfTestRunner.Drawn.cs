@@ -399,6 +399,9 @@ internal sealed partial class SelfTestRunner
         /// <summary>The frame read ran with post-processing off under the full fade (<see cref="FadeSphere.PostOff"/>).</summary>
         public bool PostOff;
 
+        /// <summary>The wall cue was drawn over the fade in the frame read: post-processing stays on for it.</summary>
+        public bool WallCue;
+
         /// <summary>The head camera and render scale at the read, for the saved image's manifest line.</summary>
         public string Cam;
         public float RenderScale;
@@ -427,6 +430,7 @@ internal sealed partial class SelfTestRunner
     )
     {
         bool started = false;
+        bool skipped = false;
         float fadedAt = 0f;
         Action<ScriptableRenderContext, List<Camera>> hook = null;
         hook = (_, cameras) =>
@@ -437,8 +441,9 @@ internal sealed partial class SelfTestRunner
             var eyeCam = live != null ? live : cam;
             if (!cameras.Contains(eyeCam))
                 return;
-            if (faded ? FadeView.Alpha < 1f : FadeView.Alpha > FadedAbove)
+            if (faded ? !FadeSphere.EyeFull : FadeView.Alpha > FadedAbove)
             {
+                skipped = true;
                 fadedAt = FadeView.Alpha;
                 return;
             }
@@ -446,6 +451,7 @@ internal sealed partial class SelfTestRunner
             started = true;
             into.Cam = ShotWriter.Cam(eyeCam);
             into.PostOff = FadeSphere.PostOff;
+            into.WallCue = Rig.WallCue.Showing;
             into.RenderScale = RenderDriver.CurrentScale;
             for (int i = 0; i < into.Pixels.Length; i++)
             {
@@ -496,7 +502,7 @@ internal sealed partial class SelfTestRunner
         if (!started || into.Pending > 0)
             into.Problem ??=
                 started ? "eye readback never came back"
-                : faded && fadedAt > 0f
+                : faded && skipped
                     ? F(
                         $"the fade never reached full black in {seconds:0.0} s (drawn {fadedAt:0.000})"
                     )

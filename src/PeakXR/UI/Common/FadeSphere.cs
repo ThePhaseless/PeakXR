@@ -27,6 +27,9 @@ internal sealed class FadeSphere : MonoBehaviour
     private Material material;
     private MeshRenderer meshRenderer;
 
+    /// <summary>The alpha this sphere last drew with, 0 while hidden.</summary>
+    private float drawn;
+
     /// <summary>The sphere on the rig head, drawn by whatever camera feeds the headset; null when none.</summary>
     private static FadeSphere eyeSphere;
     private static bool hooked;
@@ -34,6 +37,11 @@ internal sealed class FadeSphere : MonoBehaviour
 
     /// <summary>The headset's last render ran with post-processing off under the full fade (vr.560, #234).</summary>
     internal static bool PostOff { get; private set; }
+
+    /// <summary>The rig head's sphere is drawn fully black: the level its post switch and the fade's dark proof both
+    /// wait for. Read from what the sphere applied, not <see cref="FadeView.Alpha"/>, so a snap to black after this
+    /// frame's apply cannot drop post under a sphere still drawn see-through.</summary>
+    internal static bool EyeFull => eyeSphere != null && eyeSphere.drawn >= 1f;
 
     /// <summary>Self-test only: keep post-processing under the full fade, for vr.560's before-and-after read.</summary>
     internal static bool KeepPostForTest { get; set; }
@@ -79,9 +87,7 @@ internal sealed class FadeSphere : MonoBehaviour
         if (
             !VRSession.Active
             || KeepPostForTest
-            || eyeSphere == null
-            || !eyeSphere.meshRenderer.enabled
-            || FadeView.Alpha < 1f
+            || !EyeFull
             || WallCue.Showing
             || !cam.TryGetComponent(out UniversalAdditionalCameraData data)
             || !data.renderPostProcessing
@@ -116,6 +122,7 @@ internal sealed class FadeSphere : MonoBehaviour
             meshRenderer.enabled = visible;
         if (visible)
             material.color = new Color(0f, 0f, 0f, alpha);
+        drawn = visible ? alpha : 0f;
     }
 
     private void OnDestroy()
