@@ -167,7 +167,11 @@ internal sealed class RigDriver : MonoBehaviour
     /// tilt cap. Zero while the view is elsewhere.</summary>
     internal static Vector3 ChestFromView;
 
-    /// <summary>The local avatar's eyes have been measured (avatar.local holds the lean until then).</summary>
+    /// <summary>A first sample of the local avatar's eyes landed: the pivot has a model to turn about.</summary>
+    internal static bool EyesSampled => instance != null && instance.massEyes.Have;
+
+    /// <summary>The local avatar's eyes are measured (avatar.local holds the lean until then, and again while a model
+    /// learned with the hands out is learned anew, <see cref="EyeCalibration.Relearn"/>).</summary>
     internal static bool EyeCalibrated => instance != null && instance.massEyes.Converged;
 
     /// <summary>The eye model the view rides (forward, up of the mass centre, m), for self-test notes.</summary>
@@ -354,10 +358,8 @@ internal sealed class RigDriver : MonoBehaviour
     private float pendingEyesSince;
     private System.Numerics.Vector2 pendingMassEyes,
         pendingTorsoEyes;
+    private bool pendingHandsIn;
     private string pendingEyesLog;
-
-    /// <summary>The first eye sample was held back by a reaching hand: logged once per character.</summary>
-    private bool eyeHandsOut;
 
     /// <summary>The view's root: the mass centre upright on foot, where the lean runs; the torso on a pitched
     /// body (climbing, hanging, gliding, ragdolled), where a root at the hip puts the eyes 0.8 (1 - cos pitch) off, twice
@@ -582,7 +584,6 @@ internal sealed class RigDriver : MonoBehaviour
             pendingEyes = false;
             EyeSamples = 0;
             EyeSampleAt = float.NegativeInfinity;
-            eyeHandsOut = false;
             standingEye.Reset();
             shareDebt = Vector3.zero;
             needInitialRecenter = c != null;
@@ -828,9 +829,9 @@ internal sealed class RigDriver : MonoBehaviour
         EyeGate = EyeStandGate(c, d);
         if (EyeGate != null)
             return false;
-        // Only unbent eyes with the hands in (as EyeCalibration.StandsStill): a bend puts them on the headset, which
-        // would carry the head's offset into the anchor, and a reaching arm pulls the body after it. The reach is
-        // measured from the head the hands hang from.
+        // Only unbent eyes, with the hands in once the model converged (EyeCalibration.MaySample): a bend puts them
+        // on the headset, which would carry the head's offset into the anchor, and a reaching arm pulls the body after
+        // it. The reach is the player's own, in real metres, measured from the head the hands hang from.
         var driver = AvatarPoseDriver.Of(c);
         var mass = ViewRoot(c).N();
         var head = rig.Head.position.N();
@@ -841,34 +842,21 @@ internal sealed class RigDriver : MonoBehaviour
             VRInput.Left.Tracked,
             left,
             VRInput.Right.Tracked,
-            right
+            right,
+            rig.Scale
         );
         float bend = driver != null ? driver.LeanDegrees : 0f;
-        bool leaning = !(bend < EyeCalibration.MaxBendDegrees && handsIn);
+        massEyes.Relearn(bend, handsIn);
+        bool leaning = !massEyes.MaySample(bend, handsIn);
         EyeBend = bend;
         EyeStillAt = Time.unscaledTime;
         EyeReach = Mathf.Max(
-            VRInput.Left.Tracked ? EyeCalibration.LevelReach(head, left) : 0f,
-            VRInput.Right.Tracked ? EyeCalibration.LevelReach(head, right) : 0f
+            VRInput.Left.Tracked ? EyeCalibration.LevelReach(head, left, rig.Scale) : 0f,
+            VRInput.Right.Tracked ? EyeCalibration.LevelReach(head, right, rig.Scale) : 0f
         );
-        // A first sample the hands hold back is logged once per character (cleared on the new-character reset), never
-        // silent, and never again for a hand swaying across the limit.
-        if (!massEyes.Have && !handsIn && !eyeHandsOut)
-        {
-            eyeHandsOut = true;
-            Plugin.Log.LogInfo(
-                $"{Tag} First eye sample waits for the hands: left {Reach(VRInput.Left.Tracked, left)}, right {Reach(VRInput.Right.Tracked, right)} (level) from the head, over {EyeCalibration.MaxHandReach.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} m"
-            );
-        }
-        string Reach(bool tracked, System.Numerics.Vector3 hand) =>
-            tracked
-                ? EyeCalibration
-                    .LevelReach(head, hand)
-                    .ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m"
-                : "untracked";
         if (leaning)
         {
-            EyeGate = EyeStillGate = handsIn ? "spine bent" : "hands out";
+            EyeGate = EyeStillGate = handsIn || !massEyes.Converged ? "spine bent" : "hands out";
             return false;
         }
         if (!TryEyePoint(c, out eye))
@@ -889,7 +877,7 @@ internal sealed class RigDriver : MonoBehaviour
         if (pendingEyes)
         {
             EyeGate = EyeStillGate = "first sample waits for a blink";
-            return true;
+            return handsIn;
         }
         bool first = !massEyes.Have;
         // The first sample replaces the starting guess outright: a glide from the guess is the slow drift the still
@@ -905,11 +893,12 @@ internal sealed class RigDriver : MonoBehaviour
         {
             pendingMassEyes = sample;
             pendingTorsoEyes = torsoSample;
+            pendingHandsIn = handsIn;
             pendingEyesSince = Time.unscaledTime;
         }
         else
         {
-            massEyes.Sample(sample, leaning, dt);
+            massEyes.Sample(sample, leaning, dt, handsIn);
             torsoEyes.Sample(torsoSample, leaning, dt);
             EyeSamples++;
             EyeSampleAt = Time.unscaledTime;
@@ -931,7 +920,7 @@ internal sealed class RigDriver : MonoBehaviour
             // The first sample only: the standing height is measured over a steady stand (MeasureStandingEye).
             var line =
                 $"{Tag} Eyes {sample.X:0.00} m ahead of the body's mass centre and {sample.Y:0.00} m above the hip, "
-                + $"{eye.y - ground:0.00} m above the ground on the first still stand; the player's calibrated "
+                + $"{eye.y - ground:0.00} m above the ground on the first still stand, {(EyeReach > 0f ? $"the farther hand {EyeReach:0.00} real m (level) from the head" : "no hand tracked")}; the player's calibrated "
                 + $"eyes {RigMath.TrackedEyeHeight(rig.HeightOffset):0.00} m, idle {(c.refs.animations != null && CameraPatches.AnimIdle != null ? CameraPatches.AnimIdle(c.refs.animations) : -1)}";
             if (blink)
             {
@@ -942,12 +931,14 @@ internal sealed class RigDriver : MonoBehaviour
             else
                 Plugin.Log.LogInfo(line + "; applied at once (too small a change to see)");
         }
-        return true;
+        // The standing eye is measured with the hands in, whatever the first sample was taken with.
+        return handsIn;
     }
 
     /// <summary>Why the last frame took no eye sample (null: it took one; a literal, nothing allocated), the spine
-    /// bend and the farthest tracked hand's level reach from the head it last weighed, and how many samples the mass
-    /// model took since the character was bound: the self-test prints them beside a stance it judges (vr.45c, #318).</summary>
+    /// bend and the farthest tracked hand's level reach (real metres) from the head it last weighed, and how many samples
+    /// the mass model took since the character was bound: the self-test prints them beside a stance it judges (vr.45c,
+    /// #318).</summary>
     internal static string EyeGate { get; private set; } = "not run";
 
     internal static float EyeBend { get; private set; }
@@ -1030,7 +1021,7 @@ internal sealed class RigDriver : MonoBehaviour
     private void ApplyPendingEyes(float dt, string how)
     {
         pendingEyes = false;
-        massEyes.Sample(pendingMassEyes, false, dt);
+        massEyes.Sample(pendingMassEyes, false, dt, pendingHandsIn);
         torsoEyes.Sample(pendingTorsoEyes, false, dt);
         EyeSamples++;
         EyeSampleAt = Time.unscaledTime;
