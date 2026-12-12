@@ -160,7 +160,7 @@ internal sealed partial class SelfTestRunner
         while (!r.Taken && Now < r.ClearUntil + 2f)
             yield return null;
         if (!r.Taken)
-            ShotProblem(r.NoteToStep, $"shot {r.Tag} not taken in 2 s");
+            ShotProblem(r.NoteToStep, $"shot {r.Tag} not taken in time");
         else if (r.Error != null)
             ShotProblem(r.NoteToStep, $"shot {r.Tag}: {r.Error}");
     }

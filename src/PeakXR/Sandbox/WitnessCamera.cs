@@ -280,7 +280,7 @@ internal sealed class WitnessCamera
         return item == null || item != subject.data.currentItem;
     }
 
-    /// <summary>A player's body capsule (CharacterRagdoll.cs:107), standing, fallen or passed out. The game turns the
+    /// <summary>A player's body capsule (CharacterRagdoll.cs:119), standing, fallen or passed out. The game turns the
     /// capsules of a dead, warping or carried player off (<c>ToggleCollision</c>: Character.cs:751, :1933,
     /// CharacterCarrying.cs:37) and a ghost has none, so those go unseen.</summary>
     static bool IsPlayer(Collider c, out Character who) =>
