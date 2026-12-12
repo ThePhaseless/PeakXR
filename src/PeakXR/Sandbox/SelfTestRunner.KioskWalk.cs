@@ -50,14 +50,15 @@ internal sealed partial class SelfTestRunner
         );
         if (miss != null)
             Fail(walked + ": " + miss);
+        // The count first: a loading flag left on reads as a start with no StartGame call at all.
+        else if (SelfTestStartGamePatch.Calls != 1)
+            Fail(F($"{walked}: StartGame reached {SelfTestStartGamePatch.Calls} times, not once"));
         // No free hand for the card (the pointer hand pinned, or both busy): the laser started it, the card never ran.
         else if (PassCard.Instance.Inserts == insertsBefore)
             SetupSkip(
                 walked
                     + ": the card took no hand (laser pressed Start), so the card path did not run"
             );
-        else if (SelfTestStartGamePatch.Calls != 1)
-            Fail(F($"{walked}: StartGame reached {SelfTestStartGamePatch.Calls} times, not once"));
         else
             stepNote = walked + "; " + stepNote;
     }
