@@ -99,7 +99,7 @@ internal sealed partial class SelfTestRunner
                     MenuBackplate.FoldPixels + 1f
                 )
             );
-        yield return DrawnOrRecordOnly(RootCanvasOf(root), root, "ui-06-top-stamina-eye");
+        yield return DrawnOrRecordOnly(root, "ui-06-top-stamina-eye");
         yield return ShotAt("ui-06-top-stamina", head.position + toTop);
 
         cfg.StaminaView.Value = UI.World.StaminaView.Both;
@@ -364,7 +364,7 @@ internal sealed partial class SelfTestRunner
                     plateTolerance
                 )
             );
-        yield return DrawnOrRecordOnly(RootCanvasOf(root), root, "ui-05-wrist-hud-eye");
+        yield return DrawnOrRecordOnly(root, "ui-05-wrist-hud-eye");
         yield return ShotAt("ui-05-wrist-hud", wrist);
         // #178 picture check: the mute icon in its wrist box. Offline the game turns it off every LateUpdate
         // (SelfTestMuteIconPatch holds it on); a missing icon is a note, not this step's verdict.
@@ -692,11 +692,7 @@ internal sealed partial class SelfTestRunner
             read = Readable("name", GUIManager.instance.interactNameText, head.forward, fails);
         }
         var labelRect = label as RectTransform;
-        yield return DrawnOrRecordOnly(
-            RootCanvasOf(labelRect),
-            labelRect,
-            "ui-01-target-prompt-eye"
-        );
+        yield return DrawnOrRecordOnly(labelRect, "ui-01-target-prompt-eye");
         yield return Shot("ui-01-target-prompt");
         Conclude(
             fails,
@@ -749,14 +745,14 @@ internal sealed partial class SelfTestRunner
         // The labels last moved in LateUpdate, before TrackHeldItem picked this item's hand (#141): a frame for them to
         // follow it, or the distance reads the hand of the last item held.
         yield return null;
+        // As a player reads them: from the level view the labels ran off the right edge of the left eye. A second, for
+        // the head to come to rest.
+        LookAtHand(LocalHold.ItemInLeftHand);
+        yield return Wait(1f);
         var hand = VRRig.Instance.Hand(LocalHold.ItemInLeftHand);
         float d = Vector3.Distance(prompt.transform.parent.position, hand.position);
         var labelRect = prompt.transform.parent as RectTransform;
-        yield return DrawnOrRecordOnly(
-            RootCanvasOf(labelRect),
-            labelRect,
-            "ui-02-button-labels-eye"
-        );
+        yield return DrawnOrRecordOnly(labelRect, "ui-02-button-labels-eye");
         yield return ShotAt("ui-02-button-labels", CentreOf(prompt.transform.parent));
         var fails = new List<string>();
         if (d > 0.2f)
@@ -1137,7 +1133,7 @@ internal sealed partial class SelfTestRunner
                 : rope.transform.position;
         float d = Vector3.Distance(drawn, HeldItem().Center());
         var gauge = box as RectTransform;
-        yield return DrawnOrRecordOnly(RootCanvasOf(gauge), gauge, "ui-04-rope-gauge-eye");
+        yield return DrawnOrRecordOnly(gauge, "ui-04-rope-gauge-eye");
         yield return ShotAt("ui-04-rope-gauge", drawn);
         var fails = new List<string>();
         string read = "";
@@ -1323,12 +1319,10 @@ internal sealed partial class SelfTestRunner
             if (Mathf.Abs(at15 / Mathf.Max(at1, 1e-4f) - 1.5f) > 0.08f)
                 fails.Add(F($"{what} {at1:0.00} deg at 1 but {at15:0.00} deg at 1.5"));
         }
-        yield return DrawnOrRecordOnly(
-            RootCanvasOf(nameText),
-            nameText.rectTransform,
-            "vr-240-text-scale-eye"
-        );
         yield return ShotAt("vr-240-text-scale", world.Center());
+        // The Apple fell while the refusal's label came up: back on the ray, so the prompt stays for the proof.
+        yield return HoverOnHeadRay(world, head);
+        yield return DrawnOrRecordOnly(nameText.rectTransform, "vr-240-text-scale-eye");
         Conclude(
             fails,
             new List<string>
@@ -1412,12 +1406,6 @@ internal sealed partial class SelfTestRunner
             || drawn > PromptOcclusion.DimAlpha + 0.05f
         )
             fails.Add(F($"prompt behind terrain still at {dimmed:0.00} (name {drawn:0.00})"));
-        var labelRect = label as RectTransform;
-        yield return DrawnOrRecordOnly(
-            RootCanvasOf(labelRect),
-            labelRect,
-            "vr-242-prompt-occlusion-eye"
-        );
         yield return ShotAt("vr-242-prompt-occlusion", world.Center());
         Object.Destroy(slab);
         yield return null;
@@ -1431,6 +1419,8 @@ internal sealed partial class SelfTestRunner
         notes.Add(F($"in the open: {open:0.00}"));
         if (open < 0.95f)
             fails.Add(F($"prompt stayed at {open:0.00} with nothing in the way"));
+        // Dimmed to 30 % it can move no pixel far enough to tell, so its pixels are read here, in the open.
+        yield return DrawnOrRecordOnly(label as RectTransform, "vr-242-prompt-occlusion-eye");
         Conclude(fails, notes);
     }
 
