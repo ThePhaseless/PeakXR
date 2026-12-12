@@ -4975,11 +4975,14 @@ internal sealed partial class SelfTestRunner
             yield break;
         // In the zone by the item's own nearest point, or by the host's body keeping it with its place at the mouth
         // (HandOver.HeldOffAtSpot): mp-check reads the second as UNTESTED, since #112 asks for the first. Past the stay
-        // radius only the keep holds the zone (SocialHands.UpdateFeed), so the gap alone decides: dwellKept, read a
-        // frame later, could miss a keep and turn an untested refusal into a pass.
-        bool keptOnly = dwellGap > Social.SocialHands.FeedExitRadius;
+        // radius only the keep holds the zone (SocialHands.UpdateFeed), so the gap decides there: dwellKept, read a
+        // frame later, could miss a keep. Kept and past the entry radius is the keep too, as the stay also needs the
+        // front cone (FrontKeepDegrees); both err to UNTESTED, never to a pass.
+        bool keptOnly =
+            dwellGap > Social.SocialHands.FeedExitRadius
+            || (dwellKept && dwellGap > Social.SocialHands.FeedRadius);
         var restCue = F(
-            $"dwell CantUse {(keptOnly ? "with the host's body keeping the item off" : "in the zone")} (item {dwellGap:0.00} m from the mouth, its place {GapNote(dwellPlace)}, held back by the host {dwellKept}): {cueNote}"
+            $"dwell CantUse {(keptOnly ? "with the host's body keeping the item off" : "in the zone")} (item {dwellGap:0.00} m from the mouth, its place {GapNote(dwellPlace)}, the host keeping it a frame later {dwellKept}): {cueNote}"
         );
         // The squeeze is the other try: buzzed on each press, wherever the body kept the item (HandOver.Step at
         // the mouth, the item's own refusal beside it).
