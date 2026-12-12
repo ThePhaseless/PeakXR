@@ -1941,7 +1941,7 @@ public class StanceWalkTests
     public void AHeadThatNeverStops_EndsTheSettleInTime_WithNoMorePushes(float hz)
     {
         // A head that sways 0.15 m across at 0.5 m/s never holds: the settle lets go within SettleMax and the still
-        // time, and the walk waits its own delay as any new debt does.
+        // time, and the leftover inside Start rests, or the warning would tick for it once the head stopped.
         var r = new RoomWalker(hz);
         r.MoveUntilSettle(StepSpeed);
         var sway = new Vector2(0f, 0.5f);
@@ -1950,9 +1950,36 @@ public class StanceWalkTests
             r.Move(i % 2 == 0 ? -sway : sway, 0.3f);
         float bound = r.Walk.SettleMax + r.Walk.StillSeconds + 2f / hz;
         Assert.True(r.LongestSettle <= bound, $"settled {r.LongestSettle:0.00} s");
-        Assert.True(r.Walk.MovedOn, $"{r.Walk.State}, rested {r.Walk.Rested}, {r.Pushes} pushes");
         Assert.False(r.Walk.Walking);
+        Assert.True(r.Walk.Rested, $"{r.Walk.State}, {r.Debt}");
         Assert.Equal(1, r.Pushes);
+        r.Hold(10f);
+        Assert.Equal(1, r.Pushes);
+        Assert.Equal(0, r.Ticks);
+    }
+
+    [Theory]
+    [MemberData(nameof(SettleRates))]
+    public void AHeadThatStepsOff_WithBothPushesSpent_WaitsADelay_ThenIsWalked(float hz)
+    {
+        // Past Start with no push left, after the head moved: not a walk that failed, so never Exhausted.
+        var r = new RoomWalker(hz);
+        r.MoveUntilSettle(StepSpeed);
+        r.Move(StepSpeed, 0.15f);
+        for (int i = 0; i < 1000 && !(r.Pushes == 2 && r.Walk.State == StanceWalkPhase.Settle); i++)
+            r.Step();
+        Assert.Equal(2, r.Pushes);
+        // To 0.25 m off, wherever the second push left the body.
+        float aside = MathF.Sqrt(0.0625f - r.Debt.X * r.Debt.X);
+        r.Move(new Vector2(0f, 0.6f), aside / 0.6f);
+        r.Hold(0.8f);
+        Assert.True(r.Walk.MovedOn, $"{r.Walk.State}, {r.Debt}");
+        Assert.False(r.EverBlocked);
+        Assert.Equal(2, r.Pushes);
+        r.Hold(5f);
+        Assert.Equal(2, r.Walks);
+        Assert.False(r.EverBlocked);
+        Assert.True(r.Walk.Rested, $"{r.Walk.State}, {r.Debt}");
     }
 
     [Theory]
@@ -2043,9 +2070,11 @@ public class StanceWalkTests
         // As LocomotionInput drives it: the settle's reference turns about the body point, which has moved since the push.
         var r = new RoomWalker(hz);
         r.MoveUntilSettle(StepSpeed);
-        for (int i = 0; i < 200 && r.Walk.SettleBodyPoint.Length() < 0.03f; i++)
-            r.Step();
+        // A speed the body never travels: a reference turned about the velocity's integral would land elsewhere.
+        r.FalseSpeed = new Vector2(0.2f, 0f);
+        r.Hold(0.5f);
         var w = r.Walk;
+        Assert.True(w.SettleBodyPoint.Length() > 0.03f, $"{w.SettleBodyPoint}");
         Assert.Equal(StanceWalkPhase.Settle, w.State);
         Assert.Equal(0, w.SettleAnchors);
         r.Snap(90f);

@@ -308,7 +308,8 @@ public sealed class StanceHoldBody
 /// a push begins); past it the same walk pushes again without another delay (I3), and after <see cref="MaxPushes"/>
 /// pushes a leftover inside Start rests too. A view that moves on during the settle restarts its still time, so the
 /// walk is judged once the head holds too (#123; past <see cref="AtOnce"/> a new walk begins at once); one still
-/// moving at <see cref="SettleMax"/> ends the walk (<see cref="MovedOn"/>). A push with no headway stalls (<see cref="StanceBlock.Stalled"/>);
+/// moving at <see cref="SettleMax"/> ends the walk, resting inside Start and waiting its delay past it. A push with no
+/// headway stalls (<see cref="StanceBlock.Stalled"/>);
 /// <see cref="MaxPushes"/> pushes that leave the body past Start exhaust the walk
 /// (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167). A push
 /// within <see cref="SlideBound"/> reaches peers as a slide, one past it as a step (<see cref="PushStepped"/>, #50).
@@ -401,9 +402,9 @@ public sealed class StanceWalk
 
     /// <summary>Longest settle (s): a body whose speed keeps swaying (run 10 t289.4-291.1: 0.06-0.26 m/s standing,
     /// a walk that never ended) is judged anyway. Also how long a settle follows a moving view: a head slower than
-    /// <see cref="HoldBand"/> a <see cref="StillSeconds"/> is judged as it moves, and one that fast walks 0.25 m in this
-    /// time, past <see cref="Start"/>, which walks it on its own. So one still moving inside the band here only sways,
-    /// and no push chases it.</summary>
+    /// <see cref="HoldBand"/> a <see cref="StillSeconds"/> is judged as it moves, and one that fast goes 0.25 m in this
+    /// time, so a step has stopped or left <see cref="Start"/> by then. One still moving inside it sways, and no push
+    /// chases it.</summary>
     public float SettleMax = 1.5f;
 
     /// <summary>How fast (a second) the game eases its move input toward the stick: movementTurnSpeed
@@ -571,9 +572,9 @@ public sealed class StanceWalk
     /// <summary>The debt's smoothed speed (m/s), the one the step warning and the hold's speed rule read.</summary>
     public float DebtSpeed => _debtSpeed;
 
-    /// <summary>The last walk ended unjudged: the view was still moving at <see cref="SettleMax"/>, or had moved on
-    /// with the debt past <see cref="Start"/> and no push left. For the trace; cleared when the walk next changes phase
-    /// or is halted.</summary>
+    /// <summary>The last walk ended with no rest and the debt past <see cref="Start"/>, which waits its own delay: the
+    /// view was still moving at <see cref="SettleMax"/>, or had moved on with no push left. For the trace; cleared when
+    /// the walk next changes phase or is halted.</summary>
     public bool MovedOn { get; private set; }
 
     /// <summary>Times the current or last settle restarted its still time because the view moved more than
@@ -803,9 +804,10 @@ public sealed class StanceWalk
                     if (SettleView.Length() > HoldBand)
                     {
                         // The head moved on, not the body back: the walk is judged once it holds too (#123: ended
-                        // here, a step left 0.09-0.145 m inside Start that nothing walked).
+                        // here, a step left 0.09-0.145 m inside Start that nothing walked). One that never holds is let
+                        // go at the max, with no push after it: inside Start the leftover rests, so nothing warns of it.
                         if (PhaseSeconds >= SettleMax)
-                            return MoveOn(debt);
+                            return dist <= Start ? Rest(debt, closed: false) : MoveOn(debt);
                         AnchorSettle(debt);
                         SettleAnchors++;
                         _stallFor = 0f;
@@ -1096,6 +1098,7 @@ public sealed class StanceWalk
             return;
         }
         Enter(StanceWalkPhase.Settle);
+        SettleAnchors = 0;
         _placed = true;
     }
 
