@@ -1,0 +1,151 @@
+diff --git a/src/xrt/drivers/remote/r_device.c b/src/xrt/drivers/remote/r_device.c
+index 72c05d9..0635ad6 100644
+--- a/src/xrt/drivers/remote/r_device.c
++++ b/src/xrt/drivers/remote/r_device.c
+@@ -22,6 +22,7 @@
+ #include "util/u_hand_simulation.h"
+ 
+ #include <stdio.h>
++#include <time.h>
+ 
+ 
+ /*
+@@ -177,6 +178,23 @@ r_device_get_hand_tracking(struct xrt_device *xdev,
+ 	return XRT_SUCCESS;
+ }
+ 
++static xrt_result_t
++r_device_set_output(struct xrt_device *xdev, enum xrt_output_name name, const struct xrt_output_value *value)
++{
++	struct r_device *rd = r_device(xdev);
++
++	if (value->type == XRT_OUTPUT_VALUE_TYPE_VIBRATION) {
++		struct timespec ts;
++		clock_gettime(CLOCK_REALTIME, &ts);
++		// One line per pulse, for the test that checks what reached the controller.
++		fprintf(stderr, "haptic %s %lld.%06ld %g %g %g\n", rd->is_left ? "left" : "right", (long long)ts.tv_sec,
++		        ts.tv_nsec / 1000, value->vibration.duration_ns / 1e9, value->vibration.frequency,
++		        value->vibration.amplitude);
++	}
++
++	return XRT_SUCCESS;
++}
++
+ /*!
+  * @public @memberof r_device
+  */
+@@ -193,6 +211,7 @@ r_device_create(struct r_hub *r, bool is_left)
+ 	// Setup the basics.
+ 	u_device_populate_function_pointers(&rd->base, r_device_get_tracked_pose, r_device_destroy);
+ 	rd->base.update_inputs = r_device_update_inputs;
++	rd->base.set_output = r_device_set_output;
+ 	rd->base.get_hand_tracking = r_device_get_hand_tracking;
+ 	rd->base.tracking_origin = &r->origin;
+ 	rd->base.supported.orientation_tracking = true;
+diff --git a/src/xrt/drivers/remote/r_hmd.c b/src/xrt/drivers/remote/r_hmd.c
+index 8b17013..f01252d 100644
+--- a/src/xrt/drivers/remote/r_hmd.c
++++ b/src/xrt/drivers/remote/r_hmd.c
+@@ -66,6 +66,13 @@ r_hmd_get_tracked_pose(struct xrt_device *xdev,
+ 
+ 	switch (name) {
+ 	case XRT_INPUT_GENERIC_HEAD_POSE: copy_head_center_to_relation(rh, out_relation); break;
++	case XRT_INPUT_GENERIC_EYE_GAZE_POSE:
++		copy_head_center_to_relation(rh, out_relation);
++		math_quat_rotate(&out_relation->pose.orientation, &rh->r->latest.gaze, &out_relation->pose.orientation);
++		if (!rh->r->latest.gaze_active) {
++			out_relation->relation_flags = 0;
++		}
++		break;
+ 	default:
+ 		U_LOG_XDEV_UNSUPPORTED_INPUT(&rh->base, u_log_get_global_level(), name);
+ 		return XRT_ERROR_INPUT_UNSUPPORTED;
+@@ -110,6 +117,20 @@ r_hmd_get_view_poses(struct xrt_device *xdev,
+ 	return XRT_SUCCESS;
+ }
+ 
++static xrt_result_t
++r_hmd_update_inputs(struct xrt_device *xdev)
++{
++	struct r_hmd *rh = r_hmd(xdev);
++
++	xdev->inputs[1].value.boolean = rh->r->latest.worn != 0;
++	xdev->inputs[2].active = rh->r->latest.gaze_active != 0;
++	for (uint32_t i = 0; i < xdev->input_count; i++) {
++		xdev->inputs[i].timestamp = os_monotonic_get_ns();
++	}
++
++	return XRT_SUCCESS;
++}
++
+ /*!
+  * @public @memberof r_hmd
+  */
+@@ -118,7 +139,7 @@ r_hmd_create(struct r_hub *r)
+ {
+ 	// Allocate.
+ 	const enum u_device_alloc_flags flags = U_DEVICE_ALLOC_HMD;
+-	const uint32_t input_count = 1;
++	const uint32_t input_count = 3;
+ 	const uint32_t output_count = 0;
+ 	struct r_hmd *rh = U_DEVICE_ALLOCATE( //
+ 	    struct r_hmd, flags, input_count, output_count);
+@@ -126,6 +147,7 @@ r_hmd_create(struct r_hub *r)
+ 	// Setup the basics.
+ 	u_device_populate_function_pointers(&rh->base, r_hmd_get_tracked_pose, r_hmd_destroy);
+ 	rh->base.get_view_poses = r_hmd_get_view_poses;
++	rh->base.update_inputs = r_hmd_update_inputs;
+ 	rh->base.tracking_origin = &r->origin;
+ 	rh->base.supported.orientation_tracking = true;
+ 	rh->base.supported.position_tracking = true;
+@@ -134,6 +156,11 @@ r_hmd_create(struct r_hub *r)
+ 	rh->base.device_type = XRT_DEVICE_TYPE_HMD;
+ 	rh->base.inputs[0].name = XRT_INPUT_GENERIC_HEAD_POSE;
+ 	rh->base.inputs[0].active = true;
++	rh->base.inputs[1].name = XRT_INPUT_GENERIC_HEAD_DETECT;
++	rh->base.inputs[1].active = true;
++	rh->base.inputs[2].name = XRT_INPUT_GENERIC_EYE_GAZE_POSE;
++	rh->base.supported.presence = true;
++	rh->base.supported.eye_gaze = true;
+ 	rh->base.hmd->view_count = r->view_count;
+ 	rh->r = r;
+ 
+diff --git a/src/xrt/drivers/remote/r_hub.c b/src/xrt/drivers/remote/r_hub.c
+index 91f7aee..a5643f4 100644
+--- a/src/xrt/drivers/remote/r_hub.c
++++ b/src/xrt/drivers/remote/r_hub.c
+@@ -448,6 +448,8 @@ r_create_devices(uint16_t port,
+ 	r->reset.right.pose.position.y = 1.3f;
+ 	r->reset.right.pose.position.z = -0.5f;
+ 	r->reset.right.pose.orientation.w = 1.0f;
++	r->reset.gaze.w = 1.0f;
++	r->reset.worn = 1;
+ 	r->latest = r->reset;
+ 	r->rc.log_level = debug_get_log_option_remote_log();
+ 	r->gui.hmd = true;
+@@ -494,6 +496,7 @@ r_create_devices(uint16_t port,
+ 	r->base.static_xdevs[r->base.static_xdev_count++] = right;
+ 
+ 	r->base.static_roles.head = head;
++	r->base.static_roles.eyes = head;
+ 	r->base.static_roles.hand_tracking.conforming.left = left;
+ 	r->base.static_roles.hand_tracking.conforming.right = right;
+ 
+diff --git a/src/xrt/drivers/remote/r_interface.h b/src/xrt/drivers/remote/r_interface.h
+index 7cd95b8..e8bac48 100644
+--- a/src/xrt/drivers/remote/r_interface.h
++++ b/src/xrt/drivers/remote/r_interface.h
+@@ -143,6 +143,13 @@ struct r_remote_data
+ 	struct r_head_data head;
+ 
+ 	struct r_remote_controller_data left, right;
++
++	//! Where the eyes look, relative to the head.
++	struct xrt_quat gaze;
++	//! Is the gaze tracked?
++	uint32_t gaze_active;
++	//! Is the headset worn (proximity sensor)?
++	uint32_t worn;
+ };
+ 
+ /*!
