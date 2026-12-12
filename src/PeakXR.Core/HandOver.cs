@@ -132,6 +132,22 @@ public enum HandOverState : byte
     Refused,
 }
 
+/// <summary>Which rule refused an item a friend cannot take this frame (<see cref="HandOver.RefusedBy"/>): the MP
+/// self-test must tell the mouth dwell's refusal from the near band's and a squeeze's (#112).</summary>
+public enum HandOverRefusal : byte
+{
+    None,
+
+    /// <summary>Rested just short of the zone (<c>NearStep</c>).</summary>
+    Near,
+
+    /// <summary>Rested in the zone for the dwell.</summary>
+    Dwell,
+
+    /// <summary>The trigger pressed in the zone.</summary>
+    Squeeze,
+}
+
 /// <summary>
 /// One visit of a held item to a friend's mouth or chest, for the log line as it ends: how long each condition of the
 /// dwell was closed and what was said, so a visit that stayed silent says why (#112).
@@ -151,7 +167,10 @@ public sealed class HandOverVisit
         standing;
     private float nearest = float.PositiveInfinity;
     private float nearestPlace = float.PositiveInfinity;
-    private int refusals;
+    private int refusals,
+        nearRefusals,
+        dwellRefusals,
+        squeezeRefusals;
     private bool applied;
 
     public bool Open { get; private set; }
@@ -168,7 +187,8 @@ public sealed class HandOverVisit
         float placeGap,
         float gap,
         bool looking,
-        float dt
+        float dt,
+        HandOverRefusal refusedBy = HandOverRefusal.None
     )
     {
         Open = true;
@@ -185,6 +205,9 @@ public sealed class HandOverVisit
         ring += state == HandOverState.Hint ? dt : 0f;
         standing += state == HandOverState.Refused ? dt : 0f;
         refusals += state == HandOverState.Refuse ? 1 : 0;
+        nearRefusals += refusedBy == HandOverRefusal.Near ? 1 : 0;
+        dwellRefusals += refusedBy == HandOverRefusal.Dwell ? 1 : 0;
+        squeezeRefusals += refusedBy == HandOverRefusal.Squeeze ? 1 : 0;
         applied |= state == HandOverState.Apply;
         nearest = Math.Min(nearest, gap);
         nearestPlace = Math.Min(nearestPlace, placeGap);
@@ -194,12 +217,12 @@ public sealed class HandOverVisit
     public string End()
     {
         string line = FormattableString.Invariant(
-            $"{seconds:0.00} s, {zone:0.00} s in the zone, nearest {nearest:0.00} m, its place {nearestPlace:0.00} m; closed for: hand moving {handMoving:0.00} s, feeder {feederMoving:0.00} s, friend {friendMoving:0.00} s, place off {placeOff:0.00} s, not looking {notLooking:0.00} s, own slot {ownSlot:0.00} s, trigger {trigger:0.00} s; said: ring {ring:0.00} s, refused {refusals} time(s), refusal standing {standing:0.00} s, applied {applied}"
+            $"{seconds:0.00} s, {zone:0.00} s in the zone, nearest {nearest:0.00} m, its place {nearestPlace:0.00} m; closed for: hand moving {handMoving:0.00} s, feeder {feederMoving:0.00} s, friend {friendMoving:0.00} s, place off {placeOff:0.00} s, not looking {notLooking:0.00} s, own slot {ownSlot:0.00} s, trigger {trigger:0.00} s; said: ring {ring:0.00} s, refused {refusals} time(s) (near {nearRefusals}, dwell {dwellRefusals}, squeeze {squeezeRefusals}), refusal standing {standing:0.00} s, applied {applied}"
         );
         seconds = zone = handMoving = feederMoving = friendMoving = 0f;
         placeOff = notLooking = ownSlot = trigger = ring = standing = 0f;
         nearest = nearestPlace = float.PositiveInfinity;
-        refusals = 0;
+        refusals = nearRefusals = dwellRefusals = squeezeRefusals = 0;
         applied = false;
         Open = false;
         return line;
@@ -220,6 +243,9 @@ public sealed class HandOver
 
     /// <summary>The trigger is the hand-over's this frame: the caller keeps it from the item's primary use.</summary>
     public bool SuppressPrimary { get; private set; }
+
+    /// <summary>Which rule gave this frame's <see cref="HandOverState.Refuse"/>, None on any other frame.</summary>
+    public HandOverRefusal RefusedBy { get; private set; }
 
     /// <summary>Seconds an applying hand may wobble out of the zone, trigger still held, before the hand-over ends
     /// (MP run 15: a frame's wobble past the mouth ended the feed for good, the trigger never re-armed).</summary>
@@ -320,6 +346,7 @@ public sealed class HandOver
         bool looking = true
     )
     {
+        RefusedBy = HandOverRefusal.None;
         if (!inZone && applying && usable && (trigger || dwelt) && (outFor += dt) < Grace)
             return HandOverState.Apply;
         outFor = 0f;
@@ -366,6 +393,7 @@ public sealed class HandOver
         if (!looking)
             return HandOverState.None;
         nearRefused = true;
+        RefusedBy = HandOverRefusal.Near;
         return HandOverState.Refuse;
     }
 
@@ -391,6 +419,7 @@ public sealed class HandOver
         if (dwelt)
             return HandOverState.Refused;
         dwelt = true;
+        RefusedBy = HandOverRefusal.Dwell;
         return HandOverState.Refuse;
     }
 
@@ -412,6 +441,7 @@ public sealed class HandOver
         if (refused)
             return HandOverState.None;
         refused = true;
+        RefusedBy = HandOverRefusal.Squeeze;
         return HandOverState.Refuse;
     }
 

@@ -358,7 +358,11 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       # holds the end of the feed step before it (GetFedItemRPC and Consume arrive about 0.1 s after that checkpoint).
       (if any(after($y)[]; .name == "SendFeedDataRPC" and .on == $x.item)
        then "FAIL feed-refuse: B got a feed RPC for the refused \($x.item)"
-       else "PASS feed-refuse: B got no feed RPC for the refused \($x.item)" end)
+       else "PASS feed-refuse: B got no feed RPC for the refused \($x.item)" end),
+      # #112 asks for the dwell refusal with the item itself in the zone; one with the body of B keeping it off proves less.
+      (if ($x.note // "") | test("dwell CantUse with the host.s body keeping the item off")
+       then "UNTESTED feed-refuse: the dwell refused only with the body of B keeping the item off: \($x.note)"
+       else empty end)
     elif $x.name == "feed-dagger-dwell" then
       # Nothing else in this window feeds (after vr.593 and the pack-off), and A drops the dagger before its checkpoint,
       # so any feed RPC here is from the dagger.

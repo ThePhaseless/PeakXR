@@ -1516,8 +1516,11 @@ internal sealed class SocialHands : IGripExtension
             placeGap - grow,
             nearGap,
             looking,
-            Time.unscaledDeltaTime // the visit's times, on the hand-over's clock
+            Time.unscaledDeltaTime, // the visit's times, on the hand-over's clock
+            handOver.RefusedBy
         );
+        if (handOver.RefusedBy != HandOverRefusal.None)
+            feedRefusals[(int)handOver.RefusedBy]++;
         if (!inZone && state == HandOverState.Apply)
             feedCandidate = who;
         if (usable && (inZone || state == HandOverState.Apply))
@@ -1580,6 +1583,11 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>The mouth or chest dwell finished this visit (self-test #224).</summary>
     internal bool FeedDwellReached => handOver.DwellReached;
+
+    /// <summary>Refusals so far, by the rule that gave them (<see cref="HandOver.RefusedBy"/>). Never reset: the self-test compares two readings (#112).</summary>
+    private readonly int[] feedRefusals = new int[4];
+
+    internal int FeedRefusals(HandOverRefusal by) => feedRefusals[(int)by];
 
     /// <summary><paramref name="friend"/>'s body keeps the item in the hand with its controller at their mouth or chest
     /// (<see cref="HandOver.HeldOffAtSpot"/>), from within <paramref name="degrees"/> of their front at the mouth: judged

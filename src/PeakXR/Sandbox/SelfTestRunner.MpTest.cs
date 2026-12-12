@@ -4811,10 +4811,23 @@ internal sealed partial class SelfTestRunner
         // the look 60 deg down (MP run 17).
         LookAtPoint(Mouth());
         // A hand-over (HandOver): resting at the mouth with the trigger up is the try, as with food (issue #14), so
-        // after the mouth dwell it is refused with no squeeze. Until then a cue may still be the near band's, on a new
-        // visit (the walk back can end the last), so only one from inside the zone counts as the mouth's.
-        float mark = CueMark();
-        bool inZoneYet = false;
+        // after the mouth dwell it is refused with no squeeze. Only the dwell's own refusal proves that (#112): a near
+        // band's on a new visit (the walk back can end the last) or a ring still standing does not. The product's zone
+        // also counts a friend's body keeping the item with its place at the mouth (HandOver.HeldOffAtSpot), so the
+        // step reads which rule refused (SocialHands.FeedRefusals), not its own measure of the zone.
+        Affordance.ResetGate();
+        float prevMark = CueMark();
+        var social = Social.SocialHands.Instance;
+        int dwellBefore = social.FeedRefusals(HandOverRefusal.Dwell);
+        int nearBefore = social.FeedRefusals(HandOverRefusal.Near);
+        int nearSeen = nearBefore;
+        float nearAt = float.NegativeInfinity;
+        // The buzz counts from the frame before the dwell's refusal was seen, and past a near band's buzz triple
+        // (0.17 s) just before it, so the near band's pulses cannot stand in for it.
+        float dwellMark = -1f;
+        float dwellGap = 0f;
+        float dwellPlace = 0f;
+        bool dwellKept = false;
         bool mouthCue = false;
         float end = Now + 8f;
         float best = float.MaxValue;
@@ -4827,19 +4840,25 @@ internal sealed partial class SelfTestRunner
         var standAt = c.Center;
         float shortMax = 0f;
         var driver = AvatarPoseDriver.Of(c);
-        var social = Social.SocialHands.Instance;
         while (Now < end && item != null && HeldItem() == item)
         {
-            // The zone's own measure (SocialHands.UpdateFeed): the item's nearest point, as feed counts it.
+            // The item's nearest point from the mouth, for the note (SocialHands.UpdateFeed's measure).
             float gapNow = Social.SocialHands.FeedGap(item, Mouth());
             best = Mathf.Min(best, gapNow);
             bool inZone = gapNow <= Social.SocialHands.FeedRadius;
-            if (inZone && !inZoneYet)
+            if (social.FeedRefusals(HandOverRefusal.Near) != nearSeen)
             {
-                inZoneYet = true;
-                // The near band's cue a moment ago must not swallow the mouth's in the rate limit.
+                nearSeen = social.FeedRefusals(HandOverRefusal.Near);
+                nearAt = CueMark();
+                // The near band's cue a moment ago must not swallow the mouth's in the rate limit (DenyGate).
                 Affordance.ResetGate();
-                mark = CueMark();
+            }
+            if (dwellMark < 0f && social.FeedRefusals(HandOverRefusal.Dwell) > dwellBefore)
+            {
+                dwellMark = Mathf.Max(prevMark, nearAt + 0.2f);
+                dwellGap = gapNow;
+                dwellPlace = Social.SocialHands.FeedPlaceGap(item, Mouth());
+                dwellKept = driver != null && driver.HeldBackBody == host;
             }
             atMouth = inZone ? atMouth + Time.unscaledDeltaTime : atMouth;
             if (inZone)
@@ -4864,35 +4883,47 @@ internal sealed partial class SelfTestRunner
                         .U()
                     : goal
             );
-            if (inZoneYet && CueLog.Capture.Buzzed(left, DenyReason.CantUse, mark, out _))
+            if (
+                dwellMark >= 0f
+                && CueLog.Capture.Buzzed(left, DenyReason.CantUse, dwellMark, out _)
+            )
             {
                 mouthCue = true;
                 break;
             }
-            // A refusal that stands is the answer too, with the item kept short of the zone: once the hand has had time
-            // to bring it in, there is nothing more to wait for.
-            if (!inZoneYet && standsFor >= 3f)
-                break;
+            prevMark = CueMark();
             yield return null;
         }
         string itemName = item != null ? item.name : "the item";
         string held = F(
             $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller"
         );
-        // Silence is the failure (#112): the mouth's own refusal, or the near band's still standing.
-        if (!mouthCue && standsFor <= 0f)
+        // Only the mouth dwell's own refusal passes (#112): a near band's, a standing ring or silence fails by name.
+        string counts = F(
+            $"refusals in the hold: near {social.FeedRefusals(HandOverRefusal.Near) - nearBefore}, dwell {social.FeedRefusals(HandOverRefusal.Dwell) - dwellBefore}; last hand-over state {social.FeedState}"
+        );
+        if (!mouthCue)
         {
-            Fail("nothing said while the item rested against the host: " + held);
+            Fail(
+                (
+                    dwellMark >= 0f
+                        ? "the mouth dwell refused the item but no CantUse buzz came: "
+                        : "no refusal from the mouth dwell while the item rested against the host: "
+                )
+                    + held
+                    + "; "
+                    + counts
+            );
             yield break;
         }
-        var restCue = mouthCue ? cueNote : "the near band's refusal still standing";
-        if (mouthCue)
-        {
-            yield return ExpectBuzz(left, DenyReason.CantUse, mark, 0.5f);
-            if (!stepOk)
-                yield break;
-            restCue = cueNote;
-        }
+        yield return ExpectBuzz(left, DenyReason.CantUse, dwellMark, 0.5f);
+        if (!stepOk)
+            yield break;
+        // In the zone by the item's own nearest point, or by the host's body keeping it with its place at the mouth
+        // (HandOver.HeldOffAtSpot): mp-check reads the second as UNTESTED, since #112 asks for the first.
+        var restCue = F(
+            $"dwell CantUse {(dwellGap <= Social.SocialHands.FeedRadius ? "in the zone" : "with the host's body keeping the item off")} (item {dwellGap:0.00} m from the mouth, its place {GapNote(dwellPlace)}, held back by the host {dwellKept}): {cueNote}"
+        );
         // The squeeze is the other try: buzzed on each press, wherever the body kept the item (HandOver.Step at
         // the mouth, the item's own refusal beside it).
         Affordance.ResetGate();
