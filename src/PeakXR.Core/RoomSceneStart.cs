@@ -19,6 +19,9 @@ public sealed class RoomSceneStart
     const double GiveUpSeconds = 60.0;
 
     bool open;
+
+    /// <summary>A start waits for the game's scene write: only then is a write worth naming.</summary>
+    public bool Open => open;
     double startedAt;
     int others;
 

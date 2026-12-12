@@ -29,7 +29,17 @@ public sealed class SceneStartFeature : Feature
     protected internal override void Install()
     {
         Patch(typeof(IslandLoad));
-        Patch(typeof(RoomWrite));
+        // Only the log needs it: without it the early write still goes out.
+        try
+        {
+            Patch(typeof(RoomWrite));
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning(
+                "[net.scene] room writes are not logged: " + e.GetBaseException().Message
+            );
+        }
     }
 
     private static readonly RoomSceneStart Start = new();
@@ -100,7 +110,7 @@ public sealed class SceneStartFeature : Feature
         {
             try
             {
-                if (writing || gameProperties == null)
+                if (writing || !Start.Open || gameProperties == null)
                     return;
                 var line = Start.Written(
                     string.Join(", ", gameProperties.Keys),
