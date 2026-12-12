@@ -90,6 +90,14 @@ py extract.py "$PEAK_DIR" ../../docs/research/hold-points.csv "${PEAKXR_MESH_DAT
 py surfaces.py --dump
 """
 
+[tasks.shots-check]
+description = "Rank a self-test run's screenshots for review (#334): mise run shots-check -- RUN [PREVIOUS ...]; needs uv"
+run = """
+set -e
+command -v uv >/dev/null || { echo "mise run shots-check: uv is not on PATH; it comes from your own mise config, not this repo's" >&2; exit 1; }
+uv run --no-project --with pillow==13.0.0 --with numpy==2.5.5 python -I tools/shots-check.py "$@"
+"""
+
 [tasks.compat-check]
 description = "Print game, Unity and XR deps versions; check patch targets against decomp/ (and decomp.prev/)"
 run = "bash tools/compat-check.sh"

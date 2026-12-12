@@ -987,6 +987,28 @@ Each image is a JPEG at quality 80, scaled down by a whole factor until its long
 
 A frame marked `faded` or `loadingRoom`, or a black one, shows a transition and proves nothing about the step. The `vr.05`, `vr.05b` and `vr.05c` shots are the exception: they show the loading space on purpose. A frame with a `veil` proves nothing about the step either. The witness hides every head-locked overlay (comfort vignette, wall cue, hazes, status rim, fade: every renderer under the rig head and the camera it matched) for its own render, so `veil` on a witness line only means the GUIManager effects were on, and a witness shot cannot show the status rim (#174); `vr.247`'s probe proves a mirror-like camera skips it. Shots can show Steam names on nameplates: keep them on the machine and never attach them to a public issue.
 
+### Reviewing the shots
+
+A full VR run writes about 2,600 images. After each one, rank them and have a person or an agent open the list (#334). It takes a few seconds:
+
+```
+mise run shots-check -- RUN/shots PREVIOUS/shots OLDER/shots
+```
+
+Each argument is a copy of a `PeakXR-selftest` folder; keep `PeakXR-selftest.log` in or next to the first, so a step without any shot is found too. Two previous runs are better than one (94 changed images instead of 220 in one full run), since spawns, weather and walks differ between any two. The script writes `shots-review.tsv` next to `RUN/shots`, worst first, and prints what has to be explained (exit 1): missing shots, and black or flat ones that neither the fade, the loading room nor a previous run accounts for. The list goes on with the shots of failed steps, shots the last run had and this one lacks, changed ones, SKIPs, witness shots whose body is hidden, and 15 % of the rest, a different share in each run (`--sample`).
+
+What it can see: on a copy of a full run, a blackened, a greyed and a deleted image were the only three lines to explain, and a swapped one came 11th of 95 changed. Three untouched full runs gave none to explain. What it cannot see: a missing hand or a small panel changes a picture less than the weather does. Those are the reviewer's part.
+
+The reviewer, for each line of the list from the top:
+
+1. Read the step's row in this file and what the tag names, and write down what the picture must show before opening it.
+2. Open `image`, and `previous` beside it for a changed one. A `faded`, `loadingRoom` or `veil` shot proves nothing about the step (above): mark it UNCLEAR unless the step is about the fade.
+3. Look for what no step measures: hands and held items present, attached and the right way round; the own head not in view; panels whole, upright, readable and not behind anything; nothing floating, doubled, stretched, pink or black; on the witness pair, the body standing on the ground in a pose a person can take.
+4. Write one line to `shots-verdicts.tsv` beside the list: `<image file name>`, `OK`, `WRONG` or `UNCLEAR`, and what is seen, not what the step said. A step that passed is no evidence for its picture.
+5. Search the issues for each WRONG, then comment on the known one or open a new one, in words: the images can show Steam names and stay on the machine.
+
+Split the list between agents by step, never by view, so one reader sees a step's whole set. Before trusting an agent's OK lines, test it: copy the run, paint a hand out of one eye shot, paint a panel over in a second and blacken a third, put them among 20 untouched images and give it those. It must call all three WRONG and at most one of the 20. Do it again when the model or these instructions change.
+
 ### Settings sweep and coverage
 
 A run sets every PeakXR setting to its default before the first step and puts back the tester's values at its end (#170 item 8), so a verdict never rests on one machine's choices. Then `set.<Section>` steps flip every setting off its default and back (#215), and the run ends with a line naming the settings it never set off default.
