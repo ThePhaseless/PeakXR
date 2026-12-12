@@ -1430,7 +1430,7 @@ internal sealed partial class SelfTestRunner
             out var view
         );
         var held = F(
-            $"; at the natural hold: hand bone {natural:0.000} m off the open outer edge's hand point, centre {near:0.000} m from the eyes, drawn at {HandBook.GuidebookScale(book):0.00} of its size{(guidebookMoved != null ? " (" + guidebookMoved + ")" : "")}{view}"
+            $"; at the natural hold: hand bone {natural:0.000} m off the open outer edge's hand point, centre {near:0.000} real m from the eyes (rig x{VRRig.Instance.Scale:0.000}), drawn at {HandBook.GuidebookScale(book):0.00} of its size{(guidebookMoved != null ? " (" + guidebookMoved + ")" : "")}{view}"
         );
         note(held);
         if (!(natural <= BookOnOpenEdge))
@@ -2077,15 +2077,16 @@ internal sealed partial class SelfTestRunner
         return t.TransformPoint(centre) + t.rotation * new Vector3(left ? -w : w, -v, 0f);
     }
 
-    /// <summary>The open Guidebook's live centre's distance from the eyes (<c>VRRig.Head</c>), metres: no nearer than
-    /// <c>BookPose.OpenNearest</c> (HandBook draws a smaller book for a hand held in).</summary>
+    /// <summary>The open Guidebook's live centre's distance from the eyes (<c>VRRig.Head</c>), real metres (world over
+    /// <c>VRRig.Scale</c>): no nearer than <c>BookPose.OpenNearest</c>, a reading distance (HandBook draws a smaller book
+    /// for a hand held in, #288).</summary>
     static float GuidebookCentreFromEyes(Guidebook book, ItemHoldInfo info) =>
         Vector3.Distance(
             book.bookTransform.TransformPoint(
                 info.BookCentreInBook(out var c) ? c : GuidebookPageCentre
             ),
             VRRig.Instance.Head.position
-        );
+        ) / VRRig.Instance.Scale;
 
     /// <summary>Most the open page's centre may come nearer the eyes than <c>BookPose.OpenNearest</c>, metres: the
     /// head and the hand move between the pose and the read.</summary>

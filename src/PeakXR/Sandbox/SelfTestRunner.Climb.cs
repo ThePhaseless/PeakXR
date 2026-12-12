@@ -3012,8 +3012,92 @@ internal sealed partial class SelfTestRunner
         {
             Note(note);
             yield return Slide();
+            if (stepOk)
+                yield return FallPress();
         }
         yield return LetGoAll(c);
+
+        // #129's suspected state: the arms dropped by a fall hand the aim to the physical piton (HandAim.HoldTarget
+        // needs ItemFrameOverridden), so the press, its cue and the game's cast all follow the piton on the limp hands.
+        // The cue must then name what that ray meets: its ring where the piton's ray meets terrain, or at the reach's end.
+        IEnumerator FallPress()
+        {
+            for (float until = Now + 0.4f; Now < until; )
+            {
+                AimHeldAt(rig, left, face);
+                yield return null;
+            }
+            // The hand stays where it is from here: AimHeldAt reads TryHeld, which follows the dropped piton.
+            OnRestore(() => c.photonView.RPC("RPCA_UnFall", RpcTarget.All));
+            c.photonView.RPC("RPCA_Fall", RpcTarget.All, 2f, 0f);
+            yield return WaitFor(
+                () => driver.ArmWeight <= 0f && !Interact.HandAim.HoldPoseOn(c),
+                1f
+            );
+            var drawn = c.refs.items.currentSelectedSlot;
+            bool spikeDrawn =
+                c.data.currentItem != null
+                && c.data.currentItem.TryGetComponent<ClimbingSpikeComponent>(out _)
+                && drawn.IsSome
+                && drawn.Value == selected.Value;
+            if (driver.ArmWeight > 0f || Interact.HandAim.HoldPoseOn(c) || !spikeDrawn)
+            {
+                Fail(
+                    F(
+                        $"fall: setup: 1 s into the fall arm weight {driver.ArmWeight:0.00}, hold pose {Interact.HandAim.HoldPoseOn(c)}, spike drawn {spikeDrawn} (slot {(drawn.IsSome ? drawn.Value : -1)}): "
+                    ) + stepNote
+                );
+                yield break;
+            }
+            int spikes = c.data.climbingSpikeCount;
+            int before = Affordance.Count;
+            StartCoroutine(TrackPressAim(rig, left, before));
+            Affordance.ResetGate();
+            Script(left).TriggerTouch = true;
+            Script(left).Trigger = 1f;
+            yield return Wait(0.6f);
+            Script(left).Trigger = 0f;
+            Script(left).TriggerTouch = false;
+            bool fallCast = Interact.Tools.SpikeHammer.Casting;
+            bool refused = Affordance.Count > before && Affordance.LastLeft == left;
+            var reason = Affordance.LastReason;
+            bool meets = Physics.Raycast(
+                pressFrom,
+                pressDir,
+                out var met,
+                range + 4f,
+                HelperFunctions.GetMask(HelperFunctions.LayerType.TerrainMap)
+            );
+            // SpikeCue's ring: the wall point when the ray meets terrain, else the reach's end along the ray.
+            var expected = meets ? met.point : pressFrom + pressDir * range;
+            float off = Vector3.Distance(Affordance.LastPosition, expected);
+            string detail = F(
+                $"; fall: hold pose {pressHoldPose}, arm weight {pressArmWeight:0.00}, control {c.data.currentRagdollControll:0.00}, falling {c.data.fallSeconds:0.00} s, press from {pressFrom} along {pressDir}, piton ray meets terrain {(meets ? met.distance : -1f):0.00} m (reach {range:0.00} m), refusal {(refused ? reason.ToString() : "none")} {off:0.00} m from where the ray put it, spikes {spikes} then {c.data.climbingSpikeCount}, cast {fallCast}"
+            );
+            // The slide's note (stepNote) goes on, as Note replaces it while the step passes.
+            string all = stepNote + detail;
+            if (pressHoldPose)
+                Fail("fall: the press aimed with the hold pose on, the arms not dropped" + all);
+            else if (fallCast || c.data.climbingSpikeCount != spikes)
+                Fail("fall: the refused press still cast or spent a spike" + all);
+            else if (!refused)
+                Fail("fall: the press gave no cue" + all);
+            // The slot rule (CantUse) or the reach (NoWall): any other refusal is not the spike's cue.
+            else if (reason != DenyReason.CantUse && reason != DenyReason.NoWall)
+                Fail("fall: the refusal is not the spike's own" + all);
+            else if (off > 0.3f)
+                Fail("fall: the refusal is not where the piton's ray put it" + all);
+            else
+                Note(all);
+            yield return WaitFor(() => driver.ArmWeight >= 1f, 6f);
+            if (stepOk && driver.ArmWeight < 1f)
+                Note(
+                    stepNote
+                        + F(
+                            $"; arms not back 6 s after the fall (arm weight {driver.ArmWeight:0.00})"
+                        )
+                );
+        }
 
         // #129's own stance: one shove along the wall, one raw press once the body slides at SlideSpeed or more.
         IEnumerator Slide()

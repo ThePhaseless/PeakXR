@@ -65,7 +65,9 @@ internal sealed partial class SelfTestRunner
     const float RocketFuseSettle = 1f;
 
     /// <summary>Largest torso tilt (degrees) in the fuse window: clean flat fuses peak at 5, and VR's own idle held
-    /// 8-9 (b15).</summary>
+    /// 8-9 (b15). Over the one-decimal runs (#300) flat read 5.0-5.2 (15 flights) and VR flights with no PeakXR push in
+    /// the fuse 4.0-5.4; every flight over 5.4 (6.0-6.3 on F) had the stance walk pushing the body in the fuse, which
+    /// <see cref="RocketRideMovedWhy"/> names, so the limit stays.</summary>
     const float RocketFuseTiltMax = 6f;
 
     /// <summary>Smallest tilt sway (max minus min, degrees) in the fuse window: the game's item idle sways clean flat
@@ -152,6 +154,13 @@ internal sealed partial class SelfTestRunner
 
         /// <summary>Seconds after the light <see cref="FuseTiltMax"/> was read; -1 when the window was empty.</summary>
         public float FuseTiltAt;
+
+        /// <summary>The largest movement input the game read (<c>c.input.movementInput</c>) from the light to
+        /// burn-out, the frames <see cref="AvatarPoseDriver.RocketRide"/> covers, and when (seconds after the light):
+        /// the script's sticks sit at zero, and the burn reads that input as steering torque
+        /// (CharacterMovement.cs:555-564), so anything here moved the body on the ride (#300).</summary>
+        public float RideMove;
+        public float RideMoveAt;
         public float Tilt;
         public float Rise;
     }
@@ -191,6 +200,8 @@ internal sealed partial class SelfTestRunner
             return "arms still tracked through the fuse or flight";
         if (carried)
             return "item still carried by the hand at ignition";
+        if (RocketRideMovedWhy(names, reads) is { } moved)
+            return moved;
         if (RocketStartsWhy(names, reads, rightHandOnly) is { } start)
             return start;
         if (thrown)
@@ -266,7 +277,9 @@ internal sealed partial class SelfTestRunner
         if (stepSkip != null || !stepOk)
             yield break;
         string nums = RocketFlightNotes(names, reads);
-        string why = RocketStartsWhy(names, reads, torchPrefab.rightHandOnly);
+        string why =
+            RocketRideMovedWhy(names, reads)
+            ?? RocketStartsWhy(names, reads, torchPrefab.rightHandOnly);
         int fuse = RocketFuseNotFlat(reads);
         if (why == null && fuse >= 0)
             why = names[fuse] + ": the flat fuse is outside the fuse constants";
@@ -303,6 +316,24 @@ internal sealed partial class SelfTestRunner
         {
             if (RocketStartWhy(reads[i], rightHandOnly) is { } why)
                 return names[i] + ": " + why;
+        }
+        return null;
+    }
+
+    /// <summary>The largest movement input that reached the game during the ride (#300).</summary>
+    const float RocketRideMoveMax = 0.01f;
+
+    /// <summary>The first flight whose ride read movement input over <see cref="RocketRideMoveMax"/> with the
+    /// script's sticks at zero, or null: PeakXR's stance walk pushed the body in the fuse (b48 q630lb: `Push: debt
+    /// 0.200 m` 1.9 s after the light, then the fuse tilt's 6.3 deg peak) and steered the burn (#300).</summary>
+    static string RocketRideMovedWhy(string[] names, RocketFlightRead[] reads)
+    {
+        for (int i = 0; i < reads.Length; i++)
+        {
+            if (reads[i].RideMove > RocketRideMoveMax)
+                return F(
+                    $"{names[i]}: movement input reached the game during the ride (max {reads[i].RideMove:0.00} at {reads[i].RideMoveAt:0.0} s after the light)"
+                );
         }
         return null;
     }
@@ -429,7 +460,7 @@ internal sealed partial class SelfTestRunner
 
     static string RocketFlightNote(string name, RocketFlightRead r) =>
         F(
-            $"{name}: heading {r.Heading:0} deg, {r.SeatOff:0.00} m off the hold before the wear, re-seated {r.Reseated}, lean at the light {r.LightBend:0} deg, fuse tilt {r.FuseTiltMin:0.0}-{r.FuseTiltMax:0.0} deg (max {r.FuseTiltAt:0.0} s after the light), arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back, hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg (pitch {r.EarlyPitch:0} roll {r.EarlyRoll:0}) rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
+            $"{name}: heading {r.Heading:0} deg, {r.SeatOff:0.00} m off the hold before the wear, re-seated {r.Reseated}, lean at the light {r.LightBend:0} deg, fuse tilt {r.FuseTiltMin:0.0}-{r.FuseTiltMax:0.0} deg (max {r.FuseTiltAt:0.0} s after the light), ride stick max {r.RideMove:0.00} at {r.RideMoveAt:0.0} s after the light, arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back, hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg (pitch {r.EarlyPitch:0} roll {r.EarlyRoll:0}) rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
         );
 
     /// <summary>
@@ -648,6 +679,13 @@ internal sealed partial class SelfTestRunner
                 Script(tl).Position = torchAt;
             bool firing = mv.rocketActive;
             float arm = driver != null ? driver.ArmWeight : 0f;
+            float moveIn = c.input != null ? c.input.movementInput.magnitude : 0f;
+            // The ride ends at burn-out (fired, no longer firing): the walk may come back after it.
+            if (moveIn > r.RideMove && !(fired && !firing))
+            {
+                r.RideMove = moveIn;
+                r.RideMoveAt = Now - lit;
+            }
             if (!firing && !fired)
             {
                 // Read every frame up to the thrust, so ignition keeps the pose the flight starts from: by the first
@@ -720,10 +758,9 @@ internal sealed partial class SelfTestRunner
             if (Now >= next)
             {
                 next = Now + 0.1f;
-                float input = c.input != null ? c.input.movementInput.magnitude : 0f;
                 log.Append(
                     F(
-                        $" | {Now - lit:0.0}s {(firing ? "fire" : mv.rocketLit ? "lit" : "off")} tilt {tilt:0} up {c.Center.y - y0:0.0} m arm {arm:0.00} hand {torso.InverseTransformDirection(hand.position - torso.position):0.00} pitch {pitch:0} roll {roll:0} mv {input:0.00}"
+                        $" | {Now - lit:0.0}s {(firing ? "fire" : mv.rocketLit ? "lit" : "off")} tilt {tilt:0} up {c.Center.y - y0:0.0} m arm {arm:0.00} hand {torso.InverseTransformDirection(hand.position - torso.position):0.00} pitch {pitch:0} roll {roll:0} mv {moveIn:0.00}"
                     )
                 );
                 if (driver != null)

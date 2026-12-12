@@ -15,8 +15,16 @@ namespace PeakXR.Sandbox;
 /// (no use block) the left read started at rest and the player turned skeleton.</summary>
 internal sealed partial class SelfTestRunner
 {
-    // Master 24b8542d's eye to nearest, metres, at vr.599's natural hold: vr.599's Measure (the enabled non-particle
-    // renderers' world bounds, the nearest point to VRRig.Head), rig run 11-master-cover of 2026-12-01.
+    // Master 24b8542d's eye to nearest, world metres at rig x1.031, at vr.599's natural hold: vr.599's Measure (the
+    // enabled non-particle renderers' world bounds, the nearest point to VRRig.Head), rig run 11-master-cover of
+    // 2026-12-01 (.claude/runs/2026-11-29-grip-hands-check/11-master-cover).
+
+    /// <summary>The rig scale (<c>VRRig.Scale</c>, world units per real metre) master's eye to nearest was read at: Auto
+    /// before the scout's eye was measured (11-master-cover LogOutput.log:206, `rig x1.031`). The natural hold places the
+    /// controller in real metres, so a full run's x0.911 (Auto 1.10 once 01c measures the scout) read 0.328 m world for
+    /// the closed Book of Bones in the right hand against 0.376 alone at x1.031: the same 0.36 real m (#288). Judged in
+    /// real metres, both sides divided by their rig scale.</summary>
+    const float MasterRigScale = 1.031f;
 
     /// <summary>Master's closed Book of Bones in the right hand.</summary>
     const float MasterBookOfBonesNearestRightClosed = 0.390f;
@@ -50,7 +58,7 @@ internal sealed partial class SelfTestRunner
     /// clause catches a book in the face (round 7: 0.007 m), not a centimetre of drift.</summary>
     const float BookNearestSlackClosed = 0.05f;
 
-    /// <summary>The least distance from either eye to any sample of the open Guidebook's page at rest, metres. Its
+    /// <summary>The least distance from either eye to any sample of the open Guidebook's page at rest, real metres. Its
     /// bounds box can contain the eye (run 7 read 0.000) while the page itself stands off it, so the page is judged by
     /// its own samples (Core <see cref="PageCover.NearestSample"/>) and the bounds only noted.</summary>
     const float GuidebookPageEyeClear = 0.15f;
@@ -178,8 +186,10 @@ internal sealed partial class SelfTestRunner
         bool page = open && held is Guidebook;
         if (page)
             yield return new WaitForEndOfFrame();
-        float nearest = EyeToNearest(held, rig);
-        float master = MasterBookNearest(held, left, open);
+        float world = EyeToNearest(held, rig);
+        // Real metres: the hold is placed in tracking space (#288).
+        float nearest = world / rig.Scale;
+        float master = MasterBookNearest(held, left, open) / MasterRigScale;
         float least = master - (open ? BookNearestSlack : BookNearestSlackClosed);
         string pageNote = "";
         string pageWhy = page ? GuidebookPageClear((Guidebook)held, rig, out pageNote) : null;
@@ -204,7 +214,7 @@ internal sealed partial class SelfTestRunner
         if (skeleton && c.data.isSkeleton)
             c.data.SetSkeleton(false);
         var line = F(
-            $"; at rest {state}: eye to nearest {nearest:0.000} m (master's {master:0.000}, {(page ? "noted" : F($"least {least:0.000}"))}){pageNote}, over {BookRestSeconds:0.0} s with every use reaching the game {started} use(s) started, using {inUse}, cast {cast:0.00}, skeleton {skeleton}"
+            $"; at rest {state}: eye to nearest {nearest:0.000} real m ({world:0.000} world at rig x{rig.Scale:0.000}; master's {master:0.000}, {(page ? "noted" : F($"least {least:0.000}"))}){pageNote}, over {BookRestSeconds:0.0} s with every use reaching the game {started} use(s) started, using {inUse}, cast {cast:0.00}, skeleton {skeleton}"
         );
         note(line);
         if (held == null)
@@ -243,23 +253,27 @@ internal sealed partial class SelfTestRunner
             eyeR = cam.GetStereoViewMatrix(Camera.StereoscopicEye.Right)
                 .inverse.MultiplyPoint(Vector3.zero);
         }
-        float centre = Vector3.Distance(head, (pageCorners[0] + pageCorners[2]) * 0.5f);
-        float l = PageCover.NearestSample(
-            eyeL.N(),
-            pageCorners[0].N(),
-            pageCorners[1].N(),
-            pageCorners[2].N(),
-            pageCorners[3].N()
-        );
-        float r = PageCover.NearestSample(
-            eyeR.N(),
-            pageCorners[0].N(),
-            pageCorners[1].N(),
-            pageCorners[2].N(),
-            pageCorners[3].N()
-        );
+        // Reading distances, so real metres (world over the rig scale, #288).
+        float real = rig.Scale;
+        float centre = Vector3.Distance(head, (pageCorners[0] + pageCorners[2]) * 0.5f) / real;
+        float l =
+            PageCover.NearestSample(
+                eyeL.N(),
+                pageCorners[0].N(),
+                pageCorners[1].N(),
+                pageCorners[2].N(),
+                pageCorners[3].N()
+            ) / real;
+        float r =
+            PageCover.NearestSample(
+                eyeR.N(),
+                pageCorners[0].N(),
+                pageCorners[1].N(),
+                pageCorners[2].N(),
+                pageCorners[3].N()
+            ) / real;
         note = F(
-            $"; page centre {centre:0.000} m from the eyes (least {BookPose.OpenNearest - OpenNearestSlack:0.000}), nearest page sample {l:0.000} m from the left eye and {r:0.000} from the right (least {GuidebookPageEyeClear:0.00})"
+            $"; page centre {centre:0.000} real m from the eyes (least {BookPose.OpenNearest - OpenNearestSlack:0.000}), nearest page sample {l:0.000} real m from the left eye and {r:0.000} from the right (least {GuidebookPageEyeClear:0.00}), rig x{real:0.000}"
         );
         if (!(centre >= BookPose.OpenNearest - OpenNearestSlack))
             return "the page centre came nearer the eyes than BookPose.OpenNearest";

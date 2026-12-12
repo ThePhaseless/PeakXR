@@ -628,6 +628,10 @@ internal static class LocomotionInput
         var data = c.data;
         // A warp places the body (respawns, segment jumps, scripted moves): nothing to walk, and the view goes with it.
         bool warped = c.warping || Time.time - c.timeLastWarped < WarpSettleSeconds;
+        // A body on a lit or burning rocket is not standing: the burn zeroes sinceGrounded every step
+        // (CharacterMovement.cs:547) and reads movementInput as steering torque (:555-564), and a walk in the fuse
+        // tilted the body (vr.630 F, #300).
+        bool ride = AvatarPoseDriver.RocketRide(c);
         bool standing =
             // A walking stride can leave the ground for a frame; that must not end a walk (and its settle), which
             // hands the walk's travel to the view.
@@ -639,7 +643,8 @@ internal static class LocomotionInput
             // fought that walk, and its stall's recenter fade moved the gripping hands (vr.54, run 54).
             && !PhysicalInteraction.Mantling
             && data.carrier == null
-            && !warped;
+            && !warped
+            && !ride;
         // Own travel needs no room-scale walk: I1 holds in both room-scale modes, so a look, pitch or lean
         // creep is absorbed with RoomScaleWalking off too. With it off no walk or coast exists, so only those windows open.
         bool canOwn = RigDriver.BodyAnchor != null && stickIdle && standing;
@@ -895,7 +900,8 @@ internal static class LocomotionInput
         bool stalled = Stance.Blocked && owed > leanLimit;
         if (!canFollow && stickIdle && HeadOffBody > LocomotionConfig.LeanRadius)
             HeadAwayFrames++;
-        WarnFar(c, canFollow, stickIdle, stalled);
+        // The ride's head-body gap is the game's camera takeover, nothing to come back to.
+        WarnFar(c, canFollow || ride, stickIdle, stalled);
         Fade.DrawnFade = UI.Common.FadeView.Alpha;
         if (Fade.Update(stalled || HeadOffBody > RecenterDistance, dt))
         {
