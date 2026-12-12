@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using PeakXR.Core;
 using PeakXR.VR;
@@ -88,6 +89,8 @@ internal static class Haptics
     )
     {
         var cfg = InteractConfig.Instance;
+        if (!cfg.Haptics && amplitude > 0f)
+            PulseTrace.Muted(left);
         if (!cfg.Haptics || amplitude <= 0f || !HapticScale.Plays(cfg.HapticDetail, priority))
             return false;
         try
@@ -118,8 +121,8 @@ internal static class Haptics
             }
             SentAt[(left ? 0 : 1) * ((int)HapticPriority.Alert + 1) + (int)priority] = now;
             float a = HapticScale.Felt(amplitude, cfg.HapticStrength);
-            // shortcut: a pulse superseded within its frame was already reported as delivered to cue capture;
-            // upgrade if a self-test counts runtime pulses per cue.
+            // shortcut: a pulse superseded within its frame was already reported as delivered to cue capture; the
+            // self-test's pulse log (PulseTrace.Out) holds the one that went out instead.
             if (Slots[left ? 0 : 1].Offer(priority, a, seconds, Time.frameCount))
                 Dropped++;
             if (!flushHooked)
@@ -145,6 +148,8 @@ internal static class Haptics
             if (!Slots[i].Take(frame, out float a, out float seconds))
                 continue;
             bool left = i == 0;
+            // Before the call: the runtime's own event for this pulse is never earlier.
+            double unix = PulseTrace.Out != null ? PulseTrace.Unix : 0;
             try
             {
                 bool openVR = VRSession.Running == VRRuntime.OpenVR && PeakXR.XR.OpenVRInput.Loaded;
@@ -167,6 +172,7 @@ internal static class Haptics
 #pragma warning disable S2486, S108, RCS1075 // haptics are a nicety; some runtimes throw from the legacy XR input path
             catch (Exception) { }
 #pragma warning restore S2486, S108, RCS1075
+            PulseTrace.Flushed(left, a, seconds, Slots[i].Priority, unix);
         }
     }
 }
@@ -192,6 +198,73 @@ internal static class PulseTrace
 
     /// <summary>The self-test run turns it on while it runs in VR.</summary>
     internal static bool On { get; set; }
+
+    /// <summary>The run's pulse log, one JSON line per pulse handed to the runtime, per pulse
+    /// <c>Interaction.Haptics</c> off withheld and per cue a step judged, for <c>tools/haptics-check.py</c> to compare
+    /// with the runtime's own haptic events (#327). Null outside a VR self-test.</summary>
+    internal static TextWriter Out { get; set; }
+
+    /// <summary>The running step, or the last one between steps.</summary>
+    internal static string Step { get; set; }
+
+    internal static double Unix => (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
+
+    /// <summary>A frame's pulse went to the runtime at <paramref name="unix"/>. <c>at</c> is the cue clock, which a
+    /// judged cue's line shares.</summary>
+    internal static void Flushed(
+        bool left,
+        float amplitude,
+        float seconds,
+        HapticPriority priority,
+        double unix
+    )
+    {
+        if (Out != null)
+            Write(
+                Line("sent", left, unix)
+                    .Num("at", Time.unscaledTime)
+                    .Num("amp", amplitude)
+                    .Num("sec", seconds)
+                    .Str("prio", priority.ToString())
+            );
+    }
+
+    /// <summary>A pulse withheld because vibration is off: the runtime must play nothing on that hand now.</summary>
+    internal static void Muted(bool left)
+    {
+        if (Out != null)
+            Write(Line("muted", left, Unix));
+    }
+
+    /// <summary>A step passed a cue on the capture's word that its pulse, asked for at <paramref name="at"/>, was
+    /// delivered.</summary>
+    internal static void Judged(bool left, string cue, float at)
+    {
+        if (Out != null)
+            Write(Line("judged", left, Unix).Num("at", at).Str("cue", cue));
+    }
+
+    private static JsonLine Line(string kind, bool left, double unix) =>
+        new JsonLine()
+            .Str("kind", kind)
+            .Str("step", Step)
+            .Str("hand", left ? "left" : "right")
+            .Num("unix", unix);
+
+    /// <summary>A failed write (a full disk) ends the log with one warning, never the haptics or the step: the check
+    /// then finds the later pulses missing from it.</summary>
+    private static void Write(JsonLine line)
+    {
+        try
+        {
+            Out.WriteLine(line.ToString());
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            Out = null;
+            Plugin.Log.LogWarning($"[selftest] pulse log stopped: {e.Message}");
+        }
+    }
 
     internal static void Add(
         float at,

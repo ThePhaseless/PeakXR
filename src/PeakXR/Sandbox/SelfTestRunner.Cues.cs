@@ -68,10 +68,14 @@ internal sealed partial class SelfTestRunner
         if (seen)
             yield return GlanceSettled(0.4f);
         if (!CueLog.Capture.Fired(left, reason, since, tint, out string why))
+        {
             Fail(
                 $"{reason} cue on the {(left ? "left" : "right")} hand within {within:0.0} s: {why}"
             );
-        else if (!seen)
+            yield break;
+        }
+        JudgedCue(left, reason);
+        if (!seen)
             cueNote = why + ", hand out of sight: sound and haptic carry it";
         else if (RingOutOfView(left, out var view) is { } outside)
             Fail($"{reason} cue on the {(left ? "left" : "right")} hand: {why}; {outside}");
@@ -139,7 +143,13 @@ internal sealed partial class SelfTestRunner
         while (!CueLog.Capture.Felt(left, feel, since, out _) && CueLog.Now < since + within)
             yield return null;
         if (CueLog.Capture.Felt(left, feel, since, out string why))
+        {
             cueNote = why;
+            // Cancel is sound-only: it has no pulse to look for.
+            var h = CueLog.Capture.Hand(left);
+            if (h.FeelAmplitude[(int)feel] > 0f && !Interact.Haptics.Muted)
+                Interact.PulseTrace.Judged(left, feel.ToString(), h.FeelAt[(int)feel]);
+        }
         else
             Fail($"{feel} on the {(left ? "left" : "right")} hand within {within:0.0} s: {why}");
     }
@@ -155,11 +165,23 @@ internal sealed partial class SelfTestRunner
         while (CueLog.Now < settle)
             yield return null;
         if (CueLog.Capture.Buzzed(left, reason, since, out string why))
+        {
             cueNote = why;
+            JudgedCue(left, reason);
+        }
         else
             Fail(
                 $"{reason} buzz on the {(left ? "left" : "right")} hand within {within:0.0} s: {why}"
             );
+    }
+
+    /// <summary>Logs a refusal cue the step passed on the capture's record, so <c>tools/haptics-check.py</c> can look
+    /// for its pulse at the runtime (#327). A muted one sent none.</summary>
+    static void JudgedCue(bool left, DenyReason reason)
+    {
+        var h = CueLog.Capture.Hand(left);
+        if (!h.Muted)
+            Interact.PulseTrace.Judged(left, reason.ToString(), h.PulseAt);
     }
 
     IEnumerator ExpectNoCue(bool left, float since, float within = 1f)

@@ -142,6 +142,9 @@ public struct HapticFrame
     private float amplitude;
     private float seconds;
 
+    /// <summary>The priority of the pulse the last <see cref="Take"/> returned (or of the pending one).</summary>
+    public readonly HapticPriority Priority => priority;
+
     /// <summary>Offers a pulse sent on <paramref name="now"/> (a frame count). Returns whether a pulse still due was
     /// lost: the pending one was replaced, or this one was lower and ignored.</summary>
     public bool Offer(HapticPriority p, float amp, float sec, int now)

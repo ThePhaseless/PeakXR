@@ -234,6 +234,8 @@ public class SteadyRumbleTests
         Assert.True(slot.Take(7, out float a, out float sec));
         Assert.Equal(0.3f, a);
         Assert.Equal(0.07f, sec);
+        // The pulse log names what went out, so a lost cue is not mistaken for background feel (#327).
+        Assert.Equal(HapticPriority.Alert, slot.Priority);
         Assert.False(slot.Take(7, out _, out _));
     }
 

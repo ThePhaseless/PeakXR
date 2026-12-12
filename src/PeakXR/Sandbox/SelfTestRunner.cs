@@ -105,7 +105,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     void OnDestroy()
     {
         VR.VRInput.TestOverride = null;
-        Interact.PulseTrace.On = false;
+        ClosePulseLog();
         SandboxActions.Forced = false;
         SelfTestEndGamePatch.Hold = false;
         SelfTestCampfirePatch.Hold = false;
@@ -137,7 +137,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         try
         {
             Directory.CreateDirectory(shotDir);
-            foreach (var pattern in new[] { "*.png", "*.jpg", ShotManifest.SinglePlayer })
+            foreach (var pattern in new[] { "*.png", "*.jpg", PulseLog, ShotManifest.SinglePlayer })
             foreach (var old in Directory.GetFiles(shotDir, pattern))
                 File.Delete(old);
             File.WriteAllText(logPath, Header() + "\n");
@@ -1450,6 +1450,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         bool god = SandboxActions.GodMode;
         // Each step names the code behind its first pulses (an unexpected step-start tick, #172).
         Interact.PulseTrace.On = VRSession.Active;
+        OpenPulseLog(id);
         float pulseFrom = Time.unscaledTime;
         int pulseMark = Interact.PulseTrace.Mark;
         int resizeMark = Render.RenderDriver.UnplannedEyeResizes;
@@ -1527,6 +1528,41 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         filter?.MarkRun(id);
         yield return Guard(EndShots(index, id), Now + 6f, _ => { });
     }
+
+    /// <summary>Names the step in the pulse log, which the first VR step opens next to the shots (deleted with them
+    /// when a run starts). It stays open between steps, so a late pulse counts for the step before.</summary>
+    void OpenPulseLog(string id)
+    {
+        Interact.PulseTrace.Step = id;
+        if (pulseLogTried || !VRSession.Active || shotDir == null)
+            return;
+        pulseLogTried = true;
+        try
+        {
+            // Flushed per line, so a crash still leaves the pulses so far.
+            Interact.PulseTrace.Out = new StreamWriter(
+                Path.Combine(shotDir, (MpDirectory != null ? "a-" : "") + PulseLog)
+            )
+            {
+                AutoFlush = true,
+            };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Plugin.Log.LogWarning(UserPath.Redact($"[selftest] no pulse log: {e.Message}"));
+        }
+    }
+
+    static void ClosePulseLog()
+    {
+        Interact.PulseTrace.On = false;
+        Interact.PulseTrace.Out?.Dispose();
+        Interact.PulseTrace.Out = null;
+    }
+
+    const string PulseLog = "pulses.jsonl";
+
+    bool pulseLogTried;
 
     /// <summary>What a step proved only from PeakXR's own records (<see cref="RecordOnly"/>).</summary>
     readonly List<string> recordOnly = new();
@@ -1900,7 +1936,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (finished)
             return;
         finished = true;
-        Interact.PulseTrace.On = false;
+        ClosePulseLog();
         // Before the put-back, which would otherwise count as changes.
         StopCoverage();
         RestoreScriptedInput();

@@ -138,9 +138,32 @@ Flat: stop SteamVR, then add `-peakxr-selftest -peakxr-incgc-test` to the launch
 
 VR: start SteamVR with a headset first (a virtual one such as ALVR works, nobody has to wear it), then launch with `-force-vulkan -peakxr-selftest -peakxr-rig-driver` and without `-peakxr-novr` (on Windows, `-force-d3d11 -peakxr-selftest -peakxr-rig-driver`; see the README), with a driver running for the whole run (see below). The run adds the `vr.*` steps below. The order matters: under `Mode = Auto` the preloader checks for SteamVR once, as the game starts. A run launched before SteamVR is up runs flat, its `[detect]` line says `NoServer`, and the VR-only steps are absent (as in any flat run). The results file's first line names the start (`start NoHeadset`), and a run filtered with `-peakxr-selftest-only` to VR-only `vr.*` steps stops at once with an error instead of passing on the setup alone. Any other VR-only step the filter names (`ui.05`-`ui.07c`, a VR-only `use.*` row) is `SKIP` ("VR-only step on a flat launch"). `-peakxr-openxr` forces VR without the check. If VR does not start, `vr.00-session` fails with the last `[xr.bootstrap]` line, the other `vr.*` steps are `SKIP` ("VR not active") and the rest of the script runs flat. The `[xr.bootstrap]` errors of the start fail only that step: when one runtime fails and a later one starts, `vr.00-session` passes, and its note counts those errors and quotes the first.
 
-`-peakxr-rig-driver` makes `vr.505` (airport) and `vr.650` (beach) drive the virtual controllers, so every full VR run reads them through the real sampler, which the scripted hands of the other steps skip (#213). The driver runs the `rig-drive` lines those steps log: SteamVR-MCP's `follow_app_drives {app_id}` once it has it, started right after `launch_app`; until then, the agent loop in "Controllers through the real sampler" below, kept going for the whole run (about an hour). On a rig with no driver, leave the flag out: `vr.505` then notes `drive not run (no -peakxr-rig-driver, step not named)` and `vr.650` is `SKIP`. That run is the fallback. With the flag and no driver, `vr.505` and `vr.650` fail on 30 s timeouts and the run loses about 15 minutes. Flat runs ignore the flag, since they have no `vr.*` steps.
+`-peakxr-rig-driver` makes `vr.505` (airport) and `vr.650` (beach) drive the virtual controllers, so every full VR run reads them through the real sampler, which the scripted hands of the other steps skip (#213). The driver is `tools/rig-driver.py` (see "Controllers through the real sampler" below), running for the whole run: it answers the `rig-drive` lines those steps log and records the runtime's haptic events for "Pulses at the runtime". On a rig with no driver, leave the flag out: `vr.505` then notes `drive not run (no -peakxr-rig-driver, step not named)` and `vr.650` is `SKIP`. That run is the fallback. With the flag and no driver, `vr.505` and `vr.650` fail on 30 s timeouts and the run loses about 15 minutes. Flat runs ignore the flag, since they have no `vr.*` steps.
 
 Test launches (`-peakxr-selftest`, `-peakxr-mptest`, `-peakxr-compat`) leave `PEAK_Data/boot.config` alone and never restart the game, so a run measures the collector the rig's file gives it: with no `gc-max-time-slice` line there, the run keeps the stock collector unless `-gc-max-time-slice 3` is added. Add `-peakxr-incgc-test` to take the player's path. In a VR launch that is `Render.IncrementalGC`: the line is added and the game restarts once with `-gc-max-time-slice 3 -peakxr-relaunched`. In a flat launch it is the flat path, which takes PeakXR's line out and never adds it. So the GC player path needs a VR launch, detected (SteamVR up) or forced (`-peakxr-openxr -peakxr-incgc-test`). Put the rig's `boot.config` back afterwards.
+
+### Pulses at the runtime
+
+`ExpectCue`, `ExpectBuzz` and `ExpectFeel` judge what PeakXR asked for, and Unity's OpenXR answers false for pulses the runtime plays, so the game cannot tell a dropped pulse from a felt one (#327). The check runs after the run, on two files:
+
+- `PeakXR-selftest/pulses.jsonl` (`a-pulses.jsonl` in the two-client test), from the game, VR runs only. `sent`: every pulse handed to the runtime, with its step, hand, `unix` time, cue clock `at`, strength, length and priority. `muted`: every pulse that `Interaction.Haptics` off withheld. `judged`: every cue one of the three helpers passed.
+- `OUT/haptics.jsonl`, from `tools/rig-driver.py`: what the runtime played, and from when to when the driver was recording.
+
+```
+tools/haptics-check.py <BepInEx>/PeakXR-selftest OUT/haptics.jsonl
+```
+
+It gives each runtime event to one sent pulse on the same hand, at most 0.25 s later (`WINDOW`). It prints `FAIL <step> <hand>` for a Cue or Alert pulse with no event, a judged cue whose pulse never left the game, and an event on a hand whose pulse was muted. Environment and Ambient pulses are only counted. Exit 0: every judged cue was felt. Exit 1: a `FAIL`. Exit 2: nothing to judge, or a judged pulse fell outside the recording. The `INFO lag` line gives the median and the longest delay; bring `WINDOW` down to about three times the median once a run has shown it.
+
+OpenXR plays no haptics for an unfocused session, so a step that takes the focus away (`vr.260`) may FAIL. No run has shown it yet.
+
+To see the check fail on the rig, switch ALVR's haptics off in mid-run and on again a minute later (it applies at once, with no SteamVR restart); the game still sends its pulses and the steps of that minute must come out as `FAIL`:
+
+```
+tools/rig-driver.py call set_alvr_settings '{"values": [{"path": "session_settings.headset.controllers.content.haptics.enabled", "value": false}]}'
+```
+
+`Interaction.Haptics` off is no such seed: the game then sends nothing and logs `muted`. `tools/haptics-check.py --self-check` covers seven seeded defects without a rig.
 
 ### Running only some steps
 
@@ -196,18 +219,16 @@ Each drive is two log lines: the prose `[selftest] <id>: drive <what>`, then `[s
 [selftest] rig-drive <n> [{"at_s":0,"action":"set_thumbstick","args":{"hand":"left","x":0,"y":0.9,"click":false}},{"at_s":0.8,"action":"set_thumbstick","args":{"hand":"left","x":0,"y":0,"click":false}}]
 ```
 
-(`left` there is the off hand of a right-handed player.) Two drivers can run the lines:
+(`left` there is the off hand of a right-handed player.) `tools/rig-driver.py` runs the lines. It owns the SteamVR session from start to stop:
 
-1. SteamVR-MCP's `follow_app_drives {app_id}`, once it has it. Start it right after `launch_app`; `vr_status` shows how far it got.
-2. An agent loop, from `launch_app` on, with no `since_seq` on the first call:
-   - `wait_for_log {app_id, pattern, since_seq, timeout_s: 600}`, with the regex `rig-drive (\d+) (\[.*\])|\[selftest\] done:` as `pattern` (in JSON: `"rig-drive (\\d+) (\\[.*\\])|\\[selftest\\] done:"`).
-   - A match on a `rig-drive` line: `run_sequence {steps: <the array>}`. Run each `n` once, in increasing order, and skip a line whose `n` is at or below the last one run (the same line can show up in two log files). Run every line, even one whose step has already timed out: the game counts a line it wrote as run, and the undos of its grip and head turn come in later lines.
-   - A match on `[selftest] done:`: the run is over; stop.
-   - `result: "timeout"`: wait again. Between `vr.505` and `vr.650` nothing matches for longer than 600 s.
-   - The error `app exited`: stop.
-   - Pass the returned `next_seq` on as the next `since_seq`, every time.
+1. Run `vr_stop` in any agent's SteamVR-MCP that holds SteamVR (`vr_status` names the owner). The virtual headset lives inside the SteamVR-MCP process that started it and that process holds the machine's SteamVR lease, so a second process can neither move the controllers nor read the haptics.
+2. `mise exec -- tools/rig-driver.py serve OUT --server /path/to/SteamVR-MCP` in the background. It takes the lease, starts SteamVR and prints `ready`. `--server` can come from `$STEAMVR_MCP`, and the game's log is `$PEAK_DIR/BepInEx/LogOutput.log` unless `--log` says otherwise.
+3. Launch the game: `tools/rig-driver.py call launch_app '{"app_id": "3527290", "via": "proton", "exe": "PEAK.exe", "args": ["-force-vulkan", "-peakxr-selftest", "-peakxr-rig-driver"], "env": {"WINEDLLOVERRIDES": "winhttp=n,b"}}'`. `launch_app` closes SteamVR's dashboard by itself; after a launch any other way, run `call close_dashboard`. `call` runs every other SteamVR-MCP tool in the same session too and saves the images it returns to `OUT`.
+4. Any number of launches can follow in one session. Stop it with SIGINT or SIGTERM, which runs `vr_stop`.
 
-Each read waits up to 30 s for its drive, one agent round trip plus margin; a follower lands in well under a second. Start from a fresh `vr_start`, with no `set_finger_curl` or `set_hand_gesture` earlier in the session: their curls stay until `vr_stop` and win over the ones ALVR derives from trigger and grip, so `vr.650`'s grip can read as pointing.
+`OUT/drives.jsonl` has one line per drive: `n`, `at`, `seconds` and `error` (null when every step was applied). `OUT/haptics.jsonl` has the runtime's haptic events. `tools/rig-driver.py --self-check` tests the script against a stub server, without a headset. Until a rig run has shown the script working, an agent can still do its job by hand in its own session: `wait_for_log` on `rig-drive (\d+) (\[.*\])`, then `run_sequence` with the array, each `n` once and in order.
+
+Each read waits up to 30 s for its drive; the driver starts one within 0.1 s of its line reaching the log file. Start from a fresh `vr_start`, with no `set_finger_curl` or `set_hand_gesture` earlier in the session: their curls stay until `vr_stop` and win over the ones ALVR derives from trigger and grip, so `vr.650`'s grip can read as pointing.
 
 `vr.505` first checks both controllers (connected, tracked, every usage the sampler reads), then logs `drive 0/16 rest`, whose line releases every input (the MCP session outlives the game, so a launch killed mid-drive can leave a button held), and waits up to 30 s for both at rest for 10 frames. For each input in turn it then logs `drive k/16 <what>` with its line and waits up to 30 s for the sampler to read it steady. The value must match within 0.05 and the other hand and every other input must stay at rest. Moves must match within 2 cm, with the left controller still, and the yaw within 5 degrees for both the grip and the aim pose. It then logs `read k/16 <values>`, with `BAD <why>` on a miss. The drives:
 
@@ -926,7 +947,7 @@ PeakXR's own log lines count as well (sources `PeakXR` and `PeakXR.*`). The harn
 
 A line logged while no step runs fails nothing, but it is still counted. That happens during a step's end shots, which come after its verdict, during the housekeeping between steps and during scene loads. The log's `mod-warnings: N, mod-errors-between-steps: M (after <step>: <first>), exceptions-between-steps: K (...), errors-between-steps: E (...)` line counts each kind and names the step the first one followed (`before any step` when none had run). A vanilla exception between steps adds to `vanilla-exceptions` instead.
 
-Offline, a step whose own setup fails (a spawn, an item still in hand after the drop, a pose its script sets up) fails as `setup failed: ...`, because the sandbox controls all of that. Online, where the room and the other player decide, the same case skips as `could not set up: ...`. A step judged only from what PeakXR records about itself (the cue capture in `ExpectCue`, `ExpectBuzz`, `ExpectFeel` and `ExpectNoCue`, a widget's own state) adds `record-only: ...` to its note.
+Offline, a step whose own setup fails (a spawn, an item still in hand after the drop, a pose its script sets up) fails as `setup failed: ...`, because the sandbox controls all of that. Online, where the room and the other player decide, the same case skips as `could not set up: ...`. A step judged only from what PeakXR records about itself (the cue capture in `ExpectCue`, `ExpectBuzz`, `ExpectFeel` and `ExpectNoCue`, a widget's own state) adds `record-only: ...` to its note. Its haptic half is checked after the run ("Pulses at the runtime").
 
 The summary splits SKIPs in two and counts partial passes: `P pass, F fail, S skip (A not applicable, B could not set up), N partial pass`.
 
@@ -938,7 +959,7 @@ The summary splits SKIPs in two and counts partial passes: `P pass, F fail, S sk
 Results:
 
 - `BepInEx/PeakXR-selftest.log`: one line per step (`id PASS|FAIL|SKIP 1.23s note | first logged error`); a step that skips keeps its first logged error, and one that logged a PeakXR exception before skipping fails instead. Then the totals, the `[compat]` feature states, the `shots:` line and the `mod-warnings:` line. Lines are appended as steps finish, so a crash still leaves the steps run so far.
-- `BepInEx/PeakXR-selftest/`: JPEG shots named `NNN-<step>-<tag>-<view>.jpg` and their manifest `shots.jsonl` (below). Only the eye images that steps compare pixel by pixel stay PNG (`vr-02c-title.png`, `vr-02c-popup.png` offline, `vr-04-settings-eye.png`). The folder's old images and manifest are deleted when a new run starts.
+- `BepInEx/PeakXR-selftest/`: JPEG shots named `NNN-<step>-<tag>-<view>.jpg` and their manifest `shots.jsonl` (below). Only the eye images that steps compare pixel by pixel stay PNG (`vr-02c-title.png`, `vr-02c-popup.png` offline, `vr-04-settings-eye.png`). A VR run adds `pulses.jsonl` ("Pulses at the runtime"). The folder's old images, manifest and pulse log are deleted when a new run starts.
 - `BepInEx/LogOutput.log` has the same step lines with a `[selftest]` prefix.
 
 ### Clauses added to existing steps
@@ -966,6 +987,28 @@ Each image is a JPEG at quality 80, scaled down by a whole factor until its long
 `shots.jsonl` holds one JSON line per image, the PNG ones included: `seq`, `stepIndex`, `step`, `tag`, `view`, `file`, `t` (realtime), `unix`, `frame`, `renderScale`, `dayTime` (the game's day-cycle hour, `DayNightManager.timeOfDay`, 0-48; left out on a level without one: the sky's tint follows it, so two builds' shots compare only at the same hour), `cam` (`pos`, `fwd`, `fov`), and `faded` (the fade's alpha) or `loadingRoom` when either was up. `veil` lists the `GUIManager` screen effects on at 0.05 or more, each with its strength (`antiSVFX 0.80`), plus `blind` for the blind wash. Witness lines add `distance`, `heading`, `occluded`, `blocked` when occluded (what hides the body, such as `torso PalmTrunk_03, camera Rock_2`) and `headDrawn`: the head, face and hat renderers whose state reaches the witness render, out of the active ones (`N/M`). A MeshRenderer the GPU Resident Drawer still holds does not count, because it keeps the eyes' shadow-only state in every camera. `headDrawn` reads render state, so it is a cheap signal; `vr.247`'s pixel check is what proves the face is drawn. A VR shot of the screen names its reason in `fallback`. A failed capture has `file: null` and an `error`. When the run ends, the runner waits up to 10 s for shots still on their way to disk, writes `error: "not taken before quit"` for each request that never ran, and rewrites the manifest with every step's `result` (PASS, FAIL or SKIP) and `note` (its first 300 characters). The log then ends with `shots: N files, X MB, D not written`. `D` counts every image asked for and not written: each line with an `error` (a failed capture, a witness with no character to shoot, `not taken before quit`) plus the readbacks still on their way when the wait ran out.
 
 A frame marked `faded` or `loadingRoom`, or a black one, shows a transition and proves nothing about the step. The `vr.05`, `vr.05b` and `vr.05c` shots are the exception: they show the loading space on purpose. A frame with a `veil` proves nothing about the step either. The witness hides every head-locked overlay (comfort vignette, wall cue, hazes, status rim, fade: every renderer under the rig head and the camera it matched) for its own render, so `veil` on a witness line only means the GUIManager effects were on, and a witness shot cannot show the status rim (#174); `vr.247`'s probe proves a mirror-like camera skips it. Shots can show Steam names on nameplates: keep them on the machine and never attach them to a public issue.
+
+### Reviewing the shots
+
+A full VR run writes about 2,600 images. After each one, rank them and have a person or an agent open the list (#334). It takes a few seconds:
+
+```
+mise run shots-check -- RUN/shots PREVIOUS/shots OLDER/shots
+```
+
+Each argument is a copy of a `PeakXR-selftest` folder; keep `PeakXR-selftest.log` in or next to the first, so a step without any shot is found too. Two previous runs are better than one (94 changed images instead of 220 in one full run), since spawns, weather and walks differ between any two. The script writes `shots-review.tsv` next to `RUN/shots`, worst first, and prints what has to be explained (exit 1): missing shots, and black or flat ones that neither the fade, the loading room nor a previous run accounts for (so a shot that comes out black in two runs running is listed lower, as `black: as in a previous run`). The list goes on with the shots of failed steps, shots the last run had and this one lacks, changed ones, SKIPs, witness shots whose body is hidden, and 15 % of the rest, a different share in each run (`--sample`).
+
+What it can see: on a copy of a full run, a blackened, a greyed and a deleted image were the only three lines to explain, and a swapped one came 11th of 95 changed. Three untouched full runs gave none to explain. What it cannot see: a missing hand or a small panel changes a picture less than the weather does. Those are the reviewer's part.
+
+The reviewer, for each line of the list from the top:
+
+1. Read the step's row in this file and what the tag names, and write down what the picture must show before opening it.
+2. Open `image`, and `previous` beside it for a changed one. A `faded`, `loadingRoom` or `veil` shot proves nothing about the step (above): mark it UNCLEAR unless the step is about the fade.
+3. Look for what no step measures: hands and held items present, attached and the right way round; the own head not in view; panels whole, upright, readable and not behind anything; nothing floating, doubled, stretched, pink or black; on the witness pair, the body standing on the ground in a pose a person can take.
+4. Write one line to `shots-verdicts.tsv` beside the list: `<image file name>`, `OK`, `WRONG` or `UNCLEAR`, and what is seen, not what the step said. A step that passed is no evidence for its picture.
+5. Search the issues for each WRONG, then comment on the known one or open a new one, in words: the images can show Steam names and stay on the machine.
+
+Split the list between agents by step, never by view, so one reader sees a step's whole set. Before trusting an agent's OK lines, test it: copy the run, paint a hand out of one eye shot, paint a panel over in a second and blacken a third, put them among 20 untouched images and give it those. It must call all three WRONG and at most one of the 20. Do it again when the model or these instructions change.
 
 ### Settings sweep and coverage
 
@@ -1403,7 +1446,7 @@ Only this shape is supported: A in VR, B modded and flat, C vanilla. A's script 
 - `use.ScoutsHonor`, and any other item whose use warps to another biome, has no step: using it would end the run. It needs a step in the segment loop or the end-of-run slot.
 - The scout effigy's revive needs a downed friend, so it waits for a two-client step; vr.94 covers only its refusal.
 - A Rocketpack lit by its own use while held (`Action_LightRocketPack`) is not covered: `use.Rocketpack` lights a ground pack and a worn pack with a torch.
-- Cue rings stay record-only: a ring is too thin for a whole-eye pixel proof (`vr.265`'s reticle failed one), and a hand-sized read is as noisy as its signal (`vr.173`'s ghost read), so a ring proof would either never fail or fail at random. The UI steps' proof in the element's own box (#328) may change that; it is to be tried on a ring once a few runs have shown it stable. Fades do get a pixel proof. Whether a vibration reached the controller (SteamVrMcp `get_haptics`) can only be checked outside the game, during an in-game run.
+- Cue rings stay record-only: a ring is too thin for a whole-eye pixel proof (`vr.265`'s reticle failed one), and a hand-sized read is as noisy as its signal (`vr.173`'s ghost read), so a ring proof would either never fail or fail at random. The UI steps' proof in the element's own box (#328) may change that; it is to be tried on a ring once a few runs have shown it stable. Fades do get a pixel proof. Whether a vibration reached the controller is checked outside the game ("Pulses at the runtime"). Sounds have no such check yet: the capture records the request, not that audio played (#327).
 - The UI placement steps' pixel proof (#328) has not been calibrated in a run yet. It proves that something the element draws reaches each eye, not that every part of it does: a wrist HUD whose bar shows and whose Cold slot does not still passes it.
 - `vr.562` drives the portal fade through a shortcut outside Nadir, and skips when a live portal is in the scene; `vr.91` judges the real portal in Nadir runs.
 - `vr.561` shares the product's `BeachWake` rule, so it proves the wiring (the product calls `OnBeachWakeup` and covers the whole window the rule gives), not the rule, which has its own Core tests. It judges only from the wake's start on: a body seen on the sand before `OnBeachWakeup` runs would pass. A wake-up more than 10 s after the load end reads as not seen.
