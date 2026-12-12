@@ -1,5 +1,6 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Rig;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -14,6 +15,7 @@ namespace PeakXR.Interact.Tools;
 /// </summary>
 internal static class GliderHands
 {
+    /// <summary>Least level distance between the player's hands that steers, real metres.</summary>
     private const float MinSpan = 0.3f;
     private const float BankGain = 1f;
     private const float MaxBankDegrees = 45f;
@@ -39,7 +41,7 @@ internal static class GliderHands
             !GliderSteer.TryForward(
                 rig.LeftHand.position.N(),
                 rig.RightHand.position.N(),
-                MinSpan,
+                RealScale.World(MinSpan),
                 BankGain,
                 MaxBankDegrees,
                 out var heading
