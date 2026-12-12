@@ -822,31 +822,49 @@ internal sealed partial class SelfTestRunner
     {
         var c = Character.localCharacter;
         var before = Ids<MushroomZombie>();
-        Character.Zombify();
-        yield return Until(
-            () => Fresh<MushroomZombie>(before) != null && c.data.dead && c.data.zombified,
-            5f,
-            "no zombie, or the player not zombified"
-        );
-        if (!stepOk)
-            yield break;
-        var zombie = Fresh<MushroomZombie>(before);
-        spawned.Add(zombie.gameObject);
-        yield return Wait(3f);
-        // Before the revive, which removes the zombie and blacks the view for its warp.
-        yield return ShotAt(
-            "05-mob-MushroomZombie_Player",
-            zombie.GetComponent<Character>().Center,
-            2.5f
-        );
-        ReviveAt(c, home);
-        yield return Until(
-            () => !c.data.dead && zombie == null,
-            5f,
-            "the revived player's zombie was not removed"
-        );
-        yield return FadeClears("the revive");
-        Note($"{(zombie == null ? "zombie removed" : "zombie still there")} after the revive");
+        // Solo, the game removes the zombie in the frame it rises: the dead player's body is parked 5 km away, and
+        // ZombieManager.Update drops a zombie with no player within 100 m (MushroomZombie.ReadyToDisable). Held off, so
+        // that there is one to see and for the revive to remove.
+        var culling = ZombieManager.Instance;
+        culling.enabled = false;
+        try
+        {
+            Character.Zombify();
+            yield return Until(
+                () => Fresh<MushroomZombie>(before) != null && c.data.dead && c.data.zombified,
+                5f,
+                "no zombie, or the player not zombified"
+            );
+            if (!stepOk)
+                yield break;
+            var zombie = Fresh<MushroomZombie>(before);
+            spawned.Add(zombie.gameObject);
+            yield return Wait(3f);
+            if (zombie == null)
+            {
+                Fail("the zombie was gone before the revive");
+                yield break;
+            }
+            // Before the revive, which removes the zombie and blacks the view for its warp.
+            yield return ShotAt(
+                "05-mob-MushroomZombie_Player",
+                zombie.GetComponent<Character>().Center,
+                2.5f
+            );
+            ReviveAt(c, home);
+            yield return Until(
+                () => !c.data.dead && zombie == null,
+                5f,
+                "the revived player's zombie was not removed"
+            );
+            yield return FadeClears("the revive");
+            Note($"{(zombie == null ? "zombie removed" : "zombie still there")} after the revive");
+        }
+        finally
+        {
+            if (culling != null)
+                culling.enabled = true;
+        }
     }
 
     /// <summary>
