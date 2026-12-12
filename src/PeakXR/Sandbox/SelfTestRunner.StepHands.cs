@@ -117,6 +117,12 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         var failures = new List<string>();
         SnapshotItems();
+        if (ArmsIgnoreBody)
+        {
+            var body = Character.localCharacter;
+            SetArmBodyIgnore(body, true, ArmChestParts);
+            OnRestore(() => SetArmBodyIgnore(body, false));
+        }
         for (int h = 0; h < 2; h++)
         {
             bool left = h == 1;

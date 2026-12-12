@@ -416,6 +416,19 @@ internal sealed partial class SelfTestRunner
 
     static readonly BodypartType[] ArmRestParts = { BodypartType.Mid, BodypartType.Hip };
 
+    /// <summary>vr.628's confirmation run (#289) lets the arms through the chest too: the free forearm ends its step
+    /// against the Torso.</summary>
+    static readonly BodypartType[] ArmChestParts =
+    {
+        BodypartType.Mid,
+        BodypartType.Hip,
+        BodypartType.Torso,
+    };
+
+    /// <summary>Whether this launch asked for the confirmation run (<see cref="ArmsIgnoreBodyFlag"/>).</summary>
+    static bool ArmsIgnoreBody =>
+        System.Array.IndexOf(System.Environment.GetCommandLineArgs(), ArmsIgnoreBodyFlag) >= 0;
+
     /// <summary>A part's own enabled, solid colliders (not a nested part's).</summary>
     static IEnumerable<Collider> OwnSolid(Bodypart part)
     {
@@ -473,13 +486,13 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Arm-to-Mid/Hip collider pairs <see cref="SetArmBodyIgnore"/> turned off, to turn back on.</summary>
+    /// <summary>Arm-to-body collider pairs <see cref="SetArmBodyIgnore"/> turned off, to turn back on.</summary>
     readonly List<(Collider Arm, Collider Body)> armBodyIgnored = new();
 
     /// <summary>The confirmation run's switch (<c>-peakxr-arms-ignore-body</c>, #199): with <paramref name="on"/> the
-    /// arms' colliders stop colliding with Mid's and Hip's, so an arm that then follows its animation proves the body
-    /// held it off. Only pairs that were colliding are turned off, and exactly those are restored.</summary>
-    void SetArmBodyIgnore(Character c, bool on)
+    /// arms' colliders stop colliding with those of <paramref name="body"/> (Mid and Hip when null), so an arm that
+    /// then follows its animation proves the body held it off. Only pairs that were colliding are turned off, and exactly those are restored.</summary>
+    void SetArmBodyIgnore(Character c, bool on, BodypartType[] body = null)
     {
         if (!on)
         {
@@ -489,17 +502,18 @@ internal sealed partial class SelfTestRunner
             armBodyIgnored.Clear();
             return;
         }
+        body ??= ArmRestParts;
         var parts = c.refs.ragdoll.partDict;
         foreach (var armType in ArmBodyParts)
         {
             if (!parts.TryGetValue(armType, out var arm) || arm == null)
                 continue;
-            foreach (var bodyType in ArmRestParts)
+            foreach (var bodyType in body)
             {
-                if (!parts.TryGetValue(bodyType, out var body) || body == null)
+                if (!parts.TryGetValue(bodyType, out var part) || part == null)
                     continue;
                 foreach (var a in OwnSolid(arm))
-                foreach (var b in OwnSolid(body))
+                foreach (var b in OwnSolid(part))
                 {
                     if (Physics.GetIgnoreCollision(a, b))
                         continue;
@@ -509,7 +523,7 @@ internal sealed partial class SelfTestRunner
             }
         }
         Plugin.Log.LogInfo(
-            $"[selftest] arm-collide ignoring Mid,Hip for {armBodyIgnored.Count} pairs (confirmation run)"
+            $"[selftest] arm-collide ignoring {string.Join(",", body)} for {armBodyIgnored.Count} pairs (confirmation run)"
         );
     }
 
