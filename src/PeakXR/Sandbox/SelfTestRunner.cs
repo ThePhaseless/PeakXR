@@ -1431,6 +1431,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     {
         if (Filtered(id))
             yield break;
+        yield return EarlierShots();
         stepOk = true;
         stepNote = null;
         failNote = null;

@@ -23,7 +23,7 @@ namespace PeakXR.Sandbox;
 /// The contract other steps build on:
 /// <list type="bullet">
 /// <item><see cref="ShotNow"/>: first-person, waits up to 0.6 s for a clear view (no fade, no loading room) and
-/// up to 2 s until the frame is taken.</item>
+/// up to 2 s more until the frame is taken.</item>
 /// <item><see cref="Witness"/>: the local character from the side and the front, through a camera of its own.</item>
 /// <item><see cref="PeerShot"/>: asks the MP observer to shoot A as it is; returns at once.</item>
 /// <item><see cref="EnqueueShot"/> (harness only): queues a first-person shot of the next frame and returns at
@@ -48,16 +48,23 @@ internal sealed partial class SelfTestRunner
     /// <summary>How long a VR request waits for the headset's context before it shoots the screen instead.</summary>
     const float EyeShotSeconds = 1f;
 
-    /// <summary>How long an end shot or <see cref="ShotNow"/> waits for a clear view.</summary>
+    /// <summary>How long <see cref="ShotNow"/> waits for a clear view.</summary>
     const float ClearWait = 0.6f;
+
+    /// <summary>How long an end shot waits for one: a warp keeps the view faded for 1.2 s (vr.560's note), so after
+    /// <see cref="ClearWait"/> every step that ended on one left a black picture (#340).</summary>
+    const float EndClearWait = 2f;
+
+    /// <summary>Without runtime focus the fade stays up (XRBootstrapDriver), so no long wait then.</summary>
+    static float EndWait => VRSession.HasFocus ? EndClearWait : ClearWait;
 
     sealed class ShotRequest
     {
         public int StepIndex;
         public string Step;
         public string Tag;
-        public float Asked;
         public float ClearUntil;
+        public ShotWait Wait;
         public bool NoteToStep;
         public bool Taken;
         public string Fallback;
@@ -135,8 +142,8 @@ internal sealed partial class SelfTestRunner
             StepIndex = index,
             Step = step,
             Tag = tag,
-            Asked = Now,
             ClearUntil = Now + clearWait,
+            Wait = new ShotWait(Now + clearWait),
             NoteToStep = noteToStep && report.CurrentId != null,
         };
         shots.Enqueued();
@@ -144,13 +151,13 @@ internal sealed partial class SelfTestRunner
         return r;
     }
 
-    /// <summary>Waits until <paramref name="r"/> is taken (2 s at most) and notes a problem for a blocking call.</summary>
+    /// <summary>Waits until <paramref name="r"/> is taken (2 s past its clear wait at most) and notes a problem for a
+    /// blocking call.</summary>
     IEnumerator Taken(ShotRequest r)
     {
         if (r == null)
             yield break;
-        float end = Now + 2f;
-        while (!r.Taken && Now < end)
+        while (!r.Taken && Now < r.ClearUntil + 2f)
             yield return null;
         if (!r.Taken)
             ShotProblem(r.NoteToStep, $"shot {r.Tag} not taken in 2 s");
@@ -164,7 +171,7 @@ internal sealed partial class SelfTestRunner
             stepExtras.Add(what);
     }
 
-    /// <summary>First-person, now: waits up to 0.6 s for a clear view and up to 2 s until the frame is taken.</summary>
+    /// <summary>First-person, now: waits up to 0.6 s for a clear view and up to 2 s more until the frame is taken.</summary>
     internal IEnumerator ShotNow(string tag)
     {
         var (index, step) = ShotStep();
@@ -179,10 +186,16 @@ internal sealed partial class SelfTestRunner
         Enqueue(index, step, tag, 0f, noteToStep: false);
     }
 
-    /// <summary>The end shot of a step recorded without <see cref="Run"/> (skips, housekeeping failures): no clear
-    /// wait, so a batch of skips does not queue 0.6 s each.</summary>
+    /// <summary>The end shot of a step recorded without <see cref="Run"/> (skips, housekeeping failures): it waits for
+    /// a clear view in the queue, so a batch of skips waits once, together (<see cref="EarlierShots"/>).</summary>
     internal void EnqueueEndShot(int stepIndex, string id) =>
-        Enqueue(stepIndex, id, "end", 0f, noteToStep: false);
+        Enqueue(stepIndex, id, "end", EndWait, noteToStep: false);
+
+    /// <summary>Waits, at the start of a <see cref="Run"/> step, until the shots asked for before it are taken. A skip
+    /// does not wait for its own, so the next step's setup could warp in the same frame: the pictures of vr.90 and
+    /// vr.91 showed that warp's black (#340).</summary>
+    IEnumerator EarlierShots() =>
+        WaitFor(() => shots == null || shotQueue.Count == 0, EndClearWait + 2f);
 
     /// <summary>A named shot (aimed shots, panels): the next frame, no clear wait; waits until it is taken.</summary>
     IEnumerator Shot(string name)
@@ -192,12 +205,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// The end of a <see cref="Run"/> step: first-person after up to 0.6 s for a clear view, and in the
+    /// The end of a <see cref="Run"/> step: first-person after up to 2 s for a clear view, and in the
     /// single-player script a witness pair for steps that move the body (<c>vr.</c>, <c>use.</c>, <c>mob.</c>).
     /// </summary>
     IEnumerator EndShots(int stepIndex, string id)
     {
-        yield return Taken(Enqueue(stepIndex, id, "end", ClearWait, noteToStep: false));
+        yield return Taken(Enqueue(stepIndex, id, "end", EndWait, noteToStep: false));
         if (
             MpDirectory == null
             && (
@@ -359,7 +372,7 @@ internal sealed partial class SelfTestRunner
         bool clear = ViewClear;
         batch.Clear();
         foreach (var r in shotQueue)
-            if (r.Fallback == null && (clear || Now >= r.ClearUntil))
+            if (r.Fallback == null && r.Wait.Ready(clear, Now))
                 batch.Add(r);
         if (batch.Count == 0)
             return;
@@ -517,12 +530,9 @@ internal sealed partial class SelfTestRunner
         batch.Clear();
         foreach (var r in shotQueue)
         {
-            bool late = Now > r.Asked + EyeShotSeconds;
-            if (eye && r.Fallback == null && !late)
-                continue;
-            if (!clear && Now < r.ClearUntil)
-                continue;
-            batch.Add(r);
+            bool late = r.Wait.EyeLate(clear, Now, EyeShotSeconds);
+            if (eye && r.Fallback == null ? late : r.Wait.Ready(clear, Now))
+                batch.Add(r);
         }
         if (batch.Count == 0)
             return;
