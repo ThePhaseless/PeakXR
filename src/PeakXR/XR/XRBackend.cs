@@ -117,8 +117,14 @@ static class XRSessionState
     /// closest OpenVR has to an OpenXR session that is not shown.</summary>
     public static bool OpenVRIdle;
 
+    /// <summary>The headset has a wear sensor. Without one Unity's OpenXR provider reads <c>userPresence</c> as true all
+    /// the time (UnityOpenXR.dll 1.16.1, the getter behind <c>NativeConfig_GetUserPresence</c>), so "worn" proves
+    /// nothing (<see cref="XRBootstrapDriver.KnownWorn"/>).</summary>
+    public static bool WearSensor;
+
     public static void Reset()
     {
+        WearSensor = false;
         OpenXRState = 0;
         ExitRequested = false;
         OpenVRFocusLost = false;

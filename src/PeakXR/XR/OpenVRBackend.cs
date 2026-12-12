@@ -87,6 +87,12 @@ sealed class OpenVRBackend : ManagedXRBackend
                 EVREventType.VREvent_LeaveStandbyMode,
                 e => XRSessionState.OpenVRIdle &= !HeadsetOrSystem(e.trackedDeviceIndex)
             );
+            var error = ETrackedPropertyError.TrackedProp_Success;
+            XRSessionState.WearSensor = Valve.VR.OpenVR.System.GetBoolTrackedDeviceProperty(
+                Hmd,
+                ETrackedDeviceProperty.Prop_ContainsProximitySensor_Bool,
+                ref error
+            );
         }
         catch (Exception e)
         {

@@ -1205,7 +1205,8 @@ internal sealed class RigDriver : MonoBehaviour
         rig.HeightOffset = RigMath.HeightOffset(
             XRRuntimeInfo.FloorTracking,
             rig.SeatedMode ? HeightMode.Seated : HeightMode.Standing,
-            rig.Head.localPosition.y
+            rig.Head.localPosition.y,
+            XRBootstrapDriver.KnownWorn
         );
     }
 

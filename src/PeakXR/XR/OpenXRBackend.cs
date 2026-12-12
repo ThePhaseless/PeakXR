@@ -10,6 +10,7 @@ using UnityEngine.XR.Management;
 using UnityEngine.XR.OpenXR;
 using UnityEngine.XR.OpenXR.Features;
 using UnityEngine.XR.OpenXR.Features.Interactions;
+using UnityEngine.XR.OpenXR.NativeTypes;
 
 namespace PeakXR.XR;
 
@@ -323,6 +324,7 @@ sealed class PeakXRSessionFeature : OpenXRFeature
     {
         Plugin.Log.LogInfo("[xr.bootstrap] OpenXR session begun");
         XRSessionState.ExitRequested = false;
+        ListenForEvents();
         // Before the first headset frame, also after a runtime restart (#316). Inside the loader's native callback:
         // a throw would skip the other features and unwind into native code.
         try
@@ -332,6 +334,33 @@ sealed class PeakXRSessionFeature : OpenXRFeature
         catch (Exception e)
         {
             Plugin.Log.LogError($"[xr.bootstrap] render scale preset failed: {e}");
+        }
+    }
+
+#pragma warning disable S6640 // the package hands its events over as pointers
+    static readonly unsafe XrPollEventCallback PresenceChanged = OnPresenceChanged;
+
+    /// <summary>A runtime with a wear sensor sends this at every session begin (XR_EXT_user_presence); one without has
+    /// nothing to send.</summary>
+    static unsafe void OnPresenceChanged(XrEventDataBaseHeader* data) =>
+        XRSessionState.WearSensor = true;
+#pragma warning restore S6640
+
+    /// <summary>A runtime event no provider API passes on. At every session begin, since the loader drops its
+    /// subscribers when it shuts down (PollEventRouter.ClearAllState); subscribing twice does nothing.</summary>
+    static void ListenForEvents()
+    {
+        // In a native callback, as OnSessionBegin is.
+        try
+        {
+            PollEventRouter.TrySubscribeToEventType(
+                XrStructureType.EventDataUserPresenceChangedEXT,
+                PresenceChanged
+            );
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError($"[xr.bootstrap] OpenXR presence events unavailable: {e}");
         }
     }
 

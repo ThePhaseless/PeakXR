@@ -4,6 +4,7 @@ using PeakXR.Core;
 using PeakXR.UI.Common;
 using PeakXR.UI.World;
 using PeakXR.VR;
+using PeakXR.XR;
 using Photon.Pun;
 using TMPro;
 using UnityEngine;
@@ -144,8 +145,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     // How far out the rings stand: the panel's distance, or nearer under the splash logo.
     private float ringDistance = RingDistance;
 
-    // Eye height the current screen is laid out for: the head's at adoption on the flight screen, whose globe and
-    // sky share one centre only seen from there; the standard 1.6 m elsewhere.
+    // Eye height over the room's floor (anchor.y) the current screen is laid out for: the head's at adoption.
     private float eyeHeight = EyeHeight;
     private float canvasWidth = 1920f;
     private Rgba? destination;
@@ -338,7 +338,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         var head = VRInput.HeadTracked ? VRInput.HeadPosition.y : EyeHeight;
         leaving.transform.SetPositionAndRotation(
             origin.TransformPoint(
-                anchor + Vector3.up * head + facing * new Vector3(0f, 0f, PanelDistance)
+                new Vector3(anchor.x, head, anchor.z) + facing * new Vector3(0f, 0f, PanelDistance)
             ),
             origin.rotation * facing
         );
@@ -371,6 +371,21 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         facing = Quaternion.Euler(0f, HeadYaw(), 0f);
         var head = VRInput.HeadTracked ? VRInput.HeadPosition : Vector3.zero;
         anchor = new Vector3(head.x, 0f, head.z);
+        StandRoom();
+    }
+
+    /// <summary>Puts the room's floor under the head and takes the eye height over it: the tracking origin is no floor
+    /// where the runtime tracks none (#343).</summary>
+    private void StandRoom()
+    {
+        var head = VRInput.HeadTracked ? VRInput.HeadPosition.y : float.NaN;
+        anchor.y = HeightCalibration.LayoutFloor(
+            XRRuntimeInfo.FloorTracking,
+            head,
+            XRBootstrapDriver.KnownWorn
+        );
+        eyeHeight = HeightCalibration.LayoutEye(head - anchor.y, EyeHeight);
+        floor.transform.localPosition = new Vector3(0f, anchor.y, 0f);
     }
 
     private static float HeadYaw() =>
@@ -565,10 +580,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             InkLightArt();
         else
             InkDarkArt(target);
-        eyeHeight = HeightCalibration.LayoutEye(
-            VRInput.HeadTracked ? VRInput.HeadPosition.y : float.NaN,
-            EyeHeight
-        );
+        StandRoom();
         ringDistance = RingDistance;
         if (look == LoadingLook.Plane)
             planetarium.Find(canvas, kept);
@@ -600,7 +612,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         InkDarkArt(LoadingPalette.Default);
         canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
         splash.Place(splashCam, canvas, out _, out _, out var width);
-        var eye = cam.transform.localPosition.y;
+        var eye = cam.transform.localPosition.y - anchor.y;
         // The skip ring stands nearer, under the eye's sight line to the resting logo's bottom: the logo grows to
         // that size after this point, so its bounds now would put the ring on it.
         ringDistance = LoadingLayout.SplashRingDistance;
@@ -1079,7 +1091,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>Motes scattered round the player (Core <see cref="LoadingLooks.MotePoint"/>), each facing the eye.</summary>
     private void PlaceMotes()
     {
-        var eye = origin.TransformPoint(anchor + Vector3.up * cam.transform.localPosition.y);
+        var eye = origin.TransformPoint(
+            new Vector3(anchor.x, cam.transform.localPosition.y, anchor.z)
+        );
         for (int i = 0; i < MoteCount; i++)
         {
             var p = LoadingLooks.MotePoint(i, MoteCount);

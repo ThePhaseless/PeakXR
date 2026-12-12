@@ -16,22 +16,52 @@ public static class HeightCalibration
     public const float MinPlausibleEyeHeight = 0.5f;
     public const float MaxPlausibleEyeHeight = 2.5f;
 
+    /// <summary>Lowest eye height a worn headset can have: a head lying on the floor. Under it the pose is not set yet
+    /// or the runtime's floor is wrong.</summary>
+    public const float MinWornEyeHeight = 0.05f;
+
     /// <summary>
     /// Offset (metres) to add to tracking-space Y. <paramref name="measuredEyeHeight"/> is the real eye height
     /// above the floor in the chosen mode: standing eye height when standing, seated head height when seated.
     /// Either way it maps to the avatar's standing <paramref name="avatarEyeHeight"/>. A measurement outside
-    /// [0.5, 2.5] m (or NaN, e.g. headset not tracked yet) falls back to the mode's default.
+    /// [0.5, 2.5] m (or NaN, e.g. headset not tracked yet) falls back to the mode's default: a headset on the floor
+    /// while the game loads. One known to be <paramref name="worn"/> down there is a player lying down, measured as is.
     /// </summary>
-    public static float YOffset(HeightMode mode, float measuredEyeHeight, float avatarEyeHeight)
+    public static float YOffset(
+        HeightMode mode,
+        float measuredEyeHeight,
+        float avatarEyeHeight,
+        bool worn = false
+    )
     {
         float eye = measuredEyeHeight;
-        if (!(eye >= MinPlausibleEyeHeight && eye <= MaxPlausibleEyeHeight))
+        if (
+            !(eye >= MinPlausibleEyeHeight && eye <= MaxPlausibleEyeHeight)
+            && !(worn && LyingDown(eye))
+        )
             eye = mode == HeightMode.Seated ? DefaultSeatedEyeHeight : DefaultStandingEyeHeight;
         return avatarEyeHeight - eye;
     }
 
+    private static bool LyingDown(float eye) =>
+        eye >= MinWornEyeHeight && eye < MinPlausibleEyeHeight;
+
     /// <summary>
-    /// The eye height (metres over the tracking floor) to lay out a room with no body in it for (the title stage, the
+    /// Tracking-space height of the floor such a room stands on (<see cref="LayoutEye"/> takes the head's height over
+    /// it): the real floor, or a standing adult's eye height under the head where the runtime tracks none. Under a
+    /// <paramref name="worn"/> head lower than the lowest layout it goes down with the head.
+    /// </summary>
+    public static float LayoutFloor(bool floorTracking, float headY, bool worn)
+    {
+        if (!float.IsFinite(headY))
+            return 0f;
+        if (!floorTracking)
+            return headY - DefaultStandingEyeHeight;
+        return worn && LyingDown(headY) ? headY - MinPlausibleEyeHeight : 0f;
+    }
+
+    /// <summary>
+    /// The eye height (metres over the room's floor) to lay out a room with no body in it for (the title stage, the
     /// loading space): the tracked head's, so a seated or short player's screen stands at their own eyes. Kept to
     /// [0.5, 2.2] m; <paramref name="untracked"/> for a <paramref name="headY"/> that is not a number (no head yet).
     /// </summary>
