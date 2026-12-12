@@ -65,9 +65,7 @@ internal static class OpenVRGrip
             h.Model = null;
             return;
         }
-        uint device = system.GetTrackedDeviceIndexForControllerRole(
-            isLeft ? ETrackedControllerRole.LeftHand : ETrackedControllerRole.RightHand
-        );
+        uint device = OpenVRHands.Device(system, isLeft);
         if (device == OpenVR.k_unTrackedDeviceIndexInvalid)
         {
             h.Valid = false;

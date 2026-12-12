@@ -2155,10 +2155,11 @@ internal sealed partial class SelfTestRunner
         float handOver =
             SeatedReach.Y(realFloor, seatedEye, virtualFloor, rig.SeatedReachGain, true)
             - virtualFloor;
-        // 0.07 m deeper than the 0.27 the Frisbee needs: the virtual floor rides the rig, whose height over the ground
+        // 0.13 m deeper than the 0.27 the Frisbee needs: the virtual floor rides the rig, whose height over the ground
         // was 0.35 m on the platform, where g0 is read, but 0.23-0.34 m over the slab's top (b55; ViewHeight held it
-        // up to 0.07 m under the body in one run), so g came out up to 0.07 m short of g0's forecast (#128).
-        float s = Mathf.Clamp(g0 + 0.34f - handOver, 0.15f, 0.50f);
+        // up to 0.07 m under the body in one run), so g came out up to 0.07 m short of g0's forecast (#128), and 0.12 m
+        // at a full run's rig x0.885 (b60, #350).
+        float s = Mathf.Clamp(g0 + 0.40f - handOver, 0.15f, 0.50f);
         float slabTop = feet.y + s;
         // As vr.152's bounce pad (Body.cs BounceStep), axis-aligned to the outward facing, its bottom on the ground.
         slab = GameObject.CreatePrimitive(PrimitiveType.Cube);

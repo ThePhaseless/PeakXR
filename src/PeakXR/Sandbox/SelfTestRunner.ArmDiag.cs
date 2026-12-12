@@ -849,11 +849,13 @@ internal sealed partial class SelfTestRunner
                     ArmClause(
                         id,
                         clause + ".roll-flip",
-                        rollFlip[i] <= ArmPoseJudge.MaxFlipDegrees,
+                        // The tick too: a hitch frame's scaled turn can hide a quarter turn made in one tick.
+                        rollFlip[i] <= ArmPoseJudge.MaxFlipDegrees
+                            && armTicks[i].RollStep <= ArmPoseJudge.MaxFlipDegrees,
                         F(
                             $"{rollFlip[i]:0} deg a frame ({(rollFlipWrist[i] ? "wrist" : "elbow")}); the ragdoll wrist's roll stepped {armTicks[i].RollStep:0} deg in one tick at {armTicks[i].RollStepAt:0.00} s, the frame's worst at {worstAt:0.00} of the way"
                         ),
-                        F($"{ArmPoseJudge.MaxFlipDegrees:0} deg a frame"),
+                        F($"{ArmPoseJudge.MaxFlipDegrees:0} deg a frame or a tick"),
                         fails
                     );
                     ArmClause(

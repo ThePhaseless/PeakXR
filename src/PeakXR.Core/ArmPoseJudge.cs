@@ -21,6 +21,15 @@ public static class ArmPoseJudge
     /// virtual headset's 13 fps.</summary>
     public const float MaxFlipDegrees = 45f;
 
+    /// <summary>The longest frame (s) <see cref="MaxFlipDegrees"/> was set for, the virtual headset's 13 fps.</summary>
+    public const float LongestFrame = 1f / 13f;
+
+    /// <summary>A turn read between two rendered frames, as a frame no longer than <see cref="LongestFrame"/> would show
+    /// it: a hitch holds several physics ticks, and their honest turns add up to a flip (b60: nine ticks of 7-8 degrees
+    /// in one 0.15 s frame read 68).</summary>
+    public static float PerFrame(float degrees, float frameSeconds) =>
+        frameSeconds > LongestFrame ? degrees * (LongestFrame / frameSeconds) : degrees;
+
     /// <summary>Degrees of bend turn excused per degree the shoulder-hand line turned in the same frame: a hand
     /// swinging about the shoulder carries the elbow's pole round with it.</summary>
     public const float FlipPerArmTurn = 2f;

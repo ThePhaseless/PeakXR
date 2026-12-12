@@ -623,9 +623,14 @@ internal sealed partial class SelfTestRunner
                         along.normalized.N()
                     );
                     float wristStep = Mathf.Abs(Mathf.DeltaAngle(rollLast[i], wristRoll));
-                    if (Mathf.Max(elbowStep, wristStep) > rollFlip[i])
+                    // deltaTime: what this frame's physics ticks simulated, a hitch included.
+                    float step = ArmPoseJudge.PerFrame(
+                        Mathf.Max(elbowStep, wristStep),
+                        Time.deltaTime
+                    );
+                    if (step > rollFlip[i])
                     {
-                        rollFlip[i] = Mathf.Max(elbowStep, wristStep);
+                        rollFlip[i] = step;
                         rollFlipWrist[i] = wristStep > elbowStep;
                     }
                 }

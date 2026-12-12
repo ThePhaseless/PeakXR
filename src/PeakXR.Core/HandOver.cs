@@ -71,6 +71,39 @@ public static class FeedZone
         System.Numerics.Vector3 point,
         float degrees
     ) => OffFront(head, lookFlat, point) <= degrees;
+
+    /// <summary>The scout's head and neck around the feed spot, on the level (m): the head's collider is a 0.38 m
+    /// sphere centred 0.32 m above the Head part, so 0.21 m level at the part's own height (the Character prefab,
+    /// resources.assets) and wider above it. A point nearer than this is inside them and has no side.</summary>
+    public const float HeadLevelRadius = 0.21f;
+
+    /// <summary>A feeder further round their friend than this stands behind them, whatever the food rests on.</summary>
+    public const float FeederDegrees = 90f;
+
+    /// <summary>A friend's body keeps the item off their mouth with its controller there: it came from their front.
+    /// The <paramref name="item"/> itself must be on their face side, since their body never lets it through the head.
+    /// Its controller-held <paramref name="place"/> does go through, so its angle only counts past
+    /// <see cref="HeadLevelRadius"/>, where a hand reaches past them; nearer, where the <paramref name="feeder"/> stands
+    /// tells the side instead. b60, the place in the host's head both times (#119): in front of them (37 degrees) it
+    /// read 96 and fed nothing for 10 s; behind their shoulder (119) the bag hung 65 degrees round, 5 off a feed.
+    /// </summary>
+    public static bool KeptFromFront(
+        System.Numerics.Vector3 head,
+        System.Numerics.Vector3 lookFlat,
+        System.Numerics.Vector3 item,
+        System.Numerics.Vector3 place,
+        System.Numerics.Vector3 feeder,
+        float degrees
+    )
+    {
+        if (!FromFront(head, lookFlat, item, degrees))
+            return false;
+        float x = place.X - head.X,
+            z = place.Z - head.Z;
+        return x * x + z * z < HeadLevelRadius * HeadLevelRadius
+            ? FromFront(head, lookFlat, feeder, FeederDegrees)
+            : FromFront(head, lookFlat, place, degrees);
+    }
 }
 
 /// <summary>
