@@ -1430,7 +1430,7 @@ internal sealed partial class SelfTestRunner
             out var view
         );
         var held = F(
-            $"; at the natural hold: hand bone {natural:0.000} m off the open outer edge's hand point, centre {near:0.000} real m from the eyes, drawn at {HandBook.GuidebookScale(book):0.00} of its size{(guidebookMoved != null ? " (" + guidebookMoved + ")" : "")}{view}"
+            $"; at the natural hold: hand bone {natural:0.000} m off the open outer edge's hand point, centre {near:0.000} real m from the eyes (rig x{VRRig.Instance.Scale:0.000}), drawn at {HandBook.GuidebookScale(book):0.00} of its size{(guidebookMoved != null ? " (" + guidebookMoved + ")" : "")}{view}"
         );
         note(held);
         if (!(natural <= BookOnOpenEdge))

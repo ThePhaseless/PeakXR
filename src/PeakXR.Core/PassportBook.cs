@@ -19,6 +19,8 @@ public static class BookPose
 
     /// <summary>Nearest a book comes to the eyes, horizontally, real metres (times the world scale's world units per
     /// real metre in the world, #288): a hand pulled in under the chin still leaves the page at reading distance.</summary>
+    // shortcut: PackPanel's wheel (Held, ItemFloor, HeldOffsetRange) still reads MinReach at world scale 1; pass the rig
+    // scale there too if the wheel's distance shows under Auto.
     public const float MinReach = 0.3f;
 
     /// <summary>Furthest below the line of the eyes a book's centre sits, degrees: a hand resting low lifts the page
