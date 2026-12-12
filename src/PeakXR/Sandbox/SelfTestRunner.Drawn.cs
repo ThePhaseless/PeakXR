@@ -143,10 +143,8 @@ internal sealed partial class SelfTestRunner
                         )
                     );
                 // While the hands are still scripted on the gap: the end shot comes after EndHands.
-                yield return ShotAt(
-                    "vr-137-beam",
-                    Vector3.Lerp(aim.position, LaserPointer.BeamEnd, 0.3f)
-                );
+                if (stepOk)
+                    yield return BeamMarked();
             }
         }
         finally
@@ -155,6 +153,78 @@ internal sealed partial class SelfTestRunner
         }
         if (stepOk && aimed == 0)
             SetupSkip("no spot on the panel past the miss length without a dot");
+    }
+
+    /// <summary>
+    /// vr.137's proof and picture that the beam is drawn all the way. As a player has it the beam is a 4 to 1.5 mm
+    /// half-clear white line, lost on the title's bright water, and the title has no scout, so no hands (#336). For both
+    /// the beam is 2 cm wide in solid magenta, and a 5 cm ball stands at each hand, cyan left and yellow right. The
+    /// pixels fail a beam whose line is off or drawn elsewhere, which its own state cannot tell.
+    /// </summary>
+    IEnumerator BeamMarked()
+    {
+        var rig = VRRig.Instance;
+        var found = GameObject.Find("PeakXR_Laser");
+        var line = found != null ? found.GetComponent<LineRenderer>() : null;
+        if (line == null)
+        {
+            Fail("no PeakXR_Laser line");
+            yield break;
+        }
+        const float wide = 0.02f;
+        var from = rig.Aim(LaserPointer.OverLeft).position;
+        var to = LaserPointer.BeamEnd;
+        var look = line.sharedMaterial;
+        float startWas = line.startWidth,
+            endWas = line.endWidth;
+        var mark = UIMaterials.Create(Color.magenta, drawOnTop: false, look.renderQueue);
+        var balls = new[] { Ball(rig.LeftHand, Color.cyan), Ball(rig.RightHand, Color.yellow) };
+        try
+        {
+            line.sharedMaterial = mark;
+            line.startWidth = line.endWidth = wide;
+            var across = rig.Head.right * wide;
+            var up = rig.Head.up * wide;
+            yield return InEyePixels(
+                "beam",
+                new List<Vector3>
+                {
+                    from - across - up,
+                    from + across + up,
+                    to - across - up,
+                    to + across + up,
+                },
+                line.name,
+                mark.color.a,
+                on => line.forceRenderingOff = !on,
+                "vr-137-beam-eye"
+            );
+            yield return ShotAt("vr-137-beam", Vector3.Lerp(from, to, 0.3f));
+        }
+        finally
+        {
+            line.sharedMaterial = look;
+            line.startWidth = startWas;
+            line.endWidth = endWas;
+            Destroy(mark);
+            foreach (var ball in balls)
+            {
+                Destroy(ball.GetComponent<Renderer>().sharedMaterial);
+                Destroy(ball);
+            }
+        }
+
+        static GameObject Ball(Transform hand, Color color)
+        {
+            var ball = UIMaterials.MeshObject(
+                "PeakXR_TestHand",
+                UIMaterials.SphereMesh(),
+                UIMaterials.Create(color, drawOnTop: true, 3200),
+                hand
+            );
+            ball.transform.localScale = Vector3.one * 0.05f;
+            return ball;
+        }
     }
 
     /// <summary>Fails the step unless <paramref name="root"/> shows in every eye. Reads each eye with the panel on,
