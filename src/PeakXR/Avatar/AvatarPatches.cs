@@ -928,7 +928,7 @@ internal static class AvatarPatches
         internal static string Gate(Character c)
         {
             var d = c.data;
-            if (!Rig.RigDriver.EyeCalibrated)
+            if (!Rig.RigDriver.EyesSampled)
                 return "no eye model";
             if (
                 !Rig.RigDriver.Upright(c)

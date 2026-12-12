@@ -2327,17 +2327,23 @@ public partial class AvatarPoseDriver
     /// a warp or a pause in the solves).</summary>
     internal bool StrapMemoryFresh { get; private set; }
 
+    /// <summary>Self-test (vr.594, #317): a copy of the ground memory as the last strap solve left it.</summary>
+    internal PackStrap.GroundMemory StrapMemory => groundMemory;
+
     /// <summary>
-    /// Self-test (vr.594, #317): the strap solve of one hanging pose from an empty ground memory, touching none of the
-    /// kept state (<see cref="strapSolved"/>, <see cref="groundMemory"/>, <see cref="PackPoseSwing"/>). Degrees toward
-    /// plumb, with the lay; <paramref name="strap"/> is the item-frame strap point (Core <see cref="PackStrap.StrapOf"/>).
+    /// Self-test (vr.594, #317): the strap solve of one hanging pose (<paramref name="pos"/>, <paramref name="rot"/>,
+    /// left where the ground puts the pack) from a copy of <paramref name="memory"/> (default: an empty one) with its
+    /// turn eased out, touching none of the kept state (<see cref="strapSolved"/>, <see cref="groundMemory"/>,
+    /// <see cref="PackPoseSwing"/>). Degrees toward plumb, with the lay; <paramref name="strap"/> is the item-frame strap
+    /// point (Core <see cref="PackStrap.StrapOf"/>).
     /// </summary>
-    internal static float StrapSolveFresh(
+    internal static float StrapSolve(
         Vector3[] feet,
         Vector3 strap,
         float fistY,
-        Vector3 pos,
-        Quaternion rot,
+        PackStrap.GroundMemory memory,
+        ref Vector3 pos,
+        ref Quaternion rot,
         out float lift,
         out float asked
     )
@@ -2348,7 +2354,6 @@ public partial class AvatarPoseDriver
         var probe = new FeetProbe(feet);
         var p = pos.N();
         var r = rot.N();
-        var memory = default(PackStrap.GroundMemory);
         PackStrap.OutOfGround(
             ref probe,
             feet.Length,
@@ -2357,13 +2362,26 @@ public partial class AvatarPoseDriver
             ref p,
             ref r,
             ref memory,
-            0f,
+            float.PositiveInfinity,
             out float swing,
             out lift,
             out asked
         );
+        pos = p.U();
+        rot = r.U();
         return swing * Mathf.Rad2Deg;
     }
+
+    /// <summary><see cref="StrapSolve"/> from an empty ground memory, for its degrees alone.</summary>
+    internal static float StrapSolveFresh(
+        Vector3[] feet,
+        Vector3 strap,
+        float fistY,
+        Vector3 pos,
+        Quaternion rot,
+        out float lift,
+        out float asked
+    ) => StrapSolve(feet, strap, fistY, default, ref pos, ref rot, out lift, out asked);
 
     /// <summary>
     /// Takes the strap pose <paramref name="pos"/>, <paramref name="rot"/> of a pack out of the ground as a bag held

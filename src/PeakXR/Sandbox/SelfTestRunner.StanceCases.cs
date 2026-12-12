@@ -1876,7 +1876,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>One physics step of <c>vr.311-walk-turn</c> for #265, which asks why the item's gap is larger at a
     /// measured world scale: the eye model's lever E the hips' piece is cut from (<c>BodyPivot.BodyShift</c>), whether the
-    /// model may resample (the hands within <c>EyeCalibration.MaxHandReach</c> of the head, level world), the pieces
+    /// model may resample (the hands within <c>EyeCalibration.MaxHandReach</c> of the head, level, real metres), the pieces
     /// the step landed, the holding hand against its controller and its grip, and how far the item's place moved since
     /// the last step (<paramref name="place"/>, updated) beside the item's and the body's own step (<paramref name="itemAt"/>,
     /// <paramref name="bodyAt"/>, updated).</summary>
@@ -1895,11 +1895,11 @@ internal sealed partial class SelfTestRunner
         var head = tracked ? rig.Head.position.N() : default;
         float reachL =
             tracked && rig.LeftHand != null
-                ? EyeCalibration.LevelReach(head, rig.LeftHand.position.N())
+                ? EyeCalibration.LevelReach(head, rig.LeftHand.position.N(), rig.Scale)
                 : float.NaN;
         float reachR =
             tracked && rig.RightHand != null
-                ? EyeCalibration.LevelReach(head, rig.RightHand.position.N())
+                ? EyeCalibration.LevelReach(head, rig.RightHand.position.N(), rig.Scale)
                 : float.NaN;
         // The same call as the eye model's gate (RigDriver.UpdateEyeOffset), so the trace reads what it reads.
         bool handsIn =
@@ -1911,7 +1911,8 @@ internal sealed partial class SelfTestRunner
                 VRInput.Left.Tracked,
                 rig.LeftHand.position.N(),
                 VRInput.Right.Tracked,
-                rig.RightHand.position.N()
+                rig.RightHand.position.N(),
+                rig.Scale
             );
         var piece = AvatarPatches.BodyFacing.StepPiece;
         var itemPiece = AvatarPatches.BodyFacing.StepItemPiece;
