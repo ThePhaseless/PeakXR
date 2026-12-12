@@ -6,16 +6,6 @@ public class SelfTestChecksTests
     static readonly Vector3 Forward = new(0f, 0f, 1f);
 
     [Theory]
-    // PEAK walks up to 50 degrees (CharacterMovement.cs:132): 0.5 m out takes a rise of up to 0.59 m.
-    [InlineData(0f, 0.5f, true)]
-    [InlineData(0.55f, 0.5f, true)]
-    [InlineData(0.65f, 0.5f, false)]
-    [InlineData(-1f, 0.5f, true)]
-    [InlineData(-2f, 0.5f, false)]
-    public void WalkableStep_LimitsARiseAndAFall(float rise, float run, bool expected) =>
-        Assert.Equal(expected, SelfTestChecks.WalkableStep(rise, run));
-
-    [Theory]
     // #268: the torso swings 0.02-0.04 m with the arms as vr.45c's scripted hands drop; 0.2 s on reads nothing.
     [InlineData(0.042f, 10f, 0.2f, 0f)]
     [InlineData(0.042f, 10f, 0.49f, 0f)]

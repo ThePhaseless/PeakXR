@@ -1,12 +1,13 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Rig;
 using PeakXR.Social;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
+using Photon.Pun;
 using UnityEngine;
 using Vector3 = UnityEngine.Vector3;
 
@@ -678,77 +679,11 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         var c = Character.localCharacter;
-        // Up to three lips, the nearest first, each walked round what blocks it (MP run 13: the straight walk stopped
-        // 1.1 m short of the only one tried).
-        var tried = new List<Vector3>();
-        var stand = Vector3.zero;
-        var outward = Vector3.zero;
-        // Where A stops: on the level ground behind the lip's ground point that Lip checked, not on the point itself,
-        // which can be at the edge (MP run 17, #95: the walk to the point ended 2.29 m under it, off the lip).
-        var behind = Vector3.zero;
-        float missed = 0f;
-        // Three lips at 15 s a walk with three detours overran the step's budget, which then said only "timeout" (#95).
-        float giveUp = Now + LedgeSearchSeconds;
-        for (int i = 0; i < 3 && Now < giveUp; i++)
-        {
-            yield return FindLedge(c, tried);
-            if (!ledgeFound)
-                break;
-            stand = ledgeStand;
-            outward = ledgeOutward;
-            behind = stand - outward * LedgeBack;
-            tried.Add(stand);
-            yield return MpWalkAround(
-                () => behind,
-                0.2f,
-                Mathf.Min(15f, Mathf.Max(giveUp - Now, 1f)),
-                1
-            );
-            missed = FlatDistance(c.Center, behind);
-            // Under the lip is no arrival: a level distance also reads small at the foot of its face (#95).
-            if (missed <= 0.6f && SelfTestChecks.OnLip(c.Center.y - stand.y))
-                break;
-        }
-        if (tried.Count == 0)
-        {
-            SetupSkip(
-                F(
-                    $"no walkable lip over a {LedgeDropMin:0.0}-{LedgeDropMax:0.0} m steep drop within {LedgeRadius:0} m (1 m grid)"
-                )
-            );
+        yield return LedgeSpot(c);
+        if (!stepOk || stepSkip != null)
             yield break;
-        }
-        if (missed > 0.6f)
-        {
-            SetupSkip(
-                F(
-                    $"the walk stopped {missed:0.0} m short of the last of {tried.Count} lip(s) tried (a straight walkable line to it: {ledgeWalkable})"
-                )
-            );
-            yield break;
-        }
-        Face(stand + outward * 3f);
-        yield return Wait(0.5f);
-        // At the lip when B is asked, not where the walk last stood (MP run 16, #95: A was 1.98 m from the lip it had
-        // measured when B searched below it): one more walk in, then a SKIP with the distance.
-        if (FlatDistance(c.Center, behind) > LedgeStandBy)
-        {
-            yield return MpWalkAround(() => behind, 0.2f, 10f);
-            Face(stand + outward * 3f);
-            yield return Wait(0.5f);
-        }
-        float atLip = FlatDistance(c.Center, behind);
-        // On the lip's own ground too: the torso stands about 1 m over the feet, so well above that is A on something
-        // higher next to it.
-        if (atLip > LedgeStandBy || !SelfTestChecks.OnLip(c.Center.y - stand.y))
-        {
-            SetupSkip(
-                F(
-                    $"A stands {atLip:0.00} m from the spot {LedgeBack:0.0} m behind the lip ({c.Center.y - stand.y:0.00} m over the lip's ground), not at it (a straight walkable line to it: {ledgeWalkable})"
-                )
-            );
-            yield break;
-        }
+        var stand = ledgeStand;
+        var outward = ledgeOutward;
         var host = Host();
         // B looks for the face along the lip's own outward direction, not A's look (MP run 14, #95: along the look B
         // found no drop below a lip A had measured), and from the lip's own ground point, not from where B sees A.
@@ -785,6 +720,88 @@ internal sealed partial class SelfTestRunner
         }
         yield return LedgeReach(c, host);
         yield return BringHostBack(c, host);
+    }
+
+    /// <summary>
+    /// The lip <see cref="MpReachOutLedge"/> reaches over, A warped onto the level ground <see cref="LedgeBack"/> m behind
+    /// it and facing out. A warp, not a walk: from the beach every walk stalled in the plane wreck south-west of the
+    /// start, and lips it found by a straight walkable line were the wreck's roof (#95). The game's warp RPC counts only
+    /// from the master (Character.cs:1867-1876), and a warp A makes locally leaves B's copy of A behind
+    /// (CharacterSyncer.cs:166-187 snaps only past a 33 m gap), so with B hosting B sends it
+    /// (<see cref="MpRequest.WarpRemote"/>). SKIP by name with no lip, a refused warp, or A not on the lip after it.
+    /// </summary>
+    IEnumerator LedgeSpot(Character c)
+    {
+        yield return FindLedge(c);
+        if (!ledgeFound)
+        {
+            SetupSkip(
+                F(
+                    $"no lip over a {LedgeDropMin:0.0}-{LedgeDropMax:0.0} m steep drop within {LedgeRadius:0} m (1 m grid)"
+                )
+            );
+            yield break;
+        }
+        var stand = ledgeStand;
+        var outward = ledgeOutward;
+        var behind = stand - outward * LedgeBack;
+        var from = c.Center;
+        Note(
+            F(
+                $"lip at ({stand.x:0.00}, {stand.y:0.00}, {stand.z:0.00}) on {ledgeGround}, {FlatDistance(from, stand):0.0} m from A: {LipNote(stand, outward)}"
+            )
+        );
+        var target = CentreOver(c, behind + Vector3.up * 0.1f);
+        if (PhotonNetwork.IsMasterClient)
+            SandboxActions.Warp(c, target);
+        else
+        {
+            yield return Ask(MpRequest.WarpRemote, from: target, refusalSkips: true);
+            if (AskFailed)
+                yield break;
+        }
+        yield return Wait(0.5f);
+        yield return WaitFor(() => !c.warping, 3f);
+        yield return Wait(1.5f);
+        // The face ray and the reach read the eye, so the view must be back on the body (as the kiosk warp, #246).
+        yield return WaitFor(() => RigDriver.ViewOnBody, 5f);
+        if (!RigDriver.ViewOnBody)
+        {
+            Fail("the view stayed off the body after the warp to the lip");
+            yield break;
+        }
+        Face(stand + outward * 3f);
+        yield return Wait(0.5f);
+        float atLip = FlatDistance(c.Center, behind);
+        // On the lip's own ground too: the torso stands about 1 m over the feet, so well above that is A on something
+        // higher next to it, under it A at the face's foot.
+        if (atLip > LedgeStandBy || !SelfTestChecks.OnLip(c.Center.y - stand.y))
+        {
+            SetupSkip(
+                F(
+                    $"after the warp A stands {atLip:0.00} m from the spot {LedgeBack:0.0} m behind the lip ({c.Center.y - stand.y:0.00} m over the lip's ground)"
+                )
+            );
+            yield break;
+        }
+        stepNote = F(
+            $"warped {FlatDistance(from, c.Center):0.0} m to {LedgeBack:0.0} m behind a lip ({LipNote(stand, outward)}), {atLip:0.00} m off the spot"
+        );
+    }
+
+    /// <summary>vr.420b (#95): <see cref="LedgeSpot"/> on one client, from the beach spawn. Offline A is the master, so
+    /// the local warp is the one <see cref="MpReachOutLedge"/> makes when A hosts; with B hosting that step asks B
+    /// (<see cref="MpRequest.WarpRemote"/>), which this step cannot show.</summary>
+    IEnumerator LedgeSpotStep()
+    {
+        var c = Character.localCharacter;
+        if (c == null)
+        {
+            stepSkip = "no local character";
+            yield break;
+        }
+        warpedForProp = true;
+        yield return LedgeSpot(c);
     }
 
     /// <summary><see cref="MpReachOutLedge"/> from the lip, the host climbing below.</summary>
@@ -837,7 +854,7 @@ internal sealed partial class SelfTestRunner
                 Fail("the reach went on 0.5 s after the grip opened");
             else
                 stepNote = F(
-                    $"reached down {c.Center.y - y:0.0} m over the lip: caught, host rose {rise:0.00} m (climbing {host.data.isClimbing})"
+                    $"{stepNote}; reached down {c.Center.y - y:0.0} m over the lip: caught, host rose {rise:0.00} m (climbing {host.data.isClimbing})"
                 );
         }
         finally
@@ -879,113 +896,50 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The nearest walkable spot within <see cref="LedgeRadius"/> with a lip in one of 8 headings over a steep drop:
     /// down casts on a 1 m grid, in the style of <see cref="FindWall"/>, one grid row per frame. Sets
-    /// <see cref="ledgeFound"/>, <see cref="ledgeStand"/> and <see cref="ledgeOutward"/>. A spot within 3 m of one in
-    /// <paramref name="tried"/> is passed over.</summary>
-    IEnumerator FindLedge(Character c, List<Vector3> tried)
+    /// <see cref="ledgeFound"/>, <see cref="ledgeStand"/>, <see cref="ledgeOutward"/> and <see cref="ledgeGround"/>.</summary>
+    IEnumerator FindLedge(Character c)
     {
         ledgeFound = false;
         ledgeStand = ledgeOutward = default;
+        ledgeGround = null;
         var home = c.Center;
         int mask = HelperFunctions.terrainMapMask;
-        // First a lip A can walk straight up onto, then any: the nearest lip was often the top of a face A stood under
-        // (#95: A at its foot, 1.84 m under the lip's ground, and a walk stopped 1.0 m short against it).
-        for (int pass = 0; pass < 2 && !ledgeFound; pass++)
+        float best = float.MaxValue;
+        for (float x = -LedgeRadius; x <= LedgeRadius; x += 1f)
         {
-            float best = float.MaxValue;
-            for (float x = -LedgeRadius; x <= LedgeRadius; x += 1f)
+            for (float z = -LedgeRadius; z <= LedgeRadius; z += 1f)
             {
-                for (float z = -LedgeRadius; z <= LedgeRadius; z += 1f)
-                {
-                    float sq = x * x + z * z;
-                    if (sq > LedgeRadius * LedgeRadius || sq >= best)
-                        continue;
-                    if (
-                        !Physics.Raycast(
-                            home + new Vector3(x, 30f, z),
-                            Vector3.down,
-                            out var ground,
-                            60f,
-                            mask,
-                            QueryTriggerInteraction.Ignore
-                        )
-                        || ground.normal.y < 0.8f
-                        || Tried(tried, ground.point)
+                float sq = x * x + z * z;
+                if (sq > LedgeRadius * LedgeRadius || sq >= best)
+                    continue;
+                if (
+                    !Physics.Raycast(
+                        home + new Vector3(x, 30f, z),
+                        Vector3.down,
+                        out var ground,
+                        60f,
+                        mask,
+                        QueryTriggerInteraction.Ignore
                     )
-                        continue;
-                    for (int o = 0; o < 8; o++)
-                    {
-                        var dir = Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward;
-                        if (
-                            !Lip(ground.point, dir, mask)
-                            || (pass == 0 && !WalkableLine(home, ground.point, mask))
-                        )
-                            continue;
-                        best = sq;
-                        ledgeStand = ground.point;
-                        ledgeOutward = dir;
-                        ledgeFound = true;
-                        ledgeWalkable = pass == 0;
-                        break;
-                    }
-                }
-                yield return null;
-            }
-        }
-    }
-
-    /// <summary>The ground from A's centre to <paramref name="to"/>, sampled every <see cref="WalkSample"/> m on the
-    /// level, has no step a body cannot walk (Core <see cref="SelfTestChecks.WalkableStep"/>).</summary>
-    static bool WalkableLine(Vector3 from, Vector3 to, int mask)
-    {
-        var flat = to - from;
-        flat.y = 0f;
-        float length = flat.magnitude;
-        if (length < 1e-3f)
-            return true;
-        var along = flat / length;
-        float top = Mathf.Max(from.y, to.y) + 30f;
-        float last = float.NaN;
-        for (float d = 0f; d < length + WalkSample; d += WalkSample)
-        {
-            var at = from + along * Mathf.Min(d, length);
-            at.y = top;
-            if (
-                !Physics.Raycast(
-                    at,
-                    Vector3.down,
-                    out var hit,
-                    60f,
-                    mask,
-                    QueryTriggerInteraction.Ignore
+                    || ground.normal.y < 0.8f
                 )
-            )
-                return false;
-            if (!float.IsNaN(last) && !SelfTestChecks.WalkableStep(hit.point.y - last, WalkSample))
-                return false;
-            last = hit.point.y;
+                    continue;
+                for (int o = 0; o < 8; o++)
+                {
+                    var dir = Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward;
+                    if (!Lip(ground.point, dir, mask))
+                        continue;
+                    best = sq;
+                    ledgeStand = ground.point;
+                    ledgeOutward = dir;
+                    ledgeGround = ground.collider.name;
+                    ledgeFound = true;
+                    break;
+                }
+            }
+            yield return null;
         }
-        return true;
     }
-
-    /// <summary>How often (m) <see cref="WalkableLine"/> samples the ground.</summary>
-    const float WalkSample = 0.5f;
-
-    /// <summary>The last <see cref="FindLedge"/>'s lip has a walkable straight line from A.</summary>
-    bool ledgeWalkable;
-
-    static bool Tried(List<Vector3> tried, Vector3 at)
-    {
-        foreach (var t in tried)
-        {
-            if ((t - at).sqrMagnitude < 9f)
-                return true;
-        }
-        return false;
-    }
-
-    /// <summary>How long (s) the lip search and its walks may take, leaving the step's 120 s room for the reach and to bring
-    /// the host back.</summary>
-    const float LedgeSearchSeconds = 45f;
 
     /// <summary>How far from A the lip search looks (m), on a 1 m grid: a lip is within 0.7 m of a grid point, so the
     /// 2 m grid of MP run 12 stepped over most edges and found none within 40 m of the beach spawn.</summary>
@@ -1009,6 +963,9 @@ internal sealed partial class SelfTestRunner
     bool ledgeFound;
     Vector3 ledgeStand;
     Vector3 ledgeOutward;
+
+    /// <summary>The collider under <see cref="ledgeStand"/>, for the step's note (#95: is the lip the wreck's roof?).</summary>
+    string ledgeGround;
 
     /// <summary>What <see cref="Lip"/> measured at <paramref name="ground"/>: the drop 0.7 m out along
     /// <paramref name="dir"/>, for a refused hang-below's note.</summary>

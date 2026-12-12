@@ -433,6 +433,7 @@ public static class SelfTestIds
         "vr.617-touch-orbs",
         "vr.618-feed-front",
         "vr.652-spawned-dagger-grab",
+        "vr.420b-ledge-spot",
         "vr.61b-two-hands-optional",
         "vr.62-deny-unusable",
         "vr.623-pass-card",

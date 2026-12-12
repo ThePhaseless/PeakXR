@@ -877,6 +877,8 @@ internal sealed partial class Observer : MonoBehaviour
                 return true;
             case MpRequest.HangBelow:
                 return HangBelow(c, line, out note);
+            case MpRequest.WarpRemote:
+                return WarpRemote(line, out note);
             case MpRequest.StartClimb:
                 return StartClimb(c, out note);
             case MpRequest.WearPack:
@@ -1120,6 +1122,34 @@ internal sealed partial class Observer : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /// <summary><see cref="MpRequest.WarpRemote"/>: the game's warp RPC on A's own view, sent by B, the master
+    /// (Character.cs:1867-1876 refuses it from anyone else), so A and B's copy of A both move.</summary>
+    static bool WarpRemote(string line, out string note)
+    {
+        var vr = FirstRemote();
+        if (vr == null)
+        {
+            note = "no remote player";
+            return false;
+        }
+        if (!MpRequest.TryReadPoint(line, out double x, out double y, out double z))
+        {
+            note = "no point in the request";
+            return false;
+        }
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            note = "B is not the master: the game refuses its WarpPlayerRPC";
+            return false;
+        }
+        var to = new Vector3((float)x, (float)y, (float)z);
+        vr.refs.view.RPC("WarpPlayerRPC", RpcTarget.All, to, false);
+        note = FormattableString.Invariant(
+            $"warped {vr.characterName} {Vector3.Distance(vr.Center, to):0.0} m to {to}"
+        );
+        return true;
+    }
 
     /// <summary>
     /// The game's warp RPC on our view (Character.cs:1824) onto the face below the VR player's lip, found the way A's
