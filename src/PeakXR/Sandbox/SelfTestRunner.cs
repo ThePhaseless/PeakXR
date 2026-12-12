@@ -984,6 +984,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 continue;
             if (home is { } spot)
                 yield return BackOnMobGround(self, spot);
+            // That warp's fade outlasts the landing, and the next mob's first frames were shot under it (#340).
+            yield return WaitFor(() => FadeClear || !VRSession.HasFocus, FadeClearSeconds);
             if (entry.Style == SpawnStyle.Unsupported)
             {
                 if (Deferred(entry))
