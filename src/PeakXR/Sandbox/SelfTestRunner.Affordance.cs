@@ -454,7 +454,8 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => shownLabel.color.a >= 0.99f, 0.5f);
             yield return DrawnOrRecordOnly(
                 shownLabel != null ? shownLabel.rectTransform : null,
-                "vr-220-first-label-eye"
+                "vr-220-first-label-eye",
+                cue: true
             );
             yield return ShotAt("vr-220-first-label", Affordance.LastPosition);
             if (

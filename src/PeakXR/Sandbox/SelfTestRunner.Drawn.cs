@@ -463,7 +463,7 @@ internal sealed partial class SelfTestRunner
     /// of an eye's view, marks the step record-only with what was measured (Core <see cref="WidgetPixels.Refusal"/>).
     /// Call it while the element should show.
     /// </summary>
-    internal IEnumerator DrawnOrRecordOnly(RectTransform element, string tag)
+    internal IEnumerator DrawnOrRecordOnly(RectTransform element, string tag, bool cue = false)
     {
         var shown = new List<UnityEngine.UI.Graphic>();
         var points = new List<Vector3>();
@@ -493,7 +493,15 @@ internal sealed partial class SelfTestRunner
                     g.SetVerticesDirty();
             }
         }
-        yield return InEyePixels(what, points, strongest.name, Alpha(strongest), Show, tag);
+        yield return InEyePixels(
+            what,
+            points,
+            strongest.name,
+            Alpha(strongest),
+            Show,
+            tag,
+            cue: cue
+        );
     }
 
     /// <summary>Every graphic under <paramref name="element"/> that reaches the screen, and the world corners of what
@@ -555,7 +563,8 @@ internal sealed partial class SelfTestRunner
     /// alone and a camera of the step's own would have drawn them. Time stands still for the reads, as in vr.173, and
     /// the subject and the view must too. With <see cref="SelfTestFeature.Undrawn"/> it stays hidden throughout, which
     /// must fail the step. A fail leaves the eye as <paramref name="tag"/>, on and hidden. With
-    /// <paramref name="darkens"/> it must also darken what it covers (<see cref="WidgetPixels.DarkerShare"/>).
+    /// <paramref name="darkens"/> it must also darken what it covers (<see cref="WidgetPixels.DarkerShare"/>), and with
+    /// <paramref name="cue"/> it belongs to a refusal cue, which the reads else wait out.
     /// </summary>
     IEnumerator InEyePixels(
         string what,
@@ -564,7 +573,8 @@ internal sealed partial class SelfTestRunner
         float alpha,
         Action<bool> show,
         string tag,
-        bool darkens = false
+        bool darkens = false,
+        bool cue = false
     )
     {
         if (WidgetPixels.Refusal(strongest, alpha, 1f, int.MaxValue) is { } faint)
@@ -595,13 +605,13 @@ internal sealed partial class SelfTestRunner
             show(drawn);
             // A frame already under way may still hold the old image.
             yield return null;
-            yield return ReadEyes(cam, display, on);
+            yield return ReadEyes(cam, display, on, cues: cue);
             show(false);
             yield return null;
-            yield return ReadEyes(cam, display, off);
+            yield return ReadEyes(cam, display, off, cues: cue);
             show(drawn);
             yield return null;
-            yield return ReadEyes(cam, display, again);
+            yield return ReadEyes(cam, display, again, cues: cue);
         }
         finally
         {
@@ -779,7 +789,8 @@ internal sealed partial class SelfTestRunner
     /// blink would read as a change in whatever two reads compare (a red on #5 was one), and
     /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>. So is a frame with a
     /// refusal or notice cue drawn (<see cref="AffordanceRuntime.CueDrawn"/>): it fades in 1.62 s of real time, and the
-    /// one-time GPU pacing notice landing between two of vr.611's reads blamed the effect it toggled (#320). With
+    /// one-time GPU pacing notice landing between two of vr.611's reads blamed the effect it toggled (#320);
+    /// <paramref name="cues"/> reads it all the same, for a step that looks for the cue itself. With
     /// <paramref name="faded"/> only a frame under the full fade is read: the fade's own dark proof (#216), at the
     /// level where <see cref="FadeSphere"/> drops post-processing (#234).</summary>
     static IEnumerator ReadEyes(
@@ -787,7 +798,8 @@ internal sealed partial class SelfTestRunner
         UnityEngine.XR.XRDisplaySubsystem display,
         EyeImages into,
         float seconds = EyeReadSeconds,
-        bool faded = false
+        bool faded = false,
+        bool cues = false
     )
     {
         bool started = false;
@@ -811,7 +823,7 @@ internal sealed partial class SelfTestRunner
                 fadedAt = FadeView.Alpha;
                 return;
             }
-            if (!faded && AffordanceRuntime.CueDrawn(out var reason, out var text))
+            if (!faded && !cues && AffordanceRuntime.CueDrawn(out var reason, out var text))
             {
                 if (cueSince < 0f)
                 {
