@@ -6,12 +6,12 @@ This is an early release. Almost all testing so far has been on SteamVR, mostly 
 
 ## Features
 
-- Head tracking drives the camera, and your tracked hands are your character's arms.
+- Head tracking drives the camera, and your tracked hands are your character's arms. Your character steps under your head as you move around your room.
 - Climb walls, ropes, vines and pitons by gripping them. Grab, eat, throw and use items with your hands. Each action also has a button fallback.
 - Menus and the HUD are panels in the world. The title menu puts you on the beach, and head tracking keeps running on loading screens.
 - In VR, a VR tab in the game's settings menu holds every PeakXR setting.
 - Without a running headset the game plays flat, like the unmodded game.
-- Comfort options: snap or smooth turning, a vignette, fades in place of camera shake, seated mode and room-scale walking. The defaults lean toward comfort.
+- Comfort options: snap or smooth turning, a vignette, fades in place of camera shake, and seated mode. The defaults lean toward comfort.
 - Multiplayer works with unmodded players. They see your head direction and basic reaching. Players who also run PeakXR, in VR or flat, see your full head, hands and fingers.
 
 ## Install

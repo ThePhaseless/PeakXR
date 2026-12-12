@@ -680,23 +680,20 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.316's last window, <c>push-response</c> (the step response's two-client window): with <c>Locomotion.RoomScaleWalking</c> pinned off
-    /// (restored after, also on a failure or timeout) so the stance walk cannot push, four stick pushes through
+    /// vr.316's last window, <c>push-response</c> (the step response's two-client window): with the body held still
+    /// (<see cref="HoldBodyStill"/>) so the stance walk cannot push, four stick pushes through
     /// <see cref="LocomotionInput.TestPush"/>, forward: 0.5 for 0.15 s and 0.3 s, 1.0 for 0.15 s and 0.3 s, each from a
     /// still stand, 3 s apart. The window's <c>pushes</c> names each (Unix start, input, seconds, A's own mass-centre
     /// travel at its end and 1.5 s later) so mp-check aligns B's copy with it (<c>vr.313-copy</c>).
     /// </summary>
     IEnumerator PeerPushResponse(Character c)
     {
-        var setting = LocomotionConfig.RoomScaleSetting;
-        if (setting == null)
+        if (LocomotionConfig.LeanRadiusSetting == null)
         {
             stepExtras.Add("push-response: player.locomotion missing");
             yield break;
         }
-        bool was = setting.Value;
-        OnRestore(() => setting.Value = was);
-        setting.Value = false;
+        HoldBodyStill();
         PeerOpen("push-response");
         var pushes = new List<string>();
         foreach (
@@ -729,7 +726,7 @@ internal sealed partial class SelfTestRunner
         }
         PeerField("pushes", "[" + string.Join(",", pushes) + "]");
         PeerClose();
-        setting.Value = was;
+        LocomotionInput.BodyFollows = true;
     }
 
     /// <summary>
@@ -740,7 +737,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpIdleEyes()
     {
         Character c = null;
-        yield return CaseSetup(x => c = x, needRoomScale: false);
+        yield return CaseSetup(x => c = x);
         if (c == null)
             yield break;
         ScriptHead(CaseHome(VRRig.Instance), LevelNow());

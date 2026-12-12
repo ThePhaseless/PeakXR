@@ -22,7 +22,7 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// The new stance cases (#52, #167, #169): a lean over a ledge, a recenter with the head
-/// turned, a stick walk with snaps, room-scale walking off, snaps with an item, a glance from a rest and the step
+/// turned, a stick walk with snaps, a body that cannot step after the head, snaps with an item, a glance from a rest and the step
 /// warning. Each is a stance step: I1, I2 and I4 run over it through <see cref="StanceJudges"/>, and every clause
 /// reports under its key. In #169 M0 every key records.
 /// </summary>
@@ -63,11 +63,10 @@ internal sealed partial class SelfTestRunner
     static Vector3 Flat0(Vector3 v) => new(v.x, 0f, v.z);
 
     /// <summary>
-    /// <see cref="StanceSetup"/> without its room-scale gate and its baseline, for the steps that pin
-    /// <c>Locomotion.RoomScaleWalking</c> themselves or take the baseline at their own standing point: the arms
-    /// tracked, open ground, a recenter. Null with the step failed or skipped.
+    /// <see cref="StanceSetup"/> without its baseline, for the steps that take one at their own standing point or with
+    /// the body held (<see cref="HoldBodyStill"/>), or take none: the arms tracked, open ground, a recenter. Null with the step failed or skipped.
     /// </summary>
-    IEnumerator CaseSetup(Action<Character> ready, bool needRoomScale)
+    IEnumerator CaseSetup(Action<Character> ready)
     {
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
@@ -77,14 +76,9 @@ internal sealed partial class SelfTestRunner
             Fail("no pose driver or rig");
             yield break;
         }
-        if (LocomotionConfig.RoomScaleSetting == null)
+        if (LocomotionConfig.LeanRadiusSetting == null)
         {
-            stepSkip = "player.locomotion missing";
-            yield break;
-        }
-        if (needRoomScale && !LocomotionConfig.RoomScale)
-        {
-            stepSkip = "RoomScaleWalking off: the body does not walk by itself";
+            stepSkip = "player.locomotion missing: the body does not walk by itself";
             yield break;
         }
         yield return WaitFor(() => driver.ArmWeight >= 1f, ArmTrackedWait);
@@ -346,7 +340,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator LedgeLeanStep()
     {
         Character c = null;
-        yield return CaseSetup(x => c = x, needRoomScale: true);
+        yield return CaseSetup(x => c = x);
         if (c == null)
             yield break;
         var rig = VRRig.Instance;
@@ -1153,7 +1147,9 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.310
 
     /// <summary>
-    /// <c>vr.310-roomscale-off</c> (#52): <c>Locomotion.RoomScaleWalking</c> off, restored after. A 45
+    /// <c>vr.310-body-held</c> (#52): a standing body that cannot step after the head, held through
+    /// <see cref="HoldBodyStill"/>. In play the walk halts so on moving or steep ground (there <c>StanceWalk</c> is
+    /// suppressed; here it may not walk at all), the lean and the turns go on, and the offset ends in the same 1 m fade. A 45
     /// degree snap held 4 s (<c>vr.310-snaps</c>: no push); a 0.25 m lean held 4 s (<c>vr.310-lean</c>: target bend at
     /// least 5 degrees, no push; no tick; C27); the head 0.8 m away through a 180 degree snap (I15: the root moves at
     /// most 0.9 m; <c>vr.310-far-180</c>: the debt D after it within 0.05 m of <c>BodyPivot.RigShift</c>'s
@@ -1163,16 +1159,13 @@ internal sealed partial class SelfTestRunner
     /// not 1.1: the body carries up to 0.15 m of the offset, so at 1.1 m D0 peaked at 0.947 m, under
     /// <c>RecenterDistance</c> (1 m, RoomScale.cs:33), and no fade was owed.
     /// </summary>
-    IEnumerator RoomScaleOffStep()
+    IEnumerator BodyHeldStep()
     {
         Character c = null;
-        yield return CaseSetup(x => c = x, needRoomScale: false);
+        yield return CaseSetup(x => c = x);
         if (c == null)
             yield break;
-        var setting = LocomotionConfig.RoomScaleSetting;
-        bool was = setting.Value;
-        OnRestore(() => setting.Value = was);
-        setting.Value = false;
+        HoldBodyStill();
         yield return StanceJudges.Baseline();
         var rig = VRRig.Instance;
         var driver = AvatarPoseDriver.Of(c);
@@ -1209,7 +1202,7 @@ internal sealed partial class SelfTestRunner
             if (!shot && Now - t0 >= 2f)
             {
                 shot = true;
-                yield return Witness("C27-lean-roomscale-off");
+                yield return Witness("C27-lean-body-held");
             }
             bend = Mathf.Max(bend, driver.LeanDegrees);
             yield return null;

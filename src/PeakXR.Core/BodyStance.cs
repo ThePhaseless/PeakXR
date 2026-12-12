@@ -583,7 +583,7 @@ public sealed class StanceWalk
     /// walk's heading valid.</param>
     /// <param name="velocity">The body's level velocity, in the frame of <paramref name="debt"/> (m/s).</param>
     /// <param name="eased">The game's eased move input, length 0..1 (worldMovementInput_Lerp).</param>
-    /// <param name="canWalk">The body may be walked: room-scale walking on, grounded, conscious, the stick idle.</param>
+    /// <param name="canWalk">The body may be walked: grounded, conscious, not climbing or carried, the stick idle.</param>
     /// <param name="feet">The feet's level midpoint less the body's point, in the frame of <paramref name="debt"/> (m);
     /// zero when unknown. Only its change from their stand counts.</param>
     /// <param name="yaw">The body's heading in that frame (degrees, 0 along +y, 90 along +x).</param>

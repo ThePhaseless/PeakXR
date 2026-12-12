@@ -10,6 +10,7 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.Locomotion;
 using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
 using PeakXR.UI.Settings;
@@ -112,6 +113,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         SelfTestStartGamePatch.Stub = false;
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
+        LocomotionInput.BodyFollows = true;
         Avatar.ItemHoldInfo.LogDrawnPlanes = false;
         SelfTestInputPatch.DropOnce = false;
         Interact.Binoculars.BinocularsConfig.ForceHold = false;
@@ -1906,6 +1908,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         RestoreScriptedInput();
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
+        LocomotionInput.BodyFollows = true;
         // A deadline abort mid vr.623/vr.624 skips their own reset; a held game must still board.
         SelfTestStartGamePatch.Stub = false;
         Avatar.ItemHoldInfo.LogDrawnPlanes = false;

@@ -242,24 +242,18 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- steps
 
-    /// <summary>vr.140: with the body held still (RoomScaleWalking off), the head drifts 0.9 m back: before the 1 m
+    /// <summary>vr.140: with the body held still (<see cref="HoldBodyStill"/>), the head drifts 0.9 m back: before the 1 m
     /// recenter fade, the dominant hand (BodyFeedback.BodyHand) gets NotNow with a ring at the body's feet
     /// (LocomotionInput.WarnFar).</summary>
     IEnumerator RoomScaleBlockedStep()
     {
-        var setting = LocomotionConfig.RoomScaleSetting;
-        if (setting == null)
+        if (LocomotionConfig.LeanRadiusSetting == null)
         {
             stepSkip = "player.locomotion not installed";
             yield break;
         }
-        bool was = setting.Value;
-        bodyRestore = () =>
-        {
-            setting.Value = was;
-            ReleaseHead();
-        };
-        setting.Value = false;
+        bodyRestore = ReleaseHead;
+        HoldBodyStill();
         HeadFrame(out var head, out var forward, out _);
         var rot = VRInput.HeadRotation;
         float since = CueMark();
@@ -279,17 +273,9 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         ReleaseHead();
-        setting.Value = was;
+        LocomotionInput.BodyFollows = true;
         if (!stepOk)
             yield break;
-        if (!was)
-        {
-            stepNote =
-                "head 0.9 m from a body that cannot follow: "
-                + note
-                + "; stalled walk skipped, RoomScaleWalking off";
-            yield break;
-        }
         yield return Wait(1f);
         yield return StalledWalk(wall => bodyRestore += () => UnityEngine.Object.Destroy(wall));
         if (stepOk)
@@ -298,7 +284,7 @@ internal sealed partial class SelfTestRunner
 
     string stalledNote;
 
-    /// <summary>vr.140, the path a player meets: room-scale on, the head steps 0.7 m back (past the lean limit,
+    /// <summary>vr.140, the path a player meets: the body follows, the head steps 0.7 m back (past the lean limit,
     /// short of 1 m) toward a hip-high wall just behind the body. The stance walk stalls against it
     /// (StanceWalk.Blocked, after StallSeconds of no progress, with more than the lean limit left), which gives the same NotNow at the feet and the
     /// one recenter fade (LocomotionInput.WarnFar, RecenterFade); the body stays on its side of the wall. The head
@@ -1483,7 +1469,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.156: the head leaning toward rock (body held, RoomScaleWalking off) gets one contact tick within 0.3 m of
+    /// vr.156: the head leaning toward rock (the body held, <see cref="HoldBodyStill"/>) gets one contact tick within 0.3 m of
     /// it, before any fade: on the off hand for rock ahead, none on the other, once per approach. The wall is placed
     /// 0.95 m ahead of the head itself (run 37: walking up to the sandbox wall timed out and the lean ended out of
     /// range), so the lean alone closes the gap.
@@ -1491,8 +1477,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator HeadNearWallStep()
     {
         var rig = VRRig.Instance;
-        var setting = LocomotionConfig.RoomScaleSetting;
-        if (setting == null)
+        if (LocomotionConfig.LeanRadiusSetting == null)
         {
             stepSkip = "player.locomotion not installed";
             yield break;
@@ -1502,16 +1487,14 @@ internal sealed partial class SelfTestRunner
             stepSkip = "Interaction.HapticDetail not Full or Locomotion.WallTouch off";
             yield break;
         }
-        bool was = setting.Value;
         var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
         bodyRestore = () =>
         {
-            setting.Value = was;
             ReleaseHead();
             if (wall != null)
                 UnityEngine.Object.Destroy(wall);
         };
-        setting.Value = false;
+        HoldBodyStill();
         var eye = rig.Head.position;
         var ahead = Flat(rig.Head.forward);
         wall.name = "PeakXR_TestWallNear";
@@ -1558,7 +1541,7 @@ internal sealed partial class SelfTestRunner
         ScriptHead(head, rot);
         yield return Wait(0.5f);
         ReleaseHead();
-        setting.Value = was;
+        LocomotionInput.BodyFollows = true;
         if (stepOk)
             stepNote = note + ": " + cueNote;
         else

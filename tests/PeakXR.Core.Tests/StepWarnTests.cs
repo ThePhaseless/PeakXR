@@ -347,15 +347,15 @@ public class StepWarnTests
     [InlineData(72f)]
     [InlineData(90f)]
     [InlineData(144f)]
-    public void RoomScaleOff_NeverTicks(float fps)
+    public void ABodyThatCannotFollow_NeverTicks(float fps)
     {
-        // Room-scale walking off: no step comes, so the caller suppresses the warning at any debt.
+        // The body cannot follow (a climb, a carry): no step comes, so the caller suppresses the warning at any debt.
         var warn = new StepWarn();
         Assert.Empty(Drive(warn, fps, 5f, t => (ToStep(0.05f * t), true, false)));
         Assert.False(warn.Active);
         Assert.Equal(0, warn.On);
 
-        // Turned off while ticking: silent from that frame.
+        // It starts while ticking: silent from that frame.
         var on = new StepWarn();
         Assert.NotEmpty(Hold(on, fps, 1f, 0.14f));
         Assert.Empty(Drive(on, fps, 2f, _ => (ToStep(0.14f), true, false), (int)fps));

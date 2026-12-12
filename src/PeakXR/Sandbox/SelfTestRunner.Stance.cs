@@ -29,7 +29,7 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>Sets up a stance step: the arms tracked, open ground, a recenter, then I4's baseline standing (a no-op
-    /// outside a stance step). Null with the step failed or skipped (room-scale walking off: the body does not walk
+    /// outside a stance step). Null with the step failed or skipped (no player.locomotion: the body does not walk
     /// by itself then).</summary>
     IEnumerator StanceSetup(Action<Character> ready)
     {
@@ -41,10 +41,9 @@ internal sealed partial class SelfTestRunner
             Fail("no pose driver or rig");
             yield break;
         }
-        if (LocomotionConfig.RoomScaleSetting == null || !LocomotionConfig.RoomScale)
+        if (LocomotionConfig.LeanRadiusSetting == null)
         {
-            stepSkip =
-                "RoomScaleWalking off or player.locomotion missing: the body does not walk by itself";
+            stepSkip = "player.locomotion missing: the body does not walk by itself";
             yield break;
         }
         yield return WaitFor(() => driver.ArmWeight >= 1f, ArmTrackedWait);

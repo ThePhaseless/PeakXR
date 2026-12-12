@@ -527,6 +527,12 @@ internal static class LocomotionInput
         testPushUntil = Time.time + seconds;
     }
 
+    /// <summary>
+    /// Self-test only: false keeps the standing body where it is instead of stepping it under the head. In play the
+    /// walk halts on moving or steep ground, through its own suppression. Not a setting: nothing saves or shows it, and play never sees it.
+    /// </summary>
+    internal static bool BodyFollows = true;
+
     /// <summary>Called every frame by the driver: if the game stopped sampling (scene change, no character),
     /// drop held state and any recenter fade so the screen never stays black.</summary>
     public static void Watchdog()
@@ -640,10 +646,10 @@ internal static class LocomotionInput
             && !PhysicalInteraction.Mantling
             && data.carrier == null
             && !warped;
-        // Own travel needs no room-scale walk: I1 holds in both room-scale modes, so a look, pitch or lean
-        // creep is absorbed with RoomScaleWalking off too. With it off no walk or coast exists, so only those windows open.
+        // Own travel needs no walk: a look, pitch or lean creep is absorbed (I1) with the body held too, where no walk or
+        // coast exists and only those windows open.
         bool canOwn = RigDriver.BodyAnchor != null && stickIdle && standing;
-        bool canFollow = canOwn && LocomotionConfig.RoomScale;
+        bool canFollow = canOwn && BodyFollows;
         // The brakes and the shove read the whole body's velocity, as RigDriver.ViewRoot weighs it: the game moves a
         // part with a pull answered on its parent and the hip (Bodypart.cs:193-205), so hand motion leaves this still
         // where an arm-less sum reads the recoil as walking.
@@ -922,8 +928,8 @@ internal static class LocomotionInput
     /// The step warning (#169): faint RAMP ticks on the off hand in the last stretch before the walk's next
     /// step, silent while the walk walks. It reads <see cref="StanceWalk.WarnToStep"/>: while the head is still moving
     /// only the at-once step can come, so it does not tick for the delayed one. Quiet when no step can come or the offset
-    /// closes another way: VR off, the setting off, a body that cannot follow (room-scale walking off, the stick, a
-    /// climb, a carry, a warp), the stick within <see cref="StepWarn.StickQuiet"/>, a walking neck, or the walk blocked,
+    /// closes another way: VR off, the setting off, a body that cannot follow (the stick, a climb, a
+    /// carry, a warp), the stick within <see cref="StepWarn.StickQuiet"/>, a walking neck, or the walk blocked,
     /// suppressed or waiting out tracking loss. While the head is turned on its neck (<paramref name="glancing"/>) the
     /// warning starts only in the last 0.02 m (<see cref="StepWarn.GlanceMargin"/>), so a glance's error cannot start it.
     /// </summary>
