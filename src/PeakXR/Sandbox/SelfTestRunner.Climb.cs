@@ -3015,6 +3015,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.6f);
             Script(left).Trigger = 0f;
             Script(left).TriggerTouch = false;
+            bool fallCast = Interact.Tools.SpikeHammer.Casting;
             bool refused = Affordance.Count > before && Affordance.LastLeft == left;
             var reason = Affordance.LastReason;
             bool meets = Physics.Raycast(
@@ -3028,19 +3029,31 @@ internal sealed partial class SelfTestRunner
             var expected = meets ? met.point : pressFrom + pressDir * range;
             float off = Vector3.Distance(Affordance.LastPosition, expected);
             string detail = F(
-                $"; fall: hold pose {pressHoldPose}, arm weight {pressArmWeight:0.00}, control {c.data.currentRagdollControll:0.00}, falling {c.data.fallSeconds:0.00} s, press from {pressFrom} along {pressDir}, piton ray meets terrain {(meets ? met.distance : -1f):0.00} m (reach {range:0.00} m), refusal {(refused ? reason.ToString() : "none")} {off:0.00} m from where the ray put it, spikes {spikes} then {c.data.climbingSpikeCount}"
+                $"; fall: hold pose {pressHoldPose}, arm weight {pressArmWeight:0.00}, control {c.data.currentRagdollControll:0.00}, falling {c.data.fallSeconds:0.00} s, press from {pressFrom} along {pressDir}, piton ray meets terrain {(meets ? met.distance : -1f):0.00} m (reach {range:0.00} m), refusal {(refused ? reason.ToString() : "none")} {off:0.00} m from where the ray put it, spikes {spikes} then {c.data.climbingSpikeCount}, cast {fallCast}"
             );
             // The slide's note (stepNote) goes on, as Note replaces it while the step passes.
             string all = stepNote + detail;
             if (pressHoldPose)
                 Fail("fall: the press aimed with the hold pose on, the arms not dropped" + all);
+            else if (fallCast || c.data.climbingSpikeCount != spikes)
+                Fail("fall: the refused press still cast or spent a spike" + all);
             else if (!refused)
                 Fail("fall: the press gave no cue" + all);
+            // The slot rule (CantUse) or the reach (NoWall): any other refusal is not the spike's cue.
+            else if (reason != DenyReason.CantUse && reason != DenyReason.NoWall)
+                Fail("fall: the refusal is not the spike's own" + all);
             else if (off > 0.3f)
                 Fail("fall: the refusal is not where the piton's ray put it" + all);
             else
                 Note(all);
             yield return WaitFor(() => driver.ArmWeight >= 1f, 6f);
+            if (stepOk && driver.ArmWeight < 1f)
+                Note(
+                    stepNote
+                        + F(
+                            $"; arms not back 6 s after the fall (arm weight {driver.ArmWeight:0.00})"
+                        )
+                );
         }
 
         // #129's own stance: one shove along the wall, one raw press once the body slides at SlideSpeed or more.
