@@ -775,7 +775,6 @@ internal sealed class RenderDriver : MonoBehaviour
         var hand = rig != null ? rig.Hand(left) : null;
         if (hand == null)
             return;
-        pacingNoticeShown = true;
         int shown = Mathf.RoundToInt(
             report.Hz / FramePacing.Divisor(report.Interval.P50, report.BudgetMs)
         );
@@ -794,7 +793,8 @@ internal sealed class RenderDriver : MonoBehaviour
             ),
             _ => "",
         };
-        Affordance.Inform(
+        // Inform shows nothing while a refusal is up at this hand or the rate gate says no; try the next window then (#323).
+        pacingNoticeShown = Affordance.Inform(
             left,
             hand.position,
             DenyReason.HappenedHere,
