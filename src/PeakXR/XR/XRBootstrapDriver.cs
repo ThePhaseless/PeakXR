@@ -489,6 +489,15 @@ sealed class XRBootstrapDriver : MonoBehaviour
     /// <summary>Self-test (vr.262): a wear sensor reading in place of the headset's.</summary>
     internal static Func<bool?> SelfTestPresence;
 
+    /// <summary>The wear sensor says the headset is on a head. False for "not worn", for "not known", and for a headset
+    /// without the sensor, which reads worn wherever it lies (<see cref="XRSessionState.WearSensor"/>).</summary>
+    internal static bool KnownWorn =>
+        UserPresent == true && (XRSessionState.WearSensor || SelfTestPresence != null);
+
+    /// <summary>The headset shows the game and has not been taken off: a recenter may read the head. A sensor stuck at
+    /// "not worn" counts as on (<see cref="XRFocus.TakenOff"/>), or the recenter would wait for good.</summary>
+    internal static bool HeadsetOn => !HeadsetHidden && !TakenOff;
+
     static void TrackPresence()
     {
         bool? present =

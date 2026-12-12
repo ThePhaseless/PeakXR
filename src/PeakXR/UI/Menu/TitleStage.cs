@@ -1,8 +1,10 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Common;
+using PeakXR.UI.Keyboard;
 using PeakXR.UI.World;
 using PeakXR.VR;
+using PeakXR.XR;
 using UnityEngine;
 
 namespace PeakXR.UI.Menu;
@@ -11,7 +13,8 @@ namespace PeakXR.UI.Menu;
 /// Title scene: stands the player where the title camera looks out over the beach and floats the
 /// main menu in front of them. The pose comes from the title scene's <see cref="MainCamera"/> at load,
 /// before anything moves it; the research doc's (31.70, 4.63, -405.84), yaw -46.4 is only a sanity check.
-/// The panel is world-locked at the eye height measured once the headset tracks: one big screen
+/// The panel is world-locked at the eyes measured once the headset tracks, and comes along once the player has stepped
+/// away from there (<c>UI.MenuFollow</c>): one big screen
 /// (<see cref="ScreenWidth"/> times its distance wide) with the game's own intro, or, with <c>UI.TitleReach</c> set
 /// nearer than the screen, <see cref="TitleMenuDepth"/> brings its button groups to hand.
 /// </summary>
@@ -32,12 +35,16 @@ internal sealed class TitleStage : ICanvasPlacement
     private Vector3 originPosition;
     private Quaternion originRotation = Quaternion.identity;
     private VRRig overridden;
-    private float eyeHeight = HeightCalibration.DefaultStandingEyeHeight;
+    private Vector3 eye;
     private readonly TitleMenuDepth depth = new();
 
-    /// <summary>The screen's heading under <c>UI.MenuFollow</c> LazyFollow: it turns about the fixed eye once you
+    /// <summary>The screen's heading under <c>UI.MenuFollow</c> LazyFollow: it turns about the eye point once you
     /// look past its edge (it spans about 29 degrees each side), back toward the stage when you look there.</summary>
     private readonly LazyFollow follow = new();
+
+    /// <summary>The eye point under LazyFollow: past a lean (the run's lean limit is 0.35 m) and stopped there, the
+    /// screen and its buttons glide to where the player stands now. The beach stays still.</summary>
+    private readonly EyeFollow eyeFollow = new() { DeadZone = 0.4f, Dwell = 0.4f };
 
     public TitleStage(UIMenuSettings cfg)
     {
@@ -54,8 +61,12 @@ internal sealed class TitleStage : ICanvasPlacement
 
     public bool Interactive => true;
 
-    /// <summary>The fixed eye point the title is laid out for (feet plus the eye height measured at arrival).</summary>
-    public Vector3 Eye => feet + Vector3.up * eyeHeight;
+    /// <summary>The eye point the title is laid out for: over <see cref="feet"/> at the player's own eye height on
+    /// arrival and after a recenter, then where they have stepped to.</summary>
+    public Vector3 Eye => eye;
+
+    /// <summary>The spot on the beach the player is stood on (self-test).</summary>
+    internal Vector3 Feet => feet;
 
     public TitleMenuDepth Depth => depth;
 
@@ -66,7 +77,6 @@ internal sealed class TitleStage : ICanvasPlacement
     {
         active = false;
         originFixed = false;
-        eyeHeight = HeightCalibration.DefaultStandingEyeHeight;
         depth.Restore();
         Release();
         if (
@@ -77,10 +87,10 @@ internal sealed class TitleStage : ICanvasPlacement
             return;
 
         var cam = MainCamera.instance.transform;
-        var eye = cam.position;
+        var view = cam.position;
         yaw = cam.eulerAngles.y;
         var ground = Physics.Raycast(
-            eye + Vector3.up * 0.2f,
+            view + Vector3.up * 0.2f,
             Vector3.down,
             out var hit,
             30f,
@@ -89,16 +99,17 @@ internal sealed class TitleStage : ICanvasPlacement
         )
             ? hit.point.y
             : float.NegativeInfinity;
-        var height = eye.y - ground;
+        var height = view.y - ground;
         feet = height is > 0.5f and < 3f
-            ? new Vector3(eye.x, ground, eye.z)
-            : eye - Vector3.up * HeightCalibration.DefaultStandingEyeHeight;
+            ? new Vector3(view.x, ground, view.z)
+            : view - Vector3.up * HeightCalibration.DefaultStandingEyeHeight;
+        eye = feet + Vector3.up * HeightCalibration.DefaultStandingEyeHeight;
         active = true;
         follow.Snap(yaw);
 
-        var offDoc = Vector3.Distance(eye, ResearchPosition);
+        var offDoc = Vector3.Distance(view, ResearchPosition);
         Plugin.Log.LogInfo(
-            $"[ui.menu] title stage at {feet} yaw {yaw:0.0} (camera {eye}, {offDoc:0.0} m from the researched pose)"
+            $"[ui.menu] title stage at {feet} yaw {yaw:0.0} (camera {view}, {offDoc:0.0} m from the researched pose)"
         );
     }
 
@@ -126,11 +137,25 @@ internal sealed class TitleStage : ICanvasPlacement
                 ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N())
                 : 0f;
             originRotation = Quaternion.Euler(0f, yaw - headYaw, 0f);
-            originPosition = feet - originRotation * new Vector3(head.x, 0f, head.z);
             originFixed = VRInput.HeadTracked;
+            float floor = HeightCalibration.LayoutFloor(
+                XRRuntimeInfo.FloorTracking,
+                originFixed ? head.y : float.NaN,
+                XRBootstrapDriver.KnownWorn
+            );
+            originPosition = feet - originRotation * new Vector3(head.x, floor, head.z);
             // Latched with the origin: a panel that follows the head's height while crouching is head-locked.
             if (originFixed)
-                eyeHeight = HeightCalibration.LayoutEye(head.y, eyeHeight);
+            {
+                eye =
+                    feet
+                    + Vector3.up
+                        * HeightCalibration.LayoutEye(
+                            head.y - floor,
+                            HeightCalibration.DefaultStandingEyeHeight
+                        );
+                follow.Snap(yaw);
+            }
         }
         rig.Origin.SetPositionAndRotation(originPosition, originRotation);
     }
@@ -161,11 +186,11 @@ internal sealed class TitleStage : ICanvasPlacement
         if (!active)
             return PlacementResult.Default;
 
-        var eye = Eye;
+        var screenYaw = Follow();
         var distance = cfg.TitleMenuDistance.Value;
         var reach = cfg.TitleReach.Value;
         depth.Tick(canvas, eye, reach, oneScreen: reach >= distance);
-        rotation = Quaternion.Euler(0f, ScreenYaw(), 0f);
+        rotation = Quaternion.Euler(0f, screenYaw, 0f);
         var offset = PanelMath.InFront(0f, distance, MenuTilt).ToUnity();
         position = eye + rotation * offset;
         rotation = Quaternion.LookRotation(rotation * offset, Vector3.up);
@@ -173,8 +198,10 @@ internal sealed class TitleStage : ICanvasPlacement
         return PlacementResult.Placed;
     }
 
-    /// <summary>The stage's heading, or with <c>UI.MenuFollow</c> LazyFollow where the screen has glided to.</summary>
-    private float ScreenYaw()
+    /// <summary>The screen's heading: the stage's, or with <c>UI.MenuFollow</c> LazyFollow where it has glided to, its eye
+    /// point (<see cref="Eye"/>) with it. The laser resting on the panel keeps the heading, as on every menu, but not the
+    /// eye point: this screen fills the view, so a hand held forward would keep it behind for good.</summary>
+    private float Follow()
     {
         var rig = VRRig.Instance;
         var head = rig != null ? rig.Head : null;
@@ -186,10 +213,14 @@ internal sealed class TitleStage : ICanvasPlacement
         }
         float halfSpan = Mathf.Atan(0.5f * ScreenWidth) * Mathf.Rad2Deg;
         follow.Threshold = LazyFollow.ThresholdFor(ui.MenuFollowAngle.Value, halfSpan);
+        bool hold = LaserPointer.Pressing || VRKeyboard.IsOpen;
+        eye = eyeFollow
+            .Update(eye.ToNumerics(), head.position.ToNumerics(), hold, Time.unscaledDeltaTime)
+            .ToUnity();
         follow.Update(
             PanelMath.YawOf(head.forward.ToNumerics(), head.up.ToNumerics()),
             0f,
-            LaserPointer.Engaged,
+            hold || LaserPointer.Engaged,
             Time.unscaledDeltaTime
         );
         return follow.Yaw;

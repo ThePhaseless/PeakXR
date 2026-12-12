@@ -91,7 +91,7 @@ internal sealed class TitleMenuDepth
     }
 
     /// <summary>Called every frame from the title placement, before ui.world moves the canvas, with the stage's
-    /// fixed eye point: works on the pose the canvas had last frame (it does not move once placed).</summary>
+    /// eye point: works on the pose the canvas had last frame, so a canvas gliding after the player trails it by one.</summary>
     /// <param name="oneScreen">Every group stays on the panel: the game's intro plays, cropped to the canvas.</param>
     public void Tick(Canvas target, Vector3 eye, float reach, bool oneScreen)
     {

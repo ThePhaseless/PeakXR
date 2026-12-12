@@ -88,6 +88,10 @@ internal sealed class LaserPointer
     /// leave the panel): lazily following menus stay put meanwhile (<see cref="Core.LazyFollow"/>).</summary>
     public static bool Engaged { get; private set; }
 
+    /// <summary>A trigger of either hand is held or a fingertip is on a control: a press is on its way, without the
+    /// laser that only rests on a panel as wide as the title's (<see cref="Engaged"/> counts it).</summary>
+    public static bool Pressing { get; private set; }
+
     /// <summary>Laser clicks dropped so far: released off the control they pressed while it was still shown
     /// (self-test vr.19 checks its clicks drop none).</summary>
     public static int DroppedClicks { get; private set; }
@@ -284,6 +288,7 @@ internal sealed class LaserPointer
     {
         hands.Mode = cfg.PointerHand.Value;
         hands.Update(VRInput.Left.Trigger, VRInput.Right.Trigger, dt);
+        Pressing = hands.Left.Held || hands.Right.Held || MenuPoke.Engaged;
 
         var aim = rig.Aim(hands.ActiveLeft);
         var system = EventSystem.current;

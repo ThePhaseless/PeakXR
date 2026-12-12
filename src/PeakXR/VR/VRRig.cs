@@ -70,6 +70,10 @@ public class VRRig : MonoBehaviour
     /// <summary>Set by <see cref="Recenter"/>; the camera feature performs it under a short fade.</summary>
     internal bool RecenterRequested;
 
+    /// <summary>Frame the player last asked for a recenter (a hold, <see cref="Recenter"/>, the headset's menu), for the
+    /// loading room, which has no body to place: <see cref="Recentered"/> also comes with every scene load.</summary>
+    internal int RecenterAskedFrame = -1;
+
     /// <summary>
     /// Turns the player's view around the head by <paramref name="degrees"/> (positive = right). Used by snap and
     /// smooth turning. Rotates <see cref="Origin"/> around the head and moves <see cref="RoomAnchor"/> so the head

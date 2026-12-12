@@ -46,6 +46,7 @@ internal sealed partial class SelfTestRunner
         // Budgets include the up-to-3 s baseline wait and a recenter per restore.
         yield return Restoring("vr.307-ledge-lean", 220f, LedgeLeanStep());
         yield return Restoring("vr.308-recenter-turned", 80f, RecenterTurnedStep());
+        yield return Restoring("vr.341c-run-recenter", 45f, RunRuntimeRecenterStep());
         yield return Restoring("vr.309-stick-snap", 45f, StickSnapStep());
         yield return Restoring("vr.309b-stick-forward", 30f, StickHeldStep(right: false));
         // 40 s: the no-debt control walk adds a recenter, its waits and a 1 s walk (about 4-5 s).

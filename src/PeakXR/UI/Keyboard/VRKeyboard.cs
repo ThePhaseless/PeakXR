@@ -135,7 +135,7 @@ internal sealed class VRKeyboard : MonoBehaviour
     /// <summary>The open dialog's text so far, for the self-test.</summary>
     internal static string DialogText => instance != null ? instance.entry.Text : string.Empty;
 
-    /// <summary>The keyboard is showing (a field or a dialog), for the self-test.</summary>
+    /// <summary>The keyboard is showing (a field or a dialog).</summary>
     internal static bool IsOpen => instance != null && instance.open;
 
     /// <summary>World centre of the first key that types <paramref name="c"/> (unshifted) or, with

@@ -50,21 +50,31 @@ namespace PeakXR.Core
         /// measured height goes through <see cref="HeightCalibration"/> (plausibility check and seated
         /// defaults). A device-relative space starts at the head, so its Y is used as is (NaN counts as 0).
         /// </summary>
-        public static float EyeHeight(bool floorTracking, HeightMode mode, float hmdTrackingY)
+        public static float EyeHeight(
+            bool floorTracking,
+            HeightMode mode,
+            float hmdTrackingY,
+            bool worn = false
+        )
         {
             if (!floorTracking)
                 return float.IsNaN(hmdTrackingY) ? 0f : hmdTrackingY;
             const float reference = HeightCalibration.DefaultStandingEyeHeight;
-            return reference - HeightCalibration.YOffset(mode, hmdTrackingY, reference);
+            return reference - HeightCalibration.YOffset(mode, hmdTrackingY, reference, worn);
         }
 
         /// <summary>
         /// <c>VRRig.HeightOffset</c> from a recenter: metres added to tracking-space Y so the measured eye
         /// height (see <see cref="EyeHeight"/>) lands on the avatar's standing eye height.
         /// </summary>
-        public static float HeightOffset(bool floorTracking, HeightMode mode, float hmdTrackingY) =>
+        public static float HeightOffset(
+            bool floorTracking,
+            HeightMode mode,
+            float hmdTrackingY,
+            bool worn = false
+        ) =>
             HeightCalibration.DefaultStandingEyeHeight
-            - EyeHeight(floorTracking, mode, hmdTrackingY);
+            - EyeHeight(floorTracking, mode, hmdTrackingY, worn);
 
         /// <summary>Tracking-space Y that maps onto the avatar's eyes for a given height offset.</summary>
         public static float TrackedEyeHeight(float heightOffset) =>

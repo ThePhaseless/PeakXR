@@ -87,6 +87,21 @@ sealed class OpenVRBackend : ManagedXRBackend
                 EVREventType.VREvent_LeaveStandbyMode,
                 e => XRSessionState.OpenVRIdle &= !HeadsetOrSystem(e.trackedDeviceIndex)
             );
+            // A recenter from SteamVR's menu: it resets both universes, whichever of them the game tracks in.
+            Listen(
+                EVREventType.VREvent_StandingZeroPoseReset,
+                _ => XRSessionState.Recenter.Signal(Time.unscaledTime)
+            );
+            Listen(
+                EVREventType.VREvent_SeatedZeroPoseReset,
+                _ => XRSessionState.Recenter.Signal(Time.unscaledTime)
+            );
+            var error = ETrackedPropertyError.TrackedProp_Success;
+            XRSessionState.WearSensor = Valve.VR.OpenVR.System.GetBoolTrackedDeviceProperty(
+                Hmd,
+                ETrackedDeviceProperty.Prop_ContainsProximitySensor_Bool,
+                ref error
+            );
         }
         catch (Exception e)
         {

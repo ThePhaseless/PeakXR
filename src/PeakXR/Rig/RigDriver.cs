@@ -623,7 +623,7 @@ internal sealed class RigDriver : MonoBehaviour
             if (pendingRecenter)
             {
                 pendingRecenter = false;
-                rig.RaiseRecentered();
+                RaiseRecentered();
             }
         }
         else
@@ -1200,9 +1200,24 @@ internal sealed class RigDriver : MonoBehaviour
             recenterPress.HeldSeconds,
             recenterPress.Progress
         );
+        RememberLook(c);
+        // The runtime moved its tracking space from its own menu (#341): the same recenter, once the jump is in the pose.
+        if (
+            XRSessionState.Recenter.Update(
+                Time.unscaledTime,
+                headTracked && XRBootstrapDriver.HeadsetOn
+            )
+        )
+        {
+            fired = true;
+            // With no body yet (the title, a load) the recenter below measures nothing.
+            if (!XRRuntimeInfo.FloorTracking)
+                heightSession.Moved();
+        }
         if (fired || rig.RecenterRequested)
         {
             rig.RecenterRequested = false;
+            rig.RecenterAskedFrame = Time.frameCount;
             pendingRecenter = true;
         }
         if (rig.SeatedMode != lastSeated)
@@ -1215,6 +1230,27 @@ internal sealed class RigDriver : MonoBehaviour
             needInitialRecenter = false;
             Recenter(c, HeightCause.SceneLoad);
             pendingRecenter = false;
+        }
+    }
+
+    /// <summary>The look's heading off the rig's (degrees) on the last three frames before the runtime's tracking space
+    /// moved, oldest first; NaN without a body. The jump turns the head, and with it the look, up to a frame or two
+    /// either side of the event, so the oldest is the one a recenter goes back to: the world must not turn (#169). Off
+    /// the rig's, so a stick turn before the blink's black stays.</summary>
+    private float lookBefore = float.NaN,
+        lookBetween = float.NaN,
+        lookLast = float.NaN;
+
+    private void RememberLook(Character c)
+    {
+        if (c == null)
+            lookBefore = lookBetween = lookLast = float.NaN;
+        else if (!XRSessionState.Recenter.Pending)
+        {
+            var look = c.data.lookDirection_Flat;
+            lookBefore = lookBetween;
+            lookBetween = lookLast;
+            lookLast = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg - rig.Origin.eulerAngles.y;
         }
     }
 
@@ -1236,15 +1272,23 @@ internal sealed class RigDriver : MonoBehaviour
             var hmd = rig.Head.localRotation * Vector3.forward;
             if (look.sqrMagnitude > 1e-4f && (hmd.x * hmd.x + hmd.z * hmd.z) > 1e-4f)
             {
+                bool jumped =
+                    cause == HeightCause.Recenter
+                    && XRSessionState.Recenter.Pending
+                    && !float.IsNaN(lookBefore);
                 float yaw = RigMath.RecenterYaw(
-                    Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg,
+                    jumped
+                        ? lookBefore + rig.Origin.eulerAngles.y
+                        : Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg,
                     Mathf.Atan2(hmd.x, hmd.z) * Mathf.Rad2Deg
                 );
                 // Aimed at the look, not the body (#169): a recenter must not turn the world by the
                 // head-on-neck angle. The body then turns to the rested head while BodyHold holds it, and the next
                 // look write repeats this look.
                 SetRigYaw(yaw);
-                Look.LookPatches.RebaseLook(yaw);
+                // After a jump the next write turns the look back with the rig instead.
+                if (!jumped)
+                    Look.LookPatches.RebaseLook(yaw);
             }
         }
         snap = true;
@@ -1254,6 +1298,12 @@ internal sealed class RigDriver : MonoBehaviour
             $"{Tag} Recentered ({cause}): head y {hp.y:0.00} m, height offset {rig.HeightOffset:0.00} m {(measure ? "measured" : "kept")}, "
                 + $"floor tracking {XRRuntimeInfo.FloorTracking}, seated {rig.SeatedMode}"
         );
+        RaiseRecentered();
+    }
+
+    private void RaiseRecentered()
+    {
+        XRSessionState.Recenter.Landed();
         rig.RaiseRecentered();
     }
 
@@ -1265,7 +1315,8 @@ internal sealed class RigDriver : MonoBehaviour
         rig.HeightOffset = RigMath.HeightOffset(
             XRRuntimeInfo.FloorTracking,
             rig.SeatedMode ? HeightMode.Seated : HeightMode.Standing,
-            rig.Head.localPosition.y
+            rig.Head.localPosition.y,
+            XRBootstrapDriver.KnownWorn
         );
     }
 

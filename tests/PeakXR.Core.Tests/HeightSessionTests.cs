@@ -36,6 +36,18 @@ public class HeightSessionTests
     }
 
     [Fact]
+    public void AMovedTrackingSpace_RemeasuresAtTheNextLoad()
+    {
+        // Recentered from the headset's menu on the title, with no body to measure for and no floor to keep.
+        var s = new HeightSession();
+        s.Measured(-0.4f);
+        s.Moved();
+        Assert.True(s.ShouldMeasure(HeightCause.SceneLoad));
+        s.Measured(0f);
+        Assert.False(s.ShouldMeasure(HeightCause.SceneLoad));
+    }
+
+    [Fact]
     public void StandingTallerForLong_RemeasuresAtTheNextLoad()
     {
         // Measured kneeling at the first load, then standing for the rest of the level.
