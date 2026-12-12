@@ -221,6 +221,10 @@ public static class MpRequest
     /// <summary>Warp B onto A's head (the game's WarpPlayerRPC), to stand on A for a pal jump.</summary>
     public const string StandOn = "stand-on";
 
+    /// <summary>Warp B to the request's point (the game's WarpPlayerRPC on B's own view, which counts only from the
+    /// master): onto open level ground before a feed (#119). A sends the warp itself when it hosts.</summary>
+    public const string StandAt = "stand-at";
+
     /// <summary>Warp B onto the ground below and ahead of A's look, under a ledge A stands on (the game's
     /// WarpPlayerRPC), for the reach-out over a ledge.</summary>
     public const string HangBelow = "hang-below";
@@ -273,6 +277,7 @@ public static class MpRequest
                 or Web
                 or Wake
                 or StandOn
+                or StandAt
                 or HangBelow
                 or WarpRemote
                 or StartClimb

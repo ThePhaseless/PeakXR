@@ -423,27 +423,46 @@ internal sealed partial class SelfTestRunner
         try
         {
             yield return ReachOutArmed(free, () => host.Center);
-            for (float end = Now + 0.5f; Now < end; )
+            float near = grab + 0.02f;
+            float far = TwoHandPose.SecondGripReach - 0.02f;
+            float d = 0f;
+            // Steered by the item itself until it has rested there: it lags its controller by up to half a metre while
+            // the body turns under the arms (b60: 0.12 to 0.42 m from the hand after a fixed 0.5 s).
+            float restedFor = 0f;
+            var social = SocialHands.Instance;
+            for (float end = Now + 6f; Now < end && restedFor < 0.3f; )
             {
                 ReachOutPose(free, host.Center, 0.95f);
                 var pf = rig.Hand(free).position;
                 info.SecondLineWorld(!free, out var a, out var b);
                 var q = NearestOnSegment(pf, a, b);
-                // Beside the arm line on the holding hand's side, where the Compass would swing in.
-                var side = Vector3.Cross(Vector3.up, Flat(host.Center - pf)) * (free ? 1f : -1f);
-                var move = Vector3.ClampMagnitude(pf + side * 0.18f - q, 0.05f);
-                Script(!free).Position += rig.Origin.InverseTransformVector(move);
+                // Beside the arm line on the holding hand's side, where the Compass would swing in, and a little back
+                // from the hand, so the holding arm is not at its full stretch.
+                var ahead = Flat(host.Center - pf);
+                var side = (
+                    Vector3.Cross(Vector3.up, ahead) * (free ? 1f : -1f) - ahead * 0.5f
+                ).normalized;
+                var move = HandScript
+                    .Steer((pf + side * 0.18f - q).N(), Time.unscaledDeltaTime)
+                    .U();
+                var shoulder = social.ReachOutShoulder(!free);
+                Script(!free).Position =
+                    shoulder
+                    + Vector3.ClampMagnitude(
+                        Script(!free).Position + rig.Origin.InverseTransformVector(move) - shoulder,
+                        social.ReachOutArm * 0.95f
+                    );
                 yield return null;
+                d = SecondGripFromHand();
+                restedFor =
+                    d > near + 0.01f && d < far - 0.01f ? restedFor + Time.unscaledDeltaTime : 0f;
             }
-            ReachOutPose(free, host.Center, 0.95f);
-            float d = SecondGripFromHand();
-            float near = grab + 0.02f;
-            float far = TwoHandPose.SecondGripReach - 0.02f;
             if (d <= near || d >= far)
             {
+                var driver = AvatarPoseDriver.Of(c);
                 Fail(
                     F(
-                        $"staging: Compass second grip {d:0.00} m from the reaching hand, want {near:0.00}-{far:0.00}"
+                        $"staging: Compass second grip {d:0.00} m from the reaching hand, want {near:0.00}-{far:0.00}, after 6 s of steering: the Compass {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place, the holding hand {(driver != null && driver.ReachGap(!free, out float handShort) ? handShort : -1f):0.00} m short of its controller, the view {RigDriver.HeadOffBodyDebt:0.00} m off the body"
                     )
                 );
                 yield break;
@@ -638,6 +657,12 @@ internal sealed partial class SelfTestRunner
             }
             // The same press as vr.424, with no thumbs-up pose: mp-check fails any emote outside the emote step.
             yield return GripTo(false, 1f, 0.05f);
+            // The grip is full the frame the ramp ends and the press is read the frame after (#347: "no press" in three
+            // of b60's five runs with the press in the log). Timed when it shows, so a late one is not taken for a grace fist.
+            yield return WaitFor(
+                () => PhysicalInteraction.HandAction(false) != GripPressAction.None,
+                ReachOut.Grace
+            );
             float pressed = Now - t0;
             var action = PhysicalInteraction.HandAction(false);
             // No yield break from here on: the grip opens below whatever the verdict.
@@ -903,12 +928,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>After <see cref="MpRequest.HangBelow"/>, a host left on the face or below the lip is warped back onto
-    /// A (<see cref="MpRequest.StandOn"/>) for the next steps.</summary>
+    /// A (<see cref="HostOntoA"/>) for the next steps.</summary>
     IEnumerator BringHostBack(Character c, Character host)
     {
         if (host == null || (!host.data.isClimbing && c.Center.y - host.Center.y <= 1f))
             yield break;
-        yield return Ask(MpRequest.StandOn, optional: true);
+        yield return HostOntoA(optional: true);
     }
 
     /// <summary>The host's hand nearest this hand's shoulder by distance (the centre without a ragdoll): a target the

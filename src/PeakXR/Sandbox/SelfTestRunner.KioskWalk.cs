@@ -41,7 +41,7 @@ internal sealed partial class SelfTestRunner
         SelfTestStartGamePatch.Calls = 0;
         SelfTestStartGamePatch.Stub = true;
         var from = c.Center;
-        yield return MpWalkAround(() => kiosk.transform.position, 1.6f, 15f, 6);
+        yield return MpWalkPlanned(() => kiosk.transform.position, 1.6f, 15f, 6);
         string miss = null;
         int insertsBefore = PassCard.Instance.Inserts;
         yield return BoardByHand(kiosk, s => miss = s);

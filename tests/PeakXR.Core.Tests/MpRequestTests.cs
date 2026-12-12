@@ -40,6 +40,19 @@ public class MpRequestTests
     }
 
     [Fact]
+    public void StandAt_IsKnownAndCarriesItsPoint()
+    {
+        // #119: B, the master, moves its own character onto open ground.
+        var line = MpRequest.Line(8, MpRequest.StandAt, 9.0, 0.0, 0.0, 17.5, 2.6, -377.25);
+        Assert.True(MpRequest.TryRead(line, out _, out var what, out _));
+        Assert.True(MpRequest.Known(what));
+        Assert.True(MpRequest.TryReadPoint(line, out double px, out double py, out double pz));
+        Assert.Equal(17.5, px, 6);
+        Assert.Equal(2.6, py, 6);
+        Assert.Equal(-377.25, pz, 6);
+    }
+
+    [Fact]
     public void RequestLine_CarriesALipPoint()
     {
         var line = MpRequest.Line(5, MpRequest.HangBelow, 9.0, 0.0, -1.0, 12.5, 3.25, -370.75);

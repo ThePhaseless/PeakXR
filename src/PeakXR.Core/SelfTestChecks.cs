@@ -244,6 +244,15 @@ public static class HandScript
     /// the item off while the controller goes on to the zone, where the dwell counts the keep as at the mouth (#119,
     /// b48: the apple kept 0.72 m off, its place 0.22 m, the host fed before the squeeze).</summary>
     public static float BandGap(float itemGap, float placeGap) => Math.Min(itemGap, placeGap);
+
+    /// <summary>One frame of a hand that steers an item onto a target by the item's own measured <paramref name="error"/>:
+    /// in proportion to it and never over 0.6 m/s, so a hand does not run ahead of an item that lags it (#149: 5 cm a
+    /// frame wound the hand up, and the Compass stopped 0.12 to 0.42 m from where it was wanted).</summary>
+    public static Vector3 Steer(Vector3 error, float dt)
+    {
+        float d = error.Length();
+        return d < 1e-6f ? Vector3.Zero : error * (Math.Min(d * 1.2f, 0.6f) * dt / d);
+    }
 }
 
 /// <summary>vr.13's verdict on a throw (<see cref="SelfTestChecks.JudgeThrow"/>).</summary>

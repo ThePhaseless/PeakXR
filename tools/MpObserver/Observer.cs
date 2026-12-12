@@ -507,8 +507,26 @@ internal sealed partial class Observer : MonoBehaviour
             .Num("idle", IdleIndex(c.refs.animations))
             .Num("ev151", Count(151))
             .Num("events", TotalEvents());
+        EyeFields(j, c);
         PoseFields(j, c);
         return j;
+    }
+
+    static readonly int EyePosition = Shader.PropertyToID("_EyePosition");
+
+    /// <summary>The pupil offset B draws on a character (<c>eye</c>, the material value PlayerEyeLook.Update writes,
+    /// PlayerEyeLook.cs:111-115) and that character's own limits (<c>eyeMax</c>, XMax and YMax, :40-43): mp-check compares
+    /// them with the gaze A sent (vr.632-peer-gaze, #303).</summary>
+    static void EyeFields(JsonLine j, Character c)
+    {
+        var look = c.GetComponentInChildren<PlayerEyeLook>();
+        var eyes = look != null ? look.eyeRenderers : null;
+        var eye = eyes != null ? Array.Find(eyes, x => x != null) : null;
+        if (eye == null)
+            return;
+        var at = eye.material.GetVector(EyePosition);
+        j.Raw("eye", "[" + F(at.x) + "," + F(at.y) + "]")
+            .Raw("eyeMax", "[" + F(look.XMax) + "," + F(look.YMax) + "]");
     }
 
     // ------------------------------------------------------------------ checkpoints
@@ -872,8 +890,24 @@ internal sealed partial class Observer : MonoBehaviour
                     note = "no remote player";
                     return false;
                 }
+                if (!MayWarp(out note))
+                    return false;
                 c.refs.view.RPC("WarpPlayerRPC", RpcTarget.All, vr.Head + Vector3.up * 0.6f, false);
                 note = "warped onto " + vr.characterName;
+                return true;
+            case MpRequest.StandAt:
+                if (!MpRequest.TryReadPoint(line, out double sx, out double sy, out double sz))
+                {
+                    note = "no point in the request";
+                    return false;
+                }
+                if (!MayWarp(out note))
+                    return false;
+                var at = new Vector3((float)sx, (float)sy, (float)sz);
+                note = FormattableString.Invariant(
+                    $"warped {Vector3.Distance(c.Center, at):0.0} m to {at}"
+                );
+                c.refs.view.RPC("WarpPlayerRPC", RpcTarget.All, at, false);
                 return true;
             case MpRequest.HangBelow:
                 return HangBelow(c, line, out note);
@@ -1123,6 +1157,16 @@ internal sealed partial class Observer : MonoBehaviour
 
     // ------------------------------------------------------------------ helpers
 
+    /// <summary>The game takes a WarpPlayerRPC only from the master (Character.cs:1867-1876) and drops any other without
+    /// telling its sender: under <c>-mprole a-host</c> B refuses the request instead of acking a warp that never came
+    /// (#347).</summary>
+    static bool MayWarp(out string note)
+    {
+        bool may = PhotonNetwork.IsMasterClient;
+        note = may ? "" : "B is not the master: the game refuses its WarpPlayerRPC";
+        return may;
+    }
+
     /// <summary><see cref="MpRequest.WarpRemote"/>: the game's warp RPC on A's own view, sent by B, the master
     /// (Character.cs:1867-1876 refuses it from anyone else), so A and B's copy of A both move.</summary>
     static bool WarpRemote(string line, out string note)
@@ -1138,11 +1182,8 @@ internal sealed partial class Observer : MonoBehaviour
             note = "no point in the request";
             return false;
         }
-        if (!PhotonNetwork.IsMasterClient)
-        {
-            note = "B is not the master: the game refuses its WarpPlayerRPC";
+        if (!MayWarp(out note))
             return false;
-        }
         var to = new Vector3((float)x, (float)y, (float)z);
         vr.refs.view.RPC("WarpPlayerRPC", RpcTarget.All, to, false);
         note = FormattableString.Invariant(
@@ -1170,6 +1211,8 @@ internal sealed partial class Observer : MonoBehaviour
             note = "no remote player";
             return false;
         }
+        if (!MayWarp(out note))
+            return false;
         bool given = MpRequest.TryReadDirection(line, out double dx, out double dz);
         var look = given ? new Vector3((float)dx, 0f, (float)dz) : vr.data.lookDirection_Flat;
         look.y = 0f;

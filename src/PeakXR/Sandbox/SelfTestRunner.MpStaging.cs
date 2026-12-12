@@ -1,0 +1,253 @@
+using System;
+using System.Collections;
+using System.Linq;
+using PeakXR.Core;
+using PeakXR.Rig;
+using PeakXR.VR;
+using Photon.Pun;
+using UnityEngine;
+using Vector3 = UnityEngine.Vector3;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// What the two-client steps stand on: A's eye model learned before the first peer step (#346), B on open level ground
+/// before a feed (#119), a walk planned round what stands in the way (#96), and B moved by whichever client hosts (#347).
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>How long (s) the hands stay in for the eye model: a still stand, the first sample's fade wait
+    /// (<see cref="EyeCalibration.FadeWaitSeconds"/>) and its blink, and time to converge.</summary>
+    const float MpEyesWait = 15f;
+
+    /// <summary>
+    /// <c>eyes-airport</c> and <c>eyes-beach</c> (#346): both hands in at the idle pose, 0.39 m (level) from the head,
+    /// until the eye model has learned (<see cref="RigDriver.EyeCalibrated"/>). The script's rest pose holds them
+    /// 0.49 m out, past <see cref="EyeCalibration.MaxHandReach"/>, so from b48 to b60 no two-client run ever took the
+    /// first sample, and without one neither the lean nor the stance walk runs: A's view stood up to 0.8 m off its body.
+    /// Once per character: the island brings a new one, which learns again. FAIL names what held the sample back.
+    /// </summary>
+    IEnumerator MpEyesLearned()
+    {
+        float start = Now;
+        HeadFrame(out var head, out var forward, out var right);
+        yield return MoveTrack(true, Idle(head, forward, -right, 0f).Position, 0.3f);
+        yield return MoveTrack(false, Idle(head, forward, right, 0f).Position, 0.3f);
+        yield return WaitFor(() => RigDriver.EyeCalibrated, MpEyesWait);
+        string hands = F(
+            $"hands {RigDriver.EyeReach:0.00} m from the head (limit {EyeCalibration.MaxHandReach:0.00}), {RigDriver.EyeSamples} samples"
+        );
+        if (!RigDriver.EyeCalibrated)
+            Fail(
+                F(
+                    $"the eye model was never learned in {MpEyesWait:0} s, so A's lean and stance walk stay off: gate now {RigDriver.EyeGate ?? "open"}, last still stand {RigDriver.EyeStillGate ?? "sampled"}, {hands}"
+                )
+            );
+        else
+            stepNote = F($"eye model learned after {Now - start:0.0} s, {hands}");
+    }
+
+    // ---------------------------------------------------------------- moving B
+
+    /// <summary>B's centre to <paramref name="to"/> by the game's own warp RPC, which counts only from the master
+    /// (Character.cs:1867-1876): A sends it under <c>-mprole a-host</c>, else B is asked to
+    /// (<see cref="MpRequest.StandAt"/>). Ends as <see cref="Ask"/> does (<see cref="AskFailed"/>).</summary>
+    IEnumerator HostTo(Vector3 to, bool optional)
+    {
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            yield return Ask(MpRequest.StandAt, from: to, optional: optional);
+            yield break;
+        }
+        askResult = AskResult.Ok;
+        askNote = null;
+        SandboxActions.Warp(Host(), to);
+    }
+
+    /// <summary>B onto A's head: asked of a hosting B (<see cref="MpRequest.StandOn"/>), sent by a hosting A, since the
+    /// game refuses the warp from any client but the master (#347).</summary>
+    IEnumerator HostOntoA(bool optional = false) =>
+        PhotonNetwork.IsMasterClient
+            ? HostTo(Character.localCharacter.Head + Vector3.up * 0.6f, optional)
+            : Ask(MpRequest.StandOn, optional: optional);
+
+    /// <summary>How far round B (m) the ground must be open and level for a feed: A's walk round to B's front and its
+    /// stand-off.</summary>
+    const float MpOpenRadius = 1.5f;
+
+    /// <summary>How far (m) from where B stands the open ground is looked for.</summary>
+    const float MpOpenSearch = 14f;
+
+    /// <summary>
+    /// Before a feed step, B on open level ground, as two players step clear of a wreck to hand something over. With A
+    /// hosting B wakes beside the plane wreck, and the walks in push it about: in b60 the wreck's 45 degree hull stood
+    /// between the two, A slid off it on every step in and stopped 1.66 m from the mouth, and the hull held the food
+    /// back (#119). Stays when the ground is open already; with none near, the feed runs where B is and the log says so.
+    /// </summary>
+    IEnumerator HostOnOpenGround(string before)
+    {
+        var host = Host();
+        if (host == null || OpenGround(host.Center, out _))
+            yield break;
+        Vector3? best = null;
+        float bestSq = MpOpenSearch * MpOpenSearch;
+        for (float x = -MpOpenSearch; x <= MpOpenSearch; x++)
+        {
+            for (float z = -MpOpenSearch; z <= MpOpenSearch; z++)
+            {
+                float sq = x * x + z * z;
+                if (sq >= bestSq || !OpenGround(host.Center + new Vector3(x, 0f, z), out var feet))
+                    continue;
+                bestSq = sq;
+                best = feet;
+            }
+            yield return null;
+        }
+        if (best is not { } spot)
+        {
+            Plugin.Log.LogInfo(
+                F(
+                    $"[mptest] before {before}: no open level ground within {MpOpenSearch:0} m of the host at {host.Center:F1}"
+                )
+            );
+            yield break;
+        }
+        var from = host.Center;
+        yield return HostTo(CentreOver(host, spot + Vector3.up * 0.1f), optional: true);
+        yield return WaitFor(() => FlatDistance(host.Center, spot) < 0.5f, 5f);
+        yield return Wait(1f);
+        // A beside them on the same ground: what kept the two apart may lie in between, and the steps fail on a walk that
+        // sticks.
+        var c = Character.localCharacter;
+        if (!AskFailed && FlatDistance(c.Center, spot) > 2.5f)
+            yield return MpWarp(
+                c,
+                CentreOver(c, spot + Flat(c.Center - spot) * 1.2f + Vector3.up * 0.1f),
+                "the open ground beside the host"
+            );
+        Plugin.Log.LogInfo(
+            F(
+                $"[mptest] before {before}: the host moved from {from:F1} to open ground at {spot:F1}, now at {host.Center:F1}"
+            )
+        );
+    }
+
+    /// <summary>Level ground (no more than <see cref="MpFlatSlope"/>, within 1.5 m of the height at
+    /// <paramref name="centre"/>) with room for a body at <paramref name="centre"/> and all round it
+    /// <see cref="MpOpenRadius"/> m out; <paramref name="feet"/> is the ground there.</summary>
+    static bool OpenGround(Vector3 centre, out Vector3 feet)
+    {
+        feet = default;
+        if (!Terrain(centre + Vector3.up * 1.5f, Vector3.down, 4f, out var ground))
+            return false;
+        feet = ground.point;
+        if (!Standable(ground))
+            return false;
+        for (int ring = 1; ring <= 2; ring++)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                var at =
+                    feet
+                    + Quaternion.Euler(0f, i * 45f, 0f)
+                        * Vector3.forward
+                        * (MpOpenRadius * ring * 0.5f);
+                if (
+                    !Terrain(at + Vector3.up, Vector3.down, 2f, out var round)
+                    || Mathf.Abs(round.point.y - feet.y) > 0.4f
+                    || !Standable(round)
+                )
+                    return false;
+            }
+        }
+        return true;
+
+        static bool Standable(RaycastHit on) =>
+            Vector3.Angle(on.normal, Vector3.up) <= MpFlatSlope && RoomForBody(on.point);
+    }
+
+    /// <summary>Nothing solid but characters where a body standing at <paramref name="feet"/> would be, from over a
+    /// step's height to the head.</summary>
+    static bool RoomForBody(Vector3 feet) =>
+        !Physics.CheckCapsule(
+            feet + Vector3.up * 0.55f,
+            feet + Vector3.up * 1.4f,
+            0.35f,
+            HelperFunctions.AllPhysicalExceptCharacter,
+            QueryTriggerInteraction.Ignore
+        );
+
+    // ---------------------------------------------------------------- moving A
+
+    /// <summary>
+    /// <see cref="MpWalkAround"/> along a planned route (<see cref="GridWalk"/>) on the airport's level floor. The chess
+    /// set between the spawn and the kiosk stopped three of b60's seven walks: the detours judge one heading at a time and
+    /// went in between the pieces (#96). What the route leaves, or a walk with no route, is
+    /// <see cref="MpWalkAround"/>'s.
+    /// </summary>
+    IEnumerator MpWalkPlanned(Func<Vector3> target, float stop, float seconds, int detours = 3)
+    {
+        var c = Character.localCharacter;
+        if (Terrain(c.Center, Vector3.down, 3f, out var floor))
+        {
+            float y = floor.point.y;
+            var goal = target();
+            var route = GridWalk.Route(
+                new System.Numerics.Vector2(c.Center.x, c.Center.z),
+                new System.Numerics.Vector2(goal.x, goal.z),
+                stop,
+                0.4f,
+                20000,
+                p =>
+                    Terrain(new Vector3(p.X, y + 1f, p.Y), Vector3.down, 1.5f, out var on)
+                    && on.point.y < y + 0.5f
+                    && RoomForBody(on.point)
+            );
+            Plugin.Log.LogInfo(
+                F(
+                    $"[mptest] route from {c.Center:F1} to {goal:F1}: {(route == null ? "none" : string.Join(" ", route.Select(p => F($"({p.X:0.0}, {p.Y:0.0})"))))}"
+                )
+            );
+            foreach (var p in route ?? Array.Empty<System.Numerics.Vector2>())
+            {
+                var leg = new Vector3(p.X, c.Center.y, p.Y);
+                // A leg's own time at half the walking speed, so a blocked one gives up.
+                yield return MpWalkBounded(() => leg, 0.3f, 4f + FlatDistance(c.Center, leg));
+                if (FlatDistance(c.Center, leg) > 1f)
+                    break;
+            }
+        }
+        if (FlatDistance(c.Center, target()) > stop)
+            yield return MpWalkAround(target, stop, seconds, detours);
+    }
+
+    /// <summary>
+    /// Sidesteps on the stick, the look unchanged, until A's eye stands within 0.12 m of <paramref name="eyeAt"/> on the
+    /// level: up to four short pushes, each read again once the stance has settled. A walk stops on the body, and the eye
+    /// is up to 0.35 m off it toward where the walk came from.
+    /// </summary>
+    IEnumerator MpEyeTo(Func<Vector3> eyeAt)
+    {
+        var rig = VRRig.Instance;
+        bool hand = !VRInput.LeftHanded;
+        Vector3 Gap()
+        {
+            var gap = eyeAt() - rig.Head.position;
+            gap.y = 0f;
+            return gap;
+        }
+        for (int i = 0; i < 4 && Gap().magnitude > 0.12f; i++)
+        {
+            for (float end = Now + 1.5f; Now < end && Gap().magnitude > 0.1f; )
+            {
+                var local =
+                    Quaternion.Inverse(Quaternion.LookRotation(Flat(rig.Head.forward))) * Gap();
+                Script(hand).Stick = new Vector2(local.x, local.z).normalized * 0.5f;
+                yield return null;
+            }
+            Script(hand).Stick = Vector2.zero;
+            yield return Wait(0.3f);
+            yield return WaitStanceQuiet();
+        }
+    }
+}
