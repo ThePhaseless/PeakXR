@@ -17,8 +17,8 @@ public static class BookPose
     /// edge stays above it, so the holding hand never covers the page (tester report, guidebook).</summary>
     public const float HandClearance = 0.1f;
 
-    /// <summary>Nearest a book comes to the eyes, horizontally, metres: a hand pulled in under the chin still leaves
-    /// the page at reading distance.</summary>
+    /// <summary>Nearest a book comes to the eyes, horizontally, real metres (times the world scale's world units per
+    /// real metre in the world, #288): a hand pulled in under the chin still leaves the page at reading distance.</summary>
     public const float MinReach = 0.3f;
 
     /// <summary>Furthest below the line of the eyes a book's centre sits, degrees: a hand resting low lifts the page
@@ -36,6 +36,8 @@ public static class BookPose
     /// <param name="halfHeight">Half the open book's height, metres. Above 0 the book also stays readable: its
     /// lower edge clears the hand by <see cref="HandClearance"/>, and it keeps <see cref="MinReach"/> and
     /// <see cref="MaxBelowDegrees"/>. Each of these only moves the book up or away from the eyes, never onto the hand.</param>
+    /// <param name="worldPerReal">World units per real metre (the rig's world scale): distances from the eyes are the
+    /// reader's real ones, distances from the hand the avatar's world ones.</param>
     public static void Compute(
         Vector3 hand,
         Vector3 head,
@@ -45,7 +47,8 @@ public static class BookPose
         float side,
         out Vector3 position,
         out Quaternion rotation,
-        float halfHeight = 0f
+        float halfHeight = 0f,
+        float worldPerReal = 1f
     )
     {
         if (halfHeight > 0f)
@@ -60,7 +63,7 @@ public static class BookPose
 
         position = hand + Up * lift + right * (leftHand ? side : -side);
         if (halfHeight > 0f)
-            position = Readable(position, head, flat);
+            position = Readable(position, head, flat, worldPerReal);
 
         var toBook = position - head;
         rotation =
@@ -81,8 +84,9 @@ public static class BookPose
     /// lower part of the edge, so the page stands above the hand and the forearm runs off below it.</summary>
     public const float OpenEdgeDrop = 0.5f;
 
-    /// <summary>The nearest the open page held by its edge comes to the eyes, metres: a hand pulled in shrinks the book
-    /// rather than bring it nearer (<see cref="OpenScale"/>).</summary>
+    /// <summary>The nearest the open page held by its edge comes to the eyes, real metres: a hand pulled in shrinks the
+    /// book rather than bring it nearer (<see cref="OpenScale"/>). Held in world metres it drew the page a quarter
+    /// smaller to the eye at Auto 1.10 than at 0.97 (#288).</summary>
     public const float OpenNearest = 0.25f;
 
     /// <summary>The smallest an open book held by its edge is drawn, a share of its size: a hand at the eyes.</summary>
@@ -103,10 +107,10 @@ public static class BookPose
     /// above the eyes keeps the centre farther out (<see cref="MaxOpenPitch"/>); a hand low under the eyes draws the page
     /// no wider than its level distance allows, so the hand stays on the edge.
     /// </summary>
-    public static float OpenScale(Vector3 toHand, Vector2 halfSize)
+    public static float OpenScale(Vector3 toHand, Vector2 halfSize, float worldPerReal = 1f)
     {
         float reach = toHand.Length();
-        float nearest = OpenNearestAt(toHand.Y);
+        float nearest = OpenNearestAt(toHand.Y, worldPerReal);
         // (W s + gap)^2 + (drop H s)^2 + nearest^2 = reach^2, for s.
         float w = halfSize.X;
         float h = OpenEdgeDrop * halfSize.Y;
@@ -123,12 +127,12 @@ public static class BookPose
         return Math.Clamp(s, MinOpenScale, 1f);
     }
 
-    /// <summary>The nearest the open page's centre may come for a hand <paramref name="handHeight"/> metres above the
-    /// eyes: <see cref="OpenNearest"/>, or far enough out that the hand's height tilts the page at most
-    /// <see cref="MaxOpenPitch"/> (plus the edge drop's angle).</summary>
-    static float OpenNearestAt(float handHeight) =>
+    /// <summary>The nearest the open page's centre may come, in world units, for a hand <paramref name="handHeight"/>
+    /// world units above the eyes: <see cref="OpenNearest"/> real metres, or far enough out that the hand's height
+    /// tilts the page at most <see cref="MaxOpenPitch"/> (plus the edge drop's angle).</summary>
+    static float OpenNearestAt(float handHeight, float worldPerReal) =>
         MathF.Max(
-            OpenNearest,
+            OpenNearest * worldPerReal,
             handHeight > 0f ? handHeight / MathF.Sin(MaxOpenPitch * MathF.PI / 180f) : 0f
         );
 
@@ -168,6 +172,9 @@ public static class BookPose
     /// <param name="position">Book centre.</param>
     /// <param name="rotation">Book rotation; +Z points away from the eyes, +X to the reader's right.</param>
     /// <param name="scale">The share of its size the book is drawn at.</param>
+    /// <param name="worldPerReal">World units per real metre (the rig's world scale): <see cref="OpenNearest"/> and
+    /// <see cref="MinReach"/> are the reader's real metres; the book, the hand and <see cref="OpenEdgeGap"/> stay in
+    /// world units (#288).</param>
     public static void ComputeHeld(
         Vector3 hand,
         Vector3 head,
@@ -178,7 +185,8 @@ public static class BookPose
         float lift,
         out Vector3 position,
         out Quaternion rotation,
-        out float scale
+        out float scale,
+        float worldPerReal = 1f
     )
     {
         if (hold == BookHold.Tray)
@@ -193,13 +201,14 @@ public static class BookPose
                 0f,
                 out position,
                 out rotation,
-                halfSize.Y
+                halfSize.Y,
+                worldPerReal
             );
             return;
         }
         var a = hand - head;
         float reach = a.Length();
-        scale = OpenScale(a, halfSize);
+        scale = OpenScale(a, halfSize, worldPerReal);
         // The hand in the page's frame, (side w, down v): a page square to the eye's line has its centre d away.
         float w = halfSize.X * scale + OpenEdgeGap;
         float v = OpenEdgeDrop * halfSize.Y * scale;
@@ -207,7 +216,10 @@ public static class BookPose
         // far below or above the eyes keeps the centre far enough out that the hand's height can be reached.
         float d = MathF.Max(
             MathF.Sqrt(MathF.Max(reach * reach - w * w - v * v, 0f)),
-            MathF.Max(OpenNearestAt(a.Y), MathF.Sqrt(MathF.Max(a.Y * a.Y - v * v, 0f)))
+            MathF.Max(
+                OpenNearestAt(a.Y, worldPerReal),
+                MathF.Sqrt(MathF.Max(a.Y * a.Y - v * v, 0f))
+            )
         );
         // Pitch: the hand's height is d sin(pitch) - v cos(pitch).
         float rho = MathF.Sqrt(d * d + v * v);
@@ -228,10 +240,10 @@ public static class BookPose
         rotation = UnityQuat.LookRotation(forward, Up);
     }
 
-    /// <summary><paramref name="position"/> pushed out to <see cref="MinReach"/> and raised to
-    /// <see cref="MaxBelowDegrees"/> below the eyes, as needed; <paramref name="away"/> is the flat direction to use
-    /// when the book is straight below the eyes.</summary>
-    static Vector3 Readable(Vector3 position, Vector3 head, Vector3 away)
+    /// <summary><paramref name="position"/> pushed out to <see cref="MinReach"/> (real metres, times
+    /// <paramref name="worldPerReal"/>) and raised to <see cref="MaxBelowDegrees"/> below the eyes, as needed;
+    /// <paramref name="away"/> is the flat direction to use when the book is straight below the eyes.</summary>
+    static Vector3 Readable(Vector3 position, Vector3 head, Vector3 away, float worldPerReal)
     {
         var flat = new Vector3(position.X - head.X, 0f, position.Z - head.Z);
         float reach = flat.Length();
@@ -239,7 +251,7 @@ public static class BookPose
             reach > 1e-4f ? flat / reach
             : away.LengthSquared() > 1e-8f ? Vector3.Normalize(away)
             : new Vector3(0f, 0f, 1f);
-        reach = MathF.Max(reach, MinReach);
+        reach = MathF.Max(reach, MinReach * worldPerReal);
         float lowest = head.Y - MathF.Tan(MaxBelowDegrees * MathF.PI / 180f) * reach;
         return new Vector3(
             head.X + dir.X * reach,

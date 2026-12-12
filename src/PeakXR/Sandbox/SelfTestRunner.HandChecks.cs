@@ -539,7 +539,7 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"the open guidebook's centre is {near:0.000} m from the eyes, nearer than {BookPose.OpenNearest:0.00} (drawn at {HandBook.GuidebookScale(guidebook):0.00} of its size){view}"
+                    $"the open guidebook's centre is {near:0.000} real m from the eyes, nearer than {BookPose.OpenNearest:0.00} (drawn at {HandBook.GuidebookScale(guidebook):0.00} of its size){view}"
                 )
             );
             yield break;
@@ -567,7 +567,7 @@ internal sealed partial class SelfTestRunner
         float shifted = Vector3.Distance(guidebookAt, at);
         float poseTravel = Vector3.Distance(guidebookWant, wantAt);
         var note = F(
-            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} m from the eyes at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}; after a 0.3 m hand move {after:0.000} m from the new pose (median of {GuidebookFrames} frames), moved {shifted:0.000} m against the pose's own {poseTravel:0.000} m (PoseGuidebook, HandBook.GuidebookTarget)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} real m from the eyes at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}; after a 0.3 m hand move {after:0.000} m from the new pose (median of {GuidebookFrames} frames), moved {shifted:0.000} m against the pose's own {poseTravel:0.000} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
         if (
             !(after <= GuidebookOnPose)

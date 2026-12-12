@@ -102,7 +102,8 @@ internal static class HandBook
     /// open double-page guidebook by the hand's outer edge, the guidebook on the tray when its grip choice is 1
     /// (<see cref="LocalHold.GripChoice"/>); single pages keep <see cref="BookPose.Compute"/> above the hand. By the
     /// edge the page faces the eyes with the hand holding its rim from outside, drawn smaller for a hand held in so its
-    /// centre stays <see cref="BookPose.OpenNearest"/> from the eyes (<see cref="BookPose.OpenScale"/>). The hand point
+    /// centre stays <see cref="BookPose.OpenNearest"/> real metres from the eyes under any world scale
+    /// (<see cref="VRRig.Scale"/>, #288; <see cref="BookPose.OpenScale"/>). The hand point
     /// is the hand bone (<see cref="HandRig.BoneFromController"/>); the controller without a built rig. The position is
     /// the spread's centre, not <c>bookTransform</c>'s origin (<see cref="GuidebookTarget"/>).
     /// </summary>
@@ -273,7 +274,8 @@ internal static class HandBook
                 cfg.BookLift.Value,
                 out pos,
                 out rot,
-                out scale
+                out scale,
+                rig.Scale
             );
         else
             BookPose.Compute(
@@ -285,7 +287,8 @@ internal static class HandBook
                 cfg.BookSide.Value,
                 out pos,
                 out rot,
-                half.y
+                half.y,
+                rig.Scale
             );
         position = pos.ToUnity();
         rotation = new Quaternion(rot.X, rot.Y, rot.Z, rot.W);

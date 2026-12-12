@@ -163,6 +163,28 @@ public class BookPoseReadingTests
     }
 
     [Fact]
+    public void HandUnderTheChin_UnderWorldScale_KeepsTheRealReadingDistance()
+    {
+        // #288: MinReach is a reading distance from the eyes, real metres, so world units of 0.911 per real metre
+        // hold the book 0.911 times as far in the world.
+        const float worldPerReal = 0.911f;
+        BookPose.Compute(
+            new Vector3(0f, -0.35f, 0.05f) * worldPerReal,
+            Head,
+            HeadForward,
+            leftHand: true,
+            0.15f,
+            side: 0f,
+            out var pos,
+            out _,
+            0.13f,
+            worldPerReal
+        );
+        var flat = MathF.Sqrt(pos.X * pos.X + pos.Z * pos.Z);
+        Assert.Equal(BookPose.MinReach * worldPerReal, flat, 3);
+    }
+
+    [Fact]
     public void ReadablePose_StillFacesTheEyes()
     {
         BookPose.Compute(
@@ -363,6 +385,56 @@ public class BookPoseHeldTests
                 + Vector3.Dot(b, c) * la;
             return MathF.Abs(2f * MathF.Atan2(num, den));
         }
+    }
+
+    [Theory]
+    [InlineData(false, 0.911f)]
+    [InlineData(true, 0.911f)]
+    [InlineData(false, 1.1f)]
+    public void Edge_UnderWorldScale_ThePageFillsTheViewItDoesAtScaleOne(
+        bool left,
+        float worldPerReal
+    )
+    {
+        // #288: at Auto 1.10 (rig x0.911) the same real hand sits 0.911 times as far in world units, and OpenNearest
+        // held in world metres drew the page at 0.49 of its size against 0.66, a quarter less of the view. Its centre
+        // keeps OpenNearest real metres out instead; only the fist's world-sized gap differs.
+        var real = new Vector3(left ? -0.15f : 0.15f, -0.15f, 0.35f);
+        BookPose.ComputeHeld(
+            real,
+            Head,
+            HeadForward,
+            left,
+            BookHold.Edge,
+            Half,
+            0.15f,
+            out var pos,
+            out var rot,
+            out float scale
+        );
+        BookPose.ComputeHeld(
+            real * worldPerReal,
+            Head,
+            HeadForward,
+            left,
+            BookHold.Edge,
+            Half,
+            0.15f,
+            out var scaledPos,
+            out var scaledRot,
+            out float scaled,
+            worldPerReal
+        );
+        Assert.InRange(scale, BookPose.MinOpenScale + 0.01f, 0.99f);
+        Assert.InRange(scaled, BookPose.MinOpenScale + 0.01f, 0.99f);
+        float ratio =
+            PageSolidAngle(scaledPos, scaledRot, Half * scaled)
+            / PageSolidAngle(pos, rot, Half * scale);
+        Assert.InRange(ratio, 0.95f, 1.05f);
+        Assert.True(
+            (scaledPos - Head).Length() >= BookPose.OpenNearest * worldPerReal - 1e-4f,
+            $"centre {(scaledPos - Head).Length()} m"
+        );
     }
 
     [Theory]
