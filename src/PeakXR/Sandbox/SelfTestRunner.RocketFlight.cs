@@ -156,8 +156,9 @@ internal sealed partial class SelfTestRunner
         public float FuseTiltAt;
 
         /// <summary>The largest movement input the game read (<c>c.input.movementInput</c>) from the light to
-        /// burn-out, the frames <see cref="AvatarPoseDriver.RocketRide"/> covers, and when (seconds after the light): the script's sticks sit at zero, and the burn reads that input
-        /// as steering torque (CharacterMovement.cs:555-564), so anything here moved the body on the ride (#300).</summary>
+        /// burn-out, the frames <see cref="AvatarPoseDriver.RocketRide"/> covers, and when (seconds after the light):
+        /// the script's sticks sit at zero, and the burn reads that input as steering torque
+        /// (CharacterMovement.cs:555-564), so anything here moved the body on the ride (#300).</summary>
         public float RideMove;
         public float RideMoveAt;
         public float Tilt;

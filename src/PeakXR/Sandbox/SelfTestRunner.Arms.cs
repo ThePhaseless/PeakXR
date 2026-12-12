@@ -63,7 +63,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Reaches the arms are judged in besides the idle pose, in the head's level frame (m: out to the hand's
     /// own side, up, forward): out to the side and up, and overhead like vr.43's vine grip. Both well inside a
-    /// player's reach (<see cref="MaxHandFromEye"/>).</summary>
+    /// player's reach (<see cref="MaxHandFromEye"/>). A new reach needs its own entry in
+    /// <see cref="MaxDeflectDegrees"/>, which is read by the same index.</summary>
     static readonly Vector3[] ReachPoses = { new(0.45f, 0.1f, 0.35f), new(0.12f, 0.4f, 0.25f) };
 
     /// <summary>Degrees the avatar's arm (shoulder to hand) may point off the line from the shoulder to its
