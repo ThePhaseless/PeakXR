@@ -85,12 +85,19 @@ internal static class GameInputIsolation
 
 /// <summary>
 /// Keeps XR controls out of the game's rebinding prompt, which would save them over the player's keyboard or gamepad
-/// binding (A/PauseMenuRebindKeyPage.cs:66, saved at :114). The operation is an onEvent listener of its own that
+/// binding (A/PauseMenuRebindKeyPage.cs:66, saved at :114). In the usual case the game already limits the prompt to its
+/// scheme's devices: it passes the Keyboard&amp;Mouse or Gamepad binding's index (:51-66), and the operation then takes
+/// only controls matching that scheme's device paths. With the scheme forced to neither, or no binding in that group,
+/// the index stays -1 and nothing limits it; this is the guard for that path. The operation is an onEvent listener of its own that
 /// ignores <c>handled</c>, so it still gets the state <see cref="GameInputIsolation"/> drops, and it takes a control's
 /// start actuation from the control's value, frozen at rest: a finger resting on a control reads as a fresh press (#133).
 /// The headset goes too, as <c>TrackedDevice</c> covers both: its synthetic, not noisy <c>isTracked</c> is a button whose
 /// return from 0 reads as a press, so a player lifting the headset to reach the keyboard would bind it. On an action of no
-/// control type, its <c>trackingState</c> ends the rebind within a few frames of opening.
+/// control type, its <c>trackingState</c> ends the rebind within a few frames of opening. <c>OpenXRDevice</c> covers the
+/// rest: the eye-gaze device is one (com.unity.xr.openxr 1.16.1 EyeGazeInteraction.cs:45) and not a tracked device, so
+/// an eye-tracked headset's gaze pose took the prompt (b58 vr.489). Exclusion paths match base layouts
+/// (InputControlPath.ParsedPathComponent.Matches walks <c>baseLayoutTable</c>), and a layout registered from a type
+/// takes its C# base's layout as its base (InputManager.RegisterControlLayout); a layout not registered matches nothing.
 /// Unity.InputSystem <c>InputActionRebindingExtensions.PerformInteractiveRebinding</c>.
 /// </summary>
 [HarmonyPatch(
@@ -102,7 +109,9 @@ internal static class RebindSkipsControllersPatch
     private static void Postfix(InputActionRebindingExtensions.RebindingOperation __result)
     {
         if (VRSession.Active)
-            __result.WithControlsExcluding("<TrackedDevice>");
+            __result
+                .WithControlsExcluding("<TrackedDevice>")
+                .WithControlsExcluding("<OpenXRDevice>");
     }
 }
 

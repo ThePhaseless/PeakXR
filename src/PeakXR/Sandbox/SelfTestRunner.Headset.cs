@@ -556,8 +556,10 @@ internal sealed partial class SelfTestRunner
     /// device, as the runtime would send it, must leave the control as it was: the game's UI module would otherwise
     /// take every pull as a second click (#133, #134). The game's rebinding prompt still reads that event, so it must not
     /// take the control either, and a rebind made past the patched entry point must, or the probe proved nothing. Both
-    /// then listen for a moment: no tracked device's own stream, the headset's above all, may land on the prompt. A
-    /// self-test's hands never pass through there, so no other step can see this.
+    /// then listen for a moment: no XR device's own stream, the headset's and the eye gaze's above all, may land on the
+    /// prompt. The note lists what came from XR devices that are not tracked devices (the OpenXR eye gaze), and says
+    /// when one is connected but sent nothing to read. A self-test's hands never pass through there, so no other step
+    /// can see this.
     /// </summary>
     IEnumerator XRStateIsolatedCheck()
     {
@@ -582,40 +584,77 @@ internal sealed partial class SelfTestRunner
         float read = trigger.ReadValue();
         bool bareTook = bare.candidates.Contains(trigger);
         yield return Wait(0.3f);
-        string bareSaw = CandidatePaths(bare.candidates, out _);
-        string promptSaw = CandidatePaths(prompt.candidates, out bool promptTook);
+        string bareSaw = CandidatePaths(
+            bare.candidates,
+            out _,
+            out int bareOff,
+            out string bareOffSaw
+        );
+        string promptSaw = CandidatePaths(prompt.candidates, out bool promptTook, out _, out _);
         bare.Cancel();
         prompt.Cancel();
+        var offDevices = new List<string>();
+        foreach (var device in InputSystem.devices)
+            if (FromXR(device) && device is not TrackedDevice)
+                offDevices.Add(device.name);
+        string offNote =
+            offDevices.Count == 0 ? "untracked XR devices: none"
+            : bareOff == 0
+                ? $"untracked XR devices {string.Join(", ", offDevices)}: not checked, they sent nothing in 0.3 s"
+            : $"untracked XR devices {string.Join(", ", offDevices)}: bare took {bareOffSaw}";
         var note =
             $"{trigger.path}: {before:0.00}, queued {probe:0.00}, read {read:0.00}; "
             + $"rebind took it: bare {bareTook}, prompt {promptTook}; "
-            + $"in 0.3 s bare took {bareSaw}; prompt took {promptSaw}";
+            + $"in 0.3 s bare took {bareSaw}; prompt took {promptSaw}; {offNote}";
         InputSystem.QueueDeltaStateEvent(trigger, before);
         InputSystem.Update();
         if (Mathf.Abs(read - before) > 0.01f)
             Fail("the game's actions still read the controller: " + note);
         else if (promptTook)
-            Fail("the game's rebinding prompt takes a tracked device: " + note);
+            Fail("the game's rebinding prompt takes an XR device: " + note);
         else if (!bareTook)
             Fail("the probe reached no rebind, so the prompt's result says nothing: " + note);
         else
             Note(note);
     }
 
-    /// <summary>The first few of a rebind's candidates and how many; <paramref name="tracked"/> when any is on a
-    /// tracked device.</summary>
-    static string CandidatePaths(InputControlList<InputControl> controls, out bool tracked)
+    /// <summary>The first few of a rebind's candidates and how many; <paramref name="xr"/> when any is on an XR device
+    /// (<see cref="FromXR"/>); <paramref name="untracked"/> counts those on an XR device that is not a tracked device,
+    /// the first few of them in <paramref name="untrackedPaths"/>.</summary>
+    static string CandidatePaths(
+        InputControlList<InputControl> controls,
+        out bool xr,
+        out int untracked,
+        out string untrackedPaths
+    )
     {
-        tracked = false;
+        xr = false;
+        untracked = 0;
         var paths = new List<string>();
+        var off = new List<string>();
         foreach (var control in controls)
         {
-            tracked |= control.device is TrackedDevice;
+            bool fromXR = FromXR(control.device);
+            xr |= fromXR;
+            if (fromXR && control.device is not TrackedDevice && untracked++ < 3)
+                off.Add(control.path);
             if (paths.Count < 5)
                 paths.Add(control.path);
         }
+        untrackedPaths = $"{untracked} ({string.Join(", ", off)})";
         return $"{controls.Count} ({string.Join(", ", paths)})";
     }
+
+    /// <summary>Whether a device comes from the XR runtime: a tracked device, or any device the XR input subsystem made,
+    /// whose description carries the XRInput interface (the OpenXR and XR SDK layouts all match on
+    /// XRUtilities.InterfaceMatchAnyVersion). A different test from the rebinding patch's layout exclusions, so a
+    /// device those miss still shows here (#133: the eye gaze is an OpenXRDevice, not a TrackedDevice).</summary>
+    static bool FromXR(InputDevice device) =>
+        device is TrackedDevice
+        || (
+            device.description.interfaceName?.StartsWith("XRInput", System.StringComparison.Ordinal)
+            ?? false
+        );
 
     /// <summary>
     /// vr.490: first the pause menu's Controls page shows the VR note (#209) at its top, clear of every rebind button.
