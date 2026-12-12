@@ -55,6 +55,7 @@ internal sealed partial class SelfTestRunner
         public float ShoulderToTarget;
         public Vector3 Bend;
         public float Follow;
+        public float RawFollow;
         public float Deflect;
         public float DeflectAngle;
         public int Count;
@@ -67,8 +68,17 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Degrees the avatar's arm (shoulder to hand) may point off the line from the shoulder to its
     /// controller: the reach map keeps the controller's direction (<see cref="ArmReach.Target"/>), less the
-    /// controller-to-wrist offset.</summary>
+    /// controller-to-wrist offset. Read with the body clearance's turn taken off the hand
+    /// (<see cref="AvatarPoseDriver.DeflectionShift"/>), which <see cref="MaxDeflectDegrees"/> judges on its own: since
+    /// 1f055a31 turned empty hands out of the head, the overhead reach read 20-26 deg as drawn in every saved run,
+    /// against 3-4 deg in the runs before it (#315).</summary>
     const float MaxFollowDegrees = 25f;
+
+    /// <summary>Degrees the body clearance (<see cref="BodyClearance.Deflect"/>) may turn a reach's hand about the
+    /// shoulder, so a turn grown past the head's need still fails here. Inferred before the turn was logged: the
+    /// overhead reach's 20-26 deg as drawn less the 3-4 deg before the turn existed puts it near 17-23 deg; the 30 deg
+    /// limit fails a turn grown by half (#315).</summary>
+    const float MaxDeflectDegrees = 30f;
 
     IEnumerator ArmReachCheck()
     {
@@ -411,7 +421,8 @@ internal sealed partial class SelfTestRunner
     /// With the scripted idle hands (VR run), both hands hold each of <see cref="ReachPoses"/> for
     /// <see cref="ArmSamples"/> ticks: each avatar hand must reach its target (<see cref="MaxIdleTargetError"/>, nothing
     /// held), the arm must not stretch past <see cref="MaxArmStretch"/>, and it must point along the line to its
-    /// controller (<see cref="MaxFollowDegrees"/>), so the avatar hand follows the tracked one. Elbow direction is judged
+    /// controller (<see cref="MaxFollowDegrees"/>, the body clearance's turn off it and bounded by
+    /// <see cref="MaxDeflectDegrees"/>), so the avatar hand follows the tracked one. Elbow direction is judged
     /// in the idle pose only. Real controllers: nothing to script.
     /// </summary>
     static IEnumerator JudgeReaches(
@@ -545,9 +556,10 @@ internal sealed partial class SelfTestRunner
         }
         float error = s.TargetError / s.Count;
         float follow = s.Follow / s.Count;
+        float turn = s.DeflectAngle / s.Count;
         notes.Add(
             F(
-                $"{name}: target-hand {error:0.000} m, max stretch x{s.MaxStretch:0.00}, arm {follow:0} deg off its controller, deflected {s.Deflect / s.Count:0.000} m out of the body ({s.DeflectAngle / s.Count:0} deg at the shoulder)"
+                $"{name}: target-hand {error:0.000} m, max stretch x{s.MaxStretch:0.00}, arm {follow:0} deg off its controller less the body clearance's turn ({s.RawFollow / s.Count:0} deg as drawn), turned {s.Deflect / s.Count:0.000} m ({turn:0} deg at the shoulder) out of the body"
             )
         );
         if (error > MaxIdleTargetError && c.data.currentItem == null)
@@ -559,6 +571,12 @@ internal sealed partial class SelfTestRunner
         if (follow > MaxFollowDegrees)
             fails.Add(
                 F($"{name}: arm {follow:0} deg off its controller > {MaxFollowDegrees:0} deg")
+            );
+        if (turn > MaxDeflectDegrees)
+            fails.Add(
+                F(
+                    $"{name}: the body clearance turned the hand {turn:0} deg at the shoulder > {MaxDeflectDegrees:0} deg"
+                )
             );
     }
 
@@ -1186,13 +1204,17 @@ internal sealed partial class SelfTestRunner
         s.MaxStretch = Mathf.Max(s.MaxStretch, Mathf.Max(fore / rest.x, upper / rest.y));
         s.ShoulderToTarget += Vector3.Distance(a, target);
         s.Bend += ArmMath.BendOffset(a.N(), e.N(), h.N()).U();
-        var controller = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
-        if (controller != null)
-            s.Follow += Vector3.Angle(h - a, controller.position - a);
-        // The body clearance's turn out of the head or torso (BodyClearance.Deflect), part of the hand target (#315).
+        // The body clearance's turn out of the head or torso (BodyClearance.Deflect), part of the hand target: the arm
+        // follows its controller with that turn taken off, and the turn is judged on its own (#315).
         var deflect = driver.DeflectionShift(left);
         s.Deflect += deflect.magnitude;
         s.DeflectAngle += Vector3.Angle(target - a, target - deflect - a);
+        var controller = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
+        if (controller != null)
+        {
+            s.Follow += Vector3.Angle(h - deflect - a, controller.position - a);
+            s.RawFollow += Vector3.Angle(h - a, controller.position - a);
+        }
     }
 
     static void JudgeArm(
