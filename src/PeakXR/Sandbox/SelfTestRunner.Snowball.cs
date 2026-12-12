@@ -39,6 +39,11 @@ internal sealed partial class SelfTestRunner
     /// ball 1.99, 1.50 and 1.91 m in 3 of 3 runs (#211, b23).</summary>
     const float SnowWalkFrom = 1.2f;
 
+    /// <summary>Most the ground under the walk-up's stand may sit over or under the ball's (m), as for a level spot
+    /// beside a case: from a stand 1.0-1.35 m up a rise the body slid 0.7-1.0 m down into the ball while the warp
+    /// settled, and the step skipped (#319, b58).</summary>
+    const float SnowStandRise = 0.25f;
+
     /// <summary>Run in the segment loop at the Alpine segment, where the snow is. When that segment is not on the
     /// Alpine biome (<c>MapHandler.GetCurrentBiome</c>, MapHandler.cs:1147: today's map put Mesa there) the steps wait
     /// for <see cref="SnowTrip"/> at the end of the run, unless <paramref name="last"/>: then they run here and skip
@@ -139,6 +144,7 @@ internal sealed partial class SelfTestRunner
         Item ball = null;
         ItemScaleSyncer scaler = null;
         string on = "";
+        var feet = default(RaycastHit);
         while (ball == null && tried.Count < SnowSpotTries)
         {
             // Real snow first: every spot that rolled the ball on so far was an icy rock slab (#211).
@@ -180,10 +186,38 @@ internal sealed partial class SelfTestRunner
                 Fail("could not set up: the snowball vanished before the walk");
                 yield break;
             }
-            float speed = ball.rig.linearVelocity.magnitude;
             if (Time.time - still >= 0.3f)
-                break;
-            rolled += F($"{(rolled.Length > 0 ? "; " : "")}{speed:0.00} m/s on {on}");
+            {
+                // The walk-up's stand, on the side the player came from, as WarpFacing and WarpTo find its ground.
+                var rest = ball.Center();
+                var standAt = rest + Flat(c.Center - rest) * SnowWalkFrom;
+                bool under = Terrain(rest, Vector3.down, 1f, out var ground);
+                bool level =
+                    under
+                    && Terrain(standAt + Vector3.up * 3f, Vector3.down, 8f, out feet)
+                    && Mathf.Abs(feet.point.y - ground.point.y) <= SnowStandRise
+                    && feet.normal.y >= 0.96f
+                    && StandingRoom(feet.point);
+                string rise =
+                    under && feet.collider != null
+                        ? F($"{feet.point.y - ground.point.y:0.00} m")
+                        : "no ground";
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.580 spot {tried.Count}: the ball rests at {rest} on {on}; the stand {SnowWalkFrom:0.0} m off rises {rise}, slope up {(feet.collider != null ? feet.normal.y : 0f):0.00}, level {level}"
+                    )
+                );
+                if (level)
+                    break;
+                rolled += F(
+                    $"{(rolled.Length > 0 ? "; " : "")}rests on {on}, its stand {SnowWalkFrom:0.0} m off rises {rise} (needs {SnowStandRise:0.00} m, level, with room)"
+                );
+            }
+            else
+                rolled += F(
+                    $"{(rolled.Length > 0 ? "; " : "")}{ball.rig.linearVelocity.magnitude:0.00} m/s on {on}"
+                );
+            feet = default;
             DespawnOne(ball.gameObject);
             ball = null;
         }
@@ -193,7 +227,7 @@ internal sealed partial class SelfTestRunner
                 tried.Count == 0
                     ? F($"no level snow or ice terrain within {SnowSearchWide:0} m (biome Alpine)")
                     : F(
-                        $"no snow or ice spot where a snowball rests: the {tried.Count} nearest within {SnowSearchWide:0} m rolled it at {rolled}"
+                        $"no snow or ice spot where a snowball rests with a level stand beside it: the {tried.Count} nearest within {SnowSearchWide:0} m: {rolled}"
                     )
             );
             yield break;
@@ -207,12 +241,18 @@ internal sealed partial class SelfTestRunner
         }
         float stand = FlatDistance(ball.Center(), c.Center);
         float speed0 = ball.rig.linearVelocity.magnitude;
+        float slid = FlatDistance(c.Center, feet.point);
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.580 walk-up: the body settled {slid:0.00} m off its stand, {stand:0.00} m from the ball, which moves at {speed0:0.00} m/s"
+            )
+        );
         // A walk-up warp can knock the ball (#211 run s1: 0.70 m at 0.55 m off) or end out of the walk's reach.
         if (speed0 >= 0.1f || stand < 0.8f || stand > 1.8f)
         {
             SetupSkip(
                 F(
-                    $"after the walk-up the snowball moves at {speed0:0.00} m/s and the body stands {stand:0.00} m from it (needs under 0.1 m/s and 0.8-1.8 m); on {on}"
+                    $"after the walk-up the snowball moves at {speed0:0.00} m/s and the body stands {stand:0.00} m from it (needs under 0.1 m/s and 0.8-1.8 m), {slid:0.00} m off its stand; on {on}"
                 )
             );
             yield break;
