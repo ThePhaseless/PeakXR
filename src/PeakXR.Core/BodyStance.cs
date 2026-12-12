@@ -306,8 +306,10 @@ public sealed class StanceHoldBody
 /// <see cref="StillSeconds"/> (at most <see cref="SettleMax"/>) and judges the debt: within <see cref="HoldBand"/> the
 /// walk is done and the leftover is the rest (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it or
 /// a push begins); past it the same walk pushes again without another delay (I3), and after <see cref="MaxPushes"/>
-/// pushes a leftover inside Start rests too. A head that moves on during the settle ends the walk (past
-/// <see cref="AtOnce"/> it pushes at once). A push with no headway stalls (<see cref="StanceBlock.Stalled"/>);
+/// pushes a leftover inside Start rests too. A view that moves on during the settle restarts its still time, so the
+/// walk is judged once the head holds too (#123; past <see cref="AtOnce"/> a new walk begins at once); one still
+/// moving at <see cref="SettleMax"/> ends the walk, resting inside Start and waiting its delay past it. A push with no
+/// headway stalls (<see cref="StanceBlock.Stalled"/>);
 /// <see cref="MaxPushes"/> pushes that leave the body past Start exhaust the walk
 /// (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167). A push
 /// within <see cref="SlideBound"/> reaches peers as a slide, one past it as a step (<see cref="PushStepped"/>, #50).
@@ -322,7 +324,7 @@ public sealed class StanceWalk
     public float Start = 0.15f;
 
     /// <summary>The distance (m) a walk closes to (I3): a settle past it pushes again. Also how close the debt
-    /// stays to where it settled to count as held still, how far the view may move in a settle before it is a new debt,
+    /// stays to where it settled to count as held still, how far the view may move in a settle before it counts as moving,
     /// and how far past the view a push may land before the gait minimum. A third of <see cref="Start"/>, clear of a
     /// still head's noise.</summary>
     public float HoldBand = 0.05f;
@@ -399,7 +401,10 @@ public sealed class StanceWalk
     public float StillSeconds = 0.3f;
 
     /// <summary>Longest settle (s): a body whose speed keeps swaying (run 10 t289.4-291.1: 0.06-0.26 m/s standing,
-    /// a walk that never ended) is judged anyway.</summary>
+    /// a walk that never ended) is judged anyway. Also how long a settle follows a moving view: a head slower than
+    /// <see cref="HoldBand"/> a <see cref="StillSeconds"/> is judged as it moves, and one that fast goes 0.25 m in this
+    /// time, so a step has stopped or left <see cref="Start"/> by then. One still moving inside it sways, and no push
+    /// chases it.</summary>
     public float SettleMax = 1.5f;
 
     /// <summary>How fast (a second) the game eases its move input toward the stick: movementTurnSpeed
@@ -464,6 +469,7 @@ public sealed class StanceWalk
     Vector2 _settleDebt;
     Vector2 _settleTravel;
     Vector2 _settleBody;
+    float _settleSince;
     Vector2 _feet;
     Vector2 _feetStand;
     float _yaw;
@@ -566,25 +572,30 @@ public sealed class StanceWalk
     /// <summary>The debt's smoothed speed (m/s), the one the step warning and the hold's speed rule read.</summary>
     public float DebtSpeed => _debtSpeed;
 
-    /// <summary>The last walk ended because the view moved more than <see cref="HoldBand"/> in its settle, with no
-    /// rest: for the trace, since such a walk can leave a debt inside <see cref="Start"/> that is never walked (#123).
-    /// Cleared when the walk next changes phase or is halted.</summary>
+    /// <summary>The last walk ended with no rest and the debt past <see cref="Start"/>, which waits its own delay: the
+    /// view was still moving at <see cref="SettleMax"/>, or had moved on with no push left. For the trace; cleared when
+    /// the walk next changes phase or is halted.</summary>
     public bool MovedOn { get; private set; }
 
-    /// <summary>The debt's change (m) since the push ended, as the settle last read it: the first of the two terms
-    /// the head-moved test sums, for the trace.</summary>
+    /// <summary>Times the current or last settle restarted its still time because the view moved more than
+    /// <see cref="HoldBand"/> (#123).</summary>
+    public int SettleAnchors { get; private set; }
+
+    /// <summary>The debt's change (m) since the push ended or the settle last re-anchored, as the settle last read
+    /// it: the first of the two terms the head-moved test sums, for the trace.</summary>
     public Vector2 SettleDebtChange { get; private set; }
 
-    /// <summary>The body's travel (m) since the push ended, the velocity's integral the head-moved test sums.</summary>
+    /// <summary>The body's travel (m) over the same time by its velocity's integral, which the test reads only without
+    /// a body point.</summary>
     public Vector2 SettleBody { get; private set; }
 
-    /// <summary>The body point's change (m) since the push ended, NaN without a body point. The test does not read it:
-    /// beside <see cref="SettleBody"/> it shows how far the integral is off (a 12 fps run ended a settle with the head
-    /// still, #123).</summary>
+    /// <summary>The body point's change (m) over the same time, NaN without a body point: the term the test reads. At
+    /// 12 fps the integral read a head move of over 0.05 m where the root and the debt together moved 0.01 m, and ended
+    /// a settle under a still head (#123).</summary>
     public Vector2 SettleBodyPoint { get; private set; }
 
-    /// <summary>The view's own travel (m) since the push ended, as the head-moved test saw it.</summary>
-    public Vector2 SettleView => SettleDebtChange + SettleBody;
+    /// <summary>The view's own travel (m) over the same time, as the head-moved test saw it.</summary>
+    public Vector2 SettleView => SettleDebtChange + (_bodyMode ? SettleBodyPoint : SettleBody);
 
     /// <summary>The current or last push reached peers as a step: it began past <see cref="SlideBound"/>, or its debt
     /// passed it mid-push (one way, so the sent bits never flicker). It stays set after the push ends, until the next
@@ -770,14 +781,7 @@ public sealed class StanceWalk
                     && dist > Start
                     && (fromRest > AtOnce || HeldLongEnough)
                 )
-                {
-                    _fruitless = 0;
-                    Pushes = 0;
-                    // The feet as the walk starts, not before: a stand read in world axes goes stale through a turn, and
-                    // the lead clamped to 0 (run 20, vr.300: pushes kept nothing, on the same debt, until blocked).
-                    ReadStand();
-                    return BeginPush(debt, velocity, eased, dt);
-                }
+                    return BeginWalk(debt, velocity, eased, dt);
                 return Vector2.Zero;
             case StanceWalkPhase.Settle:
                 _stallFor = velocity.Length() < StillSpeed ? _stallFor + dt : 0f;
@@ -797,21 +801,28 @@ public sealed class StanceWalk
                 SpringBack = _mostHeadway - _headway;
                 if (dist <= AtOnce)
                 {
-                    // The view's own travel since the push ended: the debt's change plus the body's.
-                    if ((debt - _settleDebt + _travel - _settleTravel).Length() > HoldBand)
+                    if (SettleView.Length() > HoldBand)
                     {
-                        // The head moved on, not the body back: a new debt, which waits its own delay.
-                        Enter(StanceWalkPhase.Idle);
-                        MovedOn = true;
-                        HoldFrom(debt);
+                        // The head moved on, not the body back: the walk is judged once it holds too (#123: ended
+                        // here, a step left 0.09-0.145 m inside Start that nothing walked). One that never holds is let
+                        // go at the max, with no push after it: inside Start the leftover rests, so nothing warns of it.
+                        if (PhaseSeconds >= SettleMax)
+                            return dist <= Start ? Rest(debt, closed: false) : MoveOn(debt);
+                        AnchorSettle(debt);
+                        SettleAnchors++;
+                        _stallFor = 0f;
                         return Vector2.Zero;
                     }
                     // A body still moving at the max isn't judged yet, or its rest is read in passing (run Z-3 t122.91:
-                    // 0.093 m rested at -0.153 m/s went on to 0.167 m, a 14.9 degree lean).
+                    // 0.093 m rested at -0.153 m/s went on to 0.167 m, a 14.9 degree lean). Nor is a view that has not
+                    // held its still time since it last moved.
                     if (
                         _stallFor < StillSeconds
                         && PhaseSeconds
-                            < SettleMax + (velocity.Length() >= 2f * StillSpeed ? 1f : 0f)
+                            < MathF.Max(
+                                SettleMax + (velocity.Length() >= 2f * StillSpeed ? 1f : 0f),
+                                _settleSince + StillSeconds
+                            )
                     )
                         return Vector2.Zero;
                     // A walk closes to HoldBand (I3); a leftover past it falls through to the same walk's next
@@ -819,6 +830,9 @@ public sealed class StanceWalk
                     if (dist <= HoldBand)
                         return Rest(debt, closed: true);
                 }
+                else if (SettleAnchors > 0)
+                    // A head that walked on past AtOnce is a new walk, or a long room walk would run out of pushes.
+                    return BeginWalk(debt, velocity, eased, dt);
                 _fruitless = _headway < StallProgress ? _fruitless + 1 : 0;
                 if (_fruitless > MaxFruitless || Pushes >= MaxPushes)
                 {
@@ -828,6 +842,9 @@ public sealed class StanceWalk
                     // walk is exhausted.
                     if (dist <= Start)
                         return Rest(debt, closed: false);
+                    // Not what these pushes left, but where the head went since: it waits its own delay.
+                    if (SettleAnchors > 0)
+                        return MoveOn(debt);
                     Block(debt, StanceBlock.Exhausted);
                     RestedThisUpdate = true;
                     return Vector2.Zero;
@@ -865,6 +882,34 @@ public sealed class StanceWalk
 
     /// <summary>How far the feet trail where they would stand at the body's heading, along the push (m).</summary>
     float FeetTrail() => -Vector2.Dot(_feet - YawMath.Rotate(_feetStand, _yaw), _heading);
+
+    /// <summary>The settle measures the view's travel from here (<see cref="SettleView"/>).</summary>
+    void AnchorSettle(Vector2 debt)
+    {
+        _settleDebt = debt;
+        _settleTravel = _travel;
+        _settleBody = _bodyNow;
+        _settleSince = PhaseSeconds;
+    }
+
+    /// <summary>Ends a settle unjudged: the head's new debt waits its own delay.</summary>
+    Vector2 MoveOn(Vector2 debt)
+    {
+        Enter(StanceWalkPhase.Idle);
+        MovedOn = true;
+        HoldFrom(debt);
+        return Vector2.Zero;
+    }
+
+    Vector2 BeginWalk(Vector2 debt, Vector2 velocity, float eased, float dt)
+    {
+        _fruitless = 0;
+        Pushes = 0;
+        // The feet as the walk starts, not before: a stand read in world axes goes stale through a turn, and
+        // the lead clamped to 0 (run 20, vr.300: pushes kept nothing, on the same debt, until blocked).
+        ReadStand();
+        return BeginPush(debt, velocity, eased, dt);
+    }
 
     Vector2 BeginPush(Vector2 debt, Vector2 velocity, float eased, float dt)
     {
@@ -905,9 +950,8 @@ public sealed class StanceWalk
         {
             PushSeconds = PhaseSeconds;
             Enter(StanceWalkPhase.Settle);
-            _settleDebt = debt;
-            _settleTravel = _travel;
-            _settleBody = _bodyNow;
+            SettleAnchors = 0;
+            AnchorSettle(debt);
             return Vector2.Zero;
         }
         if (dist < _best - StallProgress)
@@ -1054,6 +1098,7 @@ public sealed class StanceWalk
             return;
         }
         Enter(StanceWalkPhase.Settle);
+        SettleAnchors = 0;
         _placed = true;
     }
 
@@ -1068,17 +1113,18 @@ public sealed class StanceWalk
     /// (<see cref="BodyStance.TurnRest"/>), so the walk's references (the settle's, the held spot, the
     /// rest) turn the same way and a snap is never a head move (vr.300: a snap mid-settle read
     /// as "the head moved on"). Each reference is a view spot: its debt from where the body stands now turns, the body's
-    /// travel since stays in the world. With a <paramref name="body"/> the held spot turns about the body point the
-    /// coming update will pass.
+    /// travel since stays in the world. With a <paramref name="body"/> the settle's and the held spot turn about the
+    /// body point the coming update will pass.
     /// </summary>
     public void Turn(float degrees, Vector2? body = null)
     {
         if (!(MathF.Abs(degrees) >= 1e-4f))
             return;
         // The travel the next update adds before it compares (the debt is a frame old, so _step counts then).
-        var settled = _travel + _step - _settleTravel;
+        bool point = _bodyMode && body.HasValue;
+        var settled = point ? body.Value - _settleBody : _travel + _step - _settleTravel;
         _settleDebt = TurnLevel(_settleDebt - settled, degrees, Start) + settled;
-        var held = _bodyMode && body.HasValue ? body.Value - _heldBody : _heldTravel + _step;
+        var held = point ? body.Value - _heldBody : _heldTravel + _step;
         _heldAt = TurnLevel(_heldAt - held, degrees, Start) + held;
         _rest.At = TurnLevel(_rest.At, degrees, Start);
         _kept.At = TurnLevel(_kept.At, degrees, Start);
