@@ -2706,14 +2706,11 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- end of run
 
-    /// <summary>
-    /// The end-of-run slot (<see cref="Script"/>, after every hand, segment and death step): steps that advance or
-    /// end the run. A real campfire advances the segment; then the summit props on the Peak; last the end screen,
-    /// which wins the run and returns to the airport, where the summary and quit run as after any test.
-    /// </summary>
     /// <summary>99-save-untouched (last step of the self-test and the MP script): the player's quicksave is exactly
     /// as it was when the guard armed (<see cref="SelfTestProgressGuard"/>): same presence, size, last write and
-    /// SHA-256, after a run that lit a real campfire and won.</summary>
+    /// SHA-256, after a run that lit a real campfire and won; and every achievement and stat Steam serves reads as it
+    /// did at the start (#329). The note says what the guards blocked, and that the save check had nothing to catch when
+    /// the run never tried to write it (a flat run).</summary>
     IEnumerator SaveUntouched()
     {
         yield return null;
@@ -2724,11 +2721,42 @@ internal sealed partial class SelfTestRunner
         }
         var now = FileFingerprint.Of(SelfTestProgressGuard.SavePath);
         var note =
-            $"{SelfTestProgressGuard.SavePath}: at start {SelfTestProgressGuard.SaveAtStart}, now {now}";
+            $"{SelfTestProgressGuard.SavePath}: at start {SelfTestProgressGuard.SaveAtStart}, now {now}; {SelfTestProgressGuard.BlockedNote()}";
+        if (SelfTestProgressGuard.SaveCallsBlocked == 0)
+            note +=
+                " (nothing tried to write the save in this run: its check had nothing to catch)";
+        var start = SelfTestProgressGuard.ProfileAtStart;
+        var end = SelfTestProgressGuard.ReadProfile();
+        var changed = ProfileSnapshot.Changes(start, end);
+        stepNote =
+            note
+            + "; "
+            + (changed != null ? "profile changed: " + changed : ProfileSnapshot.Note(start, end));
         if (!SelfTestProgressGuard.SaveAtStart.Same(now))
-            Fail("the player's quicksave changed: " + note);
+            Fail("the player's quicksave changed");
+        else if (changed != null)
+            Fail("the player's achievements or stats changed");
+    }
+
+    /// <summary>Reads the player's profile once, as soon as Steam serves it (<see cref="SaveUntouched"/> compares it).
+    /// </summary>
+    static IEnumerator ReadProfileAtStart()
+    {
+        // Two minutes: Steam is up before the title, and a longer poll would cost frames the perf steps measure.
+        for (int i = 0; i < 120 && SelfTestProgressGuard.ProfileAtStart == null; i++)
+        {
+            SelfTestProgressGuard.ProfileAtStart = SelfTestProgressGuard.ReadProfile();
+            if (SelfTestProgressGuard.ProfileAtStart == null)
+                yield return Wait(1f);
+        }
+        if (SelfTestProgressGuard.ProfileAtStart is { } profile)
+            Plugin.Log.LogInfo(
+                $"[progress-guard] read {profile.Read} achievements and stats, to compare at the end"
+            );
         else
-            Note(note);
+            Plugin.Log.LogWarning(
+                "[progress-guard] Steam served no achievement or stat in 2 min (not initialised, or offline without them): the last step cannot compare the profile"
+            );
     }
 
     /// <summary>Opt-in for the end-of-run slot when the progress guard is not in place.</summary>
@@ -2741,14 +2769,20 @@ internal sealed partial class SelfTestRunner
         "vr.89-altar-full",
         "vr.89b-amulet-socket",
         "vr.585-amulet-raised",
-        "vr.90-soul-pillar",
-        "vr.91-portal",
         "vr.93-summit-flare",
         "vr.93b-summit-countdown",
         "vr.86-end-screen",
         "vr.86b-no-flat-screens",
+        "vr.90-soul-pillar",
+        "vr.91-portal",
     };
 
+    /// <summary>
+    /// The end-of-run slot (<see cref="Script"/>, after every hand, segment and death step): steps that advance or
+    /// end the run. A real campfire advances the segment; then the summit props on the Peak; last the end screen,
+    /// which wins the run and returns to the airport, where the summary and quit run as after any test. The Nadir
+    /// steps (<see cref="NadirStep"/>) come after it and run only when named.
+    /// </summary>
     IEnumerator EndOfRunSteps()
     {
         // A flat run lists no VR step (VRStepRuns).
@@ -2788,20 +2822,38 @@ internal sealed partial class SelfTestRunner
         yield return PeakHandStep("vr.89-altar-full", 40f, AltarFullStep());
         yield return PeakHandStep("vr.89b-amulet-socket", 120f, AmuletSocketStep());
         yield return PeakHandStep("vr.585-amulet-raised", 120f, HandCheckAmuletRaisedStep());
-        // Without the scene object there is nothing to settle or jump for: skip before the setup.
-        if (Object.FindFirstObjectByType<ScoutmasterSoulPillar>() == null)
-            Skip("vr.90-soul-pillar", NoPillar());
-        else
-            yield return PeakHandStep("vr.90-soul-pillar", 50f, PillarStep());
-        if (!PortalActive(out _))
-            Skip("vr.91-portal", NoPortal());
-        else
-            yield return PeakHandStep("vr.91-portal", 50f, PortalStep());
         yield return PeakHandStep("vr.93-summit-flare", 180f, FlareStep());
         yield return Run("vr.93b-summit-countdown", 40f, SummitCountdownStep());
         yield return PeakHandStep("vr.86-end-screen", 420f, EndScreenStep());
         watchFlat = false;
         yield return Run("vr.86b-no-flat-screens", 5f, FlatScreensVerdict());
+        yield return NadirStep("vr.90-soul-pillar", 90f, PillarStep());
+        yield return NadirStep("vr.91-portal", 90f, PortalStep());
+    }
+
+    /// <summary>
+    /// A hand step in the Nadir (#331), run only when the filter names it: both its objects sit under the Void
+    /// segment's parent (<c>VoidBiome.segment</c>, off until then), so the jump that brings them up is the game's own
+    /// (<c>MapHandler.GoToVoidRoutine</c>, MapHandler.cs:875), and it ends the mountain run: the jump switches every other
+    /// segment off and <c>VoidBiomeActive</c> stays set. So it comes last, and a run that also named vr.86, which
+    /// returns to the airport, has no level left for it.
+    /// </summary>
+    IEnumerator NadirStep(string id, float timeout, IEnumerator body)
+    {
+        if (filter == null || !filter.Names(id))
+            Skip(
+                id,
+                $"runs only when chosen by name ({SelfTestFeature.OnlyFlag} vr.90-soul-pillar,vr.91-portal): it jumps to the Nadir, which ends the mountain run"
+            );
+        else if (!Ready || Singleton<MapHandler>.Instance == null)
+            Skip(
+                id,
+                SelfTestReport.CouldNotSetUp("no level left to jump from; name it without vr.86")
+            );
+        else if (VoidBiome.instance == null)
+            Skip(id, "this level has no Nadir (VoidBiome)");
+        else
+            yield return ScriptedHandsStep(id, timeout, PeakSetup(id, body, Segment.Void));
     }
 
     /// <summary>
@@ -2813,14 +2865,17 @@ internal sealed partial class SelfTestRunner
     IEnumerator PeakHandStep(string id, float timeout, IEnumerator body) =>
         ScriptedHandsStep(id, timeout, PeakSetup(id, body));
 
-    IEnumerator PeakSetup(string id, IEnumerator body)
+    IEnumerator PeakSetup(string id, IEnumerator body, Segment segment = Segment.Peak)
     {
         Recover();
         ClosePause();
         yield return DropHeld();
         if (!stepOk)
             yield break;
-        yield return Jump(Segment.Peak, id.Replace('.', '-') + "-peak");
+        yield return Jump(
+            segment,
+            id.Replace('.', '-') + "-" + segment.ToString().ToLowerInvariant()
+        );
         if (!stepOk)
             yield break;
         var c = Character.localCharacter;
@@ -3567,77 +3622,206 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.90: both open palms laid on the soul pillar (ScoutmasterSoulPillar.cs:51-106) start its 2 s hold
-    /// with the progress ramp on both hands; taking them off cancels before it breaks. Nadir only.</summary>
+    /// with the progress ramp on both hands; taking them off cancels before it breaks. Nadir only
+    /// (<see cref="NadirStep"/>). The game's collider is the orb 2.5 m over the floor, past any reach, so the palms go
+    /// on the statue that carries it (<see cref="WorldHolds.PillarStone"/>, #348): at chest height, and as low as a
+    /// seated player's hands come. First they face it from 0.15 m off, inside its bounds, where nothing may start.
+    /// </summary>
     IEnumerator PillarStep()
     {
-        var pillar = Object.FindFirstObjectByType<ScoutmasterSoulPillar>();
-        if (pillar == null || !Setting("Interaction", "PalmsOnPillar", true))
+        if (!Setting("Interaction", "PalmsOnPillar", true))
         {
-            stepSkip = pillar == null ? NoPillar() : "Interaction.PalmsOnPillar is off";
+            stepSkip = "Interaction.PalmsOnPillar is off";
             yield break;
         }
-        var col =
-            pillar.colliderToDisable != null
-                ? pillar.colliderToDisable
-                : pillar.GetComponentInChildren<Collider>();
-        yield return WarpFacing(col.bounds.center, 0.6f);
-        yield return PressPalms(col, pillar);
+        var pillar = InNadir<ScoutmasterSoulPillar>();
+        if (pillar == null)
+            yield break;
+        var stone = WorldHolds.PillarStone(pillar);
+        if (stone == null)
+        {
+            Fail("no statue collider beside the soul pillar's orb: a player can reach nothing");
+            yield break;
+        }
+        float eyeHeight = VRRig.Instance.Head.position.y - Feet(Character.localCharacter).y;
+        if (!StandAtStone(stone, eyeHeight, out var stand, out var face))
+        {
+            SetupFailed("no floor spot by the soul pillar with room and stone ahead of both palms");
+            yield break;
+        }
+        yield return WarpTo(stand);
+        yield return TurnToward(face, "pillar");
+        var holds = new float[2];
+        yield return PressPalms(stone, pillar, PalmDrops[0], OffStone, null);
+        for (int i = 0; i < PalmDrops.Length && stepOk; i++)
+        {
+            int at = i;
+            yield return PressPalms(stone, pillar, PalmDrops[i], -0.02f, p => holds[at] = p);
+        }
+        if (stepOk)
+            stepNote = F(
+                $"on {stone.name}: hold {holds[0]:0.00} from palms {PalmDrops[0]:0.00} m under the eye, {holds[1]:0.00} from {PalmDrops[1]:0.00} m under it, none from {OffStone:0.00} m off it; {cueNote}"
+            );
     }
 
-    static string NoPillar() =>
-        "no soul pillar loaded: it is a Nadir scene object (Segment.Void, ascent 8+ runs, Ascents.cs:48) with no prefab to place offline; "
-        + NadirReach<ScoutmasterSoulPillar>();
+    /// <summary>How far under the eye vr.90 lays its palms: a chest height, then about the height of a seated player's
+    /// chest over the same floor.</summary>
+    static readonly float[] PalmDrops = { 0.35f, 0.55f };
 
-    static string NoPortal() =>
-        "no active summit portal: a scene object only the level switches on (no code enables PeakGatePortal) for the Nadir route, with no prefab to place offline; "
-        + NadirReach<PeakGatePortal>();
+    /// <summary>How far off the stone vr.90 holds the palms that must start nothing.</summary>
+    const float OffStone = 0.15f;
 
-    /// <summary>An active summit portal with a collider, the one <see cref="PortalStep"/> pushes a hand into.</summary>
-    static bool PortalActive(out PeakGatePortal portal)
+    /// <summary>Half the gap between vr.90's palms.</summary>
+    const float PalmSide = 0.15f;
+
+    /// <summary>The floor spot around <paramref name="stone"/> with room for the body whose farthest palm, over both
+    /// hands and <see cref="PalmDrops"/>, is nearest the eye; <paramref name="face"/> is a point far
+    /// ahead through it, to turn to.</summary>
+    static bool StandAtStone(Collider stone, float eyeHeight, out Vector3 stand, out Vector3 face)
     {
-        portal = Object.FindFirstObjectByType<PeakGatePortal>();
-        return portal != null
-            && portal.isActiveAndEnabled
-            && portal.GetComponentInChildren<Collider>() != null;
+        var bounds = stone.bounds;
+        float range = bounds.size.magnitude;
+        float best = float.MaxValue;
+        stand = face = bounds.center;
+        for (int yaw = 0; yaw < 360; yaw += 15)
+        {
+            var ahead = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            for (float d = 0.5f; d <= range; d += 0.1f)
+            {
+                if (
+                    !Terrain(
+                        new Vector3(bounds.center.x, bounds.max.y, bounds.center.z) - ahead * d,
+                        Vector3.down,
+                        bounds.size.y + 2f,
+                        out var ground
+                    )
+                    || ground.normal.y < 0.9f
+                    || !StandingRoom(ground.point)
+                )
+                    continue;
+                var eye = ground.point + Vector3.up * eyeHeight;
+                float far = 0f;
+                foreach (float drop in PalmDrops)
+                {
+                    far = Mathf.Max(far, PalmSpotDistance(stone, eye, ahead, true, drop));
+                    far = Mathf.Max(far, PalmSpotDistance(stone, eye, ahead, false, drop));
+                }
+                if (far >= best || !OffStoneInBounds(stone, eye, ahead))
+                    continue;
+                best = far;
+                stand = ground.point;
+                face = eye + ahead * 10f;
+            }
+        }
+        return best < MaxHandFromEye - 0.1f;
     }
 
-    /// <summary>For a Nadir-only SKIP: whether an inactive <typeparamref name="T"/> is in the loaded scene and whether
-    /// the level has the Nadir (<c>VoidBiome.instance</c>, which <c>JumpToSegment(Void)</c> activates,
-    /// MapHandler.cs:997-1000), so a later run can tell if a jump there would reach it.</summary>
-    static string NadirReach<T>()
-        where T : Object
+    /// <summary>The palms vr.90 holds off the stone are inside its bounds from here, so a contact read off the bounds
+    /// would start the hold there.</summary>
+    static bool OffStoneInBounds(Collider stone, Vector3 eye, Vector3 ahead) =>
+        PalmSpot(stone, eye, ahead, true, PalmDrops[0], out var l)
+        && PalmSpot(stone, eye, ahead, false, PalmDrops[0], out var r)
+        && stone.bounds.Contains(l.point + l.normal * OffStone)
+        && stone.bounds.Contains(r.point + r.normal * OffStone);
+
+    static float PalmSpotDistance(
+        Collider stone,
+        Vector3 eye,
+        Vector3 ahead,
+        bool left,
+        float drop
+    ) =>
+        PalmSpot(stone, eye, ahead, left, drop, out var spot)
+            ? Vector3.Distance(eye, spot.point)
+            : float.MaxValue;
+
+    /// <summary>Where a palm reaching straight <paramref name="ahead"/> from beside the body meets
+    /// <paramref name="stone"/>, its face within 45 degrees of level toward the player.</summary>
+    static bool PalmSpot(
+        Collider stone,
+        Vector3 eye,
+        Vector3 ahead,
+        bool left,
+        float drop,
+        out RaycastHit spot
+    )
     {
-        var inactive = Object.FindFirstObjectByType<T>(FindObjectsInactive.Include);
-        return $"inactive one in the scene {(inactive != null ? inactive.name : "none")}, Nadir in the level {VoidBiome.instance != null}";
+        var side = Vector3.Cross(Vector3.up, ahead) * (left ? -PalmSide : PalmSide);
+        return stone.Raycast(
+                new Ray(eye + Vector3.down * drop + side, ahead),
+                out spot,
+                MaxHandFromEye
+            )
+            && Vector3.Dot(-ahead, spot.normal) > 0.7f;
     }
 
-    /// <summary>Both scripted hands open, palms flat on <paramref name="col"/> at chest height a shoulder apart,
-    /// until the game's hold on <paramref name="target"/> passes 0.3; then they come off.</summary>
-    IEnumerator PressPalms(Collider col, IInteractible target)
+    /// <summary>The active <typeparamref name="T"/> once the run is in the Nadir; null after a <see cref="SetupFailed"/>
+    /// that names the object in its way: the jump switches on the segment both Nadir steps' targets sit in.</summary>
+    T InNadir<T>()
+        where T : Component
+    {
+        var found = Object.FindFirstObjectByType<T>(FindObjectsInactive.Include);
+        if (found != null && found.gameObject.activeInHierarchy)
+            return found;
+        var off = found != null ? found.transform : null;
+        while (off != null && off.gameObject.activeSelf)
+            off = off.parent;
+        SetupFailed(
+            $"no active {typeof(T).Name} after the jump to the Nadir ({(found == null ? "none in the scene" : $"{found.name} is off through {(off != null ? off.name : "itself")}")})"
+        );
+        return null;
+    }
+
+    /// <summary>Both scripted hands open, palms square to <paramref name="stone"/> straight ahead,
+    /// <paramref name="drop"/> metres under the eye and <paramref name="gap"/> off it (negative: pressed in), until the
+    /// game's hold on <paramref name="target"/> passes 0.3; then they come off. A null <paramref name="held"/> expects
+    /// no hold at all. Palms past a player's reach (<see cref="OverReach"/>) fail either way.</summary>
+    IEnumerator PressPalms(
+        Collider stone,
+        IInteractible target,
+        float drop,
+        float gap,
+        Action<float> held
+    )
     {
         var rig = VRRig.Instance;
         // Tracking space, carried into the world for the collider (as LayPalm, issue #4).
-        HeadFrame(out var eye, out _, out var right);
-        var head = rig.Origin.TransformPoint(eye);
+        HeadFrame(out var track, out var trackAhead, out _);
+        var eye = rig.Origin.TransformPoint(track);
+        var ahead = rig.Origin.TransformDirection(trackAhead);
         var interaction = Interaction.instance;
         float mark = CueMark();
         for (int h = 0; h < 2; h++)
         {
             bool left = h == 0;
-            var probe = rig.Origin.TransformPoint(
-                eye + Vector3.down * 0.35f + (left ? -right : right) * 0.2f
-            );
-            var surface = col.bounds.ClosestPoint(probe);
-            var into = Flat(surface - head);
+            if (!PalmSpot(stone, eye, ahead, left, drop, out var spot))
+            {
+                SetupFailed(
+                    F(
+                        $"no {stone.name} ahead of the {(left ? "left" : "right")} palm {drop:0.00} m under the eye after the warp"
+                    )
+                );
+                yield break;
+            }
+            var into = -spot.normal;
             // Palm normal: +X of the left grip pose, -X of the right (GripFrame.Palm).
             var x = left ? into : -into;
-            var world = HandLook(Vector3.Cross(x, Vector3.up), Vector3.up);
+            var fingers = Vector3.Cross(x, Vector3.up).normalized;
             Script(left).Grip = 0f;
-            HoldTurn(left, Quaternion.Inverse(rig.Origin.rotation) * world);
-            yield return MoveTo(left, () => surface - into * 0.02f, 0.4f);
+            HoldTurn(
+                left,
+                Quaternion.Inverse(rig.Origin.rotation)
+                    * HandLook(fingers, Vector3.Cross(fingers, x))
+            );
+            yield return MoveTo(left, () => spot.point - into * gap, 0.4f);
+            if (OverReach(left) is { } far)
+            {
+                Fail(far);
+                yield break;
+            }
         }
         float progress = 0f;
-        float end = Now + 2f;
+        float end = Now + (held == null ? 1f : 2f);
         while (Now < end && progress < 0.3f)
         {
             if (interaction != null && ReferenceEquals(interaction.currentHeldInteractible, target))
@@ -3649,34 +3833,58 @@ internal sealed partial class SelfTestRunner
         FreeTurn(false);
         SetHand(true, back - forward * 0.1f + Vector3.down * 0.4f);
         SetHand(false, back - forward * 0.1f + Vector3.down * 0.4f);
+        // The contact's exit and the game's cancel, before the next palms.
+        yield return Wait(0.5f);
+        if (held == null)
+        {
+            if (progress > 0f)
+                Fail(
+                    F($"the hold ran to {progress:0.00} from palms {gap:0.00} m off {stone.name}")
+                );
+            yield break;
+        }
         if (progress <= 0f)
         {
-            Fail("palms on it did not start the hold");
+            Fail(F($"palms on {stone.name} {drop:0.00} m under the eye did not start the hold"));
             yield break;
         }
-        yield return ExpectFeel(true, CueFeel.Progress, mark, within: 0f);
-        if (stepOk)
-            stepNote = $"hold {progress:0.00}; {cueNote}";
+        held(progress);
+        yield return ExpectFeelBoth(CueFeel.Progress, mark, within: 0f);
     }
 
-    /// <summary>vr.91: a hand pushed into the summit portal (Peak/PeakGatePortal.cs:28-128) runs its hold with the
-    /// progress ramp and ui.runflow's fade; pulled out at 0.3, the hold cancels and the run goes on.</summary>
+    /// <summary>vr.91: a hand pushed into the Nadir's summit portal (Peak/PeakGatePortal.cs:28-128) runs its hold with
+    /// the progress ramp and ui.runflow's fade; pulled out at 0.3, the hold cancels and the run goes on. Nadir only
+    /// (<see cref="NadirStep"/>). The gate is solid, 13 m tall from under the floor and 1.2 m thick, a convex mesh, so
+    /// it is in reach at any hand height (#348): the body stands before its face, and the hand goes in at chest height,
+    /// not at its middle 5 m up. From 0.55 m back the settled eye once left the hand 1.09 m to go (b60).</summary>
     IEnumerator PortalStep()
     {
-        bool active = PortalActive(out var portal);
-        if (!active || !Setting("Interaction", "HandIntoPortal", true))
+        if (!Setting("Interaction", "HandIntoPortal", true))
         {
-            stepSkip = !active ? NoPortal() : "Interaction.HandIntoPortal is off";
+            stepSkip = "Interaction.HandIntoPortal is off";
             yield break;
         }
-        var col = portal.GetComponentInChildren<Collider>();
-        yield return WarpFacing(col.bounds.center, 0.6f);
+        var portal = InNadir<PeakGatePortal>();
+        if (portal == null)
+            yield break;
+        var gate = portal.GetComponentInChildren<Collider>().bounds;
+        var back = Flat(Character.localCharacter.Center - gate.center);
+        var stand = gate.ClosestPoint(gate.center + back * gate.extents.magnitude) + back * 0.4f;
+        stand.y = gate.min.y + 1f;
+        yield return WarpTo(stand);
+        yield return TurnToward(gate.center, "portal");
         bool left = !VRInput.LeftHanded;
-        var into = col.bounds.center;
+        var near = gate.ClosestPoint(VRRig.Instance.Head.position + Vector3.down * 0.35f);
+        var into = near + Flat(gate.center - near) * 0.15f;
         var interaction = Interaction.instance;
         float mark = CueMark();
         float fade = 0f;
         yield return MoveTo(left, () => into, 0.4f);
+        if (OverReach(left) is { } far)
+        {
+            Fail("in front of the portal: " + far);
+            yield break;
+        }
         float progress = 0f;
         float end = Now + 2f;
         // #216: with PortalFade on the fade follows the hold on every frame of it (RunFlowRuntime.PortalProgress).

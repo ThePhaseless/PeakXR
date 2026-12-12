@@ -472,13 +472,26 @@ public class HandOverTests
     {
         var v = new HandOverVisit();
         v.Note(HandOverState.None, true, false, true, true, 0.02f, 0f, 0.5f, 0.16f, true, 2f);
-        v.Note(HandOverState.Refuse, true, false, false, false, 0.6f, 0f, 0.1f, 0.3f, false, 1f);
+        v.Note(
+            HandOverState.Refuse,
+            true,
+            false,
+            false,
+            false,
+            0.6f,
+            0f,
+            0.1f,
+            0.3f,
+            false,
+            1f,
+            HandOverRefusal.Dwell
+        );
         Assert.True(v.Open);
         string line = v.End();
         Assert.Contains("3.00 s, 3.00 s in the zone, nearest 0.16 m, its place 0.10 m", line);
         Assert.Contains("hand moving 1.00 s, feeder 1.00 s, friend 0.00 s, place off 2.00 s", line);
         Assert.Contains("not looking 1.00 s, own slot 2.00 s", line);
-        Assert.Contains("refused 1 time(s)", line);
+        Assert.Contains("refused 1 time(s) (near 0, dwell 1, squeeze 0)", line);
         Assert.False(v.Open);
         v.Note(HandOverState.None, false, false, true, false, 0f, 0f, 0.3f, 0.3f, true, 1f);
         Assert.Contains("1.00 s, 0.00 s in the zone, nearest 0.30 m", v.End());
@@ -683,6 +696,42 @@ public class HandOverTests
             HandOverState.Refused,
             h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f)
         );
+    }
+
+    [Fact]
+    public void EachRefusalNamesItsSource()
+    {
+        // #112: the near band, then the mouth dwell, then a squeeze, in one hand-over; the step must tell them apart.
+        var h = Mouth();
+        Near(h, usable: false, dt: 0.1f);
+        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
+        Assert.Equal(HandOverRefusal.Near, h.RefusedBy);
+        h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f);
+        Assert.Equal(HandOverRefusal.None, h.RefusedBy);
+        Assert.Equal(
+            HandOverState.Refuse,
+            h.Update(true, false, false, false, 0.3f, true, placeGap: 0.1f, nearGap: 0.1f)
+        );
+        Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
+        h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f);
+        Assert.Equal(
+            HandOverState.Refuse,
+            h.Update(true, true, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f)
+        );
+        Assert.Equal(HandOverRefusal.Squeeze, h.RefusedBy);
+    }
+
+    [Fact]
+    public void ADwellRefusalWithTheTriggerHeldOnArrivalIsStillTheDwells()
+    {
+        // A trigger held on arrival is no squeeze (Step says None), so the dwell refuses with it down.
+        var h = Mouth();
+        h.Update(true, true, false, false, 0.1f, true, placeGap: 0.1f);
+        Assert.Equal(
+            HandOverState.Refuse,
+            h.Update(true, true, false, false, 0.3f, true, placeGap: 0.1f)
+        );
+        Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
     }
 
     [Fact]

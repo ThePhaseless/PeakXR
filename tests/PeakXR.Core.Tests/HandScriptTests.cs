@@ -91,4 +91,28 @@ public class HandScriptTests
         );
         TestUtil.Near(0f, SelfTestChecks.MaxThrowRange(0f, 1.5f, 9.81f));
     }
+
+    [Fact]
+    public void BandGap_IsTheNearerOfTheItemAndItsPlace()
+    {
+        // #119, b48: the host's body kept the apple 0.72 m off while its place on the controller came to 0.22 m.
+        TestUtil.Near(0.22f, HandScript.BandGap(0.72f, 0.22f));
+        TestUtil.Near(0.30f, HandScript.BandGap(0.30f, 0.40f));
+        // No held pose: the place is unknown, so the item's own gap.
+        TestUtil.Near(0.72f, HandScript.BandGap(0.72f, float.PositiveInfinity));
+    }
+
+    [Fact]
+    public void BandGap_SteeringNeverDrivesAKeptItemsPlaceIntoTheZone()
+    {
+        // The item stuck at 0.72 m on the host's body, its place following the hand from 0.9 m: steered by the item
+        // alone the hand ran on to the full hold and the place reached the 0.22 m zone (b48); by BandGap it settles in
+        // the band.
+        const float low = 0.32f,
+            high = 0.42f;
+        float place = 0.9f;
+        for (int i = 0; i < 600; i++)
+            place -= HandScript.BandSpeed(HandScript.BandGap(0.72f, place), low, high) / 60f;
+        Assert.InRange(place, low, high);
+    }
 }

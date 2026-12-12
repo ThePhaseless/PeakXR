@@ -70,6 +70,24 @@ public static class PalmContact
             return false;
         return d < 1e-4f || Vector3.Dot(palmNormal, to / d) >= MinFacing;
     }
+
+    /// <summary>How far into a surface a tracked hand can be pressed and still count as laid on it: the stone stops
+    /// the drawn hand, not the real one.</summary>
+    public const float PressIn = 0.1f;
+
+    /// <summary>The same contact where the surface has no nearest-point query (a concave mesh), from a ray along the
+    /// palm: it meets a surface with <paramref name="surfaceNormal"/> <paramref name="along"/> metres ahead of the
+    /// hand, negative once the hand is pressed in.</summary>
+    public static bool Ahead(
+        Vector3 palmNormal,
+        Vector3 surfaceNormal,
+        float along,
+        float maxDistance
+    )
+    {
+        float facing = -Vector3.Dot(palmNormal, surfaceNormal);
+        return facing >= MinFacing && along * facing <= maxDistance;
+    }
 }
 
 /// <summary>

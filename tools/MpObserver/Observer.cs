@@ -45,6 +45,9 @@ internal sealed partial class Observer : MonoBehaviour
     /// <summary><c>-mprole c</c>: C, the third observer. It only joins and watches, and never touches B's files.</summary>
     internal bool Third;
 
+    /// <summary><see cref="StartFlag"/> on a hosting observer: it starts the island itself.</summary>
+    internal bool StartsIsland;
+
     string Prefix => Third ? "c-" : "b-";
 
     /// <summary>When B started (Unix seconds): under <see cref="AHosts"/> B takes only a <c>lobby.json</c> written
@@ -133,6 +136,7 @@ internal sealed partial class Observer : MonoBehaviour
         Application.logMessageReceived += OnLog;
         PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
         RpcProbe.Seen = OnRpc;
+        WatchIsland();
         Write(
             new JsonLine()
                 .Str("type", "start")
@@ -177,6 +181,7 @@ internal sealed partial class Observer : MonoBehaviour
         Application.logMessageReceived -= OnLog;
         PhotonNetwork.NetworkingClient.EventReceived -= OnEvent;
         RpcProbe.Seen = null;
+        StopWatchingIsland();
     }
 
     IEnumerator Flow()
@@ -201,6 +206,8 @@ internal sealed partial class Observer : MonoBehaviour
         yield return AHosts || Third ? JoinLobby() : HostLobby(page);
         if (finished)
             yield break;
+        if (StartsIsland)
+            StartCoroutine(StartIsland());
 
         float joinedAt = -1f;
         float nextSample = 0f;
@@ -212,6 +219,7 @@ internal sealed partial class Observer : MonoBehaviour
             if (Now >= nextSample)
             {
                 nextSample = Now + SampleInterval;
+                SampleCopies();
                 if (SampleAll() && joinedAt < 0f)
                 {
                     joinedAt = Now;
@@ -877,6 +885,8 @@ internal sealed partial class Observer : MonoBehaviour
                 return true;
             case MpRequest.HangBelow:
                 return HangBelow(c, line, out note);
+            case MpRequest.WarpRemote:
+                return WarpRemote(line, out note);
             case MpRequest.StartClimb:
                 return StartClimb(c, out note);
             case MpRequest.WearPack:
@@ -1120,6 +1130,34 @@ internal sealed partial class Observer : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /// <summary><see cref="MpRequest.WarpRemote"/>: the game's warp RPC on A's own view, sent by B, the master
+    /// (Character.cs:1867-1876 refuses it from anyone else), so A and B's copy of A both move.</summary>
+    static bool WarpRemote(string line, out string note)
+    {
+        var vr = FirstRemote();
+        if (vr == null)
+        {
+            note = "no remote player";
+            return false;
+        }
+        if (!MpRequest.TryReadPoint(line, out double x, out double y, out double z))
+        {
+            note = "no point in the request";
+            return false;
+        }
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            note = "B is not the master: the game refuses its WarpPlayerRPC";
+            return false;
+        }
+        var to = new Vector3((float)x, (float)y, (float)z);
+        vr.refs.view.RPC("WarpPlayerRPC", RpcTarget.All, to, false);
+        note = FormattableString.Invariant(
+            $"warped {vr.characterName} {Vector3.Distance(vr.Center, to):0.0} m to {to}"
+        );
+        return true;
+    }
 
     /// <summary>
     /// The game's warp RPC on our view (Character.cs:1824) onto the face below the VR player's lip, found the way A's

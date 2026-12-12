@@ -92,6 +92,39 @@ public class PalmContactTests
     [Fact]
     public void HandInsideTheSurfaceTouches() =>
         Assert.True(PalmContact.On(Vector3.UnitZ, Wall, Wall, 0.05f));
+
+    // The wall's own side faces -Z; the palm looks along +Z into it.
+    [Theory]
+    [InlineData(0.03f, true)] // laid on it
+    [InlineData(-0.08f, true)] // pressed into it
+    [InlineData(0.06f, false)] // short of it: the soul pillar's bounds would have said yes here (#348)
+    public void AheadCountsOnlyAtTheSurface(float along, bool on) =>
+        Assert.Equal(on, PalmContact.Ahead(Vector3.UnitZ, -Vector3.UnitZ, along, 0.05f));
+
+    [Fact]
+    public void AheadMeasuresATiltedPalmSquareToTheSurface()
+    {
+        // 50 degrees off: 0.07 m along the palm is 0.045 m from the wall.
+        var palm = new Vector3(
+            0f,
+            MathF.Sin(50f * MathF.PI / 180f),
+            MathF.Cos(50f * MathF.PI / 180f)
+        );
+        Assert.True(PalmContact.Ahead(palm, -Vector3.UnitZ, 0.07f, 0.05f));
+        Assert.False(PalmContact.Ahead(palm, -Vector3.UnitZ, 0.09f, 0.05f));
+    }
+
+    [Fact]
+    public void AheadRefusesAHandEdgeOnOrTurnedAway()
+    {
+        var edgeOn = new Vector3(
+            0f,
+            MathF.Sin(70f * MathF.PI / 180f),
+            MathF.Cos(70f * MathF.PI / 180f)
+        );
+        Assert.False(PalmContact.Ahead(edgeOn, -Vector3.UnitZ, 0f, 0.05f));
+        Assert.False(PalmContact.Ahead(-Vector3.UnitZ, -Vector3.UnitZ, 0f, 0.05f));
+    }
 }
 
 public class AltarSocketTests

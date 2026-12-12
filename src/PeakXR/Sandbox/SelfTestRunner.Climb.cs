@@ -85,6 +85,10 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.460b-seated-low-thin-item", 45f, SeatedLowThinStep());
         yield return Restoring("vr.602-point-pickup", 130f, PointPickupStep());
         yield return Restoring("vr.618-feed-front", 10f, FeedFrontStep());
+        yield return Restoring("vr.652-spawned-dagger-grab", 45f, SpawnedDaggerGrabStep());
+        // A lip within 60 m and a warp onto it; back to spawn after.
+        yield return Restoring("vr.420b-ledge-spot", 30f, LedgeSpotStep());
+        yield return WarpBack();
         yield return Restoring("vr.47e-arrive-in-closed-grip", 30f, ArriveInClosedGripStep());
         yield return Restoring("vr.238-grip-toggle-item", 25f, GripToggleItemStep());
         yield return Restoring(

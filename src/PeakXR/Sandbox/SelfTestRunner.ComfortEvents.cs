@@ -7,6 +7,7 @@ using PeakXR.Comfort;
 using PeakXR.Core;
 using PeakXR.Rig;
 using PeakXR.UI.RunFlow;
+using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
 using Zorro.Settings;
@@ -29,6 +30,10 @@ internal sealed partial class SelfTestRunner
     const float SuperJumpForce = 50f;
 
     const float SuperJumpSeconds = 0.5f;
+
+    /// <summary>The stand-in launch item's <c>Action_LaunchPlayer.force</c>: an acceleration for one physics step
+    /// (Character.AddForce), about 8 m/s; the scout cannon uses 500.</summary>
+    const float StandInLaunchForce = 400f;
 
     /// <summary>Sets the step skip when comfort.events is not running: every step here judges its outputs.</summary>
     bool ComfortEventsMissing()
@@ -85,8 +90,8 @@ internal sealed partial class SelfTestRunner
     /// (b) A scout cannon's <c>RPCA_LaunchTarget</c> (ScoutCannon.cs:268) for the local character. shortcut: the RPC is
     /// sent through the cannon's own view the way its fire sends it (ScoutCannon.cs:220), with no fuse lit or body in
     /// the barrel; vr.88 covers firing. (c) <c>Action_LaunchPlayer.RunAction</c> (Action_LaunchPlayer.cs:5) on a held
-    /// item. shortcut: the action is run directly, not through a use, since the item that carries it is unknown. Each
-    /// case ends with a warp home.
+    /// item. shortcut: the action is run directly, not through a use; no item of game 3.1.0 carries it, so the step
+    /// adds it to a held Compass (#330), which still runs PeakXR's hook on it. Each case ends with a warp home.
     /// </summary>
     IEnumerator LaunchesStep()
     {
@@ -130,22 +135,44 @@ internal sealed partial class SelfTestRunner
         }
 
         var launcher = FindItemComponent<Action_LaunchPlayer>();
+        yield return GiveAndHold(
+            launcher != null
+                ? launcher.GetComponent<Item>()
+                : FindItem(SandboxActions.Items, "Compass")
+        );
+        if (!stepOk)
+            yield break;
+        var held = HeldItem();
+        var action = held.GetComponent<Action_LaunchPlayer>();
         if (launcher == null)
-            notes.Add("item: not tested: no launch item loaded");
-        else
         {
-            yield return GiveAndHold(launcher.GetComponent<Item>());
-            if (!stepOk)
-                yield break;
-            var held = HeldItem();
-            var action = held != null ? held.GetComponent<Action_LaunchPlayer>() : null;
-            if (action == null)
-            {
-                SetupFailed("the held launch item has no Action_LaunchPlayer");
-                yield break;
-            }
-            yield return LaunchCase("item " + held.name, "item", action.RunAction, fails, notes);
+            // No trigger flag set, so it runs only when the step runs it.
+            action = held.gameObject.AddComponent<Action_LaunchPlayer>();
+            action.force = StandInLaunchForce;
         }
+        if (action == null)
+        {
+            SetupFailed("the held launch item has no Action_LaunchPlayer");
+            yield break;
+        }
+        // It flings along the view (Action_LaunchPlayer.cs:7): up and ahead, so the body leaves the ground and lands.
+        var head = VRRig.Instance.Head;
+        LookAtPoint(head.position + Flat(head.forward) + Vector3.up * 1.7f, exact: true);
+        yield return LaunchCase(
+            launcher != null
+                ? "item " + held.name
+                : F(
+                    $"item (shortcut: no item has the action, added to {held.name} with force {action.force:0})"
+                ),
+            "item",
+            () =>
+            {
+                action.RunAction();
+                EndGlance();
+            },
+            fails,
+            notes
+        );
         Conclude(fails, notes);
     }
 

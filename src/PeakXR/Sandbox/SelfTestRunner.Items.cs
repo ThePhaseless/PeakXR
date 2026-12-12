@@ -1572,15 +1572,18 @@ internal sealed partial class SelfTestRunner
     {
         var c = Character.localCharacter;
         yield return WarpTo(target + Flat(c.Center - target) * distance);
-        yield return TurnRigAndSettle(
+        yield return TurnToward(target, "warp facing");
+    }
+
+    static IEnumerator TurnToward(Vector3 target, string what) =>
+        TurnRigAndSettle(
             Vector3.SignedAngle(
                 Flat(VRRig.Instance.Head.forward),
-                Flat(target - c.Center),
+                Flat(target - Character.localCharacter.Center),
                 Vector3.up
             ),
-            "warp facing"
+            what
         );
-    }
 
     /// <summary>Turns the rig by <paramref name="degrees"/> and waits for the stance walk to step the body under the
     /// view (#52, #69); logs a timeout as <paramref name="what"/>.</summary>

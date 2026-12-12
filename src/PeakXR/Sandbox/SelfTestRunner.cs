@@ -129,6 +129,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     void Start()
     {
+        StartCoroutine(ReadProfileAtStart());
         if (MpDirectory != null)
         {
             StartMp();
