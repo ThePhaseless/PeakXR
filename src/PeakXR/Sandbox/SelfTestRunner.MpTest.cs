@@ -3046,7 +3046,9 @@ internal sealed partial class SelfTestRunner
         // Within arm's reach of the mouth again before the hold (MP run 15b, #106: A stood 1.09 m off and the 0.6 m hold
         // kept the item 0.30 m from the host's head), the food carried back so the step does not bring it there.
         yield return Sampled(CarryFoodBack(left), SampleMouth);
-        yield return Sampled(MpStepToMouth(host), SampleMouth);
+        yield return Sampled(MpStepInFront(host), SampleMouth);
+        if (!stepOk || stepSkip != null)
+            yield break;
         string fedBy =
             c.data.lastConsumedItem != consumedBefore
                 ? "fed by the mouth dwell on the way back in, before the hold; "
@@ -3193,7 +3195,9 @@ internal sealed partial class SelfTestRunner
         yield return Sampled(MpToHostFront(host), Sample);
         if (!stepOk || stepSkip != null)
             yield break;
-        yield return Sampled(MpStepToMouth(host), Sample);
+        yield return Sampled(MpStepInFront(host), Sample);
+        if (!stepOk || stepSkip != null)
+            yield break;
         Face(HostPart(host, BodypartType.Head));
         if (Fed() || used)
         {
@@ -3349,7 +3353,9 @@ internal sealed partial class SelfTestRunner
         }
         if (!stepOk || stepSkip != null)
             yield break;
-        yield return Sampled(MpStepToMouth(host), Sample);
+        yield return Sampled(MpStepInFront(host), Sample);
+        if (!stepOk || stepSkip != null)
+            yield break;
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
         // The raise alone (#119): b50 and b51 failed here with no hand-over visit at all, and the whole-step minima
         // above come from the walk.
@@ -3360,9 +3366,11 @@ internal sealed partial class SelfTestRunner
         float raiseKept = 0f;
         float raiseShort = 0f;
         int raiseSaid = 0;
-        // With the host's body keeping the food, the front rule judges the food's place, not the food (SocialHands'
-        // HeldOffAtSpot): at the mouth itself that angle can read behind them (b60 r1: 0.00 m off, 149 degrees).
+        // With the host's body keeping the food, the front rule judges the food, and its place or, with that inside
+        // their head, A (FeedZone.KeptFromFront).
+        float foodOff = 0f;
         float placeOff = 0f;
+        float feederOff = 0f;
         while (
             item != null
             && HeldItem() == item
@@ -3382,6 +3390,8 @@ internal sealed partial class SelfTestRunner
             if (driver != null && driver.HeldBackBody == host)
                 raiseKept += Time.unscaledDeltaTime;
             raiseSaid |= 1 << (int)social.FeedState;
+            foodOff = Social.SocialHands.OffFront(host, item.Center());
+            feederOff = Social.SocialHands.OffFront(host, HostPart(c, BodypartType.Head));
             if (driver != null && driver.HeldItemGap >= 0f)
                 placeOff = Social.SocialHands.OffFront(
                     host,
@@ -3411,7 +3421,7 @@ internal sealed partial class SelfTestRunner
         if (c.data.lastConsumedItem != consumedBefore)
             yield return WaitFor(() => HeldItem() != item, 2f);
         var note = F(
-            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}; in the raise ({raiseFor:0.0} s): item closest {GapNote(raiseBest)}, its place {GapNote(raisePlaceBest)}, kept {raiseKept:0.0} s, its place {placeOff:0} deg off the host's front at the end (the feed's limit {FeedZone.FrontDegrees:0}), the hand last held {raiseShort:0.00} m short of the place's aim, hand-over said {SaidNote(raiseSaid)}"
+            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}; in the raise ({raiseFor:0.0} s): item closest {GapNote(raiseBest)}, its place {GapNote(raisePlaceBest)}, kept {raiseKept:0.0} s, off the host's front at the end: the food {foodOff:0} deg, its place {placeOff:0} (the feed's limit {FeedZone.FrontDegrees:0}), A {feederOff:0} (counts with the place inside their head, limit {FeedZone.FeederDegrees:0}), the hand last held {raiseShort:0.00} m short of the place's aim, hand-over said {SaidNote(raiseSaid)}"
         );
         if (c.data.lastConsumedItem == consumedBefore)
             Fail("raised to the host's mouth after the walk in, the food did not feed: " + note);
@@ -3474,7 +3484,12 @@ internal sealed partial class SelfTestRunner
         yield return RaiseToOffer(left, host);
         yield return HoldingHandSettled();
         var grip = HeldGrip.Of(rig, Script(left), item);
-        yield return MpStepToMouth(host, MpOfferEye);
+        yield return MpStepInFront(host, MpOfferEye);
+        if (!stepOk || stepSkip != null)
+        {
+            yield return MpDropHeld();
+            yield break;
+        }
         float gap = Vector3.Distance(rig.Head.position, Mouth());
         if (gap > MpFeedReach)
         {
@@ -4254,11 +4269,47 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>
+    /// <see cref="MpStepToMouth"/>, with A's angle read again after it: stepping in, A's body can slide round the
+    /// host's (#119, b60: 25 degrees off their front before the step-ins, 119 after, where no feed is right). Off the
+    /// front, A goes back round and steps in again, up to twice; SKIP when the last step-in still leaves A past the cone.
+    /// A feed that started meanwhile ends it: the caller judges that.
+    /// </summary>
+    IEnumerator MpStepInFront(Character host, float eyeStep = MpFeedStepIn)
+    {
+        var c = Character.localCharacter;
+        var held = HeldItem();
+        float consumedBefore = c.data.lastConsumedItem;
+        for (int again = 0; ; again++)
+        {
+            yield return MpStepToMouth(host, eyeStep);
+            float off = Social.SocialHands.OffFront(host, VRRig.Instance.Head.position);
+            mpFrontNote = F(
+                $"A {off:0} deg off the host's front after the step-in ({again} times back round)"
+            );
+            if (
+                off <= MpFrontGoal
+                || c.data.lastConsumedItem != consumedBefore
+                || (held != null && held.isUsingSecondary)
+            )
+                yield break;
+            if (again >= 2)
+            {
+                if (off > FeedZone.FrontDegrees)
+                    SetupSkip("could not stay in front of the host: " + mpFrontNote);
+                yield break;
+            }
+            yield return MpToHostFront(host);
+            if (!stepOk || stepSkip != null)
+                yield break;
+        }
+    }
+
     /// <summary>How near (degrees) the host's front <see cref="MpToHostFront"/> aims A's eye. The walk steers A's mass
     /// centre while the eye is judged, so the goal sits well inside <see cref="FeedZone.FrontDegrees"/>.</summary>
     const float MpFrontGoal = 35f;
 
-    /// <summary>The last <see cref="MpToHostFront"/> reading, for the feed steps' notes.</summary>
+    /// <summary>The last <see cref="MpToHostFront"/> or <see cref="MpStepInFront"/> reading, for the feed steps' notes.</summary>
     string mpFrontNote = "";
 
     /// <summary>A held item's centre in the frame of the scripted controller holding it (clamped to 0.6 m).</summary>

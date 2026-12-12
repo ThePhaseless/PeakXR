@@ -1610,19 +1610,34 @@ internal sealed class SocialHands : IGripExtension
                 ReferenceEquals(driver.HeldBackBody, friend),
                 PlaceGap(c, item, box, PartPosition(friend, part, point)) - grow
             )
-            && (
-                part != BodypartType.Head
-                || !Gated(item, friend)
-                || FeedZone.KeptFromFront(
-                    PartPosition(friend, BodypartType.Head, friend.Center).N(),
-                    friend.data.lookDirection_Flat.N(),
-                    box.center.N(),
-                    (box.center + (driver.HeldItemPlace - item.rig.position)).N(),
-                    PartPosition(c, BodypartType.Head, c.Center).N(),
-                    degrees
-                )
-            );
+            && KeptFromFront(c, friend, item, box, part, HeldPlace(driver, item, box), degrees);
     }
+
+    /// <summary>Where the controller holds the drawn item's middle, whatever a body has pushed it off.</summary>
+    private static Vector3 HeldPlace(Avatar.AvatarPoseDriver driver, Item item, Bounds box) =>
+        box.center + (driver.HeldItemPlace - item.rig.position);
+
+    /// <summary>The front rule for an item <paramref name="friend"/>'s body keeps: <see cref="FeedZone.KeptFromFront"/>
+    /// where it applies (<see cref="Fronts"/> has the exemptions).</summary>
+    private static bool KeptFromFront(
+        Character c,
+        Character friend,
+        Item item,
+        Bounds box,
+        BodypartType part,
+        Vector3 place,
+        float degrees
+    ) =>
+        part != BodypartType.Head
+        || !Gated(item, friend)
+        || FeedZone.KeptFromFront(
+            PartPosition(friend, BodypartType.Head, friend.Center).N(),
+            friend.data.lookDirection_Flat.N(),
+            box.center.N(),
+            place.N(),
+            PartPosition(c, BodypartType.Head, c.Center).N(),
+            degrees
+        );
 
     /// <summary>The gates the last <see cref="LogKeepMiss"/> line named (1 place off, 2 off their front); -1 when no
     /// friend's body keeps the item uncounted.</summary>
@@ -1650,24 +1665,25 @@ internal sealed class SocialHands : IGripExtension
             return;
         }
         var spot = PartPosition(body, part, point);
-        float placeGap = PlaceGap(Character.localCharacter, item, box, spot) - grow;
-        var placeCentre = box.center + (driver.HeldItemPlace - item.rig.position);
-        bool front = Fronts(body, part, item, placeCentre, FeedZone.FrontDegrees);
+        var c = Character.localCharacter;
+        float placeGap = PlaceGap(c, item, box, spot) - grow;
+        var place = HeldPlace(driver, item, box);
+        bool front = KeptFromFront(c, body, item, box, part, place, FeedZone.FrontDegrees);
         int why = (placeGap <= HandOver.PlaceRadius ? 0 : 1) | (front ? 0 : 2);
         if (why == keepMissWhy || Time.unscaledTime - keepMissAt < 0.5f)
             return;
         keepMissWhy = why;
         keepMissAt = Time.unscaledTime;
-        // Fronts skips the angle off the mouth and for exempt items or friends: no angle to read there.
+        // The front rule skips the angles off the mouth and for exempt items or friends: none to read there.
         string frontNote =
             part == BodypartType.Head && Gated(item, body)
                 ? System.FormattableString.Invariant(
-                    $"{OffFront(body, placeCentre):0} deg off their front (limit {FeedZone.FrontDegrees:0})"
+                    $"off their front: the food {OffFront(body, box.center):0} deg, its place {OffFront(body, place):0} (limit {FeedZone.FrontDegrees:0}; inside their head the player's counts), the player {OffFront(body, PartPosition(c, BodypartType.Head, c.Center)):0} (limit {FeedZone.FeederDegrees:0})"
                 )
                 : "front rule n/a";
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[interact.social] {item.name} kept by a friend's body, not counted at the spot (#119): item {Gap(box, spot) - grow:0.00} m from it, its place {placeGap:0.00} m (zone {HandOver.PlaceRadius:0.00}), the place {frontNote}, item {driver.HeldItemGap:0.00} m from its place"
+                $"[interact.social] {item.name} kept by a friend's body, not counted at the spot (#119): item {Gap(box, spot) - grow:0.00} m from it, its place {placeGap:0.00} m (zone {HandOver.PlaceRadius:0.00}), {frontNote}, item {driver.HeldItemGap:0.00} m from its place"
             )
         );
     }
