@@ -16,7 +16,8 @@ namespace PeakXR.Sandbox;
 /// image <see cref="GazeTurnB"/>, each long enough for several of B's samples, and names them in the checkpoint's
 /// <c>gazes</c> as <c>[Unix from, to, right, up]</c>, the head-local direction the pose ride carries
 /// (<see cref="EyeGaze.TryHeadLocal"/>). A modded B samples the pupil offset it draws on A's copy and the limits of that
-/// copy's eyes, and mp-check compares them; a vanilla B draws the game's own look. A judges only that its own ride was on.
+/// copy's eyes, and mp-check compares them; a vanilla B draws the game's own look. A judges only that its own
+/// pupils took the gaze; that the ride carried it shows on B.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -65,7 +66,7 @@ internal sealed partial class SelfTestRunner
         }
         cpExtra["gazes"] = "[" + string.Join(",", gazes) + "]";
         if (EyeLookPatch.OwnWrites == own)
-            Fail("A's own pupils never took the scripted gaze, so none was sent");
+            Fail("A's own pupils never took the scripted gaze");
         else
             stepNote = "two gazes held, right and up, then left and down";
     }
