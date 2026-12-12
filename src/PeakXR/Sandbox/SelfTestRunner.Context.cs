@@ -833,13 +833,19 @@ internal sealed partial class SelfTestRunner
         var zombie = Fresh<MushroomZombie>(before);
         spawned.Add(zombie.gameObject);
         yield return Wait(3f);
-        yield return Shot("05-mob-MushroomZombie_Player");
+        // Before the revive, which removes the zombie and blacks the view for its warp.
+        yield return ShotAt(
+            "05-mob-MushroomZombie_Player",
+            zombie.GetComponent<Character>().Center,
+            2.5f
+        );
         ReviveAt(c, home);
         yield return Until(
             () => !c.data.dead && zombie == null,
             5f,
             "the revived player's zombie was not removed"
         );
+        yield return FadeClears("the revive");
         Note($"{(zombie == null ? "zombie removed" : "zombie still there")} after the revive");
     }
 
@@ -865,13 +871,19 @@ internal sealed partial class SelfTestRunner
         string statueName = statue.name;
         spawned.Add(statue.gameObject);
         yield return Wait(3f);
-        yield return Shot("05-mob-PetrifiedScout");
+        // A hard landing may have broken it already.
+        yield return ShotAt(
+            "05-mob-PetrifiedScout",
+            statue != null ? statue.transform.position : home,
+            2.5f
+        );
         ReviveAt(c, home);
         yield return Until(
             () => !c.data.dead && !c.data.shouldPetrify,
             5f,
             "the player not revived and un-petrified"
         );
+        yield return FadeClears("the revive");
         // Landing hard on terrain breaks a statue (PetrifiedScoutCollision.cs:19-20): the game working, nothing to judge.
         Note(
             statue != null

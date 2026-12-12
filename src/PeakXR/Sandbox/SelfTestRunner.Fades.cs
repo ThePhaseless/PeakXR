@@ -171,6 +171,33 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>Longer than a fade that ends by itself: the warp fade gives up its hold after 4 s and opens in 0.35 s
+    /// (RunFlowRuntime); the eye guard watches for 3 s after a jump and holds black for 5 s at most (EyeGuard).</summary>
+    const float FadeClearSeconds = 10f;
+
+    /// <summary>After <paramref name="what"/> in the running step faded the view: waits until it is clear again and
+    /// notes who asks for the fade now and how long that took; fails the step when it stays up.</summary>
+    IEnumerator FadeClears(string what)
+    {
+        if (!VRSession.Active)
+            yield break;
+        string holder = VRFade.Holder;
+        float from = Now;
+        yield return WaitFor(() => FadeClear, FadeClearSeconds);
+        if (FadeClear)
+            stepExtras.Add(
+                holder == "none"
+                    ? $"no fade left after {what}"
+                    : F($"fade after {what}: {holder}, clear in {Now - from:0.0} s")
+            );
+        else
+            Fail(
+                F(
+                    $"view still faded {FadeClearSeconds:0} s after {what}: asked by {VRFade.Holder}, target {VRFade.Target:0.00}, drawn {FadeView.Alpha:0.00}"
+                )
+            );
+    }
+
     static bool FadeClear => VRFade.Target <= FadeTrace.Clear && FadeView.Alpha <= FadeTrace.Clear;
 
     /// <summary>

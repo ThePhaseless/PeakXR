@@ -59,7 +59,7 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator TropicsBodySteps()
     {
-        yield return Restoring("vr.218-bridge", Budget(16f), BridgeStep());
+        yield return Restoring("vr.218-bridge", Budget(25f), BridgeStep());
         yield return WarpBack();
     }
 
@@ -2221,6 +2221,9 @@ internal sealed partial class SelfTestRunner
         EnvironmentCues.BridgeBreaking(bridge) = false;
         if (stepOk)
             stepNote = $"{what}: {cueNote}";
+        // The pulse comes while the view is still black from the warp onto the planks.
+        yield return FadeClears("the warp onto the bridge");
+        yield return ShotAt("vr-218-bridge", plank, 2.5f);
         if (built != null)
             PhotonNetwork.Destroy(built);
         built = null;

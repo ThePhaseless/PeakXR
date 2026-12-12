@@ -89,25 +89,31 @@ internal sealed class WitnessCamera
     }
 
     /// <summary>Terrain, map geometry and Default-layer props: the palm trunk in vr.265's side shots stood
-    /// between the camera and the body while the old single centre ray on terrain and map missed it.</summary>
-    static readonly int ViewMask = LayerMask.GetMask("Terrain", "Map", "Default");
+    /// between the camera and the body while the old single centre ray on terrain and map missed it. And the players'
+    /// body capsules (HelperFunctions.cs:37): the camera of campfire-far's front shot stood inside the other player
+    /// (#339).</summary>
+    static readonly int ViewMask = LayerMask.GetMask("Terrain", "Map", "Default", "Character");
+    static readonly int CharacterLayer = LayerMask.NameToLayer("Character");
     const float NearDistance = 1.6f;
     const float CameraClearance = 0.3f;
     const float ProbeShort = 0.1f;
     static readonly string[] ProbeNames = { "head", "torso", "hip", "foot_l", "foot_r" };
     static readonly Vector3[] Probes = new Vector3[5];
-    static readonly Collider[] Overlaps = new Collider[8];
-    static readonly RaycastHit[] Hits = new RaycastHit[8];
+
+    // Room for whole bodies: a ray to the head or feet passes the subject's own capsules (14 of them), and a full
+    // buffer drops hits in no order.
+    static readonly Collider[] Overlaps = new Collider[64];
+    static readonly RaycastHit[] Hits = new RaycastHit[64];
     static readonly List<string> Blockers = new();
 
     /// <summary>
     /// Puts the camera 2.4 m from <paramref name="subject"/> at <paramref name="headingDegrees"/> from
     /// <paramref name="flatForward"/>, 0.25 m up, looking at its centre. A view is clear when nothing on terrain, map
-    /// or Default lies within 0.3 m of the camera and no ray to the head, torso, hip or feet hits anything before it
-    /// stops 0.1 m short (so the ground under the feet does not count); the subject's own colliders and held item are
-    /// ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none clear the
-    /// asked heading pulls in to its centre-line hit, never closer than 1.4 m. Adds <c>distance</c>, <c>heading</c>,
-    /// <c>occluded</c> and, when occluded, <c>blocked</c> (e.g. <c>torso PalmTrunk_03, camera Rock_2</c>) to
+    /// or Default and no other player lies within 0.3 m of the camera and no ray to the head, torso, hip or feet hits
+    /// one before it stops 0.1 m short (so the ground under the feet does not count); the subject's own colliders and
+    /// held item are ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none
+    /// clear the asked heading pulls in to its centre-line hit, never closer than 1.4 m. Adds <c>distance</c>,
+    /// <c>heading</c>, <c>occluded</c> and, when occluded, <c>blocked</c> (e.g. <c>torso PalmTrunk_03, camera player 2 Head</c>) to
     /// <paramref name="meta"/>; false when the view is still blocked.
     /// </summary>
     public bool Place(Character subject, Vector3 flatForward, float headingDegrees, JsonLine meta)
@@ -200,7 +206,7 @@ internal sealed class WitnessCamera
             {
                 if (names == null)
                     return false;
-                names.Add("camera " + Overlaps[i].name);
+                names.Add("camera " + Name(Overlaps[i]));
                 clear = false;
                 break;
             }
@@ -225,7 +231,7 @@ internal sealed class WitnessCamera
                 continue;
             if (names == null)
                 return false;
-            names.Add(ProbeNames[p] + " " + Hits[hit].collider.name);
+            names.Add(ProbeNames[p] + " " + Name(Hits[hit].collider));
             clear = false;
         }
         return clear;
@@ -261,14 +267,33 @@ internal sealed class WitnessCamera
         return best;
     }
 
-    /// <summary>Whether <paramref name="c"/> blocks the view: not the subject's own body or held item.</summary>
+    /// <summary>Whether <paramref name="c"/> blocks the view: not the subject's own body or held item, and on the
+    /// Character layer only another player. A zombie is on it too and stays ignored, so single-player pictures keep
+    /// their place.</summary>
     static bool Counts(Character subject, Collider c)
     {
         if (c == null || c.transform.IsChildOf(subject.transform))
             return false;
+        if (c.gameObject.layer == CharacterLayer)
+            return IsPlayer(c, out _);
         var item = c.GetComponentInParent<Item>();
         return item == null || item != subject.data.currentItem;
     }
+
+    /// <summary>A player's body capsule (CharacterRagdoll.cs:119), standing, fallen or passed out. The game turns the
+    /// capsules of a dead, warping or carried player off (<c>ToggleCollision</c>: Character.cs:751, :1933,
+    /// CharacterCarrying.cs:37) and a ghost has none, so those go unseen.</summary>
+    static bool IsPlayer(Collider c, out Character who) =>
+        CharacterRagdoll.TryGetCharacterFromCollider(c, out who)
+        && who != null
+        && who.IsPlayerControlled;
+
+    /// <summary>A blocker for the manifest: a player by actor number and body part (every capsule is called
+    /// RigCollider, and the character's own name holds the Steam name), anything else by its collider.</summary>
+    static string Name(Collider c) =>
+        IsPlayer(c, out var who)
+            ? $"player {who.photonView.OwnerActorNr} {c.transform.parent.name}"
+            : c.name;
 
     /// <summary>The rig head, by name (RigDriver.Create): the observer never references PeakXR, and the headset camera
     /// is the game's, placed at the head each frame, not its parent.</summary>
