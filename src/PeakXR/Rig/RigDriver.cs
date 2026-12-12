@@ -174,6 +174,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// learned with the hands out is learned anew, <see cref="EyeCalibration.Relearn"/>).</summary>
     internal static bool EyeCalibrated => instance != null && instance.massEyes.Converged;
 
+    /// <summary><see cref="EyeCalibrated"/> on a model without the arms' pull: not one learned with the hands out, which
+    /// the next still stand with them in learns anew (self-test).</summary>
+    internal static bool EyesLearnedHandsIn => EyeCalibrated && !instance.massEyes.HandsOut;
+
     /// <summary>The eye model the view rides (forward, up of the mass centre, m), for self-test notes.</summary>
     internal static System.Numerics.Vector2 EyeModel =>
         instance != null ? instance.massEyes.Offset : default;

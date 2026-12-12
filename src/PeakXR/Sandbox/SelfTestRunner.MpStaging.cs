@@ -22,10 +22,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>eyes-airport</c> and <c>eyes-beach</c> (#346): both hands in at the idle pose, 0.39 m (level) from the head,
-    /// until the eye model has learned (<see cref="RigDriver.EyeCalibrated"/>). The script's rest pose holds them
-    /// 0.49 m out, past <see cref="EyeCalibration.MaxHandReach"/>, so from b48 to b60 no two-client run ever took the
-    /// first sample, and without one neither the lean nor the stance walk runs: A's view stood up to 0.8 m off its body.
-    /// Once per character: the island brings a new one, which learns again. FAIL names what held the sample back.
+    /// until the eye model has learned with them there (<see cref="RigDriver.EyesLearnedHandsIn"/>). The script's rest
+    /// pose holds them 0.49 m out, past <see cref="EyeCalibration.MaxHandReach"/>: the first sample lands there too, with
+    /// the arms' pull in it, and the first still stand with the hands in would then fade the lean out for about 2 s in the
+    /// middle of a peer step. Once per character: the island brings a new one, which learns again. FAIL names what held
+    /// the sample back.
     /// </summary>
     IEnumerator MpEyesLearned()
     {
@@ -33,14 +34,14 @@ internal sealed partial class SelfTestRunner
         HeadFrame(out var head, out var forward, out var right);
         yield return MoveTrack(true, Idle(head, forward, -right, 0f).Position, 0.3f);
         yield return MoveTrack(false, Idle(head, forward, right, 0f).Position, 0.3f);
-        yield return WaitFor(() => RigDriver.EyeCalibrated, MpEyesWait);
+        yield return WaitFor(() => RigDriver.EyesLearnedHandsIn, MpEyesWait);
         string hands = F(
             $"hands {RigDriver.EyeReach:0.00} m from the head (limit {EyeCalibration.MaxHandReach:0.00}), {RigDriver.EyeSamples} samples"
         );
-        if (!RigDriver.EyeCalibrated)
+        if (!RigDriver.EyesLearnedHandsIn)
             Fail(
                 F(
-                    $"the eye model was never learned in {MpEyesWait:0} s, so A's lean and stance walk stay off: gate now {RigDriver.EyeGate ?? "open"}, last still stand {RigDriver.EyeStillGate ?? "sampled"}, {hands}"
+                    $"the eye model was not learned with the hands in within {MpEyesWait:0} s ({(RigDriver.EyeCalibrated ? "only with them out, the arms' pull in it" : RigDriver.EyesSampled ? "sampled, not settled: the lean stays off" : "no sample: the lean, the stance walk and the pivot stay off")}): gate now {RigDriver.EyeGate ?? "open"}, last still stand {RigDriver.EyeStillGate ?? "sampled"}, {hands}"
                 )
             );
         else

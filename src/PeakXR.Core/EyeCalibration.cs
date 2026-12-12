@@ -16,7 +16,6 @@ public sealed class EyeCalibration
     const float ConvergedWithin = 0.01f;
 
     readonly Vector2 _initial;
-    bool _handsOut;
 
     public EyeCalibration(Vector2 initial)
     {
@@ -30,6 +29,10 @@ public sealed class EyeCalibration
     public bool Have { get; private set; }
 
     public bool Converged { get; private set; }
+
+    /// <summary>The last sample was taken with the hands out, so the model carries the arms' pull until
+    /// <see cref="Relearn"/>, <see cref="Converged"/> or not.</summary>
+    public bool HandsOut { get; private set; }
 
     /// <summary>Most the first sample may move the offset (metres) and still land in view: about the tracking jitter of a
     /// still head, too small to see. A bigger first change is applied behind a blink.</summary>
@@ -69,9 +72,9 @@ public sealed class EyeCalibration
     /// <see cref="PullBendDegrees"/> is the player's own lean: it stays, and the learning waits.</summary>
     public void Relearn(float bendDegrees, bool handsIn)
     {
-        if (!_handsOut || !handsIn || bendDegrees > PullBendDegrees)
+        if (!HandsOut || !handsIn || bendDegrees > PullBendDegrees)
             return;
-        _handsOut = false;
+        HandsOut = false;
         Converged = false;
     }
 
@@ -118,7 +121,7 @@ public sealed class EyeCalibration
     {
         if (leaning)
             return false;
-        _handsOut = !handsIn;
+        HandsOut = !handsIn;
         Offset = Have ? Vector2.Lerp(Offset, sample, ExpSmooth.Factor(1f, dt)) : sample;
         Have = true;
         if (Vector2.Distance(Offset, sample) < ConvergedWithin)
@@ -129,7 +132,7 @@ public sealed class EyeCalibration
     public void Reset()
     {
         Offset = _initial;
-        _handsOut = false;
+        HandsOut = false;
         Have = false;
         Converged = false;
     }

@@ -130,6 +130,7 @@ public class EyeCalibrationTests
         // Still out: the model stands, and the lean with it.
         cal.Relearn(0f, handsIn: false);
         Assert.True(cal.Converged);
+        Assert.True(cal.HandsOut);
         Assert.False(cal.MaySample(3f, handsIn: true));
         // In, but leaning over something: the player's own bend, which the learning must not take away.
         cal.Relearn(20f, handsIn: true);
@@ -151,6 +152,7 @@ public class EyeCalibrationTests
             Assert.True(++frames < 180, "the lean stayed off for 2 s");
         }
         Assert.True(Vector2.Distance(Eyes, cal.Offset) < 0.01f);
+        Assert.False(cal.HandsOut);
         // Once: the model now is the hands-in one.
         cal.Relearn(0f, handsIn: true);
         Assert.True(cal.Converged);
