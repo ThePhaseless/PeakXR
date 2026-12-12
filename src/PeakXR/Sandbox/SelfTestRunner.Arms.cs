@@ -69,16 +69,17 @@ internal sealed partial class SelfTestRunner
     /// <summary>Degrees the avatar's arm (shoulder to hand) may point off the line from the shoulder to its
     /// controller: the reach map keeps the controller's direction (<see cref="ArmReach.Target"/>), less the
     /// controller-to-wrist offset. Read with the body clearance's turn taken off the hand
-    /// (<see cref="AvatarPoseDriver.DeflectionShift"/>), which <see cref="MaxDeflectDegrees"/> judges on its own: since
+    /// (<see cref="AvatarPoseDriver.DeflectionShift"/>), which <see cref="MaxDeflectDegrees"/> bounds per reach: since
     /// 1f055a31 turned empty hands out of the head, the overhead reach read 20-26 deg as drawn in every saved run,
     /// against 3-4 deg in the runs before it (#315).</summary>
     const float MaxFollowDegrees = 25f;
 
-    /// <summary>Degrees the body clearance (<see cref="BodyClearance.Deflect"/>) may turn a reach's hand about the
-    /// shoulder, so a turn grown past the head's need still fails here. Inferred before the turn was logged: the
-    /// overhead reach's 20-26 deg as drawn less the 3-4 deg before the turn existed puts it near 17-23 deg; the 30 deg
-    /// limit fails a turn grown by half (#315).</summary>
-    const float MaxDeflectDegrees = 30f;
+    /// <summary>Degrees the body clearance (<see cref="BodyClearance.Deflect"/>) may turn each of
+    /// <see cref="ReachPoses"/>' hands about the shoulder, so a turn grown past the body's need still fails here. Out to
+    /// the side the hand clears the body: vr.500's out-side and forward poses log no turn (deflect 0.000) and this reach
+    /// read 2-4 deg as drawn, so 5 deg. Overhead, inferred before the turn was logged: 20-26 deg as drawn less the 3-4
+    /// deg before the turn existed puts it near 17-23 deg, and 30 deg fails a turn grown by half (#315).</summary>
+    static readonly float[] MaxDeflectDegrees = { 5f, 30f };
 
     IEnumerator ArmReachCheck()
     {
@@ -436,9 +437,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         try
         {
-            foreach (var reach in ReachPoses)
+            for (int i = 0; i < ReachPoses.Length; i++)
             {
-                var at = reach;
+                var at = ReachPoses[i];
                 VRInput.TestOverride = () =>
                 {
                     ApplyIdle();
@@ -459,8 +460,8 @@ internal sealed partial class SelfTestRunner
                     v => right = v
                 );
                 var label = F($"reach out {at.x:0.00} up {at.y:0.00} forward {at.z:0.00}");
-                JudgeReach(c, label + " L", left, fails, notes);
-                JudgeReach(c, label + " R", right, fails, notes);
+                JudgeReach(c, label + " L", left, MaxDeflectDegrees[i], fails, notes);
+                JudgeReach(c, label + " R", right, MaxDeflectDegrees[i], fails, notes);
                 JudgeDrawnHand(c, driver, label + " L", true, fails, notes);
                 JudgeDrawnHand(c, driver, label + " R", false, fails, notes);
                 notes.Add(label + ": " + ArmContacts(c));
@@ -545,6 +546,7 @@ internal sealed partial class SelfTestRunner
         Character c,
         string name,
         ArmSample s,
+        float maxTurn,
         List<string> fails,
         List<string> notes
     )
@@ -570,12 +572,14 @@ internal sealed partial class SelfTestRunner
             fails.Add(F($"{name}: arm stretched x{s.MaxStretch:0.00} > x{MaxArmStretch:0.00}"));
         if (follow > MaxFollowDegrees)
             fails.Add(
-                F($"{name}: arm {follow:0} deg off its controller > {MaxFollowDegrees:0} deg")
+                F(
+                    $"{name}: arm {follow:0} deg off its controller less the body clearance's turn > {MaxFollowDegrees:0} deg"
+                )
             );
-        if (turn > MaxDeflectDegrees)
+        if (turn > maxTurn)
             fails.Add(
                 F(
-                    $"{name}: the body clearance turned the hand {turn:0} deg at the shoulder > {MaxDeflectDegrees:0} deg"
+                    $"{name}: the body clearance turned the hand {turn:0} deg at the shoulder > {maxTurn:0} deg"
                 )
             );
     }
