@@ -195,9 +195,10 @@ internal sealed partial class SelfTestRunner
             var route = GridWalk.Route(
                 new System.Numerics.Vector2(c.Center.x, c.Center.z),
                 new System.Numerics.Vector2(goal.x, goal.z),
-                stop,
-                0.4f,
-                20000,
+                // A stand 0.45 m off a face leaves a body 0.1 m of room: the last steps are the plain walk's.
+                Mathf.Max(stop, 0.4f),
+                0.3f,
+                40000,
                 p =>
                     Terrain(new Vector3(p.X, y + 1f, p.Y), Vector3.down, 1.5f, out var on)
                     && on.point.y < y + 0.5f

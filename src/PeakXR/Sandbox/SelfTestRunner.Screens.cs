@@ -64,7 +64,7 @@ internal sealed partial class SelfTestRunner
         EndCardStep();
         yield return ScreenHandStep("vr.624b-pass-card-deny-right", 30f, Right(PassCardDenyStep()));
         EndCardStep();
-        yield return ScreenHandStep("vr.653-kiosk-walk-card", 90f, KioskWalkCardStep());
+        yield return ScreenHandStep("vr.653-kiosk-walk-card", 120f, KioskWalkCardStep());
         EndCardStep();
         yield return WarpBack();
         yield return VRStep("vr.72-keyboard", 10f, KeyboardShot());

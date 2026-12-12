@@ -362,14 +362,14 @@ cmd_prep() {
     say "ready: B $( ((modded)) && echo modded || echo vanilla), B's build $(acf_get buildid <<<"$b_acf"), MP_DIR $MP_DIR, ${#paths[@]} found paths kept"
 }
 
-# launch_dropped <seconds since start> <PEAK seen 0|1> <re-sent 0|1> <StateFlags>: B's Steam dropped the launch without
-# a word. Once only: a second silence is left to the deadline.
+# launch_dropped <seconds since the last send> <PEAK seen 0|1> <silent re-sends so far> <StateFlags>: B's Steam dropped the
+# launch without a word. Up to three times: StateFlags is PEAK's alone, and the update that dropped it can outlast one.
 launch_dropped() {
-    (($1 >= 60 && !$2 && !$3)) && [[ $4 == 4 ]]
+    (($1 >= 60 && !$2 && $3 < 3)) && [[ $4 == 4 ]]
 }
 
 cmd_start() {
-    local want=lobby.json arg t0 now m b_acf ended="" seen=0 next since fails handled=0 resent=0 why
+    local want=lobby.json arg t0 now m b_acf ended="" seen=0 next since fails handled=0 resent=0 sent silent=0 why
     asb test -e "$SNAP/found.tar" || die "no snapshot of B's install: run prep first"
     if b_steam_runs; then die "B's Steam already runs; run teardown, then prep"; fi
     [[ -d $MP_DIR ]] || die "$MP_DIR missing: run prep first"
@@ -386,7 +386,7 @@ cmd_start() {
     fi
     say "B's Steam launching (log $MP_DIR/steam-b.log); waiting up to ${B_WAIT:-900} s for $want"
 
-    next=$((t0 + 30))
+    next=$((t0 + 30)) sent=$t0
     while :; do
         now="$(date +%s)"
         if m="$(stat -c %Y "$MP_DIR/$want" 2>/dev/null)" && ((m >= t0)); then
@@ -422,11 +422,11 @@ cmd_start() {
                 why="LaunchApp failed with AppError_ in console_log.txt"
             # Busy with any update (the Steam runtime, another app), Steam also drops a launch with no AppError_ line
             # (#347): LaunchApp goes to DownloadingDepots and nothing follows. PEAK is up within 30 s of a good launch.
-            elif launch_dropped $((now - t0)) "$seen" "$resent" "$(acf_get StateFlags <<<"$b_acf")"; then
-                why="no PEAK $((now - t0)) s after the launch, no AppError_ line"
+            elif launch_dropped $((now - sent)) "$seen" "$silent" "$(acf_get StateFlags <<<"$b_acf")"; then
+                why="no PEAK $((now - sent)) s after it, no AppError_ line" silent=$((silent + 1))
             fi
             if [[ -n $why ]]; then
-                if ((resent)); then
+                if ((fails > handled && resent)); then
                     ended="failure: B's Steam refused the launch again after the re-send (LaunchApp failed, see B's console_log.txt)"
                     break
                 fi
@@ -436,7 +436,8 @@ cmd_start() {
                     # shellcheck disable=SC2016 # expanded by the bash that runs as B
                     b_ns timeout 30 env -u XAUTHORITY DISPLAY="$DISPLAY" \
                         bash -c 'exec steam -applaunch '"$APP"' "$@" </dev/null' _ "$@" >>"$MP_DIR/steam-b.log" 2>&1 || true
-                    resent=1 handled=$fails
+                    if ((fails > handled)); then resent=1; fi
+                    handled=$fails sent=$now
                 fi
             fi
         fi
@@ -611,7 +612,8 @@ case $cmd in
         launch_dropped 62 0 0 4 || die "selftest: a silent drop was not seen"
         ! launch_dropped 31 0 0 4 || die "selftest: a launch still starting read as dropped"
         ! launch_dropped 62 1 0 4 || die "selftest: a running PEAK read as dropped"
-        ! launch_dropped 93 0 1 4 || die "selftest: sent a third time"
+        launch_dropped 62 0 2 4 || die "selftest: a re-send dropped too was given up"
+        ! launch_dropped 62 0 3 4 || die "selftest: sent without end"
         ! launch_dropped 62 0 0 1026 || die "selftest: re-sent while B's PEAK updates"
         say "selftest passed"
         ;;

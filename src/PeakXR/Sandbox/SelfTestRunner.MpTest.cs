@@ -663,6 +663,9 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         var driver = AvatarPoseDriver.Of(c);
         PeerOpen(name);
+        // A hosting A warps B itself, at once, while B opens the window on its next poll of the request file (0.25 s).
+        if (PhotonNetwork.IsMasterClient)
+            yield return Wait(0.5f);
         var view0 = rig.Head.position;
         var body0 = RigDriver.ViewRoot(c);
         int pushes = StanceCounters.Pushes;
@@ -3497,13 +3500,15 @@ internal sealed partial class SelfTestRunner
         float inZoneFor = 0f;
         float maxOff = 0f;
         float dwellAt = -1f;
+        // The dwell finished on the dagger itself at rest in the zone: the hand-over also counts one their body keeps off.
+        bool ownDwell = false;
         float lastTryAt = float.PositiveInfinity;
         bool used = false;
         var lastState = HandOverState.None;
         while (
             Now < end
             // Ends on the dagger's own rest in the zone; kept off by the host's body, it is brought in again another way.
-            && !(dwellAt >= 0f && tries.Rested >= DaggerAfterDwell)
+            && !(ownDwell && tries.Rested >= DaggerAfterDwell)
             && !(tries.Last && dwellAt >= 0f && Now >= lastTryAt + 2f * DaggerAfterDwell)
             && item != null
             && HeldItem() == item
@@ -3530,6 +3535,7 @@ internal sealed partial class SelfTestRunner
             }
             if (dwellAt < 0f && social.FeedDwellReached)
                 dwellAt = Now;
+            ownDwell |= social.FeedDwellReached && tries.Rested >= HandOver.MouthDwell;
             used |=
                 item.isUsingSecondary
                 || item.isUsingPrimary
@@ -3551,7 +3557,7 @@ internal sealed partial class SelfTestRunner
                     )
         );
         // mp-check reads it: a run whose dagger the host's body kept off all along leaves #224 untested.
-        cpExtra["mouthRest"] = F(tries.Longest);
+        Extra("mouthDwell", ownDwell);
         var note = F(
             $"{MpDagger} {inZoneFor:0.0} s in the zone at the host's mouth, {tries.Longest:0.0} s on end in {tries.Try + 1} approach(es) (closest {GapNote(best)}, its place {GapNote(placeBest)}, zone {Social.SocialHands.FeedRadius:0.00}), the dwell {(dwellAt >= 0f ? "finished" : "never finished")}, up to {maxOff:0} deg off their front, hand-over last {lastState}; {mouthStepNote}; {mpFrontNote}"
         );
@@ -3568,7 +3574,7 @@ internal sealed partial class SelfTestRunner
         else
             stepNote =
                 (
-                    tries.Longest >= HandOver.MouthDwell
+                    ownDwell
                         ? "no use and the host alive after the dagger sat through the dwell at their mouth: "
                         : "no use and the host alive, but the dagger never rested at their mouth itself: "
                 ) + note;
@@ -4060,8 +4066,9 @@ internal sealed partial class SelfTestRunner
         return best;
     }
 
-    /// <summary>A world point brought within a player's reach of the eye (<see cref="MaxHandFromEye"/>): the hand is
-    /// never sent past an arm, which B would reject as an implausible pose (MP run 21).</summary>
+    /// <summary>How long (s) an item may rest in the feed zone with no refusal: ten times the mouth dwell.</summary>
+    const float MpSilentRest = 3f;
+
     /// <summary>How near (m) A's eye steps in to the host's mouth with an item that is no food: a bent arm's reach, the
     /// bodies clear of each other. At <see cref="MpFeedStepIn"/> they touched, and the item caught on the host's hip,
     /// shoulder or elbow on its way up (#112, #224: 0.25 to 0.83 m from the mouth in b60).</summary>
@@ -4114,6 +4121,8 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>A world point brought within a player's reach of the eye (<see cref="MaxHandFromEye"/>): the hand is
+    /// never sent past an arm, which B would reject as an implausible pose (MP run 21).</summary>
     static Vector3 CapToReach(Vector3 world)
     {
         var eye = VRRig.Instance.Head.position;
@@ -5080,11 +5089,17 @@ internal sealed partial class SelfTestRunner
                     break;
                 tries.GiveUp();
             }
+            // Any refusal ends its approach above, so an item at rest in the zone this long met none: a buzz from an
+            // earlier approach, with the body keeping the item off, must not stand for it (#112).
+            else if (!tries.Back && tries.Rested >= MpSilentRest)
+            {
+                mouthCue = false;
+                break;
+            }
             prevMark = CueMark();
             yield return null;
         }
         string itemName = item != null ? item.name : "the item";
-        cpExtra["mouthRest"] = F(tries.Longest);
         string held = F(
             $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, {tries.Try + 1} approach(es), the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller"
         );

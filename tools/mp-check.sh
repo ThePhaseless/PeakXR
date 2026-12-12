@@ -392,8 +392,8 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        else "PASS feed-dagger-dwell: B stayed alive" end),
       # #224 asks for the dagger itself in the zone for the mouth dwell (HandOver.MouthDwell), not its place with the body of
       # B keeping it off.
-      (if ($x.mouthRest // 0) < 0.3
-       then "UNTESTED feed-dagger-dwell: the dagger never rested at the mouth of B itself (\($x.mouthRest | if . == null then "A wrote no mouthRest" else "\(r2) s on end, the dwell takes 0.3" end)): \($x.note)"
+      (if ($x.mouthDwell | not)
+       then "UNTESTED feed-dagger-dwell: the dagger never rested at the mouth of B itself (\(if $x.mouthDwell == null then "A wrote no mouthDwell" else "no mouth dwell finished on it" end)): \($x.note)"
        else empty end)
     elif $x.name == "reach-deny" then
       (if any(after($y)[]; .name == "RPCA_Fall" and .local) then "FAIL reach-deny: B fell (RPCA_Fall) from a refused grip"
