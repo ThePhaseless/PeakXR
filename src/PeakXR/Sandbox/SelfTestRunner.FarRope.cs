@@ -20,6 +20,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>Frames in a row the game must hover the rope before the fist closes.</summary>
     const int FarRopeHoverFrames = 2;
 
+    /// <summary>Farthest (degrees) the segment looked at may sit off the head's ray for a hover to count: the scripted
+    /// head eases onto it over about 0.3 s, and a hover caught as it swings past was gone by the fist (#321).</summary>
+    const float FarRopeOnAim = 3f;
+
     /// <summary>The test rope's climbable segment (<c>RopeSegment.IsInteractible</c>, RopeSegment.cs:49-52) the head can
     /// look at with the least turn off the level world <paramref name="forward"/>, <see cref="FarRopeLookNear"/> to
     /// <see cref="FarRopeLookFar"/> from the eye; null without one. The least turn picks the hanging part ahead over
@@ -52,7 +56,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// A test rope hangs 1.4 m ahead, past the hand's reach and inside the game's 2 m interact
-    /// (Interaction.cs:7). Once the head ray hovers it, a plain fist closed at the side (vr.127's) presses the grip's
+    /// (Interaction.cs:7). Once the head rests on it and hovers it, a plain fist closed at the side (vr.127's) presses the grip's
     /// fallback interact on it: no rope climb, the body stays put, and the fist hand gets "Too far" (b6 log: the hip
     /// jumped 2.6 m onto a rope the head hovered, <c>GrabRopeRpc</c>, RopeSegment.cs:41-48). Then the same hand points
     /// at the hovered segment and grips: a pointed pick is a deliberate aim and still climbs it.
@@ -93,29 +97,40 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        float OffRay() => Vector3.Angle(rig.Head.forward, aim.position - EyeNow());
         RopeSegment segment = null;
         int held = 0;
+        bool switched = false;
         float lookAt = Now;
         for (float until = Now + 3f; Now < until && held < FarRopeHoverFrames; )
         {
             LookAtPoint(aim.position, exact: true);
             // The test rope's own segment: another rope in the map does not count.
             segment = Interaction.instance.currentHovered as RopeSegment;
-            held = segment != null && segment.rope == testRope ? held + 1 : 0;
+            bool on = segment != null && segment.rope == testRope && OffRay() <= FarRopeOnAim;
+            held = on ? held + 1 : 0;
+            // The game's pick can land on a neighbour of the segment looked at (5 of 8 runs in b60): the head then looks
+            // at what the game hovers. Once: two neighbours could trade the hover for good.
+            if (on && !switched && segment.transform != aim)
+            {
+                aim = segment.transform;
+                switched = true;
+                held = 0;
+            }
             yield return null;
         }
         if (held < FarRopeHoverFrames)
         {
             Fail(
                 F(
-                    $"the rope never became the hovered target with the head on {aim.name}, {Vector3.Distance(EyeNow(), aim.position):0.00} m from the eye, {Vector3.Angle(VRRig.Instance.Head.forward, aim.position - EyeNow()):0.0} degrees off the head's ray, hovered {(Interaction.instance.currentHovered != null ? Interaction.instance.currentHovered.ToString() : "nothing")}"
+                    $"the rope never became the hovered target with the head on {aim.name}, {Vector3.Distance(EyeNow(), aim.position):0.00} m from the eye, {OffRay():0.0} degrees off the head's ray (needs {FarRopeOnAim:0}), hovered {(Interaction.instance.currentHovered != null ? Interaction.instance.currentHovered.ToString() : "nothing")}"
                 )
             );
             yield break;
         }
         var at = segment.transform.position;
         string where = F(
-            $"hovered {segment.name} {FarRopeHoverFrames} frames after {Now - lookAt:0.00} s of looking at {aim.name}, {Vector3.Distance(EyeNow(), at):0.00} m from the eye"
+            $"hovered {segment.name} {FarRopeHoverFrames} frames after {Now - lookAt:0.00} s of looking at {aim.name}, {OffRay():0.0} degrees off the head's ray, {Vector3.Distance(EyeNow(), at):0.00} m from the eye"
         );
 
         // The fist: closed at the side, thumb off the buttons, on whatever the head looks at.
@@ -143,6 +158,15 @@ internal sealed partial class SelfTestRunner
                 )
             );
             yield return LetGoAll(c);
+            yield break;
+        }
+        // What the game hovered on the frame the press was read, from the press's own note: with the hover gone there is
+        // nothing to refuse, so the cue is not judged (#321).
+        if (!grip.Contains("game hovers RopeSegment", System.StringComparison.Ordinal))
+        {
+            Fail(
+                $"could not set up: the rope's hover was gone as the fist closed; {where}; {grip}"
+            );
             yield break;
         }
         string cue = Affordance.Enabled
