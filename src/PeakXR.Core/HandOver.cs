@@ -71,6 +71,32 @@ public static class FeedZone
         System.Numerics.Vector3 point,
         float degrees
     ) => OffFront(head, lookFlat, point) <= degrees;
+
+    /// <summary>The scout's head and neck around the feed spot, on the level (m): the head's collider is a 0.38 m
+    /// sphere centred 0.32 m above the Head part, so 0.21 m level at the part's own height (the Character prefab,
+    /// resources.assets). A point nearer than this is inside them and has no side.</summary>
+    public const float HeadLevelRadius = 0.21f;
+
+    /// <summary>A friend's body keeps the item off their mouth with its controller there: it came from their front.
+    /// The <paramref name="item"/> itself must be on their face side, since their body never lets it through the head;
+    /// its controller-held <paramref name="place"/> goes through, so its angle only counts outside the head
+    /// (<see cref="HeadLevelRadius"/>), where a hand reaches past them (b60: in front of the host, the place in the
+    /// head read 96 degrees and fed nothing for 10 s, #119).</summary>
+    public static bool KeptFromFront(
+        System.Numerics.Vector3 head,
+        System.Numerics.Vector3 lookFlat,
+        System.Numerics.Vector3 item,
+        System.Numerics.Vector3 place,
+        float degrees
+    )
+    {
+        if (!FromFront(head, lookFlat, item, degrees))
+            return false;
+        float x = place.X - head.X,
+            z = place.Z - head.Z;
+        return x * x + z * z < HeadLevelRadius * HeadLevelRadius
+            || FromFront(head, lookFlat, place, degrees);
+    }
 }
 
 /// <summary>

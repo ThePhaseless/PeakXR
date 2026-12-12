@@ -1345,8 +1345,8 @@ internal sealed class SocialHands : IGripExtension
     /// warning at the mouth (<see cref="FeedSqueezeOnly"/>).
     /// At the mouth it feeds only from the friend's front (#119, decision 2026-12-02): the food's drawn middle within
     /// <see cref="FeedZone.FrontDegrees"/> of their own look to enter the zone or the near band, within
-    /// <see cref="FeedZone.FrontKeepDegrees"/> to stay, and in the body keep its controller-held place instead
-    /// (<see cref="FeedZone.PlaceGap"/>'s shifted centre). Exempt, as the game is (<see cref="Gated"/>): an item they
+    /// <see cref="FeedZone.FrontKeepDegrees"/> to stay, and in the body keep its controller-held place too, once that is
+    /// outside their head (<see cref="FeedZone.KeptFromFront"/>). Exempt, as the game is (<see cref="Gated"/>): an item they
     /// cannot take, a bot, the game's own feed window (overrideFeedAngle) and a friend fully passed out. Off their front
     /// at the mouth, a squeeze says WrongAngle at their mouth once per press and keeps the trigger from the item's own
     /// use (<see cref="FrontPress"/>); a hand resting there on its way to their pack says nothing.
@@ -1578,8 +1578,9 @@ internal sealed class SocialHands : IGripExtension
     internal bool FeedDwellReached => handOver.DwellReached;
 
     /// <summary><paramref name="friend"/>'s body keeps the item in the hand with its controller at their mouth or chest
-    /// (<see cref="HandOver.HeldOffAtSpot"/>), from within <paramref name="degrees"/> of their front at the mouth: judged
-    /// where the controller holds it (PlaceGap's shifted centre), since their body has pushed the box off it.</summary>
+    /// (<see cref="HandOver.HeldOffAtSpot"/>), from within <paramref name="degrees"/> of their front at the mouth: the
+    /// item, and its controller-held place (PlaceGap's shifted centre) outside their head
+    /// (<see cref="FeedZone.KeptFromFront"/>).</summary>
     private static bool HeldOffAtSpot(
         Character c,
         Character friend,
@@ -1597,12 +1598,16 @@ internal sealed class SocialHands : IGripExtension
                 ReferenceEquals(driver.HeldBackBody, friend),
                 PlaceGap(c, item, box, PartPosition(friend, part, point)) - grow
             )
-            && Fronts(
-                friend,
-                part,
-                item,
-                box.center + (driver.HeldItemPlace - item.rig.position),
-                degrees
+            && (
+                part != BodypartType.Head
+                || !Gated(item, friend)
+                || FeedZone.KeptFromFront(
+                    PartPosition(friend, BodypartType.Head, friend.Center).N(),
+                    friend.data.lookDirection_Flat.N(),
+                    box.center.N(),
+                    (box.center + (driver.HeldItemPlace - item.rig.position)).N(),
+                    degrees
+                )
             );
     }
 
