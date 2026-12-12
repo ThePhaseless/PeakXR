@@ -307,4 +307,15 @@ public class ArmPoseJudgeTests
     [InlineData(0.03f, 0.06f)]
     public void ItemGapLimit_IsTheGamesOwnHold_NeverUnderTheFist(float gameHoldGap, float limit) =>
         Assert.Equal(limit, ArmPoseJudge.ItemGapLimit(gameHoldGap), 1e-6f);
+
+    [Fact]
+    public void AHitchFrame_IsJudgedAsTheTicksItHolds_ARealFlipStillFails()
+    {
+        // b60's vr.502: nine 60 Hz ticks of 7-8 degrees in one frame read 68 (#350).
+        Assert.True(ArmPoseJudge.PerFrame(68f, 9f / 60f) < ArmPoseJudge.MaxFlipDegrees);
+        Assert.True(ArmPoseJudge.PerFrame(180f, 9f / 60f) > ArmPoseJudge.MaxFlipDegrees);
+        // Up to 13 fps the limit is as it was.
+        Assert.Equal(68f, ArmPoseJudge.PerFrame(68f, 0.038f));
+        Assert.Equal(68f, ArmPoseJudge.PerFrame(68f, ArmPoseJudge.LongestFrame), 3);
+    }
 }
