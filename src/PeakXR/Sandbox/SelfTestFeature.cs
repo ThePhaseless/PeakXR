@@ -5,6 +5,7 @@ using HarmonyLib;
 using Peak;
 using PeakXR.Core;
 using PeakXR.Framework;
+using Steamworks;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
@@ -127,7 +128,8 @@ public sealed class SelfTestFeature : Feature
 /// <para>The player's quicksave (<c>quicksave.peak</c> in the persistent data path, Peak/Quicksave.cs:272-284) is
 /// kept too: a campfire light writes it (<c>SaveNow</c>, :352-366, from Campfire.cs:505) and the run's end deletes it
 /// (<c>DestroySaveData</c>, :459-469, from Character.cs:936). Both are skipped and logged; nothing in a test run loads
-/// the save back. <see cref="Arm"/> records the file's fingerprint so the run's last step can prove it unchanged.
+/// the save back. <see cref="Arm"/> records the file's fingerprint so the run's last step can prove it unchanged, and
+/// <see cref="ReadProfile"/> the achievements and stats, in case the game gains a way to write them past these methods.
 /// Used by <c>sandbox.selftest</c> and <c>sandbox.mptest</c>, by <c>sandbox.room</c> while the item room is open
 /// (<see cref="Room"/>), and by <c>sandbox</c> for a run that used any sandbox action
 /// (<see cref="SandboxActions.RunMark"/>): the patches let everything through otherwise.</para>
@@ -195,6 +197,62 @@ static class SelfTestProgressGuard
         );
     }
 
+    /// <summary>Calls the guards blocked so far: what the last step's checks had to catch. Plain counters, as the
+    /// stat increments can come every frame.</summary>
+    static int achievements,
+        statSets,
+        statIncrements,
+        ascents,
+        saveWrites,
+        saveDeletes;
+
+    internal static int SaveCallsBlocked => saveWrites + saveDeletes;
+
+    internal static string BlockedNote() =>
+        $"blocked calls: {achievements} achievement, {statSets} stat set, {statIncrements} stat increment, {ascents} ascent, {saveWrites} save write, {saveDeletes} save delete";
+
+    /// <summary>
+    /// Every achievement and stat as Steam has it now, or null while Steam is not initialised or serves none. Only ever
+    /// reads: <c>SteamUserStats.GetAchievement</c> and <c>GetStat</c>, never a set, a reset or a store. Straight from
+    /// Steam, not through <c>AchievementManager.IsAchievementUnlocked</c>: that answers from a stat for the badges
+    /// linked to one (AchievementManager.cs:354-366), so it would miss an unlock that skipped the stat.
+    /// </summary>
+    internal static ProfileSnapshot ReadProfile()
+    {
+        var profile = new ProfileSnapshot();
+        try
+        {
+            foreach (ACHIEVEMENTTYPE a in Enum.GetValues(typeof(ACHIEVEMENTTYPE)))
+            {
+                if (a != ACHIEVEMENTTYPE.NONE && AchievementManager.IsRealAchievement(a))
+                    profile.Add(
+                        "achievement " + a,
+                        SteamUserStats.GetAchievement(a.ToString(), out bool got)
+                            ? (got ? 1 : 0)
+                            : null
+                    );
+            }
+            foreach (STEAMSTATTYPE s in Enum.GetValues(typeof(STEAMSTATTYPE)))
+            {
+                if (s != STEAMSTATTYPE.NONE)
+                    profile.Add(
+                        "stat " + s,
+                        SteamUserStats.GetStat(s.ToString(), out int value) ? value : null
+                    );
+            }
+        }
+        // Steamworks.NET throws it until SteamAPI.Init has run.
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+        return profile.Read > 0 ? profile : null;
+    }
+
+    /// <summary>The profile at the first moment Steam served it; the guards were armed before that. Null until then.
+    /// </summary>
+    internal static ProfileSnapshot ProfileAtStart;
+
     [HarmonyPatch]
     internal static class SaveWrite
     {
@@ -204,6 +262,7 @@ static class SelfTestProgressGuard
         {
             if (!Blocking)
                 return true;
+            saveWrites++;
             Plugin.Log.LogInfo(
                 "[progress-guard] guarded Quicksave.SaveNow: the player's quicksave is kept"
             );
@@ -220,6 +279,7 @@ static class SelfTestProgressGuard
         {
             if (!Blocking)
                 return true;
+            saveDeletes++;
             // The rest of DestroySaveData's effect that a test run relies on: no load from the save.
             Quicksave.ShouldUseSaveData = false;
             Plugin.Log.LogInfo(
@@ -239,7 +299,13 @@ static class SelfTestProgressGuard
                 new[] { typeof(ACHIEVEMENTTYPE) }
             );
 
-        static bool Prefix() => !Blocking;
+        static bool Prefix()
+        {
+            if (!Blocking)
+                return true;
+            achievements++;
+            return false;
+        }
     }
 
     [HarmonyPatch]
@@ -252,7 +318,13 @@ static class SelfTestProgressGuard
                 new[] { typeof(STEAMSTATTYPE), typeof(int) }
             );
 
-        static bool Prefix() => !Blocking;
+        static bool Prefix()
+        {
+            if (!Blocking)
+                return true;
+            statSets++;
+            return false;
+        }
     }
 
     [HarmonyPatch]
@@ -269,6 +341,7 @@ static class SelfTestProgressGuard
         {
             if (!Blocking)
                 return true;
+            statIncrements++;
             __result = 0;
             return false;
         }
@@ -280,7 +353,13 @@ static class SelfTestProgressGuard
         static MethodBase TargetMethod() =>
             GameMember.Method(typeof(AchievementManager), "TryCompleteAscent");
 
-        static bool Prefix() => !Blocking;
+        static bool Prefix()
+        {
+            if (!Blocking)
+                return true;
+            ascents++;
+            return false;
+        }
     }
 }
 

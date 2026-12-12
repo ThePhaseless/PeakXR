@@ -2700,14 +2700,11 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- end of run
 
-    /// <summary>
-    /// The end-of-run slot (<see cref="Script"/>, after every hand, segment and death step): steps that advance or
-    /// end the run. A real campfire advances the segment; then the summit props on the Peak; last the end screen,
-    /// which wins the run and returns to the airport, where the summary and quit run as after any test.
-    /// </summary>
     /// <summary>99-save-untouched (last step of the self-test and the MP script): the player's quicksave is exactly
     /// as it was when the guard armed (<see cref="SelfTestProgressGuard"/>): same presence, size, last write and
-    /// SHA-256, after a run that lit a real campfire and won.</summary>
+    /// SHA-256, after a run that lit a real campfire and won; and every achievement and stat Steam serves reads as it
+    /// did at the start (#329). The note says what the guards blocked, and that the save check had nothing to catch when
+    /// the run never tried to write it (a flat run).</summary>
     IEnumerator SaveUntouched()
     {
         yield return null;
@@ -2718,11 +2715,42 @@ internal sealed partial class SelfTestRunner
         }
         var now = FileFingerprint.Of(SelfTestProgressGuard.SavePath);
         var note =
-            $"{SelfTestProgressGuard.SavePath}: at start {SelfTestProgressGuard.SaveAtStart}, now {now}";
+            $"{SelfTestProgressGuard.SavePath}: at start {SelfTestProgressGuard.SaveAtStart}, now {now}; {SelfTestProgressGuard.BlockedNote()}";
+        if (SelfTestProgressGuard.SaveCallsBlocked == 0)
+            note +=
+                " (nothing tried to write the save in this run: its check had nothing to catch)";
+        var start = SelfTestProgressGuard.ProfileAtStart;
+        var end = SelfTestProgressGuard.ReadProfile();
+        var changed = ProfileSnapshot.Changes(start, end);
+        stepNote =
+            note
+            + "; "
+            + (changed != null ? "profile changed: " + changed : ProfileSnapshot.Note(start, end));
         if (!SelfTestProgressGuard.SaveAtStart.Same(now))
-            Fail("the player's quicksave changed: " + note);
+            Fail("the player's quicksave changed");
+        else if (changed != null)
+            Fail("the player's achievements or stats changed");
+    }
+
+    /// <summary>Reads the player's profile once, as soon as Steam serves it (<see cref="SaveUntouched"/> compares it).
+    /// </summary>
+    static IEnumerator ReadProfileAtStart()
+    {
+        // Two minutes: Steam is up before the title, and a longer poll would cost frames the perf steps measure.
+        for (int i = 0; i < 120 && SelfTestProgressGuard.ProfileAtStart == null; i++)
+        {
+            SelfTestProgressGuard.ProfileAtStart = SelfTestProgressGuard.ReadProfile();
+            if (SelfTestProgressGuard.ProfileAtStart == null)
+                yield return Wait(1f);
+        }
+        if (SelfTestProgressGuard.ProfileAtStart is { } profile)
+            Plugin.Log.LogInfo(
+                $"[progress-guard] read {profile.Read} achievements and stats, to compare at the end"
+            );
         else
-            Note(note);
+            Plugin.Log.LogWarning(
+                "[progress-guard] Steam served no achievement or stat in 2 min (not initialised, or offline without them): the last step cannot compare the profile"
+            );
     }
 
     /// <summary>Opt-in for the end-of-run slot when the progress guard is not in place.</summary>
