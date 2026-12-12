@@ -806,6 +806,12 @@ internal sealed partial class SelfTestRunner
             Fail("no torch in hand after lighting it: " + Whereabouts(given, entry));
             yield break;
         }
+        // Said here: unlit it went on to the fuse and failed 15 s later as a missing cue (#63).
+        if (!HandLights.IsLit(HeldItem()))
+        {
+            Fail(F($"{HeldItem().name} did not light on its use (trigger held {lightUse:0.0} s)"));
+            yield break;
+        }
         // The side the fuse sticks out on, away from the cannon's body: carried in from elsewhere the torch met the
         // body and stopped 0.29 m short (runs 56-61, vr.88). Stand there unless it brings the body within 1.2 m of
         // the cannon's entry, which pulls in and launches whoever comes near it (ScoutCannon.cs:66-110).

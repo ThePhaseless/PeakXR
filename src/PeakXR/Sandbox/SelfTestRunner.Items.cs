@@ -2651,8 +2651,7 @@ internal sealed partial class SelfTestRunner
         BeginHands();
         HeadFrame(out var head, out var forward, out _);
         SetHand(left, head + forward * 0.3f + Vector3.down * 0.2f);
-        yield return GripTo(left, 1f, 0.1f);
-        yield return Wait(0.3f);
+        yield return GripForUse(left);
     }
 
     /// <summary>One frame of giving the held item's use <paramref name="way"/>.</summary>

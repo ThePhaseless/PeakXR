@@ -83,6 +83,125 @@ public class ItemFollowTests
     }
 
     [Fact]
+    public void AHandStillPinnedWhenAKeepEndsLetsGoAfterTheQuiet()
+    {
+        // #193, vr.87 (b46 ja14): the cannon holds the torch through a 0.6 s stoop, the hand 0.2-0.47 m off its
+        // controller. Then the probes read clear with the torch still jammed, the arm's push moves the body off and the
+        // lag falls under Release in 0.8 s: inside a hold restarted at the keep's end, so the torch stayed 0.25 m off.
+        var g = new WeldGate();
+        const float dt = 0.02f;
+        for (int i = 1; i <= 30; i++)
+            Assert.False(g.Update(0.2f + 0.009f * i, 0f, dt, itemBlocked: true));
+        int ticks = 0;
+        bool released = false;
+        while (!released && ticks < 70)
+        {
+            released = g.Update(MathF.Max(0.47f - 0.33f * ticks * dt, 0.16f), 0f, dt);
+            ticks++;
+        }
+        Assert.True(released);
+        // After the arm's limit has lapsed and the arm had its time, and well before the lag is gone.
+        Assert.InRange(ticks * dt, g.KeptQuiet - dt, g.KeptQuiet + 3 * dt);
+    }
+
+    [Fact]
+    public void AKeepThatDropsOutStillHolds()
+    {
+        // The probe misses for a while with the wall still holding the item (vr.246; 0.10-0.16 s seen): no let-go
+        // into the wall, however long the hand has been off its controller.
+        var g = new WeldGate();
+        for (int round = 0; round < 5; round++)
+        {
+            for (int i = 0; i < 50; i++)
+                Assert.False(g.Update(0.3f, 0f, 0.02f, itemBlocked: true));
+            for (int i = 0; i < 20; i++)
+                Assert.False(g.Update(0.3f, 0f, 0.02f));
+        }
+    }
+
+    [Fact]
+    public void AnArmFreedAfterAKeepThatClosesInStaysWelded()
+    {
+        // The arm's limit holds the hand where it was for 0.3 s after the last held-back tick; freed, it closes in.
+        var g = new WeldGate();
+        const float dt = 0.02f;
+        for (int i = 0; i < 100; i++)
+            Assert.False(g.Update(0.35f, 0f, dt, itemBlocked: true));
+        for (int i = 0; i < 15; i++)
+            Assert.False(g.Update(0.35f, 0f, dt));
+        for (int i = 1; i <= 100; i++)
+            Assert.False(g.Update(MathF.Max(0.35f - 1f * i * dt, 0.05f), 0f, dt));
+    }
+
+    [Fact]
+    public void AShortKeepStillWaitsTheWholeHold()
+    {
+        // The time on the keep counts toward the hold, it does not replace it: a brush of 0.2 s is no stuck arm.
+        var g = new WeldGate();
+        const float dt = 0.02f;
+        for (int i = 0; i < 10; i++)
+            Assert.False(g.Update(0.3f, 0f, dt, itemBlocked: true));
+        int ticks = 0;
+        bool released = false;
+        while (!released && ticks < 70)
+        {
+            released = g.Update(0.3f, 0f, dt);
+            ticks++;
+        }
+        Assert.True(released);
+        Assert.InRange(10 * dt + ticks * dt, g.ReleaseHold - dt, g.ReleaseHold + 2 * dt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHandTheWorldStillHoldsPastTheLimitWaitsItsOwnHold(bool blocked)
+    {
+        // #124: a reach past a prop after a long keep. The world still holds the item, so the keep's time does not
+        // count: the hold runs from the limit, 0.9 s with the way open, and with the way shut the weld stays.
+        var g = new WeldGate();
+        const float dt = 0.02f;
+        for (int i = 0; i < 100; i++)
+            Assert.False(g.Update(0.3f, 0f, dt, itemBlocked: true));
+        int ticks = 0;
+        bool released = false;
+        while (!released && ticks < 70)
+        {
+            released = g.Update(0.8f, 0f, dt, blocked: blocked, itemBlocked: true);
+            ticks++;
+        }
+        Assert.Equal(!blocked, released);
+        if (!blocked)
+            Assert.InRange(ticks * dt, g.ReleaseHold - dt, g.ReleaseHold + 2 * dt);
+    }
+
+    [Fact]
+    public void AHandFarFromItsControllerWhenTheWorldLetsGoGetsTheWholeHold()
+    {
+        // vr.246's wind-down (b60 yn1): the wall holds the apple with the hand 0.9 m off its controller and goes.
+        // The arm swings back in under the hold, as on any jump of the controller; counted from the wall's end the
+        // apple left the hand 0.5 s in, 0.9 m off, and jumped there ahead of the arm.
+        var g = new WeldGate();
+        const float dt = 0.02f;
+        for (int i = 0; i < 100; i++)
+            Assert.False(g.Update(0.9f, 0f, dt, blocked: true, itemBlocked: true));
+        for (int i = 1; i <= 100; i++)
+            Assert.False(g.Update(MathF.Max(0.9f - 1f * i * dt, 0.05f), 0f, dt));
+    }
+
+    [Fact]
+    public void ANewItemStartsItsHoldAfresh()
+    {
+        var g = new WeldGate();
+        const float dt = 0.02f;
+        for (int i = 0; i < 100; i++)
+            Assert.False(g.Update(0.3f, 0f, dt, itemBlocked: true));
+        g.Reset();
+        for (int i = 0; i < 40; i++)
+            Assert.False(g.Update(0.3f, 0f, dt));
+    }
+
+    [Fact]
     public void AFreshlyGivenItemIsNotProbedForWhatHoldsItBack()
     {
         // #121, vr.244: in the attach's settle the arm is on its way and the item can be metres from its place, so a
