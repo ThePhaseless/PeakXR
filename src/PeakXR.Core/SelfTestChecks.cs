@@ -60,17 +60,24 @@ public static class SelfTestChecks
     public static float MaxThrowRange(float speed, float height, float gravity) =>
         speed / gravity * MathF.Sqrt(speed * speed + 2f * gravity * MathF.Max(0f, height));
 
-    /// <summary>The ground changes by <paramref name="rise"/> over <paramref name="run"/> m (level) in a way a body can
-    /// walk: up no steeper than the game's 50 degrees (CharacterMovement.cs:132), down no more than a short drop.</summary>
-    public static bool WalkableStep(float rise, float run) =>
-        rise <= run * WalkableSlope && rise >= -MaxWalkDrop;
-
-    const float WalkableSlope = 1.19f;
-    const float MaxWalkDrop = 1.5f;
-
     /// <summary>A's torso stands <paramref name="over"/> m over a lip's ground, so A stands on that ground: the torso is
     /// about 1 m over the feet. Under it is A at the foot of the face (#95); well above is A on something next to it.</summary>
     public static bool OnLip(float over) => over is >= 0f and <= 1.4f;
+
+    /// <summary>A ground item a player can walk up to and pick up: terrain under it no steeper than
+    /// <see cref="FetchSlope"/>, not a bush (MP run 33: an apple in a berry bush on a 48 degree slope), and its centre at
+    /// most <see cref="FetchAboveGround"/> over that ground (one caught in a bush or on a ledge). An item the step spawned
+    /// itself is held still at a known spot, so its centre's height is its own length, not a ledge (#224: the ritual
+    /// dagger stands upright, its centre 0.70 m up).</summary>
+    public static bool FetchReachable(
+        float slopeDegrees,
+        float aboveGround,
+        bool bush,
+        bool spawnedHere
+    ) => slopeDegrees <= FetchSlope && !bush && (spawnedHere || aboveGround <= FetchAboveGround);
+
+    const float FetchSlope = 35f;
+    const float FetchAboveGround = 0.5f;
 
     /// <summary>Fixed slack on every game duration (s): frame hitches, a network round trip, the step's own polls.</summary>
     public const float GameMargin = 1f;
@@ -231,6 +238,12 @@ public static class HandScript
     /// up does not carry the item through it (#119).</summary>
     public static float BandSpeed(float gap, float low, float high) =>
         Math.Clamp((gap - 0.5f * (low + high)) * 1.2f, -0.5f, 0.5f);
+
+    /// <summary>The gap a scripted hand steers by to rest a held item just short of a friend's mouth: the nearer of the
+    /// item's own gap and its gap at its place on the controller (infinite with no held pose). A friend's body can hold
+    /// the item off while the controller goes on to the zone, where the dwell counts the keep as at the mouth (#119,
+    /// b48: the apple kept 0.72 m off, its place 0.22 m, the host fed before the squeeze).</summary>
+    public static float BandGap(float itemGap, float placeGap) => Math.Min(itemGap, placeGap);
 }
 
 /// <summary>vr.13's verdict on a throw (<see cref="SelfTestChecks.JudgeThrow"/>).</summary>
