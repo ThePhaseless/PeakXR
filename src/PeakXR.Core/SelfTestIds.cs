@@ -439,6 +439,7 @@ public static class SelfTestIds
         "vr.623b-pass-card-right",
         "vr.624-pass-card-deny",
         "vr.624b-pass-card-deny-right",
+        "vr.653-kiosk-walk-card",
         "vr.63-sticky-throw",
         "vr.64-cue-in-menu",
         "vr.65-hints-off",

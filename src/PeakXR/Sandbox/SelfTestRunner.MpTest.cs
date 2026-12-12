@@ -1690,16 +1690,26 @@ internal sealed partial class SelfTestRunner
         }
         string shortcut = "no VR";
         string untested = null;
+        string handMiss = null;
         if (VRSession.Active)
         {
             // Inside the game's 2 m interact reach (Interaction.cs:7).
             yield return MpWalkAround(() => kiosk.transform.position, 1.6f, 15f, 6);
-            yield return BoardByHand(kiosk, s => shortcut = s);
+            yield return BoardByHand(kiosk, s => handMiss = s);
+            // A card that went in before the miss was noted may already be loading on its round trip to the host
+            // (b51: the card started the game, then the reach check failed, and a second StartGame followed).
+            if (handMiss != null)
+            {
+                shortcut = handMiss;
+                yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
+                // In VR the step stands for the hand path, so any miss leaves it untested (#96): a SKIP once the
+                // island is up, also when a load already started (under a-host the start is local and immediate).
+                untested = "hand path: " + handMiss;
+            }
         }
         if (!LoadingScreenHandler.loading)
         {
-            // The island load is asked for directly; the note says which part of the hand path failed. In VR the step
-            // stands for the hand path, so a shortcut there leaves it untested (#96): a SKIP once the island is up.
+            // The island load is asked for directly; the note says which part of the hand path failed.
             string why = "shortcut: StartGame called directly, " + shortcut;
             if (VRSession.Active)
                 untested = why;
@@ -1789,6 +1799,11 @@ internal sealed partial class SelfTestRunner
         }
         // BoardingPass.OnOpen fades it in over 0.5 s (BoardingPass.cs:147).
         yield return Wait(0.8f);
+        // The solo vr.653 stubs the kiosk's StartGame (SelfTestStartGamePatch): a call there is the start.
+        int callsBefore = SelfTestStartGamePatch.Calls;
+        bool Started() =>
+            LoadingScreenHandler.loading
+            || (SelfTestStartGamePatch.Stub && SelfTestStartGamePatch.Calls > callsBefore);
         // #275: with the pass a card in a hand, the card goes onto the kiosk's card pad, a real start into the host.
         var card = PeakXR.UI.Lobby.PassCard.Instance;
         if (card != null && card.Hand >= 0)
@@ -1804,8 +1819,8 @@ internal sealed partial class SelfTestRunner
                 failed("the boarding card did not reach the kiosk slot: " + cardMiss);
                 yield break;
             }
-            yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
-            if (!LoadingScreenHandler.loading)
+            yield return WaitFor(Started, 3f);
+            if (!Started())
                 failed(
                     F(
                         $"the boarding card on the kiosk slot did not start the load (inserts {card.Inserts}, refusals {card.Refusals}, {card.NearestDistance:0.00} m from the {(card.SlotValid ? "counter pad" : "top-centre fallback")})"
@@ -1816,8 +1831,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return LaserPress(pass.startGameButton);
-        yield return WaitFor(() => LoadingScreenHandler.loading, 3f);
-        if (!LoadingScreenHandler.loading)
+        yield return WaitFor(Started, 3f);
+        if (!Started())
             failed("the laser press on Start did not start the load");
         else
             Note("boarded by hand: grip opened the pass, laser pressed Start");
@@ -1848,8 +1863,11 @@ internal sealed partial class SelfTestRunner
             if (Terrain(spot, Vector3.down, top - bounds.min.y + 1f, out var floor))
                 spots.Add(floor.point);
         }
-        spots.Sort((a, b) => FlatDistance(a, c.Center).CompareTo(FlatDistance(b, c.Center)));
+        // Front first, then round from it, as the solo ToKiosk tries them: the card pad lies toward the kiosk's front, and
+        // from its back the card hand needed 1.05-1.07 m from the eye, past a player's reach (#96: b48, b50, b51,
+        // always the back, the spot nearest a walk from the spawn).
         bool there = false;
+        var walkFrom = c.Center;
         for (int i = 0; i < spots.Count && i < 3 && !there; i++)
         {
             var spot = spots[i];
@@ -1860,7 +1878,7 @@ internal sealed partial class SelfTestRunner
         {
             failed(
                 F(
-                    $"no spot at the kiosk reached on foot ({FlatDistance(c.Center, bounds.center):0.0} m from it, stopped at {c.Center:F1}, kiosk at {bounds.center:F1})"
+                    $"no spot at the kiosk reached on foot ({FlatDistance(c.Center, bounds.center):0.0} m from it, stopped at {c.Center:F1}, {FlatDistance(c.Center, walkFrom):0.0} m from where this walk began, kiosk at {bounds.center:F1}; {WalkBlocker(c, spots.Count > 0 ? spots[0] : bounds.center)})"
                 )
             );
             yield break;
@@ -1901,6 +1919,36 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(left, () => touch, 0.5f);
         if (OverReach(left) is { } far)
             failed(far);
+    }
+
+    /// <summary>What stands in the straight walk from A toward <paramref name="goal"/>, for a stalled walk's note (#96:
+    /// A stopped at the same spawn spot in several runs, and the detour's capsule ignores characters): the first hit of
+    /// a knee-to-chest capsule over 3 m on every layer, with the host's place.</summary>
+    static string WalkBlocker(Character c, Vector3 goal)
+    {
+        var to = goal - c.Center;
+        to.y = 0f;
+        var host = Host();
+        string hostNote = host != null ? F($"the host at {host.Center:F1}") : "no host";
+        if (to.sqrMagnitude < 1e-4f)
+            return hostNote;
+        if (
+            !Physics.CapsuleCast(
+                c.Center + Vector3.up * 0.3f,
+                c.Center + Vector3.down * 0.4f,
+                0.25f,
+                to.normalized,
+                out var hit,
+                3f,
+                ~0,
+                QueryTriggerInteraction.Ignore
+            )
+        )
+            return "nothing within 3 m toward the spot, " + hostNote;
+        var root = hit.collider.GetComponentInParent<Character>();
+        return F(
+            $"toward the spot {hit.distance:0.00} m: {hit.collider.name} on {LayerMask.LayerToName(hit.collider.gameObject.layer)}{(root != null ? $" (character {(root == c ? "A itself" : root == host ? "the host" : root.characterName)})" : "")}, {hostNote}"
+        );
     }
 
     /// <summary>Lifts suitcase lids (<see cref="LiftLid"/>) until enough food and other items lie around, trying at
