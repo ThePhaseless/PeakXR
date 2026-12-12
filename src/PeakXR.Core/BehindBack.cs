@@ -51,9 +51,11 @@ public static class BehindBack
     /// put.</summary>
     public const float FromDepth = 0.12f;
 
-    /// <summary>Real metres behind the eye where the shift is whole: a person's back (about 0.22 m behind the eye)
-    /// plus 2 cm, where hands meet behind the back.</summary>
-    public const float FullDepth = 0.24f;
+    /// <summary>Real metres behind the eye where the shift is whole: a person's back (about 0.22 m behind the eye) less
+    /// 4 cm. The pose's head rides the ragdoll's hip, which hangs 3-6 cm (world) behind the body while the hands are
+    /// behind the head, so hands that met at the back read that much nearer: at 0.24 the weight stuck at 0.4-0.8 there,
+    /// more often at a world scale over 1, whose real metres are fewer world ones (#351).</summary>
+    public const float FullDepth = 0.18f;
 
     /// <summary>Cosine of the angle off the head's view within which a hand counts as seen (70 degrees: past a
     /// headset's half field of view of 50-65 degrees), so no shift there.</summary>

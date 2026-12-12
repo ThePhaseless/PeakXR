@@ -1509,6 +1509,10 @@ public partial class AvatarPoseDriver
                         upperLen,
                         arm - upperLen,
                         side,
+                        // Only a hand shifted behind the back goes round the shoulder; in front, the shorter way.
+                        (
+                            shift * (left ? backWeightL : backWeightR) > 0f ? backDir : Vector3.zero
+                        ).N(),
                         weight
                     )
                     .U();

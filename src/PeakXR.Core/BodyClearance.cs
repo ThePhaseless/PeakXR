@@ -282,6 +282,14 @@ public static class BodyClearance
         return l <= maxStep ? wanted : applied + d * (maxStep / l);
     }
 
+    /// <summary>Where a hand crossing from in front of the shoulder to behind it heads (<see cref="FollowUnfolded"/>), per
+    /// unit out to the arm's side: this far up (or down, from under the shoulder), steep enough to pass the head...</summary>
+    const float CrossHeight = 2f;
+
+    /// <summary>...and this far past the shoulder, so it is well across before it turns to its goal: at 0.3 the
+    /// wrist flipped 51 degrees in a tick on the way from the back to the front at the largest world scale.</summary>
+    const float CrossDepth = 0.8f;
+
     /// <summary>
     /// <see cref="Follow"/> for a hand <paramref name="target"/> whose wanted shift ends <see cref="Unfold"/>ed,
     /// kept at <see cref="MinReach"/> from the <paramref name="shoulder"/> while the follow lags inside it, by
@@ -290,6 +298,11 @@ public static class BodyClearance
     /// side by at most <paramref name="maxStep"/> a tick (then <paramref name="fallbackOut"/>, the arm's own side,
     /// when the wanted side is straight across). A floor applied once popped 0.06 m, a faster follow left the target
     /// 0.18-0.23 m out, and a radial floor fed back stuck on the far side (#199).
+    /// <para><paramref name="back"/> (unit, level) is the way behind the body while a hand is shifted behind the back
+    /// (<see cref="BehindBack"/>), zero for none. The shorter way from in front of the shoulder to behind it, or back, can
+    /// lead past the neck and through the chest: a few centimetres chose it, and the arm then came round a whole turn
+    /// short, which the wrist made up the long way (#351). So a hand crossing over goes round the arm's own side, over the
+    /// shoulder from above it and under it from below.</para>
     /// </summary>
     public static Vector3 FollowUnfolded(
         Vector3 applied,
@@ -300,6 +313,7 @@ public static class BodyClearance
         float upper,
         float fore,
         Vector3 fallbackOut,
+        Vector3 back,
         float weight
     )
     {
@@ -318,6 +332,13 @@ public static class BodyClearance
             : fallbackOut;
         var goal = target + wanted - shoulder;
         var g = goal.Length() > 1e-4f ? Vector3.Normalize(goal) : u;
+        float behind = Vector3.Dot(u, back);
+        if (behind * Vector3.Dot(g, back) < 0f)
+            g = Vector3.Normalize(
+                fallbackOut
+                    + Vector3.UnitY * (u.Y > 0f ? CrossHeight : -CrossHeight)
+                    - back * (MathF.Sign(behind) * CrossDepth)
+            );
         float c = Math.Clamp(Vector3.Dot(u, g), -1f, 1f);
         float angle = MathF.Acos(c);
         var dir = u;
