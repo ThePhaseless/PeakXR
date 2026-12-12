@@ -116,4 +116,29 @@ public class SlotCoverTests
         }
         return 0f;
     }
+
+    static int CoveredBy(params Capsule[] occluders)
+    {
+        SlotCover.Visible(
+            Eye,
+            Cell,
+            CellRadius,
+            DepthMargin,
+            occluders,
+            occluders.Length,
+            out int by
+        );
+        return by;
+    }
+
+    [Fact]
+    public void CoverNamesTheOccluderThatHidesMost() =>
+        Assert.Equal(2, CoveredBy(Across(0.45f, 0.3f), Across(0.45f, 0.125f), Across(0.45f)));
+
+    [Fact]
+    public void ADrawnCellIsCoveredByNothing()
+    {
+        Assert.Equal(-1, CoveredBy());
+        Assert.Equal(-1, CoveredBy(Across(0.45f, 0.3f)));
+    }
 }
