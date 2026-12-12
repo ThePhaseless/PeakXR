@@ -609,4 +609,45 @@ public class ArmReachTests
         ride.Rejoined(false, 0.1f, 0.1f);
         Assert.True(ride.Easing);
     }
+
+    // #289, b56: a stance step unbends the leaning spine and the ragdoll torso trails it, so the real shoulder stands
+    // 0.134 m ahead of the animated one while the arm is solved. All hip-relative.
+    static readonly Vector3 AnimatedShoulder = new(0.12f, 0.5f, -0.02f);
+    static readonly Vector3 RealShoulder = AnimatedShoulder + new Vector3(0.019f, -0.01f, 0.134f);
+    static readonly Vector3 HeldHand = new(0.05f, 0.45f, 0.35f);
+
+    [Fact]
+    public void ShoulderLag_OffTheIkTarget_TheRealArmLandsOnIt()
+    {
+        var lag = ArmReach.ShoulderLag(AnimatedShoulder, RealShoulder, 1f);
+        // The solved arm, turned the same way on the real shoulder (the game's rotation drive).
+        var arm = HeldHand - lag - AnimatedShoulder;
+        TestUtil.Near(HeldHand, RealShoulder + arm, 1e-6f);
+        // Unaimed, it misses by the whole lag: over vr.628's 0.12 m.
+        Assert.True(
+            Vector3.Distance(HeldHand, RealShoulder + (HeldHand - AnimatedShoulder)) > 0.12f
+        );
+        // The real arm's own reach is asked, no more.
+        TestUtil.Near(Vector3.Distance(HeldHand, RealShoulder), arm.Length(), 1e-6f);
+    }
+
+    [Fact]
+    public void ShoulderLag_OnTheSolvedBones_TheGamePullsTheHandToTheSameTarget()
+    {
+        // The position drive pulls the hand to the hip plus the solved hand's offset: it must agree with the rotations.
+        var lag = ArmReach.ShoulderLag(AnimatedShoulder, RealShoulder, 1f);
+        var solvedHand = AnimatedShoulder + (HeldHand - lag - AnimatedShoulder);
+        TestUtil.Near(HeldHand, solvedHand + lag, 1e-6f);
+    }
+
+    [Fact]
+    public void ShoulderLag_FadesWithTheHold()
+    {
+        Assert.Equal(Vector3.Zero, ArmReach.ShoulderLag(AnimatedShoulder, RealShoulder, 0f));
+        TestUtil.Near(
+            (RealShoulder - AnimatedShoulder) * 0.5f,
+            ArmReach.ShoulderLag(AnimatedShoulder, RealShoulder, 0.5f),
+            1e-6f
+        );
+    }
 }

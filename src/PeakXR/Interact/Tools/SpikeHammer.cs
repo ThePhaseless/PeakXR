@@ -138,7 +138,8 @@ internal static class SpikeHammer
         if (hand == null)
             return;
         ref var state = ref VRInput.Hand(left);
-        var velocity = rig.Origin.TransformVector(state.Velocity);
+        // The swing's speed is the player's own, in real m/s: the distances are to a point on the world's rock.
+        var velocity = rig.Origin.TransformDirection(state.Velocity);
         float distance = Vector3.Distance(hand.position, hit.point);
         float speed = Vector3.Dot(velocity, -hit.normal);
         bool armed = gesture.Armed;

@@ -44,6 +44,14 @@ internal sealed partial class SelfTestRunner
     /// settled, and the step skipped (#319, b58).</summary>
     const float SnowStandRise = 0.25f;
 
+    /// <summary>Half the side (m) of the step's own snow pad (<see cref="SnowPad"/>), the ball on its middle: the body
+    /// stands <see cref="SnowWalkFrom"/> off and walks 3.4-3.5 m (b60), so it ends 2.3 m past the middle, on any
+    /// heading.</summary>
+    const float SnowPadHalf = 4f;
+
+    /// <summary>The own pad's name in the notes.</summary>
+    const string OwnSnow = "the step's own snow pad";
+
     /// <summary>Run in the segment loop at the Alpine segment, where the snow is. When that segment is not on the
     /// Alpine biome (<c>MapHandler.GetCurrentBiome</c>, MapHandler.cs:1147: today's map put Mesa there) the steps wait
     /// for <see cref="SnowTrip"/> at the end of the run, unless <paramref name="last"/>: then they run here and skip
@@ -60,7 +68,9 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return HandStep("vr.580-snowball-roll", 60f, SnowRollStep());
+        // Restoring: the step may lay its own snow pad, which must go after it.
+        yield return Restoring("vr.580-snowball-roll", 60f, SnowRollStep());
+        yield return WaitFor(() => !Character.localCharacter.warping, 3f);
         yield return HandStep(
             "vr.580b-grip-ring-shots-snow",
             60f,
@@ -124,7 +134,8 @@ internal sealed partial class SelfTestRunner
     /// snowy contact while it rolls faster than <c>minimumSpeedToGrow</c> (Snowball.cs:115, :278-306), and snow is
     /// a Terrain-layer or Stone1-tagged renderer whose material name has "snow" or "ice" (Snowball.cs:308-325). The
     /// Alpine segment can sit on a Mesa biome (<c>MapHandler.GetCurrentBiome</c>, MapHandler.cs:1147), which has no
-    /// snow: that is a SKIP naming the biome.
+    /// snow: that is a SKIP naming the biome. When none of the map's nearest spots takes the ball, the step lays its own
+    /// level one (<see cref="SnowPad"/>): the roll, the touch and the growth are judged the same there (#319).
     /// </summary>
     IEnumerator SnowRollStep()
     {
@@ -145,21 +156,36 @@ internal sealed partial class SelfTestRunner
         ItemScaleSyncer scaler = null;
         string on = "";
         var feet = default(RaycastHit);
-        while (ball == null && tried.Count < SnowSpotTries)
+        bool own = false;
+        while (ball == null && !own)
         {
             // Real snow first: every spot that rolled the ball on so far was an icy rock slab (#211).
-            if (
-                !SnowGround(c.Center, SnowSearch, 2f, out var snow, tried, iceOk: false)
-                && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried, iceOk: false)
-                && !SnowGround(c.Center, SnowSearch, 2f, out snow, tried)
-                && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried)
-            )
-                break;
-            tried.Add(snow.point);
-            on = F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
+            RaycastHit snow = default;
+            own =
+                tried.Count >= SnowSpotTries
+                || (
+                    !SnowGround(c.Center, SnowSearch, 2f, out snow, tried, iceOk: false)
+                    && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried, iceOk: false)
+                    && !SnowGround(c.Center, SnowSearch, 2f, out snow, tried)
+                    && !SnowGround(c.Center, SnowSearchWide, 5f, out snow, tried)
+                );
+            // The map's spots did not take the ball (b60: 2 of 6 alone and the full run, a slope that rolled it on at
+            // 0.10-0.12 m/s or a stand 0.43 m up a rise): the last try is the step's own.
+            var spot = snow.point;
+            if (own)
+            {
+                // However the step ends, the body is off the pad before it goes: it can stand high over a slope.
+                var home = c.Center;
+                OnRestore(() => SandboxActions.Warp(c, home));
+                if (!SnowPad(home, out spot))
+                    break;
+            }
+            else
+                tried.Add(spot);
+            on = own ? OwnSnow : F($"{snow.collider.name} ({SnowMaterial(snow.collider)})");
             // The player stays put until the ball rests: standing by the spot, the ball rolled into the feet on the icy
             // slab (#211).
-            ball = SpawnTestItem("Snowball", snow.point + Vector3.up * PropDrop);
+            ball = SpawnTestItem("Snowball", spot + Vector3.up * PropDrop);
             if (ball == null)
                 yield break;
             // SpawnTestItem holds it still; this ball must roll.
@@ -204,7 +230,7 @@ internal sealed partial class SelfTestRunner
                         : "no ground";
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.580 spot {tried.Count}: the ball rests at {rest} on {on}; the stand {SnowWalkFrom:0.0} m off rises {rise}, slope up {(feet.collider != null ? feet.normal.y : 0f):0.00}, level {level}"
+                        $"[selftest] vr.580 spot {tried.Count + (own ? 1 : 0)}: the ball rests at {rest} on {on}; the stand {SnowWalkFrom:0.0} m off rises {rise}, slope up {(feet.collider != null ? feet.normal.y : 0f):0.00}, level {level}"
                     )
                 );
                 if (level)
@@ -224,11 +250,9 @@ internal sealed partial class SelfTestRunner
         if (ball == null)
         {
             SetupSkip(
-                tried.Count == 0
-                    ? F($"no level snow or ice terrain within {SnowSearchWide:0} m (biome Alpine)")
-                    : F(
-                        $"no snow or ice spot where a snowball rests with a level stand beside it: the {tried.Count} nearest within {SnowSearchWide:0} m: {rolled}"
-                    )
+                F(
+                    $"no snow or ice spot where a snowball rests with a level stand beside it: the {tried.Count} nearest within {SnowSearchWide:0} m and the step's own pad{(rolled.Length > 0 ? ": " + rolled : "")}{(on == OwnSnow ? "" : "; no clear ground for the pad")}"
+                )
             );
             yield break;
         }
@@ -397,13 +421,18 @@ internal sealed partial class SelfTestRunner
                 top = Mathf.Max(top, hit.point.y);
         if (float.IsNegativeInfinity(top))
             top = spot.y - PropDrop;
+        PadAt(new Vector3(spot.x, top, spot.z), half, "Map");
+        return top;
+    }
+
+    /// <summary>A level square slab on <paramref name="layer"/>, the middle of its top at <paramref name="top"/>,
+    /// removed at the step's restore.</summary>
+    GameObject PadAt(Vector3 top, float half, string layer)
+    {
         var pad = GameObject.CreatePrimitive(PrimitiveType.Cube);
         pad.name = "PeakXR_SnowPad";
-        pad.layer = LayerMask.NameToLayer("Map");
-        pad.transform.SetPositionAndRotation(
-            new Vector3(spot.x, top - 0.2f, spot.z),
-            Quaternion.identity
-        );
+        pad.layer = LayerMask.NameToLayer(layer);
+        pad.transform.SetPositionAndRotation(top + Vector3.down * 0.2f, Quaternion.identity);
         pad.transform.localScale = new Vector3(half * 2f, 0.4f, half * 2f);
         Physics.SyncTransforms();
         OnRestore(() =>
@@ -411,7 +440,49 @@ internal sealed partial class SelfTestRunner
             if (pad != null)
                 UnityEngine.Object.Destroy(pad);
         });
-        return top;
+        return pad;
+    }
+
+    /// <summary>
+    /// vr.580's own level snow (#319): a slab <see cref="SnowPadHalf"/> m each way, 8-24 m from <paramref name="from"/>
+    /// so it lands clear of the player, its top over the highest ground under it (it floats over the rest of a slope)
+    /// and nothing solid in the 2.5 m above. The game's own test takes it for snow: the Terrain layer and a material
+    /// named for it (Snowball.cs:308-325). <paramref name="spot"/> is the middle of its top; false with no such place.
+    /// </summary>
+    bool SnowPad(Vector3 from, out Vector3 spot)
+    {
+        const float clear = 2.5f;
+        for (float away = 8f; away <= 24f; away += 8f)
+        for (int yaw = 0; yaw < 360; yaw += 45)
+        {
+            spot = from + Quaternion.Euler(0f, yaw, 0f) * Vector3.forward * away;
+            float top = float.NegativeInfinity;
+            for (float x = -SnowPadHalf; x <= SnowPadHalf; x += 0.5f)
+            for (float z = -SnowPadHalf; z <= SnowPadHalf; z += 0.5f)
+                if (Terrain(spot + new Vector3(x, 20f, z), Vector3.down, 50f, out var hit))
+                    top = Mathf.Max(top, hit.point.y);
+            if (float.IsNegativeInfinity(top))
+                continue;
+            spot.y = top;
+            if (
+                Physics.CheckBox(
+                    spot + Vector3.up * (0.05f + clear * 0.5f),
+                    new Vector3(SnowPadHalf, clear * 0.5f, SnowPadHalf),
+                    Quaternion.identity,
+                    HelperFunctions.AllPhysicalExceptCharacter,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+                continue;
+            var look = PadAt(spot, SnowPadHalf, "Terrain").GetComponent<Renderer>();
+            // The instance, so the shared default material keeps its name; it goes with the pad.
+            var snow = look.material;
+            snow.name = "PeakXR_snow";
+            OnRestore(() => UnityEngine.Object.Destroy(snow));
+            return true;
+        }
+        spot = default;
+        return false;
     }
 
     /// <summary>

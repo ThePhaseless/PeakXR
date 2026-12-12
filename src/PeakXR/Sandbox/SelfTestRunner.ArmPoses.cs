@@ -47,7 +47,7 @@ internal sealed partial class SelfTestRunner
     const float MaxTurnGap = 0.02f;
 
     /// <summary>The launch flag that lets the arms through Mid and Hip for vr.500 (<see cref="SetArmBodyIgnore"/>):
-    /// the #199 confirmation run.</summary>
+    /// the #199 confirmation run; through the chest too for vr.628 (#289).</summary>
     const string ArmsIgnoreBodyFlag = "-peakxr-arms-ignore-body";
 
     /// <summary>Most the own-back upper arm and forearm may turn off their animated rotation, degrees: past it the
@@ -252,8 +252,7 @@ internal sealed partial class SelfTestRunner
         var worstFingers = new FingerWorst();
         int judged = 0;
         // The confirmation run (#199): the arms let through Mid and Hip, to tell whether the body holds them off.
-        bool ignoreBody =
-            System.Array.IndexOf(System.Environment.GetCommandLineArgs(), ArmsIgnoreBodyFlag) >= 0;
+        bool ignoreBody = ArmsIgnoreBody;
         try
         {
             if (ignoreBody)
