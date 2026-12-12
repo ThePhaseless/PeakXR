@@ -253,7 +253,7 @@ public static class PackPanelPose
 
     /// <summary>Where a carried wheel's <paramref name="centre"/> sits from the carrying hand's grip (#296): X toward
     /// the free hand, Y up, Z out from the eye on its level line to the hand. The frame is the one
-    /// <see cref="BookPose.Compute"/> builds (PassportBook.cs:54-65), coded again here so a self-test judging the
+    /// <see cref="BookPose.Compute"/> builds (PassportBook.cs:56-66), coded again here so a self-test judging the
     /// drawn wheel with it does not share a regression with <see cref="Held"/>.</summary>
     public static Vector3 HeldOffset(
         Vector3 hand,
@@ -287,7 +287,7 @@ public static class PackPanelPose
     )
     {
         float half = diameter * 0.5f;
-        // Held's side is half; BookPose lifts the lower edge HandClearance over the grip (PassportBook.cs:55, :64).
+        // Held's side is half; BookPose lifts the lower edge HandClearance over the grip (PassportBook.cs:57, :66).
         var offset = new Vector3(half, half + BookPose.HandClearance, 0f);
         float f = MathF.Sqrt(
             ((hand.X - eye.X) * (hand.X - eye.X)) + ((hand.Z - eye.Z) * (hand.Z - eye.Z))
@@ -296,12 +296,12 @@ public static class PackPanelPose
         float reach = MathF.Sqrt((f * f) + (half * half));
         if (reach < BookPose.MinReach)
         {
-            // Readable pushes it straight out from the eye to MinReach (PassportBook.cs:254), scaling both.
+            // Readable pushes it straight out from the eye to MinReach (PassportBook.cs:256), scaling both.
             float k = BookPose.MinReach / reach;
             offset = new Vector3(half * k, offset.Y, f * (k - 1f));
             reach = BookPose.MinReach;
         }
-        // Readable raises it to MaxBelowDegrees under the eyes (PassportBook.cs:255-259).
+        // Readable raises it to MaxBelowDegrees under the eyes (PassportBook.cs:257-261).
         float lowest = eye.Y - (MathF.Tan(BookPose.MaxBelowDegrees * Rad) * reach) - hand.Y;
         offset.Y = MathF.Max(offset.Y, lowest);
         min = offset;
