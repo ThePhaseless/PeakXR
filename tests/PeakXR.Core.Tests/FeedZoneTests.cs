@@ -124,8 +124,13 @@ public class FeedZoneTests
         return new Vector3(MathF.Sin(r) * distance, y, MathF.Cos(r) * distance);
     }
 
-    private static bool Kept(Vector3 item, Vector3 place, float degrees = FeedZone.FrontDegrees) =>
-        FeedZone.KeptFromFront(Vector3.Zero, Look, item, place, degrees);
+    /// <summary>A feeder in front of them unless <paramref name="feeder"/> (degrees off their front) says otherwise.</summary>
+    private static bool Kept(
+        Vector3 item,
+        Vector3 place,
+        float degrees = FeedZone.FrontDegrees,
+        float feeder = 20f
+    ) => FeedZone.KeptFromFront(Vector3.Zero, Look, item, place, Around(feeder, 0.7f), degrees);
 
     [Fact]
     public void FoodKeptOffTheFace_FeedsWhereverItsPlaceSitsInTheHead()
@@ -166,14 +171,30 @@ public class FeedZoneTests
     {
         // The player had walked past the host and stood 119 degrees off their front, the bag on the host's flank
         // (its drop, from the host's own record), its place in the head at 149 degrees.
-        Assert.False(Kept(Around(65f, 0.29f, -0.3f), Around(149f, 0.1f)));
+        Assert.False(Kept(Around(65f, 0.29f, -0.3f), Around(149f, 0.1f), feeder: 119f));
+        // Nor with the bag a little further forward, or a feed under way.
+        Assert.False(Kept(Around(40f, 0.29f, -0.3f), Around(149f, 0.1f), feeder: 119f));
+        Assert.False(
+            Kept(
+                Around(65f, 0.29f, -0.3f),
+                Around(149f, 0.1f),
+                FeedZone.FrontKeepDegrees,
+                feeder: 119f
+            )
+        );
     }
 
     [Fact]
     public void B60Round2_FromInFront_Feeds()
     {
         // The player 37 degrees off the host's front, the bag 0.93 m ahead of them, its place in the head at 96 degrees.
-        Assert.True(Kept(Around(4f, 0.93f, -0.2f), Around(96f, 0.1f)));
+        Assert.True(Kept(Around(4f, 0.93f, -0.2f), Around(96f, 0.1f), feeder: 37f));
+    }
+
+    [Fact]
+    public void BesideThem_TheFoodAtTheirFace_StillFeeds()
+    {
+        Assert.True(Kept(Around(40f, 0.4f), Around(120f, 0.1f), feeder: 80f));
     }
 
     [Fact]

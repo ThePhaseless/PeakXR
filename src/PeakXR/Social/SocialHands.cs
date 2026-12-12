@@ -1345,8 +1345,8 @@ internal sealed class SocialHands : IGripExtension
     /// warning at the mouth (<see cref="FeedSqueezeOnly"/>).
     /// At the mouth it feeds only from the friend's front (#119, decision 2026-12-02): the food's drawn middle within
     /// <see cref="FeedZone.FrontDegrees"/> of their own look to enter the zone or the near band, within
-    /// <see cref="FeedZone.FrontKeepDegrees"/> to stay, and in the body keep its controller-held place too, once that is
-    /// outside their head (<see cref="FeedZone.KeptFromFront"/>). Exempt, as the game is (<see cref="Gated"/>): an item they
+    /// <see cref="FeedZone.FrontKeepDegrees"/> to stay, and in the body keep its controller-held place too or, with that
+    /// inside their head, the feeder not behind them (<see cref="FeedZone.KeptFromFront"/>). Exempt, as the game is (<see cref="Gated"/>): an item they
     /// cannot take, a bot, the game's own feed window (overrideFeedAngle) and a friend fully passed out. Off their front
     /// at the mouth, a squeeze says WrongAngle at their mouth once per press and keeps the trigger from the item's own
     /// use (<see cref="FrontPress"/>); a hand resting there on its way to their pack says nothing.
@@ -1579,7 +1579,7 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary><paramref name="friend"/>'s body keeps the item in the hand with its controller at their mouth or chest
     /// (<see cref="HandOver.HeldOffAtSpot"/>), from within <paramref name="degrees"/> of their front at the mouth: the
-    /// item, and its controller-held place (PlaceGap's shifted centre) outside their head
+    /// item, and its controller-held place (PlaceGap's shifted centre) or, with that inside their head, the feeder
     /// (<see cref="FeedZone.KeptFromFront"/>).</summary>
     private static bool HeldOffAtSpot(
         Character c,
@@ -1606,6 +1606,7 @@ internal sealed class SocialHands : IGripExtension
                     friend.data.lookDirection_Flat.N(),
                     box.center.N(),
                     (box.center + (driver.HeldItemPlace - item.rig.position)).N(),
+                    PartPosition(c, BodypartType.Head, c.Center).N(),
                     degrees
                 )
             );
