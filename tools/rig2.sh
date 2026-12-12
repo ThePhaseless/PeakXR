@@ -154,6 +154,7 @@ cmd_run() {
     trap - EXIT
     cp "$log" "$I/game/BepInEx/LogOutput.log" "$out/" 2>/dev/null || true
     cp -r "$I/game/BepInEx/PeakXR-selftest" "$out/shots" 2>/dev/null || true
+    python3 "$HERE/rig2-remote.py" haptics "$out/monado.log" > "$out/haptics.jsonl" || true
     cp "$I/compat/pfx/drive_c/users/steamuser/AppData/LocalLow/LandCrab/PEAK/Player.log" "$out/" 2>/dev/null || true
     {
         echo "$end after $((SECONDS - start)) s, build $(cat "$I/build"), args: $*"

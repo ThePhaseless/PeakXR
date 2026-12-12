@@ -179,6 +179,8 @@ def haptics(path):
         for text in f:
             if m := re.match(r"haptic (left|right) ([\d.]+) (\S+) (\S+) (\S+)$", text):
                 sec, hz, amp = map(float, m.groups()[2:])
+                if amp == 0:  # a stop, not a pulse
+                    continue
                 line(float(m[2]), hand=m[1], duration_s=sec, frequency=hz, amplitude=amp)
     line(time.time(), recording=False, why="stopped")
 
