@@ -465,7 +465,7 @@ internal static partial class WorldHolds
 
     /// <summary>Nearest point of <paramref name="col"/> to <paramref name="p"/> (itself when inside). A concave mesh
     /// has no exact query, so its bounds stand in.</summary>
-    private static Vector3 Surface(Collider col, Vector3 p) =>
+    internal static Vector3 Surface(Collider col, Vector3 p) =>
         col is MeshCollider { convex: false } ? col.bounds.ClosestPoint(p) : col.ClosestPoint(p);
 
     /// <summary>The progress ramp on <paramref name="left"/> while the game holds interact on
