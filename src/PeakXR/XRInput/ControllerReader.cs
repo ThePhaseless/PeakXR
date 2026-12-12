@@ -120,6 +120,8 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             prefer: InputDeviceCharacteristics.HeldInHand,
             exclude: InputDeviceCharacteristics.HandTracking
         );
+        if (!d.isValid && VRSession.Running == VRRuntime.OpenVR)
+            d = PeakXR.XR.OpenVRHands.WithoutRole(left, found);
         if (d != device || !d.isValid)
         {
             // Cleared first and set once resolved: a lookup that threw leaves no device, so the retry resolves again.
