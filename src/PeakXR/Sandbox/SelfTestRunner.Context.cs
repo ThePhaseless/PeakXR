@@ -839,18 +839,20 @@ internal sealed partial class SelfTestRunner
                 yield break;
             var zombie = Fresh<MushroomZombie>(before);
             spawned.Add(zombie.gameObject);
-            yield return Wait(3f);
+            // Early: where the Peak segment's floor does not hold it, it is 13 m down 3 s later (b61).
+            yield return Wait(0.5f);
+            if (zombie != null)
+                yield return ShotAt(
+                    "05-mob-MushroomZombie_Player",
+                    zombie.GetComponent<Character>().Center,
+                    2.5f
+                );
+            yield return Wait(2.5f);
             if (zombie == null)
             {
                 Fail("the zombie was gone before the revive");
                 yield break;
             }
-            // Before the revive, which removes the zombie and blacks the view for its warp.
-            yield return ShotAt(
-                "05-mob-MushroomZombie_Player",
-                zombie.GetComponent<Character>().Center,
-                2.5f
-            );
             ReviveAt(c, home);
             yield return Until(
                 () => !c.data.dead && zombie == null,
@@ -889,10 +891,10 @@ internal sealed partial class SelfTestRunner
         string statueName = statue.name;
         spawned.Add(statue.gameObject);
         yield return Wait(3f);
-        // A hard landing may have broken it already.
+        // A hard landing may have broken it already. The hip, since the game places the body's parts and not the root.
         yield return ShotAt(
             "05-mob-PetrifiedScout",
-            statue != null ? statue.transform.position : home,
+            statue != null ? statue.hip.position : home,
             2.5f
         );
         ReviveAt(c, home);
@@ -905,7 +907,7 @@ internal sealed partial class SelfTestRunner
         // Landing hard on terrain breaks a statue (PetrifiedScoutCollision.cs:19-20): the game working, nothing to judge.
         Note(
             statue != null
-                ? $"statue {statueName} at {Vector3.Distance(statue.transform.position, home):0.0} m"
+                ? $"statue {statueName} at {Vector3.Distance(statue.hip.position, home):0.0} m"
                 : $"statue {statueName} broke on landing, as the game's own collision does"
         );
     }
