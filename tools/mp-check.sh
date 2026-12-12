@@ -2,6 +2,7 @@
 # Compare the two-client multiplayer test logs (docs/testing.md, "Two-client multiplayer test") and print one
 # PASS/FAIL/SKIP/UNTESTED/N/A/INFO line per check.
 #   tools/mp-check.sh [--modded-b] [mp-dir]   (default: $HOME/.var/app/com.valvesoftware.Steam/peakxr-mp)
+#   tools/mp-check.sh --island [mp-dir]       only the island start, from the observers' logs; needs no A
 # Exit status: 0 when everything passed, 1 on any FAIL, 2 with no FAIL but a SKIP or UNTESTED (the run did not test
 # everything). N/A lines (a game-data absence) and INFO lines do not count.
 # UNTESTED: the step ran and passed, but this run never reached what the check is about (a flat A boarded by shortcut,
@@ -29,6 +30,10 @@
 # and ended at or after B's lobby time. An older one prints one INFO line and is ignored; one jq cannot read FAILs.
 # A current one needs --modded-b, and then C must have joined, run vanilla, seen A and B, logged no errors and no
 # event 151, kept its quicksave, and seen A's rides go by.
+# Island start (#345): "island-bounce" fails a friend that loaded anything but the island once after the load RPC, and
+# names the room update that sent it back to the airport; "island-copy" fails a friend that stood on the island for
+# COPY_WAIT seconds (default 30) with a player of the room missing. A hosting observer gets one INFO line: what it wrote
+# to the room between the RPC and the scene. A log without island lines (an older observer) prints UNTESTED.
 # Stance judges (design 7.2, 7.4: vr.306, vr.316, vr.314 on an MP run) print one line per window under a judge word.
 # A word in ASSERTING prints PASS or FAIL and counts toward the exit status; any other prints RECORD <word> <value> and
 # does not. RECORD_ONLY words are record-only by design and never assert. The last line lists the words that recorded
@@ -41,8 +46,12 @@ ASSERTING="I10:walk-into I10:stand-on gait-snap gait-held-turn I14 I8-torso I7B 
 RECORD_ONLY="vr.313-copy slide"
 
 MODDED=false
+ISLAND_ONLY=false
 if [[ "${1:-}" == "--modded-b" ]]; then
     MODDED=true
+    shift
+elif [[ "${1:-}" == "--island" ]]; then
+    ISLAND_ONLY=true
     shift
 fi
 DIR="${1:-$HOME/.var/app/com.valvesoftware.Steam/peakxr-mp}"
@@ -56,6 +65,7 @@ RATE_MAX="${RATE_MAX:-45}"
 GLANCE_LEAN="${GLANCE_LEAN:-6}"
 SYNC_DELAY="${SYNC_DELAY:-0.15}"
 POSE_DELAY="${POSE_DELAY:-0.1}"
+COPY_WAIT="${COPY_WAIT:-30}"
 A="$DIR/a-checkpoints.jsonl"
 B="$DIR/b-observer.jsonl"
 SUM="$DIR/b-summary.json"
@@ -64,6 +74,72 @@ REQ="$DIR/a-requests.jsonl"
 BSHOTS="$DIR/b-shots.jsonl"
 EXPECTED="${EXPECTED:-}"
 NA_OK="${NA_OK:-scene-button kick-mode}"
+
+# The island start of one observer ($1 its log, $2 its name): the lines of this run after its first lobby line.
+island() {
+jq -nr --slurpfile l "$1" --arg who "$2" --argjson wait "$COPY_WAIT" '
+def r1: . * 10 | round / 10;
+(([$l[] | select(.type == "lobby") | .t] | first) // 0) as $lobby
+| [$l[] | select(.t != null and .t >= $lobby)] as $run
+| [$run[] | select(.type == "island")] as $isl
+| ([$isl[] | select(.what == "rpc")] | first) as $rpc
+| if $rpc == null then "UNTESTED island-bounce \($who): no island start in its log (an older observer, or the run ended in the airport)"
+  else
+    # Two minutes cover the slowest bounce; a later trip to the airport is the end of the run.
+    [$isl[] | select(.t >= $rpc.t and .t < $rpc.t + 120)] as $after
+    | [$after[] | select(.what == "loaded")] as $loaded
+    | if $rpc.master then
+        ([$after[] | select(.what == "wrote" and (.name | test("(^|, )curScn(,|$)")))] | first) as $scene
+        | ([$after[] | select(.what == "wrote" and ($scene == null or .t < $scene.t)) | "\(.name) at \(.t - $rpc.t | r1) s"]) as $between
+        | "INFO island \($who) hosted: wrote the scene \(if $scene == null then "never" else "\($scene.t - $rpc.t | r1) s after the RPC" end), other room writes before it: \(if $between == [] then "none" else $between | join("; ") end)"
+      else
+        # A friend loads the island by itself; PUN loads a level for it only when a room update finds another scene.
+        ([$after[] | select(.what == "load" and .name != $rpc.name)] | first) as $back
+        | ([$after[] | select(.what == "update" and $back != null and .t <= $back.t)] | last) as $why
+        | (if $loaded == [] then "FAIL island-bounce \($who): \($rpc.name) never loaded after the RPC"
+           elif [$loaded[].name] == [$rpc.name] then "PASS island-bounce \($who): loaded \($rpc.name) once, \($loaded[0].t - $rpc.t | r1) s after the RPC"
+           else "FAIL island-bounce \($who): loaded \([$loaded[].name] | join(", ")) after one RPC\(if $back == null then "" else "; sent to \($back.name) \($back.t - $rpc.t | r1) s after it by a room update of \($why.name // "nothing seen") while curScn still read \($why.curScn // "nothing")" end)" end)
+      end,
+    ([$loaded[] | select(.name == $rpc.name)] | last) as $up
+    | if $up == null then empty
+      else
+        ($run[-1].t) as $end
+        | [$run[] | select(.type == "copies")] as $c
+        # The state held at $up, then every change after it, each lasting until the next or the end of the log.
+        | (([$c[] | select(.t < $up.t)] | last) as $at | (if $at == null then [] else [$at + {t: $up.t}] end) + [$c[] | select(.t >= $up.t)]) as $states
+        | [range(0; $states | length) as $i | $states[$i] + {until: ($states[$i + 1].t // $end)}] as $spans
+        # Merge neighbours that both miss a player, so a change from 2 missing to 1 does not restart the clock.
+        | (reduce $spans[] as $s ([]; if $s.copies < $s.players then (if length > 0 and .[-1].until == $s.t then .[-1].until = $s.until else . + [$s] end) else . end)
+           | max_by(.until - .t)) as $gap
+        | if $states == [] then "UNTESTED island-copy \($who): no copies line"
+          elif $gap != null and $gap.until - $gap.t >= $wait then
+            "FAIL island-copy \($who): \($gap.copies) of \($gap.players) other players had a scout for \($gap.until - $gap.t | r1) s from \($gap.t - $up.t | r1) s after its last island load"
+          elif $end - $up.t < $wait then "UNTESTED island-copy \($who): only \($end - $up.t | r1) s on the island"
+          else "PASS island-copy \($who): longest without a scout of another player \(if $gap == null then 0 else $gap.until - $gap.t | r1 end) s, in \($end - $up.t | r1) s on the island" end
+      end
+  end' 2>/dev/null || echo "FAIL island $2: jq could not read $1"
+}
+
+# PASS/FAIL lines to the exit status: 1 on any FAIL, 2 on a SKIP or UNTESTED, else 0.
+verdict_exit() {
+    if grep -q '^FAIL' <<<"$1"; then
+        exit 1
+    elif grep -qE '^(SKIP|UNTESTED) ' <<<"$1"; then
+        exit 2
+    fi
+}
+
+if [[ "$ISLAND_ONLY" == true ]]; then
+    out=""
+    for who in B C; do
+        log="$DIR/${who,,}-observer.jsonl"
+        [[ -s "$log" ]] && out+="$(island "$log" "$who")"$'\n'
+    done
+    [[ -n "$out" ]] || out="FAIL no b-observer.jsonl or c-observer.jsonl in $DIR"
+    echo "${out%$'\n'}"
+    verdict_exit "$out"
+    exit 0
+fi
 
 for f in "$A" "$B" "$SUM"; do
     [[ -s "$f" ]] || { echo "FAIL missing $f"; exit 1; }
@@ -728,6 +804,7 @@ def peers:
   ]
 | .[]
 ' || echo "FAIL checker: jq could not read the logs"
+island "$B" B
 
 if [[ -s "$DONE" ]]; then
     # A run without VR skips every VR step, and one that stopped early never reached the rest: neither proves the mod.
@@ -789,16 +866,14 @@ if [[ -s "$csum" ]]; then
            end),
           "INFO C ended: \(.endReason); \(.checkpoints) checkpoints seen"' "$csum" 2>/dev/null \
             || echo "FAIL c-summary.json: jq could not read it (cut short?)"
+        [[ -s "$DIR/c-observer.jsonl" ]] && island "$DIR/c-observer.jsonl" C
     fi
 fi
+return 0
 }
 
 out="$(checks)"
 echo "$out"
 not_asserting="$(grep -oP '^RECORD \K\S+' <<<"$out" | sort -u | grep -vxF -f <(tr ' ' '\n' <<<"$RECORD_ONLY" | grep .) | paste -sd ' ' - || true)"
 echo "words not asserting: ${not_asserting:-none}"
-if grep -q '^FAIL' <<<"$out"; then
-    exit 1
-elif grep -qE '^(SKIP|UNTESTED) ' <<<"$out"; then
-    exit 2
-fi
+verdict_exit "$out"

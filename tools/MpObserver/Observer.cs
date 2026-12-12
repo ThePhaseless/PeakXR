@@ -45,6 +45,9 @@ internal sealed partial class Observer : MonoBehaviour
     /// <summary><c>-mprole c</c>: C, the third observer. It only joins and watches, and never touches B's files.</summary>
     internal bool Third;
 
+    /// <summary><see cref="StartFlag"/> on a hosting observer: it starts the island itself.</summary>
+    internal bool StartsIsland;
+
     string Prefix => Third ? "c-" : "b-";
 
     /// <summary>When B started (Unix seconds): under <see cref="AHosts"/> B takes only a <c>lobby.json</c> written
@@ -133,6 +136,7 @@ internal sealed partial class Observer : MonoBehaviour
         Application.logMessageReceived += OnLog;
         PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
         RpcProbe.Seen = OnRpc;
+        WatchIsland();
         Write(
             new JsonLine()
                 .Str("type", "start")
@@ -177,6 +181,7 @@ internal sealed partial class Observer : MonoBehaviour
         Application.logMessageReceived -= OnLog;
         PhotonNetwork.NetworkingClient.EventReceived -= OnEvent;
         RpcProbe.Seen = null;
+        StopWatchingIsland();
     }
 
     IEnumerator Flow()
@@ -201,6 +206,8 @@ internal sealed partial class Observer : MonoBehaviour
         yield return AHosts || Third ? JoinLobby() : HostLobby(page);
         if (finished)
             yield break;
+        if (StartsIsland)
+            StartCoroutine(StartIsland());
 
         float joinedAt = -1f;
         float nextSample = 0f;
@@ -212,6 +219,7 @@ internal sealed partial class Observer : MonoBehaviour
             if (Now >= nextSample)
             {
                 nextSample = Now + SampleInterval;
+                SampleCopies();
                 if (SampleAll() && joinedAt < 0f)
                 {
                     joinedAt = Now;

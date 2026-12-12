@@ -74,6 +74,8 @@ public sealed class ObserverPlugin : BaseUnityPlugin
         // -mprole c: the third client of the three-client run (docs/testing.md, "Three clients"), vanilla C.
         int role = Array.IndexOf(args, MpRole.Flag);
         observer.Third = role >= 0 && role + 1 < args.Length && args[role + 1] == "c";
+        observer.StartsIsland =
+            !observer.AHosts && !observer.Third && Array.IndexOf(args, Observer.StartFlag) >= 0;
         Log.LogInfo(
             $"observing, files in {dir}; {(observer.Third ? "C joins the lobby in the folder, observes only" : observer.AHosts ? "A hosts, B joins" : "B hosts")}"
         );
