@@ -679,7 +679,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         var c = Character.localCharacter;
-        ledgeHome = c.Center;
+        warpHome = c.Center;
         yield return LedgeSpot(c);
         if (!stepOk || stepSkip != null)
             yield break;
@@ -753,25 +753,9 @@ internal sealed partial class SelfTestRunner
         );
         Note(lip);
         var target = CentreOver(c, behind + Vector3.up * 0.1f);
-        if (PhotonNetwork.IsMasterClient)
-            SandboxActions.Warp(c, target);
-        else
-        {
-            yield return Ask(MpRequest.WarpRemote, from: target, refusalSkips: true);
-            if (AskFailed)
-                yield break;
-        }
-        // B's ack comes by file and can beat its RPC here: wait for the warp to start (or A to have moved) first.
-        yield return WaitFor(() => c.warping || FlatDistance(c.Center, from) > 1f, 3f);
-        yield return WaitFor(() => !c.warping, 3f);
-        yield return Wait(1.5f);
-        // The face ray and the reach read the eye, so the view must be back on the body (as the kiosk warp, #246).
-        yield return WaitFor(() => RigDriver.ViewOnBody, 5f);
-        if (!RigDriver.ViewOnBody)
-        {
-            Fail("the view stayed off the body after the warp to the " + lip);
+        yield return MpWarp(c, target, "the " + lip);
+        if (!stepOk || stepSkip != null)
             yield break;
-        }
         Face(stand + outward * 3f);
         yield return Wait(0.5f);
         float atLip = FlatDistance(c.Center, behind);
@@ -791,14 +775,37 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>After <see cref="MpReachOutLedge"/>, A warped back to where it began (the same master or
-    /// <see cref="MpRequest.WarpRemote"/> split): campfire-far looks for a fire within <see cref="NearItems"/> m of A,
-    /// and the lip can be 60 m off. Only logs when the warp is refused.</summary>
-    IEnumerator LedgeHome()
+    /// <summary>A warped to <paramref name="target"/> (its centre): by its own RPC as master, else by asking B
+    /// (<see cref="MpRequest.WarpRemote"/>). SKIP when B refuses, FAIL when the view stays off the body.</summary>
+    IEnumerator MpWarp(Character c, Vector3 target, string place)
     {
-        if (ledgeHome is not { } home)
+        var from = c.Center;
+        if (PhotonNetwork.IsMasterClient)
+            SandboxActions.Warp(c, target);
+        else
+        {
+            yield return Ask(MpRequest.WarpRemote, from: target, refusalSkips: true);
+            if (AskFailed)
+                yield break;
+        }
+        // B's ack comes by file and can beat its RPC here: wait for the warp to start (or A to have moved) first.
+        yield return WaitFor(() => c.warping || FlatDistance(c.Center, from) > 1f, 3f);
+        yield return WaitFor(() => !c.warping, 3f);
+        yield return Wait(1.5f);
+        // The face ray and the reach read the eye, so the view must be back on the body (as the kiosk warp, #246).
+        yield return WaitFor(() => RigDriver.ViewOnBody, 5f);
+        if (!RigDriver.ViewOnBody)
+            Fail("the view stayed off the body after the warp to " + place);
+    }
+
+    /// <summary>After a step that warped A off (<see cref="MpReachOutLedge"/>'s lip, up to 60 m;
+    /// <see cref="CampfireFar"/>'s fire, some 550 m), A warped back to where it began (the same master or
+    /// <see cref="MpRequest.WarpRemote"/> split). Never touches the verdict: only logs when the warp is refused.</summary>
+    IEnumerator WarpHome()
+    {
+        if (warpHome is not { } home)
             yield break;
-        ledgeHome = null;
+        warpHome = null;
         var c = Character.localCharacter;
         if (c == null || FlatDistance(c.Center, home) < 2f)
             yield break;
@@ -813,11 +820,12 @@ internal sealed partial class SelfTestRunner
         }
         yield return WaitFor(() => c.warping || FlatDistance(c.Center, home) < 2f, 3f);
         yield return WaitFor(() => !c.warping, 3f);
+        yield return WaitFor(() => RigDriver.ViewOnBody, 5f);
         yield return Wait(1f);
     }
 
-    /// <summary>Where A stood when <see cref="MpReachOutLedge"/> began, for <see cref="LedgeHome"/>.</summary>
-    Vector3? ledgeHome;
+    /// <summary>Where A stood before a step's warp, for <see cref="WarpHome"/>; null when no warp home is owed.</summary>
+    Vector3? warpHome;
 
     /// <summary>vr.420b (#95): <see cref="LedgeSpot"/> on one client, from the beach spawn. Offline A is the master, so
     /// the local warp is the one <see cref="MpReachOutLedge"/> makes when A hosts; with B hosting that step asks B

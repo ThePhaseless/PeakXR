@@ -835,7 +835,8 @@ internal sealed partial class SelfTestRunner
     {
         var host = Host();
         var c = Character.localCharacter;
-        if (host == null || c == null)
+        // A warp home is owed (the step timed out or ended at a far spot): that moves A, not a walk of up to 550 m.
+        if (host == null || c == null || warpHome != null)
             yield break;
         float from = FlatDistance(c.Center, host.Center);
         if (from <= MpBackFar)
@@ -2012,9 +2013,9 @@ internal sealed partial class SelfTestRunner
             $"opened {opened} suitcase(s), {unreached} out of reach; {food} food and {other} other items within {NearItems:0} m";
         if (food + other == 0)
             Fail(note);
-        else
         else if (opened == 0)
             SetupSkip($"{note}; {tried.Count} closed case(s) within {LuggageFar:0} m tried");
+        else
             stepNote = note;
     }
 
@@ -4442,9 +4443,11 @@ internal sealed partial class SelfTestRunner
         // Its warp strands B on a face: after kick-mode, carry and pack, and after the crouch dip is put back.
         yield return MpStep("vr.420-reach-out-ledge", 120f, true, MpReachOutLedge());
         // Outside the step, so a timeout or SKIP still brings A back from a lip up to 60 m off.
-        yield return LedgeHome();
+        yield return WarpHome();
         yield return HostWake();
-        yield return MpStep("campfire-far", 60f, true, CampfireFar());
+        yield return MpStep("campfire-far", 120f, true, CampfireFar());
+        // The step warps A home itself; this one is for a step that timed out up there.
+        yield return WarpHome();
         // Last: A passes out to spectate, then wakes.
         yield return MpStep("spectate", 40f, true, MpSpectate());
         yield return MpStep("save-untouched", 10f, false, SaveUntouched());
@@ -6257,10 +6260,13 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// campfire-far (Campfire.cs:327-338, EveryoneInRange :387-398): A grips an unlit campfire within reach while the
+    /// campfire-far (Campfire.cs:327-338, EveryoneInRange :387-398): A grips the nearest unlit campfire while the
     /// host stays outside its <c>moraleBoostRadius</c>: the FriendsFar buzz (no ring; the game's prompt names who is
-    /// away), the fire stays
-    /// unlit and B sees no Light_Rpc. SKIP when no unlit fire is within walking range.
+    /// away), the fire stays unlit and B sees no Light_Rpc. A fire past <see cref="NearItems"/> m is reached by a warp
+    /// (<see cref="MpWarp"/>), never a walk: from the beach the only unlit one is the camp at the segment's end, some
+    /// 475 m off and 280 m up, so the step skipped in every run (#333; the fire at the plane wreck is always lit,
+    /// <c>forceLit</c>). A warps home before the checkpoint, which compares where B sees it. SKIP by name when the level
+    /// has no such fire, no ground lies beside it or the warp is refused.
     /// </summary>
     IEnumerator CampfireFar()
     {
@@ -6269,46 +6275,81 @@ internal sealed partial class SelfTestRunner
             yield break;
         var c = Character.localCharacter;
         var host = Host();
-        Campfire fire = null;
-        float bestSq = NearItems * NearItems;
-        foreach (var f in FindObjectsByType<Campfire>(FindObjectsSortMode.None))
+        if (host == null)
         {
-            float sq = (f.transform.position - c.Center).sqrMagnitude;
-            if (
-                f.state == Campfire.FireState.Off
-                && sq < bestSq
-                && host != null
-                && Vector3.Distance(host.Center, f.transform.position) > f.moraleBoostRadius
-            )
-            {
-                bestSq = sq;
-                fire = f;
-            }
-        }
-        if (fire == null)
-        {
-            SetupSkip($"no unlit campfire within {NearItems:0} m with the host away from it");
+            SetupSkip("no host");
             yield break;
         }
+        var fire = Nearest<Campfire>(
+            c.Center,
+            f =>
+                !f.Lit
+                && f.state == Campfire.FireState.Off
+                && Vector3.Distance(host.Center, f.transform.position) > f.moraleBoostRadius
+        );
+        if (fire == null)
+        {
+            SetupSkip("no unlit campfire in the level with the host away from it");
+            yield break;
+        }
+        var at = fire.transform.position;
+        float off = Vector3.Distance(at, c.Center);
+        if (off > NearItems)
+        {
+            // Beside the fire on the side A came from, just outside the walk's stop.
+            var beside = at + Flat(c.Center - at) * 2f;
+            if (!Terrain(beside + Vector3.up * 3f, Vector3.down, 8f, out var ground))
+            {
+                SetupSkip(F($"no ground beside {fire.name} {off:0} m off at {at:F1}"));
+                yield break;
+            }
+            warpHome = c.Center;
+            yield return MpWarp(
+                c,
+                CentreOver(c, ground.point + Vector3.up * 0.1f),
+                F($"{fire.name} {off:0} m off")
+            );
+        }
+        if (stepOk && stepSkip == null)
+            yield return GripFarFire(host, fire, off);
+        yield return WarpHome();
+    }
+
+    IEnumerator GripFarFire(Character host, Campfire fire, float off)
+    {
         yield return WalkTo(() => fire.transform.position, 1.2f, true);
         if (!stepOk)
             yield break;
+        float away = Vector3.Distance(host.Center, fire.transform.position);
+        if (away <= fire.moraleBoostRadius)
+        {
+            SetupSkip(F($"the host is {away:0.0} m from {fire.name}, inside its radius"));
+            yield break;
+        }
         Face(fire.Center());
         bool left = VRInput.LeftHanded; // the dominant hand
-        var logs = fire.Center();
-        yield return MoveTo(left, () => logs, 0.5f);
+        // Stooped onto the near side, as vr.80: the pile's centre is past a standing player's reach.
+        yield return GripLogs(left, fire);
+        if (!stepOk)
+        {
+            headDrop = 0f;
+            yield break;
+        }
         LookAtHand(left);
         float mark = CueMark();
         yield return GripTo(left, 1f, 0.1f);
         yield return ExpectBuzz(left, DenyReason.FriendsFar, mark, 2f);
         var cue = cueNote;
         Script(left).Grip = 0f;
+        headDrop = 0f;
         if (!stepOk)
             yield break;
         if (fire.state != Campfire.FireState.Off)
             Fail($"{fire.name} lit with the host away");
         else
-            stepNote = $"{fire.name} refused: {cue}";
+            stepNote = F(
+                $"{fire.name} {off:0} m from where A began{(off > NearItems ? " (reached by a warp)" : "")}, host {away:0} m from it (radius {fire.moraleBoostRadius:0}), refused: {cue}"
+            );
     }
 
     /// <summary>
