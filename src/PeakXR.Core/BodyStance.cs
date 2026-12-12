@@ -414,7 +414,9 @@ public sealed class StanceWalk
     /// apart, so the walk sends its request as it is.</summary>
     public float InputSlew = 20f;
 
-    /// <summary>A push that closes less than <see cref="StallProgress"/> m in this many seconds is blocked.</summary>
+    /// <summary>A push is blocked once, for this many seconds, it neither closes <see cref="StallProgress"/> m more of
+    /// the debt nor walks the body that much further toward the view. A body in step with a walking head closes nothing
+    /// and is not stuck (#344); one that only rocks against a wall gains no new ground.</summary>
     public float StallSeconds = 1.5f;
 
     public float StallProgress = 0.03f;
@@ -458,6 +460,9 @@ public sealed class StanceWalk
     float _heldFor;
     Vector2 _heading;
     float _best;
+    Vector2 _walkedAt;
+    float _walked;
+    float _walkedMost;
     float _stallFor;
     int _fruitless;
     Vector2 _travel;
@@ -928,6 +933,8 @@ public sealed class StanceWalk
         _heading = debt / dist;
         _travel = Vector2.Zero;
         _headway = _mostHeadway = 0f;
+        _walkedAt = _bodyMode ? _bodyNow : _travel;
+        _walked = _walkedMost = 0f;
         _pushFloor = float.NaN;
         return Pushing(debt, velocity, eased, dt);
     }
@@ -954,9 +961,14 @@ public sealed class StanceWalk
             AnchorSettle(debt);
             return Vector2.Zero;
         }
-        if (dist < _best - StallProgress)
+        // The body's own way toward the view, along the debt of each update: a head that turns a corner moves it too.
+        var at = _bodyMode ? _bodyNow : _travel;
+        _walked += Vector2.Dot(at - _walkedAt, debt) / MathF.Max(dist, 1e-4f);
+        _walkedAt = at;
+        if (dist < _best - StallProgress || _walked > _walkedMost + StallProgress)
         {
-            _best = dist;
+            _best = MathF.Min(_best, dist);
+            _walkedMost = MathF.Max(_walkedMost, _walked);
             _stallFor = 0f;
         }
         else if ((_stallFor += dt) >= StallSeconds)
