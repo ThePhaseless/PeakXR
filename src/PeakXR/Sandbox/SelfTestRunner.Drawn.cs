@@ -5,10 +5,12 @@ using System.IO;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.UI.Common;
+using PeakXR.UI.Controllers;
 using PeakXR.UI.Menu;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XR;
+using PeakXR.XRInput;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -73,7 +75,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.137: over a gap in the panel on show at the title, where no dot lands, the beam reaches that panel
-    /// instead of stopping at its miss length in the air. Sweeps both hands over the panel's rect for such a spot.</summary>
+    /// instead of stopping at its miss length in the air. Sweeps both hands over the panel's rect for such a spot. The
+    /// beam and its dark edge are then proved in the eyes' pixels (<see cref="BeamMarked"/>), and so is the model of each
+    /// controller, which stands in for the hands the title does not have (<see cref="ControllersShown"/>, #338).</summary>
     IEnumerator BeamOnPanelCheck()
     {
         if (SelfTestFeature.Hold)
@@ -146,29 +150,51 @@ internal sealed partial class SelfTestRunner
                 if (stepOk)
                     yield return BeamMarked();
             }
+            if (stepOk)
+                yield return ControllersShown();
         }
         finally
         {
             EndHands();
         }
-        if (stepOk && aimed == 0)
+        if (stepOk && stepSkip == null && aimed == 0)
             SetupSkip("no spot on the panel past the miss length without a dot");
     }
 
     /// <summary>
-    /// vr.137's proof and picture that the beam is drawn all the way. As a player has it the beam is a 4 to 1.5 mm
-    /// half-clear white line, lost on the title's bright water, and the title has no scout, so no hands (#336). For both
-    /// the beam is 2 cm wide in solid magenta, and a 5 cm ball stands at each hand, cyan left and yellow right. The
-    /// pixels fail a beam whose line is off or drawn elsewhere, which its own state cannot tell.
+    /// vr.137's proof and picture that the beam is drawn all the way, dark edge included. As a player has it the beam is
+    /// a 4 to 1.5 mm half-clear white line in a 1 mm edge, too thin for the pixels to judge (#336). Here it is 2 cm wide
+    /// in solid magenta, inside a 4 cm edge in the edge's own colour. The pixels fail a line that is off or drawn
+    /// elsewhere, which its own state cannot tell, and an edge that does not darken what it covers (#338).
     /// </summary>
     IEnumerator BeamMarked()
     {
         var rig = VRRig.Instance;
         var found = GameObject.Find("PeakXR_Laser");
         var line = found != null ? found.GetComponent<LineRenderer>() : null;
-        if (line == null)
+        var foundEdge = GameObject.Find("PeakXR_LaserEdge");
+        var edge = foundEdge != null ? foundEdge.GetComponent<LineRenderer>() : null;
+        if (line == null || edge == null)
         {
-            Fail("no PeakXR_Laser line");
+            Fail(line == null ? "no PeakXR_Laser line" : "the beam has no dark edge");
+            yield break;
+        }
+        // As the player has it, before the step widens both.
+        if (
+            !edge.enabled
+            || edge.startWidth <= line.startWidth
+            || edge.endWidth <= line.endWidth
+            || edge.sortingOrder != line.sortingOrder
+            || edge.sharedMaterial.renderQueue >= line.sharedMaterial.renderQueue
+            || edge.GetPosition(0) != line.GetPosition(0)
+            || edge.GetPosition(1) != line.GetPosition(1)
+        )
+        {
+            Fail(
+                F(
+                    $"the dark edge does not frame the beam: on {edge.enabled}, {edge.startWidth * 1000f:0.0} to {edge.endWidth * 1000f:0.0} mm round {line.startWidth * 1000f:0.0} to {line.endWidth * 1000f:0.0} mm, queue {edge.sharedMaterial.renderQueue} before {line.sharedMaterial.renderQueue}, {Vector3.Distance(edge.GetPosition(1), line.GetPosition(1)):0.000} m apart at the end"
+                )
+            );
             yield break;
         }
         const float wide = 0.02f;
@@ -176,29 +202,44 @@ internal sealed partial class SelfTestRunner
         var to = LaserPointer.BeamEnd;
         var look = line.sharedMaterial;
         float startWas = line.startWidth,
-            endWas = line.endWidth;
+            endWas = line.endWidth,
+            edgeStartWas = edge.startWidth,
+            edgeEndWas = edge.endWidth;
         var mark = UIMaterials.Create(Color.magenta, drawOnTop: false, look.renderQueue);
-        var balls = new[] { Ball(rig.LeftHand, Color.cyan), Ball(rig.RightHand, Color.yellow) };
         try
         {
             line.sharedMaterial = mark;
             line.startWidth = line.endWidth = wide;
+            edge.startWidth = edge.endWidth = 2f * wide;
             var across = rig.Head.right * wide;
             var up = rig.Head.up * wide;
+            var corners = new List<Vector3>
+            {
+                from - across - up,
+                from + across + up,
+                to - across - up,
+                to + across + up,
+            };
             yield return InEyePixels(
                 "beam",
-                new List<Vector3>
-                {
-                    from - across - up,
-                    from + across + up,
-                    to - across - up,
-                    to + across + up,
-                },
+                corners,
                 line.name,
                 mark.color.a,
                 on => line.forceRenderingOff = !on,
                 "vr-137-beam-eye"
             );
+            if (stepOk)
+                yield return Proved(
+                    InEyePixels(
+                        "beam edge",
+                        corners,
+                        edge.name,
+                        edge.sharedMaterial.color.a,
+                        on => edge.forceRenderingOff = !on,
+                        "vr-137-edge-eye",
+                        darkens: true
+                    )
+                );
             yield return ShotAt("vr-137-beam", Vector3.Lerp(from, to, 0.3f));
         }
         finally
@@ -206,25 +247,115 @@ internal sealed partial class SelfTestRunner
             line.sharedMaterial = look;
             line.startWidth = startWas;
             line.endWidth = endWas;
+            edge.startWidth = edgeStartWas;
+            edge.endWidth = edgeEndWas;
             Destroy(mark);
-            foreach (var ball in balls)
-            {
-                Destroy(ball.GetComponent<Renderer>().sharedMaterial);
-                Destroy(ball);
-            }
         }
+    }
 
-        static GameObject Ball(Transform hand, Color color)
+    /// <summary>Runs a pixel proof of something the step itself put in view: one that could not be judged (too faint, out
+    /// of an eye's view) fails here instead of only recording.</summary>
+    IEnumerator Proved(IEnumerator proof)
+    {
+        int refused = recordOnly.Count;
+        yield return proof;
+        if (stepOk && recordOnly.Count > refused)
+            Fail(recordOnly[recordOnly.Count - 1]);
+    }
+
+    /// <summary>
+    /// vr.137 (#338): the title has no scout, so each tracked controller's own model stands in for the hand: on the rig
+    /// hand, opaque and in both eyes' pixels as the player has it, with the beam starting at the model. The hands are held
+    /// out in front of the body, where both eyes see both.
+    /// </summary>
+    IEnumerator ControllersShown()
+    {
+        var rig = VRRig.Instance;
+        HeadFrame(out var head, out var forward, out var right);
+        for (int i = 0; i < 2; i++)
         {
-            var ball = UIMaterials.MeshObject(
-                "PeakXR_TestHand",
-                UIMaterials.SphereMesh(),
-                UIMaterials.Create(color, drawOnTop: true, 3200),
-                hand
-            );
-            ball.transform.localScale = Vector3.one * 0.05f;
-            return ball;
+            bool left = i == 0;
+            Script(left).Position =
+                head + (left ? -right : right) * 0.15f + Vector3.down * 0.25f + forward * 0.45f;
+            Script(left).Rotation = HandLook(forward, Vector3.up);
         }
+        yield return Wait(0.1f);
+        for (int i = 0; i < 2; i++)
+        {
+            bool left = i == 0;
+            string hand = left ? "left" : "right";
+            // Scripted input brings no device, and the model loads from the device name.
+            if (XRInputSampler.ControllerName(left) == null)
+            {
+                SetupSkip($"no controller device on the {hand} hand to show a model of");
+                yield break;
+            }
+            string profile = null;
+            float alpha = 0f;
+            Transform root = null;
+            yield return WaitFor(
+                () =>
+                    ControllerGhosts.TryState(left, out profile, out alpha, out root)
+                    && alpha >= 1f
+                    && root != null
+                    && root.gameObject.activeSelf,
+                1.5f
+            );
+            if (alpha < 1f || root == null || !root.gameObject.activeSelf)
+            {
+                Fail(
+                    F(
+                        $"the title shows no controller model in the tracked {hand} hand (loaded {profile ?? "none"}, alpha {alpha:0.00})"
+                    )
+                );
+                yield break;
+            }
+            float off = Vector3.Distance(root.position, rig.Hand(left).position);
+            var parts = root.GetComponentsInChildren<MeshRenderer>();
+            var box = parts[0].bounds;
+            foreach (var part in parts)
+                box.Encapsulate(part.bounds);
+            float start = Mathf.Sqrt(box.SqrDistance(rig.Aim(left).position));
+            if (off > 0.001f || start > 0.1f)
+            {
+                Fail(
+                    F(
+                        $"the {hand} controller model sits {off * 1000f:0.0} mm off the hand and {start:0.000} m from where its laser starts"
+                    )
+                );
+                yield break;
+            }
+            var corners = new List<Vector3>(8);
+            for (int k = 0; k < 8; k++)
+                corners.Add(
+                    box.center
+                        + Vector3.Scale(
+                            box.extents,
+                            new Vector3(k & 1, (k >> 1) & 1, k >> 2) * 2f - Vector3.one
+                        )
+                );
+            yield return Proved(
+                InEyePixels(
+                    $"{hand} controller model",
+                    corners,
+                    parts[0].name,
+                    parts[0].sharedMaterial.color.a,
+                    on =>
+                    {
+                        foreach (var part in parts)
+                            part.forceRenderingOff = !on;
+                    },
+                    $"vr-137-controller-{hand}-eye"
+                )
+            );
+            if (!stepOk)
+                yield break;
+            stepExtras.Add($"{hand} hand: {profile}");
+        }
+        yield return ShotAt(
+            "vr-137-controllers",
+            (rig.LeftHand.position + rig.RightHand.position) * 0.5f
+        );
     }
 
     /// <summary>Fails the step unless <paramref name="root"/> shows in every eye. Reads each eye with the panel on,
@@ -422,7 +553,8 @@ internal sealed partial class SelfTestRunner
     /// (Core <see cref="WidgetPixels"/>). From the headset's own targets, since #131's canvases were missing from those
     /// alone and a camera of the step's own would have drawn them. Time stands still for the reads, as in vr.173, and
     /// the subject and the view must too. With <see cref="SelfTestFeature.Undrawn"/> it stays hidden throughout, which
-    /// must fail the step. A fail leaves the eye as <paramref name="tag"/>, on and hidden.
+    /// must fail the step. A fail leaves the eye as <paramref name="tag"/>, on and hidden. With
+    /// <paramref name="darkens"/> it must also darken what it covers (<see cref="WidgetPixels.DarkerShare"/>).
     /// </summary>
     IEnumerator InEyePixels(
         string what,
@@ -430,7 +562,8 @@ internal sealed partial class SelfTestRunner
         string strongest,
         float alpha,
         Action<bool> show,
-        string tag
+        string tag,
+        bool darkens = false
     )
     {
         if (WidgetPixels.Refusal(strongest, alpha, 1f, int.MaxValue) is { } faint)
@@ -504,12 +637,26 @@ internal sealed partial class SelfTestRunner
             string read = F(
                 $"hiding it changed {signal * 100f:0.0} % of its {box.Width}x{box.Height} px, the scene alone {noise * 100f:0.0} %"
             );
-            if (proved)
+            float darker = 1f;
+            if (darkens)
+            {
+                darker = WidgetPixels.DarkerShare(
+                    on.Pixels[eye],
+                    off.Pixels[eye],
+                    again.Pixels[eye],
+                    on.Width,
+                    box
+                );
+                read += F($", {darker * 100f:0} % of them darker with it");
+            }
+            if (proved && darker >= WidgetPixels.MinDarker)
             {
                 stepExtras.Add($"pixels prove '{what}' in the {label}: {read}");
                 continue;
             }
-            Fail($"'{what}' is not drawn in the {label}: {read}");
+            Fail(
+                $"'{what}' {(proved ? "does not darken what it covers" : "is not drawn")} in the {label}: {read}"
+            );
             SaveEye(on, tag, eye);
             SaveEye(off, tag + "-hidden", eye);
             yield break;

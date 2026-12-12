@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using PeakXR.Core;
+using PeakXR.Rig;
 using PeakXR.UI.Common;
+using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XRInput;
 using UnityEngine;
@@ -14,9 +16,11 @@ namespace PeakXR.UI.Controllers;
 /// <summary>
 /// Draws each hand's controller model (assets/controllers, picked by device name through Core
 /// <see cref="ControllerProfiles"/>) as a ghost on the rig hand while <see cref="ControllerHints"/> marks it, with the
-/// marked controls' parts lit. Draws on top of everything (the game's hand mesh around the grip would hide it), under
+/// marked controls' parts lit. The ghost draws on top of everything (the game's hand mesh around the grip would hide it), under
 /// the labels. A model loads when the controller's profile changes, not per frame, and stays loaded with the ghost
 /// off: label leaders read its button spots.
+/// Where a menu takes the laser and no scout hand stands at the controllers (<see cref="StandsIn"/>), the models show
+/// without a hint and solid: there is no hand to see through them, and the faint ghost is lost on bright water (#338).
 /// </summary>
 internal sealed class ControllerGhosts : MonoBehaviour
 {
@@ -72,13 +76,20 @@ internal sealed class ControllerGhosts : MonoBehaviour
     internal static bool Lit(bool left, VRControl c) =>
         Instance != null && Instance.Ghost(left).IsLit(c);
 
+    /// <summary>A menu takes the laser with no scout hand at the controllers: no character (the title, its popups, a
+    /// notice over a load), or the view off the body (spectating, the chase view, a cutscene;
+    /// <see cref="RigDriver.ViewOnBody"/>).</summary>
+    private static bool StandsIn =>
+        LaserPointer.Showing && (Character.localCharacter == null || !RigDriver.ViewOnBody);
+
     private void Awake() => Instance = this;
 
     private void LateUpdate()
     {
         var rig = VRRig.Instance;
-        leftHand.Tick(rig != null ? rig.LeftHand : null);
-        rightHand.Tick(rig != null ? rig.RightHand : null);
+        bool standsIn = StandsIn;
+        leftHand.Tick(rig != null ? rig.LeftHand : null, standsIn);
+        rightHand.Tick(rig != null ? rig.RightHand : null, standsIn);
     }
 
     private void OnDestroy()
@@ -106,6 +117,10 @@ internal sealed class ControllerGhosts : MonoBehaviour
         private const float MarkerMeters = 0.015f;
         private const float BodyAlpha = 0.32f;
         private const float LitAlpha = 0.95f;
+        private static readonly Color GhostColor = new(0.85f, 0.92f, 1f);
+
+        // A mid tone: it stands off the title's bright water and a dark sky alike.
+        private static readonly Color SolidColor = new(0.42f, 0.47f, 0.54f);
 
         private static Mesh markerMesh;
 
@@ -125,6 +140,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
         private Material body,
             lit;
         private float lastAlpha = -1f;
+        private bool solid;
 
         public readonly ControllerGhostFade Fade = new();
         public ControllerGhostModel Model;
@@ -145,7 +161,9 @@ internal sealed class ControllerGhosts : MonoBehaviour
             return p >= 0 ? partLit[p] : markerOn[(int)c];
         }
 
-        public void Tick(Transform hand)
+        /// <param name="hand">The rig hand the model sits on.</param>
+        /// <param name="standsIn">The model stands in for the hand: shown without a hint, and solid.</param>
+        public void Tick(Transform hand, bool standsIn)
         {
             var name = XRInputSampler.ControllerName(left);
             if (!ReferenceEquals(name, cachedName))
@@ -167,10 +185,14 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 Hide();
                 return;
             }
+            bool hinted = ControllerHints.Shown(left);
             float alpha = Fade.Update(
-                VRInput.Hand(left).Tracked && ControllerHints.Shown(left),
+                VRInput.Hand(left).Tracked && (hinted || standsIn),
                 Time.unscaledDeltaTime
             );
+            // Kept through the fade out, when neither holds any more.
+            if (standsIn || hinted)
+                SetSolid(standsIn);
             if (alpha <= 0f)
             {
                 Hide();
@@ -189,7 +211,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
             if (Mathf.Abs(alpha - lastAlpha) >= 1f / 255f || (alpha >= 1f && lastAlpha < 1f))
             {
                 lastAlpha = alpha;
-                SetAlpha(body, BodyAlpha * alpha);
+                SetAlpha(body, (solid ? 1f : BodyAlpha) * alpha);
                 SetAlpha(lit, LitAlpha * alpha);
             }
 
@@ -207,6 +229,35 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 if (m != null && m.gameObject.activeSelf != markerOn[c])
                     m.gameObject.SetActive(markerOn[c]);
             }
+        }
+
+        /// <summary>The see-through ghost over the scout's hand, or a solid model in place of one, which then needs the
+        /// depth test: its near side covers its far side.</summary>
+        private void SetSolid(bool value)
+        {
+            if (solid == value)
+                return;
+            solid = value;
+            if (body != null)
+                ApplyLook();
+        }
+
+        private void ApplyLook()
+        {
+            body.color = solid ? SolidColor : GhostColor;
+            var test = (int)(solid ? CompareFunction.LessEqual : CompareFunction.Always);
+            SetDepth(body, test);
+            SetDepth(lit, test);
+            // The colour above is opaque: the next tick writes the fade's alpha back.
+            lastAlpha = -1f;
+        }
+
+        private void SetDepth(Material m, int test)
+        {
+            m.SetInt("_ZTest", test);
+            // Read by the fallback shader, as UIMaterials.Create sets it.
+            m.SetInt("unity_GUIZTestMode", test);
+            m.SetInt("_ZWrite", solid ? 1 : 0);
         }
 
         private void Hide()
@@ -292,9 +343,10 @@ internal sealed class ControllerGhosts : MonoBehaviour
         {
             if (body == null)
             {
-                body = NewMaterial(new Color(0.85f, 0.92f, 1f, BodyAlpha), 3000);
+                body = NewMaterial(GhostColor, 3000);
                 var g = ButtonLabelStyle.GlyphColor;
                 lit = NewMaterial(new Color(g.X, g.Y, g.Z, LitAlpha), 3001);
+                ApplyLook();
             }
             if (markerMesh == null)
                 markerMesh = UIMaterials.SphereMesh();

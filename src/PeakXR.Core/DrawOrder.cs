@@ -33,7 +33,8 @@ public static class DrawOrder
     /// smoke and other transparent effects, under the keyboard and every comfort overlay.</summary>
     public const short HandUi = 29000;
 
-    /// <summary>The see-through controller model at a hinted hand: under its labels and leader lines.</summary>
+    /// <summary>The controller model at a hinted hand, or in place of the scout's at a menu: under its labels and leader
+    /// lines.</summary>
     public const short ControllerGhost = HandUi - 1;
 
     /// <summary>Base of the game's canvases once converted to world space (menus, HUD, name tags). On a monitor their

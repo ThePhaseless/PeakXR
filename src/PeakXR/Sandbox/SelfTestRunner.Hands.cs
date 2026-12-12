@@ -1734,7 +1734,8 @@ internal sealed partial class SelfTestRunner
     /// (<c>PauseMenuMainPage.resumeButton</c>, PauseMenuMainPage.cs:56) while the other points at the floor, and pulls
     /// its trigger. A hand that drives the laser (<c>UI.Pointer.PointerHand</c>; LastUsed: one pull moves the laser there and
     /// clicks, <see cref="PointerHands"/>) closes the menu (<c>GUIManager.InPauseMenu</c>, GUIManager.cs:304) with the
-    /// press from that hand; a hand the setting leaves out must not.</summary>
+    /// press from that hand; a hand the setting leaves out must not. No controller model shows over the scout's hands
+    /// meanwhile.</summary>
     IEnumerator LaserStep()
     {
         var mode = UI.World.UIWorldFeature.Settings?.PointerHand.Value ?? PointerHandMode.LastUsed;
@@ -1801,6 +1802,25 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         if (shot)
             yield return Shot("vr-19-laser");
+        // The scout's own hands are drawn here: a model needs a button hint (#338 changed that for the title only).
+        // One left from a hint just before the menu opened fades out first.
+        float model = 0f;
+        yield return WaitFor(
+            () =>
+                !UI.Controllers.ControllerGhosts.TryState(left, out _, out model, out _)
+                || model <= 0f
+                || UI.Controllers.ControllerHints.Shown(left),
+            1f
+        );
+        if (model > 0f && !UI.Controllers.ControllerHints.Shown(left))
+        {
+            Fail(
+                F(
+                    $"the {side} controller model shows over the scout's hand on the pause menu with no button hint (alpha {model:0.00})"
+                )
+            );
+            yield break;
+        }
         int dropped = PeakXR.UI.World.LaserPointer.DroppedClicks;
         Script(left).Trigger = 1f;
         yield return Wait(0.15f);

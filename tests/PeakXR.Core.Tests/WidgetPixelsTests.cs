@@ -74,6 +74,27 @@ public class WidgetPixelsTests
         Assert.False(Drawn(on, Image(100), on, new PixelBox(0, 0, 0, 0)));
     }
 
+    [Fact]
+    public void ADarkEdgeDarkensWhatItCovers()
+    {
+        // 40 pixels covered: all darker, all lighter, and a quarter of them lighter.
+        var bright = Image(230);
+        var dark = Paint(Image(230), All, 40, 70);
+        Assert.Equal(1f, WidgetPixels.DarkerShare(dark, bright, dark, W, All));
+        Assert.Equal(0f, WidgetPixels.DarkerShare(bright, dark, bright, W, All));
+        var mixed = Paint(Paint(Image(100), All, 40, 20), All, 10, 250);
+        Assert.Equal(0.75f, WidgetPixels.DarkerShare(mixed, Image(100), mixed, W, All));
+        Assert.Equal(0f, WidgetPixels.DarkerShare(bright, bright, bright, W, All));
+    }
+
+    [Fact]
+    public void OnlyTheEdgesOwnBoxCountsAsDarker()
+    {
+        var box = new PixelBox(4, 2, 5, 4);
+        var on = Paint(Paint(Image(100), new PixelBox(10, 7, 10, 3), 30, 250), box, 5, 20);
+        Assert.Equal(1f, WidgetPixels.DarkerShare(on, Image(100), on, W, box));
+    }
+
     static readonly Vector2[] UpperLeft = [new(-1f, 0f), new(0f, 0f), new(0f, 1f), new(-1f, 1f)];
 
     [Theory]

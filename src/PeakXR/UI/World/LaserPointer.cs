@@ -51,6 +51,10 @@ internal sealed class LaserPointer
     private static Texture2D handOpen;
     private static Texture2D handClosed;
     private static readonly Color BeamColor = new(1f, 1f, 1f, 0.55f);
+
+    // Dark edge on each side of the beam (metres) in the dot's rim colour, so it reads over bright water and sky (#338).
+    // shortcut: picked without the headset (about a pixel at the title panel), tune it after the in-game check.
+    private const float BeamEdge = 0.001f;
     private static readonly Color BeamHoverColor = new(1f, 1f, 1f, 0.85f);
 
     public static Camera EventCamera { get; private set; }
@@ -94,6 +98,7 @@ internal sealed class LaserPointer
     private readonly PointerHands hands = new();
     private readonly List<RaycastResult> results = new();
     private readonly LineRenderer line;
+    private readonly LineRenderer edge;
     private readonly Transform cursor;
     private readonly Material cursorMaterial;
     private readonly GameObject dotLook;
@@ -132,19 +137,15 @@ internal sealed class LaserPointer
         EventCamera.cullingMask = 0;
         EventCamera.clearFlags = CameraClearFlags.Nothing;
 
-        var lineGo = new GameObject("PeakXR_Laser");
-        lineGo.transform.SetParent(parent, false);
-        line = lineGo.AddComponent<LineRenderer>();
-        line.useWorldSpace = true;
-        line.positionCount = 2;
-        line.startWidth = 0.004f;
-        line.endWidth = 0.0015f;
-        line.numCapVertices = 2;
-        line.shadowCastingMode = ShadowCastingMode.Off;
-        line.receiveShadows = false;
         beamMaterial = UIMaterials.Create(BeamColor, drawOnTop: false, renderQueue: 3100);
-        line.sharedMaterial = beamMaterial;
-        line.sortingOrder = DrawOrder.LaserBeam;
+        line = NewLine("PeakXR_Laser", parent, beamMaterial, 0f);
+        // Drawn first, so the part outside the beam shows as its dark edge.
+        edge = NewLine(
+            "PeakXR_LaserEdge",
+            parent,
+            UIMaterials.Create(RimColor, drawOnTop: false, renderQueue: 3099),
+            BeamEdge
+        );
 
         // One root holds both looks, so placement, scale and visibility stay one transform.
         cursor = new GameObject("PeakXR_Cursor").transform;
@@ -195,6 +196,24 @@ internal sealed class LaserPointer
         }
 
         SetVisible(false, false);
+    }
+
+    /// <summary>The beam's line, <paramref name="rim"/> metres wider on each side.</summary>
+    private static LineRenderer NewLine(string name, Transform parent, Material material, float rim)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        var drawn = go.AddComponent<LineRenderer>();
+        drawn.useWorldSpace = true;
+        drawn.positionCount = 2;
+        drawn.startWidth = 0.004f + 2f * rim;
+        drawn.endWidth = 0.0015f + 2f * rim;
+        drawn.numCapVertices = 2;
+        drawn.shadowCastingMode = ShadowCastingMode.Off;
+        drawn.receiveShadows = false;
+        drawn.sharedMaterial = material;
+        drawn.sortingOrder = DrawOrder.LaserBeam;
+        return drawn;
     }
 
     private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -343,6 +362,8 @@ internal sealed class LaserPointer
         DotShown = landed;
         line.SetPosition(0, origin);
         line.SetPosition(1, end);
+        edge.SetPosition(0, origin);
+        edge.SetPosition(1, end);
         var eye = rig.Head != null ? rig.Head.position : origin;
         if (landed)
         {
@@ -664,7 +685,7 @@ internal sealed class LaserPointer
         )
             return;
         visible = laser;
-        line.enabled = laser && beam;
+        line.enabled = edge.enabled = laser && beam;
         cursor.gameObject.SetActive(dot);
     }
 }
