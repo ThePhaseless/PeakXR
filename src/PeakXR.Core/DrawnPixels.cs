@@ -100,10 +100,20 @@ public static class DrawnPixels
     public const float FadeDark = 0.95f;
 
     /// <summary>Highest red (of 255) that still counts as black under a full fade. The fade sphere draws before
-    /// post-processing, and the game's grade then lifts pure black to about (13, 0, 0): every pixel of a fully faded
-    /// eye read 12-14 red and 0-1 green and blue in two scenes (runs of 2026-11-25, RGBA32 readback). Twice that floor
-    /// still sits far under anything drawn over the fade.</summary>
+    /// post-processing, and with post on the game's grade lifted pure black to about (13, 0, 0): every pixel of a fully
+    /// faded eye read 12-14 red and 0-1 green and blue in two scenes (runs of 2026-11-25, RGBA32 readback). Kept for
+    /// the share, which must also hold under the wall cue's fade, where post stays on (#234); the mean is
+    /// <see cref="MeanBlack"/>'s.</summary>
     public const int FadeDarkRed = 24;
+
+    /// <summary>Highest mean channel (of 255) of an eye under a full fade: (0, 0, 0) with post-processing off at full
+    /// black (#234), plus a few levels for dithering.</summary>
+    public const int FadeBlackMean = 2;
+
+    /// <summary>Whether an eye's mean colour (<see cref="MeanColour"/>) is black, every channel at most
+    /// <paramref name="max"/>.</summary>
+    public static bool MeanBlack((int R, int G, int B) mean, int max = FadeBlackMean) =>
+        mean.R <= max && mean.G <= max && mean.B <= max;
 
     /// <summary>Highest green and blue (of 255) that still count as black: the grade lifts red only, so a dim grey
     /// under the red floor is something showing.</summary>

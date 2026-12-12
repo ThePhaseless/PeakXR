@@ -4,11 +4,13 @@ using System.Collections.Generic;
 using Peak;
 using PeakXR.Comfort;
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.UI.Common;
 using PeakXR.UI.RunFlow;
 using PeakXR.VR;
 using PeakXR.XR;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using Object = UnityEngine.Object;
 
 namespace PeakXR.Sandbox;
@@ -94,9 +96,11 @@ internal sealed partial class SelfTestRunner
         public string Problem;
     }
 
-    /// <summary>Reads both eyes under the fade (<see cref="ReadEyes"/> with <c>faded</c>) and fails an eye that is not
-    /// at least <see cref="DrawnPixels.FadeDark"/> black: the fade sphere draws last, so only something drawn over it
-    /// shows. Saves the left eye as <paramref name="shot"/>.</summary>
+    /// <summary>Reads both eyes under the full fade (<see cref="ReadEyes"/> with <c>faded</c>) and fails an eye that is
+    /// not at least <see cref="DrawnPixels.FadeDark"/> black: the fade sphere draws last, so only something drawn over
+    /// it shows. Each eye's mean colour must also be black (<see cref="DrawnPixels.MeanBlack"/>), not the grade's red
+    /// floor (#234), unless the wall cue was up, which keeps post-processing on. Saves the left eye as
+    /// <paramref name="shot"/>.</summary>
     IEnumerator FadeDarkProof(DarkProof result, List<string> fails, string shot)
     {
         try
@@ -118,19 +122,27 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             SaveEye(eyes, shot);
+            bool cue = Rig.WallCue.Showing;
             for (int i = 0; i < passes && i < 2; i++)
             {
                 float share = DrawnPixels.DarkShare(eyes.Pixels[i]);
+                var mean = DrawnPixels.MeanColour(eyes.Pixels[i]);
                 if (i == 0)
                 {
                     result.Left = share;
-                    var (r, g, b) = DrawnPixels.MeanColour(eyes.Pixels[i]);
-                    result.Colour = $"mean colour ({r}, {g}, {b}) of 255 in {eyes.Format}";
+                    result.Colour =
+                        $"mean colour ({mean.R}, {mean.G}, {mean.B}) of 255 in {eyes.Format}, post {(eyes.PostOff ? "off" : "kept")}"
+                        + (cue ? ", wall cue up" : "");
                 }
                 else
                     result.Right = share;
+                string side = i == 0 ? "L" : "R";
                 if (share < DrawnPixels.FadeDark)
-                    fails.Add(F($"eye {(i == 0 ? "L" : "R")} only {share:0.00} dark at the hold"));
+                    fails.Add(F($"eye {side} only {share:0.00} dark at the hold"));
+                else if (!cue && !DrawnPixels.MeanBlack(mean))
+                    fails.Add(
+                        $"eye {side} not black at the hold: mean colour ({mean.R}, {mean.G}, {mean.B}), post {(eyes.PostOff ? "off" : "kept")}"
+                    );
             }
         }
         finally
@@ -281,7 +293,83 @@ internal sealed partial class SelfTestRunner
                 fails.Add(pass + ": " + fail);
         }
         cfg.FadeOnWarp.Value = was;
+        yield return FullFadeAB(fails, notes);
         Conclude(fails, notes);
+    }
+
+    /// <summary>vr.560's before and after at a full fade of its own (#234). The eyes are read once with
+    /// post-processing kept, with the frame census listening (the head camera's render-graph passes and its active
+    /// volume components go to the log: what runs over the black), then once as the product draws it. A red floor that
+    /// stays with post off is not the post stack. Then, on a clear frame, the head camera must have its
+    /// post-processing back as it was.</summary>
+    IEnumerator FullFadeAB(List<string> fails, List<string> notes)
+    {
+        var display = XRRuntimeInfo.Display;
+        var cam = VRRig.Instance != null ? VRRig.Instance.HeadCamera : null;
+        int passes = display != null ? display.GetRenderPassCount() : 0;
+        if (
+            cam == null
+            || passes == 0
+            || !cam.TryGetComponent(out UniversalAdditionalCameraData data)
+        )
+        {
+            notes.Add(
+                "A/B at full fade: not checked, no head camera with URP data or no XR display"
+            );
+            yield break;
+        }
+        bool postBefore = data.renderPostProcessing;
+        var owner = new object();
+        var kept = new EyeImages(passes);
+        var off = new EyeImages(passes);
+        // Also at the step's end: a timeout that stops this coroutine must not leave the product's fix off.
+        bodyRestore += () =>
+        {
+            FadeSphere.KeepPostForTest = false;
+            VRFade.Clear(owner);
+        };
+        try
+        {
+            VRFade.Set(owner, 1f);
+            FadeSphere.KeepPostForTest = true;
+            FrameCensus.Start();
+            yield return ReadEyes(cam, display, kept, faded: true);
+            FrameCensus.Stop();
+            foreach (var pair in FrameCensus.Graphs)
+                if (pair.Key.StartsWith(cam.name, StringComparison.Ordinal))
+                    Plugin.Log.LogInfo($"[selftest] vr.560 full fade, post kept: graph {pair.Key}");
+            CensusVolumes();
+            FadeSphere.KeepPostForTest = false;
+            yield return ReadEyes(cam, display, off, faded: true);
+        }
+        finally
+        {
+            FrameCensus.Stop();
+            FadeSphere.KeepPostForTest = false;
+            VRFade.Clear(owner);
+        }
+        static string Read(EyeImages eyes)
+        {
+            if (eyes.Problem != null || eyes.Pixels[0] == null)
+                return "not read (" + (eyes.Problem ?? "no left eye") + ")";
+            var (r, g, b) = DrawnPixels.MeanColour(eyes.Pixels[0]);
+            return $"({r}, {g}, {b}), post {(eyes.PostOff ? "off" : "kept")}";
+        }
+        notes.Add($"A/B at full fade: post kept {Read(kept)}; post off {Read(off)}");
+        if (
+            off.Problem == null
+            && off.Pixels[0] != null
+            && !DrawnPixels.MeanBlack(DrawnPixels.MeanColour(off.Pixels[0]))
+        )
+            fails.Add(
+                "A/B at full fade: the floor stays with post off, so it is not the post stack"
+            );
+        yield return WaitFor(() => FadeClear, 2f);
+        yield return null;
+        if (data.renderPostProcessing != postBefore || FadeSphere.PostOff)
+            fails.Add(
+                $"post-processing not back after the full fade: head camera {data.renderPostProcessing} (was {postBefore}), dropped this frame {FadeSphere.PostOff}"
+            );
     }
 
     /// <summary>A warp target along <paramref name="dir"/> (flat), searched from <paramref name="far"/> in to

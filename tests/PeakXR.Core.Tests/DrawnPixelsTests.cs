@@ -283,6 +283,25 @@ public class DrawnPixelsTests
     }
 
     [Fact]
+    public void MeanBlackRefusesTheRedFloorOfAGradedFade()
+    {
+        // b58 vr.560: a full fade read (12, 0, 0) on average with post-processing over the black (#234).
+        Assert.False(DrawnPixels.MeanBlack((12, 0, 0)));
+        Assert.False(DrawnPixels.MeanBlack((0, 0, DrawnPixels.FadeBlackMean + 1)));
+    }
+
+    [Fact]
+    public void MeanBlackTakesBlackAndADitherOfAFewLevels()
+    {
+        Assert.True(DrawnPixels.MeanBlack((0, 0, 0)));
+        Assert.True(
+            DrawnPixels.MeanBlack(
+                (DrawnPixels.FadeBlackMean, DrawnPixels.FadeBlackMean, DrawnPixels.FadeBlackMean)
+            )
+        );
+    }
+
+    [Fact]
     public void DarkShareOfAnEmptyImageIsZero()
     {
         Assert.Equal(0f, DrawnPixels.DarkShare([]));

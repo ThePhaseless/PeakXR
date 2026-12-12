@@ -33,6 +33,10 @@ internal sealed class WallCue
     /// <summary>The drawn fade (<see cref="FadeView.Alpha"/>) at or above which the world is hidden.</summary>
     private const float BlackEnough = 0.99f;
 
+    /// <summary>The cue is drawn over the full fade this frame: <see cref="FadeSphere"/> then keeps the eye's
+    /// post-processing, so the cue's colour does not jump as the fade reaches black (#234).</summary>
+    internal static bool Showing { get; private set; }
+
     private readonly WallCueGate gate = new();
     private Mesh ringMesh;
     private Mesh chevronMesh;
@@ -48,6 +52,7 @@ internal sealed class WallCue
     public void Show(Transform head, Transform eye, bool black, Vector3 toOpen)
     {
         bool visible = head != null && black && FadeView.Alpha >= BlackEnough;
+        Showing = visible;
         if (gate.Update(visible, Time.unscaledTime) && toOpen != Vector3.zero)
             Affordance.Play(CueSound.Notice, head.position + toOpen.normalized * 0.5f, 0.5f);
         if (!visible)
@@ -77,6 +82,7 @@ internal sealed class WallCue
 
     public void Destroy()
     {
+        Showing = false;
         if (ring != null)
             Object.Destroy(ring);
         if (ringMesh != null)
