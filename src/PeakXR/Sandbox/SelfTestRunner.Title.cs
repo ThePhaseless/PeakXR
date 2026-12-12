@@ -252,4 +252,144 @@ internal sealed partial class SelfTestRunner
         }
         stepNote = string.Join("; ", notes) + "; no dropped click";
     }
+
+    /// <summary>
+    /// vr.138 (#335): the title menu at hand, <c>UI.TitleReach</c> set to <see cref="TitleLayout.TouchReach"/> for the
+    /// step; every other title step sees the default far screen. vr.02's checks at that reach, then every labelled
+    /// button within it and not only the nearest, the panel and the menu's own group in the eyes' pixels, and CREDITS
+    /// poked with the left fingertip and back with the right: one onClick each, from the poke, with no dropped laser
+    /// click. The menu must go back to the far screen with the setting.
+    /// </summary>
+    IEnumerator TitleTouchCheck()
+    {
+        if (SelfTestFeature.Hold)
+        {
+            stepSkip = "hold mode: the hands are a person's";
+            yield break;
+        }
+        var ui = UIWorldFeature.Settings;
+        var stage = UI.Menu.TitleStage.Instance;
+        if (ui == null || !ui.PokeMenus.Value || stage == null || !stage.Active)
+        {
+            stepSkip = "UI.Pointer.PokeMenus or UI.TitleOnBeach is off";
+            yield break;
+        }
+        if (!Plugin.Settings.TryGetEntry<float>("UI", "TitleReach", out var reach))
+        {
+            Fail("no UI.TitleReach setting");
+            yield break;
+        }
+        // The popup answered and the buttons up on the far screen first, as the steps before this one.
+        yield return TitleMenuUp();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var handler = FindAnyObjectByType<MainMenuPageHandler>();
+        var menu = FindAnyObjectByType<MainMenu>();
+        if (
+            handler == null
+            || handler.currentPage == null
+            || menu == null
+            || menu.creditsButton == null
+            || menu.credits == null
+        )
+        {
+            Fail("no title page or MainMenu.creditsButton");
+            yield break;
+        }
+        var button = menu.creditsButton;
+        float reachWas = reach.Value;
+        bool creditsWas = menu.credits.activeSelf;
+        int clicks = 0;
+        UnityAction count = () => clicks++;
+        button.onClick.AddListener(count);
+        var notes = new List<string>();
+        try
+        {
+            reach.Value = TitleLayout.TouchReach;
+            yield return TitleStageCheck("vr-138-title-touch");
+            if (!stepOk || stepSkip != null)
+                yield break;
+            notes.Add(stepNote);
+            notes.Add(TitleButtonsAtHand(stage.Eye));
+            if (!stepOk)
+                yield break;
+            // PanelInEyes appends to the step's note, which is kept in notes here.
+            stepNote = null;
+            // The whole panel would show by its logo alone: the group the fingers go to gets its own proof.
+            yield return PanelInEyes(RootCanvasOf(handler), "vr-138-title-touch");
+            notes.Add(stepNote);
+            var group = button.transform;
+            while (group.parent != null && group.parent != handler.currentPage.transform)
+                group = group.parent;
+            if (stepOk)
+                yield return DrawnOrRecordOnly(group as RectTransform, "vr-138-title-touch-menu");
+            foreach (bool left in new[] { true, false })
+            {
+                if (!stepOk)
+                    yield break;
+                string hand = left ? "left" : "right";
+                // Also takes the other hand off the button.
+                BeginHands();
+                yield return Wait(0.3f);
+                bool before = menu.credits.activeSelf;
+                clicks = 0;
+                int pokes = MenuPoke.Clicks;
+                int dropped = LaserPointer.DroppedClicks;
+                yield return PokeFace(left, (RectTransform)button.transform, "CREDITS");
+                if (!stepOk)
+                    yield break;
+                // A second click lands within a few frames of the first.
+                yield return Wait(0.3f);
+                int poked = MenuPoke.Clicks - pokes;
+                if (clicks != 1 || poked != 1)
+                    Fail(
+                        $"one {hand} poke on CREDITS gave {clicks} onClick and {poked} poke click(s), want 1 and 1"
+                    );
+                else if (MenuPoke.LastClicked != button.gameObject || MenuPoke.LastLeft != left)
+                    Fail($"the {hand} poke on CREDITS clicked from elsewhere");
+                else if (menu.credits.activeSelf == before)
+                    Fail($"the {hand} poke clicked CREDITS but the credits did not change");
+                else if (LaserPointer.DroppedClicks != dropped)
+                    Fail($"the {hand} poke on CREDITS logged 'laser click dropped' (#133)");
+                else
+                    notes.Add($"{hand} poke: one click, credits {(before ? "off" : "on")}");
+            }
+        }
+        finally
+        {
+            button.onClick.RemoveListener(count);
+            EndHands();
+            if (menu.credits.activeSelf != creditsWas)
+                menu.credits.SetActive(creditsWas);
+            reach.Value = reachWas;
+            stepNote = string.Join("; ", notes);
+        }
+        if (stepOk)
+            yield return Until(
+                () => stage.Depth.NearestButton(stage.Eye) > TitleLayout.TouchReach + 0.25f,
+                2f,
+                "the title menu stayed at hand after UI.TitleReach went back"
+            );
+    }
+
+    /// <summary>vr.138: every labelled, interactable button on the title's page within the touch reach (+0.25 m, as
+    /// vr.02) of the stage eye. Fails by name; returns the farthest.</summary>
+    string TitleButtonsAtHand(Vector3 stageEye)
+    {
+        const float within = TitleLayout.TouchReach + 0.25f;
+        float farthest = 0f;
+        var beyond = new List<string>();
+        var labels = LabelledTitleButtons(stageEye, float.PositiveInfinity);
+        foreach (var label in labels)
+        {
+            var at = label.GetComponentInParent<Selectable>().transform.position;
+            float d = Vector3.Distance(stageEye, at);
+            farthest = Mathf.Max(farthest, d);
+            if (d > within)
+                beyond.Add(F($"'{label.GetParsedText()}' {d:0.00} m"));
+        }
+        if (beyond.Count > 0)
+            Fail(F($"title buttons past {within:0.00} m of the eye: ") + string.Join(", ", beyond));
+        return F($"{labels.Count} labelled buttons at hand, the farthest {farthest:0.00} m");
+    }
 }

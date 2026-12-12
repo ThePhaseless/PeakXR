@@ -284,6 +284,40 @@ internal sealed partial class SelfTestRunner
             Fail($"{what} is {d:0.00} m from the eyes, past arm's reach ({PokeReach:0.00} m)");
     }
 
+    /// <summary>
+    /// One poke of a hand's fingertip on a control: 5 cm in front of it, 1.5 cm past its face and back, along the
+    /// control's own forward (+Z goes into it; the title's near groups turn to face the eye). Placed open loop
+    /// (<see cref="MeasureTip"/>) from the control's place now. A fingertip that stands beside the control fails the step
+    /// before it presses: a neighbour may be QUIT.
+    /// </summary>
+    IEnumerator PokeFace(bool left, RectTransform rect, string what)
+    {
+        var rig = VRRig.Instance;
+        Script(left).Trigger = 0f;
+        yield return MeasureTip(left, Quaternion.Inverse(rig.Origin.rotation) * rect.rotation);
+        for (int i = 0; i < 3; i++)
+            yield return Reach(-0.05f);
+        CheckPokeReach(left, what);
+        Vector2 at = rect.InverseTransformPoint(Avatar.DrawnHands.PokeTip(rig, left));
+        if (!rect.rect.Contains(at))
+            Fail(
+                F(
+                    $"{what}: the {(left ? "left" : "right")} fingertip stands beside it (at {at.x:0}, {at.y:0} in {rect.rect}), not pressed"
+                )
+            );
+        if (!stepOk)
+            yield break;
+        foreach (var d in new[] { -0.03f, -0.01f, 0.005f, 0.015f, 0.015f, -0.05f, -0.05f })
+            yield return Reach(d);
+
+        IEnumerator Reach(float depth)
+        {
+            TipTo(rect.TransformPoint(rect.rect.center) + rect.forward * depth);
+            yield return null;
+            yield return null;
+        }
+    }
+
     static void ClosePassport()
     {
         if (PassportManager.instance != null && PassportManager.instance.isOpen)
@@ -1000,32 +1034,7 @@ internal sealed partial class SelfTestRunner
         int clicks = MenuPoke.Clicks;
         try
         {
-            Script(false).Trigger = 0f;
-            yield return MeasureTip(
-                false,
-                Quaternion.Inverse(rig.Origin.rotation) * root.transform.rotation
-            );
-            float[] depths =
-            {
-                -0.05f,
-                -0.05f,
-                -0.05f,
-                -0.03f,
-                -0.01f,
-                0.005f,
-                0.015f,
-                0.015f,
-                -0.05f,
-                -0.05f,
-            };
-            foreach (var d in depths)
-            {
-                // +Z goes into the panel (it faces the eyes along -Z); re-read the button each step.
-                TipTo(rect.TransformPoint(rect.rect.center) + root.transform.forward * d);
-                yield return null;
-                yield return null;
-            }
-            CheckPokeReach(false, "pause Settings button");
+            yield return PokeFace(false, rect, "pause Settings button");
             yield return WaitFor(
                 () => handler != null && handler.currentPage is PauseMenuSettingsMenuPage,
                 1f

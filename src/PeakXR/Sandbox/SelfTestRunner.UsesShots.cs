@@ -103,10 +103,11 @@ internal sealed partial class SelfTestRunner
             var middle = SlotGhosts.Drawn(1);
             return middle != null ? middle.position : eyes + forward * 0.3f + Vector3.down * 0.7f;
         };
-        LookAtPoint(belt());
         var beltFails = new List<string>();
         var beltNotes = new List<string>();
-        BeltContrast(beltFails, beltNotes);
+        yield return BeltContrastAside(beltFails, beltNotes);
+        // After it: putting the hands aside ends the glance.
+        LookAtPoint(belt());
         if (beltFails.Count > 0)
         {
             Fail(string.Join("; ", beltFails));

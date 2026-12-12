@@ -1,0 +1,117 @@
+namespace PeakXR.Core.Tests;
+
+public class WidgetPixelsTests
+{
+    const int W = 20;
+    const int H = 10;
+    static readonly PixelBox All = new(0, 0, W, H);
+
+    static byte[] Image(byte value)
+    {
+        var data = new byte[W * H * 4];
+        Array.Fill(data, value);
+        return data;
+    }
+
+    /// <summary>Paints <paramref name="pixels"/> pixels of <paramref name="box"/>, row by row.</summary>
+    static byte[] Paint(byte[] image, PixelBox box, int pixels, byte value)
+    {
+        for (int i = 0; i < pixels; i++)
+        {
+            int at = ((box.Y + i / box.Width) * W + box.X + i % box.Width) * 4;
+            image[at] = image[at + 1] = image[at + 2] = value;
+        }
+        return image;
+    }
+
+    static bool Drawn(byte[] on, byte[] off, byte[] again, PixelBox box) =>
+        WidgetPixels.Drawn(on, off, again, W, box, out _, out _);
+
+    [Fact]
+    public void AWidgetThatGoesAndComesBackIsDrawn()
+    {
+        var on = Paint(Image(100), All, 20, 250);
+        Assert.True(
+            WidgetPixels.Drawn(on, Image(100), on, W, All, out float signal, out float noise)
+        );
+        Assert.Equal(0.1f, signal);
+        Assert.Equal(0f, noise);
+    }
+
+    [Fact]
+    public void HidingWhatWasNeverDrawnChangesNothing() =>
+        Assert.False(Drawn(Image(100), Image(100), Image(100), All));
+
+    [Fact]
+    public void ASceneThatMovesOnItsOwnIsNotTheWidget()
+    {
+        // Something drifts off during the hide and stays off: the two frames with the widget on differ as much.
+        var on = Paint(Image(100), All, 40, 250);
+        Assert.False(Drawn(on, Image(100), Image(100), All));
+        // It flickers every frame: as noisy as it is loud.
+        Assert.False(
+            Drawn(on, Image(100), Paint(Paint(Image(100), All, 40, 250), All, 38, 180), All)
+        );
+    }
+
+    [Fact]
+    public void OnlyTheWidgetsOwnBoxCounts()
+    {
+        var box = new PixelBox(4, 2, 5, 4);
+        var on = Paint(Image(100), new PixelBox(10, 7, 10, 3), 30, 250);
+        Assert.False(Drawn(on, Image(100), on, box));
+        on = Paint(Image(100), box, 5, 250);
+        Assert.True(WidgetPixels.Drawn(on, Image(100), on, W, box, out float signal, out _));
+        Assert.Equal(0.25f, signal);
+    }
+
+    [Fact]
+    public void UnreadOrMismatchedImagesProveNothing()
+    {
+        var on = Paint(Image(100), All, 40, 250);
+        Assert.False(Drawn(null, Image(100), on, All));
+        Assert.False(Drawn(on, new byte[4], on, All));
+        Assert.False(Drawn(on, Image(100), on, new PixelBox(0, 0, 0, 0)));
+    }
+
+    static readonly Vector2[] UpperLeft = [new(-1f, 0f), new(0f, 0f), new(0f, 1f), new(-1f, 1f)];
+
+    [Theory]
+    [InlineData(false, 5)] // rows from the bottom: the upper half is the last rows
+    [InlineData(true, 0)]
+    public void TheBoxFollowsTheReadsRowOrder(bool rowsFromTop, int y)
+    {
+        var box = WidgetPixels.Box(UpperLeft, 0f, 0f, W, H, W, H, rowsFromTop, out float inside);
+        Assert.Equal(new PixelBox(0, y, 10, 5), box);
+        Assert.Equal(1f, inside, 3);
+    }
+
+    [Fact]
+    public void ABoxPastTheViewsEdgeIsCutAndSaysHowMuchIsLeft()
+    {
+        Vector2[] across = [new(0.5f, -1f), new(2f, -1f), new(2f, 1f), new(0.5f, 1f)];
+        var box = WidgetPixels.Box(across, 0f, 0f, W, H, W, H, false, out float inside);
+        Assert.Equal(new PixelBox(15, 0, 5, 10), box);
+        Assert.Equal(1f / 3f, inside, 3);
+    }
+
+    [Fact]
+    public void ABoxOutsideTheViewIsEmpty()
+    {
+        Vector2[] beside = [new(1.5f, 0f), new(2f, 0f), new(2f, 1f)];
+        Assert.Equal(0, WidgetPixels.Box(beside, 0f, 0f, W, H, W, H, false, out float inside).Area);
+        Assert.Equal(0f, inside);
+        Assert.Equal(0, WidgetPixels.Box([], 0f, 0f, W, H, W, H, false, out _).Area);
+    }
+
+    [Fact]
+    public void ASolidWidgetInViewIsNotRefused() =>
+        Assert.Null(WidgetPixels.Refusal("Text", 0.85f, 1f, 2000));
+
+    [Theory]
+    [InlineData(0.3f, 1f, 2000, "its strongest graphic 'Text' is at 30 % alpha, under 50 %")]
+    [InlineData(1f, 0.2f, 2000, "20 % of it is inside the eye's view, under 50 %")]
+    [InlineData(1f, 1f, 90, "it covers 90 px of the eye, under 200")]
+    public void ARefusalNamesWhatItMeasured(float alpha, float inside, int area, string reason) =>
+        Assert.Equal(reason, WidgetPixels.Refusal("Text", alpha, inside, area));
+}

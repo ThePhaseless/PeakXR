@@ -519,12 +519,12 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
     }
 
-    /// <summary>The target prompt's label (PeakXR_TargetPrompt, the name group's parent) proved in the eye's pixels, or
-    /// the step marked record-only when it is too small or faded for that.</summary>
+    /// <summary>The target prompt's label (PeakXR_TargetPrompt, the name group's parent) proved in the eye's pixels
+    /// (<see cref="DrawnOrRecordOnly"/>).</summary>
     IEnumerator PromptDrawn(string tag)
     {
         var label = GUIManager.instance.interactName.transform.parent as RectTransform;
-        yield return DrawnOrRecordOnly(RootCanvasOf(label), label, tag);
+        yield return DrawnOrRecordOnly(label, tag);
     }
 
     /// <summary>
@@ -549,6 +549,8 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         var fails = new List<string>();
         yield return WarpFacing(lug.Center(), 0.8f);
+        // Its prompt sits low in front of the feet: out of a level view.
+        LookAtPoint(lug.Center());
         var top = LidPoint(lug);
         yield return MoveTo(left, () => top, 0.5f);
         float mark = CueMark();
@@ -690,7 +692,6 @@ internal sealed partial class SelfTestRunner
             fails.Add("the hovered Apple does not glow (_Interactable 0)");
         if (TargetPrompt.Drawn(PromptVerb.Grab))
             fails.Add("a grab glyph is drawn");
-        yield return PromptDrawn("vr-121-prompt-glyphs-eye");
         yield return ShotAt("vr-121-prompt-glyphs", world.Center());
 
         names.Value = true;
@@ -708,6 +709,9 @@ internal sealed partial class SelfTestRunner
             fails.Add("the game's PICKUP text is hidden with UI.TargetNames on");
         if (!named)
             fails.Add("the Apple's name is gone with UI.TargetNames on");
+        else
+            // Here and not with names off, when the prompt draws nothing on purpose.
+            yield return PromptDrawn("vr-121-prompt-glyphs-eye");
         if (TargetPrompt.Drawn(PromptVerb.Grab))
             fails.Add("a grab glyph is drawn over the PICKUP text");
         names.Value = namesWas;
@@ -824,7 +828,6 @@ internal sealed partial class SelfTestRunner
             fails.Add("the Apple at the empty hand does not glow (_Interactable 0)");
         if (named)
             fails.Add("the Apple's name shows with UI.TargetNames off");
-        yield return PromptDrawn("vr-133-target-names-eye");
         yield return ShotAt("vr-133-target-names", world.Center());
         yield return MoveTrack(false, restAt, 0.3f);
         yield return Wait(0.3f);
@@ -841,6 +844,8 @@ internal sealed partial class SelfTestRunner
             fails.Add("the Apple never became the hovered target");
         else if (!shown)
             fails.Add("no name with UI.TargetNames on");
+        else
+            yield return PromptDrawn("vr-133-target-names-eye");
         Conclude(fails, notes);
     }
 

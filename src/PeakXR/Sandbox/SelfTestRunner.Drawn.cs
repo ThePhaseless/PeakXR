@@ -10,6 +10,7 @@ using PeakXR.UI.Menu;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XR;
+using TMPro;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -143,10 +144,8 @@ internal sealed partial class SelfTestRunner
                         )
                     );
                 // While the hands are still scripted on the gap: the end shot comes after EndHands.
-                yield return ShotAt(
-                    "vr-137-beam",
-                    Vector3.Lerp(aim.position, LaserPointer.BeamEnd, 0.3f)
-                );
+                if (stepOk)
+                    yield return BeamMarked();
             }
         }
         finally
@@ -155,6 +154,78 @@ internal sealed partial class SelfTestRunner
         }
         if (stepOk && aimed == 0)
             SetupSkip("no spot on the panel past the miss length without a dot");
+    }
+
+    /// <summary>
+    /// vr.137's proof and picture that the beam is drawn all the way. As a player has it the beam is a 4 to 1.5 mm
+    /// half-clear white line, lost on the title's bright water, and the title has no scout, so no hands (#336). For both
+    /// the beam is 2 cm wide in solid magenta, and a 5 cm ball stands at each hand, cyan left and yellow right. The
+    /// pixels fail a beam whose line is off or drawn elsewhere, which its own state cannot tell.
+    /// </summary>
+    IEnumerator BeamMarked()
+    {
+        var rig = VRRig.Instance;
+        var found = GameObject.Find("PeakXR_Laser");
+        var line = found != null ? found.GetComponent<LineRenderer>() : null;
+        if (line == null)
+        {
+            Fail("no PeakXR_Laser line");
+            yield break;
+        }
+        const float wide = 0.02f;
+        var from = rig.Aim(LaserPointer.OverLeft).position;
+        var to = LaserPointer.BeamEnd;
+        var look = line.sharedMaterial;
+        float startWas = line.startWidth,
+            endWas = line.endWidth;
+        var mark = UIMaterials.Create(Color.magenta, drawOnTop: false, look.renderQueue);
+        var balls = new[] { Ball(rig.LeftHand, Color.cyan), Ball(rig.RightHand, Color.yellow) };
+        try
+        {
+            line.sharedMaterial = mark;
+            line.startWidth = line.endWidth = wide;
+            var across = rig.Head.right * wide;
+            var up = rig.Head.up * wide;
+            yield return InEyePixels(
+                "beam",
+                new List<Vector3>
+                {
+                    from - across - up,
+                    from + across + up,
+                    to - across - up,
+                    to + across + up,
+                },
+                line.name,
+                mark.color.a,
+                on => line.forceRenderingOff = !on,
+                "vr-137-beam-eye"
+            );
+            yield return ShotAt("vr-137-beam", Vector3.Lerp(from, to, 0.3f));
+        }
+        finally
+        {
+            line.sharedMaterial = look;
+            line.startWidth = startWas;
+            line.endWidth = endWas;
+            Destroy(mark);
+            foreach (var ball in balls)
+            {
+                Destroy(ball.GetComponent<Renderer>().sharedMaterial);
+                Destroy(ball);
+            }
+        }
+
+        static GameObject Ball(Transform hand, Color color)
+        {
+            var ball = UIMaterials.MeshObject(
+                "PeakXR_TestHand",
+                UIMaterials.SphereMesh(),
+                UIMaterials.Create(color, drawOnTop: true, 3200),
+                hand
+            );
+            ball.transform.localScale = Vector3.one * 0.05f;
+            return ball;
+        }
     }
 
     /// <summary>Fails the step unless <paramref name="root"/> shows in every eye. Reads each eye with the panel on,
@@ -256,82 +327,222 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <see cref="PanelInEyes"/> when <paramref name="element"/> is big, opaque and in the eye's view, so its pixels
-    /// can prove anything: VR, a world-space <paramref name="root"/>, the element active, every enabled graphic under
-    /// it at 95 % alpha or more (one at least), and its corners covering 3 % of the left eye's viewport (twice
-    /// <see cref="DrawnPixels.MinShare"/>'s floor plus noise). The proof hides the whole root canvas, so the note says
-    /// so. Otherwise the step is marked record-only instead of failing on a check its element cannot pass.
+    /// The UI placement steps' pixel proof (#328): hides only what <paramref name="element"/> draws and reads its own
+    /// patch of each eye (<see cref="InEyePixels"/>). An element that shows nothing fails. One too faint to tell, or out
+    /// of an eye's view, marks the step record-only with what was measured (Core <see cref="WidgetPixels.Refusal"/>).
+    /// Call it while the element should show.
     /// </summary>
-    internal IEnumerator DrawnOrRecordOnly(Canvas root, RectTransform element, string tag)
+    internal IEnumerator DrawnOrRecordOnly(RectTransform element, string tag)
     {
-        if (!PixelProvable(root, element))
+        var shown = new List<UnityEngine.UI.Graphic>();
+        var points = new List<Vector3>();
+        if (element != null)
+            DrawnGraphics(element, shown, points);
+        string what = element != null ? element.name : tag;
+        if (points.Count == 0)
         {
-            RecordOnly(
-                $"{(element != null ? element.name : tag)} too small, faded or out of the eye's view for a pixel proof"
-            );
+            Fail($"'{what}' shows no graphic to look for in the eye's pixels");
             yield break;
         }
-        stepExtras.Add($"pixels prove root canvas '{root.name}'");
-        // PanelInEyes appends its shares to stepNote, which the step's own note would overwrite: keep them aside.
-        var before = stepNote;
-        yield return PanelInEyes(root, tag);
-        if (stepNote != before && stepNote != null)
+        UnityEngine.UI.Graphic strongest = null;
+        foreach (var g in shown)
+            if (strongest == null || Alpha(g) > Alpha(strongest))
+                strongest = g;
+        // Through cull, which only a RectMask2D writes and only raycasts and the poke read: the prompt rewrites its
+        // alpha each frame, and the labels' own state hangs on what is active.
+        void Show(bool on)
         {
-            stepExtras.Add(
-                string.IsNullOrEmpty(before) ? stepNote : stepNote.Substring(before.Length + 2)
-            );
-            stepNote = before;
+            foreach (var g in shown)
+            {
+                if (g == null)
+                    continue;
+                g.canvasRenderer.cull = !on;
+                // A rebuild skipped while culled is still owed.
+                if (on)
+                    g.SetVerticesDirty();
+            }
         }
+        yield return InEyePixels(what, points, strongest.name, Alpha(strongest), Show, tag);
     }
 
-    const float ProvableShare = 0.03f;
-    const float ProvableAlpha = 0.95f;
-
-    static bool PixelProvable(Canvas root, RectTransform element)
+    /// <summary>Every graphic under <paramref name="element"/> that reaches the screen, and the world corners of what
+    /// each draws: the letters of a text, else the rect cut to the masks above it (the stamina fill runs far past its
+    /// bar). The elements' own rects say nothing: <c>SpatialBox</c>'s is empty and <c>HudBox</c>'s is the canvas.</summary>
+    static void DrawnGraphics(
+        RectTransform element,
+        List<UnityEngine.UI.Graphic> shown,
+        List<Vector3> points
+    )
     {
-        var cam = ViewCamera();
-        if (
-            cam == null
-            || root == null
-            || element == null
-            || root.renderMode != RenderMode.WorldSpace
-            || !element.gameObject.activeInHierarchy
-        )
-            return false;
-        int opaque = 0;
         foreach (var g in element.GetComponentsInChildren<UnityEngine.UI.Graphic>())
         {
-            if (!g.isActiveAndEnabled)
+            if (
+                !g.isActiveAndEnabled
+                || g.canvasRenderer.cull
+                || Alpha(g) < 0.05f
+                || PointerHitRule.MaskOnly(g)
+            )
                 continue;
-            if (g.canvasRenderer.GetInheritedAlpha() * g.color.a < ProvableAlpha)
-                return false;
-            opaque++;
+            Transform space = element;
+            Vector2 lo,
+                hi;
+            if (g is TMP_SubMeshUI)
+            {
+                // Its letters are in its text's bounds.
+                shown.Add(g);
+                continue;
+            }
+            if (g is TMP_Text text)
+            {
+                if (string.IsNullOrWhiteSpace(text.GetParsedText()))
+                    continue;
+                space = text.transform;
+                lo = text.textBounds.min;
+                hi = text.textBounds.max;
+            }
+            else
+            {
+                if (!HudPlate.Visible(element, g, out var a, out var b))
+                    continue;
+                lo = new Vector2(a.X, a.Y);
+                hi = new Vector2(b.X, b.Y);
+            }
+            if (hi.x <= lo.x || hi.y <= lo.y)
+                continue;
+            shown.Add(g);
+            points.Add(space.TransformPoint(lo));
+            points.Add(space.TransformPoint(hi));
+            points.Add(space.TransformPoint(new Vector3(lo.x, hi.y)));
+            points.Add(space.TransformPoint(new Vector3(hi.x, lo.y)));
         }
-        if (opaque == 0)
-            return false;
-        var corners = new Vector3[4];
-        element.GetWorldCorners(corners);
-        var flat = new Vector2[4];
-        for (int i = 0; i < 4; i++)
-        {
-            var v = cam.WorldToViewportPoint(corners[i], Camera.MonoOrStereoscopicEye.Left);
-            if (v.z <= 0f)
-                return false;
-            flat[i] = new Vector2(Mathf.Clamp01(v.x), Mathf.Clamp01(v.y));
-        }
-        return ShoelaceArea(flat) >= ProvableShare;
     }
 
-    static float ShoelaceArea(Vector2[] p)
+    /// <summary>
+    /// Fails the step unless <paramref name="what"/> shows in each eye's own pixels, inside the box round
+    /// <paramref name="points"/> (world): reads the eyes with it on, hidden through <paramref name="show"/> and on again
+    /// (Core <see cref="WidgetPixels"/>). From the headset's own targets, since #131's canvases were missing from those
+    /// alone and a camera of the step's own would have drawn them. Time stands still for the reads, as in vr.173, and
+    /// the subject and the view must too. With <see cref="SelfTestFeature.Undrawn"/> it stays hidden throughout, which
+    /// must fail the step. A fail leaves the eye as <paramref name="tag"/>, on and hidden.
+    /// </summary>
+    IEnumerator InEyePixels(
+        string what,
+        List<Vector3> points,
+        string strongest,
+        float alpha,
+        Action<bool> show,
+        string tag
+    )
     {
-        float twice = 0f;
-        for (int i = 0; i < p.Length; i++)
+        if (WidgetPixels.Refusal(strongest, alpha, 1f, int.MaxValue) is { } faint)
         {
-            var a = p[i];
-            var b = p[(i + 1) % p.Length];
-            twice += a.x * b.y - b.x * a.y;
+            RecordOnly($"'{what}' not proved in the eye's pixels: {faint}");
+            yield break;
         }
-        return Mathf.Abs(twice) * 0.5f;
+        var rig = VRRig.Instance;
+        var display = XRRuntimeInfo.Display;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (cam == null || display == null || display.GetRenderPassCount() == 0)
+        {
+            Fail("no head camera or XR display to read an eye from");
+            yield break;
+        }
+        int passes = display.GetRenderPassCount();
+        var on = new EyeImages(passes);
+        var off = new EyeImages(passes);
+        var again = new EyeImages(passes);
+        bool drawn = !SelfTestFeature.Undrawn;
+        float timeScale = Time.timeScale;
+        // Guard's Unwind only disposes a cut-off step, so the restores must sit in finally.
+        try
+        {
+            Time.timeScale = 0f;
+            // No physics step moves a collider after its item now, and the prompt lives on the hover ray.
+            Physics.SyncTransforms();
+            show(drawn);
+            // A frame already under way may still hold the old image.
+            yield return null;
+            yield return ReadEyes(cam, display, on);
+            show(false);
+            yield return null;
+            yield return ReadEyes(cam, display, off);
+            show(drawn);
+            yield return null;
+            yield return ReadEyes(cam, display, again);
+        }
+        finally
+        {
+            show(true);
+            Time.timeScale = timeScale;
+        }
+        string problem = on.Problem ?? off.Problem ?? again.Problem;
+        if (problem != null)
+        {
+            Fail($"'{what}': {problem}");
+            yield break;
+        }
+        for (int eye = 0; eye < passes; eye++)
+        {
+            string label =
+                passes == 1 ? "both eyes"
+                : eye == 0 ? "left eye"
+                : "right eye";
+            var box = EyeBox(on, eye, points, out float inside);
+            if (WidgetPixels.Refusal(strongest, alpha, inside, box.Area) is { } why)
+            {
+                RecordOnly($"'{what}' not proved in the {label}: {why}");
+                continue;
+            }
+            bool proved = WidgetPixels.Drawn(
+                on.Pixels[eye],
+                off.Pixels[eye],
+                again.Pixels[eye],
+                on.Width,
+                box,
+                out float signal,
+                out float noise
+            );
+            string read = F(
+                $"hiding it changed {signal * 100f:0.0} % of its {box.Width}x{box.Height} px, the scene alone {noise * 100f:0.0} %"
+            );
+            if (proved)
+            {
+                stepExtras.Add($"pixels prove '{what}' in the {label}: {read}");
+                continue;
+            }
+            Fail($"'{what}' is not drawn in the {label}: {read}");
+            SaveEye(on, tag, eye);
+            SaveEye(off, tag + "-hidden", eye);
+            yield break;
+        }
+    }
+
+    /// <summary>The box round <paramref name="points"/> (world) in <paramref name="read"/>'s <paramref name="eye"/>,
+    /// through the matrices that eye rendered with; empty with a point behind it.</summary>
+    static PixelBox EyeBox(EyeImages read, int eye, List<Vector3> points, out float inside)
+    {
+        inside = 0f;
+        var toClip = read.Projections[eye] * read.Views[eye];
+        var flat = new List<System.Numerics.Vector2>(points.Count);
+        foreach (var p in points)
+        {
+            var clip = toClip * new Vector4(p.x, p.y, p.z, 1f);
+            if (clip.w <= 0f)
+                return default;
+            flat.Add(new System.Numerics.Vector2(clip.x / clip.w, clip.y / clip.w));
+        }
+        var view = read.Viewports[eye];
+        return WidgetPixels.Box(
+            flat,
+            view.x,
+            view.y,
+            view.width,
+            view.height,
+            read.Width,
+            read.Height,
+            ShotWriter.TopRowFirst,
+            out inside
+        );
     }
 
     /// <summary>Waits until <paramref name="root"/> stops changing. A modal fades in by Lerp (Zorro.UI.Modal/Modal.cs:80)

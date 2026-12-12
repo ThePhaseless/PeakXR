@@ -40,8 +40,21 @@ public static class SlotCover
         float depthMargin,
         Capsule[] occluders,
         int count
+    ) => Visible(eye, cell, cellRadius, depthMargin, occluders, count, out _);
+
+    /// <summary>As above; <paramref name="by"/> is the index of the occluder that hides most, the first one that covers
+    /// the cell whole, or -1 while the cell is drawn whole.</summary>
+    public static float Visible(
+        Vector3 eye,
+        Vector3 cell,
+        float cellRadius,
+        float depthMargin,
+        Capsule[] occluders,
+        int count,
+        out int by
     )
     {
+        by = -1;
         var toCell = cell - eye;
         float dc = toCell.Length();
         if (dc < 1e-4f)
@@ -49,7 +62,13 @@ public static class SlotCover
         var u = toCell / dc;
         float least = 1f;
         for (int i = 0; i < count && least > 0f; i++)
-            least = MathF.Min(least, One(eye, u, dc, cellRadius, depthMargin, occluders[i]));
+        {
+            float visible = One(eye, u, dc, cellRadius, depthMargin, occluders[i]);
+            if (visible >= least)
+                continue;
+            least = visible;
+            by = i;
+        }
         return least;
     }
 

@@ -176,8 +176,29 @@ internal sealed class SlotGhosts : MonoBehaviour
     /// 1 while nothing held is gathered or the slot is hidden.</summary>
     internal static float ItemCover(int i) =>
         Drawn(i) != null && instance.itemOccludes
-            ? instance.CellCover(BodyInventory.Instance, i, 1)
+            ? instance.CellCover(BodyInventory.Instance, i, 1, out _)
             : 1f;
+
+    /// <summary>Self-test: which occluder covers slot <paramref name="i"/> most, as <see cref="GatherOccluders"/> laid
+    /// them out.</summary>
+    internal static string CoveredBy(int i)
+    {
+        if (Drawn(i) == null)
+            return "nothing";
+        instance.CellCover(BodyInventory.Instance, i, instance.occluderCount, out int by);
+        int item = instance.itemOccludes ? 1 : 0;
+        if (by < item)
+            return by < 0 ? "nothing" : "the held item";
+        // Hand, forearm and upper arm per side; the hand alone with vanilla's ghost body.
+        int parts = (instance.occluderCount - item) / 2;
+        string part = ((by - item) % parts) switch
+        {
+            0 => "hand",
+            1 => "forearm",
+            _ => "upper arm",
+        };
+        return $"the {(by - item < parts ? "left" : "right")} {part}";
+    }
 
     /// <summary>Self-test: the held item's occluder last frame (its long axis ends and radius) and the eye it was
     /// tested from; false while none was gathered.</summary>
@@ -470,8 +491,9 @@ internal sealed class SlotGhosts : MonoBehaviour
     }
 
     /// <summary>Slot <paramref name="i"/>'s cover (Core <see cref="SlotCover"/>) against the first
-    /// <paramref name="count"/> occluders: its ring-sized face, with a catch radius of depth margin.</summary>
-    private float CellCover(BodyInventory inv, int i, int count)
+    /// <paramref name="count"/> occluders: its ring-sized face, with a catch radius of depth margin.
+    /// <paramref name="by"/> is the occluder that hides most, -1 for none.</summary>
+    private float CellCover(BodyInventory inv, int i, int count, out int by)
     {
         float r = inv.Slot(i).Radius * transform.lossyScale.x;
         return SlotCover.Visible(
@@ -480,7 +502,8 @@ internal sealed class SlotGhosts : MonoBehaviour
             r * SlotCell.RingSize,
             r,
             occluders,
-            count
+            count,
+            out by
         );
     }
 
@@ -705,7 +728,7 @@ internal sealed class SlotGhosts : MonoBehaviour
             // Faded where a drawn arm or the held item is in front, since the cell skips the depth test. Not the slot a
             // hand is in or the stow target (OnTop's hand-UI rule): those cues are about that hand. A hand reaching
             // into a neighbour sits within the depth margin of a catch radius, so it fades nothing either.
-            cover = hovered || i == at ? 1f : CellCover(inv, i, occluderCount);
+            cover = hovered || i == at ? 1f : CellCover(inv, i, occluderCount, out _);
         }
         covers[i] = cover;
 

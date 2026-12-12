@@ -450,8 +450,9 @@ internal sealed partial class SelfTestRunner
             string first = AffordanceRuntime.LabelText;
             bool marked = FirstRefusalLabel.Seen(AffordanceRuntime.Seen, reason);
             var shownLabel = AffordanceRuntime.Label;
+            // Faded in (DenyFade.In), and early in its 1.1 s at full: the fade runs on real time, held time or not.
+            yield return WaitFor(() => shownLabel.color.a >= 0.99f, 0.5f);
             yield return DrawnOrRecordOnly(
-                RootCanvasOf(shownLabel),
                 shownLabel != null ? shownLabel.rectTransform : null,
                 "vr-220-first-label-eye"
             );

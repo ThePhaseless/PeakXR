@@ -104,6 +104,7 @@ public static class SelfTestIds
         "vr.02c-title-drawn",
         "vr.134-title-credits",
         "vr.137-beam-on-panel",
+        "vr.138-title-touch",
         "vr.03-canvases",
         "vr.04-settings-panel",
         "vr.05-loading-space",

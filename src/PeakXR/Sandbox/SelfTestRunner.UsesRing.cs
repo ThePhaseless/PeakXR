@@ -13,15 +13,33 @@ namespace PeakXR.Sandbox;
 /// <summary>ui.07: an item's fuel and uses drawn as rings in VR (#256).</summary>
 internal sealed partial class SelfTestRunner
 {
+    /// <summary><see cref="BeltContrast"/> with the hands aside (as vr.634's rest case): the hand steps' resting
+    /// forearms lie over the outer cells, which fade there and went unread (#337).</summary>
+    IEnumerator BeltContrastAside(List<string> fails, List<string> notes)
+    {
+        yield return HandsAside();
+        yield return WaitFor(
+            () =>
+            {
+                for (int i = 0; i < BodySlotLayout.MaxHotbar; i++)
+                    if (SlotGhosts.Cover(i) < 1f)
+                        return false;
+                return true;
+            },
+            2f
+        );
+        BeltContrast(fails, notes);
+    }
+
     /// <summary>The belt as drawn reads on bright sand at least as well as before the game's look: each game cell's
     /// outline against its backing (colours read back from the materials, Core <see cref="SlotCell"/>) and the uses
     /// rings' dark edge against white, and no cell's corners cross its uses ring's band. The alphas are judged without
     /// the cover fade (<see cref="SlotGhosts.Cover"/>), which is about a hand in front, not the cell's look. Adds a
-    /// note, and a fail for each slot or edge that does not.</summary>
+    /// note, and a fail for each slot or edge that does not read, for a cell not drawn and for one a hand, arm or held
+    /// item covers (only a note in hold mode, where the hands are a person's).</summary>
     static void BeltContrast(List<string> fails, List<string> notes)
     {
         float old = SlotCell.OldRingContrast(SlotCell.BrightGround);
-        int cells = 0;
         for (int i = 0; i < BodySlotLayout.MaxHotbar; i++)
         {
             if (SlotGhosts.CellCrossesUses(i, out float reach, out float hole))
@@ -31,15 +49,21 @@ internal sealed partial class SelfTestRunner
                     )
                 );
             if (!SlotGhosts.CellDrawn(i, out var frame, out var backing))
+            {
+                fails.Add($"belt cell {i} not drawn as the game cell: contrast not checked");
                 continue;
+            }
             float cover = SlotGhosts.Cover(i);
             // Below the floor the material's alpha can lag the cover (Pose skips a colour change under ~1e-5).
             if (cover < BeltCoveredMax)
             {
-                notes.Add($"cell {i}: covered by a hand, arm or held item, contrast not checked");
+                (SelfTestFeature.Hold ? notes : fails).Add(
+                    F(
+                        $"belt cell {i} covered by {SlotGhosts.CoveredBy(i)} (cover {cover:0.00}): contrast not checked"
+                    )
+                );
                 continue;
             }
-            cells++;
             float outline = frame.a / cover;
             float under = backing.a / cover;
             float ratio = SlotCell.StrokeContrast(
@@ -60,8 +84,6 @@ internal sealed partial class SelfTestRunner
                     )
                 );
         }
-        if (cells == 0)
-            notes.Add("no game cell drawn on the belt: cell contrast not checked");
         var edge = UI.Common.UsesRingView.DrawnEdge;
         float edgeRatio = Contrast.Ratio(
             Contrast.Luminance(new System.Numerics.Vector3(edge.r, edge.g, edge.b)),
@@ -235,7 +257,7 @@ internal sealed partial class SelfTestRunner
                     fails.Add($"slot {game}'s ring reaches its neighbour's");
                 last = ghost;
             }
-            BeltContrast(fails, notes);
+            yield return BeltContrastAside(fails, notes);
             var middle = SlotGhosts.Drawn(1);
             if (middle != null)
                 yield return ShotAt("ui-07-belt", middle.position);

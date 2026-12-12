@@ -58,6 +58,14 @@ public sealed class SelfTestFeature : Feature
         }
     }
 
+    /// <summary>Seeds the fault the UI steps' pixel proofs are there for: each proved element keeps its place, alpha and
+    /// text but never reaches the eye (<see cref="SelfTestRunner.DrawnOrRecordOnly"/>), so every step with a proof must
+    /// fail.</summary>
+    public const string UndrawnFlag = "-peakxr-selftest-undrawn";
+
+    internal static bool Undrawn =>
+        Array.IndexOf(Environment.GetCommandLineArgs(), UndrawnFlag) >= 0;
+
     public override string Id => "sandbox.selftest";
 
     // After sandbox (Order 0), which it drives.

@@ -90,7 +90,7 @@ public static class DrawnPixels
         return count;
     }
 
-    private static bool Moved(byte[] a, byte[] b, int i) =>
+    internal static bool Moved(byte[] a, byte[] b, int i) =>
         Math.Abs(a[i] - b[i]) >= ChannelStep
         || Math.Abs(a[i + 1] - b[i + 1]) >= ChannelStep
         || Math.Abs(a[i + 2] - b[i + 2]) >= ChannelStep;
