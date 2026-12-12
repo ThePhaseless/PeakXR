@@ -22,7 +22,7 @@ internal sealed partial class SelfTestRunner
     {
         // ---- WP6 slice A: ping and voice
         yield return HandStep("vr.110-ping", 25f, PingAimStep());
-        yield return HandStep("vr.111-ping-refused", 40f, PingRefusedStep());
+        yield return Restoring("vr.111-ping-refused", 40f, PingRefusedStep());
         yield return HandStep("vr.112-ptt", 25f, PushToTalkStep());
         yield return HandStep("vr.444-talk-fist-no-interact", 20f, TalkFistNoInteractStep());
         yield return HandStep("vr.113-mute", 25f, PalmMuteStep());
@@ -807,10 +807,15 @@ internal sealed partial class SelfTestRunner
                 $"preview {markHow} {off:0.00} m from the aim, ping marker {landed:0.00} m; {feel}; {drawn}";
     }
 
+    /// <summary>The ping cooldown (s) vr.111 gives a pinger that has less: the second tap comes about 0.4 s after the
+    /// first ping, so a slow frame still lands inside it.</summary>
+    const float TestPingCooldown = 2f;
+
     /// <summary>
     /// vr.111: pings the game drops silently get a cue. The sky (TryGetPingHit misses, PointPinger.cs:68) gives NoWall
-    /// at the ray end (ring, no tint); a second ping inside <c>PointPinger.coolDown</c> (a prefab value, read here)
-    /// gives the TooSoon buzz. Both are button taps from the layout's ping hand.
+    /// at the ray end (ring, no tint); a second ping inside <c>PointPinger.coolDown</c> gives the TooSoon buzz and
+    /// sends nothing. Both are button taps from the layout's ping hand. shortcut: the prefab's cooldown is 0, so the
+    /// step raises this pinger's to <see cref="TestPingCooldown"/> for the second part and puts it back (#330).
     /// </summary>
     IEnumerator PingRefusedStep()
     {
@@ -869,22 +874,44 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
             yield break;
+        // The prefab's coolDown is 0 (vr43), so no player meets TooSoon on this game build: the step gives this pinger
+        // one, read by the game (PointPinger.cs:24) and by PingInput alike.
+        float coolDown = pinger.coolDown;
+        if (coolDown < TestPingCooldown)
+        {
+            OnRestore(() =>
+            {
+                if (pinger != null)
+                    pinger.coolDown = coolDown;
+            });
+            pinger.coolDown = TestPingCooldown;
+        }
         Affordance.ResetGate();
         mark = CueMark();
+        float sent = PingInput.LastPinged(pinger);
         yield return ButtonAim(left, ground, 0.15f);
-        // The prefab's coolDown is 0 (vr43), so no player meets TooSoon and this branch normally does not run.
-        if (Time.time - PingInput.LastPinged(pinger) >= pinger.coolDown)
-            notes.Add(
-                $"TooSoon not tested: PointPinger.coolDown {pinger.coolDown:0.00} s, a second ping at once goes out"
-            );
-        else
+        yield return ButtonTap(left, ground);
+        float tapped = Time.time - sent;
+        yield return ExpectBuzz(left, DenyReason.TooSoon, mark);
+        if (PingInput.LastPinged(pinger) != sent)
+            Fail("a second ping went out inside the cooldown");
+        if (!stepOk)
         {
-            yield return ButtonTap(left, ground);
-            yield return ExpectBuzz(left, DenyReason.TooSoon, mark);
-            if (!stepOk)
-                yield break;
-            notes.Add($"cooldown {pinger.coolDown:0.00} s: " + cueNote);
+            failNote += F(
+                $"; second tap over {tapped:0.00} s after the first ping, cooldown {pinger.coolDown:0.00} s"
+            );
+            yield break;
         }
+        notes.Add(
+            F($"cooldown {pinger.coolDown:0.00} s")
+                + (
+                    coolDown < TestPingCooldown
+                        ? F($" (shortcut: the game's is {coolDown:0.00} s)")
+                        : ""
+                )
+                + ": "
+                + cueNote
+        );
         Script(left).SecondaryTouch = false;
         stepNote = string.Join("; ", notes);
     }
