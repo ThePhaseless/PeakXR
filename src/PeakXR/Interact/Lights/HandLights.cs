@@ -169,10 +169,9 @@ internal static class HandLights
         // A flare is struck at its tip, not its middle.
         var point = wick != null ? wick.position : HeldItemPoints.Tip(held);
         float distance = Vector3.Distance(handTransform.position, point);
-        var velocity =
-            rig.Origin != null ? rig.Origin.TransformVector(hand.Velocity) : hand.Velocity;
         Strike.MinSpeed = cfg.StrikeSpeed;
-        if (!Strike.Update(distance, velocity.magnitude))
+        // The strike's speed is the player's own, in real m/s, at every world scale.
+        if (!Strike.Update(distance, hand.Velocity.magnitude))
             return;
 
         // Hold primary use through the item's own hold time (Candle.cs:114 sets it per frame), then release.
