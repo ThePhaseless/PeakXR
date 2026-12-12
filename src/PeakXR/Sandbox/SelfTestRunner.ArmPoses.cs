@@ -90,6 +90,7 @@ internal sealed partial class SelfTestRunner
         public float Torso;
         public float Head;
         public float HeadUpper;
+        public float HeadWrist;
 
         /// <summary>A frame found no torso capsule, or no head capsule: the clause fails instead of passing.</summary>
         public bool NoTorso;
@@ -870,6 +871,7 @@ internal sealed partial class SelfTestRunner
         float torsoDepth = float.NegativeInfinity;
         float headFore = float.NegativeInfinity;
         float headUpper = float.NegativeInfinity;
+        float headWrist = float.NegativeInfinity;
         int torsoShapes = 0;
         bool headShape = false;
         for (int k = 0; k < armShapeCount; k++)
@@ -894,6 +896,10 @@ internal sealed partial class SelfTestRunner
                 headShape = true;
                 headFore = Mathf.Max(headFore, foreDepth);
                 headUpper = Mathf.Max(headUpper, upperDepth);
+                headWrist = Mathf.Max(
+                    headWrist,
+                    BodyClearance.CapsuleDepth(wrist.N(), wrist.N(), shape.A, shape.B, shape.Radius)
+                );
             }
             else
             {
@@ -925,6 +931,7 @@ internal sealed partial class SelfTestRunner
         s.Torso = Mathf.Max(first ? float.NegativeInfinity : s.Torso, torsoDepth);
         s.Head = Mathf.Max(first ? float.NegativeInfinity : s.Head, headFore);
         s.HeadUpper = Mathf.Max(first ? float.NegativeInfinity : s.HeadUpper, headUpper);
+        s.HeadWrist = Mathf.Max(first ? float.NegativeInfinity : s.HeadWrist, headWrist);
 
         // arm-geom: the last frame in the body's axes from the shoulders' middle.
         s.GeomShoulder = frame.InverseTransformDirection(shoulder - between);
@@ -1115,13 +1122,18 @@ internal sealed partial class SelfTestRunner
             fails
         );
         // The forearm only: the upper arm passes the scout's oversized head by design (ArmsPastHead) and is logged.
-        // A held hand is not moved out of the body yet (a #199 follow-up), so a held arm in the head fails.
+        // An item held overhead stays on its controller, so its straight arm passes the head too (the maintainer's
+        // choice, #199): there only the wrist has to come out clear.
+        bool pastHead = held && name.StartsWith("overhead", System.StringComparison.Ordinal);
         ArmClause(
             id,
             name + ".in-head",
-            !s.NoHead && s.Head <= ArmPoseJudge.MaxDepth,
-            s.NoHead
-                ? "no rig capsule found under Head"
+            !s.NoHead && (pastHead ? s.HeadWrist : s.Head) <= ArmPoseJudge.MaxDepth,
+            s.NoHead ? "no rig capsule found under Head"
+                : pastHead
+                    ? F(
+                        $"wrist {s.HeadWrist:0.000} m (forearm {s.Head:0.000} m, upper arm {s.HeadUpper:0.000} m, not judged)"
+                    )
                 : F($"forearm {s.Head:0.000} m (upper arm {s.HeadUpper:0.000} m, not judged)"),
             F($"{ArmPoseJudge.MaxDepth:0.00} m"),
             fails
