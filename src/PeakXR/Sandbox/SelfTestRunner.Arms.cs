@@ -55,6 +55,8 @@ internal sealed partial class SelfTestRunner
         public float ShoulderToTarget;
         public Vector3 Bend;
         public float Follow;
+        public float Deflect;
+        public float DeflectAngle;
         public int Count;
     }
 
@@ -545,7 +547,7 @@ internal sealed partial class SelfTestRunner
         float follow = s.Follow / s.Count;
         notes.Add(
             F(
-                $"{name}: target-hand {error:0.000} m, max stretch x{s.MaxStretch:0.00}, arm {follow:0} deg off its controller"
+                $"{name}: target-hand {error:0.000} m, max stretch x{s.MaxStretch:0.00}, arm {follow:0} deg off its controller, deflected {s.Deflect / s.Count:0.000} m out of the body ({s.DeflectAngle / s.Count:0} deg at the shoulder)"
             )
         );
         if (error > MaxIdleTargetError && c.data.currentItem == null)
@@ -690,6 +692,7 @@ internal sealed partial class SelfTestRunner
         yield return ShotAt("vr.33-ragdoll-arms-after", HandsMid());
         bool idle = VRInput.TestOverride == IdleHands;
         notes.Add(idle ? "idle hands" : "live controllers, arms not judged");
+        notes.Add(ScaleNote());
         JudgeArm(c, "L", true, left, idle, fails, notes);
         JudgeArm(c, "R", false, right, idle, fails, notes);
         yield return JudgeReaches(c, driver, fails, notes);
@@ -1186,6 +1189,10 @@ internal sealed partial class SelfTestRunner
         var controller = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
         if (controller != null)
             s.Follow += Vector3.Angle(h - a, controller.position - a);
+        // The body clearance's turn out of the head or torso (BodyClearance.Deflect), part of the hand target (#315).
+        var deflect = driver.DeflectionShift(left);
+        s.Deflect += deflect.magnitude;
+        s.DeflectAngle += Vector3.Angle(target - a, target - deflect - a);
     }
 
     static void JudgeArm(
