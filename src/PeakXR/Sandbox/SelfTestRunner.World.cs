@@ -3623,8 +3623,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.90: both open palms laid on the soul pillar (ScoutmasterSoulPillar.cs:51-106) start its 2 s hold
     /// with the progress ramp on both hands; taking them off cancels before it breaks. Nadir only
-    /// (<see cref="NadirStep"/>). Its collider is the orb on top of the statue, 0.85 m in radius and 2.5 m over the
-    /// floor at its lowest, so the body stands on the floor where the eye is nearest it, and the palms go up to it.
+    /// (<see cref="NadirStep"/>). The game's collider is the orb 2.5 m over the floor, past any reach, so the palms go
+    /// on the statue that carries it (<see cref="WorldHolds.PillarStone"/>, #348): at chest height, and as low as a
+    /// seated player's hands come. First they face it from 0.15 m off, inside its bounds, where nothing may start.
     /// </summary>
     IEnumerator PillarStep()
     {
@@ -3636,47 +3637,111 @@ internal sealed partial class SelfTestRunner
         var pillar = InNadir<ScoutmasterSoulPillar>();
         if (pillar == null)
             yield break;
-        var col =
-            pillar.colliderToDisable != null
-                ? pillar.colliderToDisable
-                : pillar.GetComponentInChildren<Collider>();
-        float eyeHeight = VRRig.Instance.Head.position.y - Feet(Character.localCharacter).y;
-        if (!StandNearest(col, eyeHeight, out var stand))
+        var stone = WorldHolds.PillarStone(pillar);
+        if (stone == null)
         {
-            SetupFailed("no standing room on the floor within 2 m of the soul pillar's orb");
+            Fail("no statue collider beside the soul pillar's orb: a player can reach nothing");
+            yield break;
+        }
+        float eyeHeight = VRRig.Instance.Head.position.y - Feet(Character.localCharacter).y;
+        if (!StandAtStone(stone, eyeHeight, out var stand, out var face))
+        {
+            SetupFailed("no floor spot by the soul pillar with room and stone ahead of both palms");
             yield break;
         }
         yield return WarpTo(stand);
-        yield return TurnToward(col.bounds.center, "pillar");
-        yield return PressPalms(col, pillar);
+        yield return TurnToward(face, "pillar");
+        var holds = new float[2];
+        yield return PressPalms(stone, pillar, PalmDrops[0], 0.15f, null);
+        for (int i = 0; i < PalmDrops.Length && stepOk; i++)
+        {
+            int at = i;
+            yield return PressPalms(stone, pillar, PalmDrops[i], -0.02f, p => holds[at] = p);
+        }
+        if (stepOk)
+            stepNote = F(
+                $"on {stone.name}: hold {holds[0]:0.00} from palms {PalmDrops[0]:0.00} m under the eye, {holds[1]:0.00} from {PalmDrops[1]:0.00} m under it, none from 0.15 m off it; {cueNote}"
+            );
     }
 
-    /// <summary>The floor spot within 2 m of <paramref name="col"/> with room for the body whose eye is nearest its
-    /// surface.</summary>
-    static bool StandNearest(Collider col, float eyeHeight, out Vector3 stand)
+    /// <summary>How far under the eye vr.90 lays its palms: a chest height, then about the height of a seated player's
+    /// chest over the same floor.</summary>
+    static readonly float[] PalmDrops = { 0.35f, 0.55f };
+
+    /// <summary>Half the gap between vr.90's palms.</summary>
+    const float PalmSide = 0.15f;
+
+    /// <summary>The floor spot around <paramref name="stone"/> with room for the body whose farthest palm, over both
+    /// hands and <see cref="PalmDrops"/>, is nearest the eye; <paramref name="face"/> is a point far
+    /// ahead through it, to turn to.</summary>
+    static bool StandAtStone(Collider stone, float eyeHeight, out Vector3 stand, out Vector3 face)
     {
-        var centre = col.bounds.center;
+        var bounds = stone.bounds;
+        float range = bounds.size.magnitude;
         float best = float.MaxValue;
-        stand = centre;
-        for (float d = 0.5f; d <= 2f; d += 0.1f)
+        stand = face = bounds.center;
         for (int yaw = 0; yaw < 360; yaw += 15)
         {
-            var at = centre + Quaternion.Euler(0f, yaw, 0f) * Vector3.forward * d;
-            if (
-                !Terrain(at + Vector3.up * 3f, Vector3.down, 8f, out var ground)
-                || ground.normal.y < 0.9f
-                || !StandingRoom(ground.point)
-            )
-                continue;
-            var eye = ground.point + Vector3.up * eyeHeight;
-            float gap = Vector3.Distance(eye, WorldHolds.Surface(col, eye));
-            if (gap < best)
+            var ahead = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            for (float d = 0.5f; d <= range; d += 0.1f)
             {
-                best = gap;
+                if (
+                    !Terrain(
+                        new Vector3(bounds.center.x, bounds.max.y, bounds.center.z) - ahead * d,
+                        Vector3.down,
+                        bounds.size.y + 2f,
+                        out var ground
+                    )
+                    || ground.normal.y < 0.9f
+                    || !StandingRoom(ground.point)
+                )
+                    continue;
+                var eye = ground.point + Vector3.up * eyeHeight;
+                float far = 0f;
+                foreach (float drop in PalmDrops)
+                {
+                    far = Mathf.Max(far, PalmSpotDistance(stone, eye, ahead, true, drop));
+                    far = Mathf.Max(far, PalmSpotDistance(stone, eye, ahead, false, drop));
+                }
+                if (far >= best)
+                    continue;
+                best = far;
                 stand = ground.point;
+                face = eye + ahead * 10f;
             }
         }
-        return best < float.MaxValue;
+        return best < MaxHandFromEye - 0.1f;
+    }
+
+    static float PalmSpotDistance(
+        Collider stone,
+        Vector3 eye,
+        Vector3 ahead,
+        bool left,
+        float drop
+    ) =>
+        PalmSpot(stone, eye, ahead, left, drop, out var spot)
+            ? Vector3.Distance(eye, spot.point)
+            : float.MaxValue;
+
+    /// <summary>Where a palm reaching straight <paramref name="ahead"/> from beside the body meets
+    /// <paramref name="stone"/>, its face within 45 degrees of level toward the player.</summary>
+    static bool PalmSpot(
+        Collider stone,
+        Vector3 eye,
+        Vector3 ahead,
+        bool left,
+        float drop,
+        out RaycastHit spot
+    )
+    {
+        var side = Vector3.Cross(Vector3.up, ahead) * (left ? -PalmSide : PalmSide);
+        return stone.Raycast(
+                new Ray(eye + Vector3.down * drop + side, ahead),
+                out spot,
+                MaxHandFromEye
+            )
+            && Vector3.Dot(-ahead, spot.normal) > 0.7f;
     }
 
     /// <summary>The active <typeparamref name="T"/> once the run is in the Nadir; null after a <see cref="SetupFailed"/>
@@ -3696,34 +3761,56 @@ internal sealed partial class SelfTestRunner
         return null;
     }
 
-    /// <summary>Both scripted hands open, palms flat on the points of <paramref name="col"/> nearest the eye, a
-    /// shoulder apart, until the game's hold on <paramref name="target"/> passes 0.3; then they come off. A hold that
-    /// starts only with the hands past a player's reach (<see cref="OverReach"/>) fails: nobody could make it.</summary>
-    IEnumerator PressPalms(Collider col, IInteractible target)
+    /// <summary>Both scripted hands open, palms square to <paramref name="stone"/> straight ahead,
+    /// <paramref name="drop"/> metres under the eye and <paramref name="gap"/> off it (negative: pressed in), until the
+    /// game's hold on <paramref name="target"/> passes 0.3; then they come off. A null <paramref name="held"/> expects
+    /// no hold at all. Palms past a player's reach (<see cref="OverReach"/>) fail either way.</summary>
+    IEnumerator PressPalms(
+        Collider stone,
+        IInteractible target,
+        float drop,
+        float gap,
+        Action<float> held
+    )
     {
         var rig = VRRig.Instance;
         // Tracking space, carried into the world for the collider (as LayPalm, issue #4).
-        HeadFrame(out var eye, out _, out var right);
+        HeadFrame(out var track, out var trackAhead, out _);
+        var eye = rig.Origin.TransformPoint(track);
+        var ahead = rig.Origin.TransformDirection(trackAhead);
         var interaction = Interaction.instance;
         float mark = CueMark();
-        string far = null;
         for (int h = 0; h < 2; h++)
         {
             bool left = h == 0;
-            var probe = rig.Origin.TransformPoint(eye + (left ? -right : right) * 0.2f);
-            var surface = WorldHolds.Surface(col, probe);
-            var into = (surface - probe).normalized;
+            if (!PalmSpot(stone, eye, ahead, left, drop, out var spot))
+            {
+                SetupFailed(
+                    F(
+                        $"no {stone.name} ahead of the {(left ? "left" : "right")} palm {drop:0.00} m under the eye after the warp"
+                    )
+                );
+                yield break;
+            }
+            var into = -spot.normal;
             // Palm normal: +X of the left grip pose, -X of the right (GripFrame.Palm).
             var x = left ? into : -into;
             var fingers = Vector3.Cross(x, Vector3.up).normalized;
-            var world = HandLook(fingers, Vector3.Cross(fingers, x));
             Script(left).Grip = 0f;
-            HoldTurn(left, Quaternion.Inverse(rig.Origin.rotation) * world);
-            yield return MoveTo(left, () => surface - into * 0.02f, 0.4f);
-            far ??= OverReach(left);
+            HoldTurn(
+                left,
+                Quaternion.Inverse(rig.Origin.rotation)
+                    * HandLook(fingers, Vector3.Cross(fingers, x))
+            );
+            yield return MoveTo(left, () => spot.point - into * gap, 0.4f);
+            if (OverReach(left) is { } far)
+            {
+                Fail(far);
+                yield break;
+            }
         }
         float progress = 0f;
-        float end = Now + 2f;
+        float end = Now + (held == null ? 1f : 2f);
         while (Now < end && progress < 0.3f)
         {
             if (interaction != null && ReferenceEquals(interaction.currentHeldInteractible, target))
@@ -3735,27 +3822,30 @@ internal sealed partial class SelfTestRunner
         FreeTurn(false);
         SetHand(true, back - forward * 0.1f + Vector3.down * 0.4f);
         SetHand(false, back - forward * 0.1f + Vector3.down * 0.4f);
+        // The contact's exit and the game's cancel, before the next palms.
+        yield return Wait(0.5f);
+        if (held == null)
+        {
+            if (progress > 0f)
+                Fail(
+                    F($"the hold ran to {progress:0.00} from palms {gap:0.00} m off {stone.name}")
+                );
+            yield break;
+        }
         if (progress <= 0f)
         {
-            Fail("palms on it did not start the hold" + (far != null ? "; " + far : ""));
+            Fail(F($"palms on {stone.name} {drop:0.00} m under the eye did not start the hold"));
             yield break;
         }
-        if (far != null)
-        {
-            Fail(
-                F($"the hold ran to {progress:0.00}, but from palms no player can lay there: {far}")
-            );
-            yield break;
-        }
-        yield return ExpectFeel(true, CueFeel.Progress, mark, within: 0f);
-        if (stepOk)
-            stepNote = $"hold {progress:0.00}; {cueNote}";
+        held(progress);
+        yield return ExpectFeelBoth(CueFeel.Progress, mark, within: 0f);
     }
 
     /// <summary>vr.91: a hand pushed into the Nadir's summit portal (Peak/PeakGatePortal.cs:28-128) runs its hold with
     /// the progress ramp and ui.runflow's fade; pulled out at 0.3, the hold cancels and the run goes on. Nadir only
-    /// (<see cref="NadirStep"/>). The gate is solid, 13 m tall and 1.2 m thick: the body stands an arm's length before
-    /// its face, and the hand goes in at chest height, not at its middle 5 m up.</summary>
+    /// (<see cref="NadirStep"/>). The gate is solid, 13 m tall from under the floor and 1.2 m thick, a convex mesh, so
+    /// it is in reach at any hand height (#348): the body stands before its face, and the hand goes in at chest height,
+    /// not at its middle 5 m up. From 0.55 m back the settled eye once left the hand 1.09 m to go (b60).</summary>
     IEnumerator PortalStep()
     {
         if (!Setting("Interaction", "HandIntoPortal", true))
@@ -3766,10 +3856,9 @@ internal sealed partial class SelfTestRunner
         var portal = InNadir<PeakGatePortal>();
         if (portal == null)
             yield break;
-        // The gate's bounds, as WorldHolds reads its concave mesh (WorldHolds.Surface).
         var gate = portal.GetComponentInChildren<Collider>().bounds;
         var back = Flat(Character.localCharacter.Center - gate.center);
-        var stand = gate.ClosestPoint(gate.center + back * gate.extents.magnitude) + back * 0.55f;
+        var stand = gate.ClosestPoint(gate.center + back * gate.extents.magnitude) + back * 0.4f;
         stand.y = gate.min.y + 1f;
         yield return WarpTo(stand);
         yield return TurnToward(gate.center, "portal");

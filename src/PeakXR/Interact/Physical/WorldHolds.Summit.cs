@@ -23,7 +23,9 @@ namespace PeakXR.Interact.Physical;
 /// same hold (interact.physical's hand-aimed interact). Pointing at it with an amulet shows the socket it fills
 /// (a teal coaching ring); a full altar is refused as the hold starts; a pointed grip without an amulet gets
 /// CantUse.</item>
-/// <item>Soul pillar (WS-W15): both open palms laid on it hold interact (2 s, ScoutmasterSoulPillar.cs:94).</item>
+/// <item>Soul pillar (WS-W15): both open palms laid on it hold interact (2 s, ScoutmasterSoulPillar.cs:94). The
+/// game's collider is only the orb, 2.5 m over the floor at its lowest, so the statue that carries it counts too
+/// (<see cref="PillarStone"/>, #348).</item>
 /// <item>Summit portal (WS-W16): a hand pushed into it holds interact (2 s, Peak/PeakGatePortal.cs:71); pulling it
 /// out is the vanilla cancel, and run flow's fade follows the hold.</item>
 /// </list>
@@ -48,7 +50,7 @@ internal static partial class WorldHolds
     /// <summary>Amulet this near any socket of a full altar is refused.</summary>
     private const float AltarNearReach = 0.35f;
 
-    /// <summary>Palm to pillar surface.</summary>
+    /// <summary>Palm to the surface of the pillar's orb or its statue.</summary>
     private const float PalmReach = 0.05f;
 
     /// <summary>Hand to portal surface (inside counts as 0).</summary>
@@ -92,6 +94,7 @@ internal static partial class WorldHolds
     private static Collider portalCollider;
     private static ScoutmasterSoulPillar pillar;
     private static Collider pillarCollider;
+    private static Collider pillarStone;
     private static float nextPillarLook;
 
     /// <summary>The socket the held amulet is headed for, -1 when none; for the self-test (vr.89b).</summary>
@@ -389,6 +392,12 @@ internal static partial class WorldHolds
                 pillar == null ? null
                 : pillar.colliderToDisable != null ? pillar.colliderToDisable
                 : pillar.GetComponentInChildren<Collider>();
+            pillarStone = pillar == null ? null : PillarStone(pillar);
+            if (pillar != null)
+                Plugin.Log.LogInfo(
+                    $"[interact.world] soul pillar found: orb {(pillarCollider != null ? pillarCollider.name : "none")}, "
+                        + $"statue under it {(pillarStone != null ? pillarStone.name : "none, only the orb takes palms")}"
+                );
         }
         var rig = VRRig.Instance;
         bool both =
@@ -405,7 +414,46 @@ internal static partial class WorldHolds
         HeldProgress(false, pillar);
     }
 
-    /// <summary>An open, empty hand laid on the pillar, palm toward it (<see cref="PalmContact"/>).</summary>
+    /// <summary>The statue that carries the soul pillar's orb: the solid, unmoving collider beside the pillar's own
+    /// under their shared parent (level data: <c>Soul Statue/Hand Statue</c>, a concave mesh from the floor up to the
+    /// orb, next to <c>Soul Statue/Interactable</c>). The orb's glass shards are off until it breaks and have
+    /// rigidbodies. Null when the level has none.</summary>
+    internal static Collider PillarStone(ScoutmasterSoulPillar pillar)
+    {
+        var parent = pillar.transform.parent;
+        if (parent == null)
+            return null;
+        foreach (var col in parent.GetComponentsInChildren<Collider>())
+        {
+            if (
+                col.enabled
+                && !col.isTrigger
+                && col.attachedRigidbody == null
+                && !col.transform.IsChildOf(pillar.transform)
+            )
+                return col;
+        }
+        return null;
+    }
+
+    /// <summary>The palm of a hand at <paramref name="hand"/> lies on <paramref name="stone"/>. Read off a ray along
+    /// the palm, because a concave mesh has no nearest-point query and its bounds take in the open air beside the
+    /// statue.</summary>
+    internal static bool PalmOnStone(Collider stone, Vector3 hand, Vector3 palm) =>
+        stone.Raycast(
+            new Ray(hand - palm * PalmContact.PressIn, palm),
+            out var hit,
+            PalmContact.PressIn + PalmReach / PalmContact.MinFacing
+        )
+        && PalmContact.Ahead(
+            palm.N(),
+            hit.normal.N(),
+            hit.distance - PalmContact.PressIn,
+            PalmReach
+        );
+
+    /// <summary>An open, empty hand laid on the pillar's orb or its statue, palm toward it
+    /// (<see cref="PalmContact"/>).</summary>
     private static bool PalmOn(Character c, VRRig rig, bool left)
     {
         ref var state = ref VRInput.Hand(left);
@@ -417,11 +465,11 @@ internal static partial class WorldHolds
         // Palm normal: +X of the left grip pose, -X of the right (GripFrame.Palm).
         var palm = left ? t.right : -t.right;
         return PalmContact.On(
-            palm.N(),
-            t.position.N(),
-            Surface(pillarCollider, t.position).N(),
-            PalmReach
-        );
+                palm.N(),
+                t.position.N(),
+                Surface(pillarCollider, t.position).N(),
+                PalmReach
+            ) || (pillarStone != null && PalmOnStone(pillarStone, t.position, palm));
     }
 
     private static void TickPortal(bool on)
