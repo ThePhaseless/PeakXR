@@ -228,7 +228,7 @@ internal sealed partial class SelfTestRunner
         return null;
     }
 
-    IEnumerator TitleStageCheck()
+    IEnumerator TitleStageCheck(string shot = "vr-02-title")
     {
         bool onBeach = Setting("UI", "TitleOnBeach", true);
         Canvas root = null;
@@ -275,7 +275,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             if (!stepOk)
             {
-                yield return Shot("vr-02-title");
+                yield return Shot(shot);
                 yield break;
             }
             float nearest = stage.Depth.NearestButton(stage.Eye);
@@ -299,7 +299,7 @@ internal sealed partial class SelfTestRunner
             notes.Add(TitleButtonsReadable(stage.Eye, reach + 0.25f, fails));
         }
         Conclude(fails, notes);
-        yield return Shot("vr-02-title");
+        yield return Shot(shot);
     }
 
     /// <summary>How long the title's intro may take to show its buttons once the page is up: it waits for Photon
