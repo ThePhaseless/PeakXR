@@ -347,8 +347,8 @@ internal sealed partial class SelfTestRunner
         foreach (var g in shown)
             if (strongest == null || Alpha(g) > Alpha(strongest))
                 strongest = g;
-        // Culled renderers: nothing in the product reads or writes that outside a RectMask2D, unlike the alpha (the
-        // prompt rewrites it each frame) and the active state.
+        // Through cull, which only a RectMask2D writes and only raycasts and the poke read: the prompt rewrites its
+        // alpha each frame, and the labels' own state hangs on what is active.
         void Show(bool on)
         {
             foreach (var g in shown)
