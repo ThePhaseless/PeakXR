@@ -1736,12 +1736,24 @@ public class StanceWalkTests
         /// <summary>The furthest the body gets along x (m): a wall.</summary>
         internal float Wall { get; init; } = float.PositiveInfinity;
 
+        /// <summary>A measured steady wind along x (m/s): it carries body and view alike, and the walk reads the body's
+        /// speed and point less it, as LocomotionInput gives them.</summary>
+        internal float Wind { get; init; }
+
+        /// <summary>When the walk first blocked (NaN until then), and how long that push had then been held at the
+        /// wall: since the wall first stopped the body, or since the push began if later.</summary>
+        internal float BlockedAt { get; private set; } = float.NaN;
+        internal float HeldFor => BlockedAt - MathF.Max(_wallAt, _pushAt);
+        float _wallAt = float.NaN;
+        float _pushAt;
+
         /// <summary>Where the feet pull the body back to once no push runs (m/s per m off it); 0 is none.</summary>
         internal float PullBack { get; init; }
 
         /// <summary>Speed the body reads but never travels (m/s): a ragdoll's, whose integral drifts.</summary>
         internal Vector2 FalseSpeed { get; set; }
         internal Vector2 Debt => _head - _body;
+        internal float BodyX => _body.X;
         internal int Pushes { get; private set; }
         internal int Walks { get; private set; }
         internal int Ticks => _warn.Ticks;
@@ -1752,8 +1764,10 @@ public class StanceWalkTests
         /// <summary>One update with the head moved on by <paramref name="move"/> first.</summary>
         internal void Step(Vector2 move = default)
         {
-            _head += move;
+            var wind = new Vector2(Wind, 0f);
+            _head += move + wind * _dt;
             Now += _dt;
+            var drift = wind * Now;
             var was = Walk.State;
             int pushes = Walk.Pushes;
             int anchors = Walk.SettleAnchors;
@@ -1763,7 +1777,7 @@ public class StanceWalkTests
                 _eased.Length(),
                 canWalk: true,
                 _dt,
-                body: _body
+                body: _body - drift
             );
             if (
                 Walk.State == StanceWalkPhase.Push
@@ -1771,6 +1785,8 @@ public class StanceWalkTests
             )
             {
                 Pushes++;
+                if (!EverBlocked)
+                    _pushAt = Now;
                 if (Walk.Pushes == 1)
                     Walks++;
             }
@@ -1780,6 +1796,8 @@ public class StanceWalkTests
                 if (was == StanceWalkPhase.Settle && Walk.SettleAnchors > anchors)
                     Anchors++;
             }
+            if (Walk.Blocked && !EverBlocked)
+                BlockedAt = Now;
             EverBlocked |= Walk.Blocked;
             bool suppressed =
                 move.Length() / _dt > StepWarn.NeckWalkSpeed
@@ -1794,11 +1812,13 @@ public class StanceWalkTests
                 _eased += toward.Length() > most ? toward / toward.Length() * most : toward;
                 var pull = Walk.State == StanceWalkPhase.Push ? Vector2.Zero : -_body * PullBack;
                 _v += (_eased * 2f + pull - _v) * (1f - MathF.Exp(-h / 0.12f));
-                _body += _v * h;
+                _body += (_v + wind) * h;
                 if (_body.X > Wall)
                 {
+                    if (float.IsNaN(_wallAt))
+                        _wallAt = Now;
                     _body.X = Wall;
-                    _v.X = 0f;
+                    _v.X = -Wind;
                 }
             }
             _late = request;
@@ -1870,6 +1890,8 @@ public class StanceWalkTests
         var r = new RoomWalker(hz);
         r.Move(StepSpeed, 6f);
         Assert.True(r.Pushes > 3, $"{r.Pushes} pushes");
+        // Every push past AtOnce is a walk's first, with its follow-up still to come.
+        Assert.Equal(r.Pushes, r.Walks);
         Assert.True(r.Anchors > 1, $"{r.Anchors} re-anchors");
         Assert.False(r.EverBlocked);
         r.Hold(5f);
@@ -2008,6 +2030,187 @@ public class StanceWalkTests
         r.Hold(8f);
         Assert.True(r.Walk.Blocked, $"{r.Walk.State} after {r.Pushes} pushes, {r.Debt.X:0.000} m");
         Assert.Equal(r.Walk.MaxPushes, r.Pushes);
+    }
+
+    // ---------------------------------------------------------------- a push's progress (#344)
+
+    public static TheoryData<float, float> WalkSpeedsAtRates
+    {
+        get
+        {
+            var data = new TheoryData<float, float>();
+            foreach (float hz in new[] { 12f, 36f, 90f })
+            foreach (float speed in new[] { 0.6f, 1f, 1.4f })
+                data.Add(hz, speed);
+            return data;
+        }
+    }
+
+    /// <summary>A walk whose follow-up push has just begun, from the least debt that gets one.</summary>
+    static RoomWalker InAFollowUp(float hz, float wind = 0f)
+    {
+        for (float on = 0f; on < 0.3f; on += 0.005f)
+        {
+            var r = new RoomWalker(hz) { Wind = wind };
+            r.MoveUntilSettle(StepSpeed);
+            r.Move(StepSpeed, on);
+            for (int i = 0; i < 2000 && r.Pushes < 2 && r.Walk.Walking; i++)
+                r.Step();
+            if (r.Pushes == 2 && r.Debt.X > 0f)
+                return r;
+        }
+        throw new InvalidOperationException($"{hz} Hz: no follow-up push");
+    }
+
+    [Theory]
+    [MemberData(nameof(WalkSpeedsAtRates))]
+    public void ABodyInStepWithAWalkingHead_IsNotBlocked(float hz, float speed)
+    {
+        // The body walks as fast as the head, so the debt holds where it is: nothing is in the way. From a standing
+        // start, and from a short follow-up push, which asks less under 40 fps and falls in step at 0.6 m/s.
+        foreach (var r in new[] { new RoomWalker(hz), InAFollowUp(hz) })
+        {
+            r.Move(new Vector2(speed, 0f), 6f);
+            Assert.False(
+                r.EverBlocked,
+                $"blocked at {r.BlockedAt:0.00} s, {r.Debt.X:0.000} m owed"
+            );
+            r.Hold(5f);
+            Assert.False(r.EverBlocked);
+            Assert.True(r.Walk.Rested, $"{r.Walk.State}, {r.Debt.X:0.000} m");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(WalkSpeedsAtRates))]
+    public void ABodyAtAWall_WithAHeadWalkingOn_BlocksStallSecondsAfterItStops(
+        float hz,
+        float speed
+    )
+    {
+        // However its speed reads: a ragdoll pressed on a wall wobbles, and its integral drifts.
+        foreach (float wobble in new[] { 0f, 0.1f })
+        {
+            var r = new RoomWalker(hz) { Wall = 0.3f, FalseSpeed = new Vector2(wobble, 0f) };
+            r.Move(new Vector2(speed, 0f), 5f);
+            Assert.True(r.EverBlocked);
+            Assert.InRange(r.HeldFor, r.Walk.StallSeconds - 0.2f, r.Walk.StallSeconds + 2f / hz);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(SettleRates))]
+    public void ABodySlidingAlongAWall_IsBlockedOnlyOnceItStops(float hz)
+    {
+        // The head walks along a wall 0.45 m past it. The body cannot close that, but it keeps coming along beside the
+        // head, so it is not stuck; once the head stops, the body slides level with it and blocks.
+        var r = new RoomWalker(hz) { Wall = 0.2f };
+        r.Move(new Vector2(0.65f, 0f), 1f);
+        r.Move(new Vector2(0f, 0.6f), 5f);
+        Assert.False(r.EverBlocked, $"blocked at {r.BlockedAt:0.00} s, {r.Debt}");
+        float stopped = r.Now;
+        r.Hold(r.Walk.StallSeconds + 1.5f);
+        Assert.True(r.Walk.Blocked, $"{r.Walk.State}, {r.Debt}");
+        Assert.True(
+            r.BlockedAt - stopped >= r.Walk.StallSeconds - 0.5f,
+            $"{r.BlockedAt - stopped}"
+        );
+        Assert.True(MathF.Abs(r.Debt.Y) < 0.1f, $"{r.Debt}");
+    }
+
+    [Theory]
+    [MemberData(nameof(SettleRates))]
+    public void ABodyDraggedToAndFroAlongAWall_IsBlocked(float hz)
+    {
+        // The head paces 0.2 m either way half a metre past the wall. The debt swings with it, so along the debt both
+        // halves of a swing gain; over the ground the body gets nowhere, and it owes the block and its fade.
+        var r = new RoomWalker(hz) { Wall = 0.2f };
+        r.Move(new Vector2(0.7f, 0f), 1f);
+        float y = 0f;
+        for (float t = 0f; t < 15f && !r.EverBlocked; t += 1f / hz)
+        {
+            float next = 0.2f * MathF.Sin(MathF.PI * 2f * 0.3f * t);
+            r.Step(new Vector2(0f, next - y));
+            y = next;
+        }
+        Assert.True(r.EverBlocked, $"{r.Walk.State}, {r.Debt}");
+        Assert.True(r.HeldFor < 2f * r.Walk.StallSeconds, $"blocked after {r.HeldFor:0.00} s");
+    }
+
+    [Theory]
+    [MemberData(nameof(WalkSpeedsAtRates))]
+    public void ABodyInStepRoundACorner_IsNotBlocked(float hz, float speed)
+    {
+        // After the corner the body's way from the push's start grows slowest, but it grows.
+        var r = new RoomWalker(hz);
+        r.Move(new Vector2(speed, 0f), 3f);
+        r.Move(new Vector2(0f, speed), 4f);
+        Assert.False(r.EverBlocked, $"blocked at {r.BlockedAt:0.00} s, {r.Debt}");
+    }
+
+    [Theory]
+    [MemberData(nameof(WalkSpeedsAtRates))]
+    public void ALongPushInStep_ReachesPeersAsSteps(float hz, float speed)
+    {
+        // #50: a slide is a few centimetres of correction. A push that follows a head on past its own debt is a walk.
+        var r = InAFollowUp(hz);
+        float slid = 0f;
+        for (float t = 0f; t < 5f; t += 1f / hz)
+        {
+            var before = r.Walk.Slides;
+            float from = r.BodyX;
+            r.Step(new Vector2(speed / hz, 0f));
+            if (before && r.Walk.Slides)
+                slid += r.BodyX - from;
+        }
+        Assert.True(slid < 0.5f, $"slid {slid:0.00} m");
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void APushUnderAStillHead_NeverStepsOutOfItsSlide(float hz)
+    {
+        foreach (float d0 in new[] { 0.16f, 0.25f, 0.34f })
+        {
+            var r = new RoomWalker(hz);
+            // Inside AtOnce, so the delay walks it.
+            r.Move(new Vector2(d0 / 0.5f, 0f), 0.5f);
+            for (float t = 0f; t < 6f; t += 1f / hz)
+            {
+                r.Step();
+                Assert.False(r.Walk.PushStepped, $"{d0}: stepped at {r.Debt.X:0.000} m");
+            }
+            Assert.True(r.Pushes > 0);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(SettleRates))]
+    public void InASteadyWind_ABodyInStepWalksOn_AndOneAtAWallStillBlocks(float hz)
+    {
+        // The wind's drift is out of the body point, so a body it carries makes no headway of its own.
+        var r = InAFollowUp(hz, wind: 0.3f);
+        r.Move(StepSpeed, 5f);
+        Assert.False(r.EverBlocked, $"blocked at {r.BlockedAt:0.00} s, {r.Debt.X:0.000} m owed");
+        var held = new RoomWalker(hz) { Wind = 0.3f, Wall = 0.8f };
+        held.Move(StepSpeed, 4f);
+        Assert.True(held.EverBlocked);
+        Assert.InRange(held.HeldFor, 0f, held.Walk.StallSeconds + 2f / hz);
+    }
+
+    [Theory]
+    [MemberData(nameof(SettleRates))]
+    public void ABodyRockingAtAWall_StillBlocks(float hz)
+    {
+        // Back and forth against a wall or a friend is no headway: only new ground counts.
+        var w = new StanceWalk();
+        float dt = 1f / hz;
+        for (float t = 0f; t < w.StallSeconds + 0.2f; t += dt)
+        {
+            var body = new Vector2(0.04f * MathF.Sin(MathF.PI * 2f * t / 0.5f), 0f);
+            w.Update(new Vector2(0.5f, 0f) - body, Vector2.Zero, 0f, canWalk: true, dt, body: body);
+        }
+        Assert.True(w.Blocked, $"{w.State}");
     }
 
     // ---------------------------------------------------------------- rig turns (Turn)

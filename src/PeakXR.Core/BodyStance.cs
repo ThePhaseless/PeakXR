@@ -414,7 +414,10 @@ public sealed class StanceWalk
     /// apart, so the walk sends its request as it is.</summary>
     public float InputSlew = 20f;
 
-    /// <summary>A push that closes less than <see cref="StallProgress"/> m in this many seconds is blocked.</summary>
+    /// <summary>A push is blocked once, for this many seconds, it neither closes <see cref="StallProgress"/> m more of
+    /// the debt nor takes the body that much further from where the push began, on its way toward the view. A body in
+    /// step with a walking head closes nothing and is not stuck (#344); one that rocks against a wall, or is dragged to
+    /// and fro along it, gets no further.</summary>
     public float StallSeconds = 1.5f;
 
     public float StallProgress = 0.03f;
@@ -458,6 +461,8 @@ public sealed class StanceWalk
     float _heldFor;
     Vector2 _heading;
     float _best;
+    Vector2 _walkedFrom;
+    float _walkedMost;
     float _stallFor;
     int _fruitless;
     Vector2 _travel;
@@ -598,8 +603,9 @@ public sealed class StanceWalk
     public Vector2 SettleView => SettleDebtChange + (_bodyMode ? SettleBodyPoint : SettleBody);
 
     /// <summary>The current or last push reached peers as a step: it began past <see cref="SlideBound"/>, or its debt
-    /// passed it mid-push (one way, so the sent bits never flicker). It stays set after the push ends, until the next
-    /// push begins, so a reader sees each push's final value.</summary>
+    /// passed it mid-push, or it followed a walking head further than its own debt and <see cref="FeetLead"/> (one way,
+    /// so the sent bits never flicker). It stays set after the push ends, until the next push begins, so a reader sees
+    /// each push's final value.</summary>
     public bool PushStepped { get; private set; }
 
     /// <summary>A push runs that peers should see as a slide: its input stays out of the character sync (#50).</summary>
@@ -928,6 +934,8 @@ public sealed class StanceWalk
         _heading = debt / dist;
         _travel = Vector2.Zero;
         _headway = _mostHeadway = 0f;
+        _walkedFrom = _bodyMode ? _bodyNow : _travel;
+        _walkedMost = 0f;
         _pushFloor = float.NaN;
         return Pushing(debt, velocity, eased, dt);
     }
@@ -954,9 +962,14 @@ public sealed class StanceWalk
             AnchorSettle(debt);
             return Vector2.Zero;
         }
-        if (dist < _best - StallProgress)
+        // How far the body is from where the push began, not its way along the debt: that turns with a head pacing
+        // along a wall, and the same ground would count on every pass.
+        var way = (_bodyMode ? _bodyNow : _travel) - _walkedFrom;
+        float walked = Vector2.Dot(way, debt) > 0f ? way.Length() : 0f;
+        if (dist < _best - StallProgress || walked > _walkedMost + StallProgress)
         {
-            _best = dist;
+            _best = MathF.Min(_best, dist);
+            _walkedMost = MathF.Max(_walkedMost, walked);
             _stallFor = 0f;
         }
         else if ((_stallFor += dt) >= StallSeconds)
@@ -964,8 +977,9 @@ public sealed class StanceWalk
             Block(debt, StanceBlock.Stalled);
             return Vector2.Zero;
         }
-        // After the returns above: the switch only happens on a frame that still sends a request.
-        if (dist > SlideBound)
+        // After the returns above: the switch only happens on a frame that still sends a request. A push past its own
+        // debt and the feet's lead follows a walking head: a walk, not the few centimetres peers see slide (#50).
+        if (dist > SlideBound || _walkedMost > PushFrom + FeetLead)
             PushStepped = true;
         // Set once, on the push's first update, before the feet trail. Under 40 fps MinPush rounds up to whole frames
         // (0.11-0.14 s), so a follow-up asks only what carries its debt over them (#197); faster, MinInput as tuned.
