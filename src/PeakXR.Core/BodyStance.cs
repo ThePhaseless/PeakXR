@@ -463,6 +463,7 @@ public sealed class StanceWalk
     float _frameSeconds = float.NaN;
     Vector2 _settleDebt;
     Vector2 _settleTravel;
+    Vector2 _settleBody;
     Vector2 _feet;
     Vector2 _feetStand;
     float _yaw;
@@ -564,6 +565,26 @@ public sealed class StanceWalk
 
     /// <summary>The debt's smoothed speed (m/s), the one the step warning and the hold's speed rule read.</summary>
     public float DebtSpeed => _debtSpeed;
+
+    /// <summary>The last walk ended because the view moved more than <see cref="HoldBand"/> in its settle, with no
+    /// rest: for the trace, since such a walk can leave a debt inside <see cref="Start"/> that is never walked (#123).
+    /// Cleared when the walk next changes phase or is halted.</summary>
+    public bool MovedOn { get; private set; }
+
+    /// <summary>The debt's change (m) since the push ended, as the settle last read it: the first of the two terms
+    /// the head-moved test sums, for the trace.</summary>
+    public Vector2 SettleDebtChange { get; private set; }
+
+    /// <summary>The body's travel (m) since the push ended, the velocity's integral the head-moved test sums.</summary>
+    public Vector2 SettleBody { get; private set; }
+
+    /// <summary>The body point's change (m) since the push ended, NaN without a body point. The test does not read it:
+    /// beside <see cref="SettleBody"/> it shows how far the integral is off (a 12 fps run ended a settle with the head
+    /// still, #123).</summary>
+    public Vector2 SettleBodyPoint { get; private set; }
+
+    /// <summary>The view's own travel (m) since the push ended, as the head-moved test saw it.</summary>
+    public Vector2 SettleView => SettleDebtChange + SettleBody;
 
     /// <summary>The current or last push reached peers as a step: it began past <see cref="SlideBound"/>, or its debt
     /// passed it mid-push (one way, so the sent bits never flicker). It stays set after the push ends, until the next
@@ -761,6 +782,9 @@ public sealed class StanceWalk
             case StanceWalkPhase.Settle:
                 _stallFor = velocity.Length() < StillSpeed ? _stallFor + dt : 0f;
                 PredictedRest = debt - velocity * Coast(eased, dt);
+                SettleDebtChange = debt - _settleDebt;
+                SettleBody = _travel - _settleTravel;
+                SettleBodyPoint = _bodyMode ? _bodyNow - _settleBody : new Vector2(float.NaN);
                 if (_placed)
                 {
                     // The view was placed on the predicted rest: the coast stays the walk's until the body is still.
@@ -778,6 +802,7 @@ public sealed class StanceWalk
                     {
                         // The head moved on, not the body back: a new debt, which waits its own delay.
                         Enter(StanceWalkPhase.Idle);
+                        MovedOn = true;
                         HoldFrom(debt);
                         return Vector2.Zero;
                     }
@@ -882,6 +907,7 @@ public sealed class StanceWalk
             Enter(StanceWalkPhase.Settle);
             _settleDebt = debt;
             _settleTravel = _travel;
+            _settleBody = _bodyNow;
             return Vector2.Zero;
         }
         if (dist < _best - StallProgress)
@@ -925,6 +951,7 @@ public sealed class StanceWalk
         PhaseSeconds = 0f;
         _stallFor = 0f;
         _placed = false;
+        MovedOn = false;
     }
 
     Vector2 Rest(Vector2 debt, bool closed)

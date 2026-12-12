@@ -174,6 +174,10 @@ internal sealed class RigDriver : MonoBehaviour
     internal static System.Numerics.Vector2 EyeModel =>
         instance != null ? instance.massEyes.Offset : default;
 
+    /// <summary>The walk fade the stance last used (<see cref="BodyStance.WalkFade"/>), 1 with no rig; for the
+    /// self-test's walk-turn trace (#265).</summary>
+    internal static float WalkFadeNow => instance != null ? instance.walkFade : 1f;
+
     /// <summary>The view rides the local body (first person). False while it is detached (third person, spectate,
     /// rocket, cutscene) or held by the title stage: the tracked hands are then near the view, not the body.</summary>
     internal static bool ViewOnBody = true;

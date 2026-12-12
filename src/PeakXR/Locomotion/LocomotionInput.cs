@@ -979,10 +979,18 @@ internal static class LocomotionInput
         var bodyFeet = YawMath.Rotate(feet, -yaw);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[player.locomotion] stance t{Time.unscaledTime:0.00} {from} {seconds:0.00} s -> {Stance.State}{(Stance.Blocked ? " (blocked)" : Stance.Rested ? " (rested)" : "")}: debt {debt:0.000} m, push {Stance.Pushes} from {Stance.PushFrom:0.000} m, closest {Stance.Closest:0.000} m, request {request:0.00}, push-len {Stance.PushSeconds:0.00} s, headway {Stance.Headway:0.000} m, spring-back {Stance.SpringBack:0.000} m, feet-behind {Stance.FeetBehind:0.000} m, slew {Stance.InputSlew:0.0}/s, along {NVector2.Dot(worldDebt, heading):0.000} across {NVector2.Dot(worldDebt, new NVector2(heading.Y, -heading.X)):0.000} feet f{bodyFeet.Y:0.000} r{bodyFeet.X:0.000} yaw-off {Mathf.DeltaAngle(Stance.SteppedYaw, yaw):0.0} v-along {NVector2.Dot(velocity, heading):0.000} push-off {Mathf.DeltaAngle(yaw, YawMath.Yaw(heading)):0} reason {Stance.Reason}"
+                $"[player.locomotion] stance t{Time.unscaledTime:0.00} {from} {seconds:0.00} s -> {Stance.State}{(Stance.Blocked ? " (blocked)" : Stance.Rested ? " (rested)" : "")}: debt {debt:0.000} m, push {Stance.Pushes} from {Stance.PushFrom:0.000} m, closest {Stance.Closest:0.000} m, request {request:0.00}, push-len {Stance.PushSeconds:0.00} s, headway {Stance.Headway:0.000} m, spring-back {Stance.SpringBack:0.000} m, feet-behind {Stance.FeetBehind:0.000} m, slew {Stance.InputSlew:0.0}/s, along {NVector2.Dot(worldDebt, heading):0.000} across {NVector2.Dot(worldDebt, new NVector2(heading.Y, -heading.X)):0.000} feet f{bodyFeet.Y:0.000} r{bodyFeet.X:0.000} yaw-off {Mathf.DeltaAngle(Stance.SteppedYaw, yaw):0.0} v-along {NVector2.Dot(velocity, heading):0.000} push-off {Mathf.DeltaAngle(yaw, YawMath.Yaw(heading)):0} reason {Stance.Reason}{(from == StanceWalkPhase.Settle && Stance.State == StanceWalkPhase.Idle ? SettleTrace(heading) : "")}"
             )
         );
     }
+
+    /// <summary>What a settle that ended saw of the view's travel since its push, along the push: the debt's change
+    /// and the body's travel the head-moved test sums, and the body point's travel beside that integral, so the line
+    /// says whether the head or the body moved the view (#123).</summary>
+    private static string SettleTrace(NVector2 heading) =>
+        System.FormattableString.Invariant(
+            $" settle-view {Stance.SettleView.Length():0.000} (debt {NVector2.Dot(Stance.SettleDebtChange, heading):+0.000;-0.000}, body {NVector2.Dot(Stance.SettleBody, heading):+0.000;-0.000}, body-pt {NVector2.Dot(Stance.SettleBodyPoint, heading):+0.000;-0.000}) debt-speed {Stance.DebtSpeed:0.00} moved-on {Stance.MovedOn}"
+        );
 
     /// <summary>The kinds of suppression, indexed by <see cref="SuppressedBy"/> and named in the notice's log line.</summary>
     private static readonly string[] SuppressReasons =

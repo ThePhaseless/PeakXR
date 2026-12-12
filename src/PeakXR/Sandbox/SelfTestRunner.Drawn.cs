@@ -397,6 +397,12 @@ internal sealed partial class SelfTestRunner
         /// <summary>The eye target's graphics format: says whether the bytes read are sRGB-encoded.</summary>
         public string Format;
 
+        /// <summary>The frame read ran with post-processing off under the full fade (<see cref="FadeSphere.PostOff"/>).</summary>
+        public bool PostOff;
+
+        /// <summary>The wall cue was drawn over the fade in the frame read: post-processing stays on for it.</summary>
+        public bool WallCue;
+
         /// <summary>The head camera and render scale at the read, for the saved image's manifest line.</summary>
         public string Cam;
         public float RenderScale;
@@ -416,7 +422,8 @@ internal sealed partial class SelfTestRunner
     /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>. So is a frame with a
     /// refusal or notice cue drawn (<see cref="AffordanceRuntime.CueDrawn"/>): it fades in 1.62 s of real time, and the
     /// one-time GPU pacing notice landing between two of vr.611's reads blamed the effect it toggled (#320). With
-    /// <paramref name="faded"/> a frame under a fade is read too: the fade's own dark proof (#216).</summary>
+    /// <paramref name="faded"/> only a frame under the full fade is read: the fade's own dark proof (#216), at the
+    /// level where <see cref="FadeSphere"/> drops post-processing (#234).</summary>
     static IEnumerator ReadEyes(
         Camera cam,
         UnityEngine.XR.XRDisplaySubsystem display,
@@ -426,6 +433,7 @@ internal sealed partial class SelfTestRunner
     )
     {
         bool started = false;
+        bool skipped = false;
         float fadedAt = 0f,
             cueSince = -1f,
             startedAt = 0f;
@@ -439,8 +447,9 @@ internal sealed partial class SelfTestRunner
             var eyeCam = live != null ? live : cam;
             if (!cameras.Contains(eyeCam))
                 return;
-            if (!faded && FadeView.Alpha > FadedAbove)
+            if (faded ? !FadeSphere.EyeFull : FadeView.Alpha > FadedAbove)
             {
+                skipped = true;
                 fadedAt = FadeView.Alpha;
                 return;
             }
@@ -457,6 +466,8 @@ internal sealed partial class SelfTestRunner
             started = true;
             startedAt = Time.unscaledTime;
             into.Cam = ShotWriter.Cam(eyeCam);
+            into.PostOff = FadeSphere.PostOff;
+            into.WallCue = Rig.WallCue.Showing;
             into.RenderScale = RenderDriver.CurrentScale;
             for (int i = 0; i < into.Pixels.Length; i++)
             {
@@ -513,6 +524,10 @@ internal sealed partial class SelfTestRunner
         if (!started || into.Pending > 0)
             into.Problem ??=
                 started ? "eye readback never came back"
+                : faded && skipped
+                    ? F(
+                        $"the fade never reached full black in {seconds:0.0} s (drawn {fadedAt:0.000})"
+                    )
                 : fadedAt > 0f
                     ? F($"every frame for {seconds:0.0} s was inside a fade (drawn {fadedAt:0.00})")
                 : cueSince >= 0f

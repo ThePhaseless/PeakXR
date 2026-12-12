@@ -1778,6 +1778,58 @@ public class StanceWalkTests
 
     [Theory]
     [MemberData(nameof(Rates))]
+    public void AHeadMove_DuringTheSettle_TracesItsTerms(float hz)
+    {
+        // #123: the trace must say which term ended a settle, the head's own travel or the body's. A body point is
+        // passed as the product does, so the point's travel reads beside the velocity's integral.
+        float dt = 1f / hz;
+        var w = new StanceWalk();
+        var view = new Vector2(0.2f, 0f);
+        var body = Vector2.Zero;
+        void Step(Vector2 v)
+        {
+            w.Update(view - body, v, 0f, canWalk: true, dt, body: body);
+            body += v * dt;
+        }
+        for (int i = 0; i < 500 && w.State == StanceWalkPhase.Idle; i++)
+            Step(Vector2.Zero);
+        for (int i = 0; i < 500 && w.State == StanceWalkPhase.Push; i++)
+            Step(new Vector2(1f, 0f));
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        var atSettle = body - new Vector2(dt, 0f);
+        Step(new Vector2(0.5f, 0f));
+        Step(Vector2.Zero);
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        Assert.False(w.MovedOn);
+        // The head steps 0.06 m aside, the body still.
+        view.Y += 0.06f;
+        Step(Vector2.Zero);
+        Assert.Equal(StanceWalkPhase.Idle, w.State);
+        Assert.False(w.Rested);
+        Assert.True(w.MovedOn);
+        Assert.True(w.SettleView.Length() > w.HoldBand, $"{w.SettleView}");
+        Assert.Equal(w.SettleDebtChange + w.SettleBody, w.SettleView);
+        Assert.True(
+            Vector2.Distance(w.SettleView, new Vector2(0f, 0.06f)) < 1e-4f,
+            $"{w.SettleView}"
+        );
+        Assert.True(Vector2.Distance(w.SettleBody, body - atSettle) < 1e-4f, $"{w.SettleBody}");
+        Assert.True(
+            Vector2.Distance(w.SettleBodyPoint, body - atSettle) < 1e-4f,
+            $"{w.SettleBodyPoint}"
+        );
+
+        // A settle that closes is no head move, and without a body point there is none to trace.
+        var closed = SettledShort(out var debt, dt);
+        for (int i = 0; i < 500 && !closed.Rested; i++)
+            closed.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
+        Assert.True(closed.Closed);
+        Assert.False(closed.MovedOn);
+        Assert.True(float.IsNaN(closed.SettleBodyPoint.X));
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
     public void ASnapWhileHeld_KeepsTheDelay(float hz)
     {
         // The debt's held spot turns with it: the delay runs through the snap instead of starting again.

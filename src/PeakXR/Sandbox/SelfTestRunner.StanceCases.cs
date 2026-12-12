@@ -1744,7 +1744,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.311-walk-turn</c> (#169, #183): the head and hands turn 70 degrees, which brings the chest round on the
     /// hands while the hips trail it by up to <c>BodyTurn.TwistLimit</c>; then the stick pushes before they have
-    /// settled, so the hips catch up under move input at <c>BodyTurn.CatchUpRate</c>, 14.4 degrees a step. That
+    /// settled, so the hips catch up under move input at <c>BodyTurn.CatchUpRate</c>: 720 degrees a second, 12 degrees
+    /// a step at the game's 60 Hz physics step (<c>Time.fixedDeltaTime</c>, as <c>BodyPivot.PosesLegs</c> counts it). That
     /// catch-up turns only the hip and the legs (<c>Pivot.LowerTurns</c> up, at least 3) and leaves the upper body, the
     /// hands and the item on their controllers; no rig turns, so <c>Pivot.RigidTurns</c> stays unchanged (a body-only
     /// turn of the item mixed with a rigid one jolted it step to step). The item's gap, read every physics step, reverses at most
@@ -1752,7 +1753,8 @@ internal sealed partial class SelfTestRunner
     /// still held and a gap read on at least <see cref="WalkTurnGaps"/> of those steps; the series is in the value.
     /// Run to the right and to the left (<paramref name="side"/>).
     /// The gap's peak is judged on through the twist's lean letting go after the catch-up
-    /// (<see cref="WalkTurnGapMost"/>, #183).
+    /// (<see cref="WalkTurnGapMost"/>, #183). Each step also logs a <c>walk-turn trace</c> line after the judge
+    /// (<see cref="WalkTurnTrace"/>, #265).
     /// </summary>
     IEnumerator WalkTurnItem(
         Character c,
@@ -1782,6 +1784,11 @@ internal sealed partial class SelfTestRunner
         var fresh = new List<bool>();
         int frame = Time.frameCount;
         var tick = new WaitForFixedUpdate();
+        // Kept and logged after the judge, so no log write lands between the steps it measures.
+        var trace = new List<string>();
+        var place = driver != null ? driver.HeldItemPlace : Vector3.zero;
+        var itemAt = item.rig != null ? item.rig.position : Vector3.zero;
+        var bodyAt = c.Center;
         // The catch-up's steps: from its first lower-body turn to the one after its last, for the reversal count. The
         // steps before it still close the head turn's own gap, which is no reversal of the catch-up; the peak runs on
         // through the lean's release (released).
@@ -1804,6 +1811,9 @@ internal sealed partial class SelfTestRunner
             // The gap's target follows the controller's pose, which is new once a rendered frame.
             fresh.Add(Time.frameCount != frame);
             frame = Time.frameCount;
+            trace.Add(
+                WalkTurnTrace(c, driver, gaps.Count, fresh[^1], ref place, ref itemAt, ref bodyAt)
+            );
             if (AvatarPatches.Pivot.LowerTurns != turns)
             {
                 turns = AvatarPatches.Pivot.LowerTurns;
@@ -1865,8 +1875,69 @@ internal sealed partial class SelfTestRunner
             fails,
             notes
         );
+        for (int i = 0; i < trace.Count; i++)
+            Plugin.Log.LogInfo(trace[i]);
         yield return TurnHead(home, level, hands, side * WalkTurnDegrees, 0f, 0f);
         yield return Wait(1f);
+    }
+
+    /// <summary>One physics step of <c>vr.311-walk-turn</c> for #265, which asks why the item's gap is larger at a
+    /// measured world scale: the eye model's lever E the hips' piece is cut from (<c>BodyPivot.BodyShift</c>), whether the
+    /// model may resample (the hands within <c>EyeCalibration.MaxHandReach</c> of the head, level world), the pieces
+    /// the step landed, the holding hand against its controller and its grip, and how far the item's place moved since
+    /// the last step (<paramref name="place"/>, updated) beside the item's and the body's own step (<paramref name="itemAt"/>,
+    /// <paramref name="bodyAt"/>, updated).</summary>
+    static string WalkTurnTrace(
+        Character c,
+        AvatarPoseDriver driver,
+        int step,
+        bool fresh,
+        ref Vector3 place,
+        ref Vector3 itemAt,
+        ref Vector3 bodyAt
+    )
+    {
+        var rig = VRRig.Instance;
+        bool tracked = rig != null && rig.Head != null;
+        var head = tracked ? rig.Head.position.N() : default;
+        float reachL =
+            tracked && rig.LeftHand != null
+                ? EyeCalibration.LevelReach(head, rig.LeftHand.position.N())
+                : float.NaN;
+        float reachR =
+            tracked && rig.RightHand != null
+                ? EyeCalibration.LevelReach(head, rig.RightHand.position.N())
+                : float.NaN;
+        // The same call as the eye model's gate (RigDriver.UpdateEyeOffset), so the trace reads what it reads.
+        bool handsIn =
+            tracked
+            && rig.LeftHand != null
+            && rig.RightHand != null
+            && EyeCalibration.HandsIn(
+                head,
+                VRInput.Left.Tracked,
+                rig.LeftHand.position.N(),
+                VRInput.Right.Tracked,
+                rig.RightHand.position.N()
+            );
+        var piece = AvatarPatches.BodyFacing.StepPiece;
+        var itemPiece = AvatarPatches.BodyFacing.StepItemPiece;
+        float gap = driver != null ? driver.HeldItemGap : -1f;
+        var placeNow = driver != null && gap >= 0f ? driver.HeldItemPlace : place;
+        float placeDelta = Vector3.Distance(placeNow, place);
+        place = placeNow;
+        // Once the stick pushes, the view walks with the body and the place with it: against the body's own step the
+        // place's and the item's tell a target that moved from an item that stayed behind.
+        // Positions, not velocities: the pivot writes poses straight (AvatarPatches.Pivot.MoveBody).
+        var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
+        var itemNow = item != null ? item.position : itemAt;
+        float itemStep = Vector3.Distance(itemNow, itemAt);
+        itemAt = itemNow;
+        float bodyStep = Vector3.Distance(c.Center, bodyAt);
+        bodyAt = c.Center;
+        return F(
+            $"[selftest] vr.311-walk-turn trace step {step}{(fresh ? "" : "=")} fixed {Time.fixedTime:0.000} gap {gap:0.000} E {RigDriver.Pivot.EyeLessNeck:0.000} eyesF {RigDriver.EyeModel.X:0.000} rigScale {(rig != null ? rig.Scale : float.NaN):0.000} handsIn {(handsIn ? 1 : 0)} reachL {reachL:0.000} reachR {reachR:0.000} piece ({piece.X:0.000},{piece.Y:0.000}) {piece.Length():0.000} itemPiece ({itemPiece.X:0.000},{itemPiece.Y:0.000}) {itemPiece.Length():0.000} lowerDeg {AvatarPatches.BodyFacing.StepLowerDegrees:0.00} toController {(driver != null ? driver.HeldHandToController : -1f):0.000} toItem {(driver != null ? driver.HeldHandToItem : -1f):0.000} placeDelta {placeDelta:0.000} itemStep {itemStep:0.000} bodyStep {bodyStep:0.000} twistLean {(driver != null ? driver.TwistLean : 0f):0.000} legShift {(driver != null ? driver.LegShiftNow.magnitude : 0f):0.000} walkFade {RigDriver.WalkFadeNow:0.00} viewHold {RigDriver.ViewHoldWhy ?? "on"} speed {c.data.avarageVelocity.magnitude:0.00}"
+        );
     }
 
     /// <summary>How often steps <paramref name="from"/> to <paramref name="count"/> of a per-step series flip direction, counting only

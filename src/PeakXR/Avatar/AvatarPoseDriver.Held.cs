@@ -1145,9 +1145,20 @@ public partial class AvatarPoseDriver
     /// <summary>A peer's copy of a tracked holder carries the held item free of the hand (<see cref="FollowHeld"/>).</summary>
     private bool remoteFree;
 
+    /// <summary>The holding hand's ragdoll body from where its controller puts the hand bone this physics tick, metres;
+    /// -1 when the item is not hand-carried or a strap pack waits on the game's weld. Read by the self-test's walk-turn
+    /// trace (#265).</summary>
+    internal float HeldHandToController { get; private set; } = -1f;
+
+    /// <summary>The holding hand's ragdoll body from its grip on the item this physics tick, metres; -1 when the item is
+    /// not hand-carried, infinite with no grip on it. Read by the self-test's walk-turn trace (#265).</summary>
+    internal float HeldHandToItem { get; private set; } = -1f;
+
     internal bool FollowHeld(Item item)
     {
         HeldItemGap = -1f;
+        HeldHandToController = -1f;
+        HeldHandToItem = -1f;
         OnGameHold = false;
         if (
             item == null
@@ -1234,6 +1245,7 @@ public partial class AvatarPoseDriver
         float toItem = HandBoneOnItem(item, left, out var itemBone, out _)
             ? Vector3.Distance(hand, itemBone)
             : float.PositiveInfinity;
+        HeldHandToItem = toItem;
         // A pack on its strap never rides the weld (Core ItemFollow.RidesFree, #257): the gate stays let go, so
         // neither its rejoin nor ReconcileWeld welds it, and a weld that predates the carry (the game's two-hand one,
         // made with no fresh pose) goes on this tick.
@@ -1247,6 +1259,7 @@ public partial class AvatarPoseDriver
             weldGate.LetGo();
         bool wasFree = Owner.IsLocal ? weldGate.Released : remoteFree;
         float toController = Vector3.Distance(hand, ctrlBone);
+        HeldHandToController = toController;
         float shortfall = ArmShortfall(left, ctrlBone);
         // A peer always carries the item free of the hand on the holder's controller pose, its hand on the arm IK:
         // judging the weld by its own lagging copy of the arm welded it when the holder's client had let go, and the

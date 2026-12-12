@@ -576,6 +576,18 @@ internal static class AvatarPatches
         /// rebase is none (<see cref="BodyTurn.RebaseRig"/>), so the body, and the twist's lean kept on it, stay.</summary>
         internal static float StepRigTurn { get; private set; }
 
+        /// <summary>The body's pivot piece the last physics step took off the queue (level world x, z; m), before the
+        /// ledge guard or a sweep could refuse it; zero on a step that halted. Read by the self-test's walk-turn trace
+        /// (#265).</summary>
+        internal static System.Numerics.Vector2 StepPiece { get; private set; }
+
+        /// <summary>The held item's share of <see cref="StepPiece"/> (<see cref="PivotQueue.PendingItem"/>).</summary>
+        internal static System.Numerics.Vector2 StepItemPiece { get; private set; }
+
+        /// <summary>The hips' own turn the last physics step asked the lower body for (degrees), zero on a step that
+        /// halted, snapped or had the gate shut. Read by the self-test's walk-turn trace (#265).</summary>
+        internal static float StepLowerDegrees { get; private set; }
+
         /// <summary>The look-down lock holds the chest (<see cref="LookDownLock"/>).</summary>
         internal static bool LookDownLocked => Lock.Locked;
 
@@ -658,7 +670,12 @@ internal static class AvatarPatches
                 float now = Time.fixedTime;
                 // A step that halts before it counts a rig turn counted none; one that halts after it (water) keeps it.
                 if (now != steppedAt)
+                {
                     StepRigTurn = 0f;
+                    StepPiece = default;
+                    StepItemPiece = default;
+                    StepLowerDegrees = 0f;
+                }
                 if (now == steppedAt)
                 {
                     if (!float.IsNaN(Turn.Hips))
@@ -768,6 +785,9 @@ internal static class AvatarPatches
                 CatchingUp = BodyTurn.ClosingTwist(turnFree, Mathf.DeltaAngle(hipsBefore, before));
                 float rigDegrees = open && Mathf.Abs(rigTurn) >= 0.01f ? rigTurn : 0f;
                 float lowerDegrees = open && !snap && Mathf.Abs(hipsOwn) >= 0.01f ? hipsOwn : 0f;
+                StepPiece = piece;
+                StepItemPiece = itemPiece;
+                StepLowerDegrees = lowerDegrees;
                 bool rigid = false;
                 bool lower = false;
                 if (
