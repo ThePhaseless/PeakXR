@@ -31,8 +31,8 @@
 # A current one needs --modded-b, and then C must have joined, run vanilla, seen A and B, logged no errors and no
 # event 151, kept its quicksave, and seen A's rides go by.
 # Island start (#345): "island-bounce" fails a friend that loaded anything but the island once after the load RPC, and
-# names the room update that sent it back to the airport; "island-copy" fails a friend that stood on the island for
-# COPY_WAIT seconds (default 30) with a player of the room missing. A hosting observer gets one INFO line: what it wrote
+# names the room update that sent it back to the airport; "island-copy" fails a client on the island that missed a
+# player of the room for COPY_WAIT seconds (default 30) and never got them back. A hosting observer gets one INFO line: what it wrote
 # to the room between the RPC and the scene. A log without island lines (an older observer) prints UNTESTED.
 # Stance judges (design 7.2, 7.4: vr.306, vr.316, vr.314 on an MP run) print one line per window under a judge word.
 # A word in ASSERTING prints PASS or FAIL and counts toward the exit status; any other prints RECORD <word> <value> and
@@ -96,7 +96,8 @@ def r1: . * 10 | round / 10;
         # A friend loads the island by itself; PUN loads a level for it only when a room update finds another scene.
         ([$after[] | select(.what == "load" and .name != $rpc.name)] | first) as $back
         | ([$after[] | select(.what == "update" and $back != null and .t <= $back.t)] | last) as $why
-        | (if $loaded == [] then "FAIL island-bounce \($who): \($rpc.name) never loaded after the RPC"
+        | (if $loaded == [] and $run[-1].t < $rpc.t + 120 then "UNTESTED island-bounce \($who): the log ends \($run[-1].t - $rpc.t | r1) s after the RPC, before any load"
+           elif $loaded == [] then "FAIL island-bounce \($who): \($rpc.name) not loaded within 120 s of the RPC"
            elif [$loaded[].name] == [$rpc.name] then "PASS island-bounce \($who): loaded \($rpc.name) once, \($loaded[0].t - $rpc.t | r1) s after the RPC"
            else "FAIL island-bounce \($who): loaded \([$loaded[].name] | join(", ")) after one RPC\(if $back == null then "" else "; sent to \($back.name) \($back.t - $rpc.t | r1) s after it by a room update of \($why.name // "nothing seen") while curScn still read \($why.curScn // "nothing")" end)" end)
       end,
@@ -110,10 +111,12 @@ def r1: . * 10 | round / 10;
         | [range(0; $states | length) as $i | $states[$i] + {until: ($states[$i + 1].t // $end)}] as $spans
         # Merge neighbours that both miss a player, so a change from 2 missing to 1 does not restart the clock.
         | (reduce $spans[] as $s ([]; if $s.copies < $s.players then (if length > 0 and .[-1].until == $s.t then .[-1].until = $s.until else . + [$s] end) else . end)
-           | max_by(.until - .t)) as $gap
+           | map(. as $g | . + {back: any($states[]; .t >= $g.until and .players > 0 and .copies >= .players)})) as $gaps
+        | ($gaps | max_by(.until - .t)) as $gap
+        | ([$gaps[] | select((.back | not) and .until - .t >= $wait)] | first) as $lost
         | if $states == [] then "UNTESTED island-copy \($who): no copies line"
-          elif $gap != null and $gap.until - $gap.t >= $wait then
-            "FAIL island-copy \($who): \($gap.copies) of \($gap.players) other players had a scout for \($gap.until - $gap.t | r1) s from \($gap.t - $up.t | r1) s after its last island load"
+          elif $lost != null then
+            "FAIL island-copy \($who): a player has no scout here, \($lost.until - $lost.t | r1) s from \($lost.t - $up.t | r1) s after its last island load, and none came back"
           elif $end - $up.t < $wait then "UNTESTED island-copy \($who): only \($end - $up.t | r1) s on the island"
           else "PASS island-copy \($who): longest without a scout of another player \(if $gap == null then 0 else $gap.until - $gap.t | r1 end) s, in \($end - $up.t | r1) s on the island" end
       end

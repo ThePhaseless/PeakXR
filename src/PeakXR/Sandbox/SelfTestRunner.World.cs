@@ -3652,7 +3652,7 @@ internal sealed partial class SelfTestRunner
         yield return WarpTo(stand);
         yield return TurnToward(face, "pillar");
         var holds = new float[2];
-        yield return PressPalms(stone, pillar, PalmDrops[0], 0.15f, null);
+        yield return PressPalms(stone, pillar, PalmDrops[0], OffStone, null);
         for (int i = 0; i < PalmDrops.Length && stepOk; i++)
         {
             int at = i;
@@ -3660,13 +3660,16 @@ internal sealed partial class SelfTestRunner
         }
         if (stepOk)
             stepNote = F(
-                $"on {stone.name}: hold {holds[0]:0.00} from palms {PalmDrops[0]:0.00} m under the eye, {holds[1]:0.00} from {PalmDrops[1]:0.00} m under it, none from 0.15 m off it; {cueNote}"
+                $"on {stone.name}: hold {holds[0]:0.00} from palms {PalmDrops[0]:0.00} m under the eye, {holds[1]:0.00} from {PalmDrops[1]:0.00} m under it, none from {OffStone:0.00} m off it; {cueNote}"
             );
     }
 
     /// <summary>How far under the eye vr.90 lays its palms: a chest height, then about the height of a seated player's
     /// chest over the same floor.</summary>
     static readonly float[] PalmDrops = { 0.35f, 0.55f };
+
+    /// <summary>How far off the stone vr.90 holds the palms that must start nothing.</summary>
+    const float OffStone = 0.15f;
 
     /// <summary>Half the gap between vr.90's palms.</summary>
     const float PalmSide = 0.15f;
@@ -3703,7 +3706,7 @@ internal sealed partial class SelfTestRunner
                     far = Mathf.Max(far, PalmSpotDistance(stone, eye, ahead, true, drop));
                     far = Mathf.Max(far, PalmSpotDistance(stone, eye, ahead, false, drop));
                 }
-                if (far >= best)
+                if (far >= best || !OffStoneInBounds(stone, eye, ahead))
                     continue;
                 best = far;
                 stand = ground.point;
@@ -3712,6 +3715,14 @@ internal sealed partial class SelfTestRunner
         }
         return best < MaxHandFromEye - 0.1f;
     }
+
+    /// <summary>The palms vr.90 holds off the stone are inside its bounds from here, so a contact read off the bounds
+    /// would start the hold there.</summary>
+    static bool OffStoneInBounds(Collider stone, Vector3 eye, Vector3 ahead) =>
+        PalmSpot(stone, eye, ahead, true, PalmDrops[0], out var l)
+        && PalmSpot(stone, eye, ahead, false, PalmDrops[0], out var r)
+        && stone.bounds.Contains(l.point + l.normal * OffStone)
+        && stone.bounds.Contains(r.point + r.normal * OffStone);
 
     static float PalmSpotDistance(
         Collider stone,

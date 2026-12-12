@@ -1232,7 +1232,7 @@ All files are in the shared directory.
 - `lobby.json`: `{lobbyId, hostSteamId, time, room, peakVersion, game}` from the host: B, or A under `-mprole a-host`.
 - `a-checkpoints.jsonl`: one line per checkpoint with `status` (pass, fail or skip), `note`, A's `pos`, `head`, `look`, held item (`heldId`), `itemId`, `sent151` and `sentRide` (pose events and rides A has sent so far), and per step `landing`, `aim` (`throw`), `ping`, `landingToHost`, the join fields (`versionOk`, `inLobby`, `masterIsHost`, `lobbyVersion`, `localVersion`, and `role` under `-mprole a-host`), `windows` (`vr.306`, `vr.316`: see "Peer windows") or `idle` (`vr.314-idle-eyes`).
 - `a-mptest.log`: the self-test style step log. `a-done.json`: A's reason for ending, totals, counts of the events it sent by code, and `sent151` and `sentRide`.
-- `b-observer.jsonl`: `start` (with B's `role`), `lobby`, a `join` for every remote character, a `sample` every 0.5 s of the remote B follows (position, head, look, current item and its state, use flags, climbing, carrying, carried, passed out, fall time, `hunger`, hand IK targets, events received), on a modded B a `lean` of A's copy every 0.1 s, B's copy sampler's `copy`, `copy-run` and `copy-window` lines (see "Peer windows"), `checkpoint` lines (a sample plus the idle A's copy plays (`idle`), ground items, B's own state, `localFell` and `localPalJumped` since the previous checkpoint, `openLuggage` (where every open case stands), and the RPCs since the previous checkpoint), every observed `rpc`, and `log` lines for exceptions, errors and unknown-event errors. B follows A: the first remote with a VR handshake, else one with any PeakXR handshake, else the first remote (`FirstRemote`, `tools/MpObserver/Observer.cs:1499`). With a third client ("Three clients (pre-push)"), the `sample` lines and the `samples` count in B's `INFO B ended` line cover A only.
+- `b-observer.jsonl`: `start` (with B's `role`), `lobby`, a `join` for every remote character, a `sample` every 0.5 s of the remote B follows (position, head, look, current item and its state, use flags, climbing, carrying, carried, passed out, fall time, `hunger`, hand IK targets, events received), on a modded B a `lean` of A's copy every 0.1 s, B's copy sampler's `copy`, `copy-run` and `copy-window` lines (see "Peer windows"), `checkpoint` lines (a sample plus the idle A's copy plays (`idle`), ground items, B's own state, `localFell` and `localPalJumped` since the previous checkpoint, `openLuggage` (where every open case stands), and the RPCs since the previous checkpoint), every observed `rpc`, and `log` lines for exceptions, errors and unknown-event errors. B follows A: the first remote with a VR handshake, else one with any PeakXR handshake, else the first remote (`FirstRemote`, `tools/MpObserver/Observer.cs:1592`). With a third client ("Three clients (pre-push)"), the `sample` lines and the `samples` count in B's `INFO B ended` line cover A only.
 - `island` and `copies` lines in `b-observer.jsonl` (and `c-observer.jsonl`), for #345: the load RPC (`what` `rpc`), each room property update (`update`, with the changed keys in `name`), each level PUN loads (`load`), each scene that arrived (`loaded`) and each room property this client writes (`wrote`), all with the frame, this client's `curScn`, its active `scene`, whether the message `queue` runs and whether it is the `master`; and, whenever it changes, how many other `players` are in the room and how many of them have a character here (`copies`). A PeakXR host in VR logs its own side to `LogOutput.log` as `[net.scene]` lines.
 - `b-summary.json`: end reason, received event counts by code (`event151` must be 0), `ride` (character updates that carried a pose ride: `updates`, `bytes` and the first sender's `actor`; 0 with a vanilla B, since A then has no ride peer), RPC counts, exceptions with the first 20 messages, errors, and unknown-event errors.
 - `a-NNN-<step>-<tag>-<view>.jpg` and `a-shots.jsonl`: A's shots and manifest, as in "Screenshots and the shot manifest". At each checkpoint A takes an eye shot and a witness pair tagged `checkpoint`. A's `peer` lines name the file B is asked to write.
@@ -1255,7 +1255,7 @@ It prints one `PASS`, `FAIL`, `SKIP`, `UNTESTED`, `N/A`, `INFO` or `RECORD` line
 
 - B saw a remote player join.
 - `island-bounce`: a friend loaded the island once after the load RPC. Anything else in the two minutes after it is a FAIL that lists the scenes and names the room update that sent the friend back (#345). A hosting observer prints an `INFO island` line instead: how long after the RPC it wrote the scene, and what else it wrote to the room before that.
-- `island-copy`: after its last island load, no player of the room was without a scout on this client for `COPY_WAIT` seconds (default 30). Both are UNTESTED on the log of an observer older than these lines.
+- `island-copy`: after its last island load, this client did not miss a player's scout for `COPY_WAIT` seconds (default 30) for good; the line gives the longest gap. The log of an observer older than these lines prints one UNTESTED `island-bounce` line instead.
 - A's version check passed: the lobby's version equals A's, A is in the lobby, and the master is the host.
 - A wrote a checkpoint for every step of its script, finished it (`a-done.json` says `script done`), ran in VR and logged no failed step. An `a-done.json` jq cannot read gives `FAIL a-done.json: ...` and the other checks still run. A field missing from a line prints as `missing`.
 - For each checkpoint A passed: B logged it with A present within `HOLD` seconds (A's still hold after a checkpoint), B's view of A's position is within `POS_TOL`, and B sees the same held item id as A. B can write its checkpoint before A's equip RPC arrives, so the first matching sample within `LAG_TOL` seconds after the checkpoint counts. For `drop` and `throw`, an item of that kind lies within `LAND_TOL` of where A saw it land. A checkpoint A failed is a `FAIL`, and one A skipped is a `SKIP` (`N/A` for those in `NA_OK`).
@@ -1362,14 +1362,14 @@ Run this before a push that touches `net.pose` or the multiplayer paths. It is t
 
 - A: PeakXR in VR, running the MP script (`-peakxr-mptest`), as above.
 - B: PeakXR running flat, with MpObserver ("Modded B" above).
-- C: vanilla PEAK with MpObserver only (set up as in "Client B setup"), launched with `-mpobs -mprole c -mpdir "$MP_DIR"`. C joins whichever side hosts and only observes: it takes no shots, answers no checkpoint or request, wears and spawns nothing, and quits when it sees `a-done.json`. It writes `c-observer.jsonl` and `c-summary.json`, and deletes only its own `c-*` files, never `b-*` files or `lobby.json` (`tools/MpObserver/Observer.cs:115-120`).
+- C: vanilla PEAK with MpObserver only (set up as in "Client B setup"), launched with `-mpobs -mprole c -mpdir "$MP_DIR"`. C joins whichever side hosts and only observes: it takes no shots, answers no checkpoint or request, wears and spawns nothing, and quits when it sees `a-done.json`. It writes `c-observer.jsonl` and `c-summary.json`, and deletes only its own `c-*` files, never `b-*` files or `lobby.json` (`tools/MpObserver/Observer.cs:113-124`).
 
 Staging:
 
 - All three use one `-mpdir` folder. A client on another machine needs that folder mounted.
-- Each client needs its own Steam account. C refuses to join from the host's account (`tools/MpObserver/Observer.cs:348-355`).
-- **C's Steam account must be a Steam friend of the hosting account**: B by default, A when A and B run with `-mprole a-host` (C keeps `-mprole c`). The hosting side opens a Friends lobby (`tools/MpObserver/Observer.cs:250-261`), and Steam lets only the host's friends join it by id. A already meets the same requirement in the two-client run. Without it, C ends with `A's Airport room not joined in 240 s (...); C's Steam account must be a Steam friend of the host's: the lobby is Friends-only`.
-- **Start C first, or together with B, then A.** C takes only a `lobby.json` written after C itself started (`MpRole.TryReadLobby`, `tools/MpObserver/Observer.cs:334`), and B writes it seconds after its title screen. Starting C first is safe, since it deletes nothing of B's. Under `-mprole a-host`, start B and C, then A. While it waits, C notes `waiting for a lobby.json written after <start>; start C before the host writes lobby.json (...)`.
+- Each client needs its own Steam account. C refuses to join from the host's account (`tools/MpObserver/Observer.cs:357-365`).
+- **C's Steam account must be a Steam friend of the hosting account**: B by default, A when A and B run with `-mprole a-host` (C keeps `-mprole c`). The hosting side opens a Friends lobby (`tools/MpObserver/Observer.cs:263-271`), and Steam lets only the host's friends join it by id. A already meets the same requirement in the two-client run. Without it, C ends with `A's Airport room not joined in 240 s (...); C's Steam account must be a Steam friend of the host's: the lobby is Friends-only`.
+- **Start C first, or together with B, then A.** C takes only a `lobby.json` written after C itself started (`MpRole.TryReadLobby`, `tools/MpObserver/Observer.cs:343`), and B writes it seconds after its title screen. Starting C first is safe, since it deletes nothing of B's. Under `-mprole a-host`, start B and C, then A. While it waits, C notes `waiting for a lobby.json written after <start>; start C before the host writes lobby.json (...)`.
 
 Check the run with:
 
@@ -1377,7 +1377,7 @@ Check the run with:
 tools/mp-check.sh --modded-b "$MP_DIR"
 ```
 
-The C checks run only when `c-summary.json` belongs to this run: its `lobbyTime` is within 1 s of B's (both copy the same `lobby.json` time), or C never joined and ended at or after B's lobby time (`tools/mp-check.sh:685-726`).
+The C checks run only when `c-summary.json` belongs to this run: its `lobbyTime` is within 1 s of B's (both copy the same `lobby.json` time), or C never joined and ended at or after B's lobby time (`tools/mp-check.sh:832-874`).
 
 - A `c-summary.json` left from an earlier three-client run in the same folder prints `INFO c-summary.json is from an earlier run (...): ignored` and nothing else from C, so two-client runs in that folder need no cleanup.
 - A `c-summary.json` that jq cannot read (a C that crashed while writing it) prints `FAIL c-summary.json: jq could not read it (cut short?)` on every run until you delete it.
@@ -1395,7 +1395,7 @@ The run passes when every B check passes, the ride lines included (see "Modded B
 Peer picks:
 
 - A follows the remote whose owner carries the PeakXR handshake (`Host()`, `src/PeakXR/Sandbox/SelfTestRunner.MpTest.cs:3621-3634`), so it walks back to B, not C.
-- The observers follow A: the remote with a VR handshake, then one with any PeakXR handshake, then the first remote (`FirstRemote`, `tools/MpObserver/Observer.cs:1499-1517`).
+- The observers follow A: the remote with a VR handshake, then one with any PeakXR handshake, then the first remote (`FirstRemote`, `tools/MpObserver/Observer.cs:1592-1610`).
 - B writes `sample` lines for A only and a `join` line for every remote, so C's character never enters B's checks.
 
 Only this shape is supported: A in VR, B modded and flat, C vanilla. A's script was written for two players, so a step that waits on every player may behave differently with C in the room. Nobody has run the three-client test yet (#267).
@@ -1409,7 +1409,7 @@ A host without the MP script starts the island itself with `-mpstart` (default r
 | Round | Host | Friend | Must show |
 | --- | --- | --- | --- |
 | I1 | vanilla: MpObserver only, `-mpobs -mpstart` | vanilla: MpObserver only, `-mpobs -mprole c` | `INFO island B hosted: ... other room writes before it: none`, `PASS island-bounce C`, `PASS island-copy C` |
-| I2 | as I1 plus the PEAK_MX plugin | as I1 | `INFO island B hosted` lists `pmx_ac` writes about 2 s apart, and `FAIL island-bounce C` names them. A PASS here would mean the cause is something else |
+| I2 | as I1 plus the PEAK_MX plugin | as I1 | `INFO island B hosted` lists `pmx_ac` writes about 2 s apart, and `FAIL island-bounce C` names them. A PASS counts against the cause only when the INFO line lists a `pmx_ac` write: they come every 2 s and can miss a short start |
 | I3 | A: PeakXR in VR, no PEAK_MX, `-peakxr-mptest -mprole a-host` | vanilla B, `-mpobs -mprole a-host` | `PASS island-bounce B`, `PASS island-copy B`; on A, `[net.scene]` says the game wrote the scene `after 0 other room write(s)` |
 | I4 | as I3 plus PEAK_MX | as I3 | `[net.scene]` on A lists the `pmx_ac` writes, and B still shows `PASS island-bounce B` and `PASS island-copy B`: the host's early scene write holds. Run it three times, since the writes fall at random in the start |
 
