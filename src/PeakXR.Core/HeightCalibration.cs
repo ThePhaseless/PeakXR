@@ -135,6 +135,10 @@ public sealed class HeightSession
         wanted = false;
     }
 
+    /// <summary>The runtime moved a tracking space without a floor, so the measured height no longer means anything: the
+    /// next placement takes it again.</summary>
+    public void Moved() => wanted = true;
+
     /// <summary>Every frame with a tracked head.</summary>
     public void Watch(float headY, bool seated, float dt)
     {

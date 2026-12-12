@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using PeakXR.Core;
 using PeakXR.VR;
 
 namespace PeakXR.XR;
@@ -121,6 +122,11 @@ static class XRSessionState
     /// the time (UnityOpenXR.dll 1.16.1, the getter behind <c>NativeConfig_GetUserPresence</c>), so "worn" proves
     /// nothing (<see cref="XRBootstrapDriver.KnownWorn"/>).</summary>
     public static bool WearSensor;
+
+    /// <summary>Recenters from the SteamVR or headset menu (#341), on their way to <c>VRRig.Recenter</c>. Not
+    /// <c>XRInputSubsystem.trackingOriginUpdated</c>: that one follows PeakXR's own choice of origin mode, and neither
+    /// provider raises it when the runtime moves the space it already tracks in.</summary>
+    public static readonly RuntimeRecenter Recenter = new();
 
     public static void Reset()
     {

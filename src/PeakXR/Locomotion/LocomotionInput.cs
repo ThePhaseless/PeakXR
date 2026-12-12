@@ -5,6 +5,7 @@ using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.Voice;
 using PeakXR.VR;
+using PeakXR.XR;
 using UnityEngine;
 using NVector2 = System.Numerics.Vector2;
 
@@ -608,7 +609,9 @@ internal static class LocomotionInput
     private static NVector2 RoomScale(Character c, bool stickIdle, float dt)
     {
         var rig = VRRig.Instance;
-        if (rig == null || rig.Origin == null)
+        // A recenter from the headset's menu jumped the head off the body (#341): the placement on its way brings the
+        // view back, so nothing is walked, faded or warned about until then.
+        if (rig == null || rig.Origin == null || XRSessionState.Recenter.Pending)
         {
             Stance.Reset();
             haveDebtYaw = false;

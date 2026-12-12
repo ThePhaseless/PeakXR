@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
@@ -337,8 +338,24 @@ sealed class PeakXRSessionFeature : OpenXRFeature
         }
     }
 
+    /// <summary>Byte offset of <c>referenceSpaceType</c> in XrEventDataReferenceSpaceChangePending (64-bit: type,
+    /// next, session), which the package has no struct for. UnityOpenXR.dll reads it there too.</summary>
+    const int SpaceTypeOffset = 24;
+
 #pragma warning disable S6640 // the package hands its events over as pointers
+    static readonly unsafe XrPollEventCallback SpaceChanged = OnSpaceChanged;
     static readonly unsafe XrPollEventCallback PresenceChanged = OnPresenceChanged;
+
+    static unsafe void OnSpaceChanged(XrEventDataBaseHeader* data)
+    {
+        int space = Marshal.ReadInt32((IntPtr)data, SpaceTypeOffset);
+        bool recenter = Core.RuntimeRecenter.Recenters(space);
+        if (recenter)
+            XRSessionState.Recenter.Signal(Time.unscaledTime);
+        Plugin.Log.LogInfo(
+            $"[xr.bootstrap] OpenXR reference space {space} moved{(recenter ? ": recenter from the headset's menu" : "")}"
+        );
+    }
 
     /// <summary>A runtime with a wear sensor sends this at every session begin (XR_EXT_user_presence); one without has
     /// nothing to send.</summary>
@@ -346,7 +363,7 @@ sealed class PeakXRSessionFeature : OpenXRFeature
         XRSessionState.WearSensor = true;
 #pragma warning restore S6640
 
-    /// <summary>A runtime event no provider API passes on. At every session begin, since the loader drops its
+    /// <summary>Two runtime events no provider API passes on. At every session begin, since the loader drops its
     /// subscribers when it shuts down (PollEventRouter.ClearAllState); subscribing twice does nothing.</summary>
     static void ListenForEvents()
     {
@@ -354,13 +371,19 @@ sealed class PeakXRSessionFeature : OpenXRFeature
         try
         {
             PollEventRouter.TrySubscribeToEventType(
+                XrStructureType.EventDataReferenceSpaceChangePending,
+                SpaceChanged
+            );
+            PollEventRouter.TrySubscribeToEventType(
                 XrStructureType.EventDataUserPresenceChangedEXT,
                 PresenceChanged
             );
         }
         catch (Exception e)
         {
-            Plugin.Log.LogError($"[xr.bootstrap] OpenXR presence events unavailable: {e}");
+            Plugin.Log.LogError(
+                $"[xr.bootstrap] OpenXR events unavailable, a recenter from the headset's menu goes unseen: {e}"
+            );
         }
     }
 

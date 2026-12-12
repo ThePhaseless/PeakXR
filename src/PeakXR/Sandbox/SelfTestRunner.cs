@@ -224,6 +224,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return VRStep("vr.134-title-credits", 45f, TitleCreditsCheck());
         yield return VRStep("vr.137-beam-on-panel", 45f, BeamOnPanelCheck());
         yield return VRStep("vr.138-title-touch", 75f, TitleTouchCheck());
+        yield return VRStep("vr.341-title-recenter", 45f, TitleRuntimeRecenterCheck());
         yield return VRStep("vr.343-title-floor", 45f, TitleFloorCheck());
         if (!hold)
             yield return TutorialSteps();
@@ -288,7 +289,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return VRStep("vr.05-loading-space", 5f, LoadingCheck());
         yield return VRStep("vr.561-beach-wakeup", 35f, BeachWakeupCheck());
         if (Ready)
+        {
             yield return VRStep("vr.05b-loading-looks", 120f, LoadingLooksCheck());
+            if (!hold)
+                yield return VRStep("vr.341b-loading-recenter", 45f, LoadingRecenterCheck());
+        }
         if (Ready && Singleton<MapHandler>.Instance != null)
         {
             if (VRSession.Active && VRRig.Instance != null && VRRig.Instance.Head != null)

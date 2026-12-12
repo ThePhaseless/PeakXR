@@ -148,6 +148,7 @@ internal sealed class TitleStage : ICanvasPlacement
                             head.y - floor,
                             HeightCalibration.DefaultStandingEyeHeight
                         );
+                follow.Snap(yaw);
             }
         }
         rig.Origin.SetPositionAndRotation(originPosition, originRotation);

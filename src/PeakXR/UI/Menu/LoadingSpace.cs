@@ -177,6 +177,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>The point the flight screen is laid out from: the head at adoption over where it stood (self-test).</summary>
     internal Vector3 EyePoint => origin.TransformPoint(anchor + Vector3.up * eyeHeight);
 
+    /// <summary>The way the room faces (self-test).</summary>
+    internal Vector3 Ahead => origin.rotation * facing * Vector3.forward;
+
     /// <summary>How far the screen's art reaches from the eye now, in degrees up, down and to the side, measured on
     /// the drawn rects of the shown kept graphics, and the smallest text's height in degrees at the panel distance,
     /// the measure GrowText grows it to (self-test).</summary>
@@ -386,6 +389,24 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         );
         eyeHeight = HeightCalibration.LayoutEye(head - anchor.y, EyeHeight);
         floor.transform.localPosition = new Vector3(0f, anchor.y, 0f);
+    }
+
+    /// <summary>The player recentered, here or from the headset's menu: the room stands in front of them again, its
+    /// screen laid out anew for where the eyes are now. The splash is a timeline seen from its own camera: only the eye
+    /// goes back there. The leaving void is one frozen frame and stays.</summary>
+    private void Recentered()
+    {
+        if (look == LoadingLook.Leaving)
+            return;
+        if (splashCam != null)
+        {
+            FaceHead();
+            LoadingSplash.Align(splashCam, origin, VRInput.HeadPosition, HeadYaw());
+            PlaceProgress();
+            return;
+        }
+        Release();
+        Show();
     }
 
     private static float HeadYaw() =>
@@ -814,6 +835,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     {
         if (!Shown)
             return;
+        // The rig (order 600) has taken this frame's recenter.
+        if (VRRig.Instance != null && VRRig.Instance.RecenterAskedFrame == Time.frameCount)
+            Recentered();
         TrackHead();
         UpdateProgress();
         backing.Reassert();
