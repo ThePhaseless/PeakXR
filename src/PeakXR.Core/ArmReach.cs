@@ -177,6 +177,16 @@ public static class ArmReach
     public static float DrawnGhostReach(float avatarReach, float playerReach, float mapWeight) =>
         MathF.Max(GhostReach(avatarReach, playerReach, mapWeight), DrawnReach(avatarReach));
 
+    /// <summary>
+    /// How far the real shoulder stands off its animated place, each relative to the hip of its own pose. The IK solves
+    /// the arm on the animated shoulder and the ragdoll arm turns with its bones from the real one, so most of this
+    /// carries the hand off its target: up to 0.134 m while a stance step unbends a leaning body (#289). Taken off the
+    /// IK's target, it lands the real hand there; added to the solved elbow and hand, it puts the places the game pulls
+    /// them to (<c>Bodypart.FollowRotation_Position</c>) back on the real arm. <paramref name="weight"/> eases it.
+    /// </summary>
+    public static Vector3 ShoulderLag(Vector3 animated, Vector3 real, float weight) =>
+        (real - animated) * Math.Clamp(weight, 0f, 1f);
+
     /// <summary>The avatar's hand target for a controller at <paramref name="controller"/>: on the line from
     /// <paramref name="shoulder"/>, at the mapped distance.</summary>
     public static Vector3 Target(

@@ -298,6 +298,25 @@ public partial class AvatarPoseDriver
     /// built on (<see cref="PoseHip"/>), or this step's when the writer gave none.</summary>
     private Vector3 AnimatedOffset() => hip.transform.position - (PoseHip ?? hip.Rig.position);
 
+    /// <summary>How much of <see cref="ShoulderLag"/> is on: eased, since a resting shoulder still sits about 1 cm
+    /// off its animated place and a release must not drop that in one tick (vr.598).</summary>
+    private float shoulderLagWeight;
+
+    /// <summary>How far the ragdoll <paramref name="shoulder"/> is off its animated place (Core
+    /// <see cref="ArmReach.ShoulderLag"/>), for the local player's two-hand hold: those hands are drawn on the ragdoll
+    /// hands (<see cref="DrawnHands"/>), so they show the miss, where any other hand is drawn on its controller (#289).
+    /// Read after the lean, while the bones are in the animated pose.</summary>
+    private Vector3 ShoulderLag(Bodypart shoulder) =>
+        shoulder == null
+            ? Vector3.zero
+            : ArmReach
+                .ShoulderLag(
+                    (shoulder.transform.position - hip.transform.position).N(),
+                    (shoulder.Rig.position - hip.Rig.position).N(),
+                    shoulderLagWeight
+                )
+                .U();
+
     /// <summary>The parts the lean carries (under <see cref="spine"/>, minus the controller-driven elbows and hands),
     /// their masses, and their animated positions before this tick's bend.</summary>
     private Transform[] bentParts = System.Array.Empty<Transform>();
@@ -580,6 +599,12 @@ public partial class AvatarPoseDriver
         // behind the back took 0.087 m of its shift and deflection in one tick (#199).
         tickDt = Time.fixedTimeAsDouble != tickAt ? Time.fixedDeltaTime : 0f;
         tickAt = Time.fixedTimeAsDouble;
+        // Stepped with the arms off too, so a hold that ended meanwhile leaves none of it for their return.
+        shoulderLagWeight = Mathf.MoveTowards(
+            shoulderLagWeight,
+            Owner.IsLocal && Pose.TwoHandHold ? 1f : 0f,
+            tickDt / HoldHands.EaseSeconds
+        );
         ClearReach();
         if (!HasFreshPose)
         {
@@ -641,6 +666,8 @@ public partial class AvatarPoseDriver
                 shapeBuf,
                 haveEyeInHead && head != null ? head.transform.TransformPoint(eyeInHead) : null
             );
+            Vector3 lagL = ShoulderLag(shoulderL),
+                lagR = ShoulderLag(shoulderR);
             if (pose.HasLeftHand)
             {
                 leftRig.BoneFromController(
@@ -651,7 +678,12 @@ public partial class AvatarPoseDriver
                 );
                 TwoHandGrip(true, ref p, ref r);
                 p = HeldBackReach(true, p);
-                BlendTarget(refs.IKHandTargetLeft, Reach(true, refs.ikLeft, p + offset), r, w);
+                BlendTarget(
+                    refs.IKHandTargetLeft,
+                    Reach(true, refs.ikLeft, p + offset) - lagL,
+                    r,
+                    w
+                );
             }
             SetHint(
                 true,
@@ -670,7 +702,12 @@ public partial class AvatarPoseDriver
                 );
                 TwoHandGrip(false, ref p, ref r);
                 p = HeldBackReach(false, p);
-                BlendTarget(refs.IKHandTargetRight, Reach(false, refs.ikRight, p + offset), r, w);
+                BlendTarget(
+                    refs.IKHandTargetRight,
+                    Reach(false, refs.ikRight, p + offset) - lagR,
+                    r,
+                    w
+                );
             }
             SetHint(
                 false,
@@ -686,6 +723,13 @@ public partial class AvatarPoseDriver
                 ReachAfterLean(refs.ikRight, refs.IKHandTargetRight, tipR, w);
             SpreadTwist(true, pose.HasLeftHand);
             SpreadTwist(false, pose.HasRightHand);
+            // The game also pulls the elbow and the hand to their solved places (Bodypart.FollowRotation_Position), now
+            // the lag short of the real arm's: moved back before SaveAnimationData reads them. ResetTransform puts the
+            // bones back after it (CharacterRagdoll.cs:166-181).
+            if (pose.HasLeftHand && forearmL != null)
+                forearmL.position += lagL * w;
+            if (pose.HasRightHand && forearmR != null)
+                forearmR.position += lagR * w;
         }
         else
         {
