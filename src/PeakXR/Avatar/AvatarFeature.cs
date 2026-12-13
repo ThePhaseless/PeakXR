@@ -31,6 +31,8 @@ public sealed class AvatarFeature : Feature
         Patch(typeof(AvatarPatches.HoldUp));
         Patch(typeof(AvatarPatches.AttachItem));
         Patch(typeof(AvatarPatches.UnAttachItem));
+        Patch(typeof(AvatarPatches.DropStart));
+        Patch(typeof(AvatarPatches.DropIgnores));
         Patch(typeof(AvatarPatches.HoldItem));
         Patch(typeof(AvatarPatches.ItemWalkForce));
         Patch(typeof(AvatarPatches.ArmWalkForce));
