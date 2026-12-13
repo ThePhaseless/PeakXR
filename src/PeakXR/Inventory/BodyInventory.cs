@@ -49,9 +49,6 @@ internal sealed class BodyInventory : IGripExtension
     private const byte PackSlot = 3;
     private const byte OverflowSlot = 250;
 
-    /// <summary>A release finds a slot this much past its radius.</summary>
-    private const float ReleaseReach = 1.25f;
-
     private BodySlot[] slots = BodySlotLayout.Create(
         BodySlotLayout.Belt,
         BodySlotLayout.MaxHotbar,
@@ -258,11 +255,12 @@ internal sealed class BodyInventory : IGripExtension
             // Hysteresis: the slot a hand is in lets go only 10% past its radius, so an edge does not flicker. A holding
             // hand's slot lights exactly as far as a release stows and a rest stops a use, so the light tells the truth.
             int was = nearSlot[hand];
-            float r = was >= 0 ? slots[was].Radius * (holds ? ReleaseReach : 1.1f) : 0f;
+            float r = was >= 0 ? slots[was].Radius * 1.1f : 0f;
             near =
-                was >= 0 && NVector3.DistanceSquared(state.Position.N(), anchors[was]) <= r * r
+                holds ? FindHeld(hand == 0)
+                : was >= 0 && NVector3.DistanceSquared(state.Position.N(), anchors[was]) <= r * r
                     ? was
-                    : Find(state.Position.N(), holds ? ReleaseReach : 1f);
+                : Find(state.Position.N(), 1f);
         }
         if (near >= 0 && near != nearSlot[hand])
         {
@@ -336,6 +334,19 @@ internal sealed class BodyInventory : IGripExtension
 
     private int Find(NVector3 trackingPos, float scale) =>
         BodySlotLayout.Find(trackingPos, anchors, slots, slots.Length, scale, neck, yaw);
+
+    /// <summary>The slot this holding hand's release answers at now, -1 for none. One rule for the light, the stow, its
+    /// cue and the rest that stops a use (<see cref="BodySlotLayout.FindHeld"/>): they agree at the slot's edge too.</summary>
+    private int FindHeld(bool left) =>
+        BodySlotLayout.FindHeld(
+            VRInput.Hand(left).Position.N(),
+            anchors,
+            slots,
+            slots.Length,
+            nearSlot[HandIndex(left)],
+            neck,
+            yaw
+        );
 
     private static int HandIndex(bool left) => left ? 0 : 1;
 
@@ -482,7 +493,7 @@ internal sealed class BodyInventory : IGripExtension
             || !InventoryConfig.Instance.HolsterOnRelease
         )
             return SlotRelease.Pass;
-        i = Find(VRInput.Hand(left).Position.N(), ReleaseReach);
+        i = FindHeld(left);
         return i < 0 ? SlotRelease.Pass : VerdictAt(c, i, out why);
     }
 
@@ -545,7 +556,7 @@ internal sealed class BodyInventory : IGripExtension
             if (taker == PackHold.Instance && PackHold.Instance.WouldWear(c, left))
             {
                 stows = true;
-                at = Find(VRInput.Hand(left).Position.N(), ReleaseReach);
+                at = FindHeld(left);
             }
             if (stowCue[h].Update(stows, at >= 0))
             {
@@ -596,7 +607,7 @@ internal sealed class BodyInventory : IGripExtension
             || SwitchBlockedBeyondCast(c)
         )
             return -1;
-        int i = Find(VRInput.Hand(left).Position.N(), ReleaseReach);
+        int i = FindHeld(left);
         if (i < 0 || slots[i].GameSlot != PackSlot)
             return i;
         var selected = c.refs.items.currentSelectedSlot;
@@ -665,14 +676,14 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     /// <summary>The <paramref name="left"/> hand is at the shoulder pack anchor, as far out as a release there answers
-    /// (<see cref="ReleaseReach"/>): where <see cref="PackHold"/> takes the pack off and puts it back on. Not gated by
+    /// (<see cref="FindHeld"/>): where <see cref="PackHold"/> takes the pack off and puts it back on. Not gated by
     /// <c>Inventory.BackpackOverShoulder</c>: a carried pack always goes back on there.</summary>
     internal bool AtPackAnchor(bool left)
     {
         var c = Character.localCharacter;
         if (c == null || !Ready(c))
             return false;
-        int i = Find(VRInput.Hand(left).Position.N(), ReleaseReach);
+        int i = FindHeld(left);
         return i >= 0 && slots[i].GameSlot == PackSlot;
     }
 

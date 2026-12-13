@@ -180,6 +180,35 @@ public static class BodySlotLayout
         return best;
     }
 
+    /// <summary>Past its radius a release still finds a slot this far out (times the radius), ...</summary>
+    public const float ReleaseReach = 1.25f;
+
+    /// <summary>... and a holding hand that is in it keeps it this far: 1 cm on the default slot, more than a hand's
+    /// tremor, so the light, the stow and the cue do not flicker at the edge (#324).</summary>
+    public const float ReleaseExit = 1.35f;
+
+    /// <summary>The slot a holding hand at <paramref name="point"/> would release into: the one it was in
+    /// (<paramref name="was"/>, -1 for none) until past <see cref="ReleaseExit"/>, else <see cref="Find(Vector3, Vector3[],
+    /// BodySlot[], int, float, Vector3, float)"/> at <see cref="ReleaseReach"/>.</summary>
+    public static int FindHeld(
+        Vector3 point,
+        Vector3[] anchors,
+        BodySlot[] slots,
+        int count,
+        int was,
+        Vector3 neck,
+        float bodyYawDeg
+    )
+    {
+        if (was >= 0 && was < count)
+        {
+            float r = slots[was].Radius * ReleaseExit;
+            if (Vector3.DistanceSquared(point, anchors[was]) <= r * r)
+                return was;
+        }
+        return Find(point, anchors, slots, count, ReleaseReach, neck, bodyYawDeg);
+    }
+
     /// <summary>Ghost opacity: 1 inside the slot radius, fading linearly to 0 at <paramref name="fadeDistance"/>.</summary>
     public static float GhostAlpha(float distance, float radius, float fadeDistance)
     {
