@@ -249,8 +249,8 @@ public static class BodyClearance
     public const float MaxArmMargin = 0.09f;
 
     /// <summary>How far an arm bone's centre line keeps off the body's shapes, metres: the arm collider's world
-    /// <paramref name="radius"/> plus the arm's and the body's contact offsets, where physics starts pushing the arm
-    /// off its pose (#199), at most <see cref="MaxArmMargin"/>. With no arm collider (radius 0),
+    /// <paramref name="radius"/> plus the arm's and the body's contact offsets, where physics pushed the arm off
+    /// its pose while the two collided (#199; in VR they no longer do, #289), at most <see cref="MaxArmMargin"/>. With no arm collider (radius 0),
     /// <see cref="ArmSwivel.ClearMargin"/>.</summary>
     public static float ArmMargin(float radius, float armOffset, float bodyOffset) =>
         radius > 0f
