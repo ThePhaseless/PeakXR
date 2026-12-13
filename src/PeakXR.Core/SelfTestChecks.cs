@@ -187,6 +187,20 @@ public static class SelfTestChecks
     public static bool ClosedWalkStands(float eyesOff, float debt, float most) =>
         eyesOff <= most && debt <= ClosedWalkDebt;
 
+    /// <summary>
+    /// vr.45-reach: the drawn eyes <paramref name="landed"/> where the lean's <paramref name="want"/> asked, at most
+    /// <paramref name="overMost"/> past it and <paramref name="shortMost"/> short of what the bend solved for. The
+    /// solve itself stopped <paramref name="aimGap"/> short of the want where a bend limit held it, by design on a
+    /// side or back lean (#293); 0 judges the whole want.
+    /// </summary>
+    public static bool LeanLands(
+        float want,
+        float landed,
+        float aimGap,
+        float shortMost,
+        float overMost
+    ) => landed - want <= overMost && want - landed - aimGap <= shortMost;
+
     /// <summary>Seconds to fall <paramref name="height"/> from rest: free fall up to
     /// <paramref name="terminalSpeed"/>, then at that speed.</summary>
     public static float FallSeconds(float height, float gravity, float terminalSpeed)

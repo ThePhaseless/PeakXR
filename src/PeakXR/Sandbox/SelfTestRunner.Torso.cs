@@ -490,6 +490,7 @@ internal sealed partial class SelfTestRunner
         yield return TcGlanceStill(fails, notes);
         yield return TcHandsDown(fails, notes);
         yield return TcTwistWitness();
+        yield return TcTwistLean(fails, notes);
         yield return TcNearBody("vr.45c-point-self", false, fails, notes);
         yield return TcNearBody("vr.45c-hand-face", true, fails, notes);
         yield return TcCrossed(fails, notes);
@@ -682,6 +683,62 @@ internal sealed partial class SelfTestRunner
             yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
             yield return TcSettle();
         }
+    }
+
+    /// <summary><c>vr.45c-twist-lean</c> (#356): head and hands a degree under the twist limit, held until the body hold
+    /// has spent some of its budget on the twist's standing lean (a turn's episode spends none for 3 s), then head and
+    /// hands 0.08 m of debt forward over 0.5 s, held 1 s. The lean starts a budget of its own, so the spent one drops,
+    /// and the mass centre stays within vr.45's inside-band 0.02 m.</summary>
+    IEnumerator TcTwistLean(List<string> fails, List<string> notes)
+    {
+        const string key = "vr.45c-twist-lean";
+        var driver = AvatarPoseDriver.Of(Character.localCharacter);
+        if (driver == null)
+            yield break;
+        yield return TcHeadTo(BodyTurn.TwistLimit - 1f, 0f, 0.6f, turnHands: true);
+        yield return WaitFor(() => driver.BodyHoldSpent >= 0.5f, 10f);
+        float spent0 = driver.BodyHoldSpent;
+        if (spent0 < 0.5f)
+            notes.Add(
+                F(
+                    $"{key}: not judged, the twisted stand spent {spent0:0.00} m/s ({driver.BodyHoldWhy ?? "holding"})"
+                )
+            );
+        else
+        {
+            float least = spent0;
+            var home = tcHome;
+            var hands = HandsNow();
+            var lean = tcLevel * Vector3.forward * HeadForDebt(0.08f);
+            var w = StanceSampler.Open();
+            float t0 = Now;
+            while (Now - t0 < 1.5f)
+            {
+                var off = lean * Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.5f);
+                tcHome = home + off;
+                TcHead(tcYaw, tcPitch);
+                PlaceHands(hands, Vector3.zero, Quaternion.identity, off);
+                yield return null;
+                least = Mathf.Min(least, driver.BodyHoldSpent);
+            }
+            StanceSampler.Close(w);
+            StanceJudges.Judge(
+                key,
+                least <= 0.5f * spent0 && w.RootMost <= 0.02f && w.Pushes == 0,
+                F(
+                    $"0.08 m forward over a held {AvatarPatches.BodyFacing.Twist:0.0} deg twist: the body hold had spent {spent0:0.00} m/s on the stand and {least:0.00} at the lean's least, mass centre {w.RootMost:0.000} m, {w.Pushes} pushes"
+                ),
+                "half the stand's spend, 0.02 m, 0 pushes",
+                fails,
+                notes,
+                w
+            );
+            tcHome = home;
+            TcHead(tcYaw, tcPitch);
+            PlaceHands(hands, Vector3.zero, Quaternion.identity, Vector3.zero);
+        }
+        yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
+        yield return TcSettle();
     }
 
     /// <summary><c>vr.45c-point-self</c> (one hand 0.25 m ahead of the chest, pointing back) and

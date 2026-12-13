@@ -399,6 +399,9 @@ public partial class AvatarPoseDriver
     /// <summary><see cref="BodyHold.Why"/>: why the hold is off this tick, null while it holds. vr.319 reads it.</summary>
     internal string BodyHoldWhy => bodyHold.Why;
 
+    /// <summary><see cref="BodyHold.Spent"/>: read by vr.45c's lean over a held twist.</summary>
+    internal float BodyHoldSpent => bodyHold.Spent;
+
     /// <summary>The game snapped this body's pose onto its animation (<c>AvatarPatches.PivotKeepsPose</c>): the hold
     /// takes it as a teleport (<see cref="BodyHold.Snapped"/>, #299).</summary>
     internal void PoseSnapped() => bodyHold.Snapped();
@@ -528,7 +531,8 @@ public partial class AvatarPoseDriver
             free,
             dt,
             bendRate,
-            lookRate
+            lookRate,
+            twistOnly: new Vector2(headOffBody.x, headOffBody.z).magnitude <= BodyLean.WantDeadband
         );
         if (a == System.Numerics.Vector2.Zero)
             return;
@@ -940,7 +944,7 @@ public partial class AvatarPoseDriver
 
     /// <summary>How far (level world metres) this tick's full swing stopped short of its aim: 0 within the bend
     /// limits, the stopped part where the elliptic cone or the reach held it. Read by the self-test (vr.45-reach),
-    /// which notes a lean held at its limit instead of failing it.</summary>
+    /// which takes a limit's share off a side or back lean.</summary>
     internal float LeanAimGap { get; private set; }
 
     internal Vector3 LeanShoulderShift { get; private set; }

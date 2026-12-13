@@ -251,4 +251,24 @@ public class SettleDeadlineTests
     [Fact]
     public void TheClosedWalksRemainder_IsTheWalksOwnBandAndADrift() =>
         Assert.InRange(SelfTestChecks.ClosedWalkDebt - new StanceWalk().HoldBand, 0.005f, 0.0101f);
+
+    [Theory]
+    // vr.45-reach (#356): side leans as the rigs read them, solved, at the cone's edge and held by the side limit.
+    [InlineData(0.149f, 0.122f, 0.000f, 0.035f, true)]
+    [InlineData(0.158f, 0.128f, 0.008f, 0.035f, true)]
+    [InlineData(0.251f, 0.138f, 0.085f, 0.035f, true)]
+    // A forward lean keeps the 0.025 m.
+    [InlineData(0.256f, 0.238f, 0.004f, 0.025f, true)]
+    [InlineData(0.256f, 0.222f, 0.004f, 0.025f, false)]
+    // #293's fault, the dead band and the leg shift lost: the limit no longer excuses it.
+    [InlineData(0.251f, 0.050f, 0.085f, 0.035f, false)]
+    // Past the want, whatever the gap.
+    [InlineData(0.150f, 0.180f, 0.000f, 0.035f, false)]
+    public void ALean_IsJudgedOnWhatTheBendSolvedFor(
+        float want,
+        float landed,
+        float aimGap,
+        float shortMost,
+        bool lands
+    ) => Assert.Equal(lands, SelfTestChecks.LeanLands(want, landed, aimGap, shortMost, 0.025f));
 }
