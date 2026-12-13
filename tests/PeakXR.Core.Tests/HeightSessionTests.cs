@@ -39,6 +39,7 @@ public class HeightSessionTests
         s.Stood(0.3f);
         Assert.Equal(1.9f, s.StandingEye);
         s.Stood(float.NaN);
+        s.Stood(3f);
         Assert.Equal(1.9f, s.StandingEye);
         s.Stood(1.5f);
         Assert.Equal(1.5f, s.StandingEye);

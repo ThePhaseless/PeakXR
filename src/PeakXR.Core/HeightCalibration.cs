@@ -127,10 +127,14 @@ public sealed class HeightSession
     /// then. A player lying down keeps it: their eyes are 0.3 m up, but they have not shrunk (#343).</summary>
     public float StandingEye { get; private set; } = HeightCalibration.DefaultStandingEyeHeight;
 
-    /// <summary>A measure with the player standing on a tracked floor, at eye height <paramref name="eye"/>.</summary>
+    /// <summary>A measure in standing mode over a tracked floor, with the head at <paramref name="eye"/>; one no standing
+    /// player has (lying down, a headset put down) is no measure of them.</summary>
     public void Stood(float eye)
     {
-        if (eye >= HeightCalibration.MinPlausibleEyeHeight)
+        if (
+            eye >= HeightCalibration.MinPlausibleEyeHeight
+            && eye <= HeightCalibration.MaxPlausibleEyeHeight
+        )
             StandingEye = eye;
     }
 

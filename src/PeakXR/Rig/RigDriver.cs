@@ -1318,7 +1318,7 @@ internal sealed class RigDriver : MonoBehaviour
             XRBootstrapDriver.KnownWorn
         );
         if (!rig.SeatedMode && XRRuntimeInfo.FloorTracking)
-            heightSession.Stood(RigMath.TrackedEyeHeight(rig.HeightOffset));
+            heightSession.Stood(rig.Head.localPosition.y);
     }
 
     private void ResetTakeover()
