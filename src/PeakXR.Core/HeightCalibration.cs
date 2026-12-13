@@ -123,6 +123,17 @@ public sealed class HeightSession
     private float tallerFor;
     private bool wanted;
 
+    /// <summary>The standing eye height (m) the Auto world scale goes by: the last one measured, a standing adult's until
+    /// then. A player lying down keeps it: their eyes are 0.3 m up, but they have not shrunk (#343).</summary>
+    public float StandingEye { get; private set; } = HeightCalibration.DefaultStandingEyeHeight;
+
+    /// <summary>A measure with the player standing on a tracked floor, at eye height <paramref name="eye"/>.</summary>
+    public void Stood(float eye)
+    {
+        if (eye >= HeightCalibration.MinPlausibleEyeHeight)
+            StandingEye = eye;
+    }
+
     public bool ShouldMeasure(HeightCause cause) =>
         !measured || cause != HeightCause.SceneLoad || wanted;
 

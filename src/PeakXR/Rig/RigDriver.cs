@@ -702,6 +702,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// scout is built the same), the calibration's default until the first measure.</summary>
     private static float avatarStandingEye = HeightCalibration.DefaultStandingEyeHeight;
 
+    /// <summary>The scale's two eye heights, the player's (m) and the scout's (game units), for the self-test (vr.341c).</summary>
+    internal static (float Real, float Avatar) ScaleEyes =>
+        (instance != null ? instance.AutoRealEye() : float.NaN, avatarStandingEye);
+
     /// <summary>World units per real metre the settings ask for now. Auto: the calibrated standing eye height (a
     /// standing adult's in seated mode or without a floor-level tracking space, where none is known) over the
     /// scout's, so head-to-floor is the same in the room and in the game. Its inputs only change on a calibration,
@@ -716,7 +720,7 @@ internal sealed class RigDriver : MonoBehaviour
     private float AutoRealEye() =>
         rig.SeatedMode || !XRRuntimeInfo.FloorTracking
             ? HeightCalibration.DefaultStandingEyeHeight
-            : RigMath.TrackedEyeHeight(rig.HeightOffset);
+            : heightSession.StandingEye;
 
     private void LogScale()
     {
@@ -1313,6 +1317,8 @@ internal sealed class RigDriver : MonoBehaviour
             rig.Head.localPosition.y,
             XRBootstrapDriver.KnownWorn
         );
+        if (!rig.SeatedMode && XRRuntimeInfo.FloorTracking)
+            heightSession.Stood(RigMath.TrackedEyeHeight(rig.HeightOffset));
     }
 
     private void ResetTakeover()

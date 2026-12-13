@@ -27,6 +27,23 @@ public class HeightSessionTests
         Assert.False(s.ShouldMeasure(HeightCause.SceneLoad));
     }
 
+    /// <summary>#343: a tall player who recenters lying down (eyes 0.3 m up) keeps the world size they stood in; the
+    /// scale used to fall back to a standing adult's 1.65 m.</summary>
+    [Fact]
+    public void LyingDown_KeepsTheStandingEyeForTheWorldScale()
+    {
+        var s = new HeightSession();
+        s.Stood(0.3f);
+        Assert.Equal(HeightCalibration.DefaultStandingEyeHeight, s.StandingEye);
+        s.Stood(1.9f);
+        s.Stood(0.3f);
+        Assert.Equal(1.9f, s.StandingEye);
+        s.Stood(float.NaN);
+        Assert.Equal(1.9f, s.StandingEye);
+        s.Stood(1.5f);
+        Assert.Equal(1.5f, s.StandingEye);
+    }
+
     [Fact]
     public void Recenter_AlwaysMeasures()
     {
