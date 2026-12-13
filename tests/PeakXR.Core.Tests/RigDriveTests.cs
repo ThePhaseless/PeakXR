@@ -38,6 +38,13 @@ public class RigDriveTests
         );
 
     [Fact]
+    public void EyeGaze_IsTheExactStep() =>
+        Assert.Equal(
+            """{"at_s":0.1,"action":"set_eye_gaze","args":{"yaw":-20,"pitch":10,"tracked":true}}""",
+            RigDrive.EyeGaze(0.1f, -20f, 10f)
+        );
+
+    [Fact]
     public void Line_JoinsTheStepsIntoOneArray()
     {
         Assert.Equal("rig-drive 3 [a,b]", RigDrive.Line(3, new[] { "a", "b" }));

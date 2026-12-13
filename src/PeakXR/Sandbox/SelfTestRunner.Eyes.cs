@@ -718,45 +718,74 @@ internal sealed partial class SelfTestRunner
         }
         float controlRms = EyeImageMatch.Rms(EyeLuma(control, 0), EyeLuma(control, 1));
 
-        EyeViewOverride.Install(EyeViewOverride.Mode.Mono, cam);
-        yield return Frames(2);
-        float monoSum = 0f;
+        float monoMean = 0f;
         float monoWorst = 0f;
         float monoShare = 0f;
         EyeImages worst = null;
-        for (int i = 0; i < MonoDiffReads; i++)
+        IEnumerator MonoReads(string where)
         {
-            var read = new EyeImages(2);
-            yield return ReadEyes(cam, display, read);
-            if (read.Problem != null)
+            EyeViewOverride.Install(EyeViewOverride.Mode.Mono, cam);
+            yield return Frames(2);
+            float sum = 0f;
+            float most = 0f;
+            for (int i = 0; i < MonoDiffReads; i++)
             {
-                EyeViewOverride.Remove();
-                Fail("mono read: " + read.Problem);
+                var read = new EyeImages(2);
+                yield return ReadEyes(cam, display, read);
+                if (read.Problem != null)
+                {
+                    EyeViewOverride.Remove();
+                    Fail($"mono read {where}: {read.Problem}");
+                    yield break;
+                }
+                float rms = EyeImageMatch.Rms(EyeLuma(read, 0), EyeLuma(read, 1));
+                sum += rms;
+                most = Mathf.Max(most, rms);
+                monoShare = Mathf.Max(
+                    monoShare,
+                    DrawnPixels.ChangedShare(read.Pixels[0], read.Pixels[1])
+                );
+                if (worst == null || rms > monoWorst)
+                {
+                    monoWorst = rms;
+                    worst = read;
+                }
+            }
+            if (!EyeViewOverride.Remove())
+            {
+                Fail("something chained above the view override during the mono phase");
                 yield break;
             }
-            float rms = EyeImageMatch.Rms(EyeLuma(read, 0), EyeLuma(read, 1));
-            monoSum += rms;
-            monoShare = Mathf.Max(
-                monoShare,
-                DrawnPixels.ChangedShare(read.Pixels[0], read.Pixels[1])
+            monoMean = Mathf.Max(monoMean, sum / MonoDiffReads);
+            notes.Add(
+                F(
+                    $"mono {where} mean {sum / MonoDiffReads:0.00} worst {most:0.00} of 255, share {monoShare:0.0000}"
+                )
             );
-            if (worst == null || rms > monoWorst)
-            {
-                monoWorst = rms;
-                worst = read;
-            }
         }
-        if (!EyeViewOverride.Remove())
-        {
-            Fail("something chained above the view override during the mono phase");
+        yield return MonoReads("6 m ahead");
+        if (!stepOk)
             yield break;
+        // The smoke right on the player (#5): the near fade and its haze are drawn only there.
+        var around = SpawnEffect(prefabs, MonoDiffEffects[0], head.position);
+        if (around != null)
+        {
+            yield return Wait(0.5f);
+            int puffs = 0;
+            foreach (var ps in around.GetComponentsInChildren<ParticleSystem>())
+                puffs += ps.particleCount;
+            if (puffs == 0)
+            {
+                Fail("setup: the burst on the player drew no puff");
+                yield break;
+            }
+            yield return MonoReads($"in the smoke ({puffs} puffs)");
+            Destroy(around);
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.5f);
         }
-        float monoMean = monoSum / MonoDiffReads;
-        notes.Add(
-            F(
-                $"control {controlRms:0.00}, mono mean {monoMean:0.00} worst {monoWorst:0.00} of 255, share {monoShare:0.0000}"
-            )
-        );
+        notes.Add(F($"control {controlRms:0.00}"));
         var fails = new List<string>();
         bool swapSkipped = false;
         // Real eyes must differ by parallax, or the two images are one eye read twice. The noise floor catches 5 x 0.

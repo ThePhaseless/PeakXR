@@ -1577,6 +1577,14 @@ internal sealed partial class SelfTestRunner
             fails.Add(F($"the body walked only {meter.Ground:0.000} m at pace: nothing to judge"));
         if (room)
         {
+            // How long the body hangs behind a player who has stopped, a reading for #325.
+            float stopped = Now;
+            yield return WaitFor(() => StanceJudges.EyesOff(c, out _) <= 0.1f, 3f);
+            notes.Add(
+                F(
+                    $"room walk: the drawn eyes {StanceJudges.EyesOff(c, out _):0.000} m off the view {Now - stopped:0.00} s after the head stopped"
+                )
+            );
             StanceJudges.Judge(
                 "I11",
                 walkLead <= MaxWalkLead && walkLag <= MaxWalkLag && legs,

@@ -14,7 +14,8 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// <c>vr.632-eye-gaze</c> (#303): scripted eye gaze end to end on one client. (a) The own scout: a scripted gaze in
+/// <c>vr.632-eye-gaze</c> (#303): scripted eye gaze end to end on one client. (0) With a rig driver, the
+/// tracker's own gaze against the angle sent (<see cref="SentGaze"/>). (a) The own scout: a scripted gaze in
 /// <see cref="VRInput"/> moves its pupils (<c>_EyePosition</c>) toward turn A, then B, on the signs PlayerEyeLook
 /// itself uses (PlayerEyeLook.cs:89-93), judged against the prefab's own XMax/YMax/lookSmoothing so no scale is
 /// hard-coded. (b1) The ride the real serializer builds carries that gaze. (b2) That packet, re-sequenced and fed
@@ -140,8 +141,26 @@ internal sealed partial class SelfTestRunner
         var saved = NetPoseSync.RideView;
         int sentBefore = NetPoseSync.RideSent;
         var buf = new byte[128];
+        // One ride as the syncer writes it. From the write to the read-back, no yield: Update rewrites RideView.
+        PosePacket? Ride()
+        {
+            NetPoseSync.RideView = view;
+            var list = SerializeOnce(view, setWrite, info);
+            NetPoseSync.RideView = saved;
+            return
+                list.Count == 6
+                && list[5] is byte[] sent
+                && PoseCodec.Decode(sent, sent.Length, out var packet)
+                ? packet
+                : null;
+        }
         try
         {
+            // (0) The eye tracker's own gaze, before the script takes over.
+            NetPoseSync.GazeForTest = true;
+            yield return SentGaze(eye, scale, settle, residual, Ride, notes);
+            NetPoseSync.GazeForTest = false;
+
             VRInput.TestOverride = gazeOverride;
 
             // (a) Own scout: scripted gaze -> VRInput -> Core -> own branch -> _EyePosition.
@@ -151,13 +170,13 @@ internal sealed partial class SelfTestRunner
             var from = EyeAt(eye);
             yield return Wait(settle);
             var atA = EyeAt(eye);
-            JudgeEye("own A", atA, ExpectEye(GazeTurnA, scale), from, scale, residual);
+            JudgeEye("own A", atA, ExpectEye(GazeTurnA, scale), from, residual);
             if (EyeLookPatch.OwnWrites == own0)
                 Fail("own scout: the eye-look postfix never wrote with a scripted gaze");
             gazeTurn = GazeTurnB;
             yield return Wait(settle);
             var atB = EyeAt(eye);
-            JudgeEye("own B", atB, ExpectEye(GazeTurnB, scale), atA, scale, residual);
+            JudgeEye("own B", atB, ExpectEye(GazeTurnB, scale), atA, residual);
             for (int i = 0; i < 2; i++)
             {
                 if (Mathf.Abs(scale[i]) > 1e-4f && Mathf.Sign(atA[i]) == Mathf.Sign(atB[i]))
@@ -235,14 +254,7 @@ internal sealed partial class SelfTestRunner
             }
             var atLoop = EyeAt(eye);
             var wantLoop = EyeGaze.PupilTarget(pa.Gaze, scale.x, scale.y);
-            JudgeEye(
-                "loopback" + who,
-                atLoop,
-                new Vector2(wantLoop.X, wantLoop.Y),
-                from,
-                scale,
-                residual
-            );
+            JudgeEye("loopback" + who, atLoop, new Vector2(wantLoop.X, wantLoop.Y), from, residual);
             if (EyeLookPatch.RemoteWrites == remote1)
                 Fail("loopback: the remote branch never wrote" + who);
             if (EyeLookPatch.OwnWrites != own1)
@@ -331,15 +343,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Per axis: within 15% (plus 0.005 and what the easing leaves of the distance from
-    /// <paramref name="from"/>) of <paramref name="want"/>, and on its side wherever the prefab's scale is not ~0.</summary>
-    void JudgeEye(
-        string what,
-        Vector2 at,
-        Vector2 want,
-        Vector2 from,
-        Vector2 scale,
-        float residual
-    )
+    /// <paramref name="from"/>) of <paramref name="want"/>, and on its side wherever it is not ~0.</summary>
+    void JudgeEye(string what, Vector2 at, Vector2 want, Vector2 from, float residual)
     {
         for (int i = 0; i < 2; i++)
         {
@@ -352,7 +357,7 @@ internal sealed partial class SelfTestRunner
                         $"{what}: eye {axis} {at[i]:0.0000}, want {want[i]:0.0000} within {tol:0.0000}"
                     )
                 );
-            if (Mathf.Abs(scale[i]) > 1e-4f && Mathf.Sign(at[i]) != Mathf.Sign(want[i]))
+            if (Mathf.Abs(want[i]) > 0.01f && Mathf.Sign(at[i]) != Mathf.Sign(want[i]))
                 Fail(
                     F($"{what}: eye {axis} {at[i]:0.0000} on the wrong side, want {want[i]:0.0000}")
                 );

@@ -379,7 +379,7 @@ internal sealed partial class SelfTestRunner
             case UseRowShape.WornPack:
                 return 55f;
             case UseRowShape.Rocket:
-                return 82f;
+                return 105f;
             default:
                 bool aims =
                     item.GetComponentInChildren<RopeShooter>(true) != null

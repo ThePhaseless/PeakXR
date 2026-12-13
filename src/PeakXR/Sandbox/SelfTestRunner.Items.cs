@@ -1343,6 +1343,13 @@ internal sealed partial class SelfTestRunner
         float nearestTorso = float.MaxValue;
         float progress = 0f;
         float useTime = GameTiming.UseSeconds(item);
+        float rested = Now;
+        float startedAfter = float.NaN;
+        // The drift runs beside the cast, one step per frame (#324).
+        var drift =
+            !forearm && useTime >= DriftMinUse ? DriftInThePress(left, chest, forward) : null;
+        bool drifting = false;
+        string stopped = null;
         float end = Now + GameTiming.Budget(useTime, 2f);
         bool used = false;
         bool shot = false;
@@ -1360,7 +1367,13 @@ internal sealed partial class SelfTestRunner
             }
             if (c.data.currentItem != item)
                 break;
+            if (float.IsNaN(startedAfter) && item.castProgress > 0f)
+                startedAfter = Now - rested;
+            if (drifting && item.castProgress < progress - 0.02f)
+                stopped ??= F($"the cast fell from {progress:0.00} to {item.castProgress:0.00}");
             progress = Mathf.Max(progress, item.castProgress);
+            if (drift != null && progress > 0.1f)
+                drifting = drift.MoveNext() || drifting;
             // The product's torso: its heading and its hang from the neck (HeldGestures.UpdateBody).
             var heading = BodyZones.FlatForward(rig.Head.forward.N(), rig.Head.up.N());
             nearestTorso = Mathf.Min(
@@ -1389,14 +1402,27 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         float statusAfter = measured ? afflictions.GetCurrentStatus(status) : 0f;
         var note =
-            $"{prefab.name} on the {(forearm ? "forearm" : "chest")}: cast progress {progress:0.00} of {useTime:0.0} s, used {used}";
+            $"{prefab.name} on the {(forearm ? "forearm" : "chest")}: cast progress {progress:0.00} of {useTime:0.0} s, used {used}"
+            + F($", begun {startedAfter:0.00} s after the hand stopped");
+        if (drift != null)
+        {
+            FreeTurn(left);
+            EndGlance();
+            note += $"; {driftNote}";
+        }
         if (forearm)
             note += F($", hand at least {nearestTorso:0.00} m from the torso");
         if (measured)
             note +=
                 $", {status} {statusBefore:0.00} -> {statusAfter:0.00} (item changes it by {change:+0.00;-0.00})";
-        if (!used)
+        if (stopped != null)
+            Fail($"a 4 cm drift or a look down stopped the press ({stopped}): " + note);
+        else if (!used)
             Fail($"no use on the {(forearm ? "forearm" : "chest")}: " + note);
+        else if (!forearm && !(startedAfter <= SlowestPressStart))
+            Fail(F($"the press took over {SlowestPressStart:0.0} s to begin: ") + note);
+        else if (drift != null && driftVoid != null)
+            Fail("setup: " + driftVoid + "; " + note);
         else if (forearm && nearestTorso <= BandageChestExit)
             Fail(
                 "the hand came near enough the chest to press there, so the forearm route is unproven: "
