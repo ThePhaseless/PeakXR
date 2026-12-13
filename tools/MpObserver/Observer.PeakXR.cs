@@ -361,6 +361,21 @@ internal sealed partial class Observer
         Put("boneHead", BodypartType.Head);
         Put("boneL", BodypartType.Hand_L);
         Put("boneR", BodypartType.Hand_R);
+        // What Unity culls the drawn body by, in its own frame: an arm outside it vanishes at the edge of the view (#363).
+        var skin = c.refs.mainRenderer;
+        if (
+            skin != null
+            && skin.rootBone != null
+            && parts.TryGetValue(BodypartType.Hand_L, out var handL)
+            && parts.TryGetValue(BodypartType.Hand_R, out var handR)
+        )
+        {
+            var box = skin.localBounds;
+            bool Boxed(Bodypart hand) =>
+                box.Contains(skin.rootBone.InverseTransformPoint(hand.transform.position));
+            j.Bool("handsBoxed", Boxed(handL) && Boxed(handR))
+                .Vec("cullHalf", box.extents.x, box.extents.y, box.extents.z);
+        }
     }
 
     /// <summary>Summary fields for both modes; the PeakXR block only when it is loaded.</summary>

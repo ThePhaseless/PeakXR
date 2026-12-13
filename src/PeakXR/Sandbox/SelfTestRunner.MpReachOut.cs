@@ -71,13 +71,14 @@ internal sealed partial class SelfTestRunner
             var goal =
                 host.Center + Quaternion.Euler(0f, ReachOutTurns[i], 0f) * away.normalized * 3f;
             yield return MpWalkBounded(() => goal, 0.2f, 8f);
+            // Judged facing them: the turn swings the body round behind the eye, up to 0.6 m farther out (b62, r2: a walk
+            // that ended in the band stood 3.88 m off after it, and the step skipped).
+            Face(host.Head);
+            yield return Wait(0.3f);
             d = FlatDistance(c.Center, host.Center);
             if (d >= ReachOutNear && d <= ReachOutFar)
                 break;
         }
-        Face(host.Head);
-        yield return Wait(0.3f);
-        d = FlatDistance(c.Center, host.Center);
         if (d < ReachOutNear || d > ReachOutFar)
             SetupSkip(
                 F(

@@ -247,6 +247,21 @@ def moddedb:
         end]) as $lines
     | ($lines[], (if any($lines[]; startswith("PASS")) then empty
                   else "FAIL hands: no checkpoint compared the avatar hands of A on B (\(handcps | join(", ")))" end)),
+    # #363: B drops the arms of A at the edge of its view once a hand leaves the box Unity culls the body by.
+    ([handcps[] as $n | $bcp[$n] // empty | select(.vrDriven == true)] as $c
+     | if $c == [] then empty
+       elif any($c[]; .handsBoxed == null) then "FAIL hands-boxed: B wrote no handsBoxed (old observer?)"
+       else ($c | map(select(.handsBoxed == false) | .name)) as $out
+         | if $out == [] then "PASS hands-boxed: both hands of A lie in the cull box of its body on B at all \($c | length) checkpoint(s)"
+           else "FAIL hands-boxed: a hand of A lies outside the cull box of its body on B (half \($c[0].cullHalf), hip units) at \($out | join(", "))" end
+       end),
+    # Without a fresh pose the friend keeps the box of the game, 1.135 hip units ahead (the prefab).
+    ([$bcp[] | select(.vrDriven == false and .cullHalf != null)] as $c
+     | if $c == [] then empty
+       else ($c | map(select(.cullHalf[2] > 1.2) | .name)) as $wide
+         | if $wide == [] then "PASS cull-box-back: the body of A on B has the cull box of the game at all \($c | length) checkpoint(s) without a fresh pose"
+           else "FAIL cull-box-back: the body of A on B kept the wide cull box with no fresh pose at \($wide | join(", "))" end
+       end),
     (if $sum.sent151 == 0 then "PASS B sent no event 151" else "FAIL B sent event 151 \($sum.sent151) time(s)" end),
     (if $sum.bepinexErrors == 0 then "PASS B logged no PeakXR or BepInEx errors"
      else "FAIL B logged \($sum.bepinexErrors) mod error(s): \($sum.firstBepinexErrors | map(.e) | join(" | "))" end),
@@ -277,6 +292,14 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
 | ($a | map(select(.name == "join")) | first) as $join
 | def prevT($y): ([$bcps[] | select(.t < $y.t) | .t] | max) // 0;
   def nextT($y): ([$bcps[] | select(.t > $y.t) | .t] | min) // 1e18;
+  # When the network spoke again, if B heard nothing from it for 2 s or more around its checkpoint, else null. The Wi-Fi
+  # of the test machine changes access point about once a round, and nothing arrives for 5 s (b62, r1: the DropItemRpc
+  # of vr.423 came 1.8 s late with 50 other events).
+  def back($y):
+    if $y.events == null then null
+    else ([$samples[] | select(.events == $y.events) | .t] | min) as $from
+      | ([$samples[] | select(.t > $y.t and .events > $y.events) | .t] | min) as $to
+      | if $from == null or $to == null or $to - $from < 2 then null else $to end end;
   def seen($y): prevT($y) as $p | [$rpcs[] | select(.t > $p and .t <= $y.t + $lag)];
   def after($y): prevT($y) as $p | nextT($y) as $n | [$rpcs[] | select(.t > $p and .t < $n)];
   def from_a: select(.local | not);
@@ -293,11 +316,14 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        | "\(if $d <= $pos then "PASS" else "FAIL" end) \($x.name) position: \($d | r2) m apart" end),
     (if $x.heldId == $y.itemId then "PASS \($x.name) held item: \($y.item // "none")"
      else
-       # B can write its checkpoint before the equip RPC from A arrives: accept the first matching B sample within LAG_TOL.
-       ([$samples[] | select(.t >= $y.t and .t <= $y.t + $lag and .itemId == $x.heldId)] | first) as $late
+       # B can write its checkpoint before the equip RPC from A arrives: accept the first matching B sample within LAG_TOL,
+       # counted from the end of a silent network.
+       back($y) as $back
+       | ([nextT($y), ($back // $y.t) + $lag] | min) as $until
+       | ([$samples[] | select(.t >= $y.t and .t <= $until and .itemId == $x.heldId)] | first) as $late
        | if $late != null then
-           "PASS \($x.name) held item: \($late.item // "none") after \(($late.t - $y.t) | r2) s (network lag)"
-         else "FAIL \($x.name) held item: A \($x.item // "none") (\($x.heldId)), B sees \($y.item // "none") (\($y.itemId)) for \($lag) s" end
+           "PASS \($x.name) held item: \($late.item // "none") after \(($late.t - $y.t) | r2) s (network lag\(if $back == null then "" else ", B heard nothing until \($back - $y.t | r2) s after it" end))"
+         else "FAIL \($x.name) held item: A \($x.item // "none") (\($x.heldId)), B sees \($y.item // "none") (\($y.itemId)) for \($until - $y.t | r2) s" end
      end);
   # B on the level of A: checked for a board A passed and for one it skipped (a VR A boarded by shortcut, #96).
   def boardScene($x; $y):
@@ -387,12 +413,14 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (if any(seen($y)[]; (.local | not) and .name == "DropItemRpc") then "PASS \($x.name): B got DropItemRpc from A"
        else "FAIL \($x.name): B got no DropItemRpc from A" end),
       # A threw beside B, never at B (#310: at 1.4 m the item stopped on B): its aim stands at least 45 degrees off the line
-      # from A to where B stands (A turns 60 or more), and where it landed lies within 35 degrees of that aim.
+      # from the eye of A, which picked it (60 or more), to where B stands, and where it landed lies within 35 degrees
+      # of that aim. The body of A stands up to 0.3 m behind the eye: from there a fair throw read 44 (b64, r1).
       (if $x.name != "throw" then empty
        elif $x.aim == null then "FAIL throw: A wrote no aim (older A build?)"
        elif $x.landing == null or $y.localPos == null then "FAIL throw: no landing from A or no position of B"
        else [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
-         | [$y.localPos[0] - $x.pos[0], $y.localPos[2] - $x.pos[2]] as $t
+         | ($x.throwEye // $x.pos) as $eye
+         | [$y.localPos[0] - $eye[0], $y.localPos[2] - $eye[2]] as $t
          | [$x.aim[0], $x.aim[2]] as $a
          | (($f[0] * $f[0] + $f[1] * $f[1]) | sqrt) as $fl
          | flatdeg($f; $a) as $off
@@ -711,13 +739,16 @@ def peers:
           (if ["snaps", "snap-item"] | index($w.n) then verdict("gait-snap"; ($R | length) == 0; "\($at): \($R | length) gait episode(s) (want 0)")
            elif $w.n == "held-turn" then verdict("gait-held-turn"; ($R | length) == 0; "\($at): \($R | length) gait episode(s) (want 0)")
            else empty end),
-          # A vanilla B through each whole glance: no gait episode, the hip of the copy on that of A, time-aligned.
+          # A vanilla B through each whole glance: no gait episode, the hip of the copy on that of A, time-aligned. The body
+          # of A stays put, but the game turns its copy the whole 70 degrees of the look, and the hip stands up to 0.041 m
+          # off the axis of that turn: 0.047 m of swing on the 0.02 m the copy rests off A (21 glances of 7 rounds,
+          # back each time the look is). A pushed step moves it 0.12 m or more (I7B).
           (if $x.name == "vr.306-glance-peer" and ($modded | not) then
              ([$S[] | . as $s | at($w.tr; $s.t - $syncDelay; 2) as $hx | at($w.tr; $s.t - $syncDelay; 3) as $hz
                | if $hx == null or $hz == null then empty else lvl([$hx, $hz]; $s.hip) end]) as $d
              | if $d == [] then verdict("vr.306-vanilla"; false; "\($at): no copy sample inside the trace of A")
-               else verdict("vr.306-vanilla"; ($R | length) == 0 and ($d | max) <= 0.05;
-                 "\($at): \($R | length) gait episode(s), copy hip at most \($d | max | r2) m off A time-aligned over \($d | length) samples (want 0, 0.05)") end
+               else verdict("vr.306-vanilla"; ($R | length) == 0 and ($d | max) <= 0.07;
+                 "\($at): \($R | length) gait episode(s), copy hip at most \($d | max * 1000 | round / 1000) m off A time-aligned over \($d | length) samples (want 0, 0.07)") end
            else empty end),
           # A modded B: the target bend of the copy on that of A (I14), and its torso (I8-torso). The bend of A itself turns at
           # up to 200 deg/s, so no single delay lines the two up to 2 degrees: the copy must stand within the limit of
