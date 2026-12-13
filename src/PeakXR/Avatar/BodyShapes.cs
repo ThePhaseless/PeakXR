@@ -52,8 +52,8 @@ internal sealed class BodyShapes
     /// <inheritdoc cref="ArmRadius"/>
     internal float ArmOffset { get; private set; }
 
-    /// <summary>The largest <see cref="Collider.contactOffset"/> of the torso capsules: physics keeps the arm off
-    /// the body by both offsets past the radii.</summary>
+    /// <summary>The largest <see cref="Collider.contactOffset"/> of the torso capsules: physics kept the arm
+    /// off the body by both offsets past the radii while they collided.</summary>
     internal float BodyOffset { get; private set; }
 
     /// <summary>How far an arm bone's centre line keeps from the body's shapes, metres.</summary>

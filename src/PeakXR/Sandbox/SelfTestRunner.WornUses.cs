@@ -583,6 +583,19 @@ internal sealed partial class SelfTestRunner
         FreeTurn(left);
         var driver = AvatarPoseDriver.Of(c);
         bool Welded() => driver == null || !driver.HeldReleased;
+        // What holds the scout's hand off its controller (#362): its IK target, its animated arm or what it rests on.
+        if (driver != null)
+            armShapes = new BodyShapes(c);
+        void Chain(string moment)
+        {
+            if (driver == null)
+                return;
+            armShapeCount = armShapes.Collect(
+                armShapeBuf,
+                Rig.RigDriver.TryEyeRenderers(c, out var eyeAt) ? eyeAt : null
+            );
+            _ = LogArmChain("use.Rocketpack", moment, c, driver, left);
+        }
         // What the reach and the game made of the touch, every frame from here to the light, to tell a missed reach
         // from a refused light: the flame's nearest (on the hand and at all), the time the torch rode free of the hand,
         // the fuse hovered (the flame's interact target, FireGestures), held, and how far its 1 s hold ran. A light can
@@ -594,7 +607,8 @@ internal sealed partial class SelfTestRunner
             freeFor = 0f,
             welded = float.MaxValue;
         bool watching = true,
-            litFree = false;
+            litFree = false,
+            wasWelded = true;
         IEnumerator Watch()
         {
             while (watching && flame != null)
@@ -604,7 +618,12 @@ internal sealed partial class SelfTestRunner
                 if (Welded())
                     welded = Mathf.Min(welded, Lies());
                 else
+                {
                     freeFor += Time.deltaTime;
+                    if (wasWelded)
+                        Chain("weld let go");
+                }
+                wasWelded = Welded();
                 var interaction = Interaction.instance;
                 if (off <= FireGestures.OwnFuseTouch)
                     inTouch += Time.deltaTime;
@@ -650,6 +669,7 @@ internal sealed partial class SelfTestRunner
             TowardInReach(torchShoulder + Vector3.ClampMagnitude(grip - torchShoulder, WornArm)),
             0.6f
         );
+        Chain("reach end");
         // The wrist turns the torch from the hand onto the fuse, a few passes as the body sways. All on the torch as the
         // hand holds it: the light reads that too (FireGestures.OwnFuseGap), and the torch as it lies trails with the
         // scout's hand, which sent the controller off by its lag (#235, #352).

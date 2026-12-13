@@ -56,10 +56,6 @@ internal sealed partial class SelfTestRunner
     /// moves them none.</summary>
     const float MaxTurnGap = 0.02f;
 
-    /// <summary>The launch flag that lets the arms through Mid and Hip for vr.500 (<see cref="SetArmBodyIgnore"/>):
-    /// the #199 confirmation run; through the chest too for vr.628 (#289).</summary>
-    const string ArmsIgnoreBodyFlag = "-peakxr-arms-ignore-body";
-
     /// <summary>Most the own-back upper arm and forearm may turn off their animated rotation, degrees: past it the
     /// ragdoll arm does not follow its pose (#199).</summary>
     const float MaxRagdollOff = 3f;
@@ -261,12 +257,8 @@ internal sealed partial class SelfTestRunner
         shoulderRest[0] = shoulderRest[1] = -1f;
         var worstFingers = new FingerWorst();
         int judged = 0;
-        // The confirmation run (#199): the arms let through Mid and Hip, to tell whether the body holds them off.
-        bool ignoreBody = ArmsIgnoreBody;
         try
         {
-            if (ignoreBody)
-                SetArmBodyIgnore(c, true);
             foreach (var pose in ArmPoseCatalog.All)
             {
                 if (prefab != null && !pose.Held)
@@ -486,8 +478,6 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
-            if (ignoreBody)
-                SetArmBodyIgnore(c, false);
             Emotes.EmotesFeature.Gestures.Value = gestures;
             if (leanLimit != null)
                 leanLimit.Value = savedLeanLimit;
@@ -887,7 +877,7 @@ internal sealed partial class SelfTestRunner
         s.OffLine = Mathf.Max(s.OffLine, offLine);
 
         // The body's own capsules: the forearm and the upper arm from 30% out (the shoulder joint sits in the torso).
-        // The head judges the forearm only: the upper arm passes the scout's oversized head by design (ArmsPastHead).
+        // The head judges the forearm only: the upper arm passes the scout's oversized head by design (ArmsPastBody).
         var outer = shoulder + 0.3f * (elbow - shoulder);
         float torsoDepth = float.NegativeInfinity;
         float headFore = float.NegativeInfinity;
@@ -1145,7 +1135,7 @@ internal sealed partial class SelfTestRunner
             F($"{ArmPoseJudge.MaxDepth:0.00} m"),
             fails
         );
-        // The forearm only: the upper arm passes the scout's oversized head by design (ArmsPastHead) and is logged.
+        // The forearm only: the upper arm passes the scout's oversized head by design (ArmsPastBody) and is logged.
         // An item held overhead stays on its controller, so its straight arm passes the head too (the maintainer's
         // choice, #199): there only the wrist has to come out clear.
         bool pastHead = held && name.StartsWith("overhead", System.StringComparison.Ordinal);
