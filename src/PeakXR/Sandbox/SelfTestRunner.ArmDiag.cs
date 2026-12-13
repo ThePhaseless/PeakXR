@@ -1131,7 +1131,7 @@ internal sealed partial class SelfTestRunner
             bool limits = round == 0;
             driver.KeepArmLimits = limits;
             // The driver takes it up in its next LateUpdate, and an arm the control left over there comes back first.
-            yield return Wait(0.5f);
+            yield return Wait(OverFoldSeconds);
             yield return fixedStep;
             for (int i = 0; i < 2; i++)
             {
