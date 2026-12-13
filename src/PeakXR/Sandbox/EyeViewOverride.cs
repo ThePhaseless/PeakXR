@@ -7,9 +7,9 @@ using UnityEngine.Experimental.Rendering;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// Self-test vr.481 only: renders the MultiPass eyes from other views, to find state that belongs to an eye rather than
-/// to its view. With both passes on one view, only such state can make the images differ; with the views swapped, stale
-/// data from the other eye shows too. It chains on the XR layout override above <see cref="Render.EyeCulling"/>, so it
+/// Self-test only. For vr.481 it renders the MultiPass eyes from other views, to find state that belongs to an eye rather
+/// than to its view: with both passes on one view, only such state can make the images differ; with the views swapped,
+/// stale data from the other eye shows too. For the same-picture steps it holds each eye on its first view. It chains on the XR layout override above <see cref="Render.EyeCulling"/>, so it
 /// sees the real eyes and the shared cull is already built from them. <c>XRSystem.ReconfigurePass</c> re-runs the chain on
 /// the whole layout before each eye (XRSystem.cs:285-298) having reset only that eye, so a read-modify-write swap would
 /// swap twice: the views are read once a frame and written from that copy on every call.
@@ -20,6 +20,9 @@ internal static class EyeViewOverride
     {
         Mono,
         Swap,
+
+        /// <summary>Each eye keeps the view it had on the first frame, whatever the headset does.</summary>
+        Hold,
     }
 
     private static readonly Action<XRLayout, Camera> Hook = OnLayout;
@@ -102,7 +105,7 @@ internal static class EyeViewOverride
         }
         if (b == null)
             return;
-        if (cachedFrame != Time.frameCount)
+        if (mode == Mode.Hold ? cachedFrame < 0 : cachedFrame != Time.frameCount)
         {
             cachedFrame = Time.frameCount;
             Cache(a);
@@ -121,7 +124,11 @@ internal static class EyeViewOverride
 
     private static void Write(XRPass pass)
     {
-        int from = mode == Mode.Mono ? 0 : 1 - (pass.multipassId & 1);
+        int eye = pass.multipassId & 1;
+        int from =
+            mode == Mode.Mono ? 0
+            : mode == Mode.Swap ? 1 - eye
+            : eye;
         setter(pass, 0, Views[from], Projections[from]);
     }
 }

@@ -146,6 +146,38 @@ internal sealed partial class SelfTestRunner
         OnRestore(() => Time.timeScale = before);
     }
 
+    /// <summary>
+    /// Holds the picture still for comparing reads while a person wears the headset (#6): a head never stands still, and
+    /// a millimetre of sway changes the picture by more than the switch under test may
+    /// (<see cref="SamePicture.Limit"/>). What is posed on the head stays with the head as it is now, and the eyes keep one
+    /// view, since the rig adds the headset's late motion after the script (<c>RigDriver.UpdateHead</c>). Returns why the
+    /// view could not be held, or null.
+    /// </summary>
+    string HoldView(Camera cam)
+    {
+        string missing = EyeViewOverride.Resolve();
+        if (missing != null)
+            return "view not held: " + missing;
+        var under = VRInput.TestOverride;
+        var at = VRInput.HeadPosition;
+        var turn = VRInput.HeadRotation;
+        Action held = () =>
+        {
+            VRInput.HeadPosition = at;
+            VRInput.HeadRotation = turn;
+            under?.Invoke();
+        };
+        VRInput.TestOverride = held;
+        EyeViewOverride.Install(EyeViewOverride.Mode.Hold, cam);
+        OnRestore(() =>
+        {
+            EyeViewOverride.Remove();
+            if (VRInput.TestOverride == held)
+                VRInput.TestOverride = under;
+        });
+        return null;
+    }
+
     static IEnumerator Frames(int count)
     {
         for (int i = 0; i < count; i++)

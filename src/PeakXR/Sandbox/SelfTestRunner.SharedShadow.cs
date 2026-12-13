@@ -5,6 +5,7 @@ using System.Text;
 using BepInEx.Configuration;
 using PeakXR.Core;
 using PeakXR.Render;
+using PeakXR.XRInput;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -216,7 +217,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// A render switch that must leave the picture as it was (Core <see cref="SamePicture"/>). Once the view settles,
-    /// with the world frozen and the avatar hidden, the eyes are read at <paramref name="off"/> until two reads in a row
+    /// with the world frozen, the avatar hidden and each eye held on its view (<see cref="HoldView"/>), the eyes are read at <paramref name="off"/> until two reads in a row
     /// agree within <see cref="SamePicture.StillLimit"/> (FAIL with both saved if they never do), then once at
     /// <paramref name="on"/> and once at <paramref name="off"/> again: the on read is judged against the off read before
     /// it, whole eye and per tile, and the off read after it says how far the view moved meanwhile.
@@ -255,6 +256,14 @@ internal sealed partial class SelfTestRunner
             yield break;
         string avatar = HideAvatarFromReads();
         FreezeWorld();
+        if (HoldView(cam) is { } notHeld)
+            avatar += "; " + notHeld;
+        var sampledAt = XRInputSampler.SampledHeadPosition;
+        var sampledTurn = XRInputSampler.SampledHeadRotation;
+        string HeadMoved() =>
+            F(
+                $"the headset moved {Vector3.Distance(sampledAt, XRInputSampler.SampledHeadPosition) * 1000f:0.0} mm and {Quaternion.Angle(sampledTurn, XRInputSampler.SampledHeadRotation):0.00} deg over the reads"
+            );
 
         var before = new EyeImages(2);
         var offRead = new EyeImages(2);
@@ -282,7 +291,7 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"{SamePicture.NotStill}: {extraReads + 2} off reads, the last two L {EyeImageMatch.Rms(EyeLuma(before, 0), EyeLuma(offRead, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(before, 1), EyeLuma(offRead, 1)):0.00} of 255 apart"
+                    $"{SamePicture.NotStill}: {extraReads + 2} off reads, the last two L {EyeImageMatch.Rms(EyeLuma(before, 0), EyeLuma(offRead, 0)):0.00} R {EyeImageMatch.Rms(EyeLuma(before, 1), EyeLuma(offRead, 1)):0.00} of 255 apart; {HeadMoved()}"
                 )
             );
             SavePair(before, shot + "-still-a");
@@ -348,7 +357,7 @@ internal sealed partial class SelfTestRunner
                 );
         }
         stepNote = F(
-            $"{avatar}; {extraReads + 2} off reads to still; {on} against off {text} of 255{also}; {note}"
+            $"{avatar}; {extraReads + 2} off reads to still; {on} against off {text} of 255{also}; {HeadMoved()}; {note}"
         );
         if (failure != null)
             Fail(failure);

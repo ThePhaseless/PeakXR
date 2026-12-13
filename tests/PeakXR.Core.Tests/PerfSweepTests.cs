@@ -2,6 +2,25 @@ namespace PeakXR.Core.Tests;
 
 public class PerfSweepTests
 {
+    /// <summary>The one launch line players with a headset are asked to run (#6): a typo in a step id or a setting here
+    /// would cost them a trip, and only exact ids let the run end at its last step and close the game.</summary>
+    [Fact]
+    public void TheHeadsetLaunchLine_NamesRealStepsAndEndsAfterThem()
+    {
+        const string only = "vr.231-frame-budget,vr.477-hidden-area,vr.507-perf-ab-beach";
+        Assert.True(StepFilter.TryParse(only, out var filter, out _));
+        Assert.Empty(filter.MatchingNothing(SelfTestIds.Known, SelfTestIds.DynamicPrefixes));
+        foreach (var id in only.Split(','))
+        {
+            Assert.False(filter.Complete);
+            filter.MarkRun(id);
+        }
+        Assert.True(filter.Complete);
+        Assert.True(PerfSweep.TryParse("mask:Render.HiddenAreaMask=true", out var variants, out _));
+        var set = Assert.Single(Assert.Single(variants).Sets);
+        Assert.Equal(("Render", "HiddenAreaMask", "true"), (set.Section, set.Key, set.Value));
+    }
+
     [Fact]
     public void SummarizesPercentilesMaxAndSpikes()
     {
