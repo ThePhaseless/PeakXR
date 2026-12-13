@@ -75,6 +75,7 @@ SUM="$DIR/b-summary.json"
 DONE="$DIR/a-done.json"
 REQ="$DIR/a-requests.jsonl"
 BSHOTS="$DIR/b-shots.jsonl"
+ASHOTS="$DIR/a-shots.jsonl"
 EXPECTED="${EXPECTED:-}"
 NA_OK="${NA_OK:-scene-button kick-mode}"
 
@@ -162,6 +163,7 @@ jq -nr --slurpfile a "$A" --slurpfile b "$B" --slurpfile s "$SUM" \
     --slurpfile done <(if [[ -s "$DONE" ]] && jq -e . "$DONE" >/dev/null 2>&1; then cat "$DONE"; else echo '{}'; fi) \
     --slurpfile req <(if [[ -s "$REQ" ]]; then cat "$REQ"; fi) \
     --slurpfile bshots <(if [[ -s "$BSHOTS" ]]; then cat "$BSHOTS"; fi) \
+    --slurpfile ashots <(if [[ -s "$ASHOTS" ]]; then cat "$ASHOTS"; fi) \
     --argjson haveBShots "$([[ -e "$BSHOTS" ]] && echo true || echo false)" \
     --arg expectedEnv "$EXPECTED" --arg naOk "$NA_OK" \
     --arg asserting "$ASSERTING" --arg recordOnly "$RECORD_ONLY" \
@@ -873,6 +875,22 @@ def peers:
           elif ($l.lag // 0) > 0.5 then "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), weak: lag \($l.lag | r2) s"
           else "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), lag \($l.lag // 0 | r2) s" end)
      end),
+    # #339: a witness picture of A that its manifest calls clear, held against where B says it stood: the body of B within
+    # 0.48 m of the line from the camera to the middle of the head of A covers the face (the pictures of b62 and b64).
+    ([$ashots[] | select(.tag == "checkpoint" and (.view == "side" or .view == "front") and .occluded == false) | . as $l
+      | ($a | map(select(.name == $l.step)) | first) as $x | $bcp[$l.step] as $y
+      # A lying down holds its face elsewhere than over its head bone.
+      | select($x.head != null and $y.localPos != null and $l.cam.pos != null and ($y.fullyPassedOut | not))
+      | [$x.head[0], $x.head[1] + 0.317, $x.head[2]] as $face
+      | [range(0; 3) | $face[.] - $l.cam.pos[.]] as $line | ($line | map(. * .) | add) as $len
+      | ([range(0; 5) | . * 0.15 as $up | [$y.localPos[0], $y.localPos[1] + $up, $y.localPos[2]] as $p
+          | ([range(0; 3) | ($p[.] - $l.cam.pos[.]) * $line[.]] | add / $len) as $u | select($u > 0.1 and $u < 0.95)
+          | dist($p; [range(0; 3) | $l.cam.pos[.] + $line[.] * $u])] | min) as $off
+      | {file: $l.file, off: $off}]) as $clear
+    | ($clear | map(select(.off != null and .off < 0.48))) as $hidden
+    | (if $clear == [] then "UNTESTED witness: A wrote no clear witness picture at a checkpoint B answered"
+       elif $hidden == [] then "PASS witness: B stands before the face of A in none of the \($clear | length) pictures called clear"
+       else "FAIL witness: called clear with B before the face of A: \($hidden | map("\(.file) (\(.off | r2) m off the line)") | join(", "))" end),
     ([$a[] | select(.status == "skip") | .name] as $sk
      | if $sk == [] then empty else "INFO \($sk | length) of \($a | length) checkpoints skipped: \($sk | join(", "))" end),
     (if $sum.saveSame == null then "FAIL B logged no quicksave fingerprints (observer without the progress guard?)"
