@@ -224,7 +224,7 @@ public partial class AvatarPoseDriver
             );
         SplitForLegShift(c.refs.ragdoll.partList);
         if (c.IsLocal)
-            ArmsPastHead(parts);
+            ArmsPastBody(parts);
         bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
         bodyShapes = new BodyShapes(c);
         if (c.refs.ikLeft != null)
@@ -243,56 +243,63 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>
-    /// The local VR player's arms pass beside the scout's oversized head instead of bumping it. A controller raised
-    /// overhead puts the upper arm about 16 cm from the head's centre, inside the scout's head collider, so the ragdoll
-    /// arm was shoved 12-15 degrees off its target and the hand landed 15 cm short (run 48, vr.08), though a person's
-    /// head never blocks that reach. Local physics only: peers see the network pose. Only while VR runs
+    /// The local VR player's arms pass the rest of the scout's body instead of bumping it. A controller
+    /// raised overhead puts the upper arm about 16 cm from the head's centre, inside the scout's head collider, so the
+    /// ragdoll arm was shoved 12-15 degrees off its target and the hand landed 15 cm short (run 48, vr.08), though a
+    /// person's head never blocks that reach. The trunk is the same: its capsules are 0.10-0.125 m thick and the arm's
+    /// 0.10 m. A stance step's chest pushed a folded forearm ahead of it and kept it there (#289), and a held hand taken
+    /// to close behind the back stopped in front of the chest, 0.46-0.57 m off its controller (#362: in an offline
+    /// replay on the game's own follow gains the contact alone holds it there, and without it the hand is back in 0.5 s).
+    /// At the feet the left upper arm rested on the thigh 0.046 m off its pose, the right one, whose thigh capsule the
+    /// prefab has off, 0.025 m (vr.500, medians of 59 readings, #199).
+    /// A standing player's empty hands are still moved out of the body (<see cref="Reach"/>); a held item's hand goes where
+    /// its controller is, and a limp arm may sink in. Local physics only: peers see the network pose. Only while VR runs
     /// (<see cref="LateUpdate"/> follows the session).
     /// </summary>
-    private void ArmsPastHead(Dictionary<BodypartType, Bodypart> parts)
+    private void ArmsPastBody(Dictionary<BodypartType, Bodypart> parts)
     {
-        if (!parts.TryGetValue(BodypartType.Head, out var headPart))
-            return;
-        var headColliders = headPart.GetComponentsInChildren<Collider>();
-        foreach (var side in ArmRoots)
+        var arms = new List<Collider>();
+        var body = new List<Collider>();
+        foreach (var part in parts.Values)
         {
-            if (!parts.TryGetValue(side, out var arm))
+            if (part == null)
                 continue;
-            foreach (var a in arm.GetComponentsInChildren<Collider>())
+            bool arm =
+                part.partType is BodypartType.Arm_L or BodypartType.Arm_R
+                || IsArmEnd(part.partType);
+            // Its own capsule only: the limbs are nested. Disabled ones too, a warp has them off.
+            foreach (var rig in part.GetComponentsInChildren<RigCreatorCollider>())
             {
-                if (a.isTrigger)
-                    continue;
-                foreach (var h in headColliders)
-                {
-                    if (!h.isTrigger && h != a)
-                        headPairs.Add((a, h));
-                }
+                if (
+                    rig.transform.parent == part.transform
+                    && rig.TryGetComponent<Collider>(out var col)
+                )
+                    (arm ? arms : body).Add(col);
             }
         }
-        SetArmsPastHead(PeakXR.VR.VRSession.Active);
+        foreach (var a in arms)
+        foreach (var b in body)
+            bodyPairs.Add((a, b));
         Plugin.Log.LogInfo(
-            $"[avatar.local] arms pass the head while in VR: {headPairs.Count} collider pairs"
+            $"[avatar.local] arms pass the rest of the body while in VR: {bodyPairs.Count} collider pairs"
         );
     }
 
-    /// <summary>The arm and head collider pairs <see cref="ArmsPastHead"/> ignores: a flat body bumps its head again
+    /// <summary>The arm and body collider pairs <see cref="ArmsPastBody"/> ignores: a flat body's arms bump it again
     /// once VR stops.</summary>
-    private readonly System.Collections.Generic.List<(Collider arm, Collider head)> headPairs =
+    private readonly System.Collections.Generic.List<(Collider arm, Collider body)> bodyPairs =
         new();
-    private bool armsPastHeadOn;
+    private bool armsPastBodyOn;
 
-    private void SetArmsPastHead(bool ignore)
+    private void SetArmsPastBody(bool ignore)
     {
-        armsPastHeadOn = ignore;
-        foreach (var (a, h) in headPairs)
+        armsPastBodyOn = ignore;
+        foreach (var (a, b) in bodyPairs)
         {
-            if (a != null && h != null)
-                Physics.IgnoreCollision(a, h, ignore);
+            if (a != null && b != null)
+                Physics.IgnoreCollision(a, b, ignore);
         }
     }
-
-    /// <summary>The upper arms: their children carry the elbows and hands.</summary>
-    private static readonly BodypartType[] ArmRoots = { BodypartType.Arm_L, BodypartType.Arm_R };
 
     /// <summary>From the pose's world frame to the animated one: the animated hip less the physical hip the pose was
     /// built on (<see cref="PoseHip"/>), or this step's when the writer gave none.</summary>
@@ -556,8 +563,13 @@ public partial class AvatarPoseDriver
     {
         var c = Owner;
         HoldOwnIdle();
-        if (headPairs.Count > 0 && armsPastHeadOn != PeakXR.VR.VRSession.Active)
-            SetArmsPastHead(PeakXR.VR.VRSession.Active);
+        // Once a warp has the colliders back on: pairs set on disabled ones are dropped (see EquipSettled).
+        if (
+            bodyPairs.Count > 0
+            && armsPastBodyOn != PeakXR.VR.VRSession.Active
+            && bodyPairs.Exists(static p => p.body != null && p.body.enabled)
+        )
+            SetArmsPastBody(PeakXR.VR.VRSession.Active);
         if (HasFreshPose && c != null)
             armBlend.Update(ArmsTracked(c), Time.deltaTime);
         else
