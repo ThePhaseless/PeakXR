@@ -43,10 +43,18 @@ index 72c05d9..0635ad6 100644
  	rd->base.tracking_origin = &r->origin;
  	rd->base.supported.orientation_tracking = true;
 diff --git a/src/xrt/drivers/remote/r_hmd.c b/src/xrt/drivers/remote/r_hmd.c
-index 8b17013..f01252d 100644
+index 8b17013..ab802eb 100644
 --- a/src/xrt/drivers/remote/r_hmd.c
 +++ b/src/xrt/drivers/remote/r_hmd.c
-@@ -66,6 +66,13 @@ r_hmd_get_tracked_pose(struct xrt_device *xdev,
+@@ -16,6 +16,7 @@
+ #include "util/u_debug.h"
+ #include "util/u_device.h"
+ #include "util/u_distortion_mesh.h"
++#include "util/u_visibility_mask.h"
+ 
+ #include "math/m_api.h"
+ #include "math/m_mathinclude.h"
+@@ -66,6 +67,13 @@ r_hmd_get_tracked_pose(struct xrt_device *xdev,
  
  	switch (name) {
  	case XRT_INPUT_GENERIC_HEAD_POSE: copy_head_center_to_relation(rh, out_relation); break;
@@ -60,10 +68,30 @@ index 8b17013..f01252d 100644
  	default:
  		U_LOG_XDEV_UNSUPPORTED_INPUT(&rh->base, u_log_get_global_level(), name);
  		return XRT_ERROR_INPUT_UNSUPPORTED;
-@@ -110,6 +117,20 @@ r_hmd_get_view_poses(struct xrt_device *xdev,
+@@ -110,6 +118,40 @@ r_hmd_get_view_poses(struct xrt_device *xdev,
  	return XRT_SUCCESS;
  }
  
++static xrt_result_t
++r_hmd_get_visibility_mask(struct xrt_device *xdev,
++                          enum xrt_visibility_mask_type type,
++                          uint32_t view_index,
++                          struct xrt_visibility_mask **out_mask)
++{
++	struct r_hmd *rh = r_hmd(xdev);
++
++	if (!rh->r->latest.head.per_view_data_valid) {
++		return u_device_get_visibility_mask(xdev, type, view_index, out_mask);
++	}
++
++	// The default cuts the mask for the device's fixed fov, not for the one the views are rendered with.
++	assert(view_index < ARRAY_SIZE(rh->r->latest.head.views));
++	const struct xrt_fov fov = rh->r->latest.head.views[view_index].fov;
++	u_visibility_mask_get_default(type, &fov, out_mask);
++
++	return XRT_SUCCESS;
++}
++
 +static xrt_result_t
 +r_hmd_update_inputs(struct xrt_device *xdev)
 +{
@@ -81,7 +109,7 @@ index 8b17013..f01252d 100644
  /*!
   * @public @memberof r_hmd
   */
-@@ -118,7 +139,7 @@ r_hmd_create(struct r_hub *r)
+@@ -118,7 +160,7 @@ r_hmd_create(struct r_hub *r)
  {
  	// Allocate.
  	const enum u_device_alloc_flags flags = U_DEVICE_ALLOC_HMD;
@@ -90,15 +118,16 @@ index 8b17013..f01252d 100644
  	const uint32_t output_count = 0;
  	struct r_hmd *rh = U_DEVICE_ALLOCATE( //
  	    struct r_hmd, flags, input_count, output_count);
-@@ -126,6 +147,7 @@ r_hmd_create(struct r_hub *r)
+@@ -126,6 +168,8 @@ r_hmd_create(struct r_hub *r)
  	// Setup the basics.
  	u_device_populate_function_pointers(&rh->base, r_hmd_get_tracked_pose, r_hmd_destroy);
  	rh->base.get_view_poses = r_hmd_get_view_poses;
 +	rh->base.update_inputs = r_hmd_update_inputs;
++	rh->base.get_visibility_mask = r_hmd_get_visibility_mask;
  	rh->base.tracking_origin = &r->origin;
  	rh->base.supported.orientation_tracking = true;
  	rh->base.supported.position_tracking = true;
-@@ -134,6 +156,11 @@ r_hmd_create(struct r_hub *r)
+@@ -134,6 +178,11 @@ r_hmd_create(struct r_hub *r)
  	rh->base.device_type = XRT_DEVICE_TYPE_HMD;
  	rh->base.inputs[0].name = XRT_INPUT_GENERIC_HEAD_POSE;
  	rh->base.inputs[0].active = true;
