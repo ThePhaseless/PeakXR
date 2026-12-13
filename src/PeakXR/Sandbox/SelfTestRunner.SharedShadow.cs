@@ -399,9 +399,12 @@ internal sealed partial class SelfTestRunner
         float changed = HiddenArea.MeanChange(on, off, cells.Covered);
         float mirrored = HiddenArea.MeanChange(on, off, control.Covered);
         float still = HiddenArea.MeanChange(after, off, cells.Covered);
+        // Read before Neutralize: what the mask leaves in its corners against the picture it hides.
+        float masked = HiddenArea.Mean(on, cells.Covered);
+        float hid = HiddenArea.Mean(off, cells.Covered);
         HiddenArea.Neutralize(on, after, off, cells.Touched);
         note = F(
-            $"; hidden cells changed {changed:0.0}, still {still:0.0}, the same read upside down {mirrored:0.0}"
+            $"; hidden cells changed {changed:0.0}, still {still:0.0}, the same read upside down {mirrored:0.0}; they read {masked:0.0} masked, {hid:0.0} not"
         );
         if (Array.IndexOf(cells.Covered, true) < 0)
         {
@@ -410,6 +413,12 @@ internal sealed partial class SelfTestRunner
         }
         if (changed <= Mathf.Max(2f, 3f * still))
             return F($"the mask left the cells it covers as they were ({changed:0.0} of 255)");
+        // The bloom is off here: a corner darker than the picture only loses it light, a brighter one would glow into
+        // the picture the lens shows.
+        if (masked > hid + 2f)
+            return F(
+                $"the mask left its corners brighter than the picture it hides ({masked:0.0} against {hid:0.0} of 255): bloom would spread them into view"
+            );
         return mirrored > 1.25f * changed + 1f
             ? F(
                 $"the mask landed upside down: its cells changed {changed:0.0}, the same read upside down {mirrored:0.0}"

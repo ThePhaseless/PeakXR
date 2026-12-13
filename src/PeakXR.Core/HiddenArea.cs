@@ -143,6 +143,20 @@ public static class HiddenArea
         return n == 0 ? 0f : (float)(sum / n);
     }
 
+    /// <summary>Mean of a field over the cells <paramref name="cells"/> marks; 0 for none.</summary>
+    public static float Mean(float[] field, bool[] cells)
+    {
+        double sum = 0;
+        int n = 0;
+        for (int i = 0; i < cells.Length; i++)
+            if (cells[i])
+            {
+                sum += field[i];
+                n++;
+            }
+        return n == 0 ? 0f : (float)(sum / n);
+    }
+
     /// <summary>Whether the mask covers viewport point (<paramref name="pu"/>, <paramref name="pv"/>).</summary>
     public static bool Covers(float[] u, float[] v, int[] triangles, float pu, float pv) =>
         InsideAny(u, v, triangles, pu, pv);

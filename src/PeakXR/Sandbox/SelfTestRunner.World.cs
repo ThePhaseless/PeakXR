@@ -2856,18 +2856,29 @@ internal sealed partial class SelfTestRunner
     {
         if (Array.TrueForAll(NadirIds, Filtered))
             yield break;
-        bool trip = InScene("Airport");
+        // Also when vr.86 failed on its way there: a run already won is no level to judge these on.
+        bool trip = InScene("Airport") || !Filtered("vr.86-end-screen");
         if (trip)
         {
-            yield return WaitFor(() => Ready, 30f);
-            yield return Wait(4f);
-            yield return Run("08-nadir-level", 480f, Level("08-nadir-level"));
+            yield return Run("08-nadir-level", 480f, NadirLevel());
             SandboxActions.SetGodMode(true);
         }
         yield return NadirStep("vr.90-soul-pillar", 90f, PillarStep());
         yield return NadirStep("vr.91-portal", 90f, PortalStep());
         if (trip && !InScene("Airport"))
             yield return Run("08-nadir-airport", 180f, BackToAirport());
+    }
+
+    IEnumerator NadirLevel()
+    {
+        if (!InScene("Airport"))
+            yield return BackToAirport();
+        else
+            yield return Until(() => Ready, 30f, "airport not ready");
+        if (!stepOk)
+            yield break;
+        yield return Wait(4f);
+        yield return Level("08-nadir-level");
     }
 
     /// <summary>

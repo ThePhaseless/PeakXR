@@ -13,6 +13,10 @@ namespace PeakXR.Sandbox;
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>The deepest stoop (m) vr.653 takes for a bend to the counter: the reds it is there for need 0.16-0.22.
+    /// A card slot that needs more sits too low to use standing.</summary>
+    const float KioskStoopMost = 0.35f;
+
     IEnumerator KioskWalkCardStep()
     {
         var kiosk = FindAnyObjectByType<AirportCheckInKiosk>();
@@ -50,6 +54,12 @@ internal sealed partial class SelfTestRunner
         );
         if (miss != null)
             Fail(walked + ": " + miss);
+        else if (headDrop > KioskStoopMost)
+            Fail(
+                F(
+                    $"{walked}: the card only reached the kiosk with the head {headDrop:0.00} m down, past a bend to a counter ({KioskStoopMost:0.00} m)"
+                )
+            );
         // The count first: a loading flag left on reads as a start with no StartGame call at all.
         else if (SelfTestStartGamePatch.Calls != 1)
             Fail(F($"{walked}: StartGame reached {SelfTestStartGamePatch.Calls} times, not once"));

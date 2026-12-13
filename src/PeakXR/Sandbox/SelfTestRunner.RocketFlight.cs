@@ -87,7 +87,7 @@ internal sealed partial class SelfTestRunner
     const float RocketHandBackHipSpeed = 1.5f;
 
     /// <summary>Metres the hip may pass its stand over the same 0.5 s, for a throw straight up that the stand-up hides:
-    /// 159 saved flights passed it by 0.05 m at most, and 1.5 m/s up carries a body 0.11 m.</summary>
+    /// 159 saved flights passed it by 0.05 m at most, and 1.5 m/s up carries a standing body 0.11 m.</summary>
     const float RocketHandBackHipOver = 0.10f;
 
     /// <summary>Seconds after landing the hold has to come back to the VR hand: a landing fall, then the arms' 0.5 s
