@@ -45,10 +45,11 @@ internal sealed class DrawnHands : MonoBehaviour
         public bool Aims;
 
         /// <summary>The rest of the way onto the held item's grip past the stretch, world (Core
-        /// <see cref="ArmReach.DrawnNudge"/>); zero for an empty hand.</summary>
+        /// <see cref="ArmReach.DrawnNudge"/>); zero for an empty hand but the boarding card's, which
+        /// goes to its controller.</summary>
         public Vector3 Nudge;
 
-        /// <summary>How far the drawn hand is still left off the held item's grip (0 for an empty hand).</summary>
+        /// <summary>How far the drawn hand is still left off that target (0 for an empty hand).</summary>
         public float Miss;
 
         public Side(bool left) => Left = left;
