@@ -1925,12 +1925,16 @@ internal sealed partial class SelfTestRunner
         // Positions, not velocities: the pivot writes poses straight (AvatarPatches.Pivot.MoveBody).
         var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
         var itemNow = item != null ? item.position : itemAt;
+        // World vectors, as the pieces are: a gap along the pieces is the weld dragging the item after the hand they
+        // moved, one against the body's step is the item trailing the walk (#265).
+        var gapNow = gap >= 0f ? itemNow - placeNow : Vector3.zero;
+        var bodyMove = c.Center - bodyAt;
         float itemStep = Vector3.Distance(itemNow, itemAt);
         itemAt = itemNow;
         float bodyStep = Vector3.Distance(c.Center, bodyAt);
         bodyAt = c.Center;
         return F(
-            $"[selftest] vr.311-walk-turn trace step {step}{(fresh ? "" : "=")} fixed {Time.fixedTime:0.000} gap {gap:0.000} E {RigDriver.Pivot.EyeLessNeck:0.000} eyesF {RigDriver.EyeModel.X:0.000} rigScale {(rig != null ? rig.Scale : float.NaN):0.000} handsIn {(handsIn ? 1 : 0)} reachL {reachL:0.000} reachR {reachR:0.000} piece ({piece.X:0.000},{piece.Y:0.000}) {piece.Length():0.000} itemPiece ({itemPiece.X:0.000},{itemPiece.Y:0.000}) {itemPiece.Length():0.000} lowerDeg {AvatarPatches.BodyFacing.StepLowerDegrees:0.00} toController {(driver != null ? driver.HeldHandToController : -1f):0.000} toItem {(driver != null ? driver.HeldHandToItem : -1f):0.000} placeDelta {placeDelta:0.000} itemStep {itemStep:0.000} bodyStep {bodyStep:0.000} twistLean {(driver != null ? driver.TwistLean : 0f):0.000} legShift {(driver != null ? driver.LegShiftNow.magnitude : 0f):0.000} walkFade {RigDriver.WalkFadeNow:0.00} viewHold {RigDriver.ViewHoldWhy ?? "on"} speed {c.data.avarageVelocity.magnitude:0.00}"
+            $"[selftest] vr.311-walk-turn trace step {step}{(fresh ? "" : "=")} fixed {Time.fixedTime:0.000} gap {gap:0.000} gapXZ ({gapNow.x:0.000},{gapNow.z:0.000}) bodyXZ ({bodyMove.x:0.000},{bodyMove.z:0.000}) E {RigDriver.Pivot.EyeLessNeck:0.000} eyesF {RigDriver.EyeModel.X:0.000} rigScale {(rig != null ? rig.Scale : float.NaN):0.000} handsIn {(handsIn ? 1 : 0)} reachL {reachL:0.000} reachR {reachR:0.000} piece ({piece.X:0.000},{piece.Y:0.000}) {piece.Length():0.000} itemPiece ({itemPiece.X:0.000},{itemPiece.Y:0.000}) {itemPiece.Length():0.000} lowerDeg {AvatarPatches.BodyFacing.StepLowerDegrees:0.00} toController {(driver != null ? driver.HeldHandToController : -1f):0.000} toItem {(driver != null ? driver.HeldHandToItem : -1f):0.000} placeDelta {placeDelta:0.000} itemStep {itemStep:0.000} bodyStep {bodyStep:0.000} twistLean {(driver != null ? driver.TwistLean : 0f):0.000} legShift {(driver != null ? driver.LegShiftNow.magnitude : 0f):0.000} walkFade {RigDriver.WalkFadeNow:0.00} viewHold {RigDriver.ViewHoldWhy ?? "on"} speed {c.data.avarageVelocity.magnitude:0.00}"
         );
     }
 
