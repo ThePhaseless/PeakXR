@@ -62,8 +62,13 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.319: the drawn root's least level move (m) for a case, 25 times the step the view may make. Arms the
     /// trunk held back used to snap forward at the give and threw the root 0.070-0.152 m (23 launches); since they pass
     /// the own body (#362) the same swing throws it 0.022-0.083 m (16 swings, b65), so <see cref="BodyHold.MaxOffset"/>,
-    /// asked for before, is out of this gesture's reach.</summary>
+    /// asked for before, is out of this gesture's reach: <see cref="SwingMaxOffset"/> stands in for it.</summary>
     const float SwingRootMost = 0.05f;
+
+    /// <summary>vr.319: <see cref="BodyHold.MaxOffset"/> (m) while the step runs, under <see cref="SwingRootMost"/>. At
+    /// the player's 0.1 m the freed arms' snap stays inside it, and the step passed 3 of 3 with #299's fix taken out
+    /// (b65).</summary>
+    const float SwingMaxOffset = 0.03f;
 
     /// <summary>vr.319: swings made before one that never throws the root far enough fails as <c>no swing case</c>.</summary>
     const int SwingTries = 4;
@@ -85,7 +90,7 @@ internal sealed partial class SelfTestRunner
     /// <c>SnapToAnimation</c>, which teleports the lagging arms onto their targets with no velocity, and b28's root
     /// jumped on the frame after the apple's first fit in every red. The hold summed the arm ends into the centre it
     /// held, read that jump as an offset and gave up, and the view rode the body (b28: 0.0247/0.0202 m on master and
-    /// 0.0434/0.0030 m on #290's fix, 4 of 4 red, all <c>hold gave up view hold lean</c>). The step makes its case when
+    /// 0.0434/0.0030 m on #290's fix, 4 of 4 red, all <c>hold gave up view hold lean</c>). The hold gives up past <see cref="SwingMaxOffset"/> here. The step makes its case when
     /// the body hold was on (or gave up) in the window and the drawn root moved at least <see cref="SwingRootMost"/>;
     /// otherwise <c>no swing case</c> fails the judge. The step also fails when the body hold gave up in the window, or
     /// went from on to off by a <c>kick</c>, <c>cooldown</c> or <c>offset</c> (<see cref="BodyHoldWatch"/>): in b35 the
@@ -113,6 +118,12 @@ internal sealed partial class SelfTestRunner
         ScriptHead(home, level);
         var fails = new List<string>();
         var poser = Avatar.AvatarPoseDriver.Of(c);
+        if (poser != null)
+        {
+            float maxOffset = poser.BodyHoldMaxOffset;
+            OnRestore(() => poser.BodyHoldMaxOffset = maxOffset);
+            poser.BodyHoldMaxOffset = SwingMaxOffset;
+        }
         for (int swing = 1; ; swing++)
         {
             // Both hands behind the back, as vr.318 (a), rotations kept; the setup already recentered over the body.

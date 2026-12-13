@@ -439,6 +439,13 @@ public partial class AvatarPoseDriver
     /// this lean, so its travel is not PeakXR's own (<see cref="OwnMotion"/>).</summary>
     internal bool BodyGaveUp => bodyHold.GaveUp;
 
+    /// <summary><see cref="BodyHold.MaxOffset"/>: vr.319 narrows it for its swing.</summary>
+    internal float BodyHoldMaxOffset
+    {
+        get => bodyHold.MaxOffset;
+        set => bodyHold.MaxOffset = value;
+    }
+
     /// <summary><see cref="BodyHold.Why"/>: why the hold is off this tick, null while it holds. vr.319 reads it.</summary>
     internal string BodyHoldWhy => bodyHold.Why;
 

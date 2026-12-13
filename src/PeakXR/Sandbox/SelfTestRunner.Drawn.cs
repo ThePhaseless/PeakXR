@@ -166,7 +166,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.137's proof and picture that the beam is drawn all the way, dark edge included. As a player has it the beam is
-    /// a 4 to 1.5 mm half-clear white line in an edge about a pixel wide, too thin for the pixels to judge (#336). Here it is 2 cm wide
+    /// a 4 to 1.5 mm half-clear white line in an edge about two pixels wide, too thin for the pixels to judge (#336). Here it is 2 cm wide
     /// in solid magenta, inside a 4 cm edge in the edge's own colour. The pixels fail a line that is off or drawn
     /// elsewhere, which its own state cannot tell, and an edge that does not darken what it covers (#338).
     /// </summary>
