@@ -398,18 +398,7 @@ internal sealed partial class SelfTestRunner
             );
         }
         yield return StanceRest(7f);
-        // After a walk that closed, the view hold's own offset on top of I3's band: EyesOff does not subtract it (#301).
-        bool closed = lean.Pushes > 0 && LocomotionInput.StanceClosed;
-        StanceJudges.I3(
-            c,
-            at,
-            closed,
-            fails,
-            notes,
-            closed
-                ? StanceJudges.EyesLimit(true) + LevelOf(RigDriver.ViewHeld)
-                : StanceJudges.EyesLimit(false)
-        );
+        StanceJudges.I3(c, at, lean.Pushes > 0 && LocomotionInput.StanceClosed, fails, notes);
         if (name == "forward")
         {
             yield return Witness("C3-after-step");

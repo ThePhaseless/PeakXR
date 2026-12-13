@@ -225,4 +225,30 @@ public class SettleDeadlineTests
     [Fact]
     public void EarlyStillness_DoesNotShortenTheDeadline() =>
         TestUtil.Near(5f, SelfTestChecks.SettleDeadline(5f, 2f, 0.5f, 1f, 0.5f));
+
+    [Theory]
+    // vr.301 and vr.45 on walks that rested within HoldBand: drawn eyes, debt, view hold (#123, #356).
+    [InlineData(0.073f, 0.054f, 0.004f)]
+    [InlineData(0.081f, 0.054f, 0.006f)]
+    [InlineData(0.095f, 0.058f, 0.016f)]
+    public void AClosedWalk_PassesOnWhatItsPartsAddUpTo(float eyes, float debt, float hold) =>
+        Assert.True(
+            SelfTestChecks.ClosedWalkStands(eyes, debt, SelfTestChecks.ClosedEyesLimit(hold))
+        );
+
+    [Theory]
+    // Bodies that stood short of the view (#123): vr.45b's 0.109 and 0.129 m of debt, and one whose eyes lean back over
+    // the gap.
+    [InlineData(0.108f, 0.109f, 0f)]
+    [InlineData(0.102f, 0.129f, 0f)]
+    [InlineData(0.055f, 0.075f, 0.005f)]
+    [InlineData(0.095f, 0.050f, 0.005f)]
+    public void AWalkThatStopsShort_Fails(float eyes, float debt, float hold) =>
+        Assert.False(
+            SelfTestChecks.ClosedWalkStands(eyes, debt, SelfTestChecks.ClosedEyesLimit(hold))
+        );
+
+    [Fact]
+    public void TheClosedWalksRemainder_IsTheWalksOwnBandAndADrift() =>
+        Assert.InRange(SelfTestChecks.ClosedWalkDebt - new StanceWalk().HoldBand, 0.005f, 0.0101f);
 }

@@ -824,14 +824,16 @@ internal static class StanceJudges
         return Level(drawn - rig.Head.position);
     }
 
-    /// <summary>I3's limit: the band plus the renderers' spread, or after a walk that closed, I3's own sum:
-    /// <c>HoldBand</c> 0.05 m plus the 0.02 m spread (its literal 0.06 m disagreed with that reason).</summary>
-    internal static float EyesLimit(bool closed) => closed ? 0.07f : 0.17f;
+    /// <summary>I3's limit: the band plus the renderers' spread, or after a walk that closed, the parts its gap is made
+    /// of (<see cref="SelfTestChecks.ClosedEyesLimit"/>, #123).</summary>
+    internal static float EyesLimit(bool closed) =>
+        closed ? SelfTestChecks.ClosedEyesLimit(Level(RigDriver.ViewHeld)) : 0.17f;
 
     /// <summary>I3: looking level with the body facing within 6 degrees of the look, the drawn eyes within 0.17 m
-    /// level of the view, 0.07 m after a walk that closed (<paramref name="closed"/>); <paramref name="most"/>, when
-    /// given, replaces that limit. The value also prints the terms the gap is made of, forward and right of the body:
-    /// the stance debt at the judge, the view hold's offset and the renderers off the eye model (#301).</summary>
+    /// level of the view, or within a closed walk's parts (<paramref name="closed"/>, <see cref="EyesLimit"/>), whose
+    /// own remainder is then judged too (<see cref="SelfTestChecks.ClosedWalkDebt"/>): the eye model's lean to the left
+    /// can hide a walk that stopped short. <paramref name="most"/>, when given, replaces the eyes' limit. The value also
+    /// prints the terms the gap is made of, forward and right of the body: the stance debt at the judge, the view hold's offset and the renderers off the eye model (#301).</summary>
     internal static void I3(
         Character c,
         string at,
@@ -865,11 +867,13 @@ internal static class StanceJudges
         var seen = RigDriver.RenderersFromModel(c);
         Judge(
             "I3",
-            off <= most,
+            closed ? SelfTestChecks.ClosedWalkStands(off, Level(debt), most) : off <= most,
             F(
                 $"{at}: drawn eyes {off:0.000} m off the view{(StanceSampler.AtRest ? "" : ", not at rest")}; debt f{Vector3.Dot(debt, f):0.000} r{Vector3.Dot(debt, r):0.000}, view hold f{Vector3.Dot(held, f):0.000} r{Vector3.Dot(held, r):0.000}, renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000}"
             ),
-            F($"{most:0.000} m"),
+            closed
+                ? F($"{most:0.000} m, the debt {SelfTestChecks.ClosedWalkDebt:0.000} m")
+                : F($"{most:0.000} m"),
             fails,
             notes
         );

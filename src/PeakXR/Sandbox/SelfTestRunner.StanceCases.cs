@@ -1966,8 +1966,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.312 (b)'s drawn-eye limit (m) after a walk that closed, the closed-walk spread of #123 read from the
     /// lean-view traces: the debt, which drifts a little past HoldBand after the close (0.047-0.055 m), the idle-sway
-    /// view hold (0.010-0.014 m) and the renderers off the eye model (0.020-0.025 m), up to 0.094 m, plus margin. I3's
-    /// own 0.07 m leaves out the view hold and the drift (fix5: 0.075 m). Past this is a report, not a wider limit.</summary>
+    /// view hold (0.010-0.014 m) and the renderers off the eye model (0.020-0.025 m), up to 0.094 m, plus margin. I3
+    /// also judges the debt on its own (<see cref="SelfTestChecks.ClosedWalkDebt"/>). Past this is a report, not a
+    /// wider limit.</summary>
     const float GlanceClosedEyes = 0.10f;
 
     /// <summary>
