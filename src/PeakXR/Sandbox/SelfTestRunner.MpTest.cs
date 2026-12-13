@@ -684,7 +684,16 @@ internal sealed partial class SelfTestRunner
         float t0 = Now;
         while (Now - t0 < 5f)
         {
-            if (!LocomotionInput.OutsideNow)
+            // Until B is out of reach too: the mark lapses 3 s after the last one it saw, and the hold's own gate reads it,
+            // so a hold that comes back on with B still against A must count.
+            if (
+                !LocomotionInput.OutsideNow
+                && (
+                    float.IsNaN(touchedAt)
+                    || Host() is not { } by
+                    || FlatDistance(c.Center, by.Center) > MpPlayerRoom
+                )
+            )
                 touchedAt = float.NaN;
             else if (float.IsNaN(touchedAt))
                 touchedAt = Now;
@@ -1103,14 +1112,12 @@ internal sealed partial class SelfTestRunner
             );
         yield return WaitFor(Settled, 1.5f);
         handSettled = Settled();
-        Extra(
-            "settle",
-            handSettled
-                ? F($"hand settled after {Now - start:0.00} s")
-                : F(
-                    $"hand not settled after {Now - start:0.00} s (own bone {Gap():0.00} m off its tracked hand, off the weld {driver.HeldReleased})"
-                )
-        );
+        settleNote = handSettled
+            ? F($"hand settled after {Now - start:0.00} s")
+            : F(
+                $"hand not settled after {Now - start:0.00} s (own bone {Gap():0.00} m off its tracked hand, off the weld {driver.HeldReleased})"
+            );
+        Extra("settle", settleNote);
     }
 
     /// <summary>A's held item pressed on someone's body keeps A's hand short of its controller (AvatarPoseDriver's body
@@ -1136,13 +1143,15 @@ internal sealed partial class SelfTestRunner
         var driver = c != null ? AvatarPoseDriver.Of(c) : null;
         if (handSettled || driver == null || c.data.currentItem == null)
             yield break;
-        Extra("kept", true);
+        // What held it off stays on the hands line of mp-check: the second settle overwrites the first.
+        Extra("kept", settleNote);
         yield return CarryFoodBack(driver.Pose.ItemInLeftHand);
         yield return HoldingHandSettled();
     }
 
-    /// <summary>How the last <see cref="HoldingHandSettled"/> ended.</summary>
+    /// <summary>How the last <see cref="HoldingHandSettled"/> ended, and its note.</summary>
     bool handSettled;
+    string settleNote;
 
     void WriteCheckpoint(string id, string status, string note)
     {

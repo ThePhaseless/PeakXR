@@ -6,16 +6,13 @@ namespace PeakXR.Core;
 /// The two-client test's hold of an item at a friend's mouth (#112, #224): how long the item itself rested in the feed
 /// zone, told from one the friend's body keeps off it, and when to draw back and bring it in another way, as a player
 /// whose item caught on a friend's shoulder does.
-/// <para>The way in is from a little below. A scout's head collider is a ball of <see cref="HeadRadius"/> with its middle
-/// <see cref="HeadOver"/> over the head bone, which is the mouth's spot (the Character prefab's RigCollider under Head). An
+/// <para>The way in is from a little below. A scout's head collider is a ball of <see cref="WitnessSight.HeadRadius"/> with its middle
+/// <see cref="WitnessSight.HeadOver"/> over the head bone, which is the mouth's spot (the Character prefab's RigCollider under Head). An
 /// item 0.2 m across brought in level with the spot meets the ball 0.26 m off, outside the zone's 0.22 m; 0.12 m lower it
-/// comes to 0.15 m.</para>
+/// comes to 0.13 m.</para>
 /// </summary>
 public sealed class MouthTries
 {
-    public const float HeadRadius = 0.38f;
-    public const float HeadOver = 0.317f;
-
     /// <summary>How long (s) the hand stays at the mouth with the item kept off it before it draws back: past the mouth
     /// dwell and its cue.</summary>
     public const float KeptFor = 1.5f;

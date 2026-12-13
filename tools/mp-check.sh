@@ -243,7 +243,7 @@ def moddedb:
           | ([(if $x.holdL // false then "left" else empty end), (if $x.holdR // false then "right" else empty end)] | join("+")) as $held
           | (if $ebv == null then "?" else ($ebv | r2) end) as $eb
           | (if $x.boneHead == null or $y.boneHead == null then "?" else dist($y.boneHead; $x.boneHead) | r2 end) as $eh
-          | "\(if $e <= $handTol then "PASS" else "FAIL" end) \($x.name) hands: on B \($e | r2) m from what A shows (\(if $held == "" then "both free, tracked pose" else "\($held) holding, own bone" end)); \($et | r2) m from the tracked hands of A, \($eb) m from its own hand bones, head bone \($eh) m\(if $x.settle == null then "" else "; " + $x.settle end)\(if $x.stance == null then "" else "; " + $x.stance end)"
+          | "\(if $e <= $handTol then "PASS" else "FAIL" end) \($x.name) hands: on B \($e | r2) m from what A shows (\(if $held == "" then "both free, tracked pose" else "\($held) holding, own bone" end)); \($et | r2) m from the tracked hands of A, \($eb) m from its own hand bones, head bone \($eh) m\(if $x.settle == null then "" else "; " + $x.settle end)\(if ($x.kept | type) == "string" then " after the hand came back to the side, before that: " + $x.kept else "" end)\(if $x.stance == null then "" else "; " + $x.stance end)"
         end]) as $lines
     | ($lines[], (if any($lines[]; startswith("PASS")) then empty
                   else "FAIL hands: no checkpoint compared the avatar hands of A on B (\(handcps | join(", ")))" end)),
@@ -675,7 +675,8 @@ def peers:
         | ((if $slid == null then i8range($w.n) else ($slid | map(select(not)) | length) as $s | [$s, $s] end) as $want
            | lvl($w.hip1; $end.hip) as $off
            | ([$S[] | flat(.hip; $S[0].hip)] | maxor(0)) as $most
-           # The copy stays on A: the lean takes the hip of A itself back by up to 0.06 m.
+           # The copy stays on A, and A on its feet: the lean takes the hip of A itself back by up to 0.06 m (b62: 0.04 to
+           # 0.055), and a body that creeps on past that fails as it did.
            | ($w.tr[0] as $t0 | [$w.tr[] | [.[2] - $t0[2], .[3] - $t0[3]] | (.[0] * .[0] + .[1] * .[1]) | sqrt] | maxor(0)) as $own
            | if $w.n == "push-response" then empty
              elif $want == null then
@@ -684,8 +685,8 @@ def peers:
                    "\($at): \($R | length) gait episode(s), \($late) running past the stick by more than 0.5 s (want 1 or more, none after); copy hip \($off | r2) m off A at rest (limit 0.1)")
              else
                verdict("I8"; ($R | length) >= $want[0] and ($R | length) <= $want[1] and $off <= 0.1
-                             and ($w.n != "lean-0.1" or $most <= $own + 0.02);
-                 "\($at): \($R | length) gait episode(s) (want \(if $want[0] == $want[1] then $want[0] else "\($want[0]) or \($want[1])" end)\(if $slid != null then ", the non-slid pushes of A" elif $stance then ", fixed count: A sent no slid" else "" end)); copy hip \($off | r2) m off A at rest (limit 0.1)\(if $w.n == "lean-0.1" then "; hip moved \($most | r2) m, A itself \($own | r2) m (limit 0.02 more)" else "" end)")
+                             and ($w.n != "lean-0.1" or $most <= ([$own, 0.06] | min) + 0.02);
+                 "\($at): \($R | length) gait episode(s) (want \(if $want[0] == $want[1] then $want[0] else "\($want[0]) or \($want[1])" end)\(if $slid != null then ", the non-slid pushes of A" elif $stance then ", fixed count: A sent no slid" else "" end)); copy hip \($off | r2) m off A at rest (limit 0.1)\(if $w.n == "lean-0.1" then "; hip moved \($most | r2) m, A itself \($own | r2) m (limit 0.02 more than that, at most 0.08)" else "" end)")
              end),
           # I7 on B: the first gait episode of each walk (where pushIx of A is 1) moves the hip of the copy 0.12 m; a follow-up
           # push is not held to it. Without a pushIx matching the episodes of B, the first episode is judged. With slid, only
@@ -720,7 +721,7 @@ def peers:
            else empty end),
           # A modded B: the target bend of the copy on that of A (I14), and its torso (I8-torso). The bend of A itself turns at
           # up to 200 deg/s, so no single delay lines the two up to 2 degrees: the copy must stand within the limit of
-          # what A did over the last POSE_LAG seconds, which a copy that leans alone, or not at all, never does.
+          # what A did over the last POSE_LAG seconds. A lean only one of the two holds still fails.
           (if $modded and $w.n != "push-response" then
              ([$S[] | select(.bend != null) | . as $s | recent($w.tr; $s.t) | map(.[1])
                | if . == [] then empty else [0, $s.bend - max, min - $s.bend] | max end]) as $e
@@ -748,8 +749,8 @@ def peers:
                  # A traced no chest: then the copy is held to 10 degrees, as before.
                  | ([$w.tr[] | select(.[0] >= $w.hold[0] and .[0] <= $w.hold[1]) | .[6] // empty]) as $own
                  | (if $own == [] then null else [$h[] | .chest | [0, . - ($own | max), ($own | min) - .] | max] | max end) as $off
-                 | verdict("vr.316-lookdown-modded"; $back >= -0.03 and (if $off == null then $chest <= 10 else $off <= 3 end) and $pitch >= 40;
-                     "\($at): torso \($back | r2) m along the facing (at least -0.03), chest pitched \($chest | r2) deg (\(if $off == null then "at most 10" else "\($off | r2) off the own chest of A, at most 3" end)), head pitched \($pitch | r2) deg down (at least 40)") end
+                 | verdict("vr.316-lookdown-modded"; $back >= -0.03 and (if $off == null then $chest <= 10 else $off <= 3 and $chest <= 15 end) and $pitch >= 40;
+                     "\($at): torso \($back | r2) m along the facing (at least -0.03), chest pitched \($chest | r2) deg (\(if $off == null then "at most 10" else "\($off | r2) off the own chest of A, at most 3, and at most 15 itself" end)), head pitched \($pitch | r2) deg down (at least 40)") end
            else empty end),
           # I10 of A in the contact windows: view and body together, no push, no hold.
           (if $w.n == "walk-into" or $w.n == "stand-on" then

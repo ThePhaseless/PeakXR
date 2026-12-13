@@ -47,4 +47,14 @@ public class WitnessSightTests
             WitnessSight.HeadCovers(Vector3.Zero, face, new Vector3(touch * 0.7f, 0f, 2.399f))
         );
     }
+
+    [Fact]
+    public void AFriendSeenPastFromBelow_IsJudgedByTheHeads_NotTheirBones()
+    {
+        // The camera 0.2 m under two level head bones: the nearer head stands higher in the picture, and beside the face.
+        var eye = new Vector3(0f, -0.2f, 0f);
+        Assert.False(
+            WitnessSight.HeadCovers(eye, new Vector3(0f, 0f, 2.4f), new Vector3(0.4f, 0f, 0.8f))
+        );
+    }
 }

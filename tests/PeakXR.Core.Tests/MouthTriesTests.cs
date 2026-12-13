@@ -72,8 +72,8 @@ public class MouthTriesTests
     /// <paramref name="height"/> over the spot, before it meets the friend's head.</summary>
     static float NearestGap(float height, float radius)
     {
-        float apart = MouthTries.HeadRadius + radius;
-        float up = MouthTries.HeadOver - height;
+        float apart = WitnessSight.HeadRadius + radius;
+        float up = WitnessSight.HeadOver - height;
         float level = MathF.Sqrt(MathF.Max(0f, apart * apart - up * up));
         return MathF.Max(0f, MathF.Sqrt(level * level + height * height) - radius);
     }

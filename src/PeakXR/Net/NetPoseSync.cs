@@ -39,8 +39,8 @@ namespace PeakXR.Net;
 /// <see cref="PoseRate.RideRate"/> while <see cref="RideView"/> is set; older builds keep getting event 151.
 ///
 /// Packet size and bandwidth: the payload is a <see cref="PoseCodec"/> blob, 44 bytes with head, both
-/// hands and fingers (4 header + 3 x 10 pose + 10 fingers), up to 57 with the trailing extension (flags byte, aim 8,
-/// grip 1, pack hand 1, eye gaze 2; <see cref="PoseCodec.MaxEncodedSize"/>). The eye gaze (extension bits 3 and 4, a
+/// hands and fingers (4 header + 3 x 10 pose + 10 fingers), up to 59 with the trailing extension (flags byte, aim 8,
+/// grip 1, pack hand 1, eye gaze 2, bend 2; <see cref="PoseCodec.MaxEncodedSize"/>). The eye gaze (extension bits 3 and 4, a
 /// clamped head-relative direction and nothing else) goes only while a peer announced <see cref="Handshake.GazeBit"/>,
 /// which this client does while <c>avatar.eyes</c> is Active, and only with <see cref="NetPoseFeature.SendEyeGaze"/>
 /// on. The ride adds the blob plus about 3 bytes of byte[] type tag and length to the character update every tick

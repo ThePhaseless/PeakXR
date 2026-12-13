@@ -95,8 +95,8 @@ public static class BodyLean
     /// <summary>
     /// A bend as the wire carries it (<see cref="PosePacket.Bend"/>): degrees of <paramref name="swing"/> about the level right (x,
     /// positive bends forward) and about the level forward (y, positive bends left) of a body facing
-    /// <paramref name="forward"/>. The turn about the vertical is left out: a swing's axis is level to within the eyes' own
-    /// offset from the spine, so it is a tenth of the bend at most. Zero without a level forward.
+    /// <paramref name="forward"/>. A sideways bend of a head that stands ahead of its spine also turns the chest a little
+    /// about the vertical (a degree or two in a 12 degree bend); that turn is left out. Zero without a level forward.
     /// </summary>
     public static Vector2 ToBend(Quaternion swing, Vector3 forward)
     {
