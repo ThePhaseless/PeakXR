@@ -137,6 +137,20 @@ internal static class XRInputSampler
     /// <summary>The <paramref name="left"/> controller's raw trackpad force, 0 with none (vr.505, #86).</summary>
     internal static float PadForce(bool left) => (left ? LeftReader : RightReader).PadForce;
 
+    /// <summary>The <paramref name="left"/> controller's motion since this frame's sample
+    /// (<see cref="ControllerReader.TryLate"/>) and its speed at the sample, for the perf line (#307).</summary>
+    internal static bool TryLateHand(
+        bool left,
+        out Vector3 move,
+        out Quaternion turn,
+        out float speed
+    )
+    {
+        var reader = left ? LeftReader : RightReader;
+        speed = reader.Speed;
+        return reader.TryLate(out move, out turn);
+    }
+
     private static void Sample()
     {
         if (Time.frameCount == lastFrame)

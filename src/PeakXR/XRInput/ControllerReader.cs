@@ -63,6 +63,10 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     private Vector3 lastPosition;
     private bool hadPosition;
 
+    /// <summary>The device's own pose at the last read, before the OpenVR grip offset, for <see cref="TryLate"/>.</summary>
+    private Vector3 readPosition;
+    private Quaternion readRotation;
+
     private XRInputSampler.Usage<float> trigger,
         grip,
         padForce;
@@ -105,6 +109,30 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     /// <summary>The raw trackpad force this frame, 0 with none (vr.505 sees a pad squeeze arrive whatever Menu reads,
     /// #86).</summary>
     public float PadForce { get; private set; }
+
+    /// <summary>How fast the device moved between the last two reads, m/s; 0 without both.</summary>
+    public float Speed { get; private set; }
+
+    /// <summary>Reads the device again and gives how far it has moved and turned since this frame's read (#307). Only a
+    /// measurement: nothing is posed from it. False with nothing tracked to compare.</summary>
+    public bool TryLate(out Vector3 move, out Quaternion turn)
+    {
+        move = default;
+        turn = Quaternion.identity;
+        if (
+            !hadPosition
+            || !device.isValid
+            || (isTracked.Has && !Bool(isTracked))
+            || !position.Has
+            || !rotation.Has
+            || !device.TryGetFeatureValue(position.Value, out Vector3 p)
+            || !device.TryGetFeatureValue(rotation.Value, out Quaternion q)
+        )
+            return false;
+        move = p - readPosition;
+        turn = Quaternion.Inverse(readRotation) * q;
+        return true;
+    }
 
     public ControllerReader(bool left)
     {
@@ -206,6 +234,13 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             rotation.Has && device.TryGetFeatureValue(rotation.Value, out Quaternion q)
                 ? q
                 : Quaternion.identity;
+        // The path actually travelled: a runtime may report no velocity.
+        Speed =
+            hadPosition && s.Tracked && dt > 0f
+                ? Vector3.Distance(s.Position, readPosition) / dt
+                : 0f;
+        readPosition = s.Position;
+        readRotation = s.Rotation;
         // OpenVR reports the raw controller pose; every consumer reads the OpenXR grip (GripFrame).
         if (
             VRSession.Running == VRRuntime.OpenVR

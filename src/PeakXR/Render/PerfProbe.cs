@@ -28,7 +28,8 @@ namespace PeakXR.Render;
 /// verdict (Core <see cref="PerfLine"/>), left out for an over-budget frame on Direct3D11, where the runtime's frame
 /// wait lands inside main busy (#306). For hand latency (#307) it also logs how old the controller sample is when the
 /// rig poses the frame for render, and how far the rig's late HMD read moves past the frame-start sample beside the
-/// head's own turn rate (<see cref="NoteBeforeRender"/>). Per frame it only reads timestamps; the line is built in a
+/// head's own turn rate (<see cref="NoteBeforeRender"/>), and the same for the controllers (nothing is posed from
+/// theirs). Per frame it only reads timestamps and the two controllers' poses; the line is built in a
 /// reused StringBuilder without boxing, and logs through its own source so the bug report's 500-line ring keeps other
 /// lines.
 /// </summary>
@@ -74,6 +75,9 @@ internal static class PerfProbe
     private static float headTurnRate;
     private static bool havePrevHead;
     private static Quaternion prevHead;
+    private static float lateHandMm;
+    private static float lateHandDeg;
+    private static float handSpeed;
 
     private static ProfilerRecorder draws;
     private static ProfilerRecorder batches;
@@ -265,13 +269,16 @@ internal static class PerfProbe
     /// <summary>The rig poses the frame for render (<c>RigDriver.OnBeforeRender</c>): takes the age of this frame's
     /// controller sample and, when the rig re-read the HMD, that read's change to the frame-start sample
     /// (<paramref name="move"/>, <paramref name="turn"/>), beside the head's turn rate between frame-start samples so a
-    /// 0 can be told apart from a still head. Struct math only: it runs every frame.</summary>
+    /// 0 can be told apart from a still head. Two controller reads and struct math only: it runs
+    /// every frame.</summary>
     internal static void NoteBeforeRender(bool headRead, Vector3 move, Quaternion turn)
     {
         if (!installed || !VRSession.Active || !(RenderFixesFeature.PerfLogSeconds.Value > 0f))
             return;
         if (XRInputSampler.SampleFrame == Time.frameCount)
             SampleAge.Add((float)((Now - XRInputSampler.SampleTicks) * TickMs));
+        NoteLateHand(true);
+        NoteLateHand(false);
         if (!headRead)
         {
             havePrevHead = false;
@@ -288,6 +295,29 @@ internal static class PerfProbe
             );
         prevHead = cur;
         havePrevHead = true;
+    }
+
+    /// <summary>The controller's own late read, which nothing poses from yet: whether the runtime has a newer pose by now
+    /// decides if a late correction of the drawn hand parts is worth building (#307). It reads the device, so a scripted
+    /// hand shows nothing here.</summary>
+    private static void NoteLateHand(bool left)
+    {
+        Vector3 move;
+        Quaternion turn;
+        float speed;
+        try
+        {
+            if (!XRInputSampler.TryLateHand(left, out move, out turn, out speed))
+                return;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Out of here it would skip this frame's late UI poses; the sampler's next read logs the same fault.
+            return;
+        }
+        lateHandMm = Math.Max(lateHandMm, move.magnitude * 1000f);
+        lateHandDeg = Math.Max(lateHandDeg, PerfLine.TurnDegrees(turn.N()));
+        handSpeed = Math.Max(handSpeed, speed);
     }
 
     private static void AddRuntimeTimes()
@@ -319,6 +349,7 @@ internal static class PerfProbe
         sumGpu = sumCompositor = sumRenderThread = 0.0;
         SampleAge.Clear();
         lateHeadMm = lateHeadDeg = headTurnRate = 0f;
+        lateHandMm = lateHandDeg = handSpeed = 0f;
         havePrevHead = false;
     }
 
@@ -382,7 +413,10 @@ internal static class PerfProbe
         PerfLine
             .Append(sb, lateHeadMm, 1)
             .Append(" mm past the frame-start sample (head turning up to ");
-        PerfLine.Append(sb, headTurnRate, 0).Append(" deg/s); bound: ");
+        PerfLine.Append(sb, headTurnRate, 0).Append(" deg/s); late hand read up to ");
+        PerfLine.Append(sb, lateHandDeg, 3).Append(" deg, ");
+        PerfLine.Append(sb, lateHandMm, 1).Append(" mm (hand moving up to ");
+        PerfLine.Append(sb, handSpeed, 2).Append(" m/s); bound: ");
         sb.Append(PerfLine.Name(PerfLine.Judge(frame, busy, gpu, budget, waitInBusy)));
         if (missing != null)
             sb.Append(" (no marker for ").Append(missing).Append(')');
