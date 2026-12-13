@@ -3719,6 +3719,11 @@ internal sealed partial class SelfTestRunner
             SetupFailed("no floor spot by the soul pillar with room and stone ahead of both palms");
             yield break;
         }
+        // Both hands back first, as vr.91's: held ahead, the open palms can lie on the stone as the body lands, and 2 s
+        // later the game's hold has broken the orb (b65).
+        HeadFrame(out var eyes, out var ahead, out _);
+        SetHand(true, eyes - ahead * 0.1f + Vector3.down * 0.4f);
+        SetHand(false, eyes - ahead * 0.1f + Vector3.down * 0.4f);
         yield return WarpTo(stand);
         yield return TurnToward(face, "pillar");
         var holds = new float[2];
