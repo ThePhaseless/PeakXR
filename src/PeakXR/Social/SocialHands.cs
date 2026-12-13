@@ -41,7 +41,7 @@ internal sealed class SocialHands : IGripExtension
     private const float GlowRadius = 0.45f;
 
     private readonly SocialKind[] kinds = new SocialKind[2];
-    private bool palBoosted;
+    private readonly FreshReset palJump = new();
     private readonly IInteractible[] targets = new IInteractible[2];
     private readonly Character[] characters = new Character[2];
     private readonly ButtonEdge interactEdge = new();
@@ -1177,8 +1177,7 @@ internal sealed class SocialHands : IGripExtension
     {
         if (!cfg.PalJumpFeel)
             return;
-        bool boosted = c.data.sincePalJump < 0.2f;
-        if (boosted && !palBoosted)
+        if (palJump.Update(c, c.data.sincePalJump))
         {
             if (Haptics.Detailed)
             {
@@ -1196,7 +1195,6 @@ internal sealed class SocialHands : IGripExtension
             }
             Affordance.Play(CueSound.WouldWork, c.Center);
         }
-        palBoosted = boosted;
     }
 
     /// <summary>The game's hold on a hand-chosen constant interactible (Interaction.cs:119-138) fills: ramp on that hand.</summary>
