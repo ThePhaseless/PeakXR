@@ -682,6 +682,8 @@ public partial class AvatarPoseDriver
             torsoTwist = 0f;
             twistBack = twistSwing = TwistSwingLeft = Vector3.zero;
             LeanGate = "stale pose";
+            SteadyRoll(true, false);
+            SteadyRoll(false, false);
             SpreadTwist(true, false);
             SpreadTwist(false, false);
             FadeUnreached();
@@ -725,7 +727,13 @@ public partial class AvatarPoseDriver
             && refs.IKHandTargetRight != null
         )
         {
-            var offset = AnimatedOffset();
+            // Walked under the player's head the body moves alone: the view, and the hands with it, stay where they are. So
+            // these are put off the hip as it is now. The hip the pose was built on is 1-2 ticks old, which is right for
+            // hands that ride along and took these 0.03 m with the body (#289).
+            var offset =
+                Owner.IsLocal && Rig.RigDriver.StanceWalking
+                    ? hip.transform.position - hip.Rig.position
+                    : AnimatedOffset();
             var pose = Pose;
             // After the lean: the shapes stand where the shoulders the arms reach from are.
             shapeCount = bodyShapes.Collect(
@@ -787,6 +795,8 @@ public partial class AvatarPoseDriver
                 ReachAfterLean(refs.ikLeft, refs.IKHandTargetLeft, tipL, w);
             if (leaned && pose.HasRightHand)
                 ReachAfterLean(refs.ikRight, refs.IKHandTargetRight, tipR, w);
+            SteadyRoll(true, pose.HasLeftHand);
+            SteadyRoll(false, pose.HasRightHand);
             SpreadTwist(true, pose.HasLeftHand);
             SpreadTwist(false, pose.HasRightHand);
             // The game also pulls the elbow and the hand to their solved places (Bodypart.FollowRotation_Position), now
@@ -799,6 +809,8 @@ public partial class AvatarPoseDriver
         }
         else
         {
+            SteadyRoll(true, false);
+            SteadyRoll(false, false);
             SpreadTwist(true, false);
             SpreadTwist(false, false);
         }

@@ -337,4 +337,45 @@ public class ArmTwistTests
         TestUtil.Near(110f, Degrees(ArmTwist.TwistAngle(roll, Axis)), 0.05f);
         Assert.True(state.Ready);
     }
+
+    /// <summary>A clip that swaps the arm's bend axis 122 degrees in one tick, as vr.628's free arm read when the room
+    /// step's walk began (#289): the roll the arm shows goes there at the capped rate, the short way, and arrives.</summary>
+    [Theory]
+    [InlineData(20f, 142f)]
+    [InlineData(94f, -38f)]
+    [InlineData(170f, -100f)] // across the half turn
+    public void FollowRoll_AClipsSwap_IsFollowedAtTheCappedRate(float from, float to)
+    {
+        const float dt = 1f / 60f;
+        const float deg = MathF.PI / 180f;
+        var state = default(ArmTwist.RollState);
+        Assert.Equal(0f, ArmTwist.FollowRoll(ref state, from * deg, dt));
+        float shown = from * deg,
+            way = MathF.Abs(MathF.IEEERemainder(to - from, 360f)) * deg,
+            travel = 0f;
+        for (int i = 0; i < 90; i++)
+        {
+            float next = to * deg + ArmTwist.FollowRoll(ref state, to * deg, dt);
+            float step = MathF.Abs(MathF.IEEERemainder(next - shown, 2f * MathF.PI));
+            Assert.True(
+                step <= ArmTwist.MaxClipRollRate * dt + 1e-4f,
+                $"tick {i}: {step / deg} deg"
+            );
+            travel += step;
+            shown = next;
+        }
+        TestUtil.Near(0f, MathF.IEEERemainder(shown - to * deg, 2f * MathF.PI), 1e-3f);
+        TestUtil.Near(way, travel, 1e-2f);
+    }
+
+    /// <summary>The game runs the ragdoll's step again by hand at an equip (CharacterItems.cs:606, :619): the same
+    /// tick moves nothing on, and the arm keeps the roll it showed.</summary>
+    [Fact]
+    public void FollowRoll_TheSameTickAgain_HoldsTheRollShown()
+    {
+        var state = default(ArmTwist.RollState);
+        _ = ArmTwist.FollowRoll(ref state, 0.2f, 1f / 60f);
+        TestUtil.Near(-1.5f, ArmTwist.FollowRoll(ref state, 1.7f, 0f), 1e-5f);
+        TestUtil.Near(-1.5f, ArmTwist.FollowRoll(ref state, 1.7f, 0f), 1e-5f);
+    }
 }

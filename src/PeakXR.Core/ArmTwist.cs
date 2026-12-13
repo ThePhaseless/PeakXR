@@ -148,4 +148,35 @@ public static class ArmTwist
         );
         return Quaternion.Multiply(turned, Quaternion.CreateFromAxisAngle(axis, wrist));
     }
+
+    /// <summary>Fastest an arm bone takes up another clip's roll (radians per second, <see cref="FollowRoll"/>): 2
+    /// degrees a 60 Hz tick, which the ragdoll follows with the hand in place. Replayed on the room step, from 360 degrees
+    /// a second down the hand slides no further than with no change of roll at all.</summary>
+    public const float MaxClipRollRate = 2f * MathF.PI / 3f;
+
+    /// <summary>The roll an arm bone shows, carried between ticks of <see cref="FollowRoll"/> (radians).
+    /// <c>default</c> is a reset: the next tick takes the clip's at once.</summary>
+    public struct RollState
+    {
+        public float Roll;
+        public bool Ready;
+    }
+
+    /// <summary>
+    /// The turn about its own axis (radians) that keeps an arm bone's roll steady when the animation under the IK
+    /// changes. The two-bone solve puts the elbow and the hand, and each bone keeps the roll off the arm's plane
+    /// (<paramref name="roll"/>) that its clip has: the scout's idles bend the elbow about axes up to 140 degrees apart, the
+    /// walk about another. A clip change swapped it within a tick or two, and the ragdoll arm, thrown round by up to
+    /// 122 degrees, took the hand 0.13-0.15 m off its controller (#289). The roll shown moves to the clip's at
+    /// <see cref="MaxClipRollRate"/> over <paramref name="dt"/>, the shorter way.
+    /// </summary>
+    public static float FollowRoll(ref RollState state, float roll, float dt)
+    {
+        const float Turn = 2f * MathF.PI;
+        if (!state.Ready)
+            state = new RollState { Roll = roll, Ready = true };
+        float step = MaxClipRollRate * MathF.Max(dt, 0f);
+        state.Roll += Math.Clamp(MathF.IEEERemainder(roll - state.Roll, Turn), -step, step);
+        return MathF.IEEERemainder(state.Roll - roll, Turn);
+    }
 }
