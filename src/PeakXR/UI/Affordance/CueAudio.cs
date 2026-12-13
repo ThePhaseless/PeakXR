@@ -13,7 +13,7 @@ namespace PeakXR.UI.Affordances;
 /// service's own rate limit. Where the game has no SFX player or live main camera (menus, loading, a cutscene), a small
 /// pool of our own sources plays the same clip instead, with no mixer group (so it never touches the game's mixer
 /// state). A far spot sounds closer (<see cref="CueLayout.SoundSpot"/>), so a cue is never silent: only a second
-/// request within the cooldown plays nothing, under the same note still ringing.
+/// request within the cooldown plays nothing, since the player has just heard the same note.
 /// </summary>
 internal static class CueAudio
 {
@@ -43,7 +43,7 @@ internal static class CueAudio
     /// the clips failed to build.</summary>
     public static bool Play(CueSound sound, Vector3 position, float volume)
     {
-        // The listener sits on the game's camera while that is live, else on the rig (RigDriver.SetFallback).
+        // The listener sits on the game's camera, or on the rig while that is switched off (RigDriver.SetFallback).
         var main = MainCamera.instance;
         bool live = main != null && main.gameObject.activeInHierarchy;
         var ears =

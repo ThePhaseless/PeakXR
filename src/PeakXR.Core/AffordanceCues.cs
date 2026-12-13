@@ -384,8 +384,8 @@ public static class CueLayout
     /// <summary>Nearest a cue sits to the eye: a comfortable focus distance.</summary>
     public const float MinEyeDistance = 0.35f;
 
-    /// <summary>Farthest a cue sounds from the ears, metres: the game's own reach. Its sources fade as 1/distance from
-    /// 1 m and play nothing past the cue's 25 m range (SFX_Player.cs:97).</summary>
+    /// <summary>Farthest a cue sounds from the ears, metres. The game's sources fade as 1/distance from 1 m (the
+    /// SoundPlayer prefab's logarithmic rolloff) and play nothing past the cue's 25 m range (SFX_Player.cs:97).</summary>
     public const float MaxSoundDistance = 4f;
 
     /// <summary>Where a cue about <paramref name="spot"/> sounds: there, or in that direction at

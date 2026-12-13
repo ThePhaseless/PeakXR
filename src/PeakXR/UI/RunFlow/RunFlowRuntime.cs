@@ -469,9 +469,10 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         if (CreditsSkip.BecameReady(before, CreditsAge))
         {
             Affordance.Contact(VRInput.OffHandLeft);
-            var cam = Camera.main;
-            if (cam != null)
-                Affordance.Play(CueSound.Notice, cam.transform.position);
+            // The rig's head: the game's camera is off during the cutscene (PeakHandler.cs:77), Camera.main its camera.
+            var rig = VRRig.Instance;
+            if (rig != null && rig.Head != null)
+                Affordance.Play(CueSound.Notice, rig.Head.position);
             return;
         }
         if (!AnyButtonPressedThisFrame || !CreditsSkip.TooSoon(CreditsAge))

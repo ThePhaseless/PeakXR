@@ -266,7 +266,7 @@ internal sealed partial class SelfTestRunner
         }
         bool quiet = CueLog.Capture.Quiet(left, since, out string why);
         // The regrip tick (#48, vr.445) is for an item already in hand, never a pickup.
-        if (quiet && CueLog.Capture.Felt(left, CueFeel.Cancel, since, out _))
+        if (quiet && CueLog.Capture.Hand(left).FeelAt[(int)CueFeel.Cancel] >= since)
         {
             quiet = false;
             why = "a cancel tick";

@@ -309,7 +309,7 @@ internal static class Affordance
     }
 
     /// <summary>An attempt was called off (released early, pulled away): the soft falling note at the hand, no pulse
-    /// (it sat under what a hand can feel). Recorded as <see cref="CueFeel.Cancel"/> so the cue reads as emitted. Not a
+    /// (it sat under what a hand can feel). Recorded as <see cref="CueFeel.Cancel"/>, which counts once the note played. Not a
     /// refusal; pair it with a <see cref="Deny"/> when the game gave a reason.</summary>
     public static void Cancel(bool left)
     {
@@ -386,7 +386,7 @@ internal static class Affordance
     }
 
     /// <summary>Plays a cue sound at <paramref name="worldPos"/> (<see cref="CueSound.Transmit"/> for a ping or
-    /// call that went out). False in flat play or when nothing could play it.</summary>
+    /// call that went out). False in flat play or when this request played nothing (<see cref="CueAudio.Play"/>).</summary>
     public static bool Play(CueSound sound, Vector3 worldPos, float volume = 1f) =>
         Enabled && CueAudio.Play(sound, worldPos, volume);
 

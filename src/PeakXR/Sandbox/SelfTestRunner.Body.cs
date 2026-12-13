@@ -2101,8 +2101,8 @@ internal sealed partial class SelfTestRunner
         bool rush = c.infiniteStam;
         yield return Wait(0.8f);
         bool early =
-            CueLog.Capture.Felt(true, CueFeel.Cancel, since, out _)
-            || CueLog.Capture.Felt(false, CueFeel.Cancel, since, out _);
+            CueLog.Capture.Hand(true).FeelAt[(int)CueFeel.Cancel] >= since
+            || CueLog.Capture.Hand(false).FeelAt[(int)CueFeel.Cancel] >= since;
         float before = CueMark();
         yield return WaitFor(() => !c.infiniteStam, GameTiming.Budget(1.5f));
         bool ended = !c.infiniteStam;

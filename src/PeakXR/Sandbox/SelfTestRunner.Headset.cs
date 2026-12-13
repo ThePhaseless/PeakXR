@@ -739,6 +739,8 @@ internal sealed partial class SelfTestRunner
                 Fail($"the refusal does not say why: '{label}'");
                 yield break;
             }
+            // Past the sound's 0.12 s cooldown: sooner, the first hand's note stands for both.
+            yield return Wait(0.2f);
             mark = CueMark();
             Script(true).Trigger = 1f;
             yield return ExpectCue(true, DenyReason.Locked, mark, within: 1f, seen: false);

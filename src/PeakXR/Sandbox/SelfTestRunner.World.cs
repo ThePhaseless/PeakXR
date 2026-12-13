@@ -4350,6 +4350,11 @@ internal sealed partial class SelfTestRunner
             Fail("the skip-ready tick also reached the main hand: " + cueNote);
             yield break;
         }
+        if (CueLog.Capture.LastSound(CueSound.Notice).At < ready)
+        {
+            Fail("no notice sound as the credits became skippable");
+            yield break;
+        }
         var credits = $"early press {tooSoon}; skippable {cueNote}";
         yield return Wait(0.6f);
         float pressedAt = Now;

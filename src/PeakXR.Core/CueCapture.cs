@@ -128,8 +128,8 @@ public sealed class CueCapture
     }
 
     /// <summary>A cue sound asked for at <paramref name="position"/>; <paramref name="miss"/> says why it did not play,
-    /// null when it did. A miss keeps the record of the one that played: a note dropped by the cooldown falls into the
-    /// same note, still ringing, which the player hears.</summary>
+    /// null when it did. A miss keeps the record of the one that played: a note dropped by the cooldown follows the
+    /// same note, which the player has just heard.</summary>
     public void Sound(CueSound sound, Vector3 position, string miss, float time)
     {
         ref var s = ref sounds[(int)sound];
