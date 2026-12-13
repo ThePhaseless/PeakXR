@@ -1114,6 +1114,23 @@ What differs from the SteamVR rig:
 
 The run keeps the player's profile as any self-test does (`SelfTestProgressGuard`), and `result.txt` says whether the account's stats, the player's quicksave or the SteamVR and OpenXR settings changed. `tools/rig2.sh remove` deletes everything.
 
+### Flat frame times with and without the mod
+
+Flat play has to run like the unmodded game (#260). `tools/flat-bench.sh` compares the two on one of these instances, with Monado and SteamVR out of it:
+
+```sh
+mise run package && mise run build-observer
+tools/rig2.sh setup 1 "$PWD/dist"
+tools/flat-bench.sh run 1 flat-a          # mvvmmv: three launches with the mod, three without, about 15 min
+tools/flat-bench.sh report ~/.local/share/peakxr-rig2/i1/runs/flat-a
+```
+
+Stop every other PEAK and leave the machine and the instance alone: the script refuses to start beside a running game and keeps `rig2.sh` from starting one. All launches share the game copy, the Proton prefix, the settings and BepInEx. For a vanilla launch the script moves PeakXR's `plugins` and `patchers` folders out of `BepInEx/` and puts them back at the end. MpObserver is in every launch (`-flatbench`): it presses Play Solo, leaves the scout where it spawned in the airport for 45 s, takes the frame caps off, drops the render scale to 0.25, records 40 s of frame times and quits, with the player's profile guarded as in the two-client test. The low render scale keeps the GPU from being the limit, where a mod's CPU cost would not show; the picture is the same on both sides.
+
+Each launch counts once, by its median frame time. `SLOWER` means that all three launches with the mod were slower than all three without it, and by more than launches of the same side differ; chance alone does that in 1 comparison of 20. `NO DIFFERENCE SEEN` is worth only as much as the spread printed beside it. The run is `NOT JUDGED` when that spread is over 5 %, when the GPU was at 90 % or more, when a cap held the frame rate, or when the launches differ in spot, view, screen, GPU, collector or scouts. A cost of 0.05 ms is 0.7 % of a frame at 144 fps.
+
+The airport has one scout and no items in play. Most of what PeakXR runs in flat is per character, so a full lobby costs up to four times the difference seen here.
+
 ## Two-client multiplayer test
 
 This run covers part of the live test plan in `docs/multiplayer-compat.md` without anyone at the keyboard. Client A is PeakXR in VR on one Steam account. Its hands are scripted through `VRInput.TestOverride`, the same way as the self-test's `vr.*` steps. Client B is a second Steam account with its own copy of the game (on one Linux machine: another OS user with its own native Steam, see "Client B as another OS user"; or another machine), running vanilla PEAK plus one test plugin, `MpObserver`, that watches A and acts only on B's own character. The two accounts must be Steam friends. B in Flatpak Steam on A's own login no longer works since Steam's 2026-11 client update: B ran as A's account (`join` failed with "share Steam account"), and a launch inside the sandbox died on a stalled pipe (#182).
