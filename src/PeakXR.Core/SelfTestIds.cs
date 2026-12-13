@@ -247,6 +247,7 @@ public static class SelfTestIds
         "vr.501-arm-poses-held",
         "vr.502-arm-transitions",
         "vr.503-wrist-skin",
+        "vr.654-own-hands-drawn",
         "vr.504-hold-sweep",
         "vr.495b-kit-past-body",
         "vr.495c-bandage-to-pack",
