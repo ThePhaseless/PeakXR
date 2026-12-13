@@ -19,6 +19,9 @@ namespace PeakXR.Interact.Tools;
 /// cue whose ring marks the belt slot of the spike that places. The slot rule itself stays vanilla. A pocketed spike
 /// goes in only at a climbing hand that holds its trigger (<see cref="HandPiton"/>), which has its own cues; a cast of
 /// it lost by moving away is denied here too.
+/// While the game ragdolls the body (a fall, a knock-down) the arms are let go and the aim is wherever the limp piton
+/// points, so a press the game refuses then, or a cast the fall ends, says so at the hand (NotNow, as a ping while down)
+/// and never names the wall or the slot (#129).
 /// </summary>
 internal static class SpikeCue
 {
@@ -70,6 +73,9 @@ internal static class SpikeCue
         var origin = cam.transform.position;
         var dir = cam.transform.forward;
 
+        // The body is not the player's to act with (AvatarPoseDriver.ArmsTracked): the reason is the fall, not the aim.
+        bool down = !AvatarPoseDriver.ArmsTracked(c);
+
         // A cast that ended with the button still down and the piton not placed (placing clears the slot,
         // CharacterItems.cs:1086-1087): the hand moved out of range.
         var input = c.input;
@@ -80,6 +86,11 @@ internal static class SpikeCue
             && (input.usePrimaryIsPressed || input.useSecondaryIsPressed)
         )
         {
+            if (down)
+            {
+                Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
+                return;
+            }
             float max = climbing
                 ? spike.climbingSpikePreviewDisableDistance
                 : spike.climbingSpikePreviewDisableDistanceGrounded;
@@ -118,7 +129,7 @@ internal static class SpikeCue
         // trigger is muted.
         bool trying =
             !PhysicalInteraction.UseMuted(left) && (hand.TriggerTouch || hand.Trigger > 0.05f);
-        if (!attempt && !trying)
+        if (!attempt && (down || !trying))
         {
             within = true;
             return;
@@ -136,9 +147,15 @@ internal static class SpikeCue
         if (attempt)
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[interact.tools] spike press refused: ray from {origin} along {dir}, wall {(hit ? wall.distance : -1f):0.00} m of {range:0.00} m, hold pose {HandAim.HoldPoseOn(c)}, piton forward {held.transform.forward}, slot {spikeSlot?.itemSlotID}, selected {(c.refs.items.currentSelectedSlot.IsSome ? c.refs.items.currentSelectedSlot.Value : -1)}"
+                    $"[interact.tools] spike press refused: ray from {origin} along {dir}, wall {(hit ? wall.distance : -1f):0.00} m of {range:0.00} m, hold pose {HandAim.HoldPoseOn(c)}, piton forward {held.transform.forward}, slot {spikeSlot?.itemSlotID}, down {down}, selected {(c.refs.items.currentSelectedSlot.IsSome ? c.refs.items.currentSelectedSlot.Value : -1)}"
                 )
             );
+        if (down)
+        {
+            within = true;
+            Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
+            return;
+        }
         // The hover cue never says "can't" inside the range (hysteresis only past it); a press the game just
         // refused (it would have started the cast above) is checked against the exact range.
         within = hit && DenyRange.Within(wall.distance, range, within, 0.1f);
