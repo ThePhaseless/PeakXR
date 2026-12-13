@@ -1084,6 +1084,31 @@ Each key that never went off default is grouped under its reason: its exclusion 
 
 Run one section with `-peakxr-selftest-only set.Comfort`, or every section with `"set.*"`. The `set.` steps add about 2 min to a full VR run. With the fade, comfort-event, turning and walking steps and clauses (#215 to #218), a full VR run is about 4.5 min longer. A full VR run took about 128 min (7655 s) on 2026-12-02, under the script's 150 min guard; the guard steps and clauses for #128, #129, #154, #155, #162, #170, #178 and #220 (`vr.610` to `vr.617`) add about 3 min to that.
 
+## Extra rigs on the NVIDIA GPU
+
+`tools/rig2.sh` runs the VR self-test without SteamVR: PEAK on the NVIDIA GPU, with Monado as the OpenXR runtime and a virtual headset with two Index controllers. It exists so that single-client runs can go side by side. Each instance has a number and its own game copy, Proton prefix, Monado, logs and screenshots under `~/.local/share/peakxr-rig2/i<N>`. The instances share the Steam client that is already running.
+
+1. Once per machine: `tools/rig2.sh build`. It builds Monado in a podman container, with `tools/rig2-monado.patch` on top.
+2. Per instance and build: `tools/rig2.sh setup 1 <worktree>/dist`. On btrfs the 16 GB game copy shares its blocks with the original.
+3. `tools/rig2.sh run 1 <name> <max seconds> -peakxr-perf-lenient -peakxr-rig-driver [-peakxr-selftest-only <steps>]`. The results land in `i1/runs/<name>`: the usual logs and `shots/`, `haptics.jsonl` for `tools/haptics-check.py`, and `result.txt` with the GPU, CPU and RAM load.
+
+`run` takes no lock. Hold `/tmp/peakxr-build.lock` around it unless you mean to run beside the SteamVR rig.
+
+Steam has to run, offline, for the whole run: every instance is attached to it, and they all close when it stops or restarts. Starting or stopping SteamVR through SteamVR-MCP restarts Steam. A Steam started from an agent's session dies with that session, so start it in a unit of its own, for example `systemd-run --user --collect --unit=steam-offline steam -silent`.
+
+How many fit, measured on an RTX 4070 Laptop (8 GB) with a 780M beside it: one instance takes about 3 GB of VRAM, 2 to 3 CPU threads and 4 to 7 GB of RAM, and holds 72 fps. Three take 7.8 GB of VRAM, with a step p50 around 34 ms. SteamVR left running costs the CPU part of its power even with no game in it.
+
+A full run in a third of the time: `tools/rig2.sh shards 3 <full run>/PeakXR-selftest.log` prints three step lists; give one to each of three instances started together.
+
+What differs from the SteamVR rig:
+
+- The renderer is Direct3D 11 (`RIG_API=vulkan` tries Vulkan) and there is no GPU timing (`GPU n/a`).
+- The game draws in a headless gamescope, so no window opens and nothing takes the desktop's focus.
+- Monado's null compositor shows and captures nothing: checks of the picture after the compositor need SteamVR, and so do steps about SteamVR itself (dashboard, OpenVR, the Steam Frame profile).
+- `tools/rig2-remote.py` is the rig driver. It answers the `rig-drive` lines of `vr.505` and `vr.650` and takes the headset off and on for `vr.260`, so no SteamVR-MCP is needed.
+
+The run keeps the player's profile as any self-test does (`SelfTestProgressGuard`), and `result.txt` says whether the account's stats, the player's quicksave or the SteamVR and OpenXR settings changed. `tools/rig2.sh remove` deletes everything.
+
 ## Two-client multiplayer test
 
 This run covers part of the live test plan in `docs/multiplayer-compat.md` without anyone at the keyboard. Client A is PeakXR in VR on one Steam account. Its hands are scripted through `VRInput.TestOverride`, the same way as the self-test's `vr.*` steps. Client B is a second Steam account with its own copy of the game (on one Linux machine: another OS user with its own native Steam, see "Client B as another OS user"; or another machine), running vanilla PEAK plus one test plugin, `MpObserver`, that watches A and acts only on B's own character. The two accounts must be Steam friends. B in Flatpak Steam on A's own login no longer works since Steam's 2026-11 client update: B ran as A's account (`join` failed with "share Steam account"), and a launch inside the sandbox died on a stalled pipe (#182).
