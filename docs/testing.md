@@ -312,7 +312,7 @@ ALVR's own controller emulation (`session_settings.headset.controllers.content.e
 Known gaps:
 
 - WMR: Linux SteamVR has no WMR input profile, the Index remap has no WMR layout, and ALVR has no WMR emulation.
-- Steam Frame: on OpenVR, SteamVR remaps the Frame from the `oculus_touch` bindings, so a `-peakxr-controller-profile touch -peakxr-openvr` run covers it. On OpenXR, PeakXR binds its own `SteamFrameControllerProfile` (`XR_VALVE_frame_controller_interaction`, device `Steam Frame Controller OpenXR`). The Index remap has no Frame layout and ALVR no Frame emulation, so the rig cannot present that profile and it stays untested there.
+- Steam Frame: on OpenVR, SteamVR remaps the Frame from the `oculus_touch` bindings, so a `-peakxr-controller-profile touch -peakxr-openvr` run covers it. On OpenXR, PeakXR binds its own `SteamFrameControllerProfile` (`XR_VALVE_frame_controller_interaction`, device `Steam Frame Controller OpenXR`). The Index remap has no Frame layout; SteamVR-MCP's `set_controller_type` presents the real profile (see "Rig session for the headset checks").
 - Touch Plus and Touch Pro: the flag has no entry for them, and the Index remap no layout.
 - The Touch left menu: nothing on the Index maps to it under the remap, and the Index system click opens the dashboard.
 - Vive and Simple drives: those profiles get the connect, device-name and rest checks only.
@@ -1038,7 +1038,7 @@ The issues marked `needs headset` hold a check for a person. This session answer
 
 **Launch 2, rig 1 (SteamVR), about 4 minutes: the title.** `vr_start`, then `launch_app` with app id 3527290 and `-force-vulkan -peakxr-openxr -peakxr-selftest -peakxr-selftest-hold -peakxr-selftest-only vr.01-rig`. The run ends at the title and stays there for 20 minutes (`wait_for_log` for `hold: game stays up`).
 
-1. `set_proximity` `{"on_head": true}`, `set_head_pose` `{"position": [0, 1.6, 0], "yaw": 0, "pitch": 0}`, then in a shell `<SteamVR>/bin/linux64/vrcmd --recenter`. After 2 s, `screenshot` `{"eye": "both", "source": "compositor"}`: picture A.
+1. `set_proximity` `{"on_head": true}`, `set_head_pose` `{"position": [0, 1.6, 0], "yaw": 0, "pitch": 0}`, then in a shell `<SteamVR>/bin/linux64/vrcmd --recenter`. After 2 s, `screenshot` `{"eye": "both"}`: picture A. (`"source": "compositor"` cannot capture an OpenXR game under Proton.)
 2. `run_sequence` with the player's big step, a quarter turn and the laser out over the water:
 
    ```json
@@ -1060,14 +1060,14 @@ SteamVR-MCP's own `recenter` sends ALVR's play area again and moves nothing in i
 | Issue | Passes when |
 | --- | --- |
 | #338 laser over the water | `vr.137` passes: 1.5:1 or better in each eye |
-| #341 the headset menu's recenter | Title: the log line came, B has the menu off to the side, and in C its centre is within 5 % of the picture's width of where A has it. Airport: one `Recentered (Recenter)` line, C shows the same part of the hall as A, and D is C (the scout did not walk) |
+| #341 the headset menu's recenter | Title: the log line came, B has the menu off to the side, and in C its centre is within 5 % of the picture's width of where A has it. Airport: one `Recentered (Recenter)` line, C looks the same way as B (a recenter in the run keeps the view and brings the scout under it), and D is C (the scout did not walk) |
 | #5 both eyes | `vr.277`, `vr.470` and `vr.480` to `vr.483` pass. With the eyes' shift taken out, `vr.481` then compares puffs, brightness and shadow edges pixel by pixel, with the smoke ahead and on the player: mean 1.0 of 255 at most, 0.2 % of the pixels changed at most |
 | #183 fast turn | `vr.45b` passes, every `vr.45b-arm-drag` line reads 0.10 m or less (a hand's width), and `C6-look-down` shows the body under the view. The 24 degree twist leans 12 degrees at most |
 | #325 walking | `vr.395` and `vr.396` pass: the body trails 0.5 m at most and is back within 0.10 m in 1 s, the legs run at 0.5 to 1.6 of the ground speed, the back bends 0.05 m at most past the game's own run, and `I1` shows no step of the view over 2 mm as the stick takes over from a lean |
 | #303 the eyes | `vr.632` passes with its four `gaze` notes, and the pupils in the `gaze-*` front pictures go left, right, up and down. The airport's mirror draws this same scout with a second camera (`Mirror.mirrorCamera`), and `vr.247` covers what such a camera sees |
 | #324 using and stowing | `vr.22` and `vr.495` pass: a press begins within 1 s, six carries to the belt start nothing, and a drift, a look down or the slot's edge change nothing |
 
-What stays with a person: whether a 0.6 s press feels slow, whether the trailing body or the hips bother them, and everything about the Steam Frame's own buttons and foveation (#225). Monado implements no `XR_FB_foveation`, and the Frame's profile needs `XR_VALVE_frame_controller_interaction`, which Proton's OpenXR bridge does not pass on. `SteamFrameBindingsTests` checks every binding against the path list Valve publishes for that controller.
+What stays with a person: whether a 0.6 s press feels slow, whether the trailing body or the hips bother them, and the Steam Frame's foveation (#225), since neither Monado nor SteamVR on Linux offers `XR_FB_foveation`. The Frame's buttons need no person: on rig 1, SteamVR-MCP's `set_controller_type` with `steam_frame` gives the game two `Steam Frame Controller OpenXR` devices through `XR_VALVE_frame_controller_interaction` (b65). Launch with `-peakxr-selftest-hold`, press each button with `run_sequence` and read the `[input]` lines. `vr.505` and `vr.650` cannot judge them: their `rig-drive` lines name Index buttons, and the MCP refuses the whole line. `SteamFrameBindingsTests` checks every binding against the path list Valve publishes for that controller.
 
 A run on the RTX 4080 Super PC would add to the RTX 4070 numbers of #6: native Windows without Proton, the headset's own resolution and refresh rate, GPU times (rig 2 reports none), the video encoder's share while streaming, Direct3D 12 and Vulkan with foveation on, and what the hidden-area mask saves with a real headset's mesh.
 
