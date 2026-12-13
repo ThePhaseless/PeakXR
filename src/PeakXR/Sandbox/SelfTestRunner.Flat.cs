@@ -204,6 +204,8 @@ internal sealed partial class SelfTestRunner
             misses.Add("the local character has a LocalAvatar");
         if (c.GetComponent<DrawnHands>() != null)
             misses.Add("the local character has DrawnHands");
+        if (FindAnyObjectByType<Emotes.GestureEmotes>() != null)
+            misses.Add("the gesture emotes run");
         if (Interact.PointPickup.Walks != 0)
             misses.Add($"{Interact.PointPickup.Walks} pointed walks ran");
         if (
@@ -214,7 +216,7 @@ internal sealed partial class SelfTestRunner
         if (misses.Count > 0)
             Fail(string.Join("; ", misses));
         else
-            Note("vanilla idle, no LocalAvatar or DrawnHands, no pointed walk");
+            Note("vanilla idle, no LocalAvatar, DrawnHands or gesture emotes, no pointed walk");
     }
 
     /// <summary>02-settings-vr while no VR tab is due (<see cref="UISettingsFeature.ShowsTab"/> false): the game's

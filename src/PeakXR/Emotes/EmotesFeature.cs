@@ -61,7 +61,12 @@ public sealed class EmotesFeature : Feature
                 + "They are the game's own emotes, so every player sees them, modded or not."
         );
         Patch(typeof(PlayEmote));
-        GestureEmotes.Create();
+        GestureEmotes.Resolve();
+        // Gestures are the VR player's: a flat launch never creates them (#260).
+        VRSession.Started -= GestureEmotes.Create;
+        VRSession.Started += GestureEmotes.Create;
+        if (VRSession.Active)
+            GestureEmotes.Create();
     }
 
     /// <summary>CharacterAnimations.RPCA_PlayRemove(string, bool) (CharacterAnimations.cs:417, private RPC): the
