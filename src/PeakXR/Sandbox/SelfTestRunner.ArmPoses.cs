@@ -29,6 +29,16 @@ internal sealed partial class SelfTestRunner
     /// under <see cref="ArmPoseJudge.MaxFlipDegrees"/> a frame at the virtual headset's 13 fps.</summary>
     const float ArmPoseSweep = 1.5f;
 
+    /// <summary>The most of <see cref="ArmPoseSweep"/> one frame may play, s: the longest median frame a valid step has.
+    /// The sweeps turn a wrist at 600-730 degrees a second at their fastest, so a hitch of 70 ms in a sweep that ran on
+    /// the clock moved the hand by 46-54 degrees in one frame, past <see cref="ArmPoseJudge.MaxFlipDegrees"/> with no
+    /// arm flipped. The three runs that read so (b46, b62) each lost frames in that second: 72 to 60 fps, 68 to 55 and
+    /// 44 to 40.</summary>
+    const float SweepFrameMost = 0.05f;
+
+    /// <summary>How far a sweep goes on in this frame, s.</summary>
+    static float SweepFrame() => Mathf.Min(Time.unscaledDeltaTime, SweepFrameMost);
+
     /// <summary>Seconds the arms settle on a pose before it is judged (vr.08 waits 1 s after a jump; here they
     /// arrive eased).</summary>
     const float ArmPoseSettle = 0.7f;
@@ -522,10 +532,10 @@ internal sealed partial class SelfTestRunner
         if (stoop > 0f && headDrop <= 0f)
             stoopFrom = VRInput.HeadPosition.y;
         var endOfFrame = new WaitForEndOfFrame();
-        float start = Now;
+        float swept = 0f;
         while (true)
         {
-            float t = Mathf.SmoothStep(0f, 1f, (Now - start) / ArmPoseSweep);
+            float t = Mathf.SmoothStep(0f, 1f, swept / ArmPoseSweep);
             float drop = Mathf.Lerp(fromStoop, stoop, t);
             headDrop = drop;
             var at = eye + Vector3.down * drop;
@@ -550,6 +560,7 @@ internal sealed partial class SelfTestRunner
             scriptRight.Position = Vector3.Lerp(fromR.Position, rp, t);
             scriptRight.Rotation = Quaternion.Slerp(fromR.Rotation, rr, t);
             yield return endOfFrame;
+            swept += SweepFrame();
             TrackFlip(c, driver, true);
             TrackFlip(c, driver, false);
             if (t >= 1f)
@@ -632,6 +643,12 @@ internal sealed partial class SelfTestRunner
                     {
                         rollFlip[i] = step;
                         rollFlipWrist[i] = wristStep > elbowStep;
+                        if (step > ArmPoseJudge.MaxFlipDegrees)
+                            Plugin.Log.LogInfo(
+                                F(
+                                    $"[selftest] roll flip {(left ? "L" : "R")}: wrist {wristStep:0} deg, elbow {elbowStep:0} deg in frame {Time.frameCount} of {Time.deltaTime * 1000f:0} ms"
+                                )
+                            );
                     }
                 }
                 elbowLast[i] = elbow;
@@ -1091,7 +1108,10 @@ internal sealed partial class SelfTestRunner
             fails
         );
         // Where no swivel brings the wrist under the limit (behind-head on the scout), the floor plus its slack.
-        float wristLimit = ArmPoseJudge.WristLimit(s.WristFloor);
+        float wristLimit = ArmPoseJudge.WristLimit(
+            s.WristFloor,
+            held ? ArmPoseJudge.HeldWristFloorSlack : ArmPoseJudge.WristFloorSlack
+        );
         ArmClause(
             id,
             name + ".wrist-bend",

@@ -248,6 +248,17 @@ public class ArmPoseJudgeTests
         TestUtil.Near(96.4f + ArmPoseJudge.WristFloorSlack, ArmPoseJudge.WristLimit(96.4f), 1e-4f);
     }
 
+    [Theory]
+    [InlineData(71f, 95f)] // cross-chest, far under the limit
+    [InlineData(88f, 98f)] // hips-R at its highest floor: 95 drawn passes, an elbow 10 off the best still fails
+    [InlineData(96.4f, 106.4f)]
+    public void WristLimit_GivesAHeldItemTheElbowsClearance(float least, float limit) =>
+        TestUtil.Near(
+            limit,
+            ArmPoseJudge.WristLimit(least, ArmPoseJudge.HeldWristFloorSlack),
+            1e-4f
+        );
+
     [Fact]
     public void SpinDegrees_ReadsARollAboutTheBonesOwnAxis()
     {

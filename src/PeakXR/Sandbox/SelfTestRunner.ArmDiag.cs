@@ -704,7 +704,7 @@ internal sealed partial class SelfTestRunner
         PoseGrip(eye, forward, right, to, true, out var l1, out var lr1);
         PoseGrip(eye, forward, right, to, false, out var r1, out var rr1);
         var endOfFrame = new WaitForEndOfFrame();
-        float start = Now,
+        float swept = 0f,
             last = Now,
             worst = 0f;
         var lastRoll = new float[2];
@@ -713,12 +713,13 @@ internal sealed partial class SelfTestRunner
         sweepLeast[0] = sweepLeast[1] = float.PositiveInfinity;
         while (true)
         {
-            float t = Mathf.Min(Mathf.SmoothStep(0f, 1f, (Now - start) / ArmPoseSweep), stopAt);
+            float t = Mathf.Min(Mathf.SmoothStep(0f, 1f, swept / ArmPoseSweep), stopAt);
             scriptLeft.Position = Vector3.Lerp(l0, l1, t);
             scriptLeft.Rotation = Quaternion.Slerp(lr0, lr1, t);
             scriptRight.Position = Vector3.Lerp(r0, r1, t);
             scriptRight.Rotation = Quaternion.Slerp(rr0, rr1, t);
             yield return endOfFrame;
+            swept += SweepFrame();
             TrackFlip(c, driver, true);
             TrackFlip(c, driver, false);
             var line = new System.Text.StringBuilder();
