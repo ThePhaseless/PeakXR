@@ -28,6 +28,9 @@ internal sealed class SocialHands : IGripExtension
     /// must be past this, not only past <see cref="FeedRadius"/>.</summary>
     internal const float FeedExitRadius = 0.3f;
 
+    /// <summary>How near a thorn, tick or stuck item must be, as a share of the reach for a body.</summary>
+    private const float SmallShare = 0.5f;
+
     /// <summary>How far (m) the hand pulls away from a gripped thorn before the game's removal hold starts.</summary>
     private const float PluckPull = 0.08f;
 
@@ -155,6 +158,8 @@ internal sealed class SocialHands : IGripExtension
         FeedReady = false;
         Clear(0);
         Clear(1);
+        spotIntent[0].Reset();
+        spotIntent[1].Reset();
         ResetReachOut();
         glowed[0] = glowed[1] = false;
     }
@@ -190,58 +195,8 @@ internal sealed class SocialHands : IGripExtension
         refusal = DenyReason.None;
         at = pos;
         float reach = SocialConfig.Instance.Reach;
-        float small = reach * 0.5f;
-        float bestSq = small * small;
-        var all = Character.AllCharacters;
-
-        for (int i = 0; i < all.Count; i++)
-        {
-            var ch = all[i];
-            if (ch == null || !ch.gameObject.activeInHierarchy || ch.refs.afflictions == null)
-                continue;
-            var thorns = ch.refs.afflictions.physicalThorns;
-            if (thorns == null)
-                continue;
-            for (int t = 0; t < thorns.Count; t++)
-            {
-                var thorn = thorns[t];
-                if (thorn == null || !thorn.stuckIn)
-                    continue;
-                float d = (thorn.transform.position - pos).sqrMagnitude;
-                if (d < bestSq)
-                {
-                    bestSq = d;
-                    target = thorn;
-                    who = ch;
-                }
-            }
-        }
-        foreach (var bug in Bugfix.AllAttachedBugs)
-        {
-            if (bug.Key == null || bug.Value == null)
-                continue;
-            float d = (bug.Key.transform.position - pos).sqrMagnitude;
-            if (d < bestSq)
-            {
-                bestSq = d;
-                target = bug.Key;
-                who = bug.Value;
-            }
-        }
-        var stuck = StickyItemComponent.ALL_STUCK_ITEMS;
-        for (int i = 0; i < stuck.Count; i++)
-        {
-            var s = stuck[i];
-            if (s == null || s.item == null || s.stuckToCharacter == null)
-                continue;
-            // Distance first: IsInteractible is the costlier test and only the nearest candidate needs it.
-            float d = (s.item.Center() - pos).sqrMagnitude;
-            if (d >= bestSq || !s.item.IsInteractible(c))
-                continue;
-            bestSq = d;
-            target = s.item;
-            who = s.stuckToCharacter;
-        }
+        float small = reach * SmallShare;
+        target = FindSmall(c, pos, small, out who);
         if (target != null)
         {
             at = target.Center();
@@ -326,6 +281,168 @@ internal sealed class SocialHands : IGripExtension
         if (kind is SocialKind.Interact or SocialKind.Carry)
             target = other.refs.interactible;
         return kind != SocialKind.None || refusal != DenyReason.None;
+    }
+
+    /// <summary>The nearest thorn, tick or stuck item within <paramref name="radius"/> of a hand at
+    /// <paramref name="pos"/> (world), on anyone, or only on <paramref name="c"/> with <paramref name="ownOnly"/>;
+    /// <paramref name="who"/> wears it.</summary>
+    private static IInteractible FindSmall(
+        Character c,
+        Vector3 pos,
+        float radius,
+        out Character who,
+        bool ownOnly = false
+    )
+    {
+        IInteractible target = null;
+        who = null;
+        float bestSq = radius * radius;
+        var all = Character.AllCharacters;
+
+        for (int i = 0; i < all.Count; i++)
+        {
+            var ch = all[i];
+            if (ownOnly && ch != c)
+                continue;
+            if (ch == null || !ch.gameObject.activeInHierarchy || ch.refs.afflictions == null)
+                continue;
+            var thorns = ch.refs.afflictions.physicalThorns;
+            if (thorns == null)
+                continue;
+            for (int t = 0; t < thorns.Count; t++)
+            {
+                var thorn = thorns[t];
+                if (thorn == null || !thorn.stuckIn)
+                    continue;
+                float d = (thorn.transform.position - pos).sqrMagnitude;
+                if (d < bestSq)
+                {
+                    bestSq = d;
+                    target = thorn;
+                    who = ch;
+                }
+            }
+        }
+        foreach (var bug in Bugfix.AllAttachedBugs)
+        {
+            if (bug.Key == null || bug.Value == null || (ownOnly && bug.Value != c))
+                continue;
+            float d = (bug.Key.transform.position - pos).sqrMagnitude;
+            if (d < bestSq)
+            {
+                bestSq = d;
+                target = bug.Key;
+                who = bug.Value;
+            }
+        }
+        var stuck = StickyItemComponent.ALL_STUCK_ITEMS;
+        for (int i = 0; i < stuck.Count; i++)
+        {
+            var s = stuck[i];
+            if (
+                s == null
+                || s.item == null
+                || s.stuckToCharacter == null
+                || (ownOnly && s.stuckToCharacter != c)
+            )
+                continue;
+            // Distance first: IsInteractible is the costlier test and only the nearest candidate needs it.
+            float d = (s.item.Center() - pos).sqrMagnitude;
+            if (d >= bestSq || !s.item.IsInteractible(c))
+                continue;
+            bestSq = d;
+            target = s.item;
+            who = s.stuckToCharacter;
+        }
+        return target;
+    }
+
+    private readonly SlotIntent[] spotIntent = { new(), new() };
+    private readonly SlotSample[] spotWas = new SlotSample[2];
+
+    /// <summary>The nearest small thing on the player's own body last frame, which <see cref="spotWas"/> samples.</summary>
+    private readonly IInteractible[] spotOf = new IInteractible[2];
+    private int spotFrame = -10;
+
+    /// <summary>
+    /// Per frame and hand: whether a tracked, empty hand means the thorn, tick or stuck item it is at on the player's own
+    /// body (<see cref="SlotIntent"/>, as for a body slot: it reached in, or its grip is closing). A hand that only hangs
+    /// by one, or holds an item alone or with the other hand, holds no chest.
+    /// </summary>
+    private void UpdateSpot(Character c, int h, float dt)
+    {
+        bool left = h == 0;
+        ref var state = ref VRInput.Hand(left);
+        var rig = VRRig.Instance;
+        var origin = rig != null ? rig.Origin : null;
+        bool holds =
+            c.data.currentItem != null && (LocalHold.TwoHand || LocalHold.ItemInLeftHand == left);
+        var at = origin != null ? origin.TransformPoint(state.Position) : default;
+        var target =
+            origin != null && state.Tracked && !holds && kinds[h] == SocialKind.None
+                ? FindSmall(c, at, float.PositiveInfinity, out _, ownOnly: true)
+                : null;
+        if (target == null)
+        {
+            spotOf[h] = null;
+            spotIntent[h].Reset();
+            return;
+        }
+        var centre = target.Center();
+        var headRot = VRInput.HeadRotation.N();
+        var now = new SlotSample(
+            state.Position.N(),
+            origin.InverseTransformPoint(centre).N(),
+            HeadNeck.Point(VRInput.HeadPosition.N(), headRot, HeadNeck.Offset, 1f),
+            UnityQuat.YawOnly(headRot)
+        );
+        float small = SocialConfig.Instance.Reach * SmallShare;
+        spotIntent[h]
+            .Update(
+                (centre - at).sqrMagnitude < small * small && !OnArm(c, centre, left),
+                ReferenceEquals(spotOf[h], target) && SlotIntent.ReachedIn(spotWas[h], now, dt),
+                state.Grip
+            );
+        spotOf[h] = target;
+        spotWas[h] = now;
+    }
+
+    /// <summary>
+    /// This hand has hold of something small on the player's own body, or means to (<see cref="UpdateSpot"/>): the torso
+    /// model holds the chest, as for a body slot. A hand reaching across to the other arm makes a line with the hand
+    /// there that reads as a chest turned 60 degrees (Core <see cref="TorsoAxis"/>), so the spot swung off the hand as
+    /// the grip closed and the pinch found nothing (#350).
+    /// </summary>
+    internal bool HoldsChest(Character c, bool left)
+    {
+        int h = left ? 0 : 1;
+        if (!Ready(c) || Time.frameCount - spotFrame > 1)
+            return false;
+        return kinds[h] != SocialKind.None ? characters[h] == c : spotIntent[h].Holds;
+    }
+
+    /// <summary>A spot on this arm, by the nearest ragdoll part (CharacterRagdoll.partList): it goes with the hand, which
+    /// cannot pinch it.</summary>
+    internal static bool OnArm(Character c, Vector3 at, bool left)
+    {
+        Bodypart nearest = null;
+        float bestSq = float.MaxValue;
+        var parts = c.refs.ragdoll.partList;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            float sq =
+                parts[i] != null ? (parts[i].transform.position - at).sqrMagnitude : float.MaxValue;
+            if (sq < bestSq)
+            {
+                bestSq = sq;
+                nearest = parts[i];
+            }
+        }
+        if (nearest == null)
+            return false;
+        return left
+            ? nearest.partType is BodypartType.Arm_L or BodypartType.Elbow_L or BodypartType.Hand_L
+            : nearest.partType is BodypartType.Arm_R or BodypartType.Elbow_R or BodypartType.Hand_R;
     }
 
     private static readonly Collider[] Touching = new Collider[16];
@@ -494,6 +611,9 @@ internal sealed class SocialHands : IGripExtension
         Validate(c, 1);
         UpdatePluck(0);
         UpdatePluck(1);
+        UpdateSpot(c, 0, dt);
+        UpdateSpot(c, 1, dt);
+        spotFrame = Time.frameCount;
 
         int activeHand = 0;
         IInteractible active = ActiveInteract(cfg, 0);

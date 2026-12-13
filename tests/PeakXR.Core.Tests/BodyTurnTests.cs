@@ -194,6 +194,53 @@ public class BodyTurnTests
         Assert.Equal(15f, turn.Heading, 3);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReachToTheOtherElbow_KeepsTheSpotUnderTheHand_OnlyWhenItHoldsTheChest(bool holds)
+    {
+        // vr.100's red reaches (#350): the left hand rests ahead, the right one goes to a thorn on the left forearm over
+        // 0.6 s, following it, then stands still while its grip closes over 0.1 s. Their line runs along the forearm and
+        // reads as a chest turned left; the thorn goes round with the chest. SocialHands.UpdateSpot holds the chest once
+        // the hand has reached to within 0.1 m.
+        var left = TorsoAxisTests.Hand(0f, -0.25f, 0.48f, -0.35f);
+        var turn = Standing();
+        var intent = new SlotIntent();
+        var from = new Vector3(0.25f, -0.35f, 0.48f);
+        var hand = from;
+        static SlotSample Sample(Vector3 at, Vector3 spot) =>
+            new(at, spot, Vector3.Zero, Quaternion.Identity);
+        Vector3 Thorn() =>
+            Vector3.Transform(
+                new Vector3(-0.456f, -0.42f, 0.09f),
+                Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn.Heading * MathF.PI / 180f)
+            );
+        var was = Sample(hand, Thorn());
+        for (float t = Dt; t <= 0.7f + 1e-4f; t += Dt)
+        {
+            var thorn = Thorn();
+            if (t <= 0.6f + 1e-4f)
+                hand = Vector3.Lerp(from, thorn, Smooth(t / 0.6f));
+            var now = Sample(hand, thorn);
+            intent.Update(
+                Vector3.Distance(hand, thorn) < 0.1f,
+                SlotIntent.ReachedIn(was, now, Dt),
+                MathF.Max(0f, (t - 0.6f) / 0.1f)
+            );
+            was = now;
+            var right = TorsoAxisTests.Hand(0f, hand.X, hand.Z, hand.Y);
+            turn.Update(In(0f, left, right, frozen: holds && intent.Holds), Dt);
+        }
+        float off = Vector3.Distance(hand, Thorn());
+        if (holds)
+        {
+            Assert.True(off < 0.05f, $"{off} m off at {turn.Heading} degrees");
+            Assert.InRange(turn.Heading, -15f, 5f);
+        }
+        else
+            Assert.True(off > 0.1f, $"only {off} m off at {turn.Heading} degrees");
+    }
+
     [Fact]
     public void ARigTurn_TurnsBothHeadings()
     {
