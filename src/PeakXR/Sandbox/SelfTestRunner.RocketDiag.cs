@@ -90,7 +90,7 @@ internal sealed partial class SelfTestRunner
     /// vr.627 part 1: the <paramref name="left"/> torch hand from beside the head up over its shoulder and down onto
     /// the worn fuse, each leg in <see cref="RocketDiagLeg"/>, the flame turned onto the fuse once, then the
     /// controller held still for <see cref="RocketDiagHold"/> s (no steer, no clamp to the arm). Every change of the
-    /// weld (AvatarPoseDriver.HeldReleased), the flame's touch (0.12 m, FireGestures), the game's held cast on the fuse
+    /// weld (AvatarPoseDriver.HeldReleased), the flame's touch (<see cref="FireGestures.OwnFuseTouch"/>), the game's held cast on the fuse
     /// (Interaction.currentHeldInteractible, its progress) and the light is noted with its time, and the verdict
     /// says whether the weld took the torch back during the fuse's hold, and whether that hold then ended unlit.
     /// </summary>
@@ -150,7 +150,7 @@ internal sealed partial class SelfTestRunner
         {
             float t = Now - t0;
             bool welded = Welded(),
-                touch = flame != null && Off() <= 0.12f,
+                touch = flame != null && Off() <= FireGestures.OwnFuseTouch,
                 held = Held();
             if (held)
                 progress = Mathf.Max(progress, Interaction.instance.constantInteractableProgress);
