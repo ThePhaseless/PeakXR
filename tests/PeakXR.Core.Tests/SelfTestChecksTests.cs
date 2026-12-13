@@ -330,7 +330,10 @@ public class SettleDeadlineTests
     // A step forward always shows: 0.057 m or more over 517 logged.
     [InlineData(0.247f, 0.057f, 0.50f, true, true)]
     [InlineData(0.247f, 0.015f, 0.50f, true, false)]
-    // The body glides with its legs at rest: no step clip, whichever way it goes.
+    // vr.301's long side step shows too.
+    [InlineData(0.457f, 0.086f, 0.60f, false, true)]
+    [InlineData(0.457f, 0.015f, 0.60f, false, false)]
+    // The body glides and the push never reached the game's animator.
     [InlineData(0.203f, 0.003f, 0f, false, false)]
     [InlineData(0.203f, 0.050f, 0.10f, false, false)]
     // The push did not move the body.

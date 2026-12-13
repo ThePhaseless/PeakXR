@@ -71,6 +71,8 @@ internal static class StanceSampler
     /// between the step's stands (m).</summary>
     internal static float HeightDrift => standDrift.Range;
 
+    internal static int HeightStands => standDrift.Stands;
+
     /// <summary>I2: placement frames, those not drawn black, and those the game warped without a fade (noted).</summary>
     internal static int Placements { get; private set; }
 

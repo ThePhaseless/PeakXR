@@ -224,6 +224,9 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         bool driven = RigDriven(SamplingId);
         var forced = ForcedControllerProfile.Parse(Environment.GetCommandLineArgs(), out _);
+        var crouchLatch = Framework.GameMember.Field<CharacterMovement, bool>(
+            "crouchToggleEnabled"
+        );
         VRInput.TestOverride = null;
         try
         {
@@ -303,9 +306,7 @@ internal sealed partial class SelfTestRunner
             // the player crouched through the airport steps after this one (#360).
             var c = Character.localCharacter;
             if (c != null)
-                Framework.GameMember.Field<CharacterMovement, bool>("crouchToggleEnabled")(
-                    c.refs.movement
-                ) = false;
+                crouchLatch(c.refs.movement) = false;
             Conclude(fails, notes);
         }
     }

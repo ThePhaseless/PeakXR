@@ -408,7 +408,9 @@ internal sealed partial class SelfTestRunner
         // glove covered 6 of 525 card samples in the b65 full run (#360).
         if (Character.localCharacter.data.isCrouching)
         {
-            Fail("staging: the player is crouched, left so by an earlier step");
+            Fail(
+                "staging: the player is crouched (an earlier step left it on, or the headset is low)"
+            );
             yield break;
         }
         // Before the open: the hand is picked on the pass's open edge.

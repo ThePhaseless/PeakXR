@@ -10,9 +10,9 @@ namespace PeakXR.Core;
 /// </summary>
 public sealed class StandingDrift
 {
-    /// <summary>The most drift that passes (m): 117 logged launches of vr.45-lean stay within 0.012 m, and the seven
-    /// whose view kept a hop's height read 0.015-0.028 m.</summary>
-    public const float Most = 0.015f;
+    /// <summary>The most drift that passes (m): 117 logged launches of vr.45-lean stay within 0.0123 m, and the
+    /// seven whose view kept a hop's height read 0.0147-0.0276 m.</summary>
+    public const float Most = 0.0135f;
 
     /// <summary>A shorter stand (s) is a part of a sway, not a height.</summary>
     const float StandSeconds = 0.3f;
@@ -21,6 +21,10 @@ public sealed class StandingDrift
     float seconds;
     float min = float.PositiveInfinity;
     float max = float.NegativeInfinity;
+    int ended;
+
+    /// <summary>The stands read so far, the running one included: a range needs two.</summary>
+    public int Stands => ended + (seconds >= StandSeconds ? 1 : 0);
 
     /// <summary>The range of the stands' mean heights so far, the running one included; 0 before the second.</summary>
     public float Range
@@ -41,6 +45,7 @@ public sealed class StandingDrift
     public void Reset()
     {
         sum = seconds = 0f;
+        ended = 0;
         min = float.PositiveInfinity;
         max = float.NegativeInfinity;
     }
@@ -59,6 +64,7 @@ public sealed class StandingDrift
         {
             min = MathF.Min(min, sum / seconds);
             max = MathF.Max(max, sum / seconds);
+            ended++;
         }
         sum = seconds = 0f;
     }

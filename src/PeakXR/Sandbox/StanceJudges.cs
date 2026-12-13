@@ -548,13 +548,15 @@ internal static class StanceJudges
                         )
                         // Its limit comes from this step's launches; elsewhere the drift is a note.
                         && (
-                            step != "vr.45-lean" || StanceSampler.HeightDrift <= StandingDrift.Most
+                            step != "vr.45-lean"
+                            || StanceSampler.HeightStands >= 2
+                                && StanceSampler.HeightDrift <= StandingDrift.Most
                         ),
                     F(
-                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; drift between stands {StanceSampler.HeightDrift:0.000} m; running range {StanceSampler.HeightRange:0.000} m (note)"
+                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; drift between {StanceSampler.HeightStands} stands {StanceSampler.HeightDrift:0.0000} m; running range {StanceSampler.HeightRange:0.000} m (note)"
                     ),
                     F(
-                        $"the follow's rate, {I1HeightSettle:0.000} m standing, drift {StandingDrift.Most:0.000} m (vr.45-lean)"
+                        $"the follow's rate, {I1HeightSettle:0.000} m standing, drift {StandingDrift.Most:0.0000} m over 2 stands or more (vr.45-lean)"
                     ),
                     fails,
                     notes
@@ -953,7 +955,7 @@ internal static class StanceJudges
         float lift = float.PositiveInfinity;
         float gait = float.PositiveInfinity;
         bool steps = true;
-        bool forward = false;
+        bool phase = false;
         float followLift = float.PositiveInfinity;
         int followUps = 0;
         bool first = false;
@@ -966,8 +968,8 @@ internal static class StanceJudges
                 travel = Mathf.Min(travel, p.Travel);
                 lift = Mathf.Min(lift, p.Lift);
                 gait = Mathf.Min(gait, p.Gait.magnitude);
-                bool ahead = p.Gait.y > 0f && p.Gait.y >= Mathf.Abs(p.Gait.x);
-                forward |= ahead;
+                bool ahead = Ahead(p);
+                phase |= SelfTestChecks.PhaseDecidesLift(p.Travel, ahead);
                 steps &= SelfTestChecks.Steps(p.Travel, p.Lift, p.Gait.magnitude, ahead);
             }
             else
@@ -985,19 +987,51 @@ internal static class StanceJudges
             steps,
             first
                 ? F(
-                    $"{at}: {n} pushes ({followUps} follow-ups), least first-push travel {travel:0.000} m, least first-push foot lift {lift:0.000} m{(forward ? "" : " (note: no step forward)")}, least step clip {gait:0.00}{follow}"
+                    $"{at}: {n} pushes ({followUps} follow-ups), least first-push travel {travel:0.000} m, least first-push foot lift {lift:0.000} m{(phase ? " (a short step back or aside: its phase decides)" : "")}, least step clip {gait:0.00}{follow}"
                 )
                 : F(
                     $"{at}: {n} pushes ({followUps} follow-ups), no first push in the window, travel and lift not judged{follow}"
                 ),
             F(
-                $"{SelfTestChecks.StepTravel:0.00} m, step clip {SelfTestChecks.StepGait:0.00}, a step forward lifts {SelfTestChecks.StepLift:0.00} m"
+                $"{SelfTestChecks.StepTravel:0.00} m, step clip {SelfTestChecks.StepGait:0.00}, a step forward or of {SelfTestChecks.LongStep:0.0} m lifts {SelfTestChecks.StepLift:0.00} m"
             ),
             fails,
             notes,
             w
         );
     }
+
+    /// <summary>I7 over a step's short pushes back and to the side from <paramref name="from"/> on
+    /// (<see cref="SelfTestChecks.PhaseDecidesLift"/>): one of them can meet the game's step cycle where no foot rises,
+    /// not all, so the highest must show the legs walking.</summary>
+    internal static void I7Short(int from, List<string> fails, List<string> notes)
+    {
+        int n = 0;
+        float lift = 0f;
+        for (int i = from; i < StanceSampler.Pushes.Count; i++)
+        {
+            var p = StanceSampler.Pushes[i];
+            if (p.Index != 1 || !SelfTestChecks.PhaseDecidesLift(p.Travel, Ahead(p)))
+                continue;
+            n++;
+            lift = Mathf.Max(lift, p.Lift);
+        }
+        // One or two steps can both meet the cycle there: no verdict on them.
+        if (n < 3)
+            notes.Add($"I7 short steps: {n} back or aside, too few to judge their lift");
+        else
+            Judge(
+                "I7",
+                lift >= SelfTestChecks.StepLift,
+                F($"{n} short steps back and aside: the highest foot lift {lift:0.000} m"),
+                F($"{SelfTestChecks.StepLift:0.00} m"),
+                fails,
+                notes
+            );
+    }
+
+    /// <summary>The push stepped forward, by the input its step clip played.</summary>
+    static bool Ahead(StanceSampler.Push p) => p.Gait.y > 0f && p.Gait.y >= Mathf.Abs(p.Gait.x);
 
     /// <summary>I20 over the pushes inside <paramref name="w"/> (#50). Consistency, per push: a push that slid sent no
     /// move bit in the character sync, a stepped one sent some. Intent, on the window's first push when it opens a walk

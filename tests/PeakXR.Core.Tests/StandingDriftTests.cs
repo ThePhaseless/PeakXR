@@ -41,6 +41,7 @@ public class StandingDriftTests
             drift.Add(0.035f, false, Frame);
         Stand(drift, 0.035f, 0.1f);
         Assert.Equal(0f, drift.Range, 4);
+        Assert.Equal(1, drift.Stands);
     }
 
     [Fact]
@@ -51,7 +52,9 @@ public class StandingDriftTests
         for (int i = 0; i < 72; i++)
             drift.Add(0.02f, true, Frame);
         Assert.Equal(0.02f, drift.Range, 3);
+        Assert.Equal(2, drift.Stands);
         drift.Reset();
+        Assert.Equal(0, drift.Stands);
         Assert.Equal(0f, drift.Range);
     }
 }
