@@ -1977,19 +1977,25 @@ internal sealed partial class SelfTestRunner
         var eye = rig.Head.position;
         float y = Mathf.Min(eye.y - 0.35f, top - 0.1f, bounds.max.y - 0.1f);
         var from = new Vector3(eye.x, y, eye.z);
-        var toward = new Vector3(bounds.center.x, y, bounds.center.z) - from;
-        if (
-            toward.sqrMagnitude < 1e-4f
-            || !Physics.Raycast(
-                from,
-                toward.normalized,
-                out var face,
-                toward.magnitude + bounds.extents.magnitude,
-                HelperFunctions.AllPhysicalExceptCharacter,
-                QueryTriggerInteraction.Ignore
-            )
-            || face.collider.GetComponentInParent<AirportCheckInKiosk>() != kiosk
-        )
+        // The face toward the slot: the step in below follows it, and toward the kiosk's middle it carried the eye 0.3 m
+        // off the slot again, the card hand 1.01 m from it at world scale 1.10 (#96, b64). The middle when nothing of the
+        // kiosk stands that way.
+        bool KioskFace(Vector3 at, out RaycastHit hit)
+        {
+            var toward = new Vector3(at.x, y, at.z) - from;
+            hit = default;
+            return toward.sqrMagnitude >= 1e-4f
+                && Physics.Raycast(
+                    from,
+                    toward.normalized,
+                    out hit,
+                    toward.magnitude + bounds.extents.magnitude,
+                    HelperFunctions.AllPhysicalExceptCharacter,
+                    QueryTriggerInteraction.Ignore
+                )
+                && hit.collider.GetComponentInParent<AirportCheckInKiosk>() == kiosk;
+        }
+        if (!KioskFace(slot, out var face) && !KioskFace(bounds.center, out face))
         {
             failed("no kiosk face at hand height from the stand spot");
             yield break;

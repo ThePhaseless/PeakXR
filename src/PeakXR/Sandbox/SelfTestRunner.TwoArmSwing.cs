@@ -63,6 +63,9 @@ internal sealed partial class SelfTestRunner
     /// default; b28's reds moved it 0.141-0.155 m.</summary>
     const float SwingRootMost = 0.10f;
 
+    /// <summary>vr.319: swings made before one that never throws the root far enough fails as <c>no swing case</c>.</summary>
+    const int SwingTries = 4;
+
     /// <summary>vr.319: a swing offset from the eye, given in real metres at the rig x1.031 it was tuned at, as the
     /// real offset that is as long in the world at this run's scale. The root's jump and
     /// <see cref="BodyHold.MaxOffset"/> are world metres: at a measured rig x0.911 the same real swing moved the arms
@@ -106,80 +109,98 @@ internal sealed partial class SelfTestRunner
         var home = CaseHome(rig);
         var level = LevelNow();
         ScriptHead(home, level);
-        // Both hands behind the back, as vr.318 (a), rotations kept; the setup already recentered over the body.
-        yield return TcHandsTo(
-            (
-                home + level * SwingOffset(-0.12f, -0.70f, -0.32f),
-                scriptLeft.Rotation,
-                home + level * SwingOffset(0.12f, -0.70f, -0.32f),
-                scriptRight.Rotation
-            ),
-            0.6f
-        );
-        yield return Wait(FoldOverBody);
         var fails = new List<string>();
         var poser = Avatar.AvatarPoseDriver.Of(c);
-        string leanGate = poser != null ? poser.LeanGate ?? "open" : "no driver";
-        var watch = new ViewHoldWatch();
-        StartCoroutine(WatchViewHold(watch));
-        OnRestore(() => watch.On = false);
-        var hold = new BodyHoldWatch();
-        StartCoroutine(WatchBodyHold(poser, hold));
-        OnRestore(() => hold.On = false);
+        for (int swing = 1; ; swing++)
+        {
+            // Both hands behind the back, as vr.318 (a), rotations kept; the setup already recentered over the body.
+            yield return TcHandsTo(
+                (
+                    home + level * SwingOffset(-0.12f, -0.70f, -0.32f),
+                    scriptLeft.Rotation,
+                    home + level * SwingOffset(0.12f, -0.70f, -0.32f),
+                    scriptRight.Rotation
+                ),
+                0.6f
+            );
+            yield return Wait(FoldOverBody);
+            string leanGate = poser != null ? poser.LeanGate ?? "open" : "no driver";
+            var watch = new ViewHoldWatch();
+            StartCoroutine(WatchViewHold(watch));
+            OnRestore(() => watch.On = false);
+            var hold = new BodyHoldWatch();
+            StartCoroutine(WatchBodyHold(poser, hold));
+            OnRestore(() => hold.On = false);
 
-        watch.Begin();
-        hold.Recording = true;
-        var w = StanceSampler.Open();
-        // Both hands to about vr.311's hold pose, some 0.64 m ahead of the hip, at a constant speed.
-        var down = HandsNow();
-        var reachL = home + level * SwingOffset(-0.18f, -0.30f, 0.50f);
-        var reachR = home + level * SwingOffset(0.18f, -0.30f, 0.50f);
-        float t0 = Now;
-        while (Now - t0 < SwingSeconds)
-        {
-            float k = (Now - t0) / SwingSeconds;
-            scriptLeft.Position = Vector3.Lerp(down.Left, reachL, k);
-            scriptRight.Position = Vector3.Lerp(down.Right, reachR, k);
-            yield return null;
-        }
-        scriptLeft.Position = reachL;
-        scriptRight.Position = reachR;
-        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
-        if (!stepOk)
-        {
+            watch.Begin();
+            hold.Recording = true;
+            var w = StanceSampler.Open();
+            // Both hands to about vr.311's hold pose, some 0.64 m ahead of the hip, at a constant speed.
+            var down = HandsNow();
+            var reachL = home + level * SwingOffset(-0.18f, -0.30f, 0.50f);
+            var reachR = home + level * SwingOffset(0.18f, -0.30f, 0.50f);
+            float t0 = Now;
+            while (Now - t0 < SwingSeconds)
+            {
+                float k = (Now - t0) / SwingSeconds;
+                scriptLeft.Position = Vector3.Lerp(down.Left, reachL, k);
+                scriptRight.Position = Vector3.Lerp(down.Right, reachR, k);
+                yield return null;
+            }
+            scriptLeft.Position = reachL;
+            scriptRight.Position = reachR;
+            yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+            if (!stepOk)
+            {
+                watch.Recording = hold.Recording = false;
+                StanceSampler.Close(w);
+                ReleaseHead();
+                yield break;
+            }
+            yield return Wait(1.5f);
             watch.Recording = hold.Recording = false;
             StanceSampler.Close(w);
-            ReleaseHead();
-            yield break;
-        }
-        yield return Wait(1.5f);
-        watch.Recording = hold.Recording = false;
-        StanceSampler.Close(w);
-        bool swung = (hold.HeldSeen || hold.GaveUpSeen) && watch.RootMost >= SwingRootMost;
-        string view = F(
-            $"the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames; the worst visible frame {watch.Worst:0.0000} m with the view hold {watch.WorstWhy}; the drawn root moved {watch.RootMost:0.000} m (at most {watch.JumpMost:0.000} m in a frame, with the view hold {watch.JumpWhy}); the body hold {(hold.HeldSeen ? "on" : "never on")} in the window and {(hold.GaveUpSeen ? "gave up" : "never gave up")}; {(hold.LetGo != null ? "let go by " + hold.LetGo + " after arming" : "no let-go after arming")}; lean gate {leanGate} before the swing; {ScaleNote()}"
-        );
-        StanceJudges.Judge(
-            "vr.319",
-            swung
-                && !hold.GaveUpSeen
+            bool swung = (hold.HeldSeen || hold.GaveUpSeen) && watch.RootMost >= SwingRootMost;
+            bool clean =
+                !hold.GaveUpSeen
                 && hold.LetGo == null
                 && !float.IsNaN(w.ViewStepMost)
-                && w.ViewStepMost <= StanceJudges.I1FrameStep,
-            swung
-                ? "both hands from behind the back to the hold pose over 0.25 s and an apple given: "
-                    + view
-                : F(
-                    $"no swing case (the body hold never on nor gave up in the window, or the drawn root under {SwingRootMost:0.00} m): "
-                ) + view,
-            F(
-                $"{StanceJudges.I1FrameStep:0.0000} m a frame; no give-up, no kick, cooldown or offset release"
-            ),
-            fails,
-            notes,
-            w
-        );
-        watch.On = hold.On = false;
+                && w.ViewStepMost <= StanceJudges.I1FrameStep;
+            // How far the give throws the root is the physics tick's luck (0.07-0.14 m, b64): a clean swing that threw it too
+            // little proves nothing either way, so it is made again.
+            if (!swung && clean && swing < SwingTries)
+            {
+                notes.Add(
+                    F($"swing {swing} moved the root only {watch.RootMost:0.000} m, made again")
+                );
+                watch.On = hold.On = false;
+                yield return DropHeld();
+                EmptyHotbar(c);
+                yield return StanceSettle();
+                continue;
+            }
+            string view = F(
+                $"the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames; the worst visible frame {watch.Worst:0.0000} m with the view hold {watch.WorstWhy}; the drawn root moved {watch.RootMost:0.000} m (at most {watch.JumpMost:0.000} m in a frame, with the view hold {watch.JumpWhy}); the body hold {(hold.HeldSeen ? "on" : "never on")} in the window and {(hold.GaveUpSeen ? "gave up" : "never gave up")}; {(hold.LetGo != null ? "let go by " + hold.LetGo + " after arming" : "no let-go after arming")}; lean gate {leanGate} before the swing; {ScaleNote()}"
+            );
+            StanceJudges.Judge(
+                "vr.319",
+                swung && clean,
+                swung
+                    ? "both hands from behind the back to the hold pose over 0.25 s and an apple given: "
+                        + view
+                    : F(
+                        $"no swing case (the body hold never on nor gave up in the window, or the drawn root under {SwingRootMost:0.00} m): "
+                    ) + view,
+                F(
+                    $"{StanceJudges.I1FrameStep:0.0000} m a frame; no give-up, no kick, cooldown or offset release"
+                ),
+                fails,
+                notes,
+                w
+            );
+            watch.On = hold.On = false;
+            break;
+        }
 
         yield return StanceSettle();
         // The setup's baseline stood empty handed: with the apple held the torso stands further over the hip (vr.311).
