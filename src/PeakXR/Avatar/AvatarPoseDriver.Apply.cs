@@ -251,7 +251,7 @@ public partial class AvatarPoseDriver
     /// to close behind the back stopped in front of the chest, 0.46-0.57 m off its controller (#362: in an offline
     /// replay on the game's own follow gains the contact alone holds it there, and without it the hand is back in 0.5 s).
     /// At the feet the left upper arm rested on the thigh 0.046 m off its pose, the right one, whose thigh capsule the
-    /// prefab has off, 0.025 m (vr.500, medians of 59 launches, #199).
+    /// prefab has off, 0.025 m (vr.500, medians of 59 readings, #199).
     /// A standing player's empty hands are still moved out of the body (<see cref="Reach"/>); a held item's hand goes where
     /// its controller is, and a limp arm may sink in. Local physics only: peers see the network pose. Only while VR runs
     /// (<see cref="LateUpdate"/> follows the session).
