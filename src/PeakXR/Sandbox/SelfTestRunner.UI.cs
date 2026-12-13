@@ -44,9 +44,10 @@ internal sealed partial class SelfTestRunner
         yield return WithOn("ui.04-rope-gauge", 34f, RopeGaugeStep(), s?.HeldItemGauges);
         yield return Restoring("ui.05-wrist-hud", 26f, WristHudStep());
         yield return Restoring("ui.06-top-stamina", 24f, TopStaminaStep());
-        yield return HandStep("ui.07-uses-ring", 60f, UsesRingStep());
+        // Restoring: both move StaminaView, and without it the meter stays at the top of the view into the set.* steps.
+        yield return Restoring("ui.07-uses-ring", 60f, UsesRingStep());
         // Pictures only, when chosen by name: eight poses of about 18 s each.
-        yield return HandStep("ui.07b-uses-shots", 200f, UsesShotsStep("ui.07b-uses-shots"));
+        yield return Restoring("ui.07b-uses-shots", 200f, UsesShotsStep("ui.07b-uses-shots"));
         // Pictures only, when chosen by name: five close-ups. Restoring: a timeout empties the hotbar it fills.
         yield return Restoring("ui.07c-cell-shots", 60f, CellShotsStep("ui.07c-cell-shots"));
     }
