@@ -2485,6 +2485,9 @@ internal sealed partial class SelfTestRunner
             yield return GiveTo(b, other);
             if (!stepOk)
                 yield break;
+            // The wheel is still open, so at 72 fps the grip came 0.12 s after the give, inside the game's pickup cooldown
+            // after a switch (0.25 s, Item.cs:580), and the take was rightly refused as too soon (b64).
+            yield return Wait(0.3f);
             yield return PointAtPack(a, () => pack.Center(), pack);
             yield return AimRow(a, pointed, 1, RowAct.Take);
             if (!stepOk)
