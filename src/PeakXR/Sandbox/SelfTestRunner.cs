@@ -1389,6 +1389,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         ["vr.580-snowball-roll"] = SnowTripIds,
         ["vr.580b-grip-ring-shots-snow"] = SnowTripIds,
         ["vr.580c-menu-panels-snow"] = SnowTripIds,
+        ["vr.90-soul-pillar"] = NadirTripIds,
+        ["vr.91-portal"] = NadirTripIds,
     };
 
     HashSet<string> neededByFilter;

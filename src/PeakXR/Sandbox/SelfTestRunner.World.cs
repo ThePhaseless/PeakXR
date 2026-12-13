@@ -2780,15 +2780,19 @@ internal sealed partial class SelfTestRunner
         "vr.93b-summit-countdown",
         "vr.86-end-screen",
         "vr.86b-no-flat-screens",
-        "vr.90-soul-pillar",
-        "vr.91-portal",
     };
+
+    /// <summary>The Nadir's steps (<see cref="NadirSteps"/>), apart: <c>vr.86b</c> needs the slot above, not these.</summary>
+    static readonly string[] NadirIds = { "vr.90-soul-pillar", "vr.91-portal" };
+
+    /// <summary>The level the Nadir's steps load when the end screen took the last one, and the airport after them.</summary>
+    static readonly string[] NadirTripIds = { "08-nadir-level", "08-nadir-airport" };
 
     /// <summary>
     /// The end-of-run slot (<see cref="Script"/>, after every hand, segment and death step): steps that advance or
     /// end the run. A real campfire advances the segment; then the summit props on the Peak; last the end screen,
-    /// which wins the run and returns to the airport, where the summary and quit run as after any test. The Nadir
-    /// steps (<see cref="NadirStep"/>) come after it and run only when named.
+    /// which wins the run and returns to the airport. The Nadir's steps (<see cref="NadirSteps"/>) come after it, on a
+    /// level of their own, and leave the run at the airport too, where the summary and quit run as after any test.
     /// </summary>
     IEnumerator EndOfRunSteps()
     {
@@ -2804,6 +2808,8 @@ internal sealed partial class SelfTestRunner
             );
             foreach (var id in EndOfRunIds)
                 Skip(id, why);
+            foreach (var id in NadirIds)
+                Skip(id, why);
             yield break;
         }
         // These win the run, light a real campfire, summon the helicopter and visit the summit: never without the
@@ -2813,8 +2819,11 @@ internal sealed partial class SelfTestRunner
             && Array.IndexOf(Environment.GetCommandLineArgs(), EndRunFlag) < 0
         )
         {
+            string why = $"needs {EndRunFlag} (grants real progress)";
             foreach (var id in EndOfRunIds)
-                Skip(id, $"needs {EndRunFlag} (grants real progress)");
+                Skip(id, why);
+            foreach (var id in NadirIds)
+                Skip(id, why);
             yield break;
         }
         flatScreens.Clear();
@@ -2834,29 +2843,42 @@ internal sealed partial class SelfTestRunner
         yield return PeakHandStep("vr.86-end-screen", 420f, EndScreenStep());
         watchFlat = false;
         yield return Run("vr.86b-no-flat-screens", 5f, FlatScreensVerdict());
-        yield return NadirStep("vr.90-soul-pillar", 90f, PillarStep());
-        yield return NadirStep("vr.91-portal", 90f, PortalStep());
+        yield return NadirSteps();
     }
 
     /// <summary>
-    /// A hand step in the Nadir (#331), run only when the filter names it: both its objects sit under the Void
-    /// segment's parent (<c>VoidBiome.segment</c>, off until then), so the jump that brings them up is the game's own
-    /// (<c>MapHandler.GoToVoidRoutine</c>, MapHandler.cs:875), and it ends the mountain run: the jump switches every other
-    /// segment off and <c>VoidBiomeActive</c> stays set. So it comes last, and a run that also named vr.86, which
-    /// returns to the airport, has no level left for it.
+    /// The two hand steps in the Nadir (#331), last of all: the jump there switches every other segment off and
+    /// <c>VoidBiomeActive</c> stays set, so it ends the mountain run. After vr.86 the run stands at the airport: today's
+    /// level is loaded from there as at the start of the run, and the airport after it, so the steps that follow the slot
+    /// start where the end screen left them.
+    /// </summary>
+    IEnumerator NadirSteps()
+    {
+        if (Array.TrueForAll(NadirIds, Filtered))
+            yield break;
+        bool trip = InScene("Airport");
+        if (trip)
+        {
+            yield return WaitFor(() => Ready, 30f);
+            yield return Wait(4f);
+            yield return Run("08-nadir-level", 480f, Level("08-nadir-level"));
+            SandboxActions.SetGodMode(true);
+        }
+        yield return NadirStep("vr.90-soul-pillar", 90f, PillarStep());
+        yield return NadirStep("vr.91-portal", 90f, PortalStep());
+        if (trip && !InScene("Airport"))
+            yield return Run("08-nadir-airport", 180f, BackToAirport());
+    }
+
+    /// <summary>
+    /// A hand step in the Nadir (<see cref="NadirSteps"/>): both its objects sit under the Void segment's parent
+    /// (<c>VoidBiome.segment</c>, off until then), so the jump that brings them up is the game's own
+    /// (<c>MapHandler.GoToVoidRoutine</c>, MapHandler.cs:875).
     /// </summary>
     IEnumerator NadirStep(string id, float timeout, IEnumerator body)
     {
-        if (filter == null || !filter.Names(id))
-            Skip(
-                id,
-                $"runs only when chosen by name ({SelfTestFeature.OnlyFlag} vr.90-soul-pillar,vr.91-portal): it jumps to the Nadir, which ends the mountain run"
-            );
-        else if (!Ready || Singleton<MapHandler>.Instance == null)
-            Skip(
-                id,
-                SelfTestReport.CouldNotSetUp("no level left to jump from; name it without vr.86")
-            );
+        if (!Ready || InScene("Airport") || Singleton<MapHandler>.Instance == null)
+            Skip(id, SelfTestReport.CouldNotSetUp("no level to jump to the Nadir from"));
         else if (VoidBiome.instance == null)
             Skip(id, "this level has no Nadir (VoidBiome)");
         else

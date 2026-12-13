@@ -658,6 +658,18 @@ internal sealed partial class SelfTestRunner
     /// <paramref name="id"/>, its shot named after it. The caller puts <c>debugLevelIndexOffset</c> back.</summary>
     IEnumerator BiomeLevel(int level, string id, string where)
     {
+        yield return BackToAirport();
+        if (!stepOk)
+            yield break;
+        yield return Wait(4f);
+        MapDebugUI.SetMapNumber(level);
+        yield return Level(id);
+        Note(where);
+    }
+
+    /// <summary>Loads the airport from a level, the way the game does after the peak (MapHandler.cs:662-664).</summary>
+    IEnumerator BackToAirport()
+    {
         GameHandler.AddStatus<SceneSwitchingStatus>(new SceneSwitchingStatus());
         var loading = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
         loading.Load(
@@ -666,12 +678,6 @@ internal sealed partial class SelfTestRunner
             loading.LoadSceneProcess("Airport", networked: true, yieldForCharacterSpawn: true, 1f)
         );
         yield return Until(() => InScene("Airport") && Ready, 170f, "airport not ready");
-        if (!stepOk)
-            yield break;
-        yield return Wait(4f);
-        MapDebugUI.SetMapNumber(level);
-        yield return Level(id);
-        Note(where);
     }
 
     /// <summary>
