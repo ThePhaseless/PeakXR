@@ -320,4 +320,28 @@ public class SettleDeadlineTests
         float shortMost,
         bool lands
     ) => Assert.Equal(lands, SelfTestChecks.LeanLands(want, landed, aimGap, shortMost, 0.025f));
+
+    [Theory]
+    // I7 (#356): steps back and to the side as the rigs logged them. The game's clip lifts a foot 0.00-0.09 m there,
+    // by where its cycle stands when the push starts: the body walked each time.
+    [InlineData(0.203f, 0.015f, 0.50f, false, true)]
+    [InlineData(0.206f, 0.012f, 0.50f, false, true)]
+    [InlineData(0.319f, 0.018f, 0.42f, false, true)]
+    // A step forward always shows: 0.057 m or more over 517 logged.
+    [InlineData(0.247f, 0.057f, 0.50f, true, true)]
+    [InlineData(0.247f, 0.015f, 0.50f, true, false)]
+    // The body glides with its legs at rest: no step clip, whichever way it goes.
+    [InlineData(0.203f, 0.003f, 0f, false, false)]
+    [InlineData(0.203f, 0.050f, 0.10f, false, false)]
+    // The push did not move the body.
+    [InlineData(0.080f, 0.050f, 0.50f, false, false)]
+    // No animator to read.
+    [InlineData(0.203f, 0.050f, float.NaN, false, false)]
+    public void AStep_PlaysTheGamesStepAndLiftsAFootForward(
+        float travel,
+        float lift,
+        float gait,
+        bool forward,
+        bool steps
+    ) => Assert.Equal(steps, SelfTestChecks.Steps(travel, lift, gait, forward));
 }

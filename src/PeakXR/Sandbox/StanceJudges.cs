@@ -537,18 +537,25 @@ internal static class StanceJudges
                 notes.Add("I1-height: no judged frames");
             else
                 // What a player sees: the view never rises or drops faster than the follow's rate, and 2 s after the
-                // feet stop it sits on the body's eye height; the running sum's range stays a note.
+                // feet stop it sits on the standing body's eye height and stays there from stand to stand; the running
+                // sum's range stays a note.
                 Judge(
                     "I1-height",
                     StanceSampler.HeightFast == 0
                         && (
                             StanceSampler.HeightSettleFrames == 0
                             || StanceSampler.HeightSettleMost <= I1HeightSettle
+                        )
+                        // Its limit comes from this step's launches; elsewhere the drift is a note.
+                        && (
+                            step != "vr.45-lean" || StanceSampler.HeightDrift <= StandingDrift.Most
                         ),
                     F(
-                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; running range {StanceSampler.HeightRange:0.000} m (note)"
+                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; drift between stands {StanceSampler.HeightDrift:0.000} m; running range {StanceSampler.HeightRange:0.000} m (note)"
                     ),
-                    F($"the follow's rate, {I1HeightSettle:0.000} m"),
+                    F(
+                        $"the follow's rate, {I1HeightSettle:0.000} m standing, drift {StandingDrift.Most:0.000} m (vr.45-lean)"
+                    ),
                     fails,
                     notes
                 );
@@ -931,9 +938,9 @@ internal static class StanceJudges
     }
 
     /// <summary>I7 over the pushes inside <paramref name="w"/>: each walk's first push (<see cref="StanceSampler.Push.Index"/>
-    /// 1) moved the mass centre at least 0.12 m and lifted a foot at least 0.02 m above its stand. A real step brings
-    /// the body under the head, so a walk's short follow-up push (the <c>HoldBand</c> closure, from a debt
-    /// inside Start) stays, held to neither; its least lift is a note (a user decision).</summary>
+    /// 1) is a step (<see cref="SelfTestChecks.Steps"/>). A real step brings the body under the head, so a walk's short
+    /// follow-up push (the <c>HoldBand</c> closure, from a debt inside Start) stays, not judged; its least lift is a note
+    /// (a user decision).</summary>
     internal static void I7(string at, StanceWindow w, List<string> fails, List<string> notes)
     {
         int n = StanceSampler.Pushes.Count - w.PushIndex0;
@@ -944,6 +951,9 @@ internal static class StanceJudges
         }
         float travel = float.PositiveInfinity;
         float lift = float.PositiveInfinity;
+        float gait = float.PositiveInfinity;
+        bool steps = true;
+        bool forward = false;
         float followLift = float.PositiveInfinity;
         int followUps = 0;
         bool first = false;
@@ -955,6 +965,10 @@ internal static class StanceJudges
                 first = true;
                 travel = Mathf.Min(travel, p.Travel);
                 lift = Mathf.Min(lift, p.Lift);
+                gait = Mathf.Min(gait, p.Gait.magnitude);
+                bool ahead = p.Gait.y > 0f && p.Gait.y >= Mathf.Abs(p.Gait.x);
+                forward |= ahead;
+                steps &= SelfTestChecks.Steps(p.Travel, p.Lift, p.Gait.magnitude, ahead);
             }
             else
             {
@@ -968,15 +982,17 @@ internal static class StanceJudges
             : F($", follow-up lift {followLift:0.000} m (note)");
         Judge(
             "I7",
-            !first || (travel >= 0.12f && lift >= 0.02f),
+            steps,
             first
                 ? F(
-                    $"{at}: {n} pushes ({followUps} follow-ups), least first-push travel {travel:0.000} m, least first-push foot lift {lift:0.000} m{follow}"
+                    $"{at}: {n} pushes ({followUps} follow-ups), least first-push travel {travel:0.000} m, least first-push foot lift {lift:0.000} m{(forward ? "" : " (note: no step forward)")}, least step clip {gait:0.00}{follow}"
                 )
                 : F(
                     $"{at}: {n} pushes ({followUps} follow-ups), no first push in the window, travel and lift not judged{follow}"
                 ),
-            "0.12 m, 0.02 m",
+            F(
+                $"{SelfTestChecks.StepTravel:0.00} m, step clip {SelfTestChecks.StepGait:0.00}, a step forward lifts {SelfTestChecks.StepLift:0.00} m"
+            ),
             fails,
             notes,
             w

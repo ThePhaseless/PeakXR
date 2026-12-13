@@ -158,6 +158,27 @@ public static class SelfTestChecks
         return ThrowVerdict.ShortOnFlat;
     }
 
+    /// <summary>I7: the least a walk's first push moves the mass centre (m).</summary>
+    public const float StepTravel = 0.12f;
+
+    /// <summary>I7: the least a step forward lifts a foot over its stand (m).</summary>
+    public const float StepLift = 0.02f;
+
+    /// <summary>I7: the least share of the game's step clip a push plays (its animator's Input X and Y): twice the 0.125
+    /// under which the game zeroes them (CharacterAnimations.cs:189-196). Through the game's 0.125 s damping the logged
+    /// pushes come to 0.3 or more.</summary>
+    public const float StepGait = 0.25f;
+
+    /// <summary>
+    /// I7's verdict on a walk's first push: it moved the body and the game's step clip played. The foot's lift is judged
+    /// on a step <paramref name="forward"/> only. The game keeps its idle and step clips in one blend tree whose cycle
+    /// never stops, so a 0.1-0.2 s push meets that cycle anywhere: a step back then lifts a foot 0.00-0.09 m and a side
+    /// step 0.00-0.20 m, read from the clips, with the body walking as it should (#356). A step forward lifted at least
+    /// 0.057 m in 517 logged pushes.
+    /// </summary>
+    public static bool Steps(float travel, float lift, float gait, bool forward) =>
+        travel >= StepTravel && gait >= StepGait && (!forward || lift >= StepLift);
+
     /// <summary>How long after a heading change the rigid turn did not write (s) I4 reads no torso offset (#169).</summary>
     public const float RestTurnGrace = 0.1f;
 
