@@ -167,6 +167,41 @@ public static class SelfTestChecks
         return ThrowVerdict.ShortOnFlat;
     }
 
+    /// <summary>I7: the least a walk's first push moves the mass centre (m).</summary>
+    public const float StepTravel = 0.12f;
+
+    /// <summary>I7: the least a step lifts a foot over its stand (m).</summary>
+    public const float StepLift = 0.02f;
+
+    /// <summary>I7: a step this long (m, level) plays enough of the game's step cycle to lift a foot whichever way it
+    /// goes: vr.301's 0.6 m side step moves the body 0.46 m or more and never lifted less than 0.086 m.</summary>
+    public const float LongStep = 0.4f;
+
+    /// <summary>I7: the least share of the game's step clip a push plays (its animator's Input X and Y): twice the 0.125
+    /// under which the game zeroes them (CharacterAnimations.cs:189-196). Through the game's 0.125 s damping the logged
+    /// pushes come to 0.3 or more. The game fills both from the push's own input, so this proves the input reached the
+    /// animator; only a lift proves the legs moved.</summary>
+    public const float StepGait = 0.25f;
+
+    /// <summary>
+    /// I7's verdict on a walk's first push: it moved the body, the game's step clip played and, unless the phase decides
+    /// it (<see cref="PhaseDecidesLift"/>), a foot rose.
+    /// </summary>
+    public static bool Steps(float travel, float lift, float gait, bool forward) =>
+        travel >= StepTravel
+        && gait >= StepGait
+        && (lift >= StepLift || PhaseDecidesLift(travel, forward));
+
+    /// <summary>
+    /// A short step back or to the side may lift a foot by next to nothing. The game keeps its idle and step clips in one
+    /// blend tree whose cycle never stops, so a 0.1-0.2 s push meets that cycle anywhere: read from the clips, a step back
+    /// then lifts a foot 0.00-0.09 m and a side step 0.00-0.20 m, with the body walking as it should (#356). vr.45 judges
+    /// its short steps together instead: over its three leans back and aside the highest never read under 0.061 m in 119
+    /// launches. A step forward lifted at least 0.057 m in 379 logged pushes.
+    /// </summary>
+    public static bool PhaseDecidesLift(float travel, bool forward) =>
+        !forward && travel < LongStep;
+
     /// <summary>How long after a heading change the rigid turn did not write (s) I4 reads no torso offset (#169).</summary>
     public const float RestTurnGrace = 0.1f;
 

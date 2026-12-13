@@ -130,7 +130,7 @@ internal sealed partial class SelfTestRunner
         // Flat ground for the measure, as vr.460 finds it (Climb.cs:1765-1778).
         if (!FaceOpenGround(c, rig))
         {
-            SandboxActions.WarpToSpawn();
+            WarpToSpawn(c);
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1.5f);

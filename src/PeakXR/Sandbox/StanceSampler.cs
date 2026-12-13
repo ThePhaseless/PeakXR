@@ -65,6 +65,14 @@ internal static class StanceSampler
 
     internal static int HeightSettleFrame { get; private set; } = -1;
 
+    static readonly StandingDrift standDrift = new();
+
+    /// <summary><c>I1-height</c>'s drift clause (vr.45-lean): how far the view's height over the standing body moved
+    /// between the step's stands (m).</summary>
+    internal static float HeightDrift => standDrift.Range;
+
+    internal static int HeightStands => standDrift.Stands;
+
     /// <summary>I2: placement frames, those not drawn black, and those the game warped without a fade (noted).</summary>
     internal static int Placements { get; private set; }
 
@@ -109,7 +117,8 @@ internal static class StanceSampler
 
     /// <summary>One stance push (<see cref="StanceCounters.Pushes"/>): when it began (sampler clock), its index in its
     /// walk (<see cref="LocomotionInput.StancePushes"/>, 1 for a walk's first push), the mass centre's level travel from
-    /// there and the highest a foot rose above its stand, over 1.5 s or until the next push. I20 (#50): its start debt
+    /// there, the highest a foot rose above its stand and the most of the game's step clip it played
+    /// (<see cref="GaitOf"/>), over 1.5 s or until the next push. I20 (#50): its start debt
     /// and slide bound, whether it reached peers as a slide (read until the next push), and its push frames whose
     /// character sync was read and those that carried a move bit.</summary>
     internal struct Push
@@ -121,6 +130,7 @@ internal static class StanceSampler
         public float FootR0;
         public float Travel;
         public float Lift;
+        public Vector2 Gait;
         public float From;
         public float Bound;
         public bool Slid;
@@ -190,6 +200,10 @@ internal static class StanceSampler
     /// which the rate clause judges (vr.40: goal -0.943 m/s mid-crouch, settle gap
     /// 0.036 m).</summary>
     const float GoalStillSpeed = 0.1f;
+
+    /// <summary>A lean over this (m, level) is no stand for <c>I1-height</c>. A standing body rests up to 0.042 m off the
+    /// head.</summary>
+    const float StandingLean = 0.05f;
 
     /// <summary>The product's stance walk, for the tick and torso attribution and vr.317's off point.</summary>
     internal static StanceWalk Walk => LocomotionInput.StanceWalkForTrace;
@@ -412,6 +426,7 @@ internal static class StanceSampler
         HeightFast = HeightSettleFrames = heightFastLines = 0;
         HeightFastMost = HeightSettleMost = settledFor = 0f;
         HeightSettleFrame = -1;
+        standDrift.Reset();
         otherBy.Clear();
         viewRun.Reset();
         rootRun.Reset();
@@ -982,7 +997,9 @@ internal static class StanceSampler
     /// coast and every frame judged, the view's anchor sits within <see cref="StanceJudges.I1HeightSettle"/> of the body's eye height (the follow's
     /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal), less the held offset
     /// the pivot's drift intends (<see cref="RigDriver.GroundDrift"/>: the ground the view reads less the ground under
-    /// the feet, #107). A goal moving faster than <see cref="GoalStillSpeed"/> restarts the 2 s.</summary>
+    /// the feet, #107). A goal moving faster than <see cref="GoalStillSpeed"/> restarts the 2 s, and so does a lean past
+    /// <see cref="StandingLean"/>: the body sinks under it (0.016 m at the median, 0.024 m at most over 124 launches) and
+    /// the held view stays up by design, so the gap there is the body's own (#356).</summary>
     static void HeightSettle(bool judged, RigDriver.ViewStepTrace step, float dt)
     {
         float goalSpeed =
@@ -999,11 +1016,15 @@ internal static class StanceSampler
             || !LocomotionInput.StickIdle
             || LocomotionInput.StickCoasting
             || !judged
-            || Mathf.Abs(goalSpeed) > GoalStillSpeed;
+            || Mathf.Abs(goalSpeed) > GoalStillSpeed
+            || Level(RigDriver.LeanOffset) > StandingLean;
         settledFor = feetMoving ? 0f : settledFor + dt;
-        if (settledFor < 2f || step.Frame != Time.frameCount)
+        bool settled = settledFor >= 2f && step.Frame == Time.frameCount;
+        float offBody = settled ? step.Held.y - step.LagOut.y - DriftHeight() : 0f;
+        standDrift.Add(offBody, settled, dt);
+        if (!settled)
             return;
-        float gap = Mathf.Abs(step.Held.y - step.LagOut.y - DriftHeight());
+        float gap = Mathf.Abs(offBody);
         HeightSettleFrames++;
         if (gap > HeightSettleMost)
         {
@@ -1177,6 +1198,19 @@ internal static class StanceSampler
         TickPeak = Mathf.Max(TickPeak, amplitude);
     }
 
+    static readonly int InputX = Animator.StringToHash("Input X");
+    static readonly int InputY = Animator.StringToHash("Input Y");
+
+    /// <summary>The game's damped movement input in its animator (CharacterAnimations.cs:185-196), right and forward: the
+    /// share of the step clip in its Movement blend tree.</summary>
+    static Vector2 GaitOf(Character c)
+    {
+        var animator = c.refs.animator;
+        return animator != null
+            ? new Vector2(animator.GetFloat(InputX), animator.GetFloat(InputY))
+            : Vector2.zero;
+    }
+
     static void PushEpisodes(float now, Character c)
     {
         int pushes = StanceCounters.Pushes;
@@ -1237,6 +1271,9 @@ internal static class StanceSampler
             p.Lift,
             Mathf.Max(FootRelL(FootL) - p.FootL0, FootRelR(FootR) - p.FootR0)
         );
+        var gait = GaitOf(c);
+        if (gait.sqrMagnitude > p.Gait.sqrMagnitude)
+            p.Gait = gait;
         Pushes[last] = p;
     }
 

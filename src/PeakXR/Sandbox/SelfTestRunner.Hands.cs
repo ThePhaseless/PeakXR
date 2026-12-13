@@ -1236,7 +1236,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.5f);
             if (c.data.isClimbing)
                 c.refs.climbing.StopClimbing();
-            SandboxActions.WarpToSpawn();
+            WarpToSpawn(c);
             yield return Wait(2f);
         }
     }

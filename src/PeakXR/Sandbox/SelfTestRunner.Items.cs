@@ -1569,7 +1569,7 @@ internal sealed partial class SelfTestRunner
         if (!warpedForProp)
             yield break;
         warpedForProp = false;
-        SandboxActions.WarpToSpawn();
+        WarpToSpawn(Character.localCharacter);
         yield return Wait(2f);
     }
 

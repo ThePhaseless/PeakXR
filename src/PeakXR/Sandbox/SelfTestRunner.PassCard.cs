@@ -58,53 +58,55 @@ internal sealed partial class SelfTestRunner
         UnpinPassInHand();
     }
 
-    /// <summary>True while <see cref="Right"/> runs a card step that must put the card in the right hand.</summary>
-    bool cardRight;
+    /// <summary>The hand <see cref="CardIn"/> stages the card in (left true), null outside it.</summary>
+    bool? cardIn;
 
     /// <summary>
-    /// vr.623b and vr.624b (#275): runs a card step with the card in the right hand. Every other run holds an item in
-    /// the right hand, so vr.623 and vr.624 only ever see the left card. Restores the hand flag whatever the verdict
-    /// (the guard disposes a cut-off step, so the finally also runs on a timeout).
+    /// vr.623, vr.624 (left) and their b steps (right): runs a card step with the card in the <paramref name="left"/> or
+    /// the right hand, so each hand is read once a run. Without this the hand follows the run's history: the dominant
+    /// hand opens the kiosk and takes the card unless it holds an item (#360). A held item goes to the other hand; with
+    /// none, or a laser fixed to the card's hand, the laser is fixed to the other one (<see cref="BoardingCard.PickHand"/>).
+    /// Both are put back whatever the verdict (the guard disposes a cut-off step, so the finally also runs on a timeout).
     /// </summary>
-    IEnumerator Right(IEnumerator body)
+    IEnumerator CardIn(bool left, IEnumerator body)
     {
-        var pointer = UIWorldFeature.Settings?.PointerHand.Value ?? PointerHandMode.LastUsed;
-        // A laser fixed to the right hand keeps that hand busy, so the card never takes it (PassCard.cs:200-212).
-        if (pointer == PointerHandMode.Right)
+        var pointer = UIWorldFeature.Settings?.PointerHand;
+        if (pointer == null)
         {
-            stepSkip = "UI.Pointer.PointerHand is Right: the card never takes the right hand";
+            stepSkip = "ui.world is not active: no laser on the card";
             yield break;
         }
-        // Nothing to move off the opener: a free left opener takes the card, unless the left laser keeps it busy.
-        if (HeldItem() == null && VRInput.LeftHanded && pointer != PointerHandMode.Left)
-        {
-            stepSkip = "left-handed with nothing held: the left opener takes the card";
-            yield break;
-        }
-        bool saved = LocalHold.ItemInLeftHand;
-        cardRight = true;
+        var itemWas = LocalHold.ItemInLeftHand;
+        var pointerWas = pointer.Value;
+        bool held = HeldItem() != null;
+        cardIn = left;
         try
         {
-            // The held item to the left hand: the right hand is free and takes the card (#275).
-            if (HeldItem() != null)
-                LocalHold.ItemInLeftHand = true;
+            if (held)
+                LocalHold.ItemInLeftHand = !left;
+            if (
+                pointerWas == (left ? PointerHandMode.Left : PointerHandMode.Right)
+                || (!held && VRInput.LeftHanded != left)
+            )
+                pointer.Value = left ? PointerHandMode.Right : PointerHandMode.Left;
             yield return body;
         }
         finally
         {
-            cardRight = false;
-            LocalHold.ItemInLeftHand = saved;
+            cardIn = null;
+            LocalHold.ItemInLeftHand = itemWas;
+            pointer.Value = pointerWas;
         }
     }
 
-    /// <summary>Fails the step when <see cref="Right"/> asked for the right card and it opened in the left hand.</summary>
-    bool CardNotRight(PassCard card)
+    /// <summary>Fails the step when the card opened in another hand than <see cref="CardIn"/> asked for.</summary>
+    bool CardInWrongHand(PassCard card)
     {
-        if (!cardRight || card.Hand == 1)
+        if (cardIn is not { } left || card.Hand == (left ? 0 : 1))
             return false;
         var held = HeldItem();
         Fail(
-            $"staging: the card opened in hand {card.Hand}, not the right (item {(held != null ? held.GetItemName() : "none")}, ItemInLeftHand {LocalHold.ItemInLeftHand})"
+            $"staging: the card opened in hand {card.Hand}, not the {(left ? "left" : "right")} (item {(held != null ? held.GetItemName() : "none")}, ItemInLeftHand {LocalHold.ItemInLeftHand})"
         );
         return true;
     }
@@ -122,7 +124,7 @@ internal sealed partial class SelfTestRunner
         yield return OpenCard();
         var card = PassCard.Instance;
         var pass = GUIManager.instance != null ? GUIManager.instance.boardingPass : null;
-        if (!stepOk || stepSkip != null || card == null || pass == null || CardNotRight(card))
+        if (!stepOk || stepSkip != null || card == null || pass == null || CardInWrongHand(card))
             yield break;
         bool cardLeft = card.Hand == 0;
         bool free = !cardLeft;
@@ -330,7 +332,7 @@ internal sealed partial class SelfTestRunner
     {
         yield return OpenCard();
         var card = PassCard.Instance;
-        if (!stepOk || stepSkip != null || card == null || CardNotRight(card))
+        if (!stepOk || stepSkip != null || card == null || CardInWrongHand(card))
             yield break;
         bool cardLeft = card.Hand == 0;
         // The other hand rests low and out of the way: its laser over the card would tick it.
@@ -400,6 +402,15 @@ internal sealed partial class SelfTestRunner
         if (UILobbyFeature.Settings == null || PassCard.Instance == null)
         {
             stepSkip = "ui.lobby is not active: no boarding card";
+            yield break;
+        }
+        // Crouched, the shoulder sits too low for the read pose: the arm ends 0.12-0.22 m short of its controller, and the
+        // glove covered 6 of 525 card samples in the b65 full run (#360).
+        if (Character.localCharacter.data.isCrouching)
+        {
+            Fail(
+                "staging: the player is crouched (an earlier step left it on, or the headset is low)"
+            );
             yield break;
         }
         // Before the open: the hand is picked on the pass's open edge.

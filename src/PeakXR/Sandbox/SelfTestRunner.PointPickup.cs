@@ -53,7 +53,7 @@ internal sealed partial class SelfTestRunner
         Script(true).StickTouch = true;
         if (!FaceOpenGround(c, rig))
         {
-            SandboxActions.WarpToSpawn();
+            WarpToSpawn(c);
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1.5f);

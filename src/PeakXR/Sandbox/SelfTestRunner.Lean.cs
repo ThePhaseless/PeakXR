@@ -231,6 +231,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Part = null;
         yield return StanceSettle();
 
+        int leans = StanceSampler.Pushes.Count;
         foreach (
             var (name, dir, reach) in new[]
             {
@@ -241,6 +242,7 @@ internal sealed partial class SelfTestRunner
             }
         )
             yield return HeldLean(c, rig, name, dir, reach, fails, notes);
+        StanceJudges.I7Short(leans, fails, notes);
 
         // A fast lean and back: nothing to step under.
         var fast = StanceSampler.Open();
