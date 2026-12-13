@@ -834,7 +834,9 @@ internal sealed partial class SelfTestRunner
                 Measure();
                 yield return null;
             } while (c.warping && Now < until);
-            notes.Add(F($"{name}: target to pose hip max {targetMax:0.00} m during the warp ({farthest})"));
+            notes.Add(
+                F($"{name}: target to pose hip max {targetMax:0.00} m during the warp ({farthest})")
+            );
             if (targetMax > MaxHandTargetFromHip)
                 fails.Add(
                     F(
