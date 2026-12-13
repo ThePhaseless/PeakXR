@@ -8,7 +8,8 @@
 The game logs every pulse it hands to the runtime ("sent"), every one it withholds because Interaction.Haptics is off
 ("muted") and every cue a step passed on PeakXR's own record ("judged"). HAPTICS holds what the runtime played. Each
 runtime event answers for one sent pulse: same hand, at most WINDOW seconds later (0.25), and where there is a choice
-the one with the sent strength and length.
+the one with the sent strength and length. One driver session records every launch made in it, so events from before the
+run's first line or after its last are left out.
 
 Prints FAIL <step> for a cue or refusal pulse with no event, for a judged cue that was never sent, and for an event on
 a muted hand. Background feel (Environment, Ambient) is only counted: no step judges it, and a rumble's overlapping
@@ -69,7 +70,10 @@ def check(log, runtime):
     """(report lines, exit status)"""
     recorded = spans(runtime)
     events = [{**r, "unix": unix(r["at"])} for r in runtime if "hand" in r]
-    events.sort(key=lambda e: e["unix"])
+    first, last = min((r["unix"] for r in log), default=0), max((r["unix"] for r in log), default=0)
+    events = sorted(
+        (e for e in events if first - EARLY <= e["unix"] <= last + WINDOW), key=lambda e: e["unix"]
+    )
     of = lambda kind, hand: [r for r in log if r["kind"] == kind and r["hand"] == hand]
     fails, felt, cues, lost_background, background, altered, lags, unseen, stray = [], 0, 0, 0, 0, 0, [], 0, 0
     for hand in ("left", "right"):
@@ -161,6 +165,9 @@ def self_check():
     assert verdict(log, played[:3] + played[4:]) == (0, [])
     assert verdict(log, played[:4], (start, {"recording": False, "at": iso(8)})) == (2, [])
     assert verdict([], []) == (2, [])
+    # Another launch in the same session is not this run's: only an event between this run's lines is unexplained.
+    other = [event(-60), event(60), event(12)]
+    assert any("1 runtime pulses no line" in line for line in check(log, [start, *played, *other, end])[0])
     print("haptics-check self-check ok: 7 seeded defects found")
 
 

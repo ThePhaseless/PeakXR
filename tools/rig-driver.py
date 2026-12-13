@@ -5,6 +5,8 @@
   tools/rig-driver.py call TOOL ['{"json": "arguments"}']     run one SteamVR-MCP tool in that session, print its result
   tools/rig-driver.py --self-check                            no headset needed
 
+Start `serve` from bash: zsh lowers the priority of its background jobs, SteamVR's too then, so a niced one refuses.
+
 The headset lives inside the SteamVR-MCP process that started it, and that process holds the machine's SteamVR lease:
 a second one is refused, and sees none of the first one's haptic events. So `serve` runs its own SteamVR-MCP for the
 whole session; any other one (an agent's) must have run vr_stop or vr_release first, and uses `call` meanwhile.
@@ -171,11 +173,30 @@ def drive(mcp, lines, out, stop):
         stop.wait(0.05)
 
 
+def close_dashboard(mcp, tries=3):
+    """The tool's answer once the dashboard is closed. One call clicks once, and SteamVR has missed that click (b61): an
+    app started then gets no focus. A repeat is safe, since the tool clicks only on a dashboard it sees open."""
+    for _ in range(tries):
+        text = mcp.call("close_dashboard")[0]
+        report = json.loads(text)
+        if report.get("closed") or report.get("was_visible") is False:
+            return text
+    raise Refused(f"the dashboard is not known to be closed after {tries} tries: {text}")
+
+
 def answer(conn, mcp, folder, shot):
     with conn:
         try:
             request = json.loads(conn.makefile().readline())
-            text, images = mcp.call(request["tool"], request["arguments"])
+            if request["tool"] == "close_dashboard":
+                text, images = close_dashboard(mcp), []
+            else:
+                text, images = mcp.call(request["tool"], request["arguments"])
+            if request["tool"] == "launch_app":  # it clicks once itself; the app runs, whatever comes of this
+                try:
+                    close_dashboard(mcp)
+                except (Refused, ValueError) as e:
+                    text += f"\nWARNING: {e}"
             for image in images:
                 with shot["lock"]:
                     shot["n"] += 1
@@ -210,6 +231,10 @@ def listen(path):
 
 
 def serve(folder, command, log, sock=SOCK):
+    # SteamVR and the game inherit it, no one can lower it again without root, and the frame times read too long.
+    if (nice := os.nice(0)) > 0:
+        print(f"rig-driver: started at nice {nice}; zsh lowers its background jobs: start it from bash", file=sys.stderr)
+        return 1
     os.makedirs(folder, exist_ok=True)
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -276,7 +301,7 @@ def call(tool, arguments, sock=SOCK):
 
 FAKE = r"""
 import json, sys
-fired = []
+fired, clicks = [], 0
 print("not json", flush=True)
 for line in sys.stdin:
     m = json.loads(line)
@@ -287,6 +312,9 @@ for line in sys.stdin:
         out = "step 0 refused" if bad else json.dumps({"steps": [{"ok": True}]})
         if not bad: fired.append({"at": "2026-01-01T00:00:00.000Z", "hand": "left", "duration_s": 0.03, "amplitude": 0.5})
     if tool == "get_haptics": out, fired = json.dumps(fired), []
+    if tool == "close_dashboard":  # the first click is missed, the second closes it, then there is nothing to close
+        clicks += 1
+        out = json.dumps({"closed": clicks == 2, "was_visible": clicks <= 2, "clicks": clicks})
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": out}], "isError": bad}}), flush=True)
 """
 
@@ -327,11 +355,17 @@ def self_check():
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             assert call("vr_status", "{}", sock) == 0
         assert printed.getvalue() == "{}\n"
+        for clicks in (2, 3):  # clicked again until closed; a closed one is asked once
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                assert call("close_dashboard", "{}", sock) == 0
+            assert json.loads(printed.getvalue())["clicks"] == clicks, printed.getvalue()
         run.send_signal(signal.SIGTERM)
         assert run.wait(10) == 0
         events = [json.loads(line) for line in open(os.path.join(folder, "haptics.jsonl"))]
         assert [e.get("recording") for e in events] == [True, None, None, False], events
         assert not os.path.exists(sock)
+        niced = subprocess.run(["nice", "-n", "5", *command], capture_output=True, text=True, timeout=10)
+        assert niced.returncode == 1 and "nice 5" in niced.stderr, niced
     print("rig-driver self-check ok")
 
 
