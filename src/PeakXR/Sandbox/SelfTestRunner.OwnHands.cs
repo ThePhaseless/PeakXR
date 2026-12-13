@@ -12,6 +12,9 @@ namespace PeakXR.Sandbox;
 /// while the eyes drew no arm at all.</summary>
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>The scout's skin colour on its body material (CharacterCustomization.cs:23, :280).</summary>
+    static readonly int SkinColor = Shader.PropertyToID("_SkinColor");
+
     /// <summary>
     /// <c>vr.654-own-hands-drawn</c> (#355): a 1.5 s fall through the game's own RPC (<c>RPCA_Fall</c>, Character.cs:1792),
     /// then, up again with both hands held out level, each own hand must be in both eyes' pixels
@@ -100,6 +103,12 @@ internal sealed partial class SelfTestRunner
             if (!held)
                 outside = outside == null ? hand : "left and right";
         }
+        // A dark skin on black sand at night differs by less than the pixels are judged at (b65, whose daily island had
+        // it): magenta in the skin's own shader, which no ground comes near.
+        var look = skin.material;
+        var colour = look.GetColor(SkinColor);
+        OnRestore(() => look.SetColor(SkinColor, colour));
+        look.SetColor(SkinColor, Color.magenta);
         var shadow = skin.shadowCastingMode;
         for (int i = 0; i < 2 && stepOk; i++)
         {

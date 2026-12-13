@@ -37,6 +37,9 @@ internal sealed partial class SelfTestRunner
         var first = new EyeImages(2);
         var second = new EyeImages(2);
         yield return ReadEyes(cam, display, first);
+        // As far apart as the two off reads below: what drifts with time frozen (black sand's glitter, b65) reads the same.
+        yield return Wait(2f * PostFxSettleSeconds);
+        yield return Frames(6);
         yield return ReadEyes(cam, display, second);
         string problem = ReadsProblem(first, second);
         if (problem != null)

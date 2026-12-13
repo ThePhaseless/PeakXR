@@ -58,9 +58,13 @@ public class LaserLookTests
     {
         float pixels = MathF.Atan(LaserLook.EdgeWidth(distance) / distance) * 180f / MathF.PI * 15f;
         Assert.True(pixels >= 1f, $"{pixels:0.00} px at {distance} m");
-        foreach (float water in new[] { SlotCell.BrightGround, 1f })
+        // The last is sunlit water before the tonemap: what is over 1 shows as white.
+        foreach (float water in new[] { SlotCell.BrightGround, 1f, 6f })
             Assert.True(
-                Contrast.Ratio(water, water * (1f - LaserLook.EdgeAlpha)) >= Contrast.MinPart
+                Contrast.Ratio(
+                    MathF.Min(1f, water),
+                    MathF.Min(1f, water * (1f - LaserLook.EdgeAlpha))
+                ) >= Contrast.MinPart
             );
     }
 
