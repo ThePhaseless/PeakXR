@@ -16,7 +16,7 @@ namespace PeakXR.Avatar;
 /// </summary>
 internal sealed class BodyShapes
 {
-    private static readonly BodypartType[] TorsoParts =
+    internal static readonly BodypartType[] TorsoParts =
     {
         BodypartType.Hip,
         BodypartType.Mid,

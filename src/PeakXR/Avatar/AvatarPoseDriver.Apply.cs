@@ -224,7 +224,7 @@ public partial class AvatarPoseDriver
             );
         SplitForLegShift(c.refs.ragdoll.partList);
         if (c.IsLocal)
-            ArmsPastHead(parts);
+            ArmsPastBody(parts);
         bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
         bodyShapes = new BodyShapes(c);
         if (c.refs.ikLeft != null)
@@ -243,17 +243,28 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>
-    /// The local VR player's arms pass beside the scout's oversized head instead of bumping it. A controller raised
-    /// overhead puts the upper arm about 16 cm from the head's centre, inside the scout's head collider, so the ragdoll
-    /// arm was shoved 12-15 degrees off its target and the hand landed 15 cm short (run 48, vr.08), though a person's
-    /// head never blocks that reach. Local physics only: peers see the network pose. Only while VR runs
+    /// The local VR player's arms pass the scout's oversized head and its trunk instead of bumping them. A controller
+    /// raised overhead puts the upper arm about 16 cm from the head's centre, inside the scout's head collider, so the
+    /// ragdoll arm was shoved 12-15 degrees off its target and the hand landed 15 cm short (run 48, vr.08), though a
+    /// person's head never blocks that reach. The trunk is the same: its capsules are 0.10-0.125 m thick and the arm's
+    /// 0.10 m. A stance step's chest pushed a folded forearm ahead of it and kept it there (#289), and a held hand taken
+    /// to close behind the back stopped in front of the chest, 0.46-0.57 m off its controller (#362, where an offline
+    /// replay of the arm catches on the trunk the same way; a bigger world scale brings the controller closer to it).
+    /// Empty hands are still moved out of the body (<see cref="Reach"/>), so an arm is inside it only where a held item's
+    /// controller is, or on its way past. Local physics only: peers see the network pose. Only while VR runs
     /// (<see cref="LateUpdate"/> follows the session).
     /// </summary>
-    private void ArmsPastHead(Dictionary<BodypartType, Bodypart> parts)
+    private void ArmsPastBody(Dictionary<BodypartType, Bodypart> parts)
     {
-        if (!parts.TryGetValue(BodypartType.Head, out var headPart))
-            return;
-        var headColliders = headPart.GetComponentsInChildren<Collider>();
+        var body = new List<Collider>();
+        if (parts.TryGetValue(BodypartType.Head, out var headPart))
+            body.AddRange(headPart.GetComponentsInChildren<Collider>());
+        // Their own capsules: the arms and the head hang under the Torso.
+        var trunk = new List<CapsuleCollider>();
+        foreach (var type in BodyShapes.TorsoParts)
+            if (parts.TryGetValue(type, out var part))
+                BodyShapes.Own(part, trunk);
+        body.AddRange(trunk);
         foreach (var side in ArmRoots)
         {
             if (!parts.TryGetValue(side, out var arm))
@@ -262,32 +273,32 @@ public partial class AvatarPoseDriver
             {
                 if (a.isTrigger)
                     continue;
-                foreach (var h in headColliders)
+                foreach (var b in body)
                 {
-                    if (!h.isTrigger && h != a)
-                        headPairs.Add((a, h));
+                    if (!b.isTrigger && b != a)
+                        bodyPairs.Add((a, b));
                 }
             }
         }
-        SetArmsPastHead(PeakXR.VR.VRSession.Active);
+        SetArmsPastBody(PeakXR.VR.VRSession.Active);
         Plugin.Log.LogInfo(
-            $"[avatar.local] arms pass the head while in VR: {headPairs.Count} collider pairs"
+            $"[avatar.local] arms pass the head and the trunk while in VR: {bodyPairs.Count} collider pairs"
         );
     }
 
-    /// <summary>The arm and head collider pairs <see cref="ArmsPastHead"/> ignores: a flat body bumps its head again
+    /// <summary>The arm and body collider pairs <see cref="ArmsPastBody"/> ignores: a flat body's arms bump it again
     /// once VR stops.</summary>
-    private readonly System.Collections.Generic.List<(Collider arm, Collider head)> headPairs =
+    private readonly System.Collections.Generic.List<(Collider arm, Collider body)> bodyPairs =
         new();
-    private bool armsPastHeadOn;
+    private bool armsPastBodyOn;
 
-    private void SetArmsPastHead(bool ignore)
+    private void SetArmsPastBody(bool ignore)
     {
-        armsPastHeadOn = ignore;
-        foreach (var (a, h) in headPairs)
+        armsPastBodyOn = ignore;
+        foreach (var (a, b) in bodyPairs)
         {
-            if (a != null && h != null)
-                Physics.IgnoreCollision(a, h, ignore);
+            if (a != null && b != null)
+                Physics.IgnoreCollision(a, b, ignore);
         }
     }
 
@@ -556,8 +567,8 @@ public partial class AvatarPoseDriver
     {
         var c = Owner;
         HoldOwnIdle();
-        if (headPairs.Count > 0 && armsPastHeadOn != PeakXR.VR.VRSession.Active)
-            SetArmsPastHead(PeakXR.VR.VRSession.Active);
+        if (bodyPairs.Count > 0 && armsPastBodyOn != PeakXR.VR.VRSession.Active)
+            SetArmsPastBody(PeakXR.VR.VRSession.Active);
         if (HasFreshPose && c != null)
             armBlend.Update(ArmsTracked(c), Time.deltaTime);
         else
