@@ -853,11 +853,15 @@ internal sealed partial class SelfTestRunner
             // Before the revive, which removes the zombie and blacks the view for its warp.
             var at = zombie.GetComponent<Character>().Center;
             yield return ShotAt("05-mob-MushroomZombie_Player", at, 2.5f);
-            float fell = home.y - at.y;
-            if (fell > 1f)
+            // Against the ground where it is now: it walks and rolls off down a slope (1.7 m in the Kiln's pipe).
+            slab.SetActive(false);
+            var above = new Vector3(at.x, Mathf.Max(at.y, home.y) + 1f, at.z);
+            float ground = GroundBelow(above, 50f);
+            float over = ground < 0f ? float.NaN : at.y - (above.y - ground);
+            if (!(over > -0.3f))
                 Fail(
                     F(
-                        $"the zombie is {fell:0.0} m under the ground it rose from: the shot cannot show it standing"
+                        $"the zombie is {over:0.0} m over the ground at its place (NaN: none there): the shot cannot show it standing"
                     )
                 );
             ReviveAt(c, home);
@@ -869,7 +873,7 @@ internal sealed partial class SelfTestRunner
             yield return FadeClears("the revive");
             Note(
                 F(
-                    $"zombie {at.y - home.y:0.0} m over its ground 3 s after it rose, {(zombie == null ? "removed" : "still there")} after the revive"
+                    $"zombie {over:0.0} m over the ground at its place 3 s after it rose, {at.y - home.y:0.0} m from where it rose, {(zombie == null ? "removed" : "still there")} after the revive"
                 )
             );
         }
