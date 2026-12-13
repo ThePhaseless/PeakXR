@@ -84,7 +84,8 @@ internal sealed partial class SelfTestRunner
         bodyRestore = () => CannibalRestore(c, left, before);
         try
         {
-            // SetStatus, not AddStatus: A can carry a no-hunger effect by now, which refuses a rise (b62, r2).
+            // SetStatus, not AddStatus: the beach's own lit campfire gives everyone in its radius a no-hunger effect
+            // (Campfire.cs:243-248), which refuses a rise (b62, r2).
             if (before < CannibalHunger)
                 aff.SetStatus(CannibalHungerType, CannibalHunger);
             yield return null;

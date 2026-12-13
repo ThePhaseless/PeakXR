@@ -512,7 +512,8 @@ internal sealed partial class Observer : MonoBehaviour
                 "hunger",
                 refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Hunger)
             )
-            // What refuses a rise on this copy: SetAll takes the synced statuses through AddStatus
+            // The no-hunger effect has one source, a lit campfire (Campfire.cs:243-248), and the beach has one lit from the
+            // start. What refuses a rise on this copy: SetAll takes the synced statuses through AddStatus
             // (CharacterAfflictions.cs:1177-1206, :718, :745, :753), so a copy with one of these keeps its old, lower value.
             .Str(
                 "hungerHeld",

@@ -198,8 +198,10 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("eat", 150f, true, Eat());
         // 120 s: the walk back from eat's food to the thrown item can be 100 m (MP run 35 timed out at 60 s on it).
         yield return MpStep("holster", 120f, true, Holster());
-        // Five walls at 25 s of walk and 21 s of climb each, with room to finish.
+        // Five walls at 25 s of walk and 21 s of climb each, with room to finish; none reached, two warps and climbs.
         yield return MpStep("climb", 255f, true, MpClimb());
+        // Back from a wall it was warped to.
+        yield return WarpHome();
         yield return MpStep("two-hand", 90f, true, MpTwoHand());
         yield return MpStep("vr.509b-mp-free-item-prop", 90f, true, MpFreeItemProp());
         yield return MpStep("feed", 180f, true, Feed());
@@ -2517,7 +2519,8 @@ internal sealed partial class SelfTestRunner
         yield return HolsterAndDraw();
     }
 
-    /// <summary>vr.15's climb at the nearest steep face, reached on foot instead of by warp.</summary>
+    /// <summary>vr.15's climb at the nearest steep face reached on foot; by a warp when the walks reach none. B has to see
+    /// the climb, and in three of b60's and b62's nine rounds A stuck on the way to every wall it knew.</summary>
     IEnumerator MpClimb()
     {
         yield return FreeHands();
@@ -2528,19 +2531,33 @@ internal sealed partial class SelfTestRunner
         // short) gives way to the next. Each try is bounded so all of them fit the step's budget.
         var walls = MpWalls(c);
         var rig = VRRig.Instance;
+        int walks = Mathf.Min(walls.Count, MpWallTries);
         int tried = 0;
+        bool reached = false;
+        var from = c.Center;
         // A wall where the game itself let go during the pull, from ClimbWall's fail note.
         string letGoNote = null;
         int passedOver = 0;
-        foreach (var (face, stand, profile) in walls)
+        // The walks, then the warps when none of them arrived.
+        for (int i = 0; i < walks + Mathf.Min(walks, MpWallWarps); i++)
         {
-            if (tried++ >= MpWallTries)
+            bool warp = i >= walks;
+            if (i == walks && reached)
                 break;
-            yield return MpWalkBounded(() => stand, 0.4f, MpWallWalkSeconds);
-            var miss = stand - c.Center;
-            miss.y = 0f;
-            if (miss.magnitude > 0.6f)
+            var (face, stand, profile) = walls[warp ? i - walks : i];
+            if (warp)
+            {
+                warpHome = from;
+                yield return MpWarp(c, CentreOver(c, stand), "the wall");
+                if (!stepOk || stepSkip != null)
+                    yield break;
+            }
+            else
+                yield return MpWalkBounded(() => stand, 0.4f, MpWallWalkSeconds);
+            if (FlatDistance(stand, c.Center) > 0.6f)
                 continue;
+            reached = true;
+            tried++;
             WallProfile = profile;
             rig.RotateYaw(
                 Vector3.SignedAngle(Flat(rig.Head.forward), -Flat(face.normal), Vector3.up)
@@ -2551,6 +2568,10 @@ internal sealed partial class SelfTestRunner
             Script(VRInput.LeftHanded).Grip = 0f;
             yield return WaitFor(() => !c.data.isClimbing, 2f);
             yield return Wait(1f);
+            if (stepOk && warp)
+                stepNote += F(
+                    $"; reached by a warp, since none of the {walks} nearest wall(s) was reachable on foot"
+                );
             if (stepOk && passedOver > 0)
                 stepNote += F(
                     $"; passed over {passedOver} wall(s) the game let go of: {letGoNote}"
@@ -2569,13 +2590,13 @@ internal sealed partial class SelfTestRunner
         }
         if (letGoNote != null)
         {
-            Fail(letGoNote + F($" (the last of {tried} wall(s) tried)"));
+            Fail(letGoNote + F($" (the last of {tried} wall(s) climbed)"));
             yield break;
         }
         SetupSkip(
             walls.Count == 0
                 ? $"no wall steep enough to climb ({MinWallAngle:0} deg from up or more from the hold to 1 m above) with walkable ground in front within {MpWallRange:0} m; online no test wall can be placed"
-                : $"none of the {tried} nearest climbable walls ({walls.Count} within {MpWallRange:0} m) was reachable on foot"
+                : $"none of the {walks} nearest climbable walls ({walls.Count} within {MpWallRange:0} m) was reachable on foot, nor by a warp"
         );
     }
 
@@ -2589,13 +2610,17 @@ internal sealed partial class SelfTestRunner
     /// from the nearest found none, and a walk covers 100 m in its 25 s (#60).</summary>
     const int MpWallTries = 5;
 
+    /// <summary>The nearest walls A is warped to when no walk arrived: a second in case the game lets go of the first.</summary>
+    const int MpWallWarps = 2;
+
     const float MpWallRange = 100f;
 
     const float MpWallWalkSeconds = 25f;
 
     /// <summary>
     /// Climbable faces with walkable ground in front within <see cref="MpWallRange"/> of A, nearest first: <see cref="WallsFrom"/>'s best
-    /// face from A and from rings of seeds 6, 15, 30, 45, 60 and 80 m around A, each standing spot at least 2 m from the others.
+    /// face that the whole pull can climb, from A and from rings of seeds 6, 15, 30, 45, 60 and 80 m around A, at A's height
+    /// and on the ground, each standing spot at least 2 m from the others.
     /// </summary>
     /// <summary>Steepest the face may lean back over the climber along the pull (deg from up): past it is an overhang
     /// the arm pull cannot rise up (MP run 26: 77/72/72 then 113/107 degrees 0.5-1 m above the hold, the body sank).</summary>
@@ -2632,10 +2657,9 @@ internal sealed partial class SelfTestRunner
             float best = float.MaxValue;
             RaycastHit face = default;
             var stand = Vector3.zero;
-            WallsFrom(seed, home, 1.2f, ref best, ref face, ref stand);
+            // Each face is asked: the nearest alone, with an overhang over it, would hide a good one behind it.
+            WallsFrom(seed, home, 1.2f, ref best, ref face, ref stand, PullClimbable);
             if (best == float.MaxValue || Vector3.Distance(stand, home) > MpWallRange)
-                return;
-            if (!PullClimbable(face))
                 return;
             foreach (var other in found)
             {
@@ -2648,7 +2672,14 @@ internal sealed partial class SelfTestRunner
         foreach (float radius in new[] { 6f, 15f, 30f, 45f, 60f, 80f })
         {
             for (int o = 0; o < 8; o++)
-                From(home + Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward * radius);
+            {
+                var seed = home + Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward * radius;
+                From(seed);
+                // And from the ground there: the wall b62's r2 and r3 climbed stands 5 m over the beach 25 m away, level with
+                // the highest ray from A's own height, and r1 and r4 did not find it.
+                if (Terrain(seed + Vector3.up * 40f, Vector3.down, 80f, out var ground))
+                    From(ground.point + Vector3.up * 0.5f);
+            }
         }
         found.Sort(
             (a, b) => Vector3.Distance(a.Stand, home).CompareTo(Vector3.Distance(b.Stand, home))
@@ -3258,10 +3289,13 @@ internal sealed partial class SelfTestRunner
         }
         var grip = HeldGrip.Of(rig, Script(left), item);
         float past = FetchFrontPast;
+        // Under the mouth: level with it the host's head, a ball of 0.38 m, keeps a TrailMix out of the zone, and only the
+        // way the box happened to lie let it in (b62: 0.15 and 0.17 m from the mouth, then 0.23 and 0.40 m).
+        float under = MouthTries.UnderFrom;
         Vector3 PastHead()
         {
             var mouth = HostPart(host, BodypartType.Head);
-            var goal = mouth + Flat(mouth - rig.Head.position) * past;
+            var goal = mouth + Flat(mouth - rig.Head.position) * past + Vector3.down * under;
             return rig.Origin.InverseTransformPoint(goal - grip.World(rig, Script(left)));
         }
         // Past the mouth at a hand's speed, never resting on the way, on until its place is clear of the limit.
@@ -3286,14 +3320,25 @@ internal sealed partial class SelfTestRunner
         closest = place = float.MaxValue;
         inZone = 0f;
         used = false;
-        // Past what the dwell and the cast took in #119's run (0.3 s, then 1.15 s in all).
-        for (float end = Now + 3f; Now < end && !Fed() && HeldItem() == item; )
+        // Lower until the food is in the zone, then held there past what the dwell and the cast took in #119's run (0.3 s,
+        // then 1.15 s in all).
+        for (
+            float end = Now + 6f;
+            Now < end && inZone < FetchFrontRest && !Fed() && HeldItem() == item;
+
+        )
         {
+            under = MouthTries.Lower(
+                under,
+                Social.SocialHands.FeedGap(item, HostPart(host, BodypartType.Head))
+                    <= Social.SocialHands.FeedRadius,
+                Time.unscaledDeltaTime
+            );
             SetHand(left, PastHead());
             Sample();
             yield return null;
         }
-        var note = Seen() + "; " + mpFrontNote;
+        var note = Seen() + F($", aimed {under:0.00} m under it; ") + mpFrontNote;
         bool fed = Fed();
         if (!fed && HeldItem() == item)
             yield return MoveTrack(left, FetchFrontLow(left), 0.3f);
@@ -3302,10 +3347,10 @@ internal sealed partial class SelfTestRunner
         else if (fed || used)
             Fail($"the host was {(fed ? "fed" : "getting fed")} with the controller away: {note}");
         else if (inZone < HandOver.MouthDwell)
-            // The head's collider holds a kept item about 0.29 m off its centre, outside the 0.22 m zone, so this stance can
-            // not reach the case. HandOverTests.ABagKeptOnAFriendWithTheControllerAwayIsNotAtTheMouth covers it.
+            // Their body kept it out from below too. HandOverTests.ABagKeptOnAFriendWithTheControllerAwayIsNotAtTheMouth
+            // covers the rule.
             stepSkip =
-                "the host's head kept the food out of the zone, so no feed proves nothing here (the gate is in HandOverTests.ABagKept...): "
+                "the host's body kept the food out of the zone, so no feed proves nothing here (the gate is in HandOverTests.ABagKept...): "
                 + note;
         else
             stepNote = "no feed: " + note;
@@ -3324,6 +3369,9 @@ internal sealed partial class SelfTestRunner
     const float FetchFrontPast = 0.35f;
 
     const float FetchFrontMostPast = 0.9f;
+
+    /// <summary>How long (s) feed-fetch-front keeps the food in the feed zone with the controller away.</summary>
+    const float FetchFrontRest = 2f;
 
     /// <summary>The <see cref="HandOverState"/>s a bit mask holds (bit = the state's value), for a note; "nothing"
     /// when the loop never ran.</summary>
@@ -4963,6 +5011,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>A grip closes on the host's right hand (where a helping hand goes). A hand out of a real arm's reach
     /// takes one more step in, then skips the step rather than stretch the scripted arm.</summary>
+    /// <param name="left">The gripping hand.</param>
+    /// <param name="turnAway">How far (deg, to the right positive) the look stands off the host at the grip; 0 leaves it.</param>
     IEnumerator GripHostHand(bool left, float turnAway = 0f)
     {
         var host = Host();
@@ -4985,10 +5035,23 @@ internal sealed partial class SelfTestRunner
         }
         // MP run 15: the walk to the host stopped 0.27 m and 0.30 m short of reach.
         yield return StepInToReach(left, Part, () => host.Head);
-        // Turned away first when asked: the body and the look turn, the hand still reaches to the side.
-        if (turnAway != 0f)
+        // Turned away first when asked: the body and the look turn, the hand still reaches to the side. The angle is the
+        // game's, from the body (CharacterGrabbing.cs:253), and a turn pivots on the eye: in b62 a fixed 100 degrees swung
+        // the body 0.3 m round it, and with the host 0.5 m away that left 60 to 89, so what is owed is read again.
+        for (int i = 0; turnAway != 0f && i < 4; i++)
         {
-            VRRig.Instance.RotateYaw(turnAway);
+            var body = Character.localCharacter;
+            float owed = SelfTestChecks.TurnOwed(
+                Vector3.SignedAngle(
+                    Flat(host.Center - body.Center),
+                    Flat(body.data.lookDirection),
+                    Vector3.up
+                ),
+                turnAway
+            );
+            if (owed == 0f)
+                break;
+            VRRig.Instance.RotateYaw(owed);
             yield return Wait(0.5f);
         }
         float past = PastArm(left, Part());
@@ -5336,10 +5399,13 @@ internal sealed partial class SelfTestRunner
         yield return ToHost(0.6f);
         if (!stepOk || stepSkip != null)
             yield break;
-        // Turned 100 degrees left with the host on the right, the right hand reaching out to the side: the body and
-        // the look turn together (MP run 24: a head glance alone left the look 21 degrees off, inside the cone; run 25:
-        // an 80 degree turn left it 69 degrees off).
-        yield return GripHostHand(false, -100f);
+        // Off the host first, then GripHostHand's step in to an arm's length: with them nearer the eye than the body is
+        // (0.25 m; b62's r4 stood 0.45 m from body to body), no turn takes the look out of the cone, as the body swings round to
+        // their other side.
+        yield return MpStandOff(host);
+        // Turned until the look is 80 degrees left of the host, the right hand reaching out to the side: the body and
+        // the look turn together (MP run 24: a head glance alone left the look 21 degrees off, inside the cone).
+        yield return GripHostHand(false, -80f);
         if (stepSkip != null)
             yield break;
         float off = Vector3.Angle(c.data.lookDirection, host.Center - c.Center);
@@ -6651,7 +6717,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         Character.PassOut();
         // PassOut's hunger is what keeps a player down: with the statuses under 1 the game wakes them after 3 s
-        // (Character.HandlePassedOut, Character.cs:577), and a campfire's or a food's no-hunger effect refuses it
+        // (Character.HandlePassedOut, Character.cs:577), and a lit campfire's no-hunger effect refuses it
         // (CharacterAfflictions.cs:753; b62, r2: A was up again before B looked).
         if (c.refs.afflictions.statusSum < 1f)
             c.refs.afflictions.SetStatus(CharacterAfflictions.STATUSTYPE.Hunger, 1f);

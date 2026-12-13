@@ -92,4 +92,37 @@ public class MouthTriesTests
         }
         Assert.True(Math.Abs(t.Height) < HandOver.PlaceRadius);
     }
+
+    /// <summary>The food of feed-fetch-front with its place past the friend, lowered frame by frame until it is in the
+    /// zone; how far under the mouth that took, or null when it never came.</summary>
+    static float? LoweredInto(float radius)
+    {
+        float under = MouthTries.UnderFrom;
+        for (float s = 0f; s < 5f; s += Dt)
+        {
+            bool inZone = NearestGap(-under, radius) <= HandOver.PlaceRadius;
+            if (inZone)
+                return under;
+            under = MouthTries.Lower(under, inZone, Dt);
+        }
+        return null;
+    }
+
+    [Fact]
+    public void FoodCarriedPastTheMouth_IsKeptOffLevelWithIt_AndComesInFromUnderIt()
+    {
+        // feed-fetch-front in b62: a TrailMix (half its box 0.16 m) level with the mouth stopped 0.23 and 0.40 m off.
+        Assert.True(NearestGap(0f, 0.16f) > HandOver.PlaceRadius + 0.04f);
+        Assert.Equal(MouthTries.UnderFrom, LoweredInto(0.16f));
+        // A bigger one, as a box lying across, needs the hand lower still.
+        Assert.True(LoweredInto(0.3f) > MouthTries.UnderFrom);
+    }
+
+    [Fact]
+    public void Lowering_StopsInTheZone_AndAtItsMost()
+    {
+        Assert.Equal(0.2f, MouthTries.Lower(0.2f, true, 1f));
+        Assert.Equal(0.2f + MouthTries.UnderSpeed * Dt, MouthTries.Lower(0.2f, false, Dt), 5);
+        Assert.Equal(MouthTries.UnderMost, MouthTries.Lower(0.2f, false, 60f));
+    }
 }
