@@ -6,6 +6,10 @@ namespace PeakXR.Core;
 /// The two-client test's hold of an item at a friend's mouth (#112, #224): how long the item itself rested in the feed
 /// zone, told from one the friend's body keeps off it, and when to draw back and bring it in another way, as a player
 /// whose item caught on a friend's shoulder does.
+/// <para>The way in is from a little below. A scout's head collider is a ball of <see cref="WitnessSight.HeadRadius"/> with its middle
+/// <see cref="WitnessSight.HeadOver"/> over the head bone, which is the mouth's spot (the Character prefab's RigCollider under Head). An
+/// item 0.2 m across brought in level with the spot meets the ball 0.26 m off, outside the zone's 0.22 m; 0.12 m lower it
+/// comes to 0.13 m.</para>
 /// </summary>
 public sealed class MouthTries
 {
@@ -16,9 +20,9 @@ public sealed class MouthTries
     /// <summary>How long (s) it draws back: out of the zone, so the next try is a new visit.</summary>
     public const float BackFor = 0.8f;
 
-    /// <summary>Where each try aims off the mouth's height (m): on it, from a little above, from under the chin. Less than
+    /// <summary>Where each try aims off the mouth's height (m): from a little below, on it, from a little above. Less than
     /// the zone's radius, so the place on the controller still counts as at the mouth.</summary>
-    static readonly float[] Heights = { 0f, 0.12f, -0.12f };
+    static readonly float[] Heights = { -0.12f, 0f, 0.12f };
 
     private bool inZone;
     private float keptFor;

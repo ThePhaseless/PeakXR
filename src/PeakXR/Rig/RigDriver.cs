@@ -929,7 +929,7 @@ internal sealed class RigDriver : MonoBehaviour
             var line =
                 $"{Tag} Eyes {sample.X:0.00} m ahead of the body's mass centre and {sample.Y:0.00} m above the hip, "
                 + $"{eye.y - ground:0.00} m above the ground on the first still stand, {(EyeReach > 0f ? $"the farther hand {EyeReach:0.00} real m (level) from the head" : "no hand tracked")}; the player's calibrated "
-                + $"eyes {RigMath.TrackedEyeHeight(rig.HeightOffset):0.00} m, idle {(c.refs.animations != null && CameraPatches.AnimIdle != null ? CameraPatches.AnimIdle(c.refs.animations) : -1)}";
+                + $"eyes {RigMath.TrackedEyeHeight(rig.HeightOffset):0.00} m, idle {(c.refs.animations != null && AvatarPatches.AnimIdle != null ? AvatarPatches.AnimIdle(c.refs.animations) : -1)}";
             if (blink)
             {
                 // Logged when it lands, once the view is black.

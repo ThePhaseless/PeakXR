@@ -38,7 +38,9 @@
 # A word in ASSERTING prints PASS or FAIL and counts toward the exit status; any other prints RECORD <word> <value> and
 # does not. RECORD_ONLY words are record-only by design and never assert. The last line lists the words that recorded
 # and are in neither list. SYNC_DELAY (s, default 0.15) shifts A's trace for the copy's hip on a vanilla B (the game's
-# own sync), POSE_DELAY (s, default 0.1, PoseRate.Delay) for the bend and torso on a modded B (the pose stream).
+# own sync), POSE_DELAY (s, default 0.1, PoseRate.Delay) for what else a modded B reads off the pose stream. The bend and
+# torso of the copy are held against everything A did in the last POSE_LAG s (default 0.35): the delay, the sends, two
+# frames and the physics step together measured 0.14 to 0.2 s in b62.
 set -euo pipefail
 
 # Judge words that assert, as StanceJudges.Asserting does on A. Each unit that makes a judge hold appends its words here.
@@ -65,6 +67,7 @@ RATE_MAX="${RATE_MAX:-45}"
 GLANCE_LEAN="${GLANCE_LEAN:-6}"
 SYNC_DELAY="${SYNC_DELAY:-0.15}"
 POSE_DELAY="${POSE_DELAY:-0.1}"
+POSE_LAG="${POSE_LAG:-0.35}"
 COPY_WAIT="${COPY_WAIT:-30}"
 A="$DIR/a-checkpoints.jsonl"
 B="$DIR/b-observer.jsonl"
@@ -162,7 +165,7 @@ jq -nr --slurpfile a "$A" --slurpfile b "$B" --slurpfile s "$SUM" \
     --argjson haveBShots "$([[ -e "$BSHOTS" ]] && echo true || echo false)" \
     --arg expectedEnv "$EXPECTED" --arg naOk "$NA_OK" \
     --arg asserting "$ASSERTING" --arg recordOnly "$RECORD_ONLY" \
-    --argjson syncDelay "$SYNC_DELAY" --argjson poseDelay "$POSE_DELAY" '
+    --argjson syncDelay "$SYNC_DELAY" --argjson poseDelay "$POSE_DELAY" --argjson poseLag "$POSE_LAG" '
 def dist($p; $q): [range(0; 3) | ($p[.] - $q[.]) * ($p[.] - $q[.])] | add | sqrt;
 def flat($p; $q): [0, 2 | ($p[.] - $q[.]) * ($p[.] - $q[.])] | add | sqrt;
 # A field missing from a line (null) prints as "missing" instead of stopping the whole report.
@@ -240,7 +243,7 @@ def moddedb:
           | ([(if $x.holdL // false then "left" else empty end), (if $x.holdR // false then "right" else empty end)] | join("+")) as $held
           | (if $ebv == null then "?" else ($ebv | r2) end) as $eb
           | (if $x.boneHead == null or $y.boneHead == null then "?" else dist($y.boneHead; $x.boneHead) | r2 end) as $eh
-          | "\(if $e <= $handTol then "PASS" else "FAIL" end) \($x.name) hands: on B \($e | r2) m from what A shows (\(if $held == "" then "both free, tracked pose" else "\($held) holding, own bone" end)); \($et | r2) m from the tracked hands of A, \($eb) m from its own hand bones, head bone \($eh) m\(if $x.settle == null then "" else "; " + $x.settle end)\(if $x.stance == null then "" else "; " + $x.stance end)"
+          | "\(if $e <= $handTol then "PASS" else "FAIL" end) \($x.name) hands: on B \($e | r2) m from what A shows (\(if $held == "" then "both free, tracked pose" else "\($held) holding, own bone" end)); \($et | r2) m from the tracked hands of A, \($eb) m from its own hand bones, head bone \($eh) m\(if $x.settle == null then "" else "; " + $x.settle end)\(if ($x.kept | type) == "string" then " after the hand came back to the side, before that: " + $x.kept else "" end)\(if $x.stance == null then "" else "; " + $x.stance end)"
         end]) as $lines
     | ($lines[], (if any($lines[]; startswith("PASS")) then empty
                   else "FAIL hands: no checkpoint compared the avatar hands of A on B (\(handcps | join(", ")))" end)),
@@ -402,10 +405,12 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       | if $drop == null then "FAIL \($x.name): B got no DropItemRpc from A"
         elif $x.aim == null or $x.look == null or $x.landing == null then "FAIL \($x.name): A wrote no aim, look or landing (older A build?)"
         else [$x.landing[0] - $x.pos[0], $x.landing[2] - $x.pos[2]] as $f
+          # The first 0.25 s of the flight on this copy of the host, when A wrote it: at rest the item has bounced and rolled.
+          | (if $x.flight != null then [$x.flight[0], $x.flight[2]] else $f end) as $f
           | flatdeg($f; [$x.aim[0], $x.aim[2]]) as $offAim
           | flatdeg($f; [$x.look[0], $x.look[2]]) as $offLook
           | if $drop.args[0] != 0 then "FAIL \($x.name): A sent charge \($drop.args[0]), so the master added force along its copy of the look"
-            elif $offAim > 20 then "FAIL \($x.name): landed \($offAim | round) deg off the aim (want 20 or less)"
+            elif $offAim > 20 then "FAIL \($x.name): \(if $x.flight != null then "flew" else "landed" end) \($offAim | round) deg off the aim (want 20 or less)"
             elif $offLook < 45 then "FAIL \($x.name): landed \($offLook | round) deg off the look (want 45 or more)"
             else "PASS \($x.name): charge 0, landed \($offAim | round) deg off the aim, \($offLook | round) deg off the look" end
         end
@@ -419,6 +424,11 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
          // if $peak == null then "FAIL eat: B sampled no hunger of A during the step (old observer?)"
             elif $peak <= 0.01 then "UNTESTED eat: A\u0027s hunger on B stayed <= 0.01 during the step"
             elif $y.hunger < $peak then "PASS eat: the hunger of A on B fell \($peak | r2) -> \($y.hunger | r2)"
+            # The host takes a synced status through the AddStatus of the game, which refuses a rise on a copy that is
+            # invincible, locked or under a no-hunger effect: the 0.5 A ate from never shows there, so neither can the
+            # fall. Then the eater is the right client: its own hunger must have fallen.
+            elif any($samples[]; .t > prevT($y) and .t <= $y.t and .hungerHeld != null) and $x.hunger != null and $x.hunger[0] > $peak and $x.hunger[2] < $x.hunger[0]
+            then "PASS eat: the own hunger of A fell \($x.hunger[0] | r2) -> \($x.hunger[2] | r2); the copy on B takes no rise (\([$samples[] | select(.t > prevT($y) and .t <= $y.t) | .hungerHeld // empty] | unique | join(", ")))"
             else "FAIL eat: the hunger of A on B did not fall (peak \($peak | r2) in the step -> \($y.hunger | r2))" end)
     elif $x.name == "holster" then
       [seen($y)[] | from_a | select(.name == "EquipSlotRpc")] as $eq
@@ -617,7 +627,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
 # The stance judges over the peer windows of A (vr.306, vr.316) and the idle B sees (vr.314), one line per window and
 # word, whatever the own result of the step: the copy samples of B ("copy", every frame inside a window), its gait episodes
 # ("copy-run", runs of non-zero movementInput) and the window fields and trace of A ([Unix, bend, hip x, hip z, torso-hip x,
-# torso-hip z]; pushIx: the index of each stance push of A in its walk, 1 for the first push of a walk; slid: per push,
+# torso-hip z, chest pitch]; pushIx: the index of each stance push of A in its walk, 1 for the first push of a walk; slid: per push,
 # whether it reached peers as a slide with no move bits, #50).
 def words($s): $s | split(" ") | map(select(. != ""));
 def verdict($w; $ok; $v):
@@ -633,6 +643,10 @@ def at($tr; $t; $i):
     elif $q[0] == $p[0] then $p[$i]
     else $p[$i] + ($q[$i] - $p[$i]) * ($t - $p[0]) / ($q[0] - $p[0]) end;
 def maxor($d): if length == 0 then $d else max end;
+# The trace points of A a copy at Unix $t may be showing: every one over the last $poseLag s, and the values at both ends.
+def recent($tr; $t): [[$t - $poseLag, at($tr; $t - $poseLag; 1), null, null, at($tr; $t - $poseLag; 4), at($tr; $t - $poseLag; 5)],
+    ($tr[] | select(.[0] > $t - $poseLag and .[0] < $t)), [$t, at($tr; $t; 1), null, null, at($tr; $t; 4), at($tr; $t; 5)]]
+  | if any(.[]; .[1] == null) then [] else . end;
 # Gait episodes I8 expects per window (design I8): [least, most]; null where another rule judges.
 def i8range($n):
   if $n == "lean-0.3" then [1, 1] elif $n == "look-down" then [2, 2] elif $n == "room-walk" then [1, 2]
@@ -641,8 +655,12 @@ def peers:
   ($b | map(select(.type == "copy"))) as $copies
   | ($b | map(select(.type == "copy-run"))) as $runs
   | ($a[] | select(.windows != null) | . as $x | $x.windows[] | . as $w
-    | [$copies[] | select(.step == $x.name and .w == $w.n)] as $S
-    | [$runs[] | select(.step == $x.name and .w == $w.n)] as $R
+    # B samples on for about a second after A closed the window and went on to its next move: only what A did inside the
+    # window, as far as the sync delay carries it, is judged (b62 read a walk back as a second gait episode and the hip of
+    # a copy already leaving as 0.4 m off).
+    | (if $w.n == "push-response" then 1e18 else $w.to + $syncDelay end) as $until
+    | [$copies[] | select(.step == $x.name and .w == $w.n and .t <= $until)] as $S
+    | [$runs[] | select(.step == $x.name and .w == $w.n and .t0 <= $until)] as $R
     | "\($x.name) \($w.n)" as $at
     | ($R | map(.travel | r2)) as $rt
     # A push that slid sends no move bits, so B sees no gait episode for it (#50). Read only beside a pushIx of the same
@@ -657,6 +675,9 @@ def peers:
         | ((if $slid == null then i8range($w.n) else ($slid | map(select(not)) | length) as $s | [$s, $s] end) as $want
            | lvl($w.hip1; $end.hip) as $off
            | ([$S[] | flat(.hip; $S[0].hip)] | maxor(0)) as $most
+           # The copy stays on A, and A on its feet: the lean takes the hip of A itself back by up to 0.06 m (b62: 0.04 to
+           # 0.055), and a body that creeps on past that fails as it did.
+           | ($w.tr[0] as $t0 | [$w.tr[] | [.[2] - $t0[2], .[3] - $t0[3]] | (.[0] * .[0] + .[1] * .[1]) | sqrt] | maxor(0)) as $own
            | if $w.n == "push-response" then empty
              elif $want == null then
                ([$R[] | select(.t1 > $w.stick[1] + $syncDelay + 0.5)] | length) as $late
@@ -664,8 +685,8 @@ def peers:
                    "\($at): \($R | length) gait episode(s), \($late) running past the stick by more than 0.5 s (want 1 or more, none after); copy hip \($off | r2) m off A at rest (limit 0.1)")
              else
                verdict("I8"; ($R | length) >= $want[0] and ($R | length) <= $want[1] and $off <= 0.1
-                             and ($w.n != "lean-0.1" or $most <= 0.02);
-                 "\($at): \($R | length) gait episode(s) (want \(if $want[0] == $want[1] then $want[0] else "\($want[0]) or \($want[1])" end)\(if $slid != null then ", the non-slid pushes of A" elif $stance then ", fixed count: A sent no slid" else "" end)); copy hip \($off | r2) m off A at rest (limit 0.1)\(if $w.n == "lean-0.1" then "; hip moved \($most | r2) m (limit 0.02)" else "" end)")
+                             and ($w.n != "lean-0.1" or $most <= ([$own, 0.06] | min) + 0.02);
+                 "\($at): \($R | length) gait episode(s) (want \(if $want[0] == $want[1] then $want[0] else "\($want[0]) or \($want[1])" end)\(if $slid != null then ", the non-slid pushes of A" elif $stance then ", fixed count: A sent no slid" else "" end)); copy hip \($off | r2) m off A at rest (limit 0.1)\(if $w.n == "lean-0.1" then "; hip moved \($most | r2) m, A itself \($own | r2) m (limit 0.02 more than that, at most 0.08)" else "" end)")
              end),
           # I7 on B: the first gait episode of each walk (where pushIx of A is 1) moves the hip of the copy 0.12 m; a follow-up
           # push is not held to it. Without a pushIx matching the episodes of B, the first episode is judged. With slid, only
@@ -698,18 +719,20 @@ def peers:
                else verdict("vr.306-vanilla"; ($R | length) == 0 and ($d | max) <= 0.05;
                  "\($at): \($R | length) gait episode(s), copy hip at most \($d | max | r2) m off A time-aligned over \($d | length) samples (want 0, 0.05)") end
            else empty end),
-          # A modded B: the target bend of the copy on that of A, shifted by the pose delay (I14), and its torso (I8-torso).
+          # A modded B: the target bend of the copy on that of A (I14), and its torso (I8-torso). The bend of A itself turns at
+          # up to 200 deg/s, so no single delay lines the two up to 2 degrees: the copy must stand within the limit of
+          # what A did over the last POSE_LAG seconds. A lean only one of the two holds still fails.
           (if $modded and $w.n != "push-response" then
-             ([$S[] | select(.bend != null) | . as $s | at($w.tr; $s.t - $poseDelay; 1) as $ab
-               | if $ab == null then empty else ($s.bend - $ab) | fabs end]) as $e
+             ([$S[] | select(.bend != null) | . as $s | recent($w.tr; $s.t) | map(.[1])
+               | if . == [] then empty else [0, $s.bend - max, min - $s.bend] | max end]) as $e
              | (if ($w.n | startswith("glance")) then "I14-glance" elif $w.n == "look-down" then "I14-lookdown" else "I14" end) as $word
              | if $e == [] then verdict($word; false; "\($at): no bend sample inside the trace of A")
                else verdict($word; ($e | max) <= 2; "\($at): the copy bent at most \($e | max | r2) deg off A over \($e | length) samples (limit 2)") end
            else empty end),
           (if $modded and $w.n != "push-response" then
              ([$S[] | select(.torso != null and (["lean-0.1", "lean-0.3"] | index($w.n)))
-               | . as $s | at($w.tr; $s.t - $poseDelay; 4) as $tx | at($w.tr; $s.t - $poseDelay; 5) as $tz
-               | if $tx == null then empty else lvl([$tx, $tz]; $s.torso) end]) as $held
+               | . as $s | recent($w.tr; $s.t) | map(lvl([.[4], .[5]]; $s.torso))
+               | if . == [] then empty else min end]) as $held
              | ($w.tr | last) as $ar
              | (if $end.torso == null or $ar == null then null else lvl([$ar[4], $ar[5]]; $end.torso) end) as $rest
              | if $rest == null and $held == [] then verdict("I8-torso"; false; "\($at): no torso sample")
@@ -722,13 +745,17 @@ def peers:
              | if $h == [] then verdict("vr.316-lookdown-modded"; false; "\($at): no copy sample in the held -60")
                else ([$h[] | (.torso[0] * (.yaw * 3.14159265 / 180 | sin) + .torso[2] * (.yaw * 3.14159265 / 180 | cos))] | min) as $back
                  | ([$h[] | .chest | fabs] | max) as $chest | ([$h[] | .headPitch] | min) as $pitch
-                 | verdict("vr.316-lookdown-modded"; $back >= -0.03 and $chest <= 10 and $pitch >= 40;
-                     "\($at): torso \($back | r2) m along the facing (at least -0.03), chest pitched \($chest | r2) deg (at most 10), head pitched \($pitch | r2) deg down (at least 40)") end
+                 # The copy holds its chest as A holds its own, whose idle on a slope alone can pitch it 9 degrees. An older
+                 # A traced no chest: then the copy is held to 10 degrees, as before.
+                 | ([$w.tr[] | select(.[0] >= $w.hold[0] and .[0] <= $w.hold[1]) | .[6] // empty]) as $own
+                 | (if $own == [] then null else [$h[] | .chest | [0, . - ($own | max), ($own | min) - .] | max] | max end) as $off
+                 | verdict("vr.316-lookdown-modded"; $back >= -0.03 and (if $off == null then $chest <= 10 else $off <= 3 and $chest <= 15 end) and $pitch >= 40;
+                     "\($at): torso \($back | r2) m along the facing (at least -0.03), chest pitched \($chest | r2) deg (\(if $off == null then "at most 10" else "\($off | r2) off the own chest of A, at most 3, and at most 15 itself" end)), head pitched \($pitch | r2) deg down (at least 40)") end
            else empty end),
           # I10 of A in the contact windows: view and body together, no push, no hold.
           (if $w.n == "walk-into" or $w.n == "stand-on" then
-             verdict("I10:\($w.n)"; $w.asked != false and $w.viewGap <= 0.05 and $w.pushes == 0 and ($w.held | not);
-               "\($at): view travel \($w.viewGap | r2) m off that of the body (body \($w.bodyTravel | r2) m; limit 0.05), \($w.pushes) push(es), hold armed \($w.held)\(if $w.asked == false then ", B refused the request" else "" end)")
+             verdict("I10:\($w.n)"; $w.asked != false and $w.touched != false and $w.viewGap <= 0.05 and $w.pushes == 0 and ($w.held | not);
+               "\($at): view travel \($w.viewGap | r2) m off that of the body (body \($w.bodyTravel | r2) m; limit 0.05), \($w.pushes) push(es), hold armed \($w.held)\(if $w.asked == false then ", B refused the request" elif $w.touched == false then ", no contact seen on A" else "" end)")
            else empty end),
           # The MP half of vr.313: per push, the travel of the copy and its gait episode.
           (if $w.n == "push-response" then
@@ -812,6 +839,7 @@ def peers:
     (if $sum.saveSame == null then "FAIL B logged no quicksave fingerprints (observer without the progress guard?)"
      elif $sum.saveSame then "PASS B quicksave unchanged: \($sum.saveEnd)"
      else "FAIL B quicksave changed: \($sum.saveStart) -> \($sum.saveEnd)" end),
+    (if ($sum.joinRaces // 0) > 0 then "INFO B logged \($sum.joinRaces) FormatException(s) from RunManager.GetRunId, the own race of the game on a join" else empty end),
     (if $sum.exceptions == 0 then "PASS B logged no exceptions"
      else "FAIL B logged \($sum.exceptions) exception(s): \($sum.firstExceptions | map(.e) | join(" | "))" end),
     (if $sum.unknownEventErrors == 0 then "PASS B logged no unknown-event errors"

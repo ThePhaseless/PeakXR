@@ -94,4 +94,46 @@ public class GridWalkTests
         );
         Assert.Null(route);
     }
+
+    [Theory]
+    [InlineData(-0.3f, 0f)]
+    [InlineData(0f, 0.3f)]
+    [InlineData(0.1f, 0.2f)]
+    public void AFriendBesideTheStart_IsLeftAndWalkedRound(float right, float ahead)
+    {
+        // b62's second round (#96): the first corner of the route was the host's own spot, 0.3 m from the start.
+        const float Room = 0.9f;
+        var from = new Vector2(-10f, 52.3f);
+        var host = from + new Vector2(right, ahead);
+        bool Free(Vector2 p) => GridWalk.Passes(p, from, host, Room);
+        var route = GridWalk.Route(from, new Vector2(-0.4f, 102.4f), 1.6f, 0.3f, 40000, Free);
+        Assert.NotNull(route);
+        // Within the first square the route is judged at its own samples only.
+        AssertClear(from, route, p => Vector2.Distance(p, from) < 0.3f || Free(p));
+        // Off them by the second metre, and never back.
+        var at = from;
+        float walked = 0f;
+        foreach (var to in route)
+        {
+            for (float t = 0f; t <= 1f; t += 0.002f)
+            {
+                var p = Vector2.Lerp(at, to, t);
+                if (walked + Vector2.Distance(at, p) > 2f)
+                    Assert.True(Vector2.Distance(p, host) >= Room - 1e-3f, $"{p} on the host");
+            }
+            walked += Vector2.Distance(at, to);
+            at = to;
+        }
+    }
+
+    [Fact]
+    public void AFriendInTheLine_IsPassedAtArmsLength()
+    {
+        var host = new Vector2(0f, 5f);
+        bool Free(Vector2 p) => GridWalk.Passes(p, Vector2.Zero, host, 0.9f);
+        var route = GridWalk.Route(Vector2.Zero, new Vector2(0f, 10f), 0.5f, 0.3f, 5000, Free);
+        Assert.NotNull(route);
+        Assert.True(route.Count > 1);
+        AssertClear(Vector2.Zero, route, p => Vector2.Distance(p, host) >= 0.9f - 1e-3f);
+    }
 }

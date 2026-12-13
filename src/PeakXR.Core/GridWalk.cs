@@ -84,6 +84,15 @@ public static class GridWalk
         return null;
     }
 
+    /// <summary>
+    /// Whether a route from <paramref name="from"/> may pass <paramref name="at"/> with something in the way at
+    /// <paramref name="other"/>: <paramref name="room"/> m off it. A walker already nearer than that only has to leave it,
+    /// so every metre it goes must put most of a metre between the two.
+    /// </summary>
+    public static bool Passes(Vector2 at, Vector2 from, Vector2 other, float room) =>
+        Vector2.Distance(at, other)
+        >= MathF.Min(room, Vector2.Distance(from, other) + 0.7f * Vector2.Distance(at, from));
+
     static IReadOnlyList<Vector2> Corners(
         Vector2 from,
         (int, int) end,

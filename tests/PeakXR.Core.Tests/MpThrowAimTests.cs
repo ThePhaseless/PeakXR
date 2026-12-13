@@ -9,7 +9,8 @@ public class MpThrowAimTests
         for (int i = 0; i < yaws.Length; i++)
             yaws[i] = MpThrowAim.Heading(i, itemInLeftHand: false);
 
-        Assert.Equal(new[] { 60f, -60f, 90f, -90f, 120f, -120f }, yaws);
+        Assert.Equal(new[] { 60f, -60f, 90f, -90f, 120f, -120f, 150f, -150f, 180f }, yaws);
+        Assert.Equal(MpThrowAim.Most, yaws[^1]);
     }
 
     [Fact]

@@ -71,6 +71,16 @@ internal sealed partial class Observer : MonoBehaviour
     float lastCheckpointAt = -1f;
     int samples;
     int exceptions;
+    int joinRaces;
+
+    /// <summary>CharacterData.isInvincible (CharacterData.cs:51, internal).</summary>
+    static readonly System.Reflection.FieldInfo InvincibleField = HarmonyLib.AccessTools.Field(
+        typeof(CharacterData),
+        "isInvincible"
+    );
+
+    static bool Invincible(CharacterData d) => InvincibleField?.GetValue(d) is true;
+
     int errors;
     int unknownEventErrors;
     int logLines;
@@ -501,6 +511,15 @@ internal sealed partial class Observer : MonoBehaviour
             .Num(
                 "hunger",
                 refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Hunger)
+            )
+            // What refuses a rise on this copy: SetAll takes the synced statuses through AddStatus
+            // (CharacterAfflictions.cs:1177-1206, :718, :745, :753), so a copy with one of these keeps its old, lower value.
+            .Str(
+                "hungerHeld",
+                !refs.afflictions.canGetHungry ? "no-hunger effect"
+                    : Invincible(d) ? "invincible"
+                    : c.statusesLocked ? "statuses locked"
+                    : null
             )
             .Bool("emoteWheel", d.usingEmoteWheel)
             .Raw(
@@ -1033,7 +1052,15 @@ internal sealed partial class Observer : MonoBehaviour
             && condition.Contains("No registered packages for code", StringComparison.Ordinal);
         if (unknown)
             unknownEventErrors++;
-        if (type == LogType.Exception)
+        // The game's own race on a friend's join, with or without PeakXR: the run id is read before the host wrote it
+        // (RunManager.GetRunId, RunManager.cs:209-217). Logged, not counted.
+        bool joinRace =
+            type == LogType.Exception
+            && stackTrace != null
+            && stackTrace.Contains("RunManager.GetRunId", StringComparison.Ordinal);
+        if (joinRace)
+            joinRaces++;
+        else if (type == LogType.Exception)
         {
             exceptions++;
             if (firstExceptions.Count < 20)
@@ -1108,6 +1135,7 @@ internal sealed partial class Observer : MonoBehaviour
             .Raw("eventCounts", events.Append('}').ToString())
             .Raw("rpcCounts", rpcs.ToString())
             .Num("exceptions", exceptions)
+            .Num("joinRaces", joinRaces)
             .Num("errors", errors)
             .Num("unknownEventErrors", unknownEventErrors)
             .Raw("firstExceptions", exc.Append(']').ToString())

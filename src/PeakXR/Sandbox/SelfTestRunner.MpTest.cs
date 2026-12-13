@@ -289,7 +289,7 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- peer windows
 
     /// <summary>How often (s) A traces itself inside a peer window, for mp-check's time-aligned compares.</summary>
-    const float PeerTraceInterval = 0.05f;
+    const float PeerTraceInterval = 0.02f;
 
     /// <summary>A peer window samples for at most this long (s) on A, so a step that stopped mid-window cannot leave
     /// its trace running.</summary>
@@ -403,7 +403,8 @@ internal sealed partial class SelfTestRunner
         return sb.Append(']').ToString();
     }
 
-    /// <summary>A's trace in the open window: [Unix, bend, hip x, hip z, torso-hip x, torso-hip z] per sample.</summary>
+    /// <summary>A's trace in the open window: [Unix, bend, hip x, hip z, torso-hip x, torso-hip z, chest
+    /// pitch] per sample.</summary>
     IEnumerator PeerTraceLoop(int id)
     {
         float end = Now + PeerWindowMost;
@@ -421,12 +422,14 @@ internal sealed partial class SelfTestRunner
             )
             {
                 var hip = c.refs.hip.Rig.position;
-                var torso =
-                    c.refs.ragdoll != null
-                    && c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var t)
-                    && t.Rig != null
-                        ? t.Rig.position - hip
-                        : Vector3.zero;
+                bool hasTorso =
+                    c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var t)
+                    && t.Rig != null;
+                var torso = hasTorso ? t.Rig.position - hip : Vector3.zero;
+                // Degrees, down positive, as B reads its copy's (Observer.PeakXR.cs Pitch).
+                float chest = hasTorso
+                    ? -Mathf.Asin(Mathf.Clamp(t.transform.forward.y, -1f, 1f)) * Mathf.Rad2Deg
+                    : 0f;
                 peerTrace
                     .Append(peerTrace.Length > 0 ? "," : "")
                     .Append('[')
@@ -441,6 +444,8 @@ internal sealed partial class SelfTestRunner
                     .Append(F(torso.x))
                     .Append(',')
                     .Append(F(torso.z))
+                    .Append(',')
+                    .Append(F(chest))
                     .Append(']');
             }
             yield return Wait(PeerTraceInterval);
@@ -656,7 +661,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// A contact window: <paramref name="request"/> has the host walk into A for 2 s, or stand on A, and
     /// over the 2 s and the 3 s after A records its I10 terms: the view's level travel less the body's
-    /// (<c>viewGap</c>), the body's own travel, the stance walk's pushes and whether the body hold armed.
+    /// (<c>viewGap</c>), the body's own travel, the stance walk's pushes and whether the body hold stood against B
+    /// (<c>held</c>). The hold of A's own resting lean, on until B arrives, is none of B's: it counts once the contact is
+    /// 0.1 s old (in b62 a lean of 3 to 7 degrees kept it on before the touch in three windows of eight, #347).
     /// </summary>
     IEnumerator PeerContact(Character c, string name, IEnumerator request, string shot)
     {
@@ -670,12 +677,28 @@ internal sealed partial class SelfTestRunner
         var body0 = RigDriver.ViewRoot(c);
         int pushes = StanceCounters.Pushes;
         bool hold = false;
+        float touchedAt = float.NaN;
+        bool touched = false;
         yield return request;
         PeerField("asked", AskFailed ? "false" : "true");
         float t0 = Now;
         while (Now - t0 < 5f)
         {
-            hold |= driver != null && driver.BodyHeld;
+            // Until B is out of reach too: the mark lapses 3 s after the last one it saw, and the hold's own gate reads it,
+            // so a hold that comes back on with B still against A must count.
+            if (
+                !LocomotionInput.OutsideNow
+                && (
+                    float.IsNaN(touchedAt)
+                    || Host() is not { } by
+                    || FlatDistance(c.Center, by.Center) > MpPlayerRoom
+                )
+            )
+                touchedAt = float.NaN;
+            else if (float.IsNaN(touchedAt))
+                touchedAt = Now;
+            touched |= !float.IsNaN(touchedAt);
+            hold |= Now - touchedAt > 0.1f && driver != null && driver.BodyHeld;
             if (shot != null && Now - t0 >= 2f)
             {
                 StartCoroutine(PeerShot(shot));
@@ -691,6 +714,7 @@ internal sealed partial class SelfTestRunner
             (StanceCounters.Pushes - pushes).ToString(CultureInfo.InvariantCulture)
         );
         PeerField("held", hold ? "true" : "false");
+        PeerField("touched", touched ? "true" : "false");
         PeerClose();
     }
 
@@ -811,7 +835,13 @@ internal sealed partial class SelfTestRunner
                 )
             );
             yield return HandClearOfBodies();
-            yield return HeldItem() != null ? HoldingHandSettled() : FreeHandsSettled();
+            if (HeldItem() != null)
+            {
+                yield return HoldingHandSettled();
+                yield return HandClearOfReach();
+            }
+            else
+                yield return FreeHandsSettled();
         }
         WriteCheckpoint(
             id,
@@ -1064,6 +1094,7 @@ internal sealed partial class SelfTestRunner
     {
         var c = Character.localCharacter;
         var driver = c != null ? AvatarPoseDriver.Of(c) : null;
+        handSettled = true;
         if (driver == null || c.data.currentItem == null)
             yield break;
         bool left = driver.Pose.ItemInLeftHand;
@@ -1080,15 +1111,13 @@ internal sealed partial class SelfTestRunner
                 (c.data.currentItem is Backpack || !driver.HeldReleased) && Gap() <= HandSettledGap
             );
         yield return WaitFor(Settled, 1.5f);
-        bool settled = Settled();
-        Extra(
-            "settle",
-            settled
-                ? F($"hand settled after {Now - start:0.00} s")
-                : F(
-                    $"hand not settled after {Now - start:0.00} s (own bone {Gap():0.00} m off its tracked hand, off the weld {driver.HeldReleased})"
-                )
-        );
+        handSettled = Settled();
+        settleNote = handSettled
+            ? F($"hand settled after {Now - start:0.00} s")
+            : F(
+                $"hand not settled after {Now - start:0.00} s (own bone {Gap():0.00} m off its tracked hand, off the weld {driver.HeldReleased})"
+            );
+        Extra("settle", settleNote);
     }
 
     /// <summary>A's held item pressed on someone's body keeps A's hand short of its controller (AvatarPoseDriver's body
@@ -1104,6 +1133,25 @@ internal sealed partial class SelfTestRunner
         Extra("kept", true);
         yield return CarryFoodBack(driver.Pose.ItemInLeftHand);
     }
+
+    /// <summary>The same for a hand that did not settle: the ground under the item (b62, r4: a dart held low after the
+    /// pickup) or the body of a host A stands against (r2, at the spawn) keeps it off its controller on A alone, while B
+    /// draws the controller's pose. Back to the side, and settled again.</summary>
+    IEnumerator HandClearOfReach()
+    {
+        var c = Character.localCharacter;
+        var driver = c != null ? AvatarPoseDriver.Of(c) : null;
+        if (handSettled || driver == null || c.data.currentItem == null)
+            yield break;
+        // What held it off stays on the hands line of mp-check: the second settle overwrites the first.
+        Extra("kept", settleNote);
+        yield return CarryFoodBack(driver.Pose.ItemInLeftHand);
+        yield return HoldingHandSettled();
+    }
+
+    /// <summary>How the last <see cref="HoldingHandSettled"/> ended, and its note.</summary>
+    bool handSettled;
+    string settleNote;
 
     void WriteCheckpoint(string id, string status, string note)
     {
@@ -1495,7 +1543,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// Under <c>-mprole a-host</c>: a backpack on the ground 0.6 m in front of <paramref name="host"/>, spawned by the
+    /// Under <c>-mprole a-host</c>: a backpack on the ground 0.6 m from <paramref name="host"/> on the side away from A (in
+    /// front of them it could spawn inside A, who had just put them down, and be thrown out of B's reach, b62), spawned by the
     /// master as the game's spawners do (<c>PhotonNetwork.InstantiateItemRoom</c>, BerryBush.cs:31), for B to wear.
     /// </summary>
     static bool MpSpawnPackBy(Character host, out string note)
@@ -1516,7 +1565,7 @@ internal sealed partial class SelfTestRunner
         }
         var go = PhotonNetwork.InstantiateItemRoom(
             prefab.gameObject.name,
-            host.Center + host.data.lookDirection_Flat * 0.6f,
+            host.Center + Flat(host.Center - Character.localCharacter.Center) * 0.6f,
             Quaternion.identity
         );
         note = go != null ? "" : "spawning " + prefab.name + " beside the host failed";
@@ -2150,7 +2199,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Throws the held item (<see cref="ThrowHeld"/>) past the host: the first of <see cref="MpThrowAim"/>'s
-    /// headings, 60 to 120 degrees off the line to them, that vr.13's clear-flight test passes. Thrown at a host 1.4 m
+    /// headings, 60 to 180 degrees off the line to them, that vr.13's clear-flight test passes. Thrown at a host 1.4 m
     /// away the item stopped on their body (#310). SKIP when no heading is clear.</summary>
     IEnumerator ThrowToHost()
     {
@@ -2175,7 +2224,7 @@ internal sealed partial class SelfTestRunner
         {
             SetupFailed(
                 F(
-                    $"no heading {MpThrowAim.Aside:0}-{MpThrowAim.Aside + 60f:0}° beside the host is {ThrowClear:0} m clear"
+                    $"no heading {MpThrowAim.Aside:0}-{MpThrowAim.Most:0}° beside the host is {ThrowClear:0} m clear"
                 )
             );
             yield break;
@@ -2278,7 +2327,7 @@ internal sealed partial class SelfTestRunner
         {
             SetupFailed(
                 F(
-                    $"no heading {MpThrowAim.Aside:0}-{MpThrowAim.Aside + 60f:0}° beside the host is {ThrowClear:0} m clear"
+                    $"no heading {MpThrowAim.Aside:0}-{MpThrowAim.Most:0}° beside the host is {ThrowClear:0} m clear"
                 )
             );
             yield break;
@@ -2323,9 +2372,8 @@ internal sealed partial class SelfTestRunner
             }
             // The flick, toward the aim, and the release on the frame the look is FlickRelease off it.
             float flickStart = Now;
-            float lastAt = Now;
-            var lastLook = PeakXR.Interact.ThrowAimCue.LookDirection(c);
-            var releaseLook = lastLook;
+            var firstLook = PeakXR.Interact.ThrowAimCue.LookDirection(c);
+            var releaseLook = firstLook;
             float releaseRate = 0f;
             bool released = false;
             ushort heldId = held.itemID;
@@ -2337,16 +2385,12 @@ internal sealed partial class SelfTestRunner
                 ScriptHead(headAtNow, level * Quaternion.Euler(0f, side * turn, 0f));
                 AimHand(rig, left, target);
                 var look = PeakXR.Interact.ThrowAimCue.LookDirection(c);
-                float dt = Now - lastAt;
-                float rate =
-                    dt > 1e-4f
-                        ? Mathf.Abs(Vector3.SignedAngle(Flat(lastLook), Flat(look), Vector3.up))
-                            / dt
-                        : 0f;
                 releaseLook = look;
-                releaseRate = rate;
-                lastLook = look;
-                lastAt = Now;
+                // Over the flick so far: the look answers last frame's turn, so one frame's turn over this frame's time
+                // read 194 to 597 deg/s of the same 300 (b62).
+                if (t > 0.03f)
+                    releaseRate =
+                        Mathf.Abs(Vector3.SignedAngle(Flat(firstLook), Flat(look), Vector3.up)) / t;
                 if (
                     !released
                     && (
@@ -2397,6 +2441,9 @@ internal sealed partial class SelfTestRunner
             var flight = thrown.Center() - seenAt;
             float offAim = MpThrowAim.FlatOff(flight.N(), aim.N());
             float offLook = MpThrowAim.FlatOff(flight.N(), releaseLook.N());
+            // For mp-check's own angles: where it came to rest says where it bounced (b62: 5 degrees off the aim in flight,
+            // at rest 18 m out and 31 off).
+            Extra("flight", flight);
             // Where it came to rest, for mp-check's own reading on B.
             float still = 0f;
             for (float end = Now + 5f; thrown != null && Now < end && still < 0.3f; )
@@ -2452,6 +2499,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         cpItemId = HeldItem().itemID;
         yield return EatHeld();
+        // What B's copy must come to (SyncStatusesRPC), and the level it must have reached first.
+        Extra("hunger", eatenHunger);
     }
 
     IEnumerator Holster()
@@ -2808,6 +2857,7 @@ internal sealed partial class SelfTestRunner
         // the item fed the weld's lag back into the aim (MP run 25: the hand jumped 0.9 m as the weld let go and
         // rejoined, and the item left the mouth).
         var grip = HeldGrip.Of(rig, Script(left), item);
+        yield return MoveTrack(left, LowAhead(left), 0.3f);
         // First a squeeze just short of the mouth, outside the feed zone: it must not feed and must say "closer"
         // (OutOfReach) with the ring on the host's mouth, never nothing (HandOver.Context). Only the hand moves, from
         // MpStandOff's stance: the bag's near end stays clear of A's own mouth, where a squeeze is an eat try and stays
@@ -2893,7 +2943,7 @@ internal sealed partial class SelfTestRunner
                 HandScript
                     .Approach(
                         Script(left).Position.N(),
-                        (speed >= 0f ? fullHold : VRInput.HeadPosition).N(),
+                        (speed >= 0f ? fullHold : LowAhead(left)).N(),
                         Mathf.Abs(speed),
                         Time.unscaledDeltaTime
                     )
@@ -2930,6 +2980,7 @@ internal sealed partial class SelfTestRunner
                 yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
                 yield return Sampled(MpWalkBounded(() => to, 0.1f, 3f), () => NoteUse(d));
                 Face(HostPart(host, BodypartType.Head));
+                yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), () => NoteUse(d));
                 bandEnd = Now + MpBandBudget;
                 continue;
             }
@@ -3068,6 +3119,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        yield return Sampled(MoveTrack(left, LowAhead(left, OfferAhead), 0.3f), SampleMouth);
         // Feeding a friend is the secondary use: its own hold time, after up to 6 s reaching the friend's head and the
         // mouth dwell. A hand-over (SocialHands.UpdateFeed, HandOver): food resting at the mouth feeds with the trigger
         // up, as at your own mouth.
@@ -3464,8 +3516,8 @@ internal sealed partial class SelfTestRunner
         float consumedBefore = c.data.lastConsumedItem;
         Vector3 Mouth() => HostPart(host, BodypartType.Head);
         // FeedHeldAhead's order: MpToHostFront only circles at the current radius, so the walk in comes first, at
-        // feed-refuse's stand-off, which keeps the blade off the host on the walk round. The blade goes up beside A's
-        // face only once A stands in front.
+        // feed-refuse's stand-off, which keeps the blade off the host on the walk round. The blade comes ahead only once A
+        // stands in front.
         yield return CarryFoodBack(LocalHold.ItemInLeftHand);
         yield return WalkTo(HostCenter, MpSqueezeEye + 0.3f, true);
         // Every exit drops the dagger: pal-jump, next, starts with whatever A holds.
@@ -3481,7 +3533,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         bool left = LocalHold.ItemInLeftHand;
-        yield return RaiseToOffer(left, host);
+        yield return OfferFromBelow(left, host);
         yield return HoldingHandSettled();
         var grip = HeldGrip.Of(rig, Script(left), item);
         yield return MpStepInFront(host, MpOfferEye);
@@ -3553,7 +3605,7 @@ internal sealed partial class SelfTestRunner
                 || item.isUsingPrimary
                 || social.FeedState == HandOverState.Apply;
             // As feed-refuse drives it; the trigger and grip stay as they are.
-            OfferStep(left, grip, Mouth(), tries);
+            OfferStep(left, grip, Mouth(), Social.SocialHands.FeedPlaceGap(item, Mouth()), tries);
             yield return null;
         }
         // A use the dwell started late still shows within a second, trigger up.
@@ -3603,6 +3655,7 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         float shortFor = 0f;
         int steps = 0;
+        yield return MoveTrack(left, LowAhead(left), 0.3f);
         for (
             float end = Now + MpBandBudget;
             Now < end && item != null && HeldItem() == item && !done();
@@ -3611,26 +3664,30 @@ internal sealed partial class SelfTestRunner
         {
             var mouth = HostPart(host, BodypartType.Head);
             bandGap = Social.SocialHands.FeedGap(item, mouth);
+            // Steered by the nearer of the item and its place, as feed: the host's body can keep the item off while the
+            // hand goes on (b62: the Compass caught on their head 0.9 m from the mouth, the controller at it).
+            float place = Social.SocialHands.FeedPlaceGap(item, mouth);
+            float steer = float.IsInfinity(place) ? bandGap : HandScript.BandGap(bandGap, place);
             var fullHold =
                 VRInput.HeadPosition
                 + Vector3.ClampMagnitude(
                     rig.Origin.InverseTransformPoint(mouth) - VRInput.HeadPosition,
                     MpFeedHold
                 );
-            float speed = HandScript.BandSpeed(bandGap, MpBandLow, MpBandHigh);
+            float speed = HandScript.BandSpeed(steer, MpBandLow, MpBandHigh);
             SetHand(
                 left,
                 HandScript
                     .Approach(
                         Script(left).Position.N(),
-                        (speed >= 0f ? fullHold : VRInput.HeadPosition).N(),
+                        (speed >= 0f ? fullHold : LowAhead(left)).N(),
                         Mathf.Abs(speed),
                         Time.unscaledDeltaTime
                     )
                     .U()
             );
             shortFor =
-                bandGap > MpBandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
+                steer > MpBandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
                     ? shortFor + Time.unscaledDeltaTime
                     : 0f;
             if (shortFor >= 1f && steps < 3)
@@ -3641,10 +3698,10 @@ internal sealed partial class SelfTestRunner
                 var toward = mouth - c.Center;
                 toward.y = 0f;
                 var to =
-                    c.Center
-                    + toward.normalized * (bandGap - 0.5f * (MpBandLow + MpBandHigh) + 0.1f);
+                    c.Center + toward.normalized * (steer - 0.5f * (MpBandLow + MpBandHigh) + 0.1f);
                 yield return MpWalkBounded(() => to, 0.1f, 3f);
                 Face(HostPart(host, BodypartType.Head));
+                yield return MoveTrack(left, LowAhead(left), 0.3f);
                 end = Now + MpBandBudget;
                 continue;
             }
@@ -3660,6 +3717,23 @@ internal sealed partial class SelfTestRunner
     const float MpBandLow = Social.SocialHands.FeedExitRadius + 0.02f;
 
     const float MpBandHigh = Social.SocialHands.NearFriendRadius - 0.03f;
+
+    /// <summary>
+    /// Where the hand (tracking space) waits before it goes up to the host's mouth and draws back to: low and ahead, as
+    /// <see cref="FeedHeldAhead"/> carries its food, the one step that fed in every round of b62. Two
+    /// faces are in the way otherwise. The feeder's own: straight up from the carry, or drawn back toward the eyes, the
+    /// food passed their mouth and they took the bite (b62, #119: no trigger needed). The host's: the head's
+    /// collider is a ball with its middle over the mouth's spot (<see cref="MouthTries"/>), so an item brought in level
+    /// with the face stops on it outside the feed zone; from a little below the way is open (#112, #224).
+    /// </summary>
+    static Vector3 LowAhead(bool left, float ahead = 0.35f)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        return head + (left ? -right : right) * 0.15f + Vector3.down * 0.5f + forward * ahead;
+    }
+
+    /// <summary>How far ahead (m) <see cref="LowAhead"/> is at arm's length of the host: short of their chest.</summary>
+    const float OfferAhead = 0.2f;
 
     /// <summary>The food low at the holding side and a little back, out of a host's mouth zone on the walk in.</summary>
     IEnumerator CarryFoodBack(bool left)
@@ -4082,39 +4156,39 @@ internal sealed partial class SelfTestRunner
     const float MpSilentRest = 3f;
 
     /// <summary>How near (m) A's eye steps in to the host's mouth with an item that is no food: a bent arm's reach, the
-    /// bodies clear of each other. At <see cref="MpFeedStepIn"/> they touched, and the item caught on the host's hip,
-    /// shoulder or elbow on its way up (#112, #224: 0.25 to 0.83 m from the mouth in b60).</summary>
+    /// bodies clear of each other. At <see cref="MpFeedStepIn"/> they touched, and the item, brought up from the side, caught
+    /// on the host's hip, shoulder or elbow (#112, #224: 0.25 to 0.83 m from the mouth in b60).</summary>
     const float MpOfferEye = 0.6f;
 
-    /// <summary>Holds the item up beside A's own face, at the host's mouth height and pointed at it, as a player does
-    /// before offering something: from there it goes to the mouth level, over the host's arms, never up past their body.</summary>
-    IEnumerator RaiseToOffer(bool left, Character host)
+    /// <summary>Holds the item low ahead (<see cref="LowAhead"/>) and pointed at the host, as food held ahead is carried,
+    /// and steps up to them with it: from there it goes up to the mouth from under the chin.</summary>
+    IEnumerator OfferFromBelow(bool left, Character host)
     {
         HeadFrame(out var head, out _, out _);
         var mouth = VRRig.Instance.Origin.InverseTransformPoint(HostPart(host, BodypartType.Head));
         HoldTurn(left, HandLook(Flat(mouth - head), Vector3.up));
-        return MoveTrack(left, OfferFrom(left, mouth), 0.5f);
+        yield return MoveTrack(left, LowAhead(left, OfferAhead), 0.5f);
+        // Round what stands between the two: the bounded steps in alone stalled 0.98 and 1.17 m off (b62, r2). Not to where
+        // the bodies meet, or the walk takes the host for something to go round.
+        yield return MpWalkAround(HostCenter, 0.8f, 5f, 2);
+        Face(HostPart(host, BodypartType.Head));
     }
 
-    /// <summary>Where <see cref="RaiseToOffer"/> holds the hand (tracking space): 0.3 m to its side of the eye and a
-    /// little behind it, within 0.25 m of the eye's height.</summary>
-    static Vector3 OfferFrom(bool left, Vector3 mouth)
-    {
-        HeadFrame(out var head, out var forward, out var right);
-        return head
-            + (left ? -right : right) * 0.3f
-            - forward * 0.2f
-            + Vector3.up * Mathf.Clamp(mouth.y - head.y, -0.25f, 0.25f);
-    }
+    /// <summary>How near (m) the item's place on the controller goes to the mouth's spot: there the hand stops, about where
+    /// the host's head stops the item too (<see cref="MouthTries"/>). Aimed on to the item's middle, a dagger's blade went
+    /// through their head and their body threw it off (#224).</summary>
+    const float MpOfferStop = 0.15f;
 
-    /// <summary>One frame of an item offered at <paramref name="mouth"/>: the item, not the hand, on the moving mouth, as
-    /// feed does (MP run 24: chasing the gap kept a Frisbee at the mouth 0.4 s in all), or back beside A's face while
-    /// <paramref name="tries"/> draws back.</summary>
-    void OfferStep(bool left, in HeldGrip grip, Vector3 mouth, MouthTries tries)
+    /// <summary>One frame of an item offered at <paramref name="mouth"/>: the item, not the hand, to the moving mouth, as
+    /// feed does (MP run 24: chasing the gap kept a Frisbee at the mouth 0.4 s in all), at rest once its place on the
+    /// controller (<paramref name="place"/>) is there, or back down while <paramref name="tries"/> draws back.</summary>
+    void OfferStep(bool left, in HeldGrip grip, Vector3 mouth, float place, MouthTries tries)
     {
+        if (!tries.Back && place <= MpOfferStop)
+            return;
         var rig = VRRig.Instance;
         var goal = tries.Back
-            ? OfferFrom(left, rig.Origin.InverseTransformPoint(mouth))
+            ? LowAhead(left, OfferAhead)
             : VRInput.HeadPosition
                 + Vector3.ClampMagnitude(
                     rig.Origin.InverseTransformPoint(
@@ -4141,6 +4215,11 @@ internal sealed partial class SelfTestRunner
         return eye + Vector3.ClampMagnitude(world - eye, MaxHandFromEye * 0.97f);
     }
 
+    /// <summary>How near (m, level) a step in aims A's middle to the host's. The bodies meet at about 0.75 m (no closer in
+    /// any of b62's twenty feed checkpoints), where a walk to 0.65 m with its 0.1 m stop ends. Aimed at 0.35 m, inside the host, the walk slid A round them to get there:
+    /// in r2 A turned a full circle and ended with its eye 0.98 and 1.17 m from the mouth, farther than it began.</summary>
+    const float MpBodiesMeet = 0.65f;
+
     /// <summary>How close (m) the feed steps step in to the host's mouth from A's eye: from <see cref="MpFeedHold"/>
     /// the capped hand left the held item about 0.3 m short of the mouth (MP run 35).</summary>
     const float MpFeedStepIn = 0.4f;
@@ -4154,7 +4233,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>Steps in (up to three bounded steps) until the host's mouth is within <paramref name="eyeStep"/> of A's
     /// eye and the hand that puts the held item on it (the item's offset from the controller taken off the mouth) is
     /// within <see cref="MpFeedHold"/>, so the item is held out on a bent arm rather than at full stretch.</summary>
-    /// <param name="eyeStep">How near (m) A's eye goes.</param>
+    /// <param name="eyeStep">How near (m) A's eye goes, as far as the bodies let it (<see cref="MpBodiesMeet"/>).</param>
     IEnumerator MpStepToMouth(Character host, float eyeStep = MpFeedStepIn)
     {
         var c = Character.localCharacter;
@@ -4183,7 +4262,8 @@ internal sealed partial class SelfTestRunner
             float step = over + 0.1f;
             var to =
                 c.Center
-                + toward.normalized * Mathf.Min(step, Mathf.Max(0f, toward.magnitude - 0.35f));
+                + toward.normalized
+                    * Mathf.Min(step, Mathf.Max(0f, toward.magnitude - MpBodiesMeet));
             yield return MpWalkBounded(() => to, 0.1f, 3f);
             Face(mouth);
             yield return Wait(0.3f);
@@ -5018,7 +5098,7 @@ internal sealed partial class SelfTestRunner
         // The hand keeps its turn from here through the hold: re-aimed from the head every frame, the turn moved the
         // item's offset, which moved the aim, which turned the hand again (MP run 17: the hand swung 0.15 m every other
         // frame).
-        yield return RaiseToOffer(left, host);
+        yield return OfferFromBelow(left, host);
         // The item's place on the controller, read once: read every frame it fed the weld's lag back into the aim (MP run
         // 25: the hand jumped 0.9 m as the weld let go and rejoined, and the item left the mouth).
         yield return HoldingHandSettled();
@@ -5120,7 +5200,7 @@ internal sealed partial class SelfTestRunner
                     : standsFor;
             if (driver != null && driver.ReachGap(left, out float shortNow))
                 shortMax = Mathf.Max(shortMax, shortNow);
-            OfferStep(left, grip, Mouth(), tries);
+            OfferStep(left, grip, Mouth(), Social.SocialHands.FeedPlaceGap(item, Mouth()), tries);
             if (
                 dwellMark >= 0f
                 && CueLog.Capture.Buzzed(left, DenyReason.CantUse, dwellMark, out _)
@@ -5660,10 +5740,14 @@ internal sealed partial class SelfTestRunner
                 Fail("setup failed: " + spawnNote);
                 yield break;
             }
-            // B's copy of the room item arrives over the network before B can find it.
+            // B's copy of the room item arrives over the network before B can find it, and can take longer: asked twice.
             yield return Wait(0.5f);
+            yield return Ask(MpRequest.WearPack, optional: true);
+            if (AskFailed)
+                yield return Wait(1.5f);
         }
-        yield return Ask(MpRequest.WearPack);
+        if (!MpAHosts || AskFailed)
+            yield return Ask(MpRequest.WearPack);
         if (AskFailed)
             yield break;
         yield return WaitFor(() => host == null || SocialHands.WearsPack(host), 3f);
@@ -5711,20 +5795,26 @@ internal sealed partial class SelfTestRunner
         // From the view Face just turned, not c.data.lookDirection: the character's look takes it up a frame or more
         // later, so the side came from the walk's heading and the turn went back toward the pack's facing (MP run 17:
         // about 123 deg off after facing the pack, 3 deg after turning 120 deg the wrong way).
-        float side = Vector3.SignedAngle(
-            HelperFunctions.ZeroY(visuals.transform.forward),
-            HelperFunctions.ZeroY(VRRig.Instance.Head.forward),
-            Vector3.up
-        );
-        float turn = side >= 0f ? 1f : -1f;
+        float Side() =>
+            Vector3.SignedAngle(
+                HelperFunctions.ZeroY(visuals.transform.forward),
+                HelperFunctions.ZeroY(VRRig.Instance.Head.forward),
+                Vector3.up
+            );
         // Turning right puts the pack on the left.
-        bool left = turn > 0f;
+        float side = Side();
+        bool left = side >= 0f;
         // MP run 13: the spot behind left the pack 0.06 m past reach (vr.330); step in before turning away.
         yield return StepInToReach(
             left,
             () => visuals.transform.position,
             () => visuals.transform.position
         );
+        // Read again: a step in can cross behind the pack, and turned by the side read before it the look came back toward
+        // the pack's facing (b62: 96 and 69 degrees off it, 173 and 147 expected).
+        side = Side();
+        left = side >= 0f;
+        float turn = left ? 1f : -1f;
         VRRig.Instance.RotateYaw(turn * MpPackBodyTurn);
         var hands = applyHands;
         var neck = Quaternion.Euler(0f, turn * MpPackNeckTurn, 0f);
@@ -6560,6 +6650,11 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         Character.PassOut();
+        // PassOut's hunger is what keeps a player down: with the statuses under 1 the game wakes them after 3 s
+        // (Character.HandlePassedOut, Character.cs:577), and a campfire's or a food's no-hunger effect refuses it
+        // (CharacterAfflictions.cs:753; b62, r2: A was up again before B looked).
+        if (c.refs.afflictions.statusSum < 1f)
+            c.refs.afflictions.SetStatus(CharacterAfflictions.STATUSTYPE.Hunger, 1f);
         yield return Until(() => c.data.fullyPassedOut, 8f, "A never fully passed out");
         if (!stepOk)
             yield break;

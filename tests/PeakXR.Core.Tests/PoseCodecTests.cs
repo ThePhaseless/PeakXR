@@ -542,9 +542,10 @@ public class PosePackHandTests
     public void TheLongestPacketFitsTheReceiveLimit()
     {
         Assert.True(PoseCodec.MaxEncodedSize <= PoseCodec.MaxPacketSize);
-        Assert.Equal(57, PoseCodec.MaxEncodedSize);
+        Assert.Equal(59, PoseCodec.MaxEncodedSize);
         var p = Pose(true, 1);
         p.GripChoice = 1;
+        p.HasBend = true;
         p.HasGaze = true;
         p.Gaze = new Vector2(0.2f, -0.1f);
         Assert.Equal(PoseCodec.MaxEncodedSize, Encoded(p).Length);
@@ -685,7 +686,8 @@ public class PoseGripChoiceTests
                 + PoseCodec.AimSize
                 + PoseCodec.GripSize
                 + PoseCodec.PackSize
-                + PoseCodec.GazeSize,
+                + PoseCodec.GazeSize
+                + PoseCodec.BendSize,
             PoseCodec.MaxEncodedSize
         );
         Assert.True(PoseCodec.MaxEncodedSize <= PoseCodec.MaxPacketSize);
@@ -693,6 +695,7 @@ public class PoseGripChoiceTests
         p.PackHand = 2;
         p.HasGaze = true;
         p.Gaze = new Vector2(0.1f, 0.1f);
+        p.HasBend = true;
         p.Flags |= PoseFlags.Head | PoseFlags.Fingers;
         Assert.Equal(PoseCodec.MaxEncodedSize, Encode(p).Len);
     }
@@ -1013,5 +1016,127 @@ public class PoseGazeTests
         Assert.True(PoseCodec.Decode(d, d.Length, out var r));
         Assert.True(r.HasGaze);
         Assert.Equal(Vector2.Zero, r.Gaze);
+    }
+}
+
+/// <summary>Extension bits 5 and 6, the sender's own bend (#346), against the decoders of older builds.</summary>
+public class PoseBendTests
+{
+    static PosePacket Hands(bool aim, sbyte grip, byte pack, Vector2? gaze, Vector2? bend) =>
+        new()
+        {
+            Flags = PoseFlags.LeftHand | PoseFlags.RightHand | PoseFlags.VrActive,
+            Sequence = 12,
+            LeftHandRotation = Quaternion.Identity,
+            RightHandRotation = Quaternion.Identity,
+            HasAim = aim,
+            LeftAimInGrip = Quaternion.Identity,
+            RightAimInGrip = Quaternion.Identity,
+            GripChoice = grip,
+            PackHand = pack,
+            HasGaze = gaze.HasValue,
+            Gaze = gaze ?? Vector2.Zero,
+            HasBend = bend.HasValue,
+            Bend = bend ?? Vector2.Zero,
+        };
+
+    static int Parts => PoseCodec.SizeFor(Hands(false, 0, 0, null, null).Flags);
+
+    static byte[] Encoded(in PosePacket p)
+    {
+        var buf = new byte[PoseCodec.MaxEncodedSize];
+        int len = PoseCodec.Encode(p, buf);
+        Assert.NotEqual(0, len);
+        Array.Resize(ref buf, len);
+        return buf;
+    }
+
+    [Theory]
+    [InlineData(false, 0, 0, false)]
+    [InlineData(true, 0, 0, true)]
+    [InlineData(false, -5, 2, true)]
+    [InlineData(true, 7, 1, false)]
+    public void Bend_RoundTripsBesideAnyExtension(bool aim, sbyte grip, byte pack, bool gaze)
+    {
+        Vector2? look = gaze ? new Vector2(0.2f, -0.1f) : null;
+        var d = Encoded(Hands(aim, grip, pack, look, new Vector2(-3.4f, 11.8f)));
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.True(r.HasBend);
+        TestUtil.Near(-3.4f, r.Bend.X, PoseCodec.BendUnit / 2f + 1e-3f);
+        TestUtil.Near(11.8f, r.Bend.Y, PoseCodec.BendUnit / 2f + 1e-3f);
+        Assert.Equal(aim, r.HasAim);
+        Assert.Equal(grip, r.GripChoice);
+        Assert.Equal(pack, r.PackHand);
+        Assert.Equal(gaze, r.HasGaze);
+    }
+
+    [Fact]
+    public void AnUprightPlayerSaysSo_AndAnOlderBuildSaysNothing()
+    {
+        var upright = Encoded(Hands(false, 0, 0, null, Vector2.Zero));
+        Assert.True(PoseCodec.Decode(upright, upright.Length, out var r));
+        Assert.True(r.HasBend);
+        Assert.Equal(Vector2.Zero, r.Bend);
+
+        var older = Encoded(Hands(true, 3, 1, new Vector2(0.1f, 0f), null));
+        Assert.True(PoseCodec.Decode(older, older.Length, out r));
+        Assert.False(r.HasBend);
+    }
+
+    [Fact]
+    public void OlderDecoders_FindEverythingWhereItWas()
+    {
+        var gaze = new Vector2(0.2f, 0.1f);
+        var without = Encoded(Hands(true, -9, 2, gaze, null));
+        var with = Encoded(Hands(true, -9, 2, gaze, new Vector2(12f, 4f)));
+        Assert.Equal(without.Length + PoseCodec.BendSize, with.Length);
+        Assert.Equal(without.AsSpan(0, Parts).ToArray(), with.AsSpan(0, Parts).ToArray());
+        Assert.Equal(
+            without.AsSpan(Parts + 1).ToArray(),
+            with.AsSpan(Parts + 1, without.Length - Parts - 1).ToArray()
+        );
+        // A released decoder reads an aim from bit 0 and nine trailing bytes: everything else together stays under.
+        Assert.True(
+            Encoded(Hands(false, -9, 2, gaze, new Vector2(12f, 4f))).Length - Parts
+                < PoseCodec.AimSize
+        );
+        Assert.True(PoseCodec.MaxEncodedSize <= PoseCodec.MaxPacketSize);
+    }
+
+    [Fact]
+    public void BendBytesCutShort_GiveNoBend_AndKeepTheGaze()
+    {
+        var d = Encoded(Hands(true, 3, 1, new Vector2(0.2f, 0.2f), new Vector2(5f, 5f)));
+        for (int cut = 1; cut <= 2; cut++)
+        {
+            Assert.True(PoseCodec.Decode(d, d.Length - cut, out var r));
+            Assert.False(r.HasBend);
+            Assert.True(r.HasGaze);
+        }
+    }
+
+    [Theory]
+    [InlineData(0x7F, 0x7F)]
+    [InlineData(0x80, 0x80)]
+    public void HostileBytes_BendNoFurtherThanABodyCan(byte x, byte y)
+    {
+        var d = Encoded(Hands(false, 0, 0, null, Vector2.Zero));
+        d[Parts + 1] = x;
+        d[Parts + 2] = y;
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.True(r.Bend.Length() <= BodyLean.MaxForwardDeg + 1e-3f, $"got {r.Bend}");
+    }
+
+    [Fact]
+    public void Lerp_BlendsTheBend_AndDiffersSeesIt()
+    {
+        var a = Hands(false, 0, 0, null, Vector2.Zero);
+        var b = Hands(false, 0, 0, null, new Vector2(12f, 0f));
+        TestUtil.Near(3f, PoseBlend.Lerp(a, b, 0.25f).Bend.X, 1e-4f);
+        Assert.True(PoseBlend.Differs(a, b, 0.005f, 1f, 0.02f));
+        Assert.False(
+            PoseBlend.Differs(a, Hands(false, 0, 0, null, new Vector2(0.5f, 0f)), 0.005f, 1f, 0.02f)
+        );
+        Assert.True(PoseBlend.Differs(a, Hands(false, 0, 0, null, null), 0.005f, 1f, 0.02f));
     }
 }

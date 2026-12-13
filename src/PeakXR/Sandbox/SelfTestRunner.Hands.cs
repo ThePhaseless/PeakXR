@@ -747,6 +747,9 @@ internal sealed partial class SelfTestRunner
         return toMouth.magnitude <= reach;
     }
 
+    /// <summary>The eater's own status before and after the last <see cref="EatHeld"/> (x, z).</summary>
+    Vector3 eatenHunger;
+
     /// <summary>The body of vr.12 for the item already in hand (also the mp test's <c>eat</c>).</summary>
     IEnumerator EatHeld()
     {
@@ -816,6 +819,7 @@ internal sealed partial class SelfTestRunner
         }
         yield return Wait(0.5f);
         float after = afflictions.GetCurrentStatus(status);
+        eatenHunger = new Vector3(before, 0f, after);
         if (god)
             SandboxActions.SetGodMode(true);
         float moved = (after - before) * Mathf.Sign(change);

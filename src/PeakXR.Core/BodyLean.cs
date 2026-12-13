@@ -93,6 +93,54 @@ public static class BodyLean
     }
 
     /// <summary>
+    /// A bend as the wire carries it (<see cref="PosePacket.Bend"/>): degrees of <paramref name="swing"/> about the level right (x,
+    /// positive bends forward) and about the level forward (y, positive bends left) of a body facing
+    /// <paramref name="forward"/>. A sideways bend of a head that stands ahead of its spine also turns the chest a little
+    /// about the vertical (a degree or two in a 12 degree bend); that turn is left out. Zero without a level forward.
+    /// </summary>
+    public static Vector2 ToBend(Quaternion swing, Vector3 forward)
+    {
+        if (!Level(forward, out var f, out var r))
+            return Vector2.Zero;
+        var q = swing.W < 0f ? -swing : swing;
+        var v = new Vector3(q.X, q.Y, q.Z);
+        float sin = v.Length();
+        if (!(sin > 1e-6f))
+            return Vector2.Zero;
+        var turn = v * (2f * MathF.Atan2(sin, q.W) * Rad2Deg / sin);
+        return ClampBend(new Vector2(Vector3.Dot(turn, r), Vector3.Dot(turn, f)));
+    }
+
+    /// <summary>The world rotation of a bend (<see cref="ToBend"/>) for a body facing <paramref name="forward"/>.</summary>
+    public static Quaternion FromBend(Vector2 bend, Vector3 forward)
+    {
+        bend = ClampBend(bend);
+        float deg = bend.Length();
+        if (deg < 1e-4f || !Level(forward, out var f, out var r))
+            return Quaternion.Identity;
+        return Quaternion.CreateFromAxisAngle((r * bend.X + f * bend.Y) / deg, deg * Deg2Rad);
+    }
+
+    /// <summary>A bend off the network, kept within the deepest one a body makes (<see cref="MaxForwardDeg"/>); none for a
+    /// value that is not finite.</summary>
+    public static Vector2 ClampBend(Vector2 bend)
+    {
+        float len = bend.Length();
+        if (!float.IsFinite(len))
+            return Vector2.Zero;
+        return len > MaxForwardDeg ? bend * (MaxForwardDeg / len) : bend;
+    }
+
+    static bool Level(Vector3 forward, out Vector3 f, out Vector3 r)
+    {
+        f = new Vector3(forward.X, 0f, forward.Z);
+        float len = f.Length();
+        f = len > 1e-4f ? f / len : Vector3.Zero;
+        r = Vector3.Cross(Vector3.UnitY, f);
+        return len > 1e-4f;
+    }
+
+    /// <summary>
     /// What the lean's target stands back by under a chest twist of <paramref name="degrees"/> (level x, z): against
     /// the swing of the <paramref name="neck"/> point (the eyes less the neck offset) round the vertical through the
     /// spine joint <paramref name="pivot"/>. The scout's neck point stands 0.24 m ahead

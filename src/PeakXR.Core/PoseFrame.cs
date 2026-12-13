@@ -138,6 +138,8 @@ public static class PoseBlend
             p.LeftFingers = a.LeftFingers;
             p.RightFingers = a.RightFingers;
         }
+        if (a.HasBend && b.HasBend)
+            p.Bend = Vector2.Lerp(a.Bend, b.Bend, t);
         return p;
     }
 
@@ -173,7 +175,7 @@ public static class PoseBlend
     /// <summary>
     /// True when <paramref name="b"/> differs from <paramref name="a"/> enough to be worth sending:
     /// different flags, chosen grip or pack hand, a present part moved more than <paramref name="posEps"/> metres or
-    /// turned more than <paramref name="rotEpsDeg"/> degrees, or a finger curl changed more than
+    /// turned more than <paramref name="rotEpsDeg"/> degrees, the body bent by more than that, or a finger curl changed more than
     /// <paramref name="fingerEps"/>.
     /// </summary>
     /// <param name="gazeEps">Eye gaze change (head-local units) worth sending, or a gaze appearing or going; the default,
@@ -193,6 +195,8 @@ public static class PoseBlend
             float.IsFinite(gazeEps)
             && (a.HasGaze != b.HasGaze || (a.HasGaze && Vector2.Distance(a.Gaze, b.Gaze) > gazeEps))
         )
+            return true;
+        if (a.HasBend != b.HasBend || (a.HasBend && Vector2.Distance(a.Bend, b.Bend) > rotEpsDeg))
             return true;
         float minDot = MathF.Cos(rotEpsDeg * 0.5f * UnityQuat.Deg2Rad);
         float posEpsSq = posEps * posEps;

@@ -86,7 +86,7 @@ public partial class AvatarPoseDriver : MonoBehaviour
             return;
         // A worn rocket's ride lets the arms go to the game's hold, so the body stands as flat play's does (#250).
         bool vr = (c.IsLocal ? PeakXR.VR.VRSession.Active : HasFreshPose) && !RocketRide(c);
-        var idle = Rig.CameraPatches.AnimIdle;
+        var idle = AvatarPatches.AnimIdle;
         if (idle == null)
         {
             if (vr && !idleMissingLogged)

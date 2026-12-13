@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using PeakXR.Core;
 using PeakXR.Rig;
@@ -180,47 +181,92 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- moving A
 
+    /// <summary>How near (m) a route passes another player: two bodies and an arm.</summary>
+    const float MpPlayerRoom = 0.9f;
+
+    /// <summary>How often <see cref="MpWalkPlanned"/> plans: once, and again after each place the body stuck at.</summary>
+    const int MpRoutePlans = 4;
+
     /// <summary>
     /// <see cref="MpWalkAround"/> along a planned route (<see cref="GridWalk"/>) on the airport's level floor. The chess
     /// set between the spawn and the kiosk stopped three of b60's seven walks: the detours judge one heading at a time and
-    /// went in between the pieces (#96). What the route leaves, or a walk with no route, is
-    /// <see cref="MpWalkAround"/>'s.
+    /// went in between the pieces (#96). The route keeps off the other players too, whom <see cref="RoomForBody"/> leaves
+    /// out: in b62 its first corner was the host's own spot, A was pushed off the line and stood against something the
+    /// plan had gone round for 130 s. Where the body sticks, that place is shut and the route is planned again from there.
+    /// What the route leaves, or a walk with no route, is <see cref="MpWalkAround"/>'s.
     /// </summary>
     IEnumerator MpWalkPlanned(Func<Vector3> target, float stop, float seconds, int detours = 3)
     {
         var c = Character.localCharacter;
-        if (Terrain(c.Center, Vector3.down, 3f, out var floor))
+        var shut = new List<System.Numerics.Vector2>();
+        bool stuck = true;
+        for (int plan = 0; plan < MpRoutePlans && stuck; plan++)
         {
-            float y = floor.point.y;
-            var goal = target();
-            var route = GridWalk.Route(
-                new System.Numerics.Vector2(c.Center.x, c.Center.z),
-                new System.Numerics.Vector2(goal.x, goal.z),
-                // A stand 0.45 m off a face leaves a body 0.1 m of room: the last steps are the plain walk's.
-                Mathf.Max(stop, 0.4f),
-                0.3f,
-                40000,
-                p =>
-                    Terrain(new Vector3(p.X, y + 1f, p.Y), Vector3.down, 1.5f, out var on)
-                    && on.point.y < y + 0.5f
-                    && RoomForBody(on.point)
-            );
-            Plugin.Log.LogInfo(
-                F(
-                    $"[mptest] route from {c.Center:F1} to {goal:F1}: {(route == null ? "none" : string.Join(" ", route.Select(p => F($"({p.X:0.0}, {p.Y:0.0})"))))}"
-                )
-            );
-            foreach (var p in route ?? Array.Empty<System.Numerics.Vector2>())
+            if (!Terrain(c.Center, Vector3.down, 3f, out var floor))
+                break;
+            var route = PlanRoute(c, target(), floor.point.y, stop, shut);
+            if (route == null)
+                break;
+            stuck = false;
+            foreach (var p in route)
             {
                 var leg = new Vector3(p.X, c.Center.y, p.Y);
                 // A leg's own time at half the walking speed, so a blocked one gives up.
                 yield return MpWalkBounded(() => leg, 0.3f, 4f + FlatDistance(c.Center, leg));
-                if (FlatDistance(c.Center, leg) > 1f)
-                    break;
+                stuck = FlatDistance(c.Center, leg) > 1f;
+                if (!stuck)
+                    continue;
+                var block = c.Center + Flat(leg - c.Center) * 0.5f;
+                shut.Add(new System.Numerics.Vector2(block.x, block.z));
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[mptest] the walk stuck at {c.Center:F1}, short of {leg:F1}: that place is shut"
+                    )
+                );
+                break;
             }
         }
         if (FlatDistance(c.Center, target()) > stop)
             yield return MpWalkAround(target, stop, seconds, detours);
+    }
+
+    /// <summary>The route of <see cref="MpWalkPlanned"/> from where <paramref name="c"/> stands now, off every other player
+    /// and off the places in <paramref name="shut"/>; null with none. Logged.</summary>
+    static IReadOnlyList<System.Numerics.Vector2> PlanRoute(
+        Character c,
+        Vector3 goal,
+        float floorY,
+        float stop,
+        List<System.Numerics.Vector2> shut
+    )
+    {
+        var from = new System.Numerics.Vector2(c.Center.x, c.Center.z);
+        var players = new List<System.Numerics.Vector2>();
+        foreach (var other in Character.AllCharacters)
+        {
+            if (other != null && other != c && other.gameObject.activeInHierarchy)
+                players.Add(new System.Numerics.Vector2(other.Center.x, other.Center.z));
+        }
+        var route = GridWalk.Route(
+            from,
+            new System.Numerics.Vector2(goal.x, goal.z),
+            // A stand 0.45 m off a face leaves a body 0.1 m of room: the last steps are the plain walk's.
+            Mathf.Max(stop, 0.4f),
+            0.3f,
+            40000,
+            p =>
+                players.TrueForAll(o => GridWalk.Passes(p, from, o, MpPlayerRoom))
+                && shut.TrueForAll(o => GridWalk.Passes(p, from, o, 0.6f))
+                && Terrain(new Vector3(p.X, floorY + 1f, p.Y), Vector3.down, 1.5f, out var on)
+                && on.point.y < floorY + 0.5f
+                && RoomForBody(on.point)
+        );
+        Plugin.Log.LogInfo(
+            F(
+                $"[mptest] route from {c.Center:F1} to {goal:F1}, {players.Count} other player(s), {shut.Count} place(s) shut: {(route == null ? "none" : string.Join(" ", route.Select(p => F($"({p.X:0.0}, {p.Y:0.0})"))))}"
+            )
+        );
+        return route;
     }
 
     /// <summary>

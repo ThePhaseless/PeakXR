@@ -39,8 +39,8 @@ namespace PeakXR.Net;
 /// <see cref="PoseRate.RideRate"/> while <see cref="RideView"/> is set; older builds keep getting event 151.
 ///
 /// Packet size and bandwidth: the payload is a <see cref="PoseCodec"/> blob, 44 bytes with head, both
-/// hands and fingers (4 header + 3 x 10 pose + 10 fingers), up to 57 with the trailing extension (flags byte, aim 8,
-/// grip 1, pack hand 1, eye gaze 2; <see cref="PoseCodec.MaxEncodedSize"/>). The eye gaze (extension bits 3 and 4, a
+/// hands and fingers (4 header + 3 x 10 pose + 10 fingers), up to 59 with the trailing extension (flags byte, aim 8,
+/// grip 1, pack hand 1, eye gaze 2, bend 2; <see cref="PoseCodec.MaxEncodedSize"/>). The eye gaze (extension bits 3 and 4, a
 /// clamped head-relative direction and nothing else) goes only while a peer announced <see cref="Handshake.GazeBit"/>,
 /// which this client does while <c>avatar.eyes</c> is Active, and only with <see cref="NetPoseFeature.SendEyeGaze"/>
 /// on. The ride adds the blob plus about 3 bytes of byte[] type tag and length to the character update every tick
@@ -453,6 +453,9 @@ internal sealed class NetPoseSync
             );
         // The aim offsets only matter to a held barrel: sent while something is in hand.
         world.HasAim &= character.data.currentItem != null;
+        // The bend as this avatar makes it: the twist's share, the gates and the fades are known only here (#346).
+        world.HasBend = true;
+        world.Bend = localDriver.Bend;
         // So is the chosen grip.
         if (character.data.currentItem == null)
             world.GripChoice = 0;
@@ -467,7 +470,7 @@ internal sealed class NetPoseSync
             ? Rig.RigDriver.BodyHeading(character, look)
             : localDriver.PoseHeading;
         local = PoseFrame.ToLocal(world, frame, look, heading);
-        return true;
+        return RemotePoseStream.Plausible(local);
     }
 
     static PosePacket FromAvatarPose(in AvatarPose pose)
@@ -737,6 +740,7 @@ internal sealed class NetPoseSync
             RightAimInGrip = p.RightAimInGrip.U(),
             GripChoice = p.GripChoice,
             PackHand = p.PackHand,
+            Bend = p.HasBend ? p.Bend : null,
         };
 
     /// <summary>

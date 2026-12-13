@@ -45,4 +45,8 @@ public struct AvatarPose
     /// <summary>The worn pack is carried in a hand beside the held item (#257): 0 none, 1 left, 2 right. Modded peers
     /// draw it there (<c>PackPeerView</c>); vanilla peers keep seeing it worn.</summary>
     public byte PackHand;
+
+    /// <summary>How far a peer's own avatar bends (<see cref="BodyLean.ToBend"/>): a copy takes it as it is instead of
+    /// judging a lean from the head again (#346). Null on the local pose and from a build that does not send it.</summary>
+    public System.Numerics.Vector2? Bend;
 }

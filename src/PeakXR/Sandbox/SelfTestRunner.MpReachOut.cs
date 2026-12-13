@@ -782,12 +782,16 @@ internal sealed partial class SelfTestRunner
             $"lip at ({stand.x:0.00}, {stand.y:0.00}, {stand.z:0.00}) on {ledgeGround}, {FlatDistance(from, stand):0.0} m from A: {LipNote(stand, outward)}"
         );
         Note(lip);
+        // Turned before the warp, not after: the body turns about the eyes, 0.25 m ahead of its mass centre, so a turn at
+        // the lip carried A 0.4 m off the spot the warp had put it on (b62, 113 degrees, 0.42 m: pivot-drift). vr.420b's
+        // turn from the beach spawn happened to be small.
+        Face(VRRig.Instance.Head.position + outward * 3f);
+        yield return Wait(0.5f);
+        yield return WaitStanceQuiet();
         var target = CentreOver(c, behind + Vector3.up * 0.1f);
         yield return MpWarp(c, target, "the " + lip);
         if (!stepOk || stepSkip != null)
             yield break;
-        Face(stand + outward * 3f);
-        yield return Wait(0.5f);
         float atLip = FlatDistance(c.Center, behind);
         // On the lip's own ground too: the torso stands about 1 m over the feet, so well above that is A on something
         // higher next to it, under it A at the face's foot.
