@@ -869,15 +869,19 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>The farther tracked hand target from the hip the pose was built on (the live hip before any pose).</summary>
+    /// <summary>The farther tracked hand of the pose from the hip the pose was built on (the live hip before any pose).
+    /// The pose's own hands, not <see cref="AvatarPoseDriver.HandTarget(bool, out Vector3)"/>: that adds the last tick's
+    /// reach shift, and the tick between the warp's move and the next pose reads it against the body already moved, so
+    /// above 50 fps it stood 1.6-6.6 m off with each hand of the pose 1.0 m from its hip (b65).</summary>
     static float TargetFromHip(AvatarPoseDriver driver, Bodypart hip)
     {
         var builtOn = driver.PoseHip ?? hip.Rig.position;
+        var pose = driver.Pose;
         float most = 0f;
-        if (driver.HandTarget(true, out var left))
-            most = Vector3.Distance(left, builtOn);
-        if (driver.HandTarget(false, out var right))
-            most = Mathf.Max(most, Vector3.Distance(right, builtOn));
+        if (pose.HasLeftHand)
+            most = Vector3.Distance(pose.LeftHandPosition, builtOn);
+        if (pose.HasRightHand)
+            most = Mathf.Max(most, Vector3.Distance(pose.RightHandPosition, builtOn));
         return most;
     }
 
