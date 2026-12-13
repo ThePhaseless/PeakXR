@@ -421,7 +421,8 @@ internal static class Affordance
         bool keep = false
     )
     {
-        // A refusal on show at this hand keeps it; the caller tells again later (false: not shown).
+        // A refusal on show at this hand, or one just felt there, keeps it. False: not shown, so a caller whose notice
+        // must not be lost tells again.
         if (
             !Enabled
             || (CueBudget.HapticOnly(reason) && !keep)

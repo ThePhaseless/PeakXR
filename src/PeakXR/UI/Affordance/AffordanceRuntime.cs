@@ -141,6 +141,13 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// pattern (SLIP, ALARM pair) is recorded once by Affordance instead.</summary>
     private readonly bool[] refusalBuzz = new bool[2];
 
+    /// <summary>Per hand (0 left): when its last refusal buzz began (unscaled time).</summary>
+    private readonly float[] feltAt = { float.NegativeInfinity, float.NegativeInfinity };
+
+    /// <summary>How long after a refusal's buzz began a notice at that hand waits, seconds: the 0.17 s pattern, then time
+    /// enough that a ring is not taken for its reason.</summary>
+    private const float FeltSeconds = 0.5f;
+
     /// <summary>One refusal cue per hand (0 left, 1 right): a refusal on one hand never replaces the other's, so a
     /// cue for both hands at once (a slide, the feet) or a free hand's refusal right after keeps both drawn
     /// (VR run 33).</summary>
@@ -243,12 +250,16 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     }
 
     /// <summary>A refusal (not a notice) is still on show at this hand: what the player just tried and why it failed
-    /// outranks a notice, which waits instead of replacing it (vr.47: a MicAlwaysOn notice took the hand's cue).</summary>
+    /// outranks a notice, which waits instead of replacing it (vr.47: a MicAlwaysOn notice took the hand's cue). So is
+    /// one that is only felt, for <see cref="FeltSeconds"/>: a ring that soon reads as its reason (vr.101: a thorn's
+    /// Stuck buzz with the hand near the mouth showed "Mic is always on" 0.07 s in).</summary>
     public static bool RefusalShowing(bool left)
     {
         var self = instance;
         if (self == null)
             return false;
+        if (Time.unscaledTime - self.feltAt[left ? 0 : 1] < FeltSeconds)
+            return true;
         var d = self.denials[left ? 0 : 1];
         return d.Reason != DenyReason.None
             && !d.Notice
@@ -584,8 +595,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             instance.StartPattern(left, pattern, Time.unscaledTime, refusal: false, first: 1);
     }
 
-    private void StartBuzz(bool left, DenyReason reason, float now) =>
+    private void StartBuzz(bool left, DenyReason reason, float now)
+    {
+        feltAt[left ? 0 : 1] = now;
         StartPattern(left, DenyHaptics.For(reason), now, refusal: true, first: 0);
+    }
 
     private void StartPattern(bool left, HapticPulse[] pattern, float now, bool refusal, int first)
     {
