@@ -13,6 +13,10 @@ namespace PeakXR.Sandbox;
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>The deepest stoop (m) vr.653 takes for a bend to the counter: the reds it is there for need 0.16-0.22.
+    /// A card slot that needs more sits too low to use standing.</summary>
+    const float KioskStoopMost = 0.35f;
+
     IEnumerator KioskWalkCardStep()
     {
         var kiosk = FindAnyObjectByType<AirportCheckInKiosk>();
@@ -44,12 +48,18 @@ internal sealed partial class SelfTestRunner
         yield return MpWalkPlanned(() => kiosk.transform.position, 1.6f, 15f, 6);
         string miss = null;
         int insertsBefore = PassCard.Instance.Inserts;
-        yield return BoardByHand(kiosk, s => miss = s);
+        yield return Sampled(BoardByHand(kiosk, s => miss = s), StoopWithCard);
         string walked = F(
             $"from seat 2's spawn at {from:F1}, walked {FlatDistance(from, c.Center):0.0} m"
         );
         if (miss != null)
             Fail(walked + ": " + miss);
+        else if (headDrop > KioskStoopMost)
+            Fail(
+                F(
+                    $"{walked}: the card only reached the kiosk with the head {headDrop:0.00} m down, past a bend to a counter ({KioskStoopMost:0.00} m)"
+                )
+            );
         // The count first: a loading flag left on reads as a start with no StartGame call at all.
         else if (SelfTestStartGamePatch.Calls != 1)
             Fail(F($"{walked}: StartGame reached {SelfTestStartGamePatch.Calls} times, not once"));
@@ -60,6 +70,19 @@ internal sealed partial class SelfTestRunner
                     + ": the card took no hand (laser pressed Start), so the card path did not run"
             );
         else
-            stepNote = walked + "; " + stepNote;
+            stepNote = F($"{walked}; {stepNote}; stooped {headDrop:0.00} m, {ScaleNote()}");
+    }
+
+    /// <summary>
+    /// One frame of the head stooping after the card hand (<see cref="StoopToFollow"/>), as a player bends to a counter
+    /// at the end of their arm. The walk cannot close that gap: in the reds at world scale 1.10 the body stood against
+    /// the kiosk with the eye 0.5 m to its side, the card hand 0.84-0.92 m out and 0.45-0.60 m under the eye (b62). The
+    /// reach limit stays a player's 1 m.
+    /// </summary>
+    void StoopWithCard()
+    {
+        var card = PassCard.Instance;
+        if (card != null && card.Hand >= 0)
+            StoopToFollow(card.Hand == 0);
     }
 }

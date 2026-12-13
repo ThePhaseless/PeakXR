@@ -41,6 +41,9 @@ public sealed class ViewHold
     private bool have;
     private float stillFor;
 
+    // The last update was a lean's (Lean), not the hold's.
+    private bool leaning;
+
     // The reach when the hold took over: the band widens by the reach's move since.
     private Vector3 reachHeld;
 
@@ -69,7 +72,9 @@ public sealed class ViewHold
     /// rides the body with the held offset kept whole (a release slid the view by the whole offset in 0.15 s on top of
     /// the lean: vr.45, 3.3 cm; bleeding it added its change to the view: 3.8 cm against 2.5 cm carried).
     /// A held offset never reaches the debt (rig.camera measures the head less it), so nothing walks it back. The engage
-    /// timer is kept, so a lean held still again is held at once.
+    /// timer is kept, so a lean held still again is held at once. A lean that starts on a held view starts from where
+    /// the hold kept it: carrying the last frame's offset handed the body's whole move of that one frame to the view
+    /// (vr.45c, b62: 2.5 mm as the torso went back under a nod).
     /// </summary>
     /// <param name="body">As for <see cref="Update(Vector3, Vector3, bool, float)"/>.</param>
     /// <param name="reach">As for <see cref="Update(Vector3, Vector3, bool, float)"/>: a restart here (after a
@@ -78,6 +83,15 @@ public sealed class ViewHold
     {
         if (!have || (body - output).LengthSquared() > SnapDistance * SnapDistance)
             return Update(body, reach, false, 0f);
+        if (!leaning && Holding)
+        {
+            off = output - body;
+            off.Y = 0f;
+            float len = off.Length();
+            if (len > Band)
+                off *= Band / len;
+        }
+        leaning = true;
         output = body + off;
         Offset = off.Length();
         return output;
@@ -109,6 +123,7 @@ public sealed class ViewHold
     /// <returns>Where the view goes.</returns>
     public Vector3 Update(Vector3 body, Vector3 reach, bool still, float dt)
     {
+        leaning = false;
         bool warp = have && (body - output).LengthSquared() > SnapDistance * SnapDistance;
         if (!have || warp)
         {

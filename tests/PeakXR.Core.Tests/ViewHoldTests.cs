@@ -552,6 +552,43 @@ public class ViewHoldTests
     }
 
     [Fact]
+    public void LeanStarting_TakesTheViewOverWhereTheHoldKeptIt()
+    {
+        // vr.45c (#318, b62): the body went back 2.5 mm on the frame a nod turned the hold into a lean, and the view
+        // stepped by all of it. The hold kept the view still up to that frame, so the lean starts from there.
+        var hold = new ViewHold();
+        for (float t = 0f; t < 1f; t += Dt)
+            hold.Update(Base, true, Dt);
+        var held = hold.Update(Base + new Vector3(0f, 0f, -0.002f), true, Dt);
+        var body = Base + new Vector3(0f, 0f, -0.0045f);
+        Assert.Equal(0f, Level(hold.Lean(body, Vector3.Zero) - held), 5);
+        // From there on it rides the body.
+        var on = body + new Vector3(0f, 0.01f, 0.02f);
+        Assert.Equal(0.02f, Level(hold.Lean(on, Vector3.Zero) - held), 5);
+    }
+
+    [Fact]
+    public void LeanStarting_PastTheBand_IsCarriedAlong()
+    {
+        var hold = new ViewHold();
+        for (float t = 0f; t < 1f; t += Dt)
+            hold.Update(Base, true, Dt);
+        var body = Base + new Vector3(0.2f, 0.1f, 0f);
+        var view = hold.Lean(body, Vector3.Zero);
+        Assert.Equal(ViewHold.Deadband, Level(view - body), 5);
+        Assert.Equal(body.Y, view.Y, 5);
+    }
+
+    [Fact]
+    public void LeanStarting_BeforeTheHoldEngaged_RidesTheBody()
+    {
+        var hold = new ViewHold();
+        hold.Update(Base, true, Dt);
+        var body = Base + new Vector3(0.004f, 0f, 0f);
+        Assert.Equal(body, hold.Lean(body, Vector3.Zero));
+    }
+
+    [Fact]
     public void FirstUpdate_StartsOnTheBody_AndDoesNotHoldUntilEngaged()
     {
         var hold = new ViewHold();

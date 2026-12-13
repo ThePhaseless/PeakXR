@@ -71,6 +71,12 @@ public static class ArmPoseJudge
     /// offline replay's rule).</summary>
     public const float WristFloorSlack = 5f;
 
+    /// <summary><see cref="WristFloorSlack"/> for a hand on a held item. At the hips the elbow stays clear of the body,
+    /// 6-13 degrees (median 9) off the best swivel in 40 runs of vr.501's <c>hips-R</c>; the least itself rose from 70
+    /// to 88 as the hand came 3 cm nearer the shoulder, and the one red read 95 over 88, as close to the best as any
+    /// green.</summary>
+    public const float HeldWristFloorSlack = 10f;
+
     /// <summary>
     /// The least wrist bend, degrees, any elbow swivel could give an arm of <paramref name="upper"/> and
     /// <paramref name="fore"/> from <paramref name="shoulder"/> to <paramref name="hand"/> whose hand's
@@ -113,10 +119,10 @@ public static class ArmPoseJudge
     }
 
     /// <summary>The wrist bend a pose is judged against: <see cref="MaxWristSwingDegrees"/>, or
-    /// <paramref name="leastSwing"/> (<see cref="LeastWristSwing"/>) plus <see cref="WristFloorSlack"/> where that
+    /// <paramref name="leastSwing"/> (<see cref="LeastWristSwing"/>) plus <paramref name="slack"/> where that
     /// is higher.</summary>
-    public static float WristLimit(float leastSwing) =>
-        MathF.Max(MaxWristSwingDegrees, leastSwing + WristFloorSlack);
+    public static float WristLimit(float leastSwing, float slack = WristFloorSlack) =>
+        MathF.Max(MaxWristSwingDegrees, leastSwing + slack);
 
     /// <summary>Most a drawn hand may sit off its controller's hand bone inside the drawn reach, metres (vr.08's
     /// <c>MaxDrawnHandGap</c>: the ragdoll hand's own aim and lag after the stretch).</summary>

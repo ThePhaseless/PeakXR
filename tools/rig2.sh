@@ -4,7 +4,9 @@
 # prefix is written. The instances share the Steam client that is already running. Rootless.
 #   build                  build Monado with the rig's patch into the rig folder (once; podman, about 6 minutes)
 #   setup N DIST           (re)make instance N with the packaged build in DIST (<worktree>/dist)
-#   run N NAME MAX [args]  one game run: start Monado, launch, wait for the self-test's end or MAX seconds, collect
+#   run N NAME MAX [args]  one game run: start Monado, launch, wait for the self-test's end or MAX seconds, collect; a
+#                          launch with no BepInEx log after 100 s is started again once, and a run is refused beside
+#                          three others when it or one of them is full length
 #   shards K LOG           split the steps of a full run's PeakXR-selftest.log into K lists of equal time, one per line,
 #                          each for -peakxr-selftest-only: K instances then do a full run's steps in a K-th of the time
 #   stop N                 stop instance N (its own processes only)
@@ -34,6 +36,30 @@ instance() {
     N=$1 I="$RIG_HOME/i$1" RUN="$HOST_RUNTIME/peakxr-rig/$1" UNIT="peakxr-rig-$1"
 }
 running() { systemctl --user is-active --quiet "$UNIT.scope"; }
+
+# Three full-length runs fill the card's 8 GB; a fourth game crashed at start. Longer than this (s) is full length: a
+# filtered run takes minutes, a third of a full run about 50.
+FULL_LENGTH=1200
+MOST_FULL=3
+# No BepInEx log this long (s) after a launch is a hang: the ones that hung never wrote a line (#361).
+SILENT=100
+
+# Refuses instance N's run of MAX seconds when the card has no room for it.
+card_has_room() {
+    local n=$1 max=$2 d others=0 full=0
+    ((max <= FULL_LENGTH)) || full=1
+    for d in "$RIG_HOME"/i[0-9]*; do
+        [[ ${d##*/i} != "$n" ]] || continue
+        (
+            instance "${d##*/i}"
+            running
+        ) || continue
+        others=$((others + 1))
+        (($(cat "$d/max" 2>/dev/null || echo 0) <= FULL_LENGTH)) || full=1
+    done
+    ((others < MOST_FULL || full == 0)) ||
+        die "$others instances run already and the card holds $MOST_FULL at full length (over $FULL_LENGTH s): a fourth fills its memory and a game crashes. Wait for one to end"
+}
 
 # Monado from Fedora's source package, pinned, plus tools/rig2-monado.patch, which gives its "remote" headset a wear
 # sensor, eye gaze and a haptics log. Built in a container, so the host needs no development packages.
@@ -122,6 +148,11 @@ cmd_run() {
     [[ $(cat /sys/class/power_supply/A*/online) == 1 ]] || die "not on AC power"
     local out="$I/runs/$name" before
     [[ ! -e $out ]] || die "$out exists"
+    # Held until this run's scope is up, so runs started together count each other.
+    exec 9> "$RIG_HOME/launch.lock"
+    flock 9
+    card_has_room "$N" "$max"
+    echo "$max" > "$I/max"
     mkdir -p "$out" "$RUN"
     chmod 700 "$HOST_RUNTIME/peakxr-rig" "$RUN"
     rm -f "$I/game/BepInEx/PeakXR-selftest.log" "$I/game/BepInEx/LogOutput.log"
@@ -129,20 +160,43 @@ cmd_run() {
     cp "$I/peakxr.cfg" "$I/game/BepInEx/config/com.thephaseless.peakxr.cfg"
     cp "$I/boot.config" "$I/game/PEAK_Data/boot.config"
     before="$(account_state)"
-    # A scope of its own: stop ends exactly these processes, and systemd counts their CPU time and RAM.
-    systemd-run --user --scope --collect --quiet --unit="$UNIT" -p TimeoutStopSec=10 \
-        "$HERE/rig2.sh" _inner "$N" "$out" "$@" > "$out/launch.log" 2>&1 &
-    local pid=$! start=$SECONDS end="" log="$I/game/BepInEx/PeakXR-selftest.log"
+    local pid start end="" retried="" log="$I/game/BepInEx/PeakXR-selftest.log" silent=$SILENT
+    # The first launch makes the Proton prefix before the game starts; a stop half way would leave it broken.
+    [[ -f $I/compat/pfx/system.reg ]] || silent=300
+    # Called with the launch lock held; lets it go once the scope is up.
+    launch() {
+        : > "$out/load.txt"
+        # A scope of its own: stop ends exactly these processes, and systemd counts their CPU time and RAM.
+        systemd-run --user --scope --collect --quiet --unit="$UNIT" -p TimeoutStopSec=10 \
+            "$HERE/rig2.sh" _inner "$N" "$out" "$@" >> "$out/launch.log" 2>&1 9>&- &
+        pid=$! start=$SECONDS
+        for _ in {1..50}; do running && break; sleep 0.1; done
+        exec 9>&-
+    }
     nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw,clocks.sm --format=csv,noheader,nounits -l 2 \
-        > "$out/gpu.csv" 2>/dev/null &
+        > "$out/gpu.csv" 2>/dev/null 9>&- &
     local gpu=$!
     # shellcheck disable=SC2064 # the values of now
     trap "kill $gpu 2>/dev/null; systemctl --user stop '$UNIT.scope' 2>/dev/null" EXIT
+    launch "$@"
     while [[ -z $end ]]; do
         sleep 2
         if grep -q '^summary:' "$log" 2>/dev/null; then end=SUMMARY
         elif ! kill -0 "$pid" 2>/dev/null; then end=GONE
         elif grep -q 'No XR runtime started' "$I/game/BepInEx/LogOutput.log" 2>/dev/null; then end=FLAT
+        elif [[ ! -s $I/game/BepInEx/LogOutput.log ]] && ((SECONDS - start > silent)); then
+            if [[ -n $retried ]]; then
+                end=HUNG
+            else
+                say "instance $N: no BepInEx log after $silent s, starting it again"
+                exec 9> "$RIG_HOME/launch.lock"
+                flock 9
+                systemctl --user stop "$UNIT.scope" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+                running && die "instance $N still runs"
+                retried=" (started again after $silent s without a BepInEx log)"
+                launch "$@"
+            fi
         elif ((SECONDS - start > max)); then end=TIMEOUT
         fi
         if running; then
@@ -159,7 +213,7 @@ cmd_run() {
     python3 "$HERE/rig2-remote.py" haptics "$out/monado.log" > "$out/haptics.jsonl" || true
     cp "$I/compat/pfx/drive_c/users/steamuser/AppData/LocalLow/LandCrab/PEAK/Player.log" "$out/" 2>/dev/null || true
     {
-        echo "$end after $((SECONDS - start)) s, build $(cat "$I/build"), args: $*"
+        echo "$end after $((SECONDS - start)) s$retried, build $(cat "$I/build"), args: $*"
         [[ $before == "$(account_state)" ]] && echo "account and rig 1 files unchanged" || echo "ACCOUNT OR RIG 1 FILES CHANGED"
         awk -F', *' '{n++; u+=$2; p+=$4; if($3>m)m=$3} END{if(n) printf "4070: util %.0f %%, VRAM max %d MiB, %.1f W mean\n", u/n, m, p/n}' "$out/gpu.csv"
         awk 'NR==1{t=$1;c=$2} {if($3>m)m=$3; f+=$4; n++; T=$1; C=$2} END{if(T>t) printf "CPU %.2f threads mean, RAM max %.1f GB, clock %.0f MHz mean\n", (C-c)/1e9/(T-t), m/1e9, f/n}' "$out/load.txt" 2>/dev/null

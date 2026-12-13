@@ -256,8 +256,20 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        // The body walks up to the resting ball, as a player comes to a snowball, and faces it.
-        yield return WarpFacing(ball.Center(), SnowWalkFrom);
+        // The body walks up to the resting ball, as a player comes to a snowball, and faces it. The turn comes before the
+        // warp: it pivots about the eyes, 0.3 m ahead of the body, so a half turn on the stand swung the body 0.65 m
+        // off it, to 1.82-1.84 m from the ball (b62). What is left to turn after the warp is small.
+        var rested = ball.Center();
+        yield return TurnRigAndSettle(
+            Vector3.SignedAngle(
+                Flat(VRRig.Instance.Head.forward),
+                Flat(rested - feet.point),
+                Vector3.up
+            ),
+            "snow walk-up"
+        );
+        yield return WarpTo(feet.point);
+        yield return TurnToward(rested, "snow walk-up");
         if (ball == null || scaler == null)
         {
             Fail("could not set up: the snowball vanished before the walk");

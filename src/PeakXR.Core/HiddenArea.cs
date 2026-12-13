@@ -15,9 +15,9 @@ public static class HiddenArea
     /// exactly.</summary>
     private const float Edge = 1e-5f;
 
-    /// <summary>Cells (4 px) past the mask the self-test leaves out too: the edge pixels are part mask, and the game's
-    /// bloom loses the light of what the mask took away. On the beach the picture got 1.3 of 255 darker in the first
-    /// cell, 0.8 in the second and under 0.6 after (b61, second rig), next to a corner the lens hides.</summary>
+    /// <summary>Cells (4 px) past the mask the self-test leaves out too: the edge pixels are part mask, and FXAA and the
+    /// render scale's filter read across it. The game's bloom, which loses the mask's light over about 100 px, is off
+    /// for the step.</summary>
     public const int SpillCells = 2;
 
     /// <summary>Viewport point (<paramref name="u"/>, <paramref name="v"/>) in eye space at
@@ -138,6 +138,20 @@ public static class HiddenArea
             if (cells[i])
             {
                 sum += Math.Abs(a[i] - b[i]);
+                n++;
+            }
+        return n == 0 ? 0f : (float)(sum / n);
+    }
+
+    /// <summary>Mean of a field over the cells <paramref name="cells"/> marks; 0 for none.</summary>
+    public static float Mean(float[] field, bool[] cells)
+    {
+        double sum = 0;
+        int n = 0;
+        for (int i = 0; i < cells.Length; i++)
+            if (cells[i])
+            {
+                sum += field[i];
                 n++;
             }
         return n == 0 ? 0f : (float)(sum / n);

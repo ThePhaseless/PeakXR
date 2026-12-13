@@ -197,6 +197,14 @@ public class HiddenAreaTests
         Assert.Equal(0f, HiddenArea.MeanChange(a, b, new bool[4]));
     }
 
+    [Fact]
+    public void MeanAveragesOnlyTheChosenCells()
+    {
+        float[] a = { 0f, 10f, 0f, 4f };
+        Assert.Equal(7f, HiddenArea.Mean(a, new[] { false, true, false, true }), 5);
+        Assert.Equal(0f, HiddenArea.Mean(a, new bool[4]));
+    }
+
     // A band over the bottom fifth: the shown part centres at (0.5, 0.6).
     static readonly float[] BandU = { 0f, 1f, 1f, 0f };
     static readonly float[] BandV = { 0f, 0f, 0.2f, 0.2f };

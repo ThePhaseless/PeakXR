@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.Rig;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -62,6 +63,14 @@ internal sealed partial class SelfTestRunner
     /// default; b28's reds moved it 0.141-0.155 m.</summary>
     const float SwingRootMost = 0.10f;
 
+    /// <summary>vr.319: a swing offset from the eye, given in real metres at the rig x1.031 it was tuned at, as the
+    /// real offset that is as long in the world at this run's scale. The root's jump and
+    /// <see cref="BodyHold.MaxOffset"/> are world metres: at a measured rig x0.911 the same real swing moved the arms
+    /// 12 % less and the root 0.08-0.13 m (0.130-0.151 m at x1.031), short of the offset the hold has to live
+    /// through.</summary>
+    static Vector3 SwingOffset(float right, float up, float ahead) =>
+        new Vector3(right, up, ahead) * RealScale.Real(MasterRigScale);
+
     /// <summary>
     /// <c>vr.319-two-arm-swing</c>, on a level stand (as vr.311), empty handed, the lean on (it arms the body hold).
     /// Both hands behind the back, as vr.318 (a)'s fold, for 1.6 s: the folded arms leave a 0.6-1.0 deg back bend at
@@ -100,9 +109,9 @@ internal sealed partial class SelfTestRunner
         // Both hands behind the back, as vr.318 (a), rotations kept; the setup already recentered over the body.
         yield return TcHandsTo(
             (
-                home + level * new Vector3(-0.12f, -0.70f, -0.32f),
+                home + level * SwingOffset(-0.12f, -0.70f, -0.32f),
                 scriptLeft.Rotation,
-                home + level * new Vector3(0.12f, -0.70f, -0.32f),
+                home + level * SwingOffset(0.12f, -0.70f, -0.32f),
                 scriptRight.Rotation
             ),
             0.6f
@@ -123,8 +132,8 @@ internal sealed partial class SelfTestRunner
         var w = StanceSampler.Open();
         // Both hands to about vr.311's hold pose, some 0.64 m ahead of the hip, at a constant speed.
         var down = HandsNow();
-        var reachL = home + level * new Vector3(-0.18f, -0.30f, 0.50f);
-        var reachR = home + level * new Vector3(0.18f, -0.30f, 0.50f);
+        var reachL = home + level * SwingOffset(-0.18f, -0.30f, 0.50f);
+        var reachR = home + level * SwingOffset(0.18f, -0.30f, 0.50f);
         float t0 = Now;
         while (Now - t0 < SwingSeconds)
         {
@@ -148,7 +157,7 @@ internal sealed partial class SelfTestRunner
         StanceSampler.Close(w);
         bool swung = (hold.HeldSeen || hold.GaveUpSeen) && watch.RootMost >= SwingRootMost;
         string view = F(
-            $"the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames; the worst visible frame {watch.Worst:0.0000} m with the view hold {watch.WorstWhy}; the drawn root moved {watch.RootMost:0.000} m (at most {watch.JumpMost:0.000} m in a frame, with the view hold {watch.JumpWhy}); the body hold {(hold.HeldSeen ? "on" : "never on")} in the window and {(hold.GaveUpSeen ? "gave up" : "never gave up")}; {(hold.LetGo != null ? "let go by " + hold.LetGo + " after arming" : "no let-go after arming")}; lean gate {leanGate} before the swing"
+            $"the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames; the worst visible frame {watch.Worst:0.0000} m with the view hold {watch.WorstWhy}; the drawn root moved {watch.RootMost:0.000} m (at most {watch.JumpMost:0.000} m in a frame, with the view hold {watch.JumpWhy}); the body hold {(hold.HeldSeen ? "on" : "never on")} in the window and {(hold.GaveUpSeen ? "gave up" : "never gave up")}; {(hold.LetGo != null ? "let go by " + hold.LetGo + " after arming" : "no let-go after arming")}; lean gate {leanGate} before the swing; {ScaleNote()}"
         );
         StanceJudges.Judge(
             "vr.319",

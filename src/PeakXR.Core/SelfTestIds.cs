@@ -50,6 +50,8 @@ public static class SelfTestIds
         "08-alpine-level",
         "08-mesa-",
         "08-mesa-level",
+        "08-nadir-airport",
+        "08-nadir-level",
         "99-save-untouched",
         "board",
         "campfire-far",

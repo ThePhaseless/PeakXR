@@ -3644,7 +3644,8 @@ internal sealed partial class SelfTestRunner
     /// vr.594: for the Backpack, Fannypack and Jetpack, in each hand, Held then Worn: the drawn fist lies within
     /// 0.06 m of the pack's top (<see cref="ItemHoldInfo.PackTop"/>), the drawn pack's centre below the fist; the Held
     /// pack and the Worn stand-in take the same pose for the same controller pose over the same ground (0.02 m,
-    /// 5 degrees; the rig moves between the two reads, so the Held input is solved again where it stands now); the free
+    /// 5 degrees; the rig moves between the two reads, so the Held input is solved again where it stands now), and it
+    /// turns at most one step of the strap's search off the Held pack itself; the free
     /// hand's grip beside the Held pack joins no second hand, and the pack draws at game size
     /// (<see cref="HeldItemScale"/>). The strap pose is swung about the strap toward plumb until it clears the ground
     /// (<see cref="AvatarPoseDriver.StrapSwing"/>), then lifted no further than the pack's top reaching the fist
@@ -3884,6 +3885,7 @@ internal sealed partial class SelfTestRunner
                 // can move the origin between the Held read and the Worn one (0.317 m in after11), carrying the hand
                 // and the stand-in over other ground.
                 var carriedPos = CarryWithRig(heldPos, rigAt, rigRotAt);
+                var carriedRot = CarryWithRig(heldRot, rigRotAt);
                 float carriedSwing = swing;
                 if (heldPose)
                 {
@@ -3904,11 +3906,23 @@ internal sealed partial class SelfTestRunner
                     );
                     var moved = solveRot * Quaternion.Inverse(heldSolveRot);
                     carriedPos = solvePos + moved * (heldPos - heldSolvePos);
+                    carriedRot = moved * heldRot;
                 }
                 float gap = Vector3.Distance(sPos, carriedPos);
-                // The turn stays against the Held pack itself: a few steps of the solve fit its limit, a pack that
-                // flips over a few millimetres of ground does not.
+                float carriedTurn = Quaternion.Angle(sRot, carriedRot);
+                // The turn is judged against the Held pack itself too: a step of the solve's search fits, a pack that
+                // flips over a few millimetres of ground does not. The search tries even steps to plumb, 10.3 degrees
+                // each for a pack that hangs 41.2 off it: where the ground stops one step from clearing, the answer goes
+                // from between two steps onto one (25.7 to 30.9 degrees, its lift 0.000 to 0.003 m, b62).
                 float turn = Quaternion.Angle(sRot, CarryWithRig(heldRot, rigRotAt));
+                float turnLimit = StrapPoseTurn;
+                if (!capped && heldPose)
+                    turnLimit = Mathf.Max(
+                        turnLimit,
+                        PackStrap.ToPlumb(heldHangRot.N(), out _)
+                            * Mathf.Rad2Deg
+                            / PackStrap.SwingSolve.Steps
+                    );
                 float sOnFist = Vector3.Distance(sFist, sTop);
                 // Capped, judged by what the player sees: the strap no higher than the fist, and resting on the ground
                 // (its held colliders' corners, what the strap solve probes, neither deeper than StrapInGround nor
@@ -3951,7 +3965,8 @@ internal sealed partial class SelfTestRunner
                 yield return ClearBack();
                 // Held and Worn share one solve, capped too: over the same ground they match either way (0.02 m,
                 // 5 degrees).
-                bool matched = gap <= StrapPoseGap && turn <= StrapPoseTurn;
+                bool matched =
+                    gap <= StrapPoseGap && carriedTurn <= StrapPoseTurn && turn <= turnLimit;
                 bool sOk = capped
                     // A NaN clearance means no ground under any corner: not a pass.
                     ? matched
@@ -3964,14 +3979,14 @@ internal sealed partial class SelfTestRunner
                 {
                     poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose carried with the rig (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {carriedSwing:0.0} carried, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
+                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {carriedTurn:0.0} deg from the Held pose solved again where the rig carried it (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), {turn:0.0} deg from the Held pack itself (limit {turnLimit:0.0}), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {carriedSwing:0.0} carried, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
                         )
                     );
                     continue;
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg ({carriedSwing:0.0} carried with the rig) toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
+                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg ({carriedSwing:0.0} carried with the rig) toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {carriedTurn:0.0} deg ({turn:0.0} from the Held pack itself, limit {turnLimit:0.0}){(capped ? F($" (capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
                     )
                 );
             }
