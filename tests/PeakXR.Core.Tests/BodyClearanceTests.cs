@@ -524,54 +524,12 @@ public class BodyClearanceTests(ITestOutputHelper output)
         Assert.Equal(0f, BodyClearance.FoldShortfall(0.394f, 0.211f, 0.25f));
     }
 
-    /// <summary>A missing arm or target (NaN) excuses nothing.</summary>
+    /// <summary>A missing arm or target (NaN) reads no shortfall.</summary>
     [Fact]
     public void FoldShortfall_NaN_IsZero()
     {
         Assert.Equal(0f, BodyClearance.FoldShortfall(0.394f, 0.211f, float.NaN));
         Assert.Equal(0f, BodyClearance.FoldShortfall(float.NaN, float.NaN, 0.1f));
-    }
-
-    /// <summary>The fold pushes a hand straight out from the shoulder by its shortfall; nothing outside the fold, on
-    /// the shoulder or with NaN.</summary>
-    [Fact]
-    public void FoldPush_IsTheShortfallAlongTheShoulderToTargetLine()
-    {
-        var shoulder = new Vector3(1f, 2f, 3f);
-        var push = BodyClearance.FoldPush(
-            shoulder,
-            shoulder + new Vector3(0.113f, 0f, 0f),
-            0.394f,
-            0.211f
-        );
-        TestUtil.Near(0.070f, push.X, 2e-3f);
-        Assert.Equal(0f, push.Y);
-        Assert.Equal(0f, push.Z);
-        Assert.Equal(
-            Vector3.Zero,
-            BodyClearance.FoldPush(shoulder, shoulder + Vector3.UnitY * 0.25f, 0.394f, 0.211f)
-        );
-        Assert.Equal(Vector3.Zero, BodyClearance.FoldPush(shoulder, shoulder, 0.394f, 0.211f));
-        Assert.Equal(
-            Vector3.Zero,
-            BodyClearance.FoldPush(shoulder, shoulder + Vector3.UnitX * 0.1f, float.NaN, 0.211f)
-        );
-        Assert.Equal(
-            Vector3.Zero,
-            BodyClearance.FoldPush(shoulder, new Vector3(float.NaN, 0f, 0f), 0.394f, 0.211f)
-        );
-    }
-
-    /// <summary>A 0.15 m slide square to the fold's push is not excused by the 0.07 m push beside it (vr.628 judge,
-    /// #289): the net is the slide less the push's change since the baseline, as vectors.</summary>
-    [Fact]
-    public void FoldPush_ExcusesOnlyItsOwnDirection()
-    {
-        var shoulder = Vector3.Zero;
-        var atPush = BodyClearance.FoldPush(shoulder, new Vector3(0.25f, 0f, 0f), 0.394f, 0.211f);
-        var now = BodyClearance.FoldPush(shoulder, new Vector3(0.113f, 0f, 0f), 0.394f, 0.211f);
-        var slide = now + new Vector3(0f, 0.15f, 0f);
-        Assert.Equal(0.15f, (slide - (now - atPush)).Length(), 1e-4f);
     }
 
     const float Upper = 0.375f;

@@ -196,23 +196,12 @@ public static class BodyClearance
     public static float ShutReach(float upper, float fore) => MathF.Abs(upper - fore);
 
     /// <summary>How far a target <paramref name="toTarget"/> from the shoulder lies inside <see cref="ShutReach"/>: the
-    /// least any hand on that arm can stay off it, so a judge of hand drift does not count it (#289). 0 outside the
-    /// fold and for NaN.</summary>
+    /// least any hand on that arm can stay off it, traced beside a hand's drift (#289). 0 outside the fold and for
+    /// NaN.</summary>
     public static float FoldShortfall(float upper, float fore, float toTarget)
     {
         float s = ShutReach(upper, fore) - toTarget;
         return s > 0f ? s : 0f;
-    }
-
-    /// <summary><see cref="FoldShortfall"/> as a vector: the shut fold holds the hand straight out from the
-    /// <paramref name="shoulder"/> past <paramref name="target"/> by that much. A drift judge subtracts its change, so a
-    /// slide in any other direction stays counted (#289). Zero outside the fold, on the shoulder and for NaN.</summary>
-    public static Vector3 FoldPush(Vector3 shoulder, Vector3 target, float upper, float fore)
-    {
-        var off = target - shoulder;
-        float d = off.Length();
-        float s = FoldShortfall(upper, fore, d);
-        return s > 0f && d >= 1e-4f ? off * (s / d) : Vector3.Zero;
     }
 
     /// <summary><paramref name="target"/> moved straight out from the <paramref name="shoulder"/> to

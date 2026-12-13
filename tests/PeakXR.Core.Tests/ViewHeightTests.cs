@@ -78,6 +78,48 @@ public class ViewHeightTests
     }
 
     [Fact]
+    public void HopPastTheDeadband_LandsOnTheHeldHeight()
+    {
+        // b63 n63-lean4, vr.45: a stance push over a 0.13 m bump lifted the hip past the deadband for part of a second.
+        // The height it carried the view to stayed, 0.024 m too high until the next stick walk (#356).
+        var h = new ViewHeight();
+        float before = Run(h, _ => 1.7f, _ => 0f, _ => true, 1f).Last;
+        const float Hop = ViewHeight.Deadband + 0.024f;
+        var r = Run(
+            h,
+            t => 1.7f + (t < 0.3f ? Hop * MathF.Sin(MathF.PI * t / 0.3f) : 0f),
+            _ => 0f,
+            _ => true,
+            2f
+        );
+        Assert.True(r.Max - before < 0.025f, $"the hop lifted the view {r.Max - before:0.000} m");
+        TestUtil.Near(before, r.Last, 1e-3f);
+    }
+
+    [Theory]
+    [InlineData(0.5f, 0f)]
+    [InlineData(1f, 0.25f)]
+    [InlineData(2f, 0f)]
+    [InlineData(2f, 0.5f)]
+    [InlineData(2f, 0.75f)]
+    public void BodyStayingFarOff_KeepsItsSwayOutOfTheView(float hz, float phase)
+    {
+        // Standing on what the ground ray misses: once that lasts, the carried height is the held one, so the view does
+        // not ride the body's idle sway at the deadband's edge, wherever in the sway the height was kept.
+        var h = new ViewHeight();
+        Run(h, _ => 1.7f, _ => 0f, _ => true, 1f);
+        var r = Run(
+            h,
+            t => 2.1f + 0.01f * MathF.Sin(2f * MathF.PI * (hz * t + phase)),
+            _ => 0f,
+            _ => true,
+            8f,
+            4f
+        );
+        Assert.True(r.Max - r.Min < 0.002f, $"the view rode {r.Max - r.Min:0.0000} m of sway");
+    }
+
+    [Fact]
     public void GroundStepUnderASlowerBody_NeverStepsTheView()
     {
         // A stance walk up a 0.2 m step: the ray finds the step at once, the hip rises over 0.3 s. Held, the view rose
