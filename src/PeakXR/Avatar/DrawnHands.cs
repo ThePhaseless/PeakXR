@@ -228,8 +228,10 @@ internal sealed class DrawnHands : MonoBehaviour
         );
         // The stretch keeps the ragdoll arm's direction, which a free carry can point away from the item. Only the
         // item hand: an empty one is short of its controller where the ragdoll hand is blocked (rock, a wall, a
-        // friend's hand it grasps, a rope), and the nudge drew it into that; the ghost shows the rest instead.
-        if (held)
+        // friend's hand it grasps, a rope), and the nudge drew it into that; the ghost shows the rest instead. The
+        // boarding card's hand counts as holding: the card hangs at the controller, and a hand drawn centimetres off
+        // it lay over the card (#360).
+        if (held || UI.Lobby.PassCard.HeldIn(side.Left))
         {
             side.Nudge = ArmReach
                 .DrawnNudge(

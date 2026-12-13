@@ -1,4 +1,6 @@
+using System;
 using System.Collections;
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Rig;
@@ -164,6 +166,10 @@ internal sealed partial class SelfTestRunner
             Fail($"the card's text is under {ReadableText.MinMenuDegrees:0.0} deg: " + seen);
         else if (coverWhy != null)
             Fail("the arms hide part of the card from the eye: " + coverWhy);
+        else if (CardHidden("the read pose", out var glove) is { } gloveWhy)
+            Fail(gloveWhy + "; " + seen);
+        else
+            seen += glove;
         if (!stepOk)
             yield break;
 
@@ -440,6 +446,112 @@ internal sealed partial class SelfTestRunner
 
     static readonly Vector3[] cardCorners = new Vector3[4];
 
+    /// <summary>Why the arms as drawn hide part of the card from an eye (the worse of the two), or null: at most the
+    /// 0.01 <see cref="MasterGuidebookCoverVisible"/> leaves, with no rim allowed, since START ends 9 mm short of the
+    /// card's edge. <see cref="PageViewJudge"/>'s capsules are half as thick as the drawn wrist and passed a glove over
+    /// half of START (#360).</summary>
+    static string CardHidden(string where, out string note)
+    {
+        note = "";
+        var card = PassCard.Instance != null ? PassCard.Instance.CardRect : null;
+        var cam = VRRig.Instance != null ? VRRig.Instance.HeadCamera : null;
+        var c = Character.localCharacter;
+        if (card == null || cam == null || c == null)
+            return "the card, the head camera or the character is gone";
+        card.GetWorldCorners(cardCorners);
+        var arms = DrawnArms(c);
+        if (arms.Length == 0)
+            return "no drawn arm was found: the card's cover was not measured";
+        int worst = 0,
+            samples = 1;
+        foreach (var which in new[] { Camera.StereoscopicEye.Left, Camera.StereoscopicEye.Right })
+        {
+            var view = cam.stereoEnabled ? cam.GetStereoViewMatrix(which) : cam.worldToCameraMatrix;
+            int hidden = PageCover.MeshHides(
+                view.inverse.MultiplyPoint(Vector3.zero).N(),
+                cardCorners[0].N(),
+                cardCorners[1].N(),
+                cardCorners[2].N(),
+                cardCorners[3].N(),
+                arms,
+                out samples
+            );
+            worst = Mathf.Max(worst, hidden);
+        }
+        float visible = 1f - (float)worst / samples;
+        note = F(
+            $"; as drawn, the arms ({arms.Length / 3} triangles) hide {worst} of {samples} card samples from the worse eye at {where}"
+        );
+        Plugin.Log.LogInfo("[selftest] card-view" + note);
+        return visible >= MasterGuidebookCoverVisible
+            ? null
+            : F($"the drawn glove or sleeve hides part of the card, {visible:0.00} visible") + note;
+    }
+
+    /// <summary>The local arms as drawn this frame, world triangles (three corners each): every drawn skin baked, with
+    /// the triangles whose corners all lie nearest an arm's drawn bone (<see cref="DrawnHandSize"/>'s rule: the source
+    /// mesh's weights are not readable). The bake is in the renderer's position and rotation, without its scale.</summary>
+    static System.Numerics.Vector3[] DrawnArms(Character c)
+    {
+        var parts = c.refs.ragdoll.partDict;
+        if (
+            !parts.TryGetValue(BodypartType.Arm_L, out var armL)
+            || !parts.TryGetValue(BodypartType.Arm_R, out var armR)
+        )
+            return Array.Empty<System.Numerics.Vector3>();
+        var into = new List<System.Numerics.Vector3>();
+        var baked = new Mesh();
+        foreach (var skin in c.GetComponentsInChildren<SkinnedMeshRenderer>())
+        {
+            if (
+                !skin.enabled
+                || skin.forceRenderingOff
+                || skin.sharedMesh == null
+                || skin.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
+            )
+                continue;
+            var real = DrawnHands.Bones(skin);
+            var drawn = skin.bones;
+            var at = new Vector3[drawn.Length];
+            var ofArm = new bool[drawn.Length];
+            for (int i = 0; i < drawn.Length; i++)
+            {
+                at[i] = drawn[i] != null ? drawn[i].position : Vector3.positiveInfinity;
+                var bone = i < real.Length ? real[i] : null;
+                ofArm[i] =
+                    bone != null
+                    && (bone.IsChildOf(armL.transform) || bone.IsChildOf(armR.transform));
+            }
+            if (Array.IndexOf(ofArm, true) < 0)
+                continue;
+            skin.BakeMesh(baked, false);
+            var verts = baked.vertices;
+            var arm = new bool[verts.Length];
+            var pose = Matrix4x4.TRS(skin.transform.position, skin.transform.rotation, Vector3.one);
+            for (int v = 0; v < verts.Length; v++)
+            {
+                verts[v] = pose.MultiplyPoint3x4(verts[v]);
+                int best = 0;
+                for (int i = 1; i < at.Length; i++)
+                {
+                    if ((at[i] - verts[v]).sqrMagnitude < (at[best] - verts[v]).sqrMagnitude)
+                        best = i;
+                }
+                arm[v] = ofArm[best];
+            }
+            var triangles = baked.triangles;
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                if (!arm[triangles[t]] || !arm[triangles[t + 1]] || !arm[triangles[t + 2]])
+                    continue;
+                for (int k = 0; k < 3; k++)
+                    into.Add(verts[triangles[t + k]].N());
+            }
+        }
+        Destroy(baked);
+        return into.ToArray();
+    }
+
     /// <summary>One hand's laser (<paramref name="left"/>) on a button of the card (the card hand stays put), aimed
     /// from 0.15 m in front of the card, under its lower edge and past its free-side edge, so the laser arm stays
     /// outside the card as the eye sees it (run d1: aimed from beside the head, the hand hid Start, 0.61 visible). On
@@ -489,6 +601,8 @@ internal sealed partial class SelfTestRunner
                     out _,
                     out _
                 );
+                // Read, not judged: where the laser arm hangs is this test's pose, not the product's.
+                CardHidden("the laser aim", out _);
                 if (aimWhy != null)
                 {
                     Fail("the laser arm hides part of the card from the eye: " + aimWhy);

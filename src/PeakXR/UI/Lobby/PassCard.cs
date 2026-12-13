@@ -60,6 +60,14 @@ internal sealed class PassCard : MonoBehaviour
     /// <summary>The kiosk mesh matched the measured one: the slot is the counter pad, not the top-centre fallback.</summary>
     public bool SlotValid { get; private set; }
 
+    /// <summary>The <paramref name="left"/> hand holds the open pass as a card: drawn like a hand with an item, on its
+    /// controller (DrawnHands).</summary>
+    internal static bool HeldIn(bool left) =>
+        Instance != null
+        && Instance.wasOpen
+        && Instance.Hand == (left ? 0 : 1)
+        && Instance.placedFrame >= Time.frameCount - 1;
+
     public Vector3 Slot { get; private set; }
 
     public Vector3 SlotOut { get; private set; }
@@ -293,7 +301,8 @@ internal sealed class PassCard : MonoBehaviour
             out var pos,
             out var rot,
             out scale,
-            rig.Scale
+            rig.Scale,
+            RealScale.Real(BoardingCard.EdgeGap)
         );
         rotation = rot.U();
         widthMeters = cfg.CardWidth.Value * scale * canvasWidth / r.width;

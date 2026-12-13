@@ -281,6 +281,37 @@ public class PageCoverTests
         Assert.True(result.Covered > 0 && result.Rim == 0, $"{result}");
     }
 
+    [Fact]
+    public void ADrawnMesh_HidesThePageSamplesBehindIt_AndNothingInFrontOfThem()
+    {
+        // A drawn triangle pair 0.1 m square, halfway to the page: it hides a square 0.2 m wide there. The same
+        // square behind the page hides nothing.
+        static Vector3[] Square(float z) =>
+            [
+                new(-0.05f, -0.05f, z),
+                new(-0.05f, 0.05f, z),
+                new(0.05f, 0.05f, z),
+                new(-0.05f, -0.05f, z),
+                new(0.05f, 0.05f, z),
+                new(0.05f, -0.05f, z),
+            ];
+        static int Hidden(Vector3[] mesh) =>
+            PageCover.MeshHides(
+                Vector3.Zero,
+                new(-0.2f, -0.2f, 0.5f),
+                new(-0.2f, 0.2f, 0.5f),
+                new(0.2f, 0.2f, 0.5f),
+                new(0.2f, -0.2f, 0.5f),
+                mesh,
+                out int samples
+            )
+            * 100
+            / samples;
+        Assert.InRange(Hidden(Square(0.25f)), 20, 30);
+        Assert.Equal(0, Hidden(Square(0.6f)));
+        Assert.Equal(0, Hidden([]));
+    }
+
     static PageBox WorldBox(Vector3 centre, Vector3 half) =>
         new(Matrix4x4.Identity, centre, half, Vector3.One);
 
