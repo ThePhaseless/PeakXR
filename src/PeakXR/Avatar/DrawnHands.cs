@@ -66,6 +66,9 @@ internal sealed class DrawnHands : MonoBehaviour
     private readonly Dictionary<Transform, Transform> proxyOf = new();
     private SkinnedMeshRenderer[] skins = System.Array.Empty<SkinnedMeshRenderer>();
     private Transform[][] original = System.Array.Empty<Transform[]>();
+
+    /// <summary>Each skin's own cull box and whether the game keeps it live, given back with its bones.</summary>
+    private (bool Live, Bounds Box)[] culling = System.Array.Empty<(bool, Bounds)>();
     private Character character;
     private AvatarPoseDriver driver;
     private bool built;
@@ -291,8 +294,12 @@ internal sealed class DrawnHands : MonoBehaviour
             return false;
         skins = character.GetComponentsInChildren<SkinnedMeshRenderer>(true);
         original = new Transform[skins.Length][];
+        culling = new (bool, Bounds)[skins.Length];
         for (int i = 0; i < skins.Length; i++)
+        {
             original[i] = skins[i].bones;
+            culling[i] = (skins[i].updateWhenOffscreen, skins[i].localBounds);
+        }
         var parts = character.refs.ragdoll.partDict;
         if (
             !Bind(left, parts, BodypartType.Arm_L, BodypartType.Elbow_L, BodypartType.Hand_L)
@@ -359,7 +366,12 @@ internal sealed class DrawnHands : MonoBehaviour
         return p;
     }
 
-    /// <summary>Points the skinned meshes at the proxies (<paramref name="on"/>) or back at the real bones.</summary>
+    /// <summary>Points the skinned meshes at the proxies (<paramref name="on"/>) or back at the real bones. While
+    /// on they keep live bounds: the authored ones are a fixed box on the hip that ends about 0.4 m ahead of it at chest
+    /// height, so with the eyes 0.3 m ahead of the hip a few millimetres of body drift took the box out of the view and
+    /// the eyes dropped both arms, hands in plain sight (#355). The game turns live bounds on itself, but only for the
+    /// first character after joining a room (CharacterCustomization.cs:112-119): the airport's, so the island's went
+    /// without.</summary>
     private void Swap(bool on)
     {
         if (on == swapped)
@@ -372,6 +384,8 @@ internal sealed class DrawnHands : MonoBehaviour
             if (!on)
             {
                 skins[i].bones = original[i];
+                skins[i].updateWhenOffscreen = culling[i].Live;
+                skins[i].localBounds = culling[i].Box;
                 continue;
             }
             var bones = (Transform[])original[i].Clone();
@@ -381,6 +395,7 @@ internal sealed class DrawnHands : MonoBehaviour
                     bones[b] = p;
             }
             skins[i].bones = bones;
+            skins[i].updateWhenOffscreen = true;
         }
     }
 
