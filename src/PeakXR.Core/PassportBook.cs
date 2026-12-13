@@ -116,10 +116,15 @@ public static class BookPose
     /// above the eyes keeps the centre farther out (<see cref="MaxOpenPitch"/>); a hand low under the eyes draws the page
     /// no wider than its level distance allows, so the hand stays on the edge.
     /// </summary>
-    public static float OpenScale(Vector3 toHand, Vector2 halfSize, float worldPerReal = 1f)
+    public static float OpenScale(
+        Vector3 toHand,
+        Vector2 halfSize,
+        float worldPerReal = 1f,
+        float edgeGap = OpenEdgeGap
+    )
     {
         float reach = toHand.Length();
-        float gap = OpenEdgeGap * worldPerReal;
+        float gap = edgeGap * worldPerReal;
         float nearest = OpenNearestAt(toHand.Y, worldPerReal);
         // (W s + gap)^2 + (drop H s)^2 + nearest^2 = reach^2, for s.
         float w = halfSize.X;
@@ -183,6 +188,7 @@ public static class BookPose
     /// <see cref="MinReach"/> and <see cref="OpenEdgeGap"/> are the reader's real metres, so with the hand at
     /// <see cref="HoldPoint"/> the open page held by its edge is as large and as far to the eye at every world scale; the
     /// book itself stays in world units (#288).</param>
+    /// <param name="edgeGap">How far past the page's outer edge the hand bone sits by the edge, real metres.</param>
     public static void ComputeHeld(
         Vector3 hand,
         Vector3 head,
@@ -194,7 +200,8 @@ public static class BookPose
         out Vector3 position,
         out Quaternion rotation,
         out float scale,
-        float worldPerReal = 1f
+        float worldPerReal = 1f,
+        float edgeGap = OpenEdgeGap
     )
     {
         if (hold == BookHold.Tray)
@@ -216,9 +223,9 @@ public static class BookPose
         }
         var a = hand - head;
         float reach = a.Length();
-        scale = OpenScale(a, halfSize, worldPerReal);
+        scale = OpenScale(a, halfSize, worldPerReal, edgeGap);
         // The hand in the page's frame, (side w, down v): a page square to the eye's line has its centre d away.
-        float w = halfSize.X * scale + OpenEdgeGap * worldPerReal;
+        float w = halfSize.X * scale + edgeGap * worldPerReal;
         float v = OpenEdgeDrop * halfSize.Y * scale;
         // At the smallest page and a hand nearer still, the page keeps its distance and the hand leaves the edge; a hand
         // far below or above the eyes keeps the centre far enough out that the hand's height can be reached.

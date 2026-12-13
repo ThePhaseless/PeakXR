@@ -45,6 +45,12 @@ public static class BoardingCard
     /// <see cref="ReadableText.MinMenuDegrees"/> at arm's length (user decision on #275).</summary>
     public const float DefaultWidth = 0.34f;
 
+    /// <summary>How far past the card's edge the hand bone sits, world units: the scout's wrist and forearm are drawn as
+    /// a tube 0.2 across (Character MainMesh, its Elbow_R part), and it runs from the wrist back toward the eye, in
+    /// front of the card. At the books' <see cref="BookPose.OpenEdgeGap"/> it hid the end of the card with START on it
+    /// (#360).</summary>
+    public const float EdgeGap = 0.10f;
+
     /// <summary>The pass rect's size in canvas units (<c>Canvas_BoardingPass</c>, child <c>BoardingPass</c>).</summary>
     public const float PassUnitsWide = 1300f;
 

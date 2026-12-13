@@ -65,6 +65,19 @@ public static class HeadUseReach
     public static float Read(Vector3 handFromEyes, Vector3 handToMiddle, Vector3 across) =>
         Beside(handFromEyes + handToMiddle, across);
 
+    /// <summary>Food to your own lips to start eating beside a friend it is held out to, m: on them, not near them.</summary>
+    public const float OnLips = 0.04f;
+
+    /// <summary>Whether food near your own mouth is meant for you. Held out to a friend it passes your own face and
+    /// rests there as long as a bite takes to start (#119, #359: 0.11 m off your mouth, 0.32 m off theirs), so beside a
+    /// friend who can take it, it starts only on your own lips. A use under way rides out.</summary>
+    /// <param name="use">The held item's use; a drink's opening is at your mouth only when you drink.</param>
+    /// <param name="gap">The item's nearest point to your own mouth, real metres.</param>
+    /// <param name="offered">The item is at or just short of a friend's mouth who can take it.</param>
+    /// <param name="underWay">The use is held.</param>
+    public static bool ForYourself(UseGesture use, float gap, bool offered, bool underWay) =>
+        underWay || !offered || !NeedsHand(use) || gap <= OnLips;
+
     /// <param name="use">The held item's use.</param>
     /// <param name="handToEyes">Tracking-space metres.</param>
     /// <param name="underWay">The use is held (<see cref="SelfUseDwell.Active"/>).</param>

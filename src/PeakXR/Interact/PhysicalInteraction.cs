@@ -4222,7 +4222,7 @@ internal static class PhysicalInteraction
                 MouthGesture.MouthPoint(head.N(), rig.Head.rotation.N(), Mouth.MouthOffset).U(),
                 head
             );
-            // Food carried past the mouth does not eat: the hand has to stop there, and a slot or pack that would take
+            // Food carried past the mouth does not eat: the hand has to stop there, and a slot or pack that answers for
             // it wins (an apple is big enough to reach the mouth from the shoulder slot), #147. Dwells are the
             // player's, in real seconds. The hand has to be at the mouth too: big food reached it from the chest (#229).
             // Food too big for that rule goes by its edge nearest the mouth instead (#258).
@@ -4236,27 +4236,35 @@ internal static class PhysicalInteraction
                 c.data.currentItem,
                 mouth
             );
-            bool putAway = Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left);
+            bool underWay = MouthUse.Active;
+            bool putAway = Inventory.BodyInventory.Instance.TakesHeld(
+                c,
+                primaryHand.Left,
+                starting: !underWay
+            );
+            var nearest = Physical.ItemGestures.MouthContact(
+                c.data.currentItem,
+                mouthHand,
+                primaryHand.Left,
+                mouth
+            );
             bool contact = Mouth.Update(
                 head.N(),
                 rig.Head.rotation.N(),
-                RealScale
-                    .Real(
-                        Physical.ItemGestures.MouthContact(
-                            c.data.currentItem,
-                            mouthHand,
-                            primaryHand.Left,
-                            mouth
-                        ),
-                        head
-                    )
-                    .N(),
+                RealScale.Real(nearest, head).N(),
                 realDt
             );
-            bool underWay = MouthUse.Active;
+            // Food on its way to a friend's mouth passes your own (#359).
             atMouth = MouthUse.Update(
                 rest,
-                contact && HeadUseReach.HandReaches(use, handEyes, underWay),
+                contact
+                    && HeadUseReach.HandReaches(use, handEyes, underWay)
+                    && HeadUseReach.ForYourself(
+                        use,
+                        RealScale.Real(Vector3.Distance(nearest, mouth)),
+                        Social.SocialHands.Instance.OffersFood,
+                        underWay
+                    ),
                 putAway,
                 realDt
             );

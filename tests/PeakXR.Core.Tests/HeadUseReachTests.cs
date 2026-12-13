@@ -55,6 +55,26 @@ public class HeadUseReachTests
     public void HandOnTheCommuneSpotReaches() =>
         Assert.True(HeadUseReach.HandReaches(UseGesture.Commune, 0.12f, false));
 
+    [Theory]
+    // Alone, food near the mouth is yours, as ever.
+    [InlineData(UseGesture.Eat, 0.11f, false, false, true)]
+    // Held out to a friend it only grazes your own mouth (two-client round, #119: 0.11 m when the bite began).
+    [InlineData(UseGesture.Eat, 0.11f, true, false, false)]
+    // Brought onto your own lips it is yours, friend or not.
+    [InlineData(UseGesture.Eat, 0f, true, false, true)]
+    [InlineData(UseGesture.Eat, 0.03f, true, false, true)]
+    // A bite under way is not lost to a friend who steps up.
+    [InlineData(UseGesture.Eat, 0.11f, true, true, true)]
+    // A drink goes by its opening, a point that is at your mouth only when you drink.
+    [InlineData(UseGesture.Drink, 0.11f, true, false, true)]
+    public void FoodHeldOutToAFriendIsYoursOnlyOnYourOwnLips(
+        UseGesture use,
+        float gap,
+        bool offered,
+        bool underWay,
+        bool yours
+    ) => Assert.Equal(yours, HeadUseReach.ForYourself(use, gap, offered, underWay));
+
     [Fact]
     public void HysteresisHoldsAUseUnderWay()
     {

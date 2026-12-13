@@ -263,7 +263,8 @@ public class BoardingCardTests
             0f,
             out var pos,
             out _,
-            out float scale
+            out float scale,
+            edgeGap: BoardingCard.EdgeGap
         );
         float em = BoardingCard.BodyEmUnits * width * scale / BoardingCard.PassUnitsWide;
         return ReadableText.Degrees(em, Vector3.Distance(pos, eye));
@@ -277,4 +278,65 @@ public class BoardingCardTests
     [Fact]
     public void TicketWidth_BodyTextFallsUnderTheMenuFloor() =>
         Assert.True(BodyDegrees(0.25f) < ReadableText.MinMenuDegrees);
+
+    /// <summary>The drawn wrist and forearm are a tube 0.2 units across (<see cref="BoardingCard.EdgeGap"/>). With the
+    /// hand on its controller, held out to read as in vr.623, the tube hides none of the card from the eye, in either
+    /// hand, at the world scales Auto gives. At the books' gap it hid the end with START on it (#360).</summary>
+    [Theory]
+    [InlineData(false, 0.97f)]
+    [InlineData(true, 0.97f)]
+    [InlineData(false, 1.10f)]
+    [InlineData(true, 1.10f)]
+    public void AtTheReadPoseTheDrawnForearmHidesNoneOfTheCard(bool left, float worldScale)
+    {
+        float rig = WorldScale.RigScale(worldScale);
+        Assert.Equal(0, HiddenByForearm(left, rig, BoardingCard.EdgeGap / rig));
+        Assert.True(HiddenByForearm(left, rig, BookPose.OpenEdgeGap) > 10);
+    }
+
+    static int HiddenByForearm(bool left, float rig, float edgeGap)
+    {
+        float side = left ? -1f : 1f;
+        var away = new Vector3(side * 0.1f, -0.35f, 0.35f) * rig;
+        var fingers = Vector3.Normalize(away);
+        var bone = away - fingers * 0.07f;
+        var half = BoardingCard.HalfSize(
+            BoardingCard.DefaultWidth,
+            BoardingCard.PassUnitsWide,
+            BoardingCard.PassUnitsHigh
+        );
+        BookPose.ComputeHeld(
+            BookPose.HoldPoint(away, bone, rig),
+            Vector3.Zero,
+            Vector3.UnitZ,
+            left,
+            BookHold.Edge,
+            half,
+            0f,
+            out var centre,
+            out var turn,
+            out float scale,
+            rig,
+            edgeGap
+        );
+        Vector3 Corner(float x, float y) =>
+            centre + UnityQuat.Rotate(turn, new Vector3(x * half.X, y * half.Y, 0f) * scale);
+        // The forearm runs back to an elbow out at the side, below and behind the wrist.
+        var elbow = bone + new Vector3(side * 0.2f, -0.13f, -0.21f);
+        var tube = new PageCapsule(bone, elbow, 0.1f, Rim: false);
+        return PageCover
+            .Measure(
+                Vector3.Zero,
+                Corner(-1f, -1f),
+                Corner(-1f, 1f),
+                Corner(1f, 1f),
+                Corner(1f, -1f),
+                left,
+                [tube],
+                1,
+                [],
+                0
+            )
+            .Covered;
+    }
 }

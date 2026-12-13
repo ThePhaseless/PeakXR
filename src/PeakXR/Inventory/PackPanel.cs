@@ -323,6 +323,21 @@ internal sealed class PackPanel : IGripExtension
         return Verdict(c, panels[handPanel[h]], handRow[h], left, true, out _) == DenyReason.None;
     }
 
+    /// <summary>This holding hand's laser is on a put or fuel slice that refuses the item
+    /// (<see cref="HandVerdict"/> says why): no use may start from a rest there, as at a body slot that refuses (#359:
+    /// food pointed at a full pocket was eaten). Not while something other than the item's own cast blocks switching (a
+    /// climb): the wheel takes nothing then, and a use can start.</summary>
+    public bool Refuses(bool left)
+    {
+        int h = Index(left);
+        var c = Character.localCharacter;
+        return handRow[h] >= 0
+            && c != null
+            && handAct[h] is RowAct.Put or RowAct.Fuel
+            && handVerdict[h] != DenyReason.None
+            && !BodyInventory.SwitchBlockedBeyondCast(c);
+    }
+
     /// <summary>A friend's worn pack finished the game's hold to open it (<c>Interact_CastFinished</c>, reached by
     /// the social hold): its wheel opens, or <see cref="DenyReason.Occupied"/> when it is drawn in their hand on this
     /// client (its worn view hidden, PackPeerView).</summary>

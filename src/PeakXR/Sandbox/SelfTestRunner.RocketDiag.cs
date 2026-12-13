@@ -115,7 +115,7 @@ internal sealed partial class SelfTestRunner
         Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : fuse.transform.position;
         float Off() =>
             fuseCol != null
-                ? Vector3.Distance(fuseCol.ClosestPointOnBounds(flame.position), flame.position)
+                ? FireGestures.OwnFuseGap(c, fuseCol, flame.position)
                 : Vector3.Distance(Touch(), flame.position);
         Vector3 Track(Vector3 world) => rig.Origin.InverseTransformPoint(world);
         var driver = AvatarPoseDriver.Of(c);
