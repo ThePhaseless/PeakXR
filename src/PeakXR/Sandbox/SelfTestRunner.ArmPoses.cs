@@ -1100,7 +1100,10 @@ internal sealed partial class SelfTestRunner
         // Where no swivel brings the wrist under the limit (behind-head on the scout), the floor plus its slack.
         float wristLimit = ArmPoseJudge.WristLimit(
             s.WristFloor,
-            held ? ArmPoseJudge.HeldWristFloorSlack : ArmPoseJudge.WristFloorSlack
+            // The larger margin is only on behind the back (BodyClearance.MarginBehind).
+            held || s.Margin > ArmSwivel.ClearMargin + 1e-3f
+                ? ArmPoseJudge.HeldWristFloorSlack
+                : ArmPoseJudge.WristFloorSlack
         );
         ArmClause(
             id,

@@ -74,7 +74,9 @@ public static class ArmPoseJudge
     /// <summary><see cref="WristFloorSlack"/> for a hand on a held item. At the hips the elbow stays clear of the body,
     /// 6-13 degrees (median 9) off the best swivel in 40 runs of vr.501's <c>hips-R</c>; the least itself rose from 70
     /// to 88 as the hand came 3 cm nearer the shoulder, and the one red read 95 over 88, as close to the best as any
-    /// green.</summary>
+    /// green. The same for an empty hand behind the back, whose elbow keeps off the trunk: 1-8 degrees (median 5) off
+    /// the best in 204 readings of vr.500's <c>own-back</c>, 70 of them over <see cref="WristFloorSlack"/>. Only where the
+    /// hand's own place already asks for 89 and up (world scale 1.10) did that read red, 3 of 102 launches (#351).</summary>
     public const float HeldWristFloorSlack = 10f;
 
     /// <summary>

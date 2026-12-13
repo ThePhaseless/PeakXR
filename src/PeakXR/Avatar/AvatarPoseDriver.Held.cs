@@ -463,7 +463,9 @@ public partial class AvatarPoseDriver
     /// <summary>Where the held item, as it lies now, puts the <paramref name="left"/> hand bone on its grip, while that
     /// hand holds it alone: the drawn hand stretches to it (<see cref="DrawnHands"/>). False for the other hand, a
     /// two-hand hold or no item, and while the hand does not carry the item (<see cref="ItemFrameOverridden"/> false:
-    /// <c>Avatar.RetargetItems</c> off, the arms released), its grip then lying where the game's own hold puts it.</summary>
+    /// <c>Avatar.RetargetItems</c> off, the arms released), its grip then lying where the game's own hold puts it. False
+    /// too until the attach of an item picked by the other hand than the last one: the equip has it lying at the last
+    /// hand's pose meanwhile (<see cref="AttachAtEquip"/>), and the drawn hand leapt 0.25 m after it and back.</summary>
     internal bool HeldGripBone(bool left, out Vector3 bone)
     {
         bone = default;
@@ -473,6 +475,8 @@ public partial class AvatarPoseDriver
             && item != null
             && !pose.TwoHandHold
             && pose.ItemInLeftHand == left
+            // handoffLeft: picked this frame, no physics tick has noted it yet.
+            && (EquipSettled || (!equipPick && handoffLeft == left))
             && EnsureRig()
             && hold.Bind(item)
             && HandBoneOnItem(item, left, out bone, out _);
