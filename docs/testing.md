@@ -1022,6 +1022,10 @@ Run one section with `-peakxr-selftest-only set.Comfort`, or every section with 
 
 `run` takes no lock. Hold `/tmp/peakxr-build.lock` around it unless you mean to run beside the SteamVR rig.
 
+Steam has to run, offline, for the whole run: every instance is attached to it, and they all close when it stops or restarts. Starting or stopping SteamVR through SteamVR-MCP restarts Steam. A Steam started from an agent's session dies with that session, so start it in a unit of its own, for example `systemd-run --user --collect --unit=steam-offline steam -silent`.
+
+How many fit, measured on an RTX 4070 Laptop (8 GB) with a 780M beside it: one instance takes about 3 GB of VRAM, 2 to 3 CPU threads and 4 to 7 GB of RAM, and holds 72 fps. Three take 7.8 GB of VRAM, with a step p50 around 34 ms. SteamVR left running costs the CPU part of its power even with no game in it.
+
 A full run in a third of the time: `tools/rig2.sh shards 3 <full run>/PeakXR-selftest.log` prints three step lists; give one to each of three instances started together.
 
 What differs from the SteamVR rig:
