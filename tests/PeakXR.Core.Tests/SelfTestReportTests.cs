@@ -2,6 +2,20 @@ namespace PeakXR.Core.Tests;
 
 public class SelfTestReportTests
 {
+    [Theory]
+    [InlineData(1.0971f, 1.0971f, "vr.12-eat PASS 1.00s [scale 1.10] eaten")]
+    [InlineData(0.9697f, 1.0971f, "vr.12-eat PASS 1.00s [scale 0.97->1.10] eaten")]
+    [InlineData(0f, 0.9697f, "vr.12-eat PASS 1.00s [scale 0.97] eaten")] // the rig came up in the step
+    [InlineData(0f, 0f, "vr.12-eat PASS 1.00s eaten")] // flat
+    public void TheLine_SaysTheWorldScaleTheStepRanAt(float from, float to, string line)
+    {
+        var r = new SelfTestReport();
+        r.Begin("vr.12-eat", 0f);
+        r.End(true, 1f, "eaten");
+        r.Steps[0].Scale = SelfTestReport.ScaleNote(from, to);
+        Assert.Equal(line, r.Line(0));
+    }
+
     [Fact]
     public void PassingStep_FormatsIdStatusAndDuration()
     {

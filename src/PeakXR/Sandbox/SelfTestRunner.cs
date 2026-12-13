@@ -460,6 +460,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (!stepOk)
             yield break;
         yield return Wait(4f);
+        if (SelfTestFeature.MeasuredScale && VRSession.Active)
+            yield return MeasuredScaleStart();
         yield return Shot("01-airport");
     }
 
@@ -1457,6 +1459,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // PeakXR lines logged since the last step belong to none.
         DrainModLog();
         report.Begin(id, Now);
+        stepScale = WorldScaleNow;
         // The stance steps' whole-step judges (StanceJudges): started here so a step's own setup is sampled.
         bool stance = StanceJudges.Judged(id);
         if (stance)
@@ -1877,6 +1880,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     void Record(int index)
     {
+        float scale = WorldScaleNow;
+        report.Steps[index].Scale = SelfTestReport.ScaleNote(stepScale, scale);
+        // A step recorded without a run of its own (a skip) starts where the last one ended.
+        stepScale = scale;
         // A note may carry a path under the home folder (#155): the account name never reaches either log.
         var line = UserPath.Redact(report.Line(index));
         Plugin.Log.LogInfo("[selftest] " + line);
