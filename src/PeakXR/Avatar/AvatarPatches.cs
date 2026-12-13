@@ -782,13 +782,18 @@ internal static class AvatarPatches
                 if (Lock.Locked != wasLocked)
                     Pivot.LogLock(Lock.Locked, Lock.Why);
                 var inventory = Inventory.BodyInventory.Instance;
+                var social = Social.SocialHands.Instance;
                 Turn.Update(
                     new TurnInputs
                     {
                         Look = Pivot.LookYaw(d.lookDirection_Flat, RigYaw()),
                         Free = turnFree,
                         RigTurn = rigTurn,
-                        Frozen = inventory.HoldsChest(true) || inventory.HoldsChest(false),
+                        Frozen =
+                            inventory.HoldsChest(true)
+                            || inventory.HoldsChest(false)
+                            || social.HoldsChest(c, true)
+                            || social.HoldsChest(c, false),
                         LookDown = Lock.Locked,
                         Left = Pivot.Hand(true, RigYaw()),
                         Right = Pivot.Hand(false, RigYaw()),

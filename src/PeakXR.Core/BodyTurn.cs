@@ -15,7 +15,8 @@ public struct TurnInputs
     /// whole body, hands and all, so both headings come along at once.</summary>
     public float RigTurn;
 
-    /// <summary>A tracked hand is inside a body slot: the chest holds so the slot stays on the shoulder or hip.</summary>
+    /// <summary>A tracked hand means to use a body slot, or a thorn, tick or stuck item on the player's own body (#350): the
+    /// chest holds so the spot stays under the hand.</summary>
     public bool Frozen;
 
     /// <summary>The look-down lock holds: the player looks at the body, and the hands uncover something there.</summary>
@@ -83,7 +84,7 @@ public sealed class BodyTurn
     /// <summary>The hand axis's confidence on the last step (0 to 1).</summary>
     public float AxisWeight { get; private set; }
 
-    /// <summary>The last step had a hand in a body slot.</summary>
+    /// <summary>The last step had a hand in a body slot or at something on the body.</summary>
     public bool Frozen { get; private set; }
 
     /// <summary>The twist (degrees) under which nothing is left to close.</summary>

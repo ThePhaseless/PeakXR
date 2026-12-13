@@ -398,7 +398,7 @@ public class BookPoseHeldTests
     {
         // #288: at Auto 1.10 (rig x0.911) the same real hand sits 0.911 times as far in world units, and OpenNearest
         // held in world metres drew the page at 0.49 of its size against 0.66, a quarter less of the view. Its centre
-        // keeps OpenNearest real metres out instead; only the fist's world-sized gap differs.
+        // keeps OpenNearest real metres out instead, and the hand OpenEdgeGap real metres past the edge.
         var real = new Vector3(left ? -0.15f : 0.15f, -0.15f, 0.35f);
         BookPose.ComputeHeld(
             real,
@@ -430,11 +430,46 @@ public class BookPoseHeldTests
         float ratio =
             PageSolidAngle(scaledPos, scaledRot, Half * scaled)
             / PageSolidAngle(pos, rot, Half * scale);
-        Assert.InRange(ratio, 0.95f, 1.05f);
+        Assert.InRange(ratio, 0.999f, 1.001f);
         Assert.True(
             (scaledPos - Head).Length() >= BookPose.OpenNearest * worldPerReal - 1e-4f,
             $"centre {(scaledPos - Head).Length()} m"
         );
+    }
+
+    [Theory]
+    [InlineData(false, 0.8f)]
+    [InlineData(false, 0.911f)]
+    [InlineData(true, 0.911f)]
+    [InlineData(true, 1.031f)]
+    [InlineData(true, 1.333f)]
+    public void Edge_AtTheNaturalHold_ThePageLooksTheSameAtEveryWorldScale(
+        bool left,
+        float worldPerReal
+    )
+    {
+        // The avatar's wrist lies 0.07 world units behind the controller at any scale: posed from that bone, the page
+        // filled 0.297 of the view at rig x0.911 and 0.317 at x1.031 (vr.598, b61).
+        NaturalHold(left, out var fist, out var bone, out _);
+        var pos = Held(bone, left, BookHold.Edge, out var rot, out float scale);
+        var controller = fist * worldPerReal;
+        BookPose.ComputeHeld(
+            BookPose.HoldPoint(controller, controller + (bone - fist), worldPerReal),
+            Head,
+            HeadForward,
+            left,
+            BookHold.Edge,
+            Half,
+            0.15f,
+            out var scaledPos,
+            out var scaledRot,
+            out float scaled,
+            worldPerReal
+        );
+        TestUtil.Near(pos, scaledPos / worldPerReal, 1e-4f);
+        // One float step under a dot of 1 already reads as 0.04 degrees.
+        TestUtil.SameRotation(rot, scaledRot, 0.1f);
+        Assert.Equal(scale, scaled / worldPerReal, 3);
     }
 
     [Theory]

@@ -74,13 +74,20 @@ public static class BookPose
                 : UnityQuat.LookRotation(headForward, Up);
     }
 
-    /// <summary>How far past the open page's outer edge the hand bone sits, metres: the fingers wrap the rim, so the fist
-    /// sits beside it (#221). Held up to read, the forearm runs back toward the eyes and the fist, 0.07 m ahead of the
+    /// <summary>How far past the open page's outer edge the hand bone sits, real metres: the fingers wrap the rim, so the
+    /// fist sits beside it (#221). Held up to read, the forearm runs back toward the eyes and the fist, 0.07 m ahead of the
     /// bone, lies behind the page's plane as the eye sees it, so the page hides it rather than the other way round.
     /// The closed book's grip seats the fist on the cover (<see cref="BookGrip.EdgeInset"/>). Small enough that at the
     /// natural hold (<c>ItemFront.NaturalGrip</c>, the hand bone 0.38 m out) the open Guidebook covers more of the eye
     /// than the page above the hand did (book-grips.md, "Open hold").</summary>
     public const float OpenEdgeGap = 0.03f;
+
+    /// <summary>The point of the hand the open book rests on: the hand bone, its distance from the controller taken as real
+    /// metres. The avatar's wrist lies a fixed 0.07 world units behind the controller, so to the reader the bone itself
+    /// comes nearer as the world scale grows, and the page filled 6 % less of the view at 1.10 than at 0.97 (#288). The
+    /// drawn hand stays where it is, 0.7 cm from this point at 1.10 and 2.3 cm at the 0.75 that Auto stops at.</summary>
+    public static Vector3 HoldPoint(Vector3 controller, Vector3 bone, float worldPerReal) =>
+        controller + (bone - controller) * worldPerReal;
 
     /// <summary>How far below the page's centre the hand holds its outer edge, as a share of the half height: the
     /// lower part of the edge, so the page stands above the hand and the forearm runs off below it.</summary>
@@ -112,20 +119,18 @@ public static class BookPose
     public static float OpenScale(Vector3 toHand, Vector2 halfSize, float worldPerReal = 1f)
     {
         float reach = toHand.Length();
+        float gap = OpenEdgeGap * worldPerReal;
         float nearest = OpenNearestAt(toHand.Y, worldPerReal);
         // (W s + gap)^2 + (drop H s)^2 + nearest^2 = reach^2, for s.
         float w = halfSize.X;
         float h = OpenEdgeDrop * halfSize.Y;
         float a = w * w + h * h;
-        float b = 2f * w * OpenEdgeGap;
-        float c = OpenEdgeGap * OpenEdgeGap + nearest * nearest - reach * reach;
+        float b = 2f * w * gap;
+        float c = gap * gap + nearest * nearest - reach * reach;
         float s = a > 1e-8f ? (-b + MathF.Sqrt(MathF.Max(b * b - 4f * a * c, 0f))) / (2f * a) : 1f;
         // The edge sits W s + gap aside of the centre's line, level: no further than the hand's level distance.
         if (w > 1e-6f)
-            s = MathF.Min(
-                s,
-                (MathF.Sqrt(toHand.X * toHand.X + toHand.Z * toHand.Z) - OpenEdgeGap) / w
-            );
+            s = MathF.Min(s, (MathF.Sqrt(toHand.X * toHand.X + toHand.Z * toHand.Z) - gap) / w);
         return Math.Clamp(s, MinOpenScale, 1f);
     }
 
@@ -174,9 +179,10 @@ public static class BookPose
     /// <param name="position">Book centre.</param>
     /// <param name="rotation">Book rotation; +Z points away from the eyes, +X to the reader's right.</param>
     /// <param name="scale">The share of its size the book is drawn at.</param>
-    /// <param name="worldPerReal">World units per real metre (the rig's world scale): <see cref="OpenNearest"/> and
-    /// <see cref="MinReach"/> are the reader's real metres; the book, the hand and <see cref="OpenEdgeGap"/> stay in
-    /// world units (#288).</param>
+    /// <param name="worldPerReal">World units per real metre (the rig's world scale): <see cref="OpenNearest"/>,
+    /// <see cref="MinReach"/> and <see cref="OpenEdgeGap"/> are the reader's real metres, so with the hand at
+    /// <see cref="HoldPoint"/> the open page held by its edge is as large and as far to the eye at every world scale; the
+    /// book itself stays in world units (#288).</param>
     public static void ComputeHeld(
         Vector3 hand,
         Vector3 head,
@@ -212,7 +218,7 @@ public static class BookPose
         float reach = a.Length();
         scale = OpenScale(a, halfSize, worldPerReal);
         // The hand in the page's frame, (side w, down v): a page square to the eye's line has its centre d away.
-        float w = halfSize.X * scale + OpenEdgeGap;
+        float w = halfSize.X * scale + OpenEdgeGap * worldPerReal;
         float v = OpenEdgeDrop * halfSize.Y * scale;
         // At the smallest page and a hand nearer still, the page keeps its distance and the hand leaves the edge; a hand
         // far below or above the eyes keeps the centre far enough out that the hand's height can be reached.

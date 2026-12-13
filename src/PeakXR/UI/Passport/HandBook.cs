@@ -104,7 +104,7 @@ internal static class HandBook
     /// edge the page faces the eyes with the hand holding its rim from outside, drawn smaller for a hand held in so its
     /// centre stays <see cref="BookPose.OpenNearest"/> real metres from the eyes under any world scale
     /// (<see cref="VRRig.Scale"/>, #288; <see cref="BookPose.OpenScale"/>). The hand point
-    /// is the hand bone (<see cref="HandRig.BoneFromController"/>); the controller without a built rig. The position is
+    /// is <see cref="HoldPoint"/>. The position is
     /// the spread's centre, not <c>bookTransform</c>'s origin (<see cref="GuidebookTarget"/>).
     /// </summary>
     internal static bool TryPose(
@@ -236,6 +236,21 @@ internal static class HandBook
             book.localScale = want;
     }
 
+    /// <summary>Where the <paramref name="left"/> hand holds an open book or card (<see cref="BookPose.HoldPoint"/>): the
+    /// hand bone (<see cref="HandRig.BoneFromController"/>) at its real distance from the controller; the controller
+    /// without a built rig.</summary>
+    internal static Vector3 HoldPoint(VRRig rig, bool left)
+    {
+        var hand = rig.Hand(left);
+        var built = HandRig.Built(left);
+        if (built == null)
+            return hand.position;
+        built.BoneFromController(hand.position, hand.rotation, out var bone, out _);
+        return BookPose
+            .HoldPoint(hand.position.ToNumerics(), bone.ToNumerics(), rig.Scale)
+            .ToUnity();
+    }
+
     private static bool Pose(
         VRRig rig,
         bool left,
@@ -252,9 +267,7 @@ internal static class HandBook
         var hand = rig != null ? rig.Hand(left) : null;
         if (hand == null || rig.Head == null)
             return false;
-        var bone = hand.position;
-        var built = HandRig.Built(left);
-        built?.BoneFromController(hand.position, hand.rotation, out bone, out _);
+        var bone = HoldPoint(rig, left);
         var cfg = PassportFeature.Settings;
         var head = rig.Head;
         // The full size: the rule picks the share it is drawn at.

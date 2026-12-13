@@ -24,6 +24,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>A thorn a hand can pinch without reaching behind the head (run 34 drew one at 168°).</summary>
     const float OffViewMaxDegrees = 120f;
 
+    /// <summary>vr.100: the chest's turn (degrees) allowed while a hand has hold of a thorn on the body: the chest is
+    /// held, so this is slack for a glance past the neck's end only.</summary>
+    const float ThornChestMost = 5f;
+
     /// <summary>No <paramref name="feel"/> on that hand since <paramref name="since"/>: nothing recorded at all. A
     /// recorded but undelivered pulse still counts as a cue that played.</summary>
     static bool Unfelt(bool left, CueFeel feel, float since) =>
@@ -137,37 +141,18 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// A spot on the player's own body the <paramref name="left"/> hand can pinch: within arm's reach of the head
     /// (<see cref="MpArmReach"/>; a thorn on the shin is 1.2 m down) and not on that hand's own arm, which no hand can
-    /// pinch. The nearest ragdoll part (CharacterRagdoll.partDict, :14) names where the spot is.
+    /// pinch (<see cref="Social.SocialHands.OnArm"/>).
     /// </summary>
-    static bool SelfReachable(Character c, Vector3 at, bool left, Vector3 head)
-    {
-        if (Vector3.Distance(at, head) > MpArmReach)
-            return false;
-        Bodypart nearest = null;
-        float bestSq = float.MaxValue;
-        foreach (var part in c.refs.ragdoll.partDict.Values)
-        {
-            float sq = part != null ? (part.transform.position - at).sqrMagnitude : float.MaxValue;
-            if (sq < bestSq)
-            {
-                bestSq = sq;
-                nearest = part;
-            }
-        }
-        if (nearest == null)
-            return true;
-        var t = nearest.partType;
-        return left
-            ? t is not (BodypartType.Arm_L or BodypartType.Elbow_L or BodypartType.Hand_L)
-            : t is not (BodypartType.Arm_R or BodypartType.Elbow_R or BodypartType.Hand_R);
-    }
+    static bool SelfReachable(Character c, Vector3 at, bool left, Vector3 head) =>
+        Vector3.Distance(at, head) <= MpArmReach && !Social.SocialHands.OnArm(c, at, left);
 
     /// <summary>
     /// The only thorn stuck in the local body, between <paramref name="minAngle"/> and <paramref name="maxAngle"/>
     /// from the camera's aim and within reach of the <paramref name="left"/> hand (<see cref="SelfReachable"/>).
     /// Every stuck thorn is taken out first (RemoveThorn, CharacterAfflictions.cs:1799), so the hand's nearest-thorn
     /// pick (SocialHands.Find) cannot take a neighbour, then one free thorn spot that fits, picked at random among
-    /// those, is stuck in by its index (AddThorn, :1723). Random spots (AddThorn's own pick) missed the reachable few
+    /// those, or with <paramref name="across"/> the one farthest to the other hand's side, is stuck in by its index
+    /// (AddThorn, :1723). Random spots (AddThorn's own pick) missed the reachable few
     /// 16 times running (run 10, vr.101). Null with <paramref name="why"/> when no spot fits or the game refuses it.
     /// </summary>
     static ThornOnMe OffViewThorn(
@@ -175,6 +160,7 @@ internal sealed partial class SelfTestRunner
         float minAngle,
         float maxAngle,
         bool left,
+        bool across,
         out float angle,
         out string why
     )
@@ -197,6 +183,7 @@ internal sealed partial class SelfTestRunner
         int pick = -1;
         int fits = 0;
         int free = 0;
+        float farthest = float.NegativeInfinity;
         for (int i = 0; i < thorns.Count; i++)
         {
             var thorn = thorns[i];
@@ -211,8 +198,11 @@ internal sealed partial class SelfTestRunner
             )
                 continue;
             fits++;
-            if (Random.Range(0, fits) == 0)
+            float side =
+                Vector3.Dot(thorn.transform.position - cam.position, cam.right) * (left ? 1f : -1f);
+            if (across ? side > farthest : Random.Range(0, fits) == 0)
             {
+                farthest = side;
                 pick = i;
                 angle = off;
             }
@@ -238,7 +228,9 @@ internal sealed partial class SelfTestRunner
     /// in the game's hold time (ThornOnMe.GetInteractTime, :192; removal :201). Vanilla's 5° camera cone
     /// (ThornOnMe.cs:121-138) would refuse it; the hand pick (SocialPatches.HandPick) aims the check at the thorn.
     /// Asserts the contact tick on the pinch, the game's hold on that thorn (a thorn can also pop out by itself,
-    /// ThornOnMe.cs:70-90), the progress ramp while it comes out, and the thorn gone.
+    /// ThornOnMe.cs:70-90), the progress ramp while it comes out, the thorn gone, and the chest still from the pinch to
+    /// there (SocialHands.HoldsChest): the spot farthest across is on the other arm, where the reach swung the chest 60
+    /// degrees and took the thorn off the closing hand (#350, red in 5 of 16 b61 launches).
     /// </summary>
     IEnumerator ThornPluckStep()
     {
@@ -249,6 +241,7 @@ internal sealed partial class SelfTestRunner
             OffViewDegrees,
             OffViewMaxDegrees,
             left,
+            across: true,
             out float angle,
             out var why
         );
@@ -259,10 +252,17 @@ internal sealed partial class SelfTestRunner
         }
         yield return MoveTo(left, () => thorn.transform.position, 0.6f);
         float touch = CueMark();
+        float chest = AvatarPatches.BodyFacing.Heading;
         yield return GripTo(left, 1f, 0.1f);
         yield return ExpectFeel(left, CueFeel.Contact, touch);
+        float swung = Mathf.Abs(Mathf.DeltaAngle(chest, AvatarPatches.BodyFacing.Heading));
         if (!stepOk)
+        {
+            stepNote = F(
+                $"hand {Vector3.Distance(VRRig.Instance.Hand(left).position, thorn.transform.position):0.00} m from the thorn, the chest turned {swung:0} deg since the grip began closing; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+            );
             yield break;
+        }
         var away = thorn.transform.position - c.Center;
         away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector3.forward;
         float pull = CueMark();
@@ -274,6 +274,10 @@ internal sealed partial class SelfTestRunner
             held |=
                 Interaction.instance != null
                 && ReferenceEquals(Interaction.instance.currentHeldInteractible, thorn);
+            swung = Mathf.Max(
+                swung,
+                Mathf.Abs(Mathf.DeltaAngle(chest, AvatarPatches.BodyFacing.Heading))
+            );
             yield return null;
         }
         if (thorn.stuckIn)
@@ -291,9 +295,21 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        // NaN (no heading: the body keeps to the look) fails too.
+        if (!(swung <= ThornChestMost))
+        {
+            Fail(
+                F(
+                    $"the chest turned {swung:0.0} deg between the pinch and the thorn coming out (at most {ThornChestMost:0}): the reach swings the thorn off the hand"
+                )
+            );
+            yield break;
+        }
         yield return ExpectFeel(left, CueFeel.Progress, pull);
         if (stepOk)
-            stepNote = $"thorn {angle:0}° off the view plucked by pinch and pull; {cueNote}";
+            stepNote = F(
+                $"thorn {angle:0}° off the view plucked by pinch and pull, the chest turned {swung:0.0} deg meanwhile; {cueNote}"
+            );
     }
 
     /// <summary>
@@ -306,7 +322,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         const bool left = false;
         // Any angle a hand can reach, never behind the head.
-        var thorn = OffViewThorn(c, 0f, OffViewMaxDegrees, left, out _, out var why);
+        var thorn = OffViewThorn(c, 0f, OffViewMaxDegrees, left, across: false, out _, out var why);
         if (thorn == null)
         {
             SetupSkip("no thorn within the right hand's reach could be added: " + why);

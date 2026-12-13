@@ -663,6 +663,9 @@ internal sealed partial class SelfTestRunner
     Vector3 pressFrom;
     Vector3 pressDir;
 
+    /// <summary>The hand itself in that frame, where a refusal with no spot in the world rings.</summary>
+    Vector3 pressHand;
+
     /// <summary>What aimed the held spike in that frame: its hold, and the arms' weight behind it (#129).</summary>
     bool pressHoldPose;
     float pressArmWeight;
@@ -674,6 +677,7 @@ internal sealed partial class SelfTestRunner
         for (float end = Now + 3f; Now < end; )
         {
             HeldRay(rig, left, out pressFrom, out pressDir);
+            pressHand = rig.Hand(left).position;
             var c = Character.localCharacter;
             var driver = AvatarPoseDriver.Of(c);
             pressHoldPose = Interact.HandAim.HoldPoseOn(c);

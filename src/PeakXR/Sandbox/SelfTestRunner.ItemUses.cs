@@ -18,7 +18,8 @@ namespace PeakXR.Sandbox;
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Exact item names, one row each; ScoutsHonor stays so its biome-warp gap shows as a SKIP.</summary>
+    /// <summary>Exact item names, one row each; ScoutsHonor stays so its biome-warp gap shows as a SKIP
+    /// with the item in the shot.</summary>
     static readonly string[] HandUseItems =
     {
         "Dynamite",
@@ -76,6 +77,9 @@ internal sealed partial class SelfTestRunner
         Glide,
         WornPack,
         Rocket,
+
+        /// <summary>Never used: its use warps to another biome and would end the run. Held for its shot only.</summary>
+        HeldOnly,
     }
 
     // Shared with the row files ItemEffects, ThrownUses and WornUses.
@@ -147,8 +151,9 @@ internal sealed partial class SelfTestRunner
         return false;
     }
 
-    /// <summary>Every shape but Effect drives the scripted hands.</summary>
-    static bool UseRowVROnly(UseRowShape s) => s != UseRowShape.Effect;
+    /// <summary>Every shape but Effect and HeldOnly drives the scripted hands.</summary>
+    static bool UseRowVROnly(UseRowShape s) =>
+        s is not (UseRowShape.Effect or UseRowShape.HeldOnly);
 
     /// <summary>The item named exactly <paramref name="name"/>: a row never falls back to a part match, which picks
     /// a different item (FindItem's "Compass" once hit "Cheat Compass").</summary>
@@ -198,17 +203,12 @@ internal sealed partial class SelfTestRunner
             }
             // Action_WarpToShadowRealm derives from it too.
             var biomeWarp = item.GetComponentInChildren<Action_WarpToBiome>(true);
-            if (biomeWarp != null)
-            {
-                Skip(id, $"warps to {biomeWarp.segmentToWarpTo}: would end the run; no step yet");
-                continue;
-            }
-            if (ItemGestures.Lethal(item))
+            if (biomeWarp == null && ItemGestures.Lethal(item))
             {
                 Skip(id, "lethal item in the row list");
                 continue;
             }
-            var shape = UseRowShapeOf(item);
+            var shape = biomeWarp != null ? UseRowShape.HeldOnly : UseRowShapeOf(item);
             // A flat run lists no VR step, unless the filter names it (VRStepRuns).
             if (UseRowVROnly(shape) && !VRRun)
             {
@@ -328,6 +328,7 @@ internal sealed partial class SelfTestRunner
             UseRowShape.Glide => WornGlide(item),
             UseRowShape.WornPack => WornPack(item),
             UseRowShape.Rocket => WornRocket(item),
+            UseRowShape.HeldOnly => HeldForShot(item),
             _ => EffectUse(item),
         };
         // Said in the row: an action that is off until a cook (EffectFires) can move an item from Effect to Thrown.
@@ -338,6 +339,24 @@ internal sealed partial class SelfTestRunner
             stepSkip = $"{row}: {stepSkip}";
         else
             stepNote = stepNote == null ? row : $"{row}: {stepNote}";
+    }
+
+    /// <summary>A biome-warp item in the hand, so the skipped row's shots show what was skipped (#340).</summary>
+    IEnumerator HeldForShot(Item item)
+    {
+        yield return DropHeld();
+        yield return GiveAndHold(item);
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.5f);
+        if (HeldItem() == null)
+        {
+            Fail($"could not set up: the given {item.name} left the hand before its shot");
+            yield break;
+        }
+        yield return ShotAt("use-" + item.name + "-held", HeldItem().Center());
+        stepSkip =
+            $"warps to {item.GetComponentInChildren<Action_WarpToBiome>(true).segmentToWarpTo}: would end the run; no step yet, held for its shot only";
     }
 
     /// <summary>The row's timeout: its shape's scripted setup (HandSetup's settle included, up to about 6 s) plus

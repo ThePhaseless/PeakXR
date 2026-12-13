@@ -2898,6 +2898,7 @@ internal sealed partial class SelfTestRunner
     /// belt slot. No cast starts and both spikes stay. Then the slide (#129): one shove along the wall and one raw press
     /// once the body moves at 1 m/s. A NoWall with the hold pose on and the wall in reach, a silent press with the hold
     /// pose on, or a cast fails; a shove too weak or a body that fell notes "not run"/"not judged" and leaves #129 open.
+    /// Last a fall drops the arms: one press then must be refused as <see cref="DenyReason.NotNow"/> at the hand.
     /// </summary>
     IEnumerator SpikeSecondSlotStep()
     {
@@ -3031,8 +3032,8 @@ internal sealed partial class SelfTestRunner
         yield return LetGoAll(c);
 
         // #129's suspected state: the arms dropped by a fall hand the aim to the physical piton (HandAim.HoldTarget
-        // needs ItemFrameOverridden), so the press, its cue and the game's cast all follow the piton on the limp hands.
-        // The cue must then name what that ray meets: its ring where the piton's ray meets terrain, or at the reach's end.
+        // needs ItemFrameOverridden), so the press and the game's cast follow the piton on the limp hands, wherever that
+        // points. The refusal must name the body's state, at the hand, and neither the wall nor the slot (SpikeCue).
         IEnumerator FallPress()
         {
             for (float until = Now + 0.4f; Now < until; )
@@ -3081,11 +3082,9 @@ internal sealed partial class SelfTestRunner
                 range + 4f,
                 HelperFunctions.GetMask(HelperFunctions.LayerType.TerrainMap)
             );
-            // SpikeCue's ring: the wall point when the ray meets terrain, else the reach's end along the ray.
-            var expected = meets ? met.point : pressFrom + pressDir * range;
-            float off = Vector3.Distance(Affordance.LastPosition, expected);
+            float off = Vector3.Distance(Affordance.LastPosition, pressHand);
             string detail = F(
-                $"; fall: hold pose {pressHoldPose}, arm weight {pressArmWeight:0.00}, control {c.data.currentRagdollControll:0.00}, falling {c.data.fallSeconds:0.00} s, press from {pressFrom} along {pressDir}, piton ray meets terrain {(meets ? met.distance : -1f):0.00} m (reach {range:0.00} m), refusal {(refused ? reason.ToString() : "none")} {off:0.00} m from where the ray put it, spikes {spikes} then {c.data.climbingSpikeCount}, cast {fallCast}"
+                $"; fall: hold pose {pressHoldPose}, arm weight {pressArmWeight:0.00}, control {c.data.currentRagdollControll:0.00}, falling {c.data.fallSeconds:0.00} s, press from {pressFrom} along {pressDir}, piton ray meets terrain {(meets ? met.distance : -1f):0.00} m (reach {range:0.00} m), refusal {(refused ? reason.ToString() : "none")} {off:0.00} m from the hand, spikes {spikes} then {c.data.climbingSpikeCount}, cast {fallCast}"
             );
             // The slide's note (stepNote) goes on, as Note replaces it while the step passes.
             string all = stepNote + detail;
@@ -3095,11 +3094,11 @@ internal sealed partial class SelfTestRunner
                 Fail("fall: the refused press still cast or spent a spike" + all);
             else if (!refused)
                 Fail("fall: the press gave no cue" + all);
-            // The slot rule (CantUse) or the reach (NoWall): any other refusal is not the spike's cue.
-            else if (reason != DenyReason.CantUse && reason != DenyReason.NoWall)
-                Fail("fall: the refusal is not the spike's own" + all);
+            else if (reason != DenyReason.NotNow)
+                Fail("fall: the refusal does not name the fall (NotNow)" + all);
+            // The hand stays still; the view may ease off the fallen body between the cue and this frame's sample.
             else if (off > 0.3f)
-                Fail("fall: the refusal is not where the piton's ray put it" + all);
+                Fail("fall: the refusal is not at the hand" + all);
             else
                 Note(all);
             yield return WaitFor(() => driver.ArmWeight >= 1f, 6f);
