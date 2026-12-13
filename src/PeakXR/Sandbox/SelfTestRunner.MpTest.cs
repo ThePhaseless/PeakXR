@@ -1764,7 +1764,11 @@ internal sealed partial class SelfTestRunner
         {
             // Inside the game's 2 m interact reach (Interaction.cs:7).
             yield return MpWalkPlanned(() => kiosk.transform.position, 1.6f, 15f, 6);
-            yield return BoardByHand(kiosk, s => handMiss = s);
+            yield return Sampled(BoardByHand(kiosk, s => handMiss = s), StoopWithCard);
+            if (handMiss == null && headDrop > KioskStoopMost)
+                handMiss = F(
+                    $"the card only reached the kiosk with the head {headDrop:0.00} m down, past a bend to a counter ({KioskStoopMost:0.00} m)"
+                );
             // A card that went in before the miss was noted may already be loading on its round trip to the host
             // (b51: the card started the game, then the reach check failed, and a second StartGame followed).
             if (handMiss != null)
