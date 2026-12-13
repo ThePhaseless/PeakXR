@@ -163,20 +163,22 @@ cmd_run() {
     local pid start end="" retried="" log="$I/game/BepInEx/PeakXR-selftest.log" silent=$SILENT
     # The first launch makes the Proton prefix before the game starts; a stop half way would leave it broken.
     [[ -f $I/compat/pfx/system.reg ]] || silent=300
+    # Called with the launch lock held; lets it go once the scope is up.
     launch() {
+        : > "$out/load.txt"
         # A scope of its own: stop ends exactly these processes, and systemd counts their CPU time and RAM.
         systemd-run --user --scope --collect --quiet --unit="$UNIT" -p TimeoutStopSec=10 \
             "$HERE/rig2.sh" _inner "$N" "$out" "$@" >> "$out/launch.log" 2>&1 9>&- &
         pid=$! start=$SECONDS
+        for _ in {1..50}; do running && break; sleep 0.1; done
+        exec 9>&-
     }
-    launch "$@"
-    for _ in {1..50}; do running && break; sleep 0.1; done
-    exec 9>&-
     nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw,clocks.sm --format=csv,noheader,nounits -l 2 \
-        > "$out/gpu.csv" 2>/dev/null &
+        > "$out/gpu.csv" 2>/dev/null 9>&- &
     local gpu=$!
     # shellcheck disable=SC2064 # the values of now
     trap "kill $gpu 2>/dev/null; systemctl --user stop '$UNIT.scope' 2>/dev/null" EXIT
+    launch "$@"
     while [[ -z $end ]]; do
         sleep 2
         if grep -q '^summary:' "$log" 2>/dev/null; then end=SUMMARY
@@ -187,6 +189,8 @@ cmd_run() {
                 end=HUNG
             else
                 say "instance $N: no BepInEx log after $silent s, starting it again"
+                exec 9> "$RIG_HOME/launch.lock"
+                flock 9
                 systemctl --user stop "$UNIT.scope" 2>/dev/null || true
                 wait "$pid" 2>/dev/null || true
                 running && die "instance $N still runs"
