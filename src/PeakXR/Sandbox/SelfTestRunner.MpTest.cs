@@ -1970,7 +1970,7 @@ internal sealed partial class SelfTestRunner
         yield return MpEyeTo(() =>
         {
             float away = Vector3.Dot(rig.Head.position - slot, front);
-            return slot + front * Mathf.Min(away, KioskEyeOut);
+            return slot + front * Mathf.Min(away, RealScale.World(KioskEyeOut));
         });
         Face(centre);
         yield return Wait(0.5f);
@@ -2016,9 +2016,10 @@ internal sealed partial class SelfTestRunner
             failed(far);
     }
 
-    /// <summary>How far (m) out in front of the card slot A's eye may stand at the kiosk: with the eye 0.5 m over the pad
-    /// the card hand then ends about 0.9 m from it.</summary>
-    const float KioskEyeOut = 0.75f;
+    /// <summary>How far (real m) out in front of the card slot A's eye may stand at the kiosk. The card hand ends 0.27 m
+    /// beside the slot: at world scale 1.10 an eye 0.48-0.61 world m out needed a bend of 0.06 m at most, one 0.72-0.74
+    /// out 0.39-0.43 m (#96, b64).</summary>
+    const float KioskEyeOut = 0.55f;
 
     /// <summary>The hand with the passport down at its own side: held up at rest it stood in front of the kiosk's face,
     /// and the other hand's grip there joined the passport instead of opening the pass (#96, b60 r1: the second grip
