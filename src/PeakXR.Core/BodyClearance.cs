@@ -280,9 +280,9 @@ public static class BodyClearance
     const float CrossDepth = 0.8f;
 
     /// <summary>Twist off the forearm (radians, outward) past which a hand low in front of the shoulder goes back over it
-    /// (<see cref="FollowUnfolded"/>): a quarter turn, between the hands that came from above (138 degrees and up there)
-    /// and the rest (-110 and down), past a resting wrist's few degrees.</summary>
-    const float WoundOver = 0.5f * MathF.PI;
+    /// (<see cref="FollowUnfolded"/>): 15 degrees, the middle between the hands that came from above (138 degrees and up
+    /// there) and the rest (-110 and down), since the forearm's own roll under its clip shifts both.</summary>
+    const float WoundOver = MathF.PI / 12f;
 
     /// <summary>
     /// <see cref="Follow"/> for a hand <paramref name="target"/> whose wanted shift ends <see cref="Unfold"/>ed,

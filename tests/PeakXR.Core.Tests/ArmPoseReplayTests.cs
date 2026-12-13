@@ -1136,7 +1136,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
     const float MaxScaleFlip = 55f;
 
     /// <summary>The way down with the scout's eye hanging as far behind the player's as arm65-7's did (0.085 m; 0.07 in
-    /// three more of 17 launches at 1.10), at the self-test's pace and at brisker ones (#351). Read off the scout's head the
+    /// four more of 17 launches at 1.10), at the self-test's pace and at brisker ones (#351). Read off the scout's head the
     /// hands were that much less behind the body, the shift stopped at 0.66, the hand sank in front of the shoulder and went
     /// under it, and the wrist turned 326 degrees in the game, 367-390 here. The player's own arm now reads the player's own
     /// eye; a friend's copy cannot (neither is on the wire), so there the wrist's own winding
