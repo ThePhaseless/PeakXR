@@ -123,6 +123,12 @@ public partial class AvatarPoseDriver : MonoBehaviour
     /// <see cref="PoseLookYaw"/>).</summary>
     internal float PoseHeading { get; private set; } = float.NaN;
 
+    /// <summary>How far the player's own eye, looking level, stands off the pose's head (world, level), from the writer
+    /// of the local pose; null while the view is off the body and on a friend's copy, which is not told. The pose's head
+    /// rides the scout's hip and the hands ride the view, 0.05-0.09 m apart at rest: the mass centre the view follows
+    /// off the hip, the learned eye and the view hold (#351).</summary>
+    internal Vector3? EyeOffHead;
+
     /// <param name="pose">The tracked pose, world space.</param>
     /// <param name="builtOnHip">The physical hip the writer built <paramref name="pose"/> against (its frame's), so
     /// the IK pass maps it onto the animated hip from the same point: a body moving between the writer's frame and

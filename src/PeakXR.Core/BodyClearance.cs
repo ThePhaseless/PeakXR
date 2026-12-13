@@ -279,6 +279,11 @@ public static class BodyClearance
     /// wrist flipped 51 degrees in a tick on the way from the back to the front at the largest world scale.</summary>
     const float CrossDepth = 0.8f;
 
+    /// <summary>Twist off the forearm (radians, outward) past which a hand low in front of the shoulder goes back over it
+    /// (<see cref="FollowUnfolded"/>): a quarter turn, between the hands that came from above (138 degrees and up there)
+    /// and the rest (-110 and down), past a resting wrist's few degrees.</summary>
+    const float WoundOver = 0.5f * MathF.PI;
+
     /// <summary>
     /// <see cref="Follow"/> for a hand <paramref name="target"/> whose wanted shift ends <see cref="Unfold"/>ed,
     /// kept at <see cref="MinReach"/> from the <paramref name="shoulder"/> while the follow lags inside it, by
@@ -292,6 +297,11 @@ public static class BodyClearance
     /// lead past the neck and through the chest: a few centimetres chose it, and the arm then came round a whole turn
     /// short, which the wrist made up the long way (#351). So a hand crossing over goes round the arm's own side, over the
     /// shoulder from above it and under it from below.</para>
+    /// <para><paramref name="wound"/> is the hand's twist off its forearm (radians, positive outward: the right hand's
+    /// <see cref="ArmTwist.TwistState.Total"/>, the left's negated). A hand that came from above but sank in front of the
+    /// shoulder before the shift took it back has its wrist wound outward, 138 to 207 degrees in the replay, where one that
+    /// came in from the front, the hips or the sides reads -110 to -197 in the same place. Under the shoulder the first
+    /// winds on through a whole turn, so it goes back over it (#351).</para>
     /// </summary>
     public static Vector3 FollowUnfolded(
         Vector3 applied,
@@ -303,7 +313,8 @@ public static class BodyClearance
         float fore,
         Vector3 fallbackOut,
         Vector3 back,
-        float weight
+        float weight,
+        float wound = 0f
     )
     {
         var a = Follow(applied, wanted, maxStep);
@@ -325,7 +336,12 @@ public static class BodyClearance
         if (behind * Vector3.Dot(g, back) < 0f)
             g = Vector3.Normalize(
                 fallbackOut
-                    + Vector3.UnitY * (u.Y > 0f ? CrossHeight : -CrossHeight)
+                    + Vector3.UnitY
+                        * (
+                            u.Y > 0f || (behind < 0f && wound > WoundOver)
+                                ? CrossHeight
+                                : -CrossHeight
+                        )
                     - back * (MathF.Sign(behind) * CrossDepth)
             );
         float c = Math.Clamp(Vector3.Dot(u, g), -1f, 1f);

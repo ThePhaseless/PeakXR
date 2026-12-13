@@ -1599,7 +1599,8 @@ public partial class AvatarPoseDriver
                         (
                             shift * (left ? backWeightL : backWeightR) > 0f ? backDir : Vector3.zero
                         ).N(),
-                        weight
+                        weight,
+                        left ? -twistL.Total : twistR.Total
                     )
                     .U();
                 follow = bodyFrame.InverseTransformDirection(applied);
@@ -1699,7 +1700,17 @@ public partial class AvatarPoseDriver
                 float rise = BehindBack.Rise(toHand.N(), headOffBody.N(), scale);
                 dropFade = BehindBack.DropFade(rise);
                 target = BehindBack.Target(
-                    BehindBack.Depth(toHand.N(), headOffBody.N(), fwd.N(), scale),
+                    // The local player's hands are read off their own eye and what it leads the body by, not off the
+                    // scout's head on its sagging hip: that took 0.085 m off the depth once in 17 launches, the shift
+                    // stopped halfway and the hand went round the shoulder the wrong way (#351).
+                    EyeOffHead is { } off
+                        ? BehindBack.Depth(
+                            (toHand - off).N(),
+                            Rig.RigDriver.HeadOffBody.N(),
+                            fwd.N(),
+                            scale
+                        )
+                        : BehindBack.Depth(toHand.N(), headOffBody.N(), fwd.N(), scale),
                     toHand.sqrMagnitude > 1e-8f
                         ? Vector3.Dot(toHand.normalized, pose.HeadRotation * Vector3.forward)
                         : 1f,

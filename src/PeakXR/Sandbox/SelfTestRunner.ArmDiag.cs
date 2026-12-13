@@ -659,7 +659,7 @@ internal sealed partial class SelfTestRunner
             }
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] arm-tick {armTickTag} t={Now - armTickStart:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} reach calls {driver.ReachCalls} shift L {driver.ShiftWeight(true):0.000} R {driver.ShiftWeight(false):0.000} held {HeldItem() != null}{line}"
+                    $"[selftest] arm-tick {armTickTag} t={Now - armTickStart:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} reach calls {driver.ReachCalls} shift L {driver.ShiftWeight(true):0.000} R {driver.ShiftWeight(false):0.000} held {HeldItem() != null} eye off head {(driver.EyeOffHead is { } off ? Vector3.Dot(off, Vector3.ProjectOnPlane(frame.forward, Vector3.up).normalized) : float.NaN):0.000} wound L {-driver.TwistOf(true).Total * Mathf.Rad2Deg:0} R {driver.TwistOf(false).Total * Mathf.Rad2Deg:0}{line}"
                 )
             );
         }

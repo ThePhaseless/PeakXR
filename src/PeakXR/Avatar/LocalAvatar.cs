@@ -288,6 +288,19 @@ internal sealed class LocalAvatar : MonoBehaviour
                     // No step has read the eyes yet (the lean is off until it does): the head where it is.
                     : rig.Head.position - lead;
             pose.HeadRotation = rig.Head.rotation;
+            var ahead = Quaternion.Euler(0f, RigDriver.BodyHeading(character, 0f), 0f);
+            driver.EyeOffHead = RigDriver.ViewOnBody
+                ? BodyStance
+                    .NeckDebt(
+                        (rig.Head.position - lead).N(),
+                        pose.HeadRotation.N(),
+                        pose.HeadPosition.N(),
+                        (ahead * Vector3.forward).N(),
+                        HeadNeck.Offset,
+                        rig.Scale
+                    )
+                    .U()
+                : null;
         }
 
         var item = character.data.currentItem;

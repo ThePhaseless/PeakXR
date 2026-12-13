@@ -670,6 +670,40 @@ public class BodyClearanceTests(ITestOutputHelper output)
         output.WriteLine($"slowest {worst:F2} s against {limit:F2}");
     }
 
+    /// <summary>A hand low in front of the shoulder goes under it to its goal behind, unless its wrist is already wound
+    /// outward from a way in from above: going under would wind it a whole turn, so it goes back over (#351).</summary>
+    [Theory]
+    [InlineData(-2.5f, false)] // in from the front, the hips or the sides
+    [InlineData(0f, false)]
+    [InlineData(2.8f, true)] // in from behind the head
+    public void FollowUnfolded_LowInFront_TakesTheWayThatUnwindsTheWrist(float wound, bool over)
+    {
+        float min = BodyClearance.MinReach(Upper, Fore);
+        var shoulder = new Vector3(0.26f, -0.45f, -0.37f);
+        var goal = min * Vector3.Normalize(new(-0.2f, -0.8f, -0.7f));
+        var applied = min * Vector3.Normalize(new(-0.45f, -0.6f, 0.65f));
+        float highest = float.MinValue;
+        for (int i = 0; i < 120; i++)
+        {
+            applied = BodyClearance.FollowUnfolded(
+                applied,
+                goal,
+                BodyClearance.MaxDeflectRate / 50f,
+                shoulder,
+                shoulder,
+                Upper,
+                Fore,
+                Vector3.UnitX,
+                -Vector3.UnitZ,
+                1f,
+                wound
+            );
+            highest = MathF.Max(highest, applied.Y);
+        }
+        Assert.True(Vector3.Distance(applied, goal) < 1e-3f, $"ends {applied}, not {goal}");
+        Assert.Equal(over, highest > 0.1f);
+    }
+
     /// <summary>A hand shifted behind the back crosses to its goal on the other side of the shoulder by the arm's own
     /// side, over the shoulder from above and under it from below, though the shorter way leads past the neck and
     /// through the chest (#351); with no shift it takes the shorter way. Both arrive.</summary>
