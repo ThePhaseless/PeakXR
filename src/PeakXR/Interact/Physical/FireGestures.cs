@@ -527,13 +527,12 @@ internal static class FireGestures
             }
         }
 
-        // The wearer's own rocket fuse: the overlap above finds it only within the plain touch.
-        float lost = ReachLost;
-        if (lost > 0f && OwnFuse(c, out var fuse) is { } own && Lightable(c, fuse))
+        // The wearer's own rocket fuse: the overlap above finds it only within the plain touch of the torch as it lies.
+        if (OwnFuse(c, out var fuse) is { } own && Lightable(c, fuse))
         {
             // Ranked by its real distance: a cannon's fuse at the flame stays the target.
-            float real = (own.bounds.ClosestPoint(flame) - flame).magnitude;
-            float d = Mathf.Max(0f, real - lost);
+            float real = OwnFuseGap(c, own, flame);
+            float d = Mathf.Max(0f, real - ReachLost);
             if (d <= TouchExit && (real < distance || ReferenceEquals(best, fuse)))
             {
                 distance = d;
@@ -541,6 +540,35 @@ internal static class FireGestures
             }
         }
         return best;
+    }
+
+    /// <summary>World units from the flame to the wearer's own fuse, the nearer of the torch as it lies and as the hand
+    /// holds it (<see cref="FlameAtPlace"/>). The scout's arm does not follow the player's behind the hip: at world
+    /// scale 1.10 its hand hung up to 0.57 units off the controller with the arm in reach, and the welded torch with it,
+    /// its flame 0.20-0.34 short of a fuse the player's own hand had it on (#352).</summary>
+    internal static float OwnFuseGap(Character c, Collider fuse, Vector3 flame)
+    {
+        var held = FlameAtPlace(c, flame);
+        return Mathf.Min(
+            Vector3.Distance(fuse.bounds.ClosestPoint(flame), flame),
+            Vector3.Distance(fuse.bounds.ClosestPoint(held), held)
+        );
+    }
+
+    /// <summary>Where <paramref name="flame"/> (a point of the held item as it lies) is with the item at its
+    /// controller-held pose; <paramref name="flame"/> itself while no hand carries the item.</summary>
+    internal static Vector3 FlameAtPlace(Character c, Vector3 flame)
+    {
+        var item = c.data.currentItem;
+        var driver = Avatar.AvatarPoseDriver.Of(c);
+        return
+            item != null
+            && item.rig != null
+            && driver != null
+            && driver.HeldItemGap >= 0f
+            && driver.HeldTarget(out var pos, out var rot)
+            ? pos + rot * (Quaternion.Inverse(item.rig.rotation) * (flame - item.rig.position))
+            : flame;
     }
 
     /// <summary>How near (world units) the flame must come to the wearer's own rocket fuse (#352). The fuse hangs about

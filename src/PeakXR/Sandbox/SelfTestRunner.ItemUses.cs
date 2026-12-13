@@ -379,8 +379,7 @@ internal sealed partial class SelfTestRunner
             case UseRowShape.WornPack:
                 return 55f;
             case UseRowShape.Rocket:
-                // The worn fuse's reach waits up to 2 x WornWeldWait for the weld (#235) and its passes about 1 s.
-                return 80f + 2f * WornWeldWait + 2f;
+                return 82f;
             default:
                 bool aims =
                     item.GetComponentInChildren<RopeShooter>(true) != null

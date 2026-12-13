@@ -2916,8 +2916,8 @@ public partial class AvatarPoseDriver
         }
     }
 
-    /// <summary>Self-test (vr.14b): the pose the hold last gave the held item (between both hands while two hold it),
-    /// before physics carries it there; false without one.</summary>
+    /// <summary>The pose the hold last gave the held item (between both hands while two hold it), before physics carries
+    /// it there; false without one. Read by the light on the wearer's own fuse (#352) and the self-test (vr.14b).</summary>
     internal bool HeldTarget(out Vector3 pos, out Quaternion rot)
     {
         pos = itemTargetPos;
