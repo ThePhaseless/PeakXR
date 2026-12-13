@@ -3878,6 +3878,10 @@ internal sealed partial class SelfTestRunner
         var back = Flat(Character.localCharacter.Center - gate.center);
         var stand = gate.ClosestPoint(gate.center + back * gate.extents.magnitude) + back * 0.4f;
         stand.y = gate.min.y + 1f;
+        // Both hands back first: held ahead, one is in the gate as the body lands, and 2 s later the run has ended (b62).
+        HeadFrame(out var at, out var ahead, out _);
+        SetHand(true, at - ahead * 0.1f + Vector3.down * 0.4f);
+        SetHand(false, at - ahead * 0.1f + Vector3.down * 0.4f);
         yield return WarpTo(stand);
         yield return TurnToward(gate.center, "portal");
         bool left = !VRInput.LeftHanded;
