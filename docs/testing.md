@@ -1096,13 +1096,13 @@ Run one section with `-peakxr-selftest-only set.Comfort`, or every section with 
 
 Steam has to run, offline, for the whole run: every instance is attached to it, and they all close when it stops or restarts. Starting or stopping SteamVR through SteamVR-MCP restarts Steam. A Steam started from an agent's session dies with that session, so start it in a unit of its own, for example `systemd-run --user --collect --unit=steam-offline steam -silent`.
 
-How many fit, measured on an RTX 4070 Laptop (8 GB) with a 780M beside it: one instance takes about 3 GB of VRAM, 2 to 3 CPU threads and 4 to 7 GB of RAM, and holds 72 fps. Three take 7.8 GB of VRAM, with a step p50 around 34 ms. SteamVR left running costs the CPU part of its power even with no game in it.
+How many fit, measured on an RTX 4070 Laptop (8 GB) with a 780M beside it and SteamVR stopped: one instance holds 72 fps. Three have a step p50 around 28 ms and fill the VRAM (7.8 GB); use three for full runs. Four passed a 16-step filter with the highest step p50 at 47 ms, so they leave no margin to the 50 ms limit. An instance takes 2 to 3 CPU threads and 4 to 7 GB of RAM. SteamVR left running costs the CPU part of the shared power budget even with no game in it.
 
 A full run in a third of the time: `tools/rig2.sh shards 3 <full run>/PeakXR-selftest.log` prints three step lists; give one to each of three instances started together.
 
 What differs from the SteamVR rig:
 
-- The renderer is Direct3D 11 (`RIG_API=vulkan` tries Vulkan) and there is no GPU timing (`GPU n/a`).
+- The renderer is Direct3D 11, because with `RIG_API=vulkan` the game still dies as OpenXR starts (NVIDIA under Proton); there is no GPU timing (`GPU n/a`).
 - The game draws in a headless gamescope, so no window opens and nothing takes the desktop's focus.
 - Monado's null compositor shows and captures nothing: checks of the picture after the compositor need SteamVR, and so do steps about SteamVR itself (dashboard, OpenVR, the Steam Frame profile).
 - `tools/rig2-remote.py` is the rig driver. It answers the `rig-drive` lines of `vr.505` and `vr.650` and takes the headset off and on for `vr.260`, so no SteamVR-MCP is needed.
