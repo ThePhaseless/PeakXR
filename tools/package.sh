@@ -3,7 +3,7 @@
 # Expects `mise run build` (Release) and `mise run deps` to have run; `mise run package` does both.
 #
 # Layout:
-#   manifest.json README.md LICENSE icon.png
+#   manifest.json README.md CHANGELOG.md LICENSE icon.png
 #   BepInEx/plugins/PeakXR/PeakXR*.dll
 #   BepInEx/plugins/PeakXR/RuntimeDeps/*.dll                 managed XR assemblies
 #   BepInEx/plugins/PeakXR/licenses/*                        upstream licenses of the XR deps and models
@@ -68,8 +68,9 @@ for d in "$ROOT"/assets/controllers/*/; do
 done
 cp "$ROOT/assets/controllers/LICENSE.md" "$PLUGIN_DIR/licenses/webxr-input-profiles-LICENSE.md"
 
-# Thunderstore metadata.
+# Thunderstore metadata. CHANGELOG.md fills the page's Changelog tab (wiki.thunderstore.io/mods/updating-a-package).
 cp "$ROOT/LICENSE" "$STAGE/LICENSE"
+cp "$ROOT/CHANGELOG.md" "$STAGE/CHANGELOG.md"
 cp "$ROOT/LICENSE" "$PLUGIN_DIR/licenses/PeakXR-LICENSE"
 if [[ -f "$ROOT/assets/thunderstore-README.md" ]]; then
     cp "$ROOT/assets/thunderstore-README.md" "$STAGE/README.md"
