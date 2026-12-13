@@ -2619,8 +2619,6 @@ internal static class PhysicalInteraction
                 continue;
             Candidates[count] = it;
             CandidatePositions[count] = point.N();
-            // Read only for a hand inside the collider (GrabSelector.Select), where the nearest point is the hand's.
-            CandidateCentres[count] = point == pos ? it.Center().N() : default;
             count++;
         }
 
@@ -2665,7 +2663,6 @@ internal static class PhysicalInteraction
                 continue;
             Candidates[count] = item;
             CandidatePositions[count] = point.N();
-            CandidateCentres[count] = point == pos ? item.Center().N() : default;
             count++;
         }
 
@@ -2676,7 +2673,7 @@ internal static class PhysicalInteraction
             null,
             count,
             radius,
-            centres: CandidateCentres
+            centres: InsideTwo(pos, count) ? CandidateCentres : null
         );
         lastNext = null;
         lastNextGap = float.PositiveInfinity;
@@ -2701,6 +2698,24 @@ internal static class PhysicalInteraction
         if (target == null)
             return GrabCandidate.None;
         return target is Item ? GrabCandidate.Item : GrabCandidate.Interactible;
+    }
+
+    /// <summary>The hand is inside the colliders of two different candidates: their middles are read into
+    /// <see cref="CandidateCentres"/> for the pick. Only then, since a case's middle allocates (Luggage.cs:150).</summary>
+    private static bool InsideTwo(Vector3 pos, int count)
+    {
+        IInteractible first = null;
+        bool two = false;
+        for (int i = 0; i < count && !two; i++)
+        {
+            if (CandidatePositions[i].U() != pos)
+                continue;
+            two = first != null && !ReferenceEquals(first, Candidates[i]);
+            first ??= Candidates[i];
+        }
+        for (int i = 0; two && i < count; i++)
+            CandidateCentres[i] = Candidates[i].Center().N();
+        return two;
     }
 
     /// <summary>

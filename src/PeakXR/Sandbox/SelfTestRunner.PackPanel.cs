@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Interact.Physical;
 using PeakXR.Inventory;
 using PeakXR.VR;
 using UnityEngine;
@@ -495,7 +496,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>A ground pack gripped by <paramref name="left"/> (the game's pickup into the back slot), on its side
-    /// nearest the eye (<see cref="NearSide"/>): waits for the slot and stands up again with the grip still
+    /// nearest the eye (<see cref="NearSide"/>), or farther in when the hand glows on another target there: waits for the slot and stands up again with the grip still
     /// closed.</summary>
     IEnumerator GroundGrip(bool left, Item pack)
     {
@@ -507,12 +508,20 @@ internal sealed partial class SelfTestRunner
             Fail(far);
             yield break;
         }
-        // The glow names what the grip takes: with the dropped pack lying against this one a player moves the hand on
-        // until this one glows, and at its middle it must (vr.591 closed on whatever glowed and wore the wrong pack).
-        bool Glows() =>
-            pack != null && ReferenceEquals(PhysicalInteraction.GripPreview(left), pack);
+        // With another pack lying against this one the hand can glow on that one: a player moves the hand on until this
+        // one glows, and at its middle it must (vr.591 closed on the neighbour and wore it). A hand that glows on nothing
+        // stays and closes here, so a pack that cannot be taken at its near side still fails below.
+        IInteractible Neighbour()
+        {
+            var glow = PhysicalInteraction.PreviewPointed(left)
+                ? null
+                : PhysicalInteraction.GripPreview(left);
+            return glow == null || ReferenceEquals(glow, pack) ? null : glow;
+        }
         yield return Frames(2);
-        for (float end = Now + 1f; pack != null && !Glows() && Now < end; )
+        var reached = Script(left).Position;
+        var beside = Neighbour();
+        for (float end = Now + 1f; pack != null && Neighbour() != null && Now < end; )
         {
             SetHand(
                 left,
@@ -531,12 +540,20 @@ internal sealed partial class SelfTestRunner
             Fail("the ground pack is gone");
             yield break;
         }
-        if (!Glows())
+        if (beside != null)
+        {
+            var moved = F(
+                $"the {Side(left)} hand glowed on {WorldHolds.Name(beside)} beside the {pack.name}, moved {Vector3.Distance(reached, Script(left).Position):0.00} m on"
+            );
+            reachMoves.Add(moved);
+            Plugin.Log.LogInfo("[selftest] " + moved);
+        }
+        if (Neighbour() is { } still)
         {
             var hand = VRRig.Instance.Hand(left).position;
             Fail(
                 F(
-                    $"the {Side(left)} hand {DistanceToColliders(pack, hand):0.00} m from the {pack.name}'s colliders and {Vector3.Distance(hand, pack.Center()):0.00} m from its middle does not glow on it ({PhysicalInteraction.PreviewNote(left)}): "
+                    $"the {Side(left)} hand {DistanceToColliders(pack, hand):0.00} m from the {pack.name}'s colliders and {Vector3.Distance(hand, pack.Center()):0.00} m from its middle still glows on {WorldHolds.Name(still)}: "
                 ) + PackNote()
             );
             yield break;

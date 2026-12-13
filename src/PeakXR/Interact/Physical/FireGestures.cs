@@ -387,7 +387,7 @@ internal static class FireGestures
                 : "none";
         string line =
             $"[interact.light] f{Time.frameCount} {item.name}: lit {lit}, flame kind {flameKind}, target "
-            + $"{WorldHolds.Name(target)} at {distance:0.00} m (enter {TouchEnter:0.00}), touching {touching} "
+            + $"{WorldHolds.Name(target)} at {distance:0.00} m (enter {TouchEnter:0.00}{(target != null && ReferenceEquals(target, ownFuse) ? $", the own fuse's distance less {ReachLost:0.00}" : "")}), touching {touching} "
             + $"(interact requested {touching}); nearest listed campfire within 2 m {nearText} of "
             + $"{(all != null ? all.Count : -1)} listed; hovered {WorldHolds.Name(hovered)}, hold on {WorldHolds.Name(held)}";
         if (Time.unscaledTime < lightTraceInfoUntil)
@@ -531,8 +531,10 @@ internal static class FireGestures
         float lost = ReachLost;
         if (lost > 0f && OwnFuse(c, out var fuse) is { } own && Lightable(c, fuse))
         {
-            float d = Mathf.Max(0f, (own.bounds.ClosestPoint(flame) - flame).magnitude - lost);
-            if (d <= TouchExit && d < distance)
+            // Ranked by its real distance: a cannon's fuse at the flame stays the target.
+            float real = (own.bounds.ClosestPoint(flame) - flame).magnitude;
+            float d = Mathf.Max(0f, real - lost);
+            if (d <= TouchExit && (real < distance || ReferenceEquals(best, fuse)))
             {
                 distance = d;
                 best = fuse;
