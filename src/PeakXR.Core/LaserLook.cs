@@ -25,6 +25,17 @@ public static class LaserLook
     /// still gets the beam, so its gaps keep an aim cue; a nearer blocker or canvas rect does not cut it short.</summary>
     public static float MissBeam(float crossing) => MathF.Max(MissLength, crossing);
 
+    /// <summary>The beam's dark edge on each side: as wide as the eye sees it wherever it is (degrees), at least
+    /// <see cref="MinEdge"/> metres, and this dark. A millimetre of it at the title's panel, 2.9 m away, was a third of a
+    /// headset pixel and left about 1.4:1 over bright water (#338); a whole pixel of it reads past
+    /// <see cref="Contrast.MinPart"/>.</summary>
+    public const float EdgeDegrees = 0.08f;
+    public const float MinEdge = 0.001f;
+    public const float EdgeAlpha = 0.8f;
+
+    public static float EdgeWidth(float eyeDistance) =>
+        MathF.Max(MinEdge, SpatialMath.SpanMeters(eyeDistance, EdgeDegrees));
+
     public static bool CrossesFace(Vector3 from, Vector3 to, Vector3 eye, float radius = FaceRadius)
     {
         var d = to - from;

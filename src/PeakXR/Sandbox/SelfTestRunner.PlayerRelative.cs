@@ -465,7 +465,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.341c (#341): a recenter from the headset's menu in a run. The head jumps 0.8 m and 70 degrees under a standing
     /// player: one recenter, no stance push and no body travel for it, no debt left once the blink has cleared, and the
-    /// player looks the way they did before (the jump turns the head in the room, not the world).
+    /// player looks the way they did before (the jump turns the head in the room, not the world). Then #343's recenters
+    /// lying down and without floor tracking (<see cref="RecentersAtHeights"/>).
     /// </summary>
     IEnumerator RunRuntimeRecenterStep()
     {
@@ -517,6 +518,7 @@ internal sealed partial class SelfTestRunner
                 fails.Add(F($"the view came back {debt:0.000} m off the body, want 0.05 at most"));
             if (off > 5f)
                 fails.Add(F($"the recenter turned the world {off:0} deg"));
+            yield return RecentersAtHeights(c, rig, fails, notes);
             Conclude(fails, notes);
         }
         finally

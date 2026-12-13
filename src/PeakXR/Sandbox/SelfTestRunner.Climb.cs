@@ -46,7 +46,7 @@ internal sealed partial class SelfTestRunner
         // Budgets include the up-to-3 s baseline wait and a recenter per restore.
         yield return Restoring("vr.307-ledge-lean", 220f, LedgeLeanStep());
         yield return Restoring("vr.308-recenter-turned", 80f, RecenterTurnedStep());
-        yield return Restoring("vr.341c-run-recenter", 45f, RunRuntimeRecenterStep());
+        yield return Restoring("vr.341c-run-recenter", 70f, RunRuntimeRecenterStep());
         yield return Restoring("vr.309-stick-snap", 45f, StickSnapStep());
         yield return Restoring("vr.309b-stick-forward", 30f, StickHeldStep(right: false));
         // 40 s: the no-debt control walk adds a recenter, its waits and a 1 s walk (about 4-5 s).
@@ -63,7 +63,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.315-pivot-probe", 180f, PivotProbeStep());
         yield return Restoring("vr.395-walk-forward-stick", 55f, WalkForwardStep(room: false));
         yield return Restoring("vr.396-walk-forward-room", 55f, WalkForwardStep(room: true));
-        yield return HandStep("vr.42-rope-hand-over-hand", 40f, RopeStep());
+        yield return HandStep("vr.42-rope-hand-over-hand", 50f, RopeStep());
         yield return WarpBack();
         yield return HandStep("vr.43d-rope-to-vine", 90f, RopeToVineStep());
         yield return WarpBack();
@@ -788,7 +788,8 @@ internal sealed partial class SelfTestRunner
     /// vr.42: a rope from the rope shooter's anchor prefab (RopeShooter.cs:104), shot in place through
     /// <c>RopeAnchorProjectile.GetShot</c> and <c>RopeAnchorWithRope.SpawnRope</c>, hangs in front. A grip on a
     /// segment grabs it (<c>GrabRopeRpc</c>, CharacterRopeHandling.cs:144); pulling that hand down moves the climb
-    /// point up the rope; the other hand then takes over and its pull climbs on; that hand opening and closing again
+    /// point up the rope; the other hand takes it too and both rest on it (<see cref="HoldTheLine"/>, #357), then it
+    /// takes over and its pull climbs on; that hand opening and closing again
     /// inside <c>ClimbRegripGrace</c> keeps the rope; opening it for good lets go once the grace runs out.
     /// </summary>
     IEnumerator RopeStep()
@@ -825,6 +826,13 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(other, () => next.position, 0.5f);
         string far = OverReach(other);
         yield return GripTo(other, 1f, 0.1f);
+        yield return HoldTheLine(
+            () => c.data.isRopeClimbing,
+            () => c.data.ropePercent,
+            p => api.GetPosition(p),
+            Vector3.up,
+            c.refs.ropeHandling.staminaUsage
+        );
         yield return GripTo(left, 0f, 0.1f);
         yield return PullDown(other, 0.4f, 0.6f);
         yield return Wait(0.3f);
@@ -876,13 +884,15 @@ internal sealed partial class SelfTestRunner
             $"climb point rose {rise:0.00} m for a 0.40 m pull, on the rope after the pull {still}, "
             + $"then {rise2:0.00} m for the other hand's pull (on the rope {still2}), "
             + F($"regrip (grace {grace:0.00} s): {regrips}, ")
-            + $"after letting go {c.data.isRopeClimbing}";
+            + $"after letting go {c.data.isRopeClimbing}; {lineHoldNote}";
         if (far != null)
             Fail(far + ": " + note);
         else if (rise < MinPullRise)
             Fail("arm pull did not climb the rope: " + note);
         else if (rise2 < MinPullRise)
             Fail("the second hand's pull did not climb on: " + note);
+        else if (lineHoldFail != null)
+            Fail(lineHoldFail + "; " + note);
         else if (!kept && posed)
             Fail("a regrip inside the grace dropped the rope: " + note);
         else if (!kept)
@@ -1176,7 +1186,8 @@ internal sealed partial class SelfTestRunner
     /// Standing on a test ledge under it (<see cref="VineLedge"/>), the hand reaches up and grips the drawn vine, and
     /// the grip grabs it the way a player's does (the hand-picked interact, then <c>GrabVineRpc</c>,
     /// CharacterVineClimbing.cs:155); a pull along it moves <c>vinePercent</c> (CharacterVineClimbing.cs:118); opening
-    /// the hand lets go.
+    /// the hand lets go. Before the pull the other hand grips beside it and both rest there (<see cref="HoldTheLine"/>,
+    /// #357).
     /// </summary>
     IEnumerator VineStep()
     {
@@ -1202,6 +1213,24 @@ internal sealed partial class SelfTestRunner
         along = along.sqrMagnitude > 1e-6f ? along.normalized : Flat(rig.Head.forward);
         var start = vine.GetPosition(p0, 1, 1);
         yield return Shot("vr-43-vine");
+        // The other hand takes the vine beside the first, on its own side, and both rest on it (#357).
+        bool other = !left;
+        float beside = Vector3.Dot(along, rig.Head.right) * (other ? -1f : 1f) >= 0f ? 0.2f : -0.2f;
+        yield return MoveTo(
+            other,
+            () => vine.GetPosition(p0, 1, 1) + Vector3.down * vine.colliderOffset + along * beside,
+            0.5f
+        );
+        yield return GripTo(other, 1f, 0.1f);
+        // CharacterVineClimbing.idleStaminaCost (:36), private.
+        yield return HoldTheLine(
+            () => c.data.isVineClimbing,
+            () => c.data.vinePercent,
+            p => vine.GetPosition(p, 1, 1),
+            along,
+            0.005f
+        );
+        yield return GripTo(other, 0f, 0.1f);
         // Pulling the hand back along the vine moves the body forward along it.
         yield return MoveTrack(
             left,
@@ -1218,9 +1247,11 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => !c.data.isVineClimbing, 1.5f);
         var note =
             $"climb point moved {moved:0.00} m along the vine for a 0.40 m pull, on the vine after the pull "
-            + $"{still}, after letting go {c.data.isVineClimbing}";
+            + $"{still}, after letting go {c.data.isVineClimbing}; {lineHoldNote}";
         if (moved < MinPullRise)
             Fail("arm pull did not move along the vine: " + note);
+        else if (lineHoldFail != null)
+            Fail(lineHoldFail + "; " + note);
         else if (c.data.isVineClimbing)
             Fail("letting go did not leave the vine: " + note);
         else

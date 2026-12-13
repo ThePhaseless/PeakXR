@@ -263,7 +263,8 @@ internal sealed partial class SelfTestRunner
     /// destroyed (Rocketpack.RPCA_Light, Rocketpack.cs:36-66). The direction is not judged: the pack lies however it
     /// landed. Clause B: a second pack worn through the Wear slice, and the torch brought to the wearer's own fuse
     /// (<c>CharacterBackpackHandler.rocketPackFuse</c>, CharacterBackpackHandler.cs:23, shown at :74) lights it
-    /// (RPCA_Light :209) and fires it (RPCA_Fire :228), which lifts the body. A held pack lit by its own use
+    /// (RPCA_Light :209), only after it was held where a player carries it without lighting anything
+    /// (<see cref="NoLightByAccident"/>, #352), and fires it (RPCA_Fire :228), which lifts the body. A held pack lit by its own use
     /// (Peak/Action_LightRocketPack.cs:7) is not covered.
     /// </summary>
     IEnumerator WornRocket(Item item)
@@ -364,10 +365,13 @@ internal sealed partial class SelfTestRunner
             Fail($"the worn slot holds a {c.player.backpackSlot.backpackType}, not a Rocketpack");
             yield break;
         }
+        yield return NoLightByAccident(tl);
+        if (!stepOk)
+            yield break;
         yield return WornOwnFuse(tl);
         if (!stepOk)
             yield break;
-        stepNote = noteA + "; " + stepNote + held;
+        stepNote = noteA + "; " + noLightNote + "; " + stepNote + held;
     }
 
     /// <summary>How the pack was put on, for the note.</summary>

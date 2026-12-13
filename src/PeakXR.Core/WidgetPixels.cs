@@ -140,6 +140,40 @@ public static class WidgetPixels
         return changed > 0 ? darker / (float)changed : 0f;
     }
 
+    /// <summary>How well a thin dark line reads where it passes pixel (<paramref name="x"/>, <paramref name="y"/>): the
+    /// best contrast, within <paramref name="reach"/> px, of a pixel it darkens (<paramref name="on"/>) against the same
+    /// pixel without it (<paramref name="off"/>), and that pixel's luminance without it. 1 where it darkens none.</summary>
+    public static float LineRatio(
+        byte[] on,
+        byte[] off,
+        int width,
+        int x,
+        int y,
+        int reach,
+        out float ground
+    )
+    {
+        static float At(byte[] image, int i) =>
+            Contrast.Luminance(new Vector3(image[i], image[i + 1], image[i + 2]) / 255f);
+        float best = 1f;
+        ground = At(off, (y * width + x) * 4);
+        int height = on.Length / 4 / width;
+        for (int v = Math.Max(0, y - reach); v <= Math.Min(height - 1, y + reach); v++)
+        for (int u = Math.Max(0, x - reach); u <= Math.Min(width - 1, x + reach); u++)
+        {
+            int i = (v * width + u) * 4;
+            float with = At(on, i),
+                without = At(off, i);
+            float ratio = Contrast.Ratio(with, without);
+            if (with < without && ratio > best)
+            {
+                best = ratio;
+                ground = without;
+            }
+        }
+        return best;
+    }
+
     /// <summary>Why a widget's pixels cannot prove it, with what was measured, or null when they can:
     /// <paramref name="strongest"/> names its most opaque graphic, at <paramref name="alpha"/>.</summary>
     public static string Refusal(string strongest, float alpha, float inside, int area)

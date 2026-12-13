@@ -53,6 +53,30 @@ public class ClimbInputTests
             stick = ClimbInput.LinePull(ref pull, 0f, 1f / fps);
         Assert.Equal(0f, stick);
     }
+
+    /// <summary>#357: both hands resting on the line with 3 mm of 8 Hz shake ask for nothing, at the prefab's speeds
+    /// (rope 4, vine 3.5 m/s at full stick) and the highest <c>Interaction.ClimbArmGain</c>.</summary>
+    [Theory]
+    [InlineData(30f, 4f, 3f)]
+    [InlineData(72f, 4f, 3f)]
+    [InlineData(144f, 4f, 3f)]
+    [InlineData(30f, 3.5f, 1f)]
+    [InlineData(72f, 3.5f, 1f)]
+    [InlineData(144f, 3.5f, 1f)]
+    public void LinePull_AShakingHandOnTheLineAsksForNothing(float fps, float speed, float down)
+    {
+        const float gain = 2f;
+        float dt = 1f / fps,
+            pull = 0f;
+        var arms = new ArmLocomotion();
+        for (int i = 0; i < fps * 5f; i++)
+        {
+            var at = new Vector3(0f, 0.003f * MathF.Sin(2f * MathF.PI * 8f * i * dt), 0f);
+            var body = arms.Update(true, at, true, at, dt) * gain / dt;
+            float target = RopeClimb.StickAlong(body, Vector3.UnitY, speed, down, 0.1f);
+            Assert.Equal(0f, ClimbInput.LinePull(ref pull, target, dt));
+        }
+    }
 }
 
 public class BlinkHoldTests

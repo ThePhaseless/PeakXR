@@ -23,7 +23,7 @@ internal sealed partial class SelfTestRunner
     /// rests on the chest, it waits for the hand to move. Held just under the belt, the item itself on the body and
     /// the hand not counting, it starts nothing. Carried from there, across the belly (hand and item in the press zone for
     /// longer than the dwell, at either speed) to each hotbar slot, rested there and let go: no cast starts, nothing is spent, and it
-    /// is in its slot. Then a cast started on the chest and carried on to the slot stops there and stows. Then
+    /// is in its slot. Then it shakes at the edge of its own slot (<see cref="ShakeAtSlotEdge"/>, #324), and a cast started on the chest and carried on to the slot stops there and stows. Then
     /// drawn and lifted straight up to the chest, held still, it heals (<see cref="BandageHeld"/>).
     /// </summary>
     IEnumerator BandagePastBodyStep(Item prefab)
@@ -165,6 +165,11 @@ internal sealed partial class SelfTestRunner
                 carries += at + "; ";
             }
         }
+
+        yield return ShakeAtSlotEdge(left, slot);
+        if (!stepOk)
+            yield break;
+        carries += slotEdgeNote + "; ";
 
         var drawn = HeldItem();
         float useTime = GameTiming.UseSeconds(drawn);

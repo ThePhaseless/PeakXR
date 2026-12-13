@@ -153,6 +153,8 @@ internal sealed partial class SelfTestRunner
             }
             if (stepOk)
                 yield return ControllersShown();
+            if (stepOk && stepSkip == null)
+                yield return BeamOverWater();
         }
         finally
         {
@@ -164,7 +166,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.137's proof and picture that the beam is drawn all the way, dark edge included. As a player has it the beam is
-    /// a 4 to 1.5 mm half-clear white line in a 1 mm edge, too thin for the pixels to judge (#336). Here it is 2 cm wide
+    /// a 4 to 1.5 mm half-clear white line in an edge about a pixel wide, too thin for the pixels to judge (#336). Here it is 2 cm wide
     /// in solid magenta, inside a 4 cm edge in the edge's own colour. The pixels fail a line that is off or drawn
     /// elsewhere, which its own state cannot tell, and an edge that does not darken what it covers (#338).
     /// </summary>
@@ -203,15 +205,13 @@ internal sealed partial class SelfTestRunner
         var to = LaserPointer.BeamEnd;
         var look = line.sharedMaterial;
         float startWas = line.startWidth,
-            endWas = line.endWidth,
-            edgeStartWas = edge.startWidth,
-            edgeEndWas = edge.endWidth;
+            endWas = line.endWidth;
         var mark = UIMaterials.Create(Color.magenta, drawOnTop: false, look.renderQueue);
         try
         {
             line.sharedMaterial = mark;
             line.startWidth = line.endWidth = wide;
-            edge.startWidth = edge.endWidth = 2f * wide;
+            LaserPointer.SelfTestEdgeWidth = 2f * wide;
             var across = rig.Head.right * wide;
             var up = rig.Head.up * wide;
             var corners = new List<Vector3>
@@ -248,10 +248,140 @@ internal sealed partial class SelfTestRunner
             line.sharedMaterial = look;
             line.startWidth = startWas;
             line.endWidth = endWas;
-            edge.startWidth = edgeStartWas;
-            edge.endWidth = edgeEndWas;
+            LaserPointer.SelfTestEdgeWidth = 0f;
             Destroy(mark);
         }
+    }
+
+    /// <summary>
+    /// vr.137 (#338): the beam as a player has it, off the menu and out over the bright water. In each eye's own pixels
+    /// its dark edge must read at least <see cref="Contrast.MinPart"/> against the water beside it, the median of the
+    /// points along it that lie over bright water (luminance 0.5 and up). Leaves both eyes as <c>vr-137-water-*</c>.
+    /// </summary>
+    IEnumerator BeamOverWater()
+    {
+        var rig = VRRig.Instance;
+        var cam = rig.HeadCamera;
+        var display = XRRuntimeInfo.Display;
+        var line = GameObject.Find("PeakXR_Laser").GetComponent<LineRenderer>();
+        var edge = GameObject.Find("PeakXR_LaserEdge").GetComponent<LineRenderer>();
+        bool left = LaserPointer.OverLeft;
+        HeadFrame(out var head, out var forward, out var right);
+        Script(left).Position =
+            head + (left ? -right : right) * 0.15f + Vector3.down * 0.3f + forward * 0.35f;
+        const int points = 24;
+        const float bright = 0.5f;
+        string seen = "";
+        foreach (float yaw in new[] { 0f, -25f, 25f, -50f, 50f })
+        {
+            // Under the panel and out to sea, where both eyes look.
+            Script(left).Rotation = HandLook(
+                Quaternion.AngleAxis(yaw, Vector3.up) * Quaternion.AngleAxis(28f, right) * forward,
+                Vector3.up
+            );
+            yield return Wait(0.15f);
+            if (!line.enabled || !edge.enabled || LaserPointer.DotShown)
+            {
+                seen += F($"{yaw:0} deg: beam {line.enabled}, dot {LaserPointer.DotShown}; ");
+                continue;
+            }
+            int passes = display.GetRenderPassCount();
+            var on = new EyeImages(passes);
+            var off = new EyeImages(passes);
+            float timeScale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 0f;
+                yield return null;
+                yield return ReadEyes(cam, display, on);
+                line.forceRenderingOff = edge.forceRenderingOff = true;
+                yield return null;
+                yield return ReadEyes(cam, display, off);
+            }
+            finally
+            {
+                line.forceRenderingOff = edge.forceRenderingOff = false;
+                Time.timeScale = timeScale;
+            }
+            if ((on.Problem ?? off.Problem) is { } problem)
+            {
+                Fail("the beam over the water: " + problem);
+                yield break;
+            }
+            var ratios = new List<float>[passes];
+            for (int eye = 0; eye < passes; eye++)
+            {
+                ratios[eye] = new List<float>();
+                for (int i = 1; i <= points; i++)
+                {
+                    var at = Vector3.Lerp(
+                        line.GetPosition(0),
+                        line.GetPosition(1),
+                        0.2f + 0.8f * i / points
+                    );
+                    if (!EyePixel(on, eye, at, out int x, out int y))
+                        continue;
+                    float ratio = WidgetPixels.LineRatio(
+                        on.Pixels[eye],
+                        off.Pixels[eye],
+                        on.Width,
+                        x,
+                        y,
+                        5,
+                        out float ground
+                    );
+                    if (ground >= bright)
+                        ratios[eye].Add(ratio);
+                }
+                ratios[eye].Sort();
+            }
+            if (Array.Exists(ratios, r => r.Count < points / 3))
+            {
+                seen += F(
+                    $"{yaw:0} deg: {string.Join(" and ", Array.ConvertAll(ratios, r => r.Count))} of {points} points over bright water; "
+                );
+                continue;
+            }
+            SaveEye(on, "vr-137-water-left");
+            if (passes > 1)
+                SaveEye(on, "vr-137-water-right", 1);
+            string note = "";
+            bool faint = false;
+            for (int eye = 0; eye < passes; eye++)
+            {
+                var r = ratios[eye];
+                float median = r[r.Count / 2];
+                faint |= median < Contrast.MinPart;
+                note += F(
+                    $"{(eye == 0 ? "left" : "right")} eye {median:0.0}:1 (worst {r[0]:0.0}, {r.Count} of {points} points over bright water), "
+                );
+            }
+            note = F(
+                $"the beam over the water at {yaw:0} deg: {note}edge {edge.startWidth * 1000f:0.0} to {edge.endWidth * 1000f:0.0} mm, eye target {on.Width}x{on.Height}"
+            );
+            if (faint)
+                Fail(F($"under {Contrast.MinPart:0}:1, {note}"));
+            else
+                stepExtras.Add(note);
+            yield break;
+        }
+        Fail("setup: nowhere to point the beam over bright water: " + seen);
+    }
+
+    /// <summary>The pixel <paramref name="world"/> falls on in <paramref name="read"/>'s <paramref name="eye"/>; false out
+    /// of its view.</summary>
+    static bool EyePixel(EyeImages read, int eye, Vector3 world, out int x, out int y)
+    {
+        x = y = 0;
+        var clip =
+            read.Projections[eye] * read.Views[eye] * new Vector4(world.x, world.y, world.z, 1f);
+        if (clip.w <= 0f || Mathf.Abs(clip.x) >= clip.w || Mathf.Abs(clip.y) >= clip.w)
+            return false;
+        var view = read.Viewports[eye];
+        x = Mathf.FloorToInt(view.x + (clip.x / clip.w + 1f) * 0.5f * view.width);
+        int up = Mathf.FloorToInt(view.y + (clip.y / clip.w + 1f) * 0.5f * view.height);
+        y = ShotWriter.TopRowFirst ? read.Height - 1 - up : up;
+        return x >= 0 && x < read.Width && y >= 0 && y < read.Height;
     }
 
     /// <summary>Runs a pixel proof of something the step itself put in view: one that could not be judged (too faint, out

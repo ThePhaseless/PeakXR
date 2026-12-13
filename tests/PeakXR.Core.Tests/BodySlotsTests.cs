@@ -30,6 +30,64 @@ public class BodySlotsTests
         Assert.True(slots[3].Offset.Y > slots[0].Offset.Y);
     }
 
+    /// <summary>#324: a holding hand shaking 3 mm on a lit slot's edge used to leave and enter it every half wave.</summary>
+    [Theory]
+    [InlineData(72f)]
+    [InlineData(144f)]
+    public void FindHeld_AShakingHandAtTheEdgeKeepsTheSlot(float fps)
+    {
+        var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
+        var anchors = slots.Select(s => BodySlotLayout.Anchor(NeckPos, 0f, s)).ToArray();
+        const float edge = 0.12f * BodySlotLayout.ReleaseReach;
+        int Held(float off, int was) =>
+            BodySlotLayout.FindHeld(
+                anchors[2] + new Vector3(off, 0f, 0f),
+                anchors,
+                slots,
+                slots.Length,
+                was,
+                NeckPos,
+                0f
+            );
+
+        int at = Held(edge - 0.004f, -1);
+        int plain = 0;
+        for (int i = 0; i < fps; i++)
+        {
+            float off = edge + 0.003f * MathF.Sin(2f * MathF.PI * 8f * i / fps);
+            plain += Held(off, -1) < 0 ? 1 : 0;
+            at = Held(off, at);
+            Assert.Equal(2, at);
+        }
+        Assert.True(plain > 0, "the shake never crossed the edge");
+        Assert.Equal(-1, Held(0.12f * BodySlotLayout.ReleaseExit + 0.001f, at));
+        // The hand on the next slot is that slot's, whichever it came from.
+        Assert.Equal(1, BodySlotLayout.FindHeld(anchors[1], anchors, slots, 5, 2, NeckPos, 0f));
+    }
+
+    /// <summary>A hand that was at the backpack keeps it across the gate's edge, and is out of it at the cheek or the
+    /// mouth, where it eats or presses instead.</summary>
+    [Fact]
+    public void FindHeld_AHandBroughtForwardFromTheShoulder_LeavesTheBackpack()
+    {
+        var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
+        var anchors = slots.Select(s => BodySlotLayout.Anchor(NeckPos, 0f, s)).ToArray();
+        int Held(float forward, int was) =>
+            BodySlotLayout.FindHeld(
+                NeckPos + new Vector3(0.16f, -0.1f, forward),
+                anchors,
+                slots,
+                slots.Length,
+                was,
+                NeckPos,
+                0f
+            );
+        Assert.Equal(4, Held(0f, -1));
+        Assert.Equal(-1, Held(0.025f, -1));
+        Assert.Equal(4, Held(0.025f, 4));
+        Assert.Equal(-1, Held(0.05f, 4));
+    }
+
     [Theory]
     [InlineData(1, new byte[] { 0, 3, 3 })]
     [InlineData(2, new byte[] { 0, 1, 3, 3 })]

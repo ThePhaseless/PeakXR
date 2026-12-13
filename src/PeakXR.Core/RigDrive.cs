@@ -109,6 +109,21 @@ public static class RigDrive
     public static string MoveHead(float at, float yaw, float pitch) =>
         Step(at, "move_head", "{\"yaw\":" + Num(yaw) + ",\"pitch\":" + Num(pitch) + "}");
 
+    /// <summary>Points the eyes <paramref name="yaw"/> then <paramref name="pitch"/> degrees off the head's forward, with
+    /// <see cref="MoveHead"/>'s signs; <paramref name="tracked"/> false loses the gaze.</summary>
+    public static string EyeGaze(float at, float yaw, float pitch, bool tracked = true) =>
+        Step(
+            at,
+            "set_eye_gaze",
+            "{\"yaw\":"
+                + Num(yaw)
+                + ",\"pitch\":"
+                + Num(pitch)
+                + ",\"tracked\":"
+                + Bool(tracked)
+                + "}"
+        );
+
     /// <summary>
     /// 16 steps that let every input go, left hand then right: trigger, grip, stick, the a, b, trackpad and
     /// system buttons, and the trigger's touch sensor. A drive starts with it so nothing an earlier drive (or a killed

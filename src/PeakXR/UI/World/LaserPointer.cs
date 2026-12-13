@@ -52,9 +52,10 @@ internal sealed class LaserPointer
     private static Texture2D handClosed;
     private static readonly Color BeamColor = new(1f, 1f, 1f, 0.55f);
 
-    // Dark edge on each side of the beam (metres) in the dot's rim colour, so it reads over bright water and sky (#338).
-    // shortcut: picked without the headset (about a pixel at the title panel), tune it after the in-game check.
-    private const float BeamEdge = 0.001f;
+    // Dark edge on each side of the beam, so it reads over bright water and sky (#338): LaserLook.EdgeWidth.
+    private static readonly Color EdgeColor = new(0f, 0f, 0f, LaserLook.EdgeAlpha);
+    private const float BeamStart = 0.004f;
+    private const float BeamTip = 0.0015f;
     private static readonly Color BeamHoverColor = new(1f, 1f, 1f, 0.85f);
 
     public static Camera EventCamera { get; private set; }
@@ -83,6 +84,9 @@ internal sealed class LaserPointer
     public static Vector3 BeamEnd { get; private set; }
 
     public static bool DotShown { get; private set; }
+
+    /// <summary>Self-test vr.137 only: this width (metres) for the whole dark edge, 0 for its own.</summary>
+    internal static float SelfTestEdgeWidth { get; set; }
 
     /// <summary>The laser or a fingertip (<see cref="MenuPoke"/>) is on a panel or a trigger is held (a slider drag can
     /// leave the panel): lazily following menus stay put meanwhile (<see cref="Core.LazyFollow"/>).</summary>
@@ -142,13 +146,12 @@ internal sealed class LaserPointer
         EventCamera.clearFlags = CameraClearFlags.Nothing;
 
         beamMaterial = UIMaterials.Create(BeamColor, drawOnTop: false, renderQueue: 3100);
-        line = NewLine("PeakXR_Laser", parent, beamMaterial, 0f);
+        line = NewLine("PeakXR_Laser", parent, beamMaterial);
         // Drawn first, so the part outside the beam shows as its dark edge.
         edge = NewLine(
             "PeakXR_LaserEdge",
             parent,
-            UIMaterials.Create(RimColor, drawOnTop: false, renderQueue: 3099),
-            BeamEdge
+            UIMaterials.Create(EdgeColor, drawOnTop: false, renderQueue: 3099)
         );
 
         // One root holds both looks, so placement, scale and visibility stay one transform.
@@ -202,16 +205,16 @@ internal sealed class LaserPointer
         SetVisible(false, false);
     }
 
-    /// <summary>The beam's line, <paramref name="rim"/> metres wider on each side.</summary>
-    private static LineRenderer NewLine(string name, Transform parent, Material material, float rim)
+    /// <summary>A line as wide as the beam; <see cref="Process"/> widens the edge's each frame.</summary>
+    private static LineRenderer NewLine(string name, Transform parent, Material material)
     {
         var go = new GameObject(name);
         go.transform.SetParent(parent, false);
         var drawn = go.AddComponent<LineRenderer>();
         drawn.useWorldSpace = true;
         drawn.positionCount = 2;
-        drawn.startWidth = 0.004f + 2f * rim;
-        drawn.endWidth = 0.0015f + 2f * rim;
+        drawn.startWidth = BeamStart;
+        drawn.endWidth = BeamTip;
         drawn.numCapVertices = 2;
         drawn.shadowCastingMode = ShadowCastingMode.Off;
         drawn.receiveShadows = false;
@@ -370,6 +373,13 @@ internal sealed class LaserPointer
         edge.SetPosition(0, origin);
         edge.SetPosition(1, end);
         var eye = rig.Head != null ? rig.Head.position : origin;
+        float proof = SelfTestEdgeWidth;
+        edge.startWidth =
+            proof > 0f
+                ? proof
+                : BeamStart + 2f * LaserLook.EdgeWidth(Vector3.Distance(eye, origin));
+        edge.endWidth =
+            proof > 0f ? proof : BeamTip + 2f * LaserLook.EdgeWidth(Vector3.Distance(eye, end));
         if (landed)
         {
             // Constant angular size from the eye, a step bigger over a usable control.

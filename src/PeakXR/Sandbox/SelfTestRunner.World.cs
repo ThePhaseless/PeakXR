@@ -1668,8 +1668,8 @@ internal sealed partial class SelfTestRunner
     /// the hand, read with <see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason, out Vector3)"/>). A would-work
     /// hint: needs UI.ActionHints. The step brings its own case (<see cref="SpawnSlowCase"/>), since the level rolls by
     /// date and Level_90's beach has no slow one (#54): once on the level turned about its up, so its
-    /// world box has corners past the walls, and once with its near side tipped down, as a LuggageClown lies on a rock
-    /// (#127), by less than that rock's 21 degrees, which on a 3 m case left the far side past any reach.</summary>
+    /// world box has corners past the walls, and once with its near side tipped down 21 degrees, as a LuggageClown lay on
+    /// a rock (#127).</summary>
     IEnumerator LidLowGripStep()
     {
         if (!Affordance.Hints || !Setting("Interaction", "LiftLidToOpen", true))
@@ -1686,7 +1686,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         string notes = "";
-        foreach (float tilt in new[] { 0f, 12f })
+        foreach (float tilt in new[] { 0f, 21f })
         {
             string how = tilt > 0f ? "tilted" : "turned";
             yield return SpawnSlowCase(source, tilt);
@@ -1886,9 +1886,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var cue = F($"coaching ring {Now - lowFrom:0.00} s after the low grip");
-        // The ring the player is sent to: it must sit where a hand takes the lid.
+        // The ring the player is sent to: it must sit where a hand takes the lid, on the lid itself and not only at its
+        // height: over a tilted case's base it would hang in the air (#127).
         float ringAbove =
             Vector3.Dot(ringCenter, lug.transform.up) - LidGesture.LidFace(lug, out _);
+        float ringOff = LidGap(lug, ringCenter);
+        yield return ShotAt(
+            F($"vr-82b-ring-{Vector3.Angle(lug.transform.up, Vector3.up):0}deg"),
+            ringCenter
+        );
         var interaction = Interaction.instance;
         // Kept: still held, or the plain vanilla hold already finished and opened it.
         bool holding =
@@ -1914,12 +1920,21 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        if (ringOff > InteractConfig.Instance.GrabRadius)
+        {
+            Fail(
+                F(
+                    $"the coaching ring hangs {ringOff:0.00} m off {lug.name}'s lid, where a grip (radius {InteractConfig.Instance.GrabRadius:0.00}) takes nothing of it, {ringAbove:+0.00;-0.00} m from its lower face; {cue}"
+                )
+            );
+            yield break;
+        }
         stepNote =
             landings
             + stepped
             + capped
             + F(
-                $"{lug.name}: centre y {lug.Center().y:0.00}, solid top y {SolidTop(lug):0.00}, grip point y {low.y:0.00} on {GripTouch(lug, low)}, hand y {gripY:0.00}; {cue}; ring {ringAbove:+0.00;-0.00} m from the lid's lower face; stooped {headDrop:0.00} m; {LidGesture.LastGrab}"
+                $"{lug.name}: centre y {lug.Center().y:0.00}, solid top y {SolidTop(lug):0.00}, grip point y {low.y:0.00} on {GripTouch(lug, low)}, hand y {gripY:0.00}; {cue}; ring {ringAbove:+0.00;-0.00} m from the lid's lower face and {ringOff:0.00} m off the lid, the case {Vector3.Angle(lug.transform.up, Vector3.up):0} deg over; stooped {headDrop:0.00} m; {LidGesture.LastGrab}"
             );
         if (lug.IsOpen)
         {
@@ -2270,6 +2285,21 @@ internal sealed partial class SelfTestRunner
         }
         point = best + Flat(from - center) * 0.02f;
         return bestSq < float.MaxValue;
+    }
+
+    /// <summary>How far (m) <paramref name="at"/> is from the case's closed lid (its solid boxes named Lid*, as
+    /// <see cref="LidGesture.LidFace"/> reads it), 0 in it; from its render centre's height with no such box.</summary>
+    static float LidGap(Luggage lug, Vector3 at)
+    {
+        float best = float.PositiveInfinity;
+        foreach (var box in lug.GetComponentsInChildren<BoxCollider>())
+            if (
+                box.enabled
+                && !box.isTrigger
+                && box.name.StartsWith("Lid", System.StringComparison.Ordinal)
+            )
+                best = Mathf.Min(best, Vector3.Distance(box.ClosestPoint(at), at));
+        return float.IsInfinity(best) ? Mathf.Abs(at.y - lug.Center().y) : best;
     }
 
     /// <summary>The bounds of the case's enabled solid colliders; empty with none.</summary>

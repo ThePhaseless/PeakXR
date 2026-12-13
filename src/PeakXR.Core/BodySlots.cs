@@ -160,9 +160,7 @@ public static class BodySlotLayout
         float bodyYawDeg
     )
     {
-        float r = bodyYawDeg * UnityQuat.Deg2Rad;
-        var d = point - neck;
-        bool behind = d.X * MathF.Sin(r) + d.Z * MathF.Cos(r) <= BackGateForward;
+        bool behind = Ahead(point, neck, bodyYawDeg) <= BackGateForward;
         int best = -1;
         float bestSq = float.MaxValue;
         for (int i = 0; i < count; i++)
@@ -178,6 +176,49 @@ public static class BodySlotLayout
             }
         }
         return best;
+    }
+
+    /// <summary>How far (m) <paramref name="point"/> is in front of the neck pivot along the body's heading.</summary>
+    static float Ahead(Vector3 point, Vector3 neck, float bodyYawDeg)
+    {
+        float r = bodyYawDeg * UnityQuat.Deg2Rad;
+        var d = point - neck;
+        return d.X * MathF.Sin(r) + d.Z * MathF.Cos(r);
+    }
+
+    /// <summary>Past its radius a release still finds a slot this far out (times the radius), ...</summary>
+    public const float ReleaseReach = 1.25f;
+
+    /// <summary>... and a holding hand that is in it keeps it this far: 1 cm on the default slot, more than a hand's
+    /// tremor, so the light, the stow and the cue do not flicker at the edge (#324).</summary>
+    public const float ReleaseExit = 1.35f;
+
+    /// <summary>How much past <see cref="BackGateForward"/> (m) a hand keeps the back anchor it was at.</summary>
+    const float BackGateSlack = 0.01f;
+
+    /// <summary>The slot a holding hand at <paramref name="point"/> would release into: the one it was in
+    /// (<paramref name="was"/>, -1 for none) until past <see cref="ReleaseExit"/>, else <see cref="Find(Vector3, Vector3[],
+    /// BodySlot[], int, float, Vector3, float)"/> at <see cref="ReleaseReach"/>.</summary>
+    public static int FindHeld(
+        Vector3 point,
+        Vector3[] anchors,
+        BodySlot[] slots,
+        int count,
+        int was,
+        Vector3 neck,
+        float bodyYawDeg
+    )
+    {
+        if (was >= 0 && was < count)
+        {
+            float r = slots[was].Radius * ReleaseExit;
+            bool there =
+                slots[was].GameSlot != MaxHotbar
+                || Ahead(point, neck, bodyYawDeg) <= BackGateForward + BackGateSlack;
+            if (there && Vector3.DistanceSquared(point, anchors[was]) <= r * r)
+                return was;
+        }
+        return Find(point, anchors, slots, count, ReleaseReach, neck, bodyYawDeg);
     }
 
     /// <summary>Ghost opacity: 1 inside the slot radius, fading linearly to 0 at <paramref name="fadeDistance"/>.</summary>
