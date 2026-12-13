@@ -34,7 +34,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.234: <c>UI.CueVolume</c> scales the cue sounds on both paths (the game's SFX player and the
     /// fallback sources): at 2 and at 0.5 a notice played at full call volume goes out at
-    /// <see cref="CueTones.Volume"/> (0.6 and 0.15), through the path asked for. The setting goes back.</summary>
+    /// <see cref="CueTones.Volume"/> (0.6 and 0.15), through the path asked for. The setting goes back. At 2 the note must
+    /// also stand out of the listener's own mix, what the player hears (#327): the cue record ends where a source starts,
+    /// and a mixer fade or a muted listener after it keeps the note from the ears.</summary>
     IEnumerator CueVolumeStep()
     {
         var entry = AffordanceFeature.CueVolume;
@@ -51,6 +53,22 @@ internal sealed partial class SelfTestRunner
                 VRRig.Instance != null && VRRig.Instance.Head != null
                     ? VRRig.Instance.Head.position + VRRig.Instance.Head.forward * 0.5f
                     : Vector3.zero;
+            var mix = new float[4096];
+            float heard = 0f;
+            // The first read only starts the recording (Unity allocates the listener's history then).
+            MixLevel(mix);
+            yield return Wait(0.2f);
+            for (float end = Now + 0.4f; Now < end; )
+            {
+                heard = Mathf.Max(heard, MixLevel(mix));
+                yield return null;
+            }
+            float around = heard;
+            // The note as its clip has it, for how much of it must be left at the ears.
+            var clip = CueTones.Make(CueSound.Notice, AudioSettings.outputSampleRate);
+            System.Array.Resize(ref clip, mix.Length);
+            float sent = CueTones.Level(clip, CueTones.NoticeHz, AudioSettings.outputSampleRate);
+            note = F($"{CueTones.NoticeHz:0} Hz in the mix {around:0.0000} before; ");
             for (int pass = 0; pass < 4 && stepOk; pass++)
             {
                 bool fallback = pass >= 2;
@@ -69,10 +87,24 @@ internal sealed partial class SelfTestRunner
                     );
                 else
                     note += F(
-                        $"{(fallback ? "fallback" : "SFX")} x{level:0.0}: {CueAudio.LastVolume:0.00}; "
+                        $"{(fallback ? "fallback" : "SFX")} x{level:0.0}: {CueAudio.LastVolume:0.00}"
                     );
-                // Past the SFX instance's 0.12 s cooldown.
-                yield return Wait(0.2f);
+                heard = 0f;
+                // Past the note (0.22 s) and the block that still holds its end, and the SFX instance's 0.12 s cooldown.
+                for (float end = Now + 0.4f; Now < end; )
+                {
+                    heard = Mathf.Max(heard, MixLevel(mix));
+                    yield return null;
+                }
+                note += F($" ({heard:0.0000} in the mix); ");
+                if (!stepOk || level < 1f)
+                    continue;
+                if (heard == 0f && around == 0f)
+                    SetupFailed("the listener's mix is empty: no audio output runs: " + note);
+                else if (heard <= Mathf.Max(MixOver * around, MixLeft * sent * CueAudio.LastVolume))
+                    Fail(
+                        $"the {(fallback ? "fallback's" : "SFX player's")} note started and is not heard in the listener's mix (faded out, or the game's volume is down): {note}"
+                    );
             }
         }
         finally
@@ -82,6 +114,29 @@ internal sealed partial class SelfTestRunner
         }
         if (stepOk)
             stepNote = note;
+    }
+
+    /// <summary>How many times over the sound around it the notice's note stands in the mix when it is heard.</summary>
+    const float MixOver = 3f;
+
+    /// <summary>The least of what its source put out that must reach the mix (-34 dB): a fade of the whole mix takes the
+    /// sound around it down too, so <see cref="MixOver"/> alone would pass it.</summary>
+    const float MixLeft = 0.02f;
+
+    /// <summary>The notice's note in the last 85 ms of what the listener put out (<paramref name="block"/> long), the louder
+    /// ear. Read inside the game, before the system's mixer.</summary>
+    static float MixLevel(float[] block)
+    {
+        float best = 0f;
+        for (int ear = 0; ear < 2; ear++)
+        {
+            AudioListener.GetOutputData(block, ear);
+            best = Mathf.Max(
+                best,
+                CueTones.Level(block, CueTones.NoticeHz, AudioSettings.outputSampleRate)
+            );
+        }
+        return best;
     }
 
     /// <summary>The ambient beat the haptic-mixer steps ask for every frame (a wind gust or texture, felt 0.15 × 50 ms).</summary>

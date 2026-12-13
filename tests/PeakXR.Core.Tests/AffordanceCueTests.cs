@@ -96,4 +96,52 @@ public class AffordanceCueTests
         }
         return crossings;
     }
+
+    /// <summary>A block of the listener's mix: surf-like noise with a low rumble, and the notice's note in it.</summary>
+    static float[] Mix(float volume, int seed)
+    {
+        var rng = new Random(seed);
+        var note = CueTones.Make(CueSound.Notice, Rate);
+        var mix = new float[4096];
+        for (int i = 0; i < mix.Length; i++)
+            mix[i] =
+                0.02f * ((float)rng.NextDouble() * 2f - 1f)
+                + 0.1f * MathF.Sin(2f * MathF.PI * 90f * i / Rate)
+                + volume * note[i];
+        return mix;
+    }
+
+    /// <summary>The most the note's pitch reads over five blocks, about what vr.234 listens for each time.</summary>
+    static float Heard(float volume, int seed)
+    {
+        float most = 0f;
+        for (int i = 0; i < 5; i++)
+            most = MathF.Max(
+                most,
+                CueTones.Level(Mix(i == 2 ? volume : 0f, seed + i), CueTones.NoticeHz, Rate)
+            );
+        return most;
+    }
+
+    [Fact]
+    public void TheNotice_StandsOutOfTheMix_AndTheSurfAloneDoesNot()
+    {
+        for (int seed = 0; seed < 1000; seed += 10)
+        {
+            float around = Heard(0f, seed);
+            Assert.True(Heard(0.6f, seed + 2000) > 3f * around);
+            Assert.False(Heard(0f, seed + 4000) > 3f * around);
+        }
+    }
+
+    [Fact]
+    public void TheLevel_IsTheTonesAmplitude()
+    {
+        var tone = new float[4096];
+        for (int i = 0; i < tone.Length; i++)
+            tone[i] = 0.25f * MathF.Sin(2f * MathF.PI * 880f * i / Rate);
+        Assert.Equal(0.25f, CueTones.Level(tone, 880f, Rate), 2);
+        Assert.True(CueTones.Level(tone, 440f, Rate) < 0.005f);
+        Assert.Equal(0f, CueTones.Level(new float[4096], 880f, Rate));
+    }
 }

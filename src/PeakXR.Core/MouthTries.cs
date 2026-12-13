@@ -75,6 +75,18 @@ public sealed class MouthTries
         backFor = BackFor;
     }
 
+    /// <summary>Food whose place is carried on past a friend's mouth (feed-fetch-front) comes in under it too: this far
+    /// down (m) at first, and at most.</summary>
+    public const float UnderFrom = 0.12f,
+        UnderMost = 0.4f;
+
+    /// <summary>How fast (m/s) it goes lower while their head still keeps it out of the zone.</summary>
+    public const float UnderSpeed = 0.1f;
+
+    /// <summary>The next <paramref name="under"/>: lower until the item is in the zone, and there it stays.</summary>
+    public static float Lower(float under, bool inZone, float dt) =>
+        inZone ? under : Math.Min(UnderMost, under + UnderSpeed * dt);
+
     /// <summary>The zone's exit radius (m, <c>SocialHands.FeedExitRadius</c>).</summary>
     public const float ExitRadius = 0.3f;
 }

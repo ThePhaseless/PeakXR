@@ -53,6 +53,19 @@ public static class SelfTestChecks
     /// <summary>Signed heading change from <paramref name="from"/> to <paramref name="to"/> in degrees, in (-180, 180].</summary>
     public static float YawDelta(float from, float to) => LookMath.WrapDegrees(to - from);
 
+    /// <summary>How near (deg) the look's wanted angle counts as there (<see cref="TurnOwed"/>).</summary>
+    public const float TurnClose = 5f;
+
+    /// <summary>The turn (deg) still owed to a look <paramref name="off"/> degrees off a friend, seen from the body, that
+    /// must stand <paramref name="want"/> off them; 0 once within <see cref="TurnClose"/>. A turn pivots on the eye and
+    /// swings the body under it, which beside a friend moves their direction from the body by tens of degrees: read again
+    /// after each turn.</summary>
+    public static float TurnOwed(float off, float want)
+    {
+        float owed = YawDelta(off, want);
+        return Math.Abs(owed) <= TurnClose ? 0f : owed;
+    }
+
     /// <summary>
     /// Farthest a throw at <paramref name="speed"/> from <paramref name="height"/> above the landing spot can carry
     /// without drag, at its best angle: v/g * sqrt(v^2 + 2gh). An upper bound for a landed throw.
