@@ -6,6 +6,7 @@ using PeakXR.Core;
 using PeakXR.Emotes;
 using PeakXR.Framework;
 using PeakXR.Rig;
+using PeakXR.UI.Common;
 using PeakXR.UI.Wheels;
 using PeakXR.VR;
 using UnityEngine;
@@ -54,7 +55,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.582: under TrackedUnlessFullBody, AlwaysTracked and AlwaysAnimated with the default full-body list,
     /// then TrackedUnlessFullBody with the list naming the wheel emote, one wheel emote and the backflip are each picked
     /// by hand on the wheel. While each plays, <see cref="AvatarPoseDriver.ArmsSuspended"/> must equal Core
-    /// <see cref="EmoteArms.SuspendArms"/>; unsuspended, tracked and still, each drawn hand stays on its controller;
+    /// <see cref="EmoteArms.SuspendArms"/>; unsuspended, tracked and still, each drawn hand stays on its controller
+    /// on every frame the view shows (the backflip's own fade is black from its start to its end, vr.583, and one
+    /// frame of the flip's turn-round under it read as still with the hands 0.21-0.27 m off);
     /// 2.6 s in, the arms are back on the controllers. The game ends an emote early once the body leaves the ground
     /// (CharacterAnimations.cs:278: the backflip launch), so suspension is judged only on frames it still plays.</summary>
     IEnumerator EmotePlayArmsStep()
@@ -277,9 +280,11 @@ internal sealed partial class SelfTestRunner
         int frames = 0,
             wrong = 0,
             judged = 0,
-            unjudged = 0;
+            unjudged = 0,
+            hidden = 0;
         float firstWrong = -1f,
             worst = 0f,
+            hiddenGap = 0f,
             suspendedGap = 0f;
         while (Now - emotePlayStart < EmotePlayWatch)
         {
@@ -299,11 +304,17 @@ internal sealed partial class SelfTestRunner
             bool still =
                 c.data.isGrounded && (hip == null || hip.linearVelocity.sqrMagnitude <= 0.09f);
             bool tracked = !suspended && driver.ArmWeight >= 1f && still;
+            bool black = FadeView.Alpha >= 0.99f;
             for (int s = 0; s < 2; s++)
             {
                 if (!EmotePlayHandGap(c, driver, s == 0, out float gap))
                     continue;
-                if (tracked)
+                if (tracked && black)
+                {
+                    hidden++;
+                    hiddenGap = Mathf.Max(hiddenGap, gap);
+                }
+                else if (tracked)
                 {
                     judged++;
                     worst = Mathf.Max(worst, gap);
@@ -318,7 +329,7 @@ internal sealed partial class SelfTestRunner
         string run = $"{label} {anim}";
         notes.Add(
             F(
-                $"{run}: suspend {expect} expected, {frames} playing frames, {wrong} off; tracked hand gap max {worst:0.000} m over {judged} hand frames ({unjudged} moving or limp, not judged); suspended hand gap max {suspendedGap:0.000} m; suspended at {EmotePlayWatch:0.0} s {stuck}"
+                $"{run}: suspend {expect} expected, {frames} playing frames, {wrong} off; tracked hand gap max {worst:0.000} m over {judged} hand frames ({unjudged} moving or limp, not judged; {hidden} under a black view, not judged, at most {hiddenGap:0.000} m); suspended hand gap max {suspendedGap:0.000} m; suspended at {EmotePlayWatch:0.0} s {stuck}"
             )
         );
         if (frames == 0)
