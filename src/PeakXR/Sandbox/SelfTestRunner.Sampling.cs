@@ -59,7 +59,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The driver holds Steam Frame controllers, which have other buttons than the Index (#370).</summary>
     static bool FrameControllers =>
-        XRInputSampler.ControllerName(false)?.Contains("Frame", StringComparison.Ordinal) == true;
+        XRInputSampler.ControllerName(false)?.Contains("frame", StringComparison.OrdinalIgnoreCase)
+        == true;
 
     /// <summary>A drive's steps after releasing everything an earlier drive held.</summary>
     static string[] Released(params string[] drive) =>

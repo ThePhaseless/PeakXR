@@ -389,6 +389,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       if ($modded | not) then "N/A vr.363-peer-arm-edge: a vanilla B moves no tracked arm"
       else ([$b[] | select(.type == "arm-edge" and .t > prevT($y) and .t <= $y.t + $lag)] | last) as $e
         | if $e == null or $e.staged == 0 then "FAIL vr.363-peer-arm-edge: B wrote no look at the raised arm (old observer? mise run build-observer)"
+          elif $e.staged < 30 then "UNTESTED vr.363-peer-arm-edge: B had only the raised arm in view for \($e.staged) of 30 frames, drawn in \($e.drawn)"
           elif $e.drawn == $e.staged then "PASS vr.363-peer-arm-edge: B draws the raised arm of A at (\($e.hand[0] | r2), \($e.hand[1] | r2)) of its view in all \($e.staged) frames with the box of the game out of view"
           else "FAIL vr.363-peer-arm-edge: B culls the body of A in \($e.staged - $e.drawn) of \($e.staged) frames with the raised hand at (\($e.hand[0] | r2), \($e.hand[1] | r2)) of its view: the arm vanishes" end
       end
@@ -875,8 +876,9 @@ def peers:
           elif ($l.lag // 0) > 0.5 then "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), weak: lag \($l.lag | r2) s"
           else "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), lag \($l.lag // 0 | r2) s" end)
      end),
-    # #339: a witness picture of A that its manifest calls clear, held against where B says it stood: the body of B within
-    # 0.48 m of the line from the camera to the middle of the head of A covers the face (the pictures of b62 and b64).
+    # #339: a witness picture of A that its manifest calls clear, held against where B says it stood: the head or
+    # chest of B hides more than a sliver of the face when it comes nearer to the line from the camera to the middle of the
+    # head of A than 0.38 m plus 0.266 m for each share of the way it stands from the camera (WitnessSight.HeadCovers).
     ([$ashots[] | select(.tag == "checkpoint" and (.view == "side" or .view == "front") and .occluded == false) | . as $l
       | ($a | map(select(.name == $l.step)) | first) as $x | $bcp[$l.step] as $y
       # A lying down holds its face elsewhere than over its head bone.
@@ -885,12 +887,12 @@ def peers:
       | [range(0; 3) | $face[.] - $l.cam.pos[.]] as $line | ($line | map(. * .) | add) as $len
       | ([range(0; 5) | . * 0.15 as $up | [$y.localPos[0], $y.localPos[1] + $up, $y.localPos[2]] as $p
           | ([range(0; 3) | ($p[.] - $l.cam.pos[.]) * $line[.]] | add / $len) as $u | select($u > 0.1 and $u < 0.95)
-          | dist($p; [range(0; 3) | $l.cam.pos[.] + $line[.] * $u])] | min) as $off
+          | dist($p; [range(0; 3) | $l.cam.pos[.] + $line[.] * $u]) - 0.38 - 0.266 * $u] | min) as $off
       | {file: $l.file, off: $off}]) as $clear
-    | ($clear | map(select(.off != null and .off < 0.48))) as $hidden
+    | ($clear | map(select(.off != null and .off < -0.02))) as $hidden
     | (if $clear == [] then "UNTESTED witness: A wrote no clear witness picture at a checkpoint B answered"
        elif $hidden == [] then "PASS witness: B stands before the face of A in none of the \($clear | length) pictures called clear"
-       else "FAIL witness: called clear with B before the face of A: \($hidden | map("\(.file) (\(.off | r2) m off the line)") | join(", "))" end),
+       else "FAIL witness: called clear with B before the face of A: \($hidden | map("\(.file) (\(-.off | r2) m too near the line)") | join(", "))" end),
     ([$a[] | select(.status == "skip") | .name] as $sk
      | if $sk == [] then empty else "INFO \($sk | length) of \($a | length) checkpoints skipped: \($sk | join(", "))" end),
     (if $sum.saveSame == null then "FAIL B logged no quicksave fingerprints (observer without the progress guard?)"
