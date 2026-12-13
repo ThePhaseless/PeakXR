@@ -507,6 +507,40 @@ internal sealed partial class SelfTestRunner
             Fail(far);
             yield break;
         }
+        // The glow names what the grip takes: with the dropped pack lying against this one a player moves the hand on
+        // until this one glows, and at its middle it must (vr.591 closed on whatever glowed and wore the wrong pack).
+        bool Glows() =>
+            pack != null && ReferenceEquals(PhysicalInteraction.GripPreview(left), pack);
+        yield return Frames(2);
+        for (float end = Now + 1f; pack != null && !Glows() && Now < end; )
+        {
+            SetHand(
+                left,
+                TowardInReach(
+                    Vector3.MoveTowards(
+                        Script(left).Position,
+                        VRRig.Instance.Origin.InverseTransformPoint(pack.Center()),
+                        0.5f * Time.unscaledDeltaTime
+                    )
+                )
+            );
+            yield return null;
+        }
+        if (pack == null)
+        {
+            Fail("the ground pack is gone");
+            yield break;
+        }
+        if (!Glows())
+        {
+            var hand = VRRig.Instance.Hand(left).position;
+            Fail(
+                F(
+                    $"the {Side(left)} hand {DistanceToColliders(pack, hand):0.00} m from the {pack.name}'s colliders and {Vector3.Distance(hand, pack.Center()):0.00} m from its middle does not glow on it ({PhysicalInteraction.PreviewNote(left)}): "
+                ) + PackNote()
+            );
+            yield break;
+        }
         yield return GripTo(left, 1f, 0.1f);
         // The hand's own grab, not the interact fallback (the head's hover), must take it: a grip beside the pack
         // fell back to the interact and picked nothing (vr.591, after9).
@@ -525,6 +559,14 @@ internal sealed partial class SelfTestRunner
             3f,
             $"the {Side(left)} grip on the ground pack did not pick it up"
         );
+        if (!stepOk)
+            yield break;
+        var got = Character.localCharacter.player.backpackSlot.prefab;
+        if (got != null && pack is Backpack wanted && got.itemID != wanted.itemID)
+        {
+            Fail($"the {Side(left)} grip on the {wanted.name} took the {got.name}: " + PackNote());
+            yield break;
+        }
         yield return StandUp(left);
     }
 

@@ -169,6 +169,7 @@ internal static class PhysicalInteraction
     private static readonly Collider[] Overlap = new Collider[32];
     private static readonly NVector3[] CandidatePositions = new NVector3[32];
     private static readonly IInteractible[] Candidates = new IInteractible[32];
+    private static readonly NVector3[] CandidateCentres = new NVector3[32];
     private static readonly ClimbGrace Grace = new();
     private static readonly StaminaHaptics StaminaBeat = new();
 
@@ -1238,8 +1239,13 @@ internal static class PhysicalInteraction
             Component h when h != null => h.name,
             _ => hovered.GetType().Name,
         };
+        string picked = "";
+        if (target != null && !d.Pointed)
+            picked = System.FormattableString.Invariant(
+                $" {Physical.WorldHolds.Name(target)} at {Vector3.Distance(pos, d.TargetPoint):0.000} m{(lastNext != null ? $", next {Physical.WorldHolds.Name(lastNext)} at {lastNextGap:0.000} m" : "")}"
+            );
         LastGripNote = System.FormattableString.Invariant(
-            $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}"
+            $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate}{picked} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}"
         );
         if (!float.IsPositiveInfinity(d.HeldGap))
             LastGripNote += System.FormattableString.Invariant(
@@ -2613,6 +2619,8 @@ internal static class PhysicalInteraction
                 continue;
             Candidates[count] = it;
             CandidatePositions[count] = point.N();
+            // Read only for a hand inside the collider (GrabSelector.Select), where the nearest point is the hand's.
+            CandidateCentres[count] = point == pos ? it.Center().N() : default;
             count++;
         }
 
@@ -2657,6 +2665,7 @@ internal static class PhysicalInteraction
                 continue;
             Candidates[count] = item;
             CandidatePositions[count] = point.N();
+            CandidateCentres[count] = point == pos ? item.Center().N() : default;
             count++;
         }
 
@@ -2666,12 +2675,23 @@ internal static class PhysicalInteraction
             CandidatePositions,
             null,
             count,
-            radius
+            radius,
+            centres: CandidateCentres
         );
+        lastNext = null;
+        lastNextGap = float.PositiveInfinity;
         if (best >= 0)
         {
             target = Candidates[best];
             at = CandidatePositions[best].U();
+            for (int i = 0; i < count; i++)
+            {
+                float gap = (CandidatePositions[i].U() - pos).magnitude;
+                if (gap >= lastNextGap || ReferenceEquals(Candidates[i], target))
+                    continue;
+                lastNextGap = gap;
+                lastNext = Candidates[i];
+            }
         }
         for (int i = 0; i < count; i++)
             Candidates[i] = null;
@@ -2809,6 +2829,11 @@ internal static class PhysicalInteraction
     /// (for <see cref="LastGripNote"/>).</summary>
     private static int lastReachable,
         lastHidden;
+
+    /// <summary>The last grab search's nearest target besides the one it picked, and its distance from the hand (for
+    /// <see cref="LastGripNote"/>: which of two packs lying together a grip took, vr.591).</summary>
+    private static IInteractible lastNext;
+    private static float lastNextGap;
 
     /// <summary>The last grab search's nearest item in reach that the game blocks (<c>Item.blockInteraction</c>,
     /// Item.cs:692): a snowball grown past pickup size sets it (Snowball.cs:176-177), and its grip is told so
