@@ -265,7 +265,11 @@ internal static class HeldGestures
         // The book over bones revives (interact.world); it must never read there.
         if (read && !ReadZone.Allowed(hand.position.N(), ItemGestures.NearHips))
             distance = float.PositiveInfinity;
-        FacePutAway = Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left);
+        FacePutAway = Inventory.BodyInventory.Instance.TakesHeld(
+            Character.localCharacter,
+            left,
+            starting: !FaceUse.Active
+        );
         bool contact = Face.Update(distance, dt);
         float handEyes = read ? ReadHandToEyes(rig, left, item) : HandToEyes(left);
         bool reach = HeadUseReach.HandReaches(use, handEyes, FaceUse.Active);
@@ -381,7 +385,12 @@ internal static class HeldGestures
                 PhysicalInteraction.PrimaryAtMouth
             )
         )
+        {
+            // The wheel slice under the laser holds the bite back: the trigger gets why it refuses the food.
+            if (!PhysicalInteraction.PrimaryAtMouth && Inventory.PackPanel.Instance.Refuses(left))
+                Affordance.DenyAtHand(left, Inventory.PackPanel.Instance.HandVerdict(left));
             return;
+        }
         // The food already at the mouth from a low hand: ring where the hand goes, not the mouth it already reaches.
         // A coaching ring, not a refusal; the hand's context (a friend's mouth) may still turn it into one (#249).
         var hint = DenyHint.At(atMouth ? HandSpot(rig.Head, hand) : mouth);
@@ -512,7 +521,11 @@ internal static class HeldGestures
                 handThere,
                 handNearArm || BodyZones.HandNearTorso(point, level, flat, TorsoRadius)
             ),
-            Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left),
+            Inventory.BodyInventory.Instance.TakesHeld(
+                Character.localCharacter,
+                left,
+                starting: !was
+            ),
             dt
         );
         if (BodyUse.Settling || BodyUse.NeedsStill)
@@ -546,7 +559,16 @@ internal static class HeldGestures
         var c = Character.localCharacter;
         int slot = inv.HeldSlot(c, left);
         if (slot < 0)
+        {
+            // The wheel slice under the laser holds the use back: why it refuses the item.
+            if (Inventory.PackPanel.Instance.Refuses(left) && rig.Hand(left) != null)
+                Affordance.Hover(
+                    left,
+                    rig.Hand(left).position,
+                    Inventory.PackPanel.Instance.HandVerdict(left)
+                );
             return;
+        }
         var at = rig.Origin.TransformPoint(inv.Anchor(slot));
         var refusal = inv.StowRefusal(c, slot);
         if (refusal == DenyReason.None)

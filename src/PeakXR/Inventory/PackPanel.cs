@@ -311,20 +311,31 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>A take from the carried pack waits (self-test).</summary>
     public bool TakeQueued => queuedPocket >= 0;
 
-    /// <summary>Opening this holding hand's grip here answers for the item: its laser is on a put or fuel slice, whether
-    /// that slice then takes it or refuses it, as at a body slot. Not while something other than the item's own cast
-    /// blocks switching (a climb): a use can start there. A slice that refused used to give way, and the food pointed at
-    /// it was eaten (#359).</summary>
-    public bool AnswersRelease(bool left)
+    /// <summary>Opening this holding hand's grip puts the item in or fuels: its laser is on such a slice and nothing but
+    /// the item's own cast refuses it. BodyInventory's holster gives way (a use under way must still be carried into
+    /// a pocket, #147).</summary>
+    public bool WouldPut(bool left)
+    {
+        int h = Index(left);
+        var c = Character.localCharacter;
+        if (handRow[h] < 0 || c == null || handAct[h] is not (RowAct.Put or RowAct.Fuel))
+            return false;
+        return Verdict(c, panels[handPanel[h]], handRow[h], left, true, out _) == DenyReason.None;
+    }
+
+    /// <summary>This holding hand's laser is on a put or fuel slice that refuses the item
+    /// (<see cref="HandVerdict"/> says why): no use may start from a rest there, as at a body slot that refuses (#359:
+    /// food pointed at a full pocket was eaten). Not while something other than the item's own cast blocks switching (a
+    /// climb): the wheel takes nothing then, and a use can start.</summary>
+    public bool Refuses(bool left)
     {
         int h = Index(left);
         var c = Character.localCharacter;
         return handRow[h] >= 0
             && c != null
-            && (
-                handAct[h] == RowAct.Fuel
-                || (handAct[h] == RowAct.Put && !BodyInventory.SwitchBlockedBeyondCast(c))
-            );
+            && handAct[h] is RowAct.Put or RowAct.Fuel
+            && handVerdict[h] != DenyReason.None
+            && !BodyInventory.SwitchBlockedBeyondCast(c);
     }
 
     /// <summary>A friend's worn pack finished the game's hold to open it (<c>Interact_CastFinished</c>, reached by
@@ -381,7 +392,7 @@ internal sealed class PackPanel : IGripExtension
         if (row < 0 || handPanel[h] < 0)
             return;
         var p = panels[handPanel[h]];
-        var why = Verdict(c, p, row, ctx.Left, out var act);
+        var why = Verdict(c, p, row, ctx.Left, false, out var act);
         if (act is not (RowAct.Take or RowAct.Wear))
             return;
         if (why != DenyReason.None)
@@ -439,7 +450,7 @@ internal sealed class PackPanel : IGripExtension
         var p = panels[handPanel[h]];
         if (!p.Open)
             return false;
-        var why = Verdict(c, p, row, ctx.Left, out var act);
+        var why = Verdict(c, p, row, ctx.Left, false, out var act);
         if (act is not (RowAct.Put or RowAct.Fuel))
             return false;
         // The stow cue's preview: this slice takes the release, refused or not; nothing happens yet.
@@ -566,7 +577,7 @@ internal sealed class PackPanel : IGripExtension
         // The slice's verdict again, up to 3 s after the grip's: a last free hotbar pocket filled meanwhile (the other
         // hand's pickup) makes Item.Interact return before any RPC (Item.cs:578-581), a take with no cue.
         var carried = panels[CarriedPanel];
-        var why = Verdict(c, carried, pocket, left, out var act);
+        var why = Verdict(c, carried, pocket, left, false, out var act);
         if (act == RowAct.Take && why != DenyReason.None)
         {
             Refuse(left, carried, carried.Open ? pocket : -1, why);
@@ -963,7 +974,14 @@ internal sealed class PackPanel : IGripExtension
             handLaser[h] = true;
         }
         if (handRow[h] >= 0)
-            handVerdict[h] = Verdict(c, panels[handPanel[h]], handRow[h], left, out handAct[h]);
+            handVerdict[h] = Verdict(
+                c,
+                panels[handPanel[h]],
+                handRow[h],
+                left,
+                false,
+                out handAct[h]
+            );
         if (takeRow[h] >= 0 && takeRow[h] != handRow[h])
             takeRow[h] = -1;
         // One tick as the laser enters a slice that would act.
@@ -992,12 +1010,14 @@ internal sealed class PackPanel : IGripExtension
 
     // ------------------------------------------------------------------ verdicts
 
-    /// <summary>What <paramref name="row"/> would do for the <paramref name="left"/> hand, and why not (decision 10).</summary>
+    /// <summary>What <paramref name="row"/> would do for the <paramref name="left"/> hand, and why not (decision 10).
+    /// <paramref name="pastCast"/>: only what stays after the held item's own cast (<see cref="WouldPut"/>).</summary>
     private static DenyReason Verdict(
         Character c,
         PackPanelState p,
         int row,
         bool left,
+        bool pastCast,
         out RowAct act
     )
     {
@@ -1020,8 +1040,13 @@ internal sealed class PackPanel : IGripExtension
             );
         }
         var selected = c.refs.items.currentSelectedSlot;
-        bool blocked = BodyInventory.SwitchBlocked(c);
-        var blockReason = blocked ? BodyInventory.BlockReason(c) : DenyReason.None;
+        bool blocked = pastCast
+            ? BodyInventory.SwitchBlockedBeyondCast(c)
+            : BodyInventory.SwitchBlocked(c);
+        var blockReason =
+            !blocked ? DenyReason.None
+            : pastCast ? DenyReason.CantSwitch
+            : BodyInventory.BlockReason(c);
         if (p.IsFuelRow(row))
         {
             if (!holds)

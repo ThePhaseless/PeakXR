@@ -91,7 +91,7 @@ public sealed class SelfUseDwell
 
     /// <param name="hand">The holding hand (<see cref="HandStill.OnBody"/>).</param>
     /// <param name="contact">The item is at the body part this frame.</param>
-    /// <param name="putAway">Opening the grip here would stow the held item.</param>
+    /// <param name="putAway">Opening the grip here answers for the held item: a slot or pack stows or refuses it.</param>
     /// <param name="dt">Seconds since the last update.</param>
     public bool Update(Vector3 hand, bool contact, bool putAway, float dt)
     {
