@@ -509,7 +509,13 @@ internal sealed partial class SelfTestRunner
         }
         yield return GripTo(left, 1f, 0.1f);
         // The hand's own grab, not the interact fallback (the head's hover), must take it: a grip beside the pack
-        // fell back to the interact and picked nothing (vr.591, after9).
+        // fell back to the interact and picked nothing (vr.591, after9). The ramp ends in the frame that writes the full
+        // grip and the hand reads it in the next: read at once, a ramp that jumped from under GripLatch.PressThreshold
+        // to 1 still said None (#354).
+        yield return WaitFor(
+            () => PhysicalInteraction.HandAction(left) != GripPressAction.None,
+            0.5f
+        );
         var action = PhysicalInteraction.HandAction(left);
         if (action != GripPressAction.GrabItem)
         {
