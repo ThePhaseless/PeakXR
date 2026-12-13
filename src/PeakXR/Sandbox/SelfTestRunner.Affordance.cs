@@ -527,7 +527,8 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return Until(() => !AffordanceRuntime.LabelShown, 6f, "first label never faded");
-            if (!stepOk)
+            // The seeded run fails on the label above, and still owes the ring's floor reading below (#364).
+            if (!stepOk && !SelfTestFeature.Undrawn)
                 yield break;
             Affordance.ResetGate();
             LookAtHand(false);
@@ -539,12 +540,17 @@ internal sealed partial class SelfTestRunner
             }
             yield return ExpectCue(false, reason, mark);
             string note = cueNote;
-            if (!stepOk)
+            if (!stepOk && !SelfTestFeature.Undrawn)
                 yield break;
             if (AffordanceRuntime.LabelShown)
                 Fail($"label shown again on the second Locked refusal; {note}");
             else
                 stepNote = $"first: '{first.Split('\n')[0]}', second: ring only; {note}";
+            // The ring's own pixels (#364). The same refusal again holds its cue at full a second more
+            // (DenyFade.Refresh), long enough for the reads.
+            Affordance.ResetGate();
+            if (Affordance.DenyKeptAtHand(false, reason))
+                yield return RingInEyes(false);
         }
         finally
         {

@@ -385,6 +385,17 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         return d.Deny.sharedMaterial.color.a > 0.3f;
     }
 
+    /// <summary>Keeps the <paramref name="left"/> hand's refusal ring and its dark rim out of the eyes, all else of the
+    /// cue and its record as they are, for the self-test's pixel read (#364).</summary>
+    public static void HideRing(bool left, bool hide)
+    {
+        var self = instance;
+        if (self == null || !self.built)
+            return;
+        var d = self.denials[left ? 0 : 1];
+        d.Deny.forceRenderingOff = d.RingRim.forceRenderingOff = hide;
+    }
+
     /// <summary>A teal "would work" part (valid-spot ring, link, chevron) is drawn now, for the self-test.</summary>
     public static bool HintDrawn
     {

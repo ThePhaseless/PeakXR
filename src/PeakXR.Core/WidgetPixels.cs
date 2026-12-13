@@ -116,6 +116,29 @@ public static class WidgetPixels
         return signal - noise >= MinShare;
     }
 
+    /// <summary>The pixels of <paramref name="box"/> alone, row by row, from a read <paramref name="width"/> px wide: a
+    /// read of both eyes is 10 MB or more, so one kept per part of a widget keeps only this. Null without a read, or
+    /// with a box outside it.</summary>
+    public static byte[] Cut(byte[] pixels, int width, PixelBox box)
+    {
+        if (
+            pixels == null
+            || box.Area == 0
+            || ((box.Y + box.Height - 1) * width + box.X + box.Width) * 4 > pixels.Length
+        )
+            return null;
+        var cut = new byte[box.Area * 4];
+        for (int y = 0; y < box.Height; y++)
+            Array.Copy(
+                pixels,
+                ((box.Y + y) * width + box.X) * 4,
+                cut,
+                y * box.Width * 4,
+                box.Width * 4
+            );
+        return cut;
+    }
+
     /// <summary>Share of the pixels a dark part covers that it must darken (vr.137's beam edge).</summary>
     public const float MinDarker = 0.9f;
 

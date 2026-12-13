@@ -135,4 +135,38 @@ public class WidgetPixelsTests
     [InlineData(1f, 1f, 90, "it covers 90 px of the eye, under 200")]
     public void ARefusalNamesWhatItMeasured(float alpha, float inside, int area, string reason) =>
         Assert.Equal(reason, WidgetPixels.Refusal("Text", alpha, inside, area));
+
+    [Fact]
+    public void APartCutOutOfAReadJudgesAsItDoesInIt()
+    {
+        const int width = 7,
+            height = 5;
+        var box = new PixelBox(2, 1, 3, 3);
+        var on = new byte[width * height * 4];
+        for (int i = 0; i < on.Length; i++)
+            on[i] = (byte)i;
+        var off = (byte[])on.Clone();
+        // Two of the part's nine pixels, and one beside it.
+        foreach (var (x, y) in new[] { (2, 1), (4, 3), (5, 2) })
+            off[(y * width + x) * 4] += 100;
+        WidgetPixels.Drawn(on, off, on, width, box, out float whole, out _);
+        var patch = new PixelBox(0, 0, box.Width, box.Height);
+
+        bool drawn = WidgetPixels.Drawn(
+            WidgetPixels.Cut(on, width, box),
+            WidgetPixels.Cut(off, width, box),
+            WidgetPixels.Cut(on, width, box),
+            box.Width,
+            patch,
+            out float cut,
+            out float noise
+        );
+
+        Assert.True(drawn);
+        Assert.Equal(2f / 9f, cut, 4);
+        Assert.Equal(whole, cut);
+        Assert.Equal(0f, noise);
+        Assert.Null(WidgetPixels.Cut(null, width, box));
+        Assert.Null(WidgetPixels.Cut(on, width, new PixelBox(5, 4, 3, 3)));
+    }
 }

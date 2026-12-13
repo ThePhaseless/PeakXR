@@ -366,6 +366,7 @@ internal sealed partial class SelfTestRunner
                 )
             );
         yield return DrawnOrRecordOnly(root, "ui-05-wrist-hud-eye");
+        yield return GraphicsInEyes(root);
         yield return ShotAt("ui-05-wrist-hud", wrist);
         // #178 picture check: the mute icon in its wrist box. Offline the game turns it off every LateUpdate
         // (SelfTestMuteIconPatch holds it on); a missing icon is a note, not this step's verdict.

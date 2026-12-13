@@ -804,6 +804,217 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>One part of a widget for <see cref="PartsInEyes"/>: the world corners of what it draws, its opacity, and
+    /// how to hide it alone.</summary>
+    readonly struct EyePart
+    {
+        public readonly string Name;
+        public readonly float Alpha;
+        public readonly List<Vector3> Points;
+        public readonly Action<bool> Show;
+
+        public EyePart(string name, float alpha, List<Vector3> points, Action<bool> show)
+        {
+            Name = name;
+            Alpha = alpha;
+            Points = points;
+            Show = show;
+        }
+    }
+
+    /// <summary>Longest <see cref="PartsInEyes"/> starts new reads, seconds: the parts left then are named unread.</summary>
+    const float PartReadSeconds = 3f;
+
+    /// <summary>
+    /// #364, a record that never fails a step: how much of each part's own box in each eye changes when that part alone is
+    /// hidden, against what the scene changes between the first and the last read. Hidden alone, since a missing slot's box
+    /// still changes with the plate behind it. A part under another one, or of its neighbour's colour, reads near 0 though
+    /// nothing is wrong: the numbers of several runs say which parts can be judged. With
+    /// <see cref="SelfTestFeature.Undrawn"/> every part stays hidden, which gives the floor. Time stands still for the
+    /// reads, as in <see cref="InEyePixels"/>.
+    /// </summary>
+    IEnumerator PartsInEyes(string what, List<EyePart> parts, bool cue = false)
+    {
+        var display = XRRuntimeInfo.Display;
+        var cam = VRRig.Instance != null ? VRRig.Instance.HeadCamera : null;
+        if (cam == null || display == null || display.GetRenderPassCount() == 0)
+        {
+            RecordOnly($"parts of {what} not read: no head camera or XR display");
+            yield break;
+        }
+        int passes = display.GetRenderPassCount();
+        var on = new EyeImages(passes);
+        var again = new EyeImages(passes);
+        // Per part and eye: where it is, what keeps it from being read, and its patch with it hidden.
+        var boxes = new PixelBox[parts.Count * passes];
+        var whys = new string[parts.Count * passes];
+        var off = new byte[parts.Count * passes][];
+        string problem = null;
+        bool drawn = !SelfTestFeature.Undrawn;
+        float started = Time.unscaledTime;
+        float timeScale = Time.timeScale;
+        void ShowAll(bool shown)
+        {
+            foreach (var part in parts)
+                part.Show(shown);
+        }
+        // Guard's Unwind only disposes a cut-off step, so the restores must sit in finally.
+        try
+        {
+            Time.timeScale = 0f;
+            Physics.SyncTransforms();
+            ShowAll(drawn);
+            // A frame already under way may still hold the old image.
+            yield return null;
+            yield return ReadEyes(cam, display, on, cues: cue);
+            problem = on.Problem;
+            for (int i = 0; i < parts.Count && problem == null; i++)
+            {
+                bool any = false;
+                for (int eye = 0; eye < passes; eye++)
+                {
+                    boxes[i * passes + eye] = EyeBox(on, eye, parts[i].Points, out float inside);
+                    whys[i * passes + eye] = WidgetPixels.Refusal(
+                        parts[i].Name,
+                        parts[i].Alpha,
+                        inside,
+                        boxes[i * passes + eye].Area
+                    );
+                    any |= whys[i * passes + eye] == null;
+                }
+                if (!any)
+                    continue;
+                if (Time.unscaledTime - started > PartReadSeconds)
+                {
+                    for (int eye = 0; eye < passes; eye++)
+                        whys[i * passes + eye] = "no time left";
+                    continue;
+                }
+                var read = new EyeImages(passes);
+                parts[i].Show(false);
+                yield return null;
+                yield return ReadEyes(cam, display, read, cues: cue);
+                parts[i].Show(drawn);
+                problem = read.Problem;
+                for (int eye = 0; eye < passes; eye++)
+                    off[i * passes + eye] = WidgetPixels.Cut(
+                        read.Pixels[eye],
+                        on.Width,
+                        boxes[i * passes + eye]
+                    );
+            }
+            yield return null;
+            if (problem == null)
+            {
+                yield return ReadEyes(cam, display, again, cues: cue);
+                problem = again.Problem;
+            }
+        }
+        finally
+        {
+            Time.timeScale = timeScale;
+            ShowAll(true);
+        }
+        float seconds = Time.unscaledTime - started;
+        var lines = new List<string>();
+        for (int i = 0; i < parts.Count && problem == null; i++)
+        {
+            string line = parts[i].Name;
+            for (int eye = 0; eye < passes; eye++)
+            {
+                line += eye == 0 ? " " : " / ";
+                var box = boxes[i * passes + eye];
+                if (whys[i * passes + eye] != null)
+                {
+                    line += $"not read ({whys[i * passes + eye]})";
+                    continue;
+                }
+                WidgetPixels.Drawn(
+                    WidgetPixels.Cut(on.Pixels[eye], on.Width, box),
+                    off[i * passes + eye],
+                    WidgetPixels.Cut(again.Pixels[eye], on.Width, box),
+                    box.Width,
+                    new PixelBox(0, 0, box.Width, box.Height),
+                    out float signal,
+                    out float noise
+                );
+                line += F(
+                    $"{signal * 100f:0.0} % of {box.Width}x{box.Height} px (scene {noise * 100f:0.0})"
+                );
+            }
+            lines.Add(line);
+        }
+        RecordOnly(
+            F(
+                $"{what} in the eyes, each part hidden alone, left / right, {seconds:0.0} s: {problem ?? string.Join(", ", lines)}"
+            )
+        );
+    }
+
+    /// <summary><see cref="PartsInEyes"/> for every graphic <paramref name="element"/> draws.</summary>
+    IEnumerator GraphicsInEyes(RectTransform element)
+    {
+        var shown = new List<UnityEngine.UI.Graphic>();
+        var points = new List<Vector3>();
+        if (element != null)
+            DrawnGraphics(element, shown, points);
+        var parts = new List<EyePart>();
+        int at = 0;
+        foreach (var g in shown)
+        {
+            // A text's extra meshes have no corners of their own; they are in its text's.
+            if (g is TMP_SubMeshUI)
+                continue;
+            parts.Add(
+                new EyePart(
+                    $"{g.transform.parent.name}/{g.name}",
+                    Alpha(g),
+                    points.GetRange(at, 4),
+                    on =>
+                    {
+                        if (g == null)
+                            return;
+                        g.canvasRenderer.cull = !on;
+                        if (on)
+                            g.SetVerticesDirty();
+                    }
+                )
+            );
+            at += 4;
+        }
+        yield return PartsInEyes(element != null ? element.name : "nothing", parts);
+    }
+
+    /// <summary><see cref="PartsInEyes"/> for the refusal ring at the <paramref name="left"/> hand with its dark rim, the
+    /// glyph left in: a cue shows its ring at full for <see cref="DenyFade.Hold"/>, so call it right after the refusal.</summary>
+    IEnumerator RingInEyes(bool left)
+    {
+        if (!AffordanceRuntime.DeniedRing(left, out var centre, out float radius))
+        {
+            RecordOnly("cue ring not read in the eyes: no ring posed");
+            yield break;
+        }
+        var head = VRRig.Instance.Head;
+        // Past the rim's outer edge.
+        var across = head.right * (radius * 1.2f);
+        var up = head.up * (radius * 1.2f);
+        var ring = new EyePart(
+            "ring",
+            1f,
+            new List<Vector3>
+            {
+                centre - across - up,
+                centre + across + up,
+                centre - across + up,
+                centre + across - up,
+            },
+            on => AffordanceRuntime.HideRing(left, !on)
+        );
+        yield return PartsInEyes("cue", new List<EyePart> { ring }, cue: true);
+        if (!AffordanceRuntime.DeniedRing(left, out _, out _))
+            RecordOnly("the cue faded during its ring's reads");
+    }
+
     /// <summary>The box round <paramref name="points"/> (world) in <paramref name="read"/>'s <paramref name="eye"/>,
     /// through the matrices that eye rendered with; empty with a point behind it.</summary>
     static PixelBox EyeBox(EyeImages read, int eye, List<Vector3> points, out float inside)
