@@ -225,6 +225,16 @@ public partial class AvatarPoseDriver
         SplitForLegShift(c.refs.ragdoll.partList);
         if (c.IsLocal)
             ArmsPastBody(parts);
+        foreach (var part in parts.Values)
+            if (
+                part != null
+                && (
+                    part.partType is BodypartType.Arm_L or BodypartType.Arm_R
+                    || IsArmEnd(part.partType)
+                )
+                && part.TryGetComponent<ConfigurableJoint>(out var joint)
+            )
+                armJoints.Add(joint);
         bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
         bodyShapes = new BodyShapes(c);
         if (c.refs.ikLeft != null)
@@ -299,6 +309,32 @@ public partial class AvatarPoseDriver
             if (a != null && b != null)
                 Physics.IgnoreCollision(a, b, ignore);
         }
+    }
+
+    /// <summary>The shoulder, elbow and wrist joints of both arms (the first on each body: an item's weld comes after).
+    /// </summary>
+    private readonly List<ConfigurableJoint> armJoints = new();
+    private bool armJointsFree;
+
+    /// <summary>Leaves the arm joints their game limits, for the self-test's control (vr.502).</summary>
+    internal bool KeepArmLimits;
+
+    /// <summary>
+    /// Takes the 177 degree limits off the arm joints while a tracked player's pose reaches the body, theirs or their
+    /// copy's, and gives them back after.
+    /// The game limits them all round (RigCreator.cs:168-192), which only shuts the last 3 degrees before a half turn.
+    /// A hand drawn close to its shoulder folds the elbow flat, right at that limit, and an arm that swung past flat was
+    /// held there from the far side: the joint's drive and the follow torque (Bodypart.cs:175-191) both turn it the short
+    /// way, back through the limit. In a replay on PhysX's own joints 240 of 6000 arms started anywhere stayed there for
+    /// good, up to 0.15 m off a target in reach, and none without the limits (#289, 0.23 m in the game).
+    /// </summary>
+    private void FreeArmJoints(bool free)
+    {
+        armJointsFree = free;
+        var motion = free ? ConfigurableJointMotion.Free : ConfigurableJointMotion.Limited;
+        foreach (var joint in armJoints)
+            if (joint != null)
+                joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = motion;
     }
 
     /// <summary>From the pose's world frame to the animated one: the animated hip less the physical hip the pose was
@@ -570,6 +606,8 @@ public partial class AvatarPoseDriver
             && bodyPairs.Exists(static p => p.body != null && p.body.enabled)
         )
             SetArmsPastBody(PeakXR.VR.VRSession.Active);
+        if (armJoints.Count > 0 && armJointsFree != (HasFreshPose && !KeepArmLimits))
+            FreeArmJoints(!armJointsFree);
         if (HasFreshPose && c != null)
             armBlend.Update(ArmsTracked(c), Time.deltaTime);
         else
