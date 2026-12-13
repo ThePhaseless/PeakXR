@@ -24,11 +24,10 @@ internal sealed partial class SelfTestRunner
     /// 60 Hz.</summary>
     const float MaxTargetStep = 0.05f;
 
-    /// <summary>vr.502: most the own-back grab's drawn fist may move in one rendered frame, metres. The grab reads
-    /// 0.03-0.12 m over 24 runs once its target eased; the one-tick shift drop it replaced read 0.32-0.35 m (#199), and
-    /// a drawn hand reaching for an item the equip still held at the other hand 0.15-0.26 m, which 0.25 let pass in
-    /// 16 of 19 runs.</summary>
-    const float MaxOwnBackFistStep = 0.15f;
+    /// <summary>vr.502: most the own-back grab's drawn fist may move in one rendered frame, metres. Over 53 saved
+    /// launches it read 0.03-0.15 m; the one-tick shift drop read 0.32-0.35 m (#199), and a drawn hand leaping after an
+    /// item the equip still held at the other hand 0.15-0.26 m over 23 launches (#351).</summary>
+    const float MaxOwnBackFistStep = 0.16f;
 
     /// <summary>vr.502: most the drawn fist may end off its controller a second after the own-back grab, metres. Over 40
     /// saved launches it read 0.07 or less in 35, and 0.24-0.29 in the five (all at world scale 1.10) where the hand stayed
