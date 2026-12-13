@@ -59,9 +59,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.319: seconds both hands take from behind the back to the hold pose, as b28's reds.</summary>
     const float SwingSeconds = 0.25f;
 
-    /// <summary>vr.319: the drawn root's least level move (m) for a case, <see cref="BodyHold.MaxOffset"/>'s
-    /// default; b28's reds moved it 0.141-0.155 m.</summary>
-    const float SwingRootMost = 0.10f;
+    /// <summary>vr.319: the drawn root's least level move (m) for a case, 25 times the step the view may make. Arms the
+    /// trunk held back used to snap forward at the give and threw the root 0.070-0.152 m (23 launches); since they pass
+    /// the own body (#362) the same swing throws it 0.022-0.083 m (16 swings, b65), so <see cref="BodyHold.MaxOffset"/>,
+    /// asked for before, is out of this gesture's reach.</summary>
+    const float SwingRootMost = 0.05f;
 
     /// <summary>vr.319: swings made before one that never throws the root far enough fails as <c>no swing case</c>.</summary>
     const int SwingTries = 4;

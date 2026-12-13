@@ -242,16 +242,18 @@ internal sealed partial class SelfTestRunner
             }
             // Noted only: the standing chest still turns to the neck clamp during the eye's move, so the push's frame judges.
             facing = Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f));
-            if (aim > 0 || Mathf.Abs(facing) >= StepHandsFacing)
+            if (aim > 0 || Mathf.Abs(facing) >= StepHandsYaw - 5f)
                 break;
             // The chest read before the turn stood under the join's look; once the head has turned, the hands' axis
             // (TorsoAxis) moves it with no push, by 0-26 degrees toward the head on right sides in b46-b58, to a facing-off
-            // of 34 once (#289, b46 d3). The head turns again to StepHandsYaw off the chest as it stands, once.
+            // of 34 once (#289, b46 d3). The head turns again to StepHandsYaw off the chest as it stands, once. Short of
+            // StepHandsYaw is enough for that: with the controllers carried along, a start at 43-49 went on to 15-36 at
+            // the push on 3 of 3 right sides (b65), while one at 60 stayed.
             float settled = RigDriver.BodyHeading(c, 0f) - rig.Origin.eulerAngles.y;
             var again = Quaternion.Euler(0f, settled + (left ? StepHandsYaw : -StepHandsYaw), 0f);
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] {what} the settle brought the chest onto the head (facing-off {facing:0} degrees, needs {StepHandsFacing:0}): the head turns {StepHandsYaw:0} degrees off the chest again"
+                    $"[selftest] {what} the settle brought the chest toward the head (facing-off {facing:0} degrees, aimed at {StepHandsYaw:0}): the head turns {StepHandsYaw:0} degrees off the chest again"
                 )
             );
             for (float t0 = Now; Now - t0 < StepHandsEase; )

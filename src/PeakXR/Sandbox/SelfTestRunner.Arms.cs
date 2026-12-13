@@ -796,7 +796,20 @@ internal sealed partial class SelfTestRunner
             // physics steps on it with the colliders off. That frame leads with the live lead too.
             yield return null;
             // The warp's own frame's pose: with the lead in ViewRoot but not taken out of the hands, it is the one off.
-            float targetMax = TargetFromHip(driver, hip);
+            float targetMax = 0f;
+            string farthest = "";
+            void Measure()
+            {
+                float now = TargetFromHip(driver, hip);
+                if (now <= targetMax)
+                    return;
+                targetMax = now;
+                // What names the cause of a far one: which hip it was read off, and what the warp did by then.
+                farthest = F(
+                    $"pose hip {(driver.PoseHip is { } built ? F($"{Vector3.Distance(built, hip.Rig.position):0.00} m off the hip now") : "none")}, view on the body {Rig.RigDriver.ViewOnBody}, warping {c.warping}, lead {Vector3.Distance(c.VirtualCenter, c.Center):0.00} m, origin {Vector3.Distance(rig.Origin.position, c.VirtualCenter):0.00} m off it"
+                );
+            }
+            Measure();
             float fixedBefore = Time.fixedTime;
             System.Threading.Thread.Sleep(WarpHitchMs);
             yield return null;
@@ -818,10 +831,10 @@ internal sealed partial class SelfTestRunner
             float until = Now + 8f;
             do
             {
-                targetMax = Mathf.Max(targetMax, TargetFromHip(driver, hip));
+                Measure();
                 yield return null;
             } while (c.warping && Now < until);
-            notes.Add(F($"{name}: target to pose hip max {targetMax:0.00} m during the warp"));
+            notes.Add(F($"{name}: target to pose hip max {targetMax:0.00} m during the warp ({farthest})"));
             if (targetMax > MaxHandTargetFromHip)
                 fails.Add(
                     F(
