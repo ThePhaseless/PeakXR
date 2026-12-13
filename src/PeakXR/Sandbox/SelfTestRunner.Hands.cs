@@ -2558,6 +2558,7 @@ internal sealed partial class SelfTestRunner
             Fail("item not in the database");
             yield break;
         }
+        yield return SlotSettled();
         if (
             left is { } hand ? !SandboxActions.GiveItem(item, hand) : !SandboxActions.GiveItem(item)
         )
@@ -2578,6 +2579,21 @@ internal sealed partial class SelfTestRunner
         if (stepOk)
             spawned.Add(HeldItem().gameObject);
     }
+
+    /// <summary>
+    /// Waits out the game's own pickup lockout (0.25 s after an equip, Item.cs:580), which
+    /// <c>GameUtils.InstantiateAndGrabRPC</c> skips by zeroing its clock (GameUtils.cs:268). An eaten item that cannot be
+    /// pocketed (a Mandrake, a Scorpion) empties its slot at once but equips it again only 0.15 s later
+    /// (CharacterItems.EquipSlot, CharacterItems.cs:498-512). An item given in between took the emptied slot, and the late
+    /// equip swapped it for a second copy of itself: "left the hand before any use", still holding it (#369).
+    /// </summary>
+    static IEnumerator SlotSettled() =>
+        WaitFor(
+            () =>
+                Character.localCharacter == null
+                || Character.localCharacter.refs.items.lastEquippedSlotTime + 0.25f <= Time.time,
+            1f
+        );
 
     /// <summary>Why a give may not have reached the hand: the body's state, what the game's interact hovers and
     /// where items with the given id are (a pocket slot, the ground).</summary>

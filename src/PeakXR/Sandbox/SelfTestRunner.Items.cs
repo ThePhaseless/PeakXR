@@ -2369,16 +2369,10 @@ internal sealed partial class SelfTestRunner
     IEnumerator UseItem(Item item)
     {
         yield return DropHeld();
-        if (!SandboxActions.GiveItem(item))
-        {
-            Fail(SandboxActions.LastMessage);
-            yield break;
-        }
-        yield return Until(() => Holding(item), 5f, "not in hand");
+        yield return GiveAndHold(item);
         if (!stepOk)
             yield break;
         var held = HeldItem();
-        spawned.Add(held.gameObject);
         yield return Wait(0.5f);
         if (held == null || !ReferenceEquals(HeldItem(), held))
         {
