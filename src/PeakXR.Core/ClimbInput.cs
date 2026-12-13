@@ -106,10 +106,17 @@ public static class ClimbInput
         return new Vector2(Vector3.Dot(v, right), Vector3.Dot(v, up));
     }
 
-    /// <summary>Exponential smoothing toward <paramref name="target"/>; rate &lt;= 0 snaps.</summary>
-    public static Vector2 Smooth(Vector2 current, Vector2 target, float rate, float dt)
+    /// <summary>
+    /// The stick for a hand-over-hand pull of <paramref name="target"/> along a line, smoothed over
+    /// <paramref name="pull"/>. Smoothing never reaches zero and any residue would keep climbing (and paying
+    /// up-stamina) with still hands, so the stick is cut under 0.05. Only the stick: cutting <paramref name="pull"/>
+    /// too wiped out every pull whose first frame stayed under it, a third of a full stick at 72 fps, half at 120
+    /// (#357).
+    /// </summary>
+    public static float LinePull(ref float pull, float target, float dt)
     {
-        return current + (target - current) * ExpSmooth.Factor(rate, dt);
+        pull += (target - pull) * ExpSmooth.Factor(12f, dt);
+        return MathF.Abs(pull) < 0.05f ? 0f : pull;
     }
 
     /// <summary>

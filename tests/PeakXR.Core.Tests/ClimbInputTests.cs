@@ -37,15 +37,21 @@ public class ClimbInputTests
         // CharacterClimbing.cs:320: normalized * -3, with neither staminaMod nor the surface multiplier.
         TestUtil.Near(3f * 4f * 1.5f * 0.4f / 1.4f, ClimbInput.DownSpeed(4f, 1.5f));
 
-    [Fact]
-    public void Smooth_ConvergesTowardTarget()
+    [Theory]
+    [InlineData(30f)]
+    [InlineData(72f)]
+    [InlineData(120f)]
+    [InlineData(144f)]
+    public void LinePull_AWeakPullMovesAtAnyFrameRate_AndStillHandsStop(float fps)
     {
-        var v = ClimbInput.Smooth(Vector2.Zero, new Vector2(1, 0), rate: 10f, dt: 0.1f);
-        Assert.InRange(v.X, 0.6f, 0.7f);
-        Assert.Equal(
-            new Vector2(1, 0),
-            ClimbInput.Smooth(Vector2.Zero, new Vector2(1, 0), 0f, 0.1f)
-        );
+        float pull = 0f,
+            stick = 0f;
+        for (int i = 0; i < fps * 0.5f; i++)
+            stick = ClimbInput.LinePull(ref pull, 0.12f, 1f / fps);
+        Assert.InRange(stick, 0.11f, 0.12f);
+        for (int i = 0; i < fps * 0.5f; i++)
+            stick = ClimbInput.LinePull(ref pull, 0f, 1f / fps);
+        Assert.Equal(0f, stick);
     }
 }
 
