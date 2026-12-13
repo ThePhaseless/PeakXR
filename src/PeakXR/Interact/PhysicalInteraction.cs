@@ -4237,26 +4237,30 @@ internal static class PhysicalInteraction
                 mouth
             );
             bool putAway = Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left);
+            var nearest = Physical.ItemGestures.MouthContact(
+                c.data.currentItem,
+                mouthHand,
+                primaryHand.Left,
+                mouth
+            );
             bool contact = Mouth.Update(
                 head.N(),
                 rig.Head.rotation.N(),
-                RealScale
-                    .Real(
-                        Physical.ItemGestures.MouthContact(
-                            c.data.currentItem,
-                            mouthHand,
-                            primaryHand.Left,
-                            mouth
-                        ),
-                        head
-                    )
-                    .N(),
+                RealScale.Real(nearest, head).N(),
                 realDt
             );
             bool underWay = MouthUse.Active;
+            // Food on its way to a friend's mouth passes your own (#359).
             atMouth = MouthUse.Update(
                 rest,
-                contact && HeadUseReach.HandReaches(use, handEyes, underWay),
+                contact
+                    && HeadUseReach.HandReaches(use, handEyes, underWay)
+                    && HeadUseReach.ForYourself(
+                        use,
+                        RealScale.Real(Vector3.Distance(nearest, mouth)),
+                        Social.SocialHands.Instance.OffersFood,
+                        underWay
+                    ),
                 putAway,
                 realDt
             );

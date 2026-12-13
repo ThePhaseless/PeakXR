@@ -573,11 +573,11 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     /// <summary>Opening this hand's grip here answers for the held item: a body slot (<see cref="TryHeldRelease"/>) or a
-    /// backpack wheel slice under its laser that would take it (<see cref="PackPanel.WouldPut"/>). Such a place wins over any use the hand would start by resting here, even when the slot
-    /// then refuses the item, whose refusal comes on release: the player reached for the belt, and the item stays theirs
-    /// (#147).</summary>
+    /// backpack wheel slice under its laser (<see cref="PackPanel.AnswersRelease"/>). Such a place wins over any use the
+    /// hand would start by resting here, even when the slot or slice then refuses the item, whose refusal comes on
+    /// release: the player reached for the belt or the pack, and the item stays theirs (#147, #359).</summary>
     internal bool TakesHeld(Character c, bool left) =>
-        PackPanel.Instance.WouldPut(left) || HeldSlot(c, left) >= 0;
+        PackPanel.Instance.AnswersRelease(left) || HeldSlot(c, left) >= 0;
 
     /// <summary>The slot a release of this holding hand would answer at, -1 for none. None either while something other
     /// than the item's own cast blocks switching (a climb, a rope): a stow would be refused, so the slot gives way and a

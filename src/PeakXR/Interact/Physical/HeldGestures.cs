@@ -361,7 +361,8 @@ internal static class HeldGestures
         )
             return;
         var mouth = OwnMouth(rig.Head);
-        bool atMouth = OwnMouthGap(hand, left, mouth) < AwayFromMouth;
+        float gap = OwnMouthGap(hand, left, mouth);
+        bool atMouth = gap < AwayFromMouth;
         // The same hysteresis and measure as the mouth route it describes: an eat under way holds out to
         // HeadUseReach.FoodExit, and big food goes by its edge (#258).
         bool reach = HeadUseReach.HandReaches(
@@ -369,7 +370,17 @@ internal static class HeldGestures
             EatHandToEyes(rig, hand, left, ItemGestures.Held, mouth),
             PhysicalInteraction.PrimaryAtMouth
         );
-        if (atMouth && reach)
+        // Beside a friend, food short of your own lips starts no bite, so it is told "closer" to them instead (#359).
+        if (
+            atMouth
+            && reach
+            && HeadUseReach.ForYourself(
+                use,
+                gap,
+                Social.SocialHands.Instance.OffersFood,
+                PhysicalInteraction.PrimaryAtMouth
+            )
+        )
             return;
         // The food already at the mouth from a low hand: ring where the hand goes, not the mouth it already reaches.
         // A coaching ring, not a refusal; the hand's context (a friend's mouth) may still turn it into one (#249).

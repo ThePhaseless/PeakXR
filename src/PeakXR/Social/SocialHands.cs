@@ -1583,12 +1583,14 @@ internal sealed class SocialHands : IGripExtension
             EndFeedVisit();
             handOver.Reset();
             atFriendMouth = false;
+            OffersFood = false;
             feedLogged = false;
             FeedState = HandOverState.None;
             return false;
         }
         // The game feeds no bot (CharacterInteractible.IsInteractible, CharacterInteractible.cs:128): refused, not silent.
         bool usable = item.canUseOnFriend && who.refs.interactible != null && !who.isBot;
+        OffersFood = usable && nearFriendMouth;
         atFriendMouth = inZone && !usable;
         // Food held at their mouth feeds as at your own, a bandage on their chest as on your own body.
         handOver.Dwell = HandOver.DwellAt(chest: part == BodypartType.Torso);
@@ -1942,11 +1944,16 @@ internal sealed class SocialHands : IGripExtension
 
     internal const float NearFriendRadius = HandOver.NearPlaceRadius;
 
+    /// <summary>The held item is at, or just short of, the mouth or chest of a friend who can take it: food there is not
+    /// yet a bite of your own (<see cref="HeadUseReach.ForYourself"/>, #359).</summary>
+    internal bool OffersFood { get; private set; }
+
     private void ResetFeed()
     {
         EndFeedVisit();
         atFriendMouth = false;
         nearFriendMouth = false;
+        OffersFood = false;
         nearFriendSpot = null;
         feedCandidate = null;
         lastNear = null;
