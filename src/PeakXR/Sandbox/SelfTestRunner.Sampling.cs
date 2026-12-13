@@ -57,8 +57,13 @@ internal sealed partial class SelfTestRunner
         Plugin.Log.LogInfo("[selftest] " + RigDrive.Line(rigDriveN, steps));
     }
 
+    /// <summary>The driver holds Steam Frame controllers, which have other buttons than the Index (#370).</summary>
+    static bool FrameControllers =>
+        XRInputSampler.ControllerName(false)?.Contains("Frame", StringComparison.Ordinal) == true;
+
     /// <summary>A drive's steps after releasing everything an earlier drive held.</summary>
-    static string[] Released(params string[] drive) => [.. RigDrive.ReleaseAll(0f), .. drive];
+    static string[] Released(params string[] drive) =>
+        [.. RigDrive.ReleaseAll(0f, FrameControllers), .. drive];
 
     enum Drive
     {
@@ -79,124 +84,124 @@ internal sealed partial class SelfTestRunner
     /// <summary>One input for the driver: what to set (the prose, and the <c>run_sequence</c> steps, which release
     /// everything first), and what the sampler must read. Poses are SteamVR playspace targets for the right controller
     /// (the start pose sets the left one at <c>-x</c>); values are distinct per hand, so swapped hands show.</summary>
-    static readonly (
-        bool Left,
-        Drive What,
-        Vector3 Value,
-        string Say,
-        string[] Steps
-    )[] SamplingDrives =
-    {
-        (
-            false,
-            Drive.Trigger,
-            new(0.37f, 0f),
-            "right set_trigger 0.37",
-            Released(RigDrive.Trigger(0.1f, false, 0.37f))
-        ),
-        (
-            true,
-            Drive.Trigger,
-            new(0.62f, 0f),
-            "left set_trigger 0.62",
-            Released(RigDrive.Trigger(0.1f, true, 0.62f))
-        ),
-        (
-            false,
-            Drive.Grip,
-            new(0.81f, 0f),
-            "right set_grip 0.81",
-            Released(RigDrive.Grip(0.1f, false, 0.81f))
-        ),
-        (
-            true,
-            Drive.Grip,
-            new(0.46f, 0f),
-            "left set_grip 0.46",
-            Released(RigDrive.Grip(0.1f, true, 0.46f))
-        ),
-        (
-            false,
-            Drive.Stick,
-            new(0.3f, -0.7f),
-            "right set_thumbstick 0.30 -0.70",
-            Released(RigDrive.Stick(0.1f, false, 0.3f, -0.7f))
-        ),
-        (
-            true,
-            Drive.Stick,
-            new(-0.55f, 0.4f),
-            "left set_thumbstick -0.55 0.40",
-            Released(RigDrive.Stick(0.1f, true, -0.55f, 0.4f))
-        ),
-        (
-            false,
-            Drive.Primary,
-            default,
-            "right press_button a",
-            Released(RigDrive.Press(0.1f, false, "a"))
-        ),
-        (
-            true,
-            Drive.Secondary,
-            default,
-            "left press_button b",
-            Released(RigDrive.Press(0.1f, true, "b"))
-        ),
-        (
-            false,
-            Drive.StickClick,
-            default,
-            "right set_thumbstick 0 0 click",
-            Released(RigDrive.Stick(0.1f, false, 0f, 0f, click: true))
-        ),
-        (
-            false,
-            Drive.Start,
-            new(0.3f, 1.45f, -0.3f),
-            "set_controller_pose right [0.30,1.45,-0.30] and left [-0.30,1.45,-0.30], yaw 0",
-            Released(
-                RigDrive.Pose(0.1f, false, 0.3f, 1.45f, -0.3f, 0f, false),
-                RigDrive.Pose(0.1f, true, -0.3f, 1.45f, -0.3f, 0f, false)
-            )
-        ),
-        (
-            false,
-            Drive.Move,
-            new(0.3f, 1.65f, -0.3f),
-            "right set_controller_pose [0.30,1.65,-0.30] yaw 0",
-            Released(RigDrive.Pose(0.1f, false, 0.3f, 1.65f, -0.3f, 0f, false))
-        ),
-        (
-            false,
-            Drive.Move,
-            new(0.15f, 1.65f, -0.45f),
-            "right set_controller_pose [0.15,1.65,-0.45] yaw 0",
-            Released(RigDrive.Pose(0.1f, false, 0.15f, 1.65f, -0.45f, 0f, false))
-        ),
-        (
-            false,
-            Drive.Turn,
-            new(90f, 0f),
-            "right set_controller_pose [0.15,1.65,-0.45] yaw 90",
-            Released(RigDrive.Pose(0.1f, false, 0.15f, 1.65f, -0.45f, 90f, false))
-        ),
-        (
-            false,
-            Drive.Menu,
-            default,
-            "right press_button trackpad",
-            Released(RigDrive.Press(0.1f, false, "trackpad"))
-        ),
-        (
-            false,
-            Drive.GripPad,
-            new(0.9f, 0f),
-            "right release_button trackpad, wait for the armed line, then set_grip 0.90, then press_button trackpad (grip first, keep both)",
-            Released()
-        ),
-        (false, Drive.Release, default, "release everything", Released()),
-    };
+    static (bool Left, Drive What, Vector3 Value, string Say, string[] Steps)[] SamplingDrives(
+        bool frame
+    ) =>
+        [
+            (
+                false,
+                Drive.Trigger,
+                new(0.37f, 0f),
+                "right set_trigger 0.37",
+                Released(RigDrive.Trigger(0.1f, false, 0.37f))
+            ),
+            (
+                true,
+                Drive.Trigger,
+                new(0.62f, 0f),
+                "left set_trigger 0.62",
+                Released(RigDrive.Trigger(0.1f, true, 0.62f))
+            ),
+            (
+                false,
+                Drive.Grip,
+                new(0.81f, 0f),
+                "right set_grip 0.81",
+                Released(RigDrive.Grip(0.1f, false, 0.81f, frame))
+            ),
+            (
+                true,
+                Drive.Grip,
+                new(0.46f, 0f),
+                "left set_grip 0.46",
+                Released(RigDrive.Grip(0.1f, true, 0.46f, frame))
+            ),
+            (
+                false,
+                Drive.Stick,
+                new(0.3f, -0.7f),
+                "right set_thumbstick 0.30 -0.70",
+                Released(RigDrive.Stick(0.1f, false, 0.3f, -0.7f))
+            ),
+            (
+                true,
+                Drive.Stick,
+                new(-0.55f, 0.4f),
+                "left set_thumbstick -0.55 0.40",
+                Released(RigDrive.Stick(0.1f, true, -0.55f, 0.4f))
+            ),
+            (
+                false,
+                Drive.Primary,
+                default,
+                "right press_button " + RigDrive.Button(RigInput.Primary, false, frame),
+                Released(
+                    RigDrive.Press(0.1f, false, RigDrive.Button(RigInput.Primary, false, frame))
+                )
+            ),
+            (
+                true,
+                Drive.Secondary,
+                default,
+                "left press_button " + RigDrive.Button(RigInput.Secondary, true, frame),
+                Released(
+                    RigDrive.Press(0.1f, true, RigDrive.Button(RigInput.Secondary, true, frame))
+                )
+            ),
+            (
+                false,
+                Drive.StickClick,
+                default,
+                "right set_thumbstick 0 0 click",
+                Released(RigDrive.Stick(0.1f, false, 0f, 0f, click: true))
+            ),
+            (
+                false,
+                Drive.Start,
+                new(0.3f, 1.45f, -0.3f),
+                "set_controller_pose right [0.30,1.45,-0.30] and left [-0.30,1.45,-0.30], yaw 0",
+                Released(
+                    RigDrive.Pose(0.1f, false, 0.3f, 1.45f, -0.3f, 0f, false),
+                    RigDrive.Pose(0.1f, true, -0.3f, 1.45f, -0.3f, 0f, false)
+                )
+            ),
+            (
+                false,
+                Drive.Move,
+                new(0.3f, 1.65f, -0.3f),
+                "right set_controller_pose [0.30,1.65,-0.30] yaw 0",
+                Released(RigDrive.Pose(0.1f, false, 0.3f, 1.65f, -0.3f, 0f, false))
+            ),
+            (
+                false,
+                Drive.Move,
+                new(0.15f, 1.65f, -0.45f),
+                "right set_controller_pose [0.15,1.65,-0.45] yaw 0",
+                Released(RigDrive.Pose(0.1f, false, 0.15f, 1.65f, -0.45f, 0f, false))
+            ),
+            (
+                false,
+                Drive.Turn,
+                new(90f, 0f),
+                "right set_controller_pose [0.15,1.65,-0.45] yaw 90",
+                Released(RigDrive.Pose(0.1f, false, 0.15f, 1.65f, -0.45f, 90f, false))
+            ),
+            (
+                false,
+                Drive.Menu,
+                default,
+                "right press_button " + RigDrive.Button(RigInput.Menu, false, frame),
+                Released(RigDrive.Press(0.1f, false, RigDrive.Button(RigInput.Menu, false, frame)))
+            ),
+            (
+                false,
+                Drive.GripPad,
+                new(0.9f, 0f),
+                "right release_button trackpad, wait for the armed line, then set_grip 0.90, then press_button trackpad (grip first, keep both)",
+                Released()
+            ),
+            (false, Drive.Release, default, "release everything", Released()),
+        ];
 
     /// <summary>The usages a controller must report, or the sampler reads a default for them.</summary>
     static readonly string[] SampledUsages =
@@ -269,7 +274,11 @@ internal sealed partial class SelfTestRunner
             }
             // The MCP session outlives the game: release whatever a killed earlier launch left held.
             if (driven)
-                EmitDrive(SamplingId, $"0/{SamplingDrives.Length} rest", RigDrive.ReleaseAll(0f));
+                EmitDrive(
+                    SamplingId,
+                    $"0/{SamplingDrives(FrameControllers).Length} rest",
+                    Released()
+                );
             int steady = 0;
             yield return WaitFor(
                 () =>
@@ -309,7 +318,9 @@ internal sealed partial class SelfTestRunner
         ForcedControllerProfile.Entry forced
     )
     {
-        int n = SamplingDrives.Length;
+        bool frame = FrameControllers;
+        var drives = SamplingDrives(frame);
+        int n = drives.Length;
         Vector3 startL = default,
             refR = default,
             target = default;
@@ -317,7 +328,7 @@ internal sealed partial class SelfTestRunner
             refAim = Quaternion.identity;
         for (int i = 0; i < n; i++)
         {
-            var (left, what, value, say, steps) = SamplingDrives[i];
+            var (left, what, value, say, steps) = drives[i];
             // Under SteamVR's remap nothing on the Index reaches the Touch menu, and its system click opens the
             // dashboard.
             if (what == Drive.Menu && forced?.Name == "touch")
@@ -328,8 +339,8 @@ internal sealed partial class SelfTestRunner
                 continue;
             }
             // The game's menu is the right pad when it sits beside face buttons (Index), else the left menu button
-            // (Touch); ControllerLayout, as ControllerReader reads it.
-            if (what == Drive.Menu)
+            // (Touch); ControllerLayout, as ControllerReader reads it. A Steam Frame has one on each hand.
+            if (what == Drive.Menu && !frame)
             {
                 var r = ControllerLayout.From(XRInputSampler.ControllerUsages(false));
                 if (!(r.PadMenuClick || r.PadMenuForce))

@@ -7,7 +7,8 @@ namespace PeakXR.Core;
 /// Builds SteamVR-MCP <c>run_sequence</c> steps and the one-line <c>rig-drive &lt;n&gt; [...]</c> log line that
 /// carries them: the game writes the drives a self-test needs, and a driver on the rig (a log follower or an agent
 /// loop) runs them as written, with no agent translating prose. Hands are <c>left</c> when <c>left</c> is true,
-/// else <c>right</c>; numbers use the invariant culture.
+/// else <c>right</c>; numbers use the invariant culture. <c>frame</c> is true with Steam Frame controllers in the hands,
+/// else the line is for Index ones: SteamVR-MCP refuses a whole line that names a button the controller lacks (#370).
 /// </summary>
 public static class RigDrive
 {
@@ -32,12 +33,18 @@ public static class RigDrive
         Step(at, "set_trigger", "{" + Hand(left) + ",\"value\":" + Num(value) + "}");
 
     /// <summary>Sets the grip to <paramref name="value"/> (0-1), the squeeze force with it: under SteamVR's
-    /// Index-to-Touch remap the Touch squeeze reads the Index grip force, not its value (#213).</summary>
-    public static string Grip(float at, bool left, float value) =>
+    /// Index-to-Touch remap the Touch squeeze reads the Index grip force, not its value (#213). A Steam Frame grip has no
+    /// force.</summary>
+    public static string Grip(float at, bool left, float value, bool frame = false) =>
         Step(
             at,
             "set_grip",
-            "{" + Hand(left) + ",\"value\":" + Num(value) + ",\"force\":" + Num(value) + "}"
+            "{"
+                + Hand(left)
+                + ",\"value\":"
+                + Num(value)
+                + (frame ? "" : ",\"force\":" + Num(value))
+                + "}"
         );
 
     /// <summary>Sets the thumbstick; the MCP marks it touched when moved or clicked.</summary>
@@ -56,8 +63,21 @@ public static class RigDrive
                 + "}"
         );
 
-    /// <summary>Holds <paramref name="button"/> down: <c>a</c>, <c>b</c>, <c>system</c>, <c>trigger</c>,
-    /// <c>thumbstick</c> or <c>trackpad</c>.</summary>
+    /// <summary>The button <paramref name="input"/> sits on, as <see cref="Press"/> names it. On a Steam Frame the left
+    /// hand has a D-pad for its face buttons and View for the menu (SteamFrameControllerProfile); on an Index the pad is
+    /// the menu, squeezed.</summary>
+    public static string Button(RigInput input, bool left, bool frame) =>
+        input switch
+        {
+            RigInput.Primary => frame && left ? "dpad_down" : "a",
+            RigInput.Secondary => frame && left ? "dpad_up" : "b",
+            _ => !frame ? "trackpad"
+            : left ? "view"
+            : "menu",
+        };
+
+    /// <summary>Holds <paramref name="button"/> down: <see cref="Button"/>'s, or <c>system</c>, <c>trigger</c> or
+    /// <c>thumbstick</c>.</summary>
     public static string Press(float at, bool left, string button) =>
         Step(at, "press_button", "{" + Hand(left) + ",\"button\":\"" + button + "\"}");
 
@@ -125,22 +145,22 @@ public static class RigDrive
         );
 
     /// <summary>
-    /// 16 steps that let every input go, left hand then right: trigger, grip, stick, the a, b, trackpad and
-    /// system buttons, and the trigger's touch sensor. A drive starts with it so nothing an earlier drive (or a killed
-    /// launch) held or touched carries over.
+    /// 16 steps that let every input go, left hand then right: trigger, grip, stick, the buttons of every
+    /// <see cref="RigInput"/>, the system button, and the trigger's touch sensor. A drive starts with it so nothing an
+    /// earlier drive (or a killed launch) held or touched carries over.
     /// </summary>
-    public static string[] ReleaseAll(float at)
+    public static string[] ReleaseAll(float at, bool frame = false)
     {
         var steps = new string[16];
         int i = 0;
         foreach (bool left in new[] { true, false })
         {
             steps[i++] = Trigger(at, left, 0f);
-            steps[i++] = Grip(at, left, 0f);
+            steps[i++] = Grip(at, left, 0f, frame);
             steps[i++] = Stick(at, left, 0f, 0f);
-            steps[i++] = Release(at, left, "a");
-            steps[i++] = Release(at, left, "b");
-            steps[i++] = Release(at, left, "trackpad");
+            steps[i++] = Release(at, left, Button(RigInput.Primary, left, frame));
+            steps[i++] = Release(at, left, Button(RigInput.Secondary, left, frame));
+            steps[i++] = Release(at, left, Button(RigInput.Menu, left, frame));
             steps[i++] = Release(at, left, "system");
             steps[i++] = Touch(at, left, "trigger", false);
         }
@@ -152,4 +172,13 @@ public static class RigDrive
     static string Num(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
     static string Bool(bool b) => b ? "true" : "false";
+}
+
+/// <summary>A button press by what it does, for <see cref="RigDrive.Button"/>: the face buttons the game reads as
+/// <c>Primary</c> and <c>Secondary</c>, and the menu.</summary>
+public enum RigInput
+{
+    Primary,
+    Secondary,
+    Menu,
 }

@@ -53,6 +53,10 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         bool dom = VRInput.LeftHanded;
         bool off = !dom;
+        bool frame = FrameControllers;
+        string jump = RigDrive.Button(RigInput.Primary, dom, frame);
+        string ping = RigDrive.Button(RigInput.Secondary, off, frame);
+        string menu = RigDrive.Button(RigInput.Menu, false, frame);
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
         var head = rig.Head;
@@ -148,8 +152,8 @@ internal sealed partial class SelfTestRunner
                 Miss("2 turn", F($"turned {turned:0.0} deg ({ComfortConfig.Turn})"));
             yield return Wait(0.5f);
 
-            // 3: jump on the dominant A.
-            Send("3/8 jump", [RigDrive.Press(0f, dom, "a"), RigDrive.Release(0.2f, dom, "a")]);
+            // 3: jump on the dominant primary button.
+            Send("3/8 jump", [RigDrive.Press(0f, dom, jump), RigDrive.Release(0.2f, dom, jump)]);
             yield return WaitFor(() => Seen("jumpWasPressed"), DriveWait);
             if (Seen("jumpWasPressed"))
                 notes.Add("3 jump seen");
@@ -157,8 +161,8 @@ internal sealed partial class SelfTestRunner
                 Miss("3 jump", "jumpWasPressed never read");
             yield return Wait(1.5f);
 
-            // 4: ping, an off-hand B tap.
-            Send("4/8 ping", [RigDrive.Press(0f, off, "b"), RigDrive.Release(0.15f, off, "b")]);
+            // 4: ping, a tap of the off hand's secondary button.
+            Send("4/8 ping", [RigDrive.Press(0f, off, ping), RigDrive.Release(0.15f, off, ping)]);
             yield return WaitFor(() => Seen("pingWasPressed"), DriveWait);
             if (Seen("pingWasPressed"))
                 notes.Add("4 ping seen");
@@ -228,7 +232,10 @@ internal sealed partial class SelfTestRunner
                         // ALVR's derived skeleton), so the hand does not point and the head keeps the aim.
                         Send(
                             "5/8 grip",
-                            [RigDrive.Touch(0f, dom, "trigger", true), RigDrive.Grip(0.1f, dom, 1f)]
+                            [
+                                RigDrive.Touch(0f, dom, "trigger", true),
+                                RigDrive.Grip(0.1f, dom, 1f, frame),
+                            ]
                         );
                         gripSent = true;
                         yield return WaitFor(
@@ -257,7 +264,7 @@ internal sealed partial class SelfTestRunner
             {
                 Send(
                     "6/8 release",
-                    [RigDrive.Grip(0f, dom, 0f), RigDrive.Touch(0.3f, dom, "trigger", false)]
+                    [RigDrive.Grip(0f, dom, 0f, frame), RigDrive.Touch(0.3f, dom, "trigger", false)]
                 );
                 if (!picked)
                     notes.Add("6 release sent; pickup missed, drop not judged");
@@ -313,19 +320,19 @@ internal sealed partial class SelfTestRunner
                     Miss("7 use", "usePrimaryIsPressed never read");
             }
 
-            // 8: the menu, the Index right pad squeezed and let go within 1 s.
+            // 8: the menu, let go within 1 s: the Index right pad squeezed, or the Steam Frame's Menu button.
             if (forced?.Name == "touch")
                 notes.Add("8 skipped: the Touch menu has no Index source under SteamVR's remap");
-            else if (!ControllerLayout.From(XRInputSampler.ControllerUsages(false)).PadMenuForce)
+            else if (
+                !frame
+                && !ControllerLayout.From(XRInputSampler.ControllerUsages(false)).PadMenuForce
+            )
                 notes.Add("8 skipped: no pad force on this controller");
             else
             {
                 Send(
                     "8/8 menu",
-                    [
-                        RigDrive.Press(0f, false, "trackpad"),
-                        RigDrive.Release(0.3f, false, "trackpad"),
-                    ]
+                    [RigDrive.Press(0f, false, menu), RigDrive.Release(0.3f, false, menu)]
                 );
                 yield return WaitFor(() => GUIManager.InPauseMenu, DriveWait);
                 if (GUIManager.InPauseMenu)
@@ -338,7 +345,7 @@ internal sealed partial class SelfTestRunner
         finally
         {
             if (drove)
-                EmitDrive(LiveBindingsId, "release", RigDrive.ReleaseAll(0f));
+                EmitDrive(LiveBindingsId, "release", Released());
             // Only when the coroutine was stopped between the aim line and its undo.
             if (aimYaw != 0f || aimPitch != 0f)
                 EmitDrive(

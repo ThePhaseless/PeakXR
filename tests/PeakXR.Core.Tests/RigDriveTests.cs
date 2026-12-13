@@ -23,6 +23,80 @@ public class RigDriveTests
         RigDrive.Pose(0f, true, 0.3f, 1.45f, -0.3f, 0f, true),
     };
 
+    /// <summary>What SteamVR-MCP takes per controller and hand (its Button::check); it refuses a whole line for one
+    /// button the controller lacks, or for a grip force on a Steam Frame (#370).</summary>
+    static string[] Buttons(bool left, bool frame) =>
+        !frame ? ["a", "b", "system", "trigger", "thumbstick", "trackpad"]
+        : left
+            ?
+            [
+                "system",
+                "trigger",
+                "grip",
+                "thumbstick",
+                "bumper",
+                "view",
+                "dpad_up",
+                "dpad_down",
+                "dpad_left",
+                "dpad_right",
+            ]
+        : ["system", "trigger", "grip", "thumbstick", "bumper", "a", "b", "x", "y", "menu"];
+
+    [Theory]
+    [InlineData(RigInput.Primary, false, false, "a")]
+    [InlineData(RigInput.Primary, true, false, "a")]
+    [InlineData(RigInput.Secondary, true, false, "b")]
+    [InlineData(RigInput.Menu, false, false, "trackpad")]
+    [InlineData(RigInput.Primary, false, true, "a")]
+    [InlineData(RigInput.Primary, true, true, "dpad_down")]
+    [InlineData(RigInput.Secondary, false, true, "b")]
+    [InlineData(RigInput.Secondary, true, true, "dpad_up")]
+    [InlineData(RigInput.Menu, false, true, "menu")]
+    [InlineData(RigInput.Menu, true, true, "view")]
+    public void Button_IsTheOneTheControllerHasForTheAction(
+        RigInput input,
+        bool left,
+        bool frame,
+        string button
+    )
+    {
+        Assert.Equal(button, RigDrive.Button(input, left, frame));
+        Assert.Contains(button, Buttons(left, frame));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReleaseAll_LetsGoOfEveryActionsButton_AndNamesNoneTheControllerLacks(bool frame)
+    {
+        var released = new HashSet<(string, string)>();
+        foreach (var step in RigDrive.ReleaseAll(0f, frame))
+        {
+            var args = Args(step);
+            string hand = (string)args["hand"];
+            if (args.TryGetValue("button", out var button))
+            {
+                Assert.Contains((string)button, Buttons(hand == "left", frame));
+                released.Add((hand, (string)button));
+            }
+            Assert.False(frame && args.ContainsKey("force"), step);
+        }
+        foreach (bool left in new[] { true, false })
+        foreach (var input in Enum.GetValues<RigInput>())
+            Assert.Contains(
+                (left ? "left" : "right", RigDrive.Button(input, left, frame)),
+                released
+            );
+    }
+
+    [Fact]
+    public void Grip_HasNoForceOnASteamFrame() =>
+        Assert.Equal(
+            """{"at_s":0,"action":"set_grip","args":{"hand":"right","value":0.81}}""",
+            RigDrive.Grip(0f, false, 0.81f, frame: true)
+        );
+
     [Fact]
     public void Trigger_IsTheExactStep() =>
         Assert.Equal(
