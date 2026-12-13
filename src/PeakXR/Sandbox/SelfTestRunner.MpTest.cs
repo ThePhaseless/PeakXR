@@ -187,6 +187,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("vr.306-glance-peer", 40f, true, MpGlancePeer());
         yield return MpStep("vr.316-peer-stance", 300f, true, MpPeerStance());
         yield return MpStep("vr.314-idle-eyes", 120f, true, MpIdleEyes());
+        yield return MpStep("vr.363-peer-arm-edge", 60f, true, MpPeerArmEdge());
         yield return MpStep("luggage", 300f, true, OpenLuggage());
         yield return MpStep("grab", 40f, true, GrabNearest(food: false));
         // One item passes along this chain (mpItem): a link after a failed one would judge what that failure left.

@@ -825,6 +825,12 @@ internal sealed partial class Observer : MonoBehaviour
                     StartCoroutine(ShotRequest(id, lines[requestLines.Next], t));
                 continue;
             }
+            if (what == MpRequest.ArmEdge)
+            {
+                if (!finished)
+                    StartCoroutine(ArmEdgeRequest(id, t));
+                continue;
+            }
             if (what == MpRequest.CopyWindow)
             {
                 var window = MpRequest.ReadTag(lines[requestLines.Next]);

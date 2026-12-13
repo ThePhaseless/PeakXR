@@ -1085,4 +1085,35 @@ internal sealed partial class SelfTestRunner
         return Physics.Raycast(mid, -dir, out var face, 1f, mask, ignore)
             && Mathf.Abs(face.normal.y) < 0.5f;
     }
+
+    /// <summary>
+    /// <c>vr.363-peer-arm-edge</c> (#363): A stands 3 m from B and holds its off hand straight up, 0.2 to 0.3 m past the
+    /// top of the box the game culls a scout's body by. B turns its look until the hand is in its view and that box is
+    /// not (<see cref="MpRequest.ArmEdge"/>), and mp-check wants the mesh drawn in every such frame. Straight up, since
+    /// Unity culls by an upright box: ahead, the same box grows with the body's heading and hides the fault.
+    /// </summary>
+    IEnumerator MpPeerArmEdge()
+    {
+        yield return ReachOutStandOff();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        bool left = !DomLeft;
+        var rest = Script(left).Position;
+        var social = SocialHands.Instance;
+        var up = social.ReachOutShoulder(left) + Vector3.up * (PeerArmStretch * social.ReachOutArm);
+        yield return MoveTrack(left, up, 0.7f);
+        // The pose reaches B, and its copy's arm comes up after it.
+        yield return Wait(0.7f);
+        yield return Ask(MpRequest.ArmEdge, seconds: 8f, refusalSkips: true);
+        var c = Character.localCharacter;
+        float over =
+            HostPart(c, left ? BodypartType.Hand_L : BodypartType.Hand_R).y
+            - HostPart(c, BodypartType.Hip).y;
+        yield return MoveTrack(left, rest, 0.5f);
+        if (!AskFailed)
+            stepNote = F($"the {Side(left)} hand held {over:0.00} m over the hip for B to look at");
+    }
+
+    /// <summary>The share of the arm's reach the hand goes up: straight, but short of a stretch.</summary>
+    const float PeerArmStretch = 0.97f;
 }

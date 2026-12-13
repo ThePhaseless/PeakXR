@@ -125,6 +125,7 @@ public static class SelfTestIds
         "vr.600-pose-ride",
         "vr.632-eye-gaze",
         "vr.632-peer-gaze",
+        "vr.363-peer-arm-edge",
         "vr.10-grab-right",
         "vr.100-thorn-pluck",
         "vr.101-thorn-stuck",

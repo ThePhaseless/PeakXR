@@ -270,7 +270,7 @@ def moddedb:
     end;
 # Every checkpoint MpScript writes (SelfTestRunner.MpTest.cs); one A never wrote means its script stopped early.
 # EXPECTED replaces the list (a fixture, a partial run).
-def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
+def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "vr.363-peer-arm-edge", "luggage", "grab",
   "drop", "pickup", "throw", "vr.249b-mp-button-throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
@@ -381,6 +381,14 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
             | ($S | last) as $l
             | "\(if $over <= 0.01 then "PASS" else "FAIL" end) vr.632-peer-gaze: \($at) from A, B draws the pupils at (\($l.eye[0] | r2), \($l.eye[1] | r2)), want (\($l.eyeMax[0] * $g[2] | r2), \(-$l.eyeMax[1] * $g[3] | r2)) within 15% and 0.01, over \($S | length) sample(s)"
           end
+      end
+    elif $x.name == "vr.363-peer-arm-edge" then
+      # A held a hand up past the box the game culls its body by; B looked until only that arm was in its view (#363).
+      if ($modded | not) then "N/A vr.363-peer-arm-edge: a vanilla B moves no tracked arm"
+      else ([$b[] | select(.type == "arm-edge" and .t > prevT($y) and .t <= $y.t + $lag)] | last) as $e
+        | if $e == null or $e.staged == 0 then "FAIL vr.363-peer-arm-edge: B wrote no look at the raised arm (old observer? mise run build-observer)"
+          elif $e.drawn == $e.staged then "PASS vr.363-peer-arm-edge: B draws the raised arm of A at (\($e.hand[0] | r2), \($e.hand[1] | r2)) of its view in all \($e.staged) frames with the box of the game out of view"
+          else "FAIL vr.363-peer-arm-edge: B culls the body of A in \($e.staged - $e.drawn) of \($e.staged) frames with the raised hand at (\($e.hand[0] | r2), \($e.hand[1] | r2)) of its view: the arm vanishes" end
       end
     elif $x.name == "vr.306-glance-peer" then
       # A glances with its body left behind; its copy here faces the look (src/PeakXR/Sandbox/SelfTestRunner.MpTest.cs).

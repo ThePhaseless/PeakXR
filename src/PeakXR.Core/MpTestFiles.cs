@@ -268,6 +268,10 @@ public static class MpRequest
     /// <summary>B removes the box <see cref="TestProp"/> built.</summary>
     public const string TestPropOff = "test-prop-off";
 
+    /// <summary>B looks past A's body at the hand A holds up, until only the arm is in its view, and records whether its
+    /// game still draws it (#363). Answered once B has looked, up to 6 s later; a vanilla B only says so.</summary>
+    public const string ArmEdge = "arm-edge";
+
     /// <summary>The hollow test box's edge, metres, on both clients.</summary>
     public const float TestPropEdge = 0.6f;
 
@@ -288,6 +292,7 @@ public static class MpRequest
                 or CopyWindow
                 or TestProp
                 or TestPropOff
+                or ArmEdge
                 or Shot;
 
     /// <summary>A <see cref="CopyWindow"/> request: the step and the window B tags its copy samples with; a null

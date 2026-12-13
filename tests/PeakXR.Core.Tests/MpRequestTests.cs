@@ -53,6 +53,9 @@ public class MpRequestTests
     }
 
     [Fact]
+    public void ArmEdge_IsKnown() => Assert.True(MpRequest.Known(MpRequest.ArmEdge));
+
+    [Fact]
     public void RequestLine_CarriesALipPoint()
     {
         var line = MpRequest.Line(5, MpRequest.HangBelow, 9.0, 0.0, -1.0, 12.5, 3.25, -370.75);
