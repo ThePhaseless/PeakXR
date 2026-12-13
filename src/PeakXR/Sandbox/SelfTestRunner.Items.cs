@@ -1372,7 +1372,7 @@ internal sealed partial class SelfTestRunner
             if (drifting && item.castProgress < progress - 0.02f)
                 stopped ??= F($"the cast fell from {progress:0.00} to {item.castProgress:0.00}");
             progress = Mathf.Max(progress, item.castProgress);
-            if (drift != null && progress > 0.1f)
+            if (drift != null && progress > 0.02f)
                 drifting = drift.MoveNext() || drifting;
             // The product's torso: its heading and its hang from the neck (HeldGestures.UpdateBody).
             var heading = BodyZones.FlatForward(rig.Head.forward.N(), rig.Head.up.N());
@@ -1407,7 +1407,7 @@ internal sealed partial class SelfTestRunner
         if (drift != null)
         {
             FreeTurn(left);
-            EndGlance();
+            ReleaseHead();
             note += $"; {driftNote}";
         }
         if (forearm)

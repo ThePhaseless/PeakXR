@@ -53,8 +53,11 @@ internal sealed partial class SelfTestRunner
             XRRuntimeInfo.FloorTracking = floorWas;
             mode.Value = modeWas;
         }
+        bool over = false;
         OnRestore(() =>
         {
+            if (over)
+                return;
             Back();
             rig.Recenter();
         });
@@ -129,6 +132,7 @@ internal sealed partial class SelfTestRunner
                 )
             );
         Back();
+        over = true;
         yield return Wait(0.1f);
     }
 
@@ -449,18 +453,18 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// #324, one frame per step while a press is under way: the hand goes out from the chest, its wrist kept, to the last
     /// place a press could have started (the item touching, the hand counting), then 4 cm farther over 0.4 s, rests, comes
-    /// back, and the head looks down at it for 0.6 s. Only <c>Body.Exit</c> and <see cref="BodyZones.HandRideOut"/>
+    /// back, and the head nods down at it. Only <c>Body.Exit</c> and <see cref="BodyZones.HandRideOut"/>
     /// keep the press out there, so a press that goes on proves them.
     /// </summary>
     IEnumerator DriftInThePress(bool left, Vector3 chest, Vector3 forward)
     {
         driftNote = "";
-        driftVoid = "the drift did not finish before the use did";
+        driftVoid = "the drift and the nod did not finish before the use did";
         const float drift = 0.04f;
         HoldTurn(left, Script(left).Rotation);
         float edge = 0f;
-        // Out until a fresh press would no longer count, in frames' steps of 1 cm at most.
-        for (float off = 0f; off < 0.4f; off += Mathf.Min(0.5f * Time.unscaledDeltaTime, 0.01f))
+        // Out until a fresh press would no longer count. Two frames a step: the hand's pose reaches the gesture then.
+        for (float off = 0f; off < 0.4f; off += 0.02f)
         {
             SetHand(left, chest + forward * off);
             yield return null;
@@ -469,7 +473,7 @@ internal sealed partial class SelfTestRunner
                 break;
             edge = off;
         }
-        for (float start = Now; Now - start < 0.7f; )
+        for (float start = Now; Now - start < 0.6f; )
         {
             SetHand(left, chest + forward * (edge + drift * Mathf.Clamp01((Now - start) / 0.4f)));
             yield return null;
@@ -479,10 +483,6 @@ internal sealed partial class SelfTestRunner
         driftNote = F(
             $"4 cm out from {edge:0.00} m ahead of the chest: the hand counting {hand}, the item {gap:0.000} m off the body"
         );
-        driftVoid =
-            hand && gap <= 0f
-                ? "a fresh press would have counted at the drift's end too: " + driftNote
-                : null;
         for (float start = Now; Now - start < 0.3f; )
         {
             SetHand(
@@ -492,11 +492,22 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         FreeTurn(left);
-        LookAtHand(left);
-        for (float start = Now; Now - start < 0.6f; )
+        // A nod on the neck, as a person's: pitched about the eyes, the belt would rise into the hand.
+        var eye = VRInput.HeadPosition;
+        var level = LevelNow();
+        for (float start = Now; Now - start < 0.7f; )
+        {
+            float t = Now - start;
+            float down = Mathf.Min(Mathf.Clamp01(t / 0.2f), Mathf.Clamp01((0.7f - t) / 0.2f));
+            ScriptHead(eye, level, level * Quaternion.Euler(45f * down, 0f, 0f));
             yield return null;
-        driftNote += ", then looked down at it";
-        EndGlance();
+        }
+        ReleaseHead();
+        driftNote += ", then a 45 degree nod";
+        driftVoid =
+            hand && gap <= 0f
+                ? "a fresh press would have counted at the drift's end too: " + driftNote
+                : null;
     }
 
     /// <summary>
@@ -512,8 +523,9 @@ internal sealed partial class SelfTestRunner
         var outward = Flat(inv.Anchor(slot) - head);
         Vector3 At(float off) => inv.Anchor(slot) + outward * (edge + off);
         float Over() => Vector3.Distance(VRInput.Hand(left).Position, inv.Anchor(slot)) - edge;
-        // Into the slot, then out to just inside its edge, and at rest there until the cue says what a release does.
-        yield return MoveTrack(left, inv.Anchor(slot), 0.4f);
+        // Well clear of the slot it was just drawn from first: a draw's own grip stows only after that (and ticks). Then
+        // just inside its edge, at rest there until the cue says what a release does.
+        yield return MoveTrack(left, At(0.15f), 0.4f);
         yield return MoveTrack(left, At(-0.006f), 0.3f);
         for (float start = Now; Now - start < SelfUseDwell.BodyDwell + 0.4f; )
         {
