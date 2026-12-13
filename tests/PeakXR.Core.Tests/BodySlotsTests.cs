@@ -65,6 +65,29 @@ public class BodySlotsTests
         Assert.Equal(1, BodySlotLayout.FindHeld(anchors[1], anchors, slots, 5, 2, NeckPos, 0f));
     }
 
+    /// <summary>A hand that was at the backpack keeps it across the gate's edge, and is out of it at the cheek or the
+    /// mouth, where it eats or presses instead.</summary>
+    [Fact]
+    public void FindHeld_AHandBroughtForwardFromTheShoulder_LeavesTheBackpack()
+    {
+        var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
+        var anchors = slots.Select(s => BodySlotLayout.Anchor(NeckPos, 0f, s)).ToArray();
+        int Held(float forward, int was) =>
+            BodySlotLayout.FindHeld(
+                NeckPos + new Vector3(0.16f, -0.1f, forward),
+                anchors,
+                slots,
+                slots.Length,
+                was,
+                NeckPos,
+                0f
+            );
+        Assert.Equal(4, Held(0f, -1));
+        Assert.Equal(-1, Held(0.025f, -1));
+        Assert.Equal(4, Held(0.025f, 4));
+        Assert.Equal(-1, Held(0.05f, 4));
+    }
+
     [Theory]
     [InlineData(1, new byte[] { 0, 3, 3 })]
     [InlineData(2, new byte[] { 0, 1, 3, 3 })]
