@@ -34,6 +34,7 @@ internal sealed class GestureEmotes : MonoBehaviour
     private const float Cooldown = 2f;
 
     private static Action<CharacterAnimations, string> playEmote;
+    private static bool created;
 
     private readonly WaveGesture leftWave = new();
     private readonly WaveGesture rightWave = new();
@@ -119,13 +120,20 @@ internal sealed class GestureEmotes : MonoBehaviour
         public string Anim;
     }
 
-    public static void Create()
-    {
+    /// <summary>Resolves the game's emote call inside Install, so a rename fails the feature there.</summary>
+    internal static void Resolve() =>
         playEmote = GameMember.Delegate<Action<CharacterAnimations, string>>(
             typeof(CharacterAnimations),
             "PlayEmote",
             new[] { typeof(string) }
         );
+
+    /// <summary>On every <see cref="VRSession.Started"/>; the first one's object stays through a VR restart.</summary>
+    internal static void Create()
+    {
+        if (created)
+            return;
+        created = true;
         var go = new GameObject("PeakXR_GestureEmotes");
         DontDestroyOnLoad(go);
         go.AddComponent<GestureEmotes>();

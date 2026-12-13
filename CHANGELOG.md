@@ -1,0 +1,72 @@
+# Changelog
+
+Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. Releases before 0.4.0 are listed at https://github.com/ThePhaseless/PeakXR/releases.
+
+## 0.4.0
+
+You can play this version with friends who still have 0.3.3. The eye gaze and the matching lean need 0.4.0 on both sides.
+
+### New
+
+- On an eye-tracked headset your scout's eyes follow your own. Friends with PeakXR see it too, in VR or flat. Turn it off with `SendEyeGaze` under Multiplayer. (#303)
+- Both controllers show on the title menu and on the pause menu while you spectate, and the laser has a dark edge, so you can find it over bright water. (#338)
+- The title menu comes along when you step away from it and stop. (#342)
+- Recentering from the SteamVR or headset menu works like PeakXR's own recenter: your character stays under you and the title or loading screen is in front of you again. (#341)
+- Settings for slower PCs, all under Render: `ShadowResolution`, `ShadowCascades` and `ShadowSoftness` make shadows cheaper. `HiddenAreaMask` skips the corners the lenses never show; it is off until we know how much it saves. (#6)
+
+### Better
+
+- A few more frames per second with the same picture: PeakXR skips passes the game draws for nothing in VR and draws the sun's shadow map once for both eyes. (#6)
+- Your hands and the item you hold follow the controllers about 28 ms sooner, as measured on our test PC. (#308)
+- Only you change the render scale now. The automatic scaling is gone, with its settings (`AdaptiveQuality`, `DynamicResolution` and the ones beside them). If you drop frames, lower `RenderScale`, down to 0.5. A change applies the next time you start the game. (#305, #316)
+- Your character always steps under your head when you move around the room. The `RoomScaleWalking` switch is gone, because turning it off left your view up to a metre away from your body. (#52)
+- Your character leans as far as you do, and friends with PeakXR see the same lean. (#293, #346)
+- Belt slots are sharp up close. The item you hold keeps its icon in its slot, and slots fade behind your hands and the held item. (#302, #313)
+- Fades are black, where they used to be very dark red. (#234)
+- The title and loading screens sit at your eye height when you play seated, lie down or use a headset without floor tracking. (#52, #343)
+- An open book or the passport looks the same size whatever your height. (#288)
+
+### Fixed
+
+Hands and arms:
+
+- Your own hands no longer vanish when your character stands a little behind your eyes. (#355)
+- A friend's outstretched arm no longer disappears at the edge of your view. (#363)
+- Reaching behind your back or hip, your hand no longer gets stuck on your own chest or legs, and friends no longer see your wrist wind a full turn. (#362, #289, #351)
+- A held torch no longer stays behind in the air when you stoop. (#193)
+- A held item pushed against a wall or a thin prop no longer slips through, gets stuck or shoots off. (#295)
+- A stutter during a teleport no longer leaves an arm folded behind your back. (#297)
+- A short stutter at the moment you let go no longer loses a throw or a climbing jump. (#298)
+
+Climbing, items and the world:
+
+- A gentle pull along a rope or vine moves you at any frame rate. At 72 fps and up it could do nothing at all. (#357)
+- Food no longer starts a bite when it passes your face on the way to a backpack or a friend. (#359)
+- You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. (#119)
+- A dropped backpack stays where you drop it and no longer shoves you. It used to land up to 6 m away now and then. (#354)
+- With two packs lying together, your hand takes the one it is on. (#353)
+- You can light your own worn rocket pack whatever your height, and walking in the room no longer steers the burn. (#352, #300)
+- You can pull a thorn out of your own arm without your chest turning away from the hand. (#350)
+- A piton pressed while you fall is refused with "Not now" at your hand, where it used to blame a wall or a belt slot. (#129)
+- The soul pillar takes your palms on the statue, at a height you can reach. (#348)
+- The hand holding the boarding card no longer covers START. (#360)
+- A grip just after the reach-out ring goes out no longer catches the friend. (#79)
+
+View and comfort:
+
+- With `RenderScale` below 1, the picture fills the headset again. With SteamVR on Linux it sat in the top-left corner of each eye. (#316)
+- Turning your head on a slope no longer lifts or drops the view. (#107)
+- The view no longer steps or drifts when you lean over a turned body, swing both arms, grab something or recenter. (#356, #299, #290)
+- A long walk around your room no longer fades the view as if something blocked you. (#344)
+- After a short step in the room your character finishes the step, and the warning tick stops. (#123)
+
+Menus, sound and controllers:
+
+- A refused ping at the sky, and other cues far away, can be heard. (#358)
+- OpenVR: controllers left idle before the start show up without a button press. (#349)
+- The preview card in the VR settings no longer jumps sides or covers the menu header, and a note about restarting stays up long enough to read. (#316)
+- The one-time note that your graphics card is too slow no longer gets lost. (#323)
+
+Multiplayer:
+
+- When the VR player hosts with the PEAK_MX mod, friends no longer bounce back to the airport and lose the host. (#345)

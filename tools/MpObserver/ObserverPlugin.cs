@@ -20,7 +20,7 @@ namespace MpObserver;
 /// methods on its own character: <c>Character.PassOut</c> (Starve, then the RPCA_PassOut RPC), AddStatus Injury or Web,
 /// ClearAllStatus, the RPCA_ReviveAtPosition and WarpPlayerRPC RPCs on its own view (the
 /// full table is in docs/testing.md). No custom RPC, event or property, and nothing called on the VR player. B's profile is kept (<see cref="ProgressGuard"/>): it refuses to start unguarded. Idle unless
-/// the game starts with <c>-mpobs</c>. When B also runs PeakXR flat (the modded-B mode), it records PeakXR's side of
+/// the game starts with <c>-mpobs</c>, or with <c>-flatbench</c> for the frame-time bench (<see cref="FlatBench"/>). When B also runs PeakXR flat (the modded-B mode), it records PeakXR's side of
 /// the pose sync as well (Observer.PeakXR.cs), still without referencing PeakXR.
 /// </summary>
 [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
@@ -34,7 +34,8 @@ public sealed class ObserverPlugin : BaseUnityPlugin
     {
         Log = Logger;
         var args = Environment.GetCommandLineArgs();
-        if (Array.IndexOf(args, Flag) < 0)
+        bool bench = Array.IndexOf(args, FlatBench.Flag) >= 0;
+        if (!bench && Array.IndexOf(args, Flag) < 0)
         {
             Log.LogInfo($"idle: no {Flag} flag");
             return;
@@ -62,6 +63,13 @@ public sealed class ObserverPlugin : BaseUnityPlugin
         BepInEx.Logging.Logger.Listeners.Add(ModLog.Instance);
         var harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
         ProgressGuard.Arm(harmony, guarded);
+        if (bench)
+        {
+            var host = new GameObject("FlatBench") { hideFlags = HideFlags.HideAndDontSave };
+            DontDestroyOnLoad(host);
+            host.AddComponent<FlatBench>();
+            return;
+        }
         Harmony.CreateAndPatchAll(typeof(RpcProbe), MyPluginInfo.PLUGIN_GUID);
         Harmony.CreateAndPatchAll(typeof(SendProbe), MyPluginInfo.PLUGIN_GUID);
         Harmony.CreateAndPatchAll(typeof(RideProbe), MyPluginInfo.PLUGIN_GUID);

@@ -38,8 +38,8 @@ Unity versions and checks every patch target and name lookup against the decompi
 
 ## Releasing
 
-Releases are built on a machine with PEAK installed. Bump `<Version>` in `Directory.Build.props`, commit
-and push to `master`, then run:
+Releases are built on a machine with PEAK installed. Bump `<Version>` in `Directory.Build.props`, write its
+`## <version>` section in `CHANGELOG.md`, commit and push to `master`, then run:
 
 ```sh
 mise run release
@@ -47,7 +47,8 @@ mise run release
 
 It checks the tree is clean and pushed and that `v<version>` is a new tag, runs the format check, a
 warnings-as-errors build, the tests and the package, then pushes the tag and creates a GitHub release
-with `PeakXR-<version>.zip` attached.
+with `PeakXR-<version>.zip` attached and that section as its notes. The package carries `CHANGELOG.md` for
+Thunderstore's Changelog tab.
 
 Publishing the release starts the Thunderstore workflow (`.github/workflows/thunderstore.yml`), which uploads
 that same zip with Thunderstore's CLI. It needs the `THUNDERSTORE_TOKEN` secret, a service account token of
@@ -148,7 +149,8 @@ foveation needs `-force-vulkan`.
 
 Friends don't need PeakXR. Toward players without it, the game's network traffic stays the same as the
 unmodded game, and they see you as a normal player. Friends who also run PeakXR, in VR or on a flat
-screen, see your head and hands where you hold them.
+screen, see your head and hands where you hold them, and your gaze if your headset tracks your eyes
+(`SendEyeGaze` under `[Multiplayer]` turns that off).
 
 To play on a flat screen with PeakXR installed, start PEAK while SteamVR is not running: the game then
 plays like the unmodded one. To stay flat while SteamVR runs, set `Mode = Disabled` in
@@ -175,7 +177,8 @@ game once, delete the line by hand, or let Steam verify the game files. Left in,
 
 Then delete `BepInEx/plugins/PeakXR`, `BepInEx/patchers/PeakXR`, `BepInEx/config/PeakXR.Preloader.cfg`,
 `BepInEx/config/com.thephaseless.peakxr.cfg` and, if present, `BepInEx/config/PeakXR-xr-start.txt`,
-`BepInEx/PeakXR-reports` (saved bug reports) and `BepInEx/PeakXR-trace.log`. To remove BepInEx as well,
+`BepInEx/PeakXR-reports` (saved bug reports), `BepInEx/PeakXR-trace.log`, `BepInEx/PeakXR-probe.log` and
+`BepInEx/PeakXR.probe-running`. To remove BepInEx as well,
 delete the `BepInEx` folder, `winhttp.dll` and `doorstop_config.ini`, and on Linux clear the launch options.
 
 ## Settings
