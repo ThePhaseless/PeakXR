@@ -283,7 +283,10 @@ internal sealed partial class SelfTestRunner
             unjudged = 0,
             hidden = 0;
         float firstWrong = -1f,
+            firstFrame = -1f,
+            lastFrame = -1f,
             worst = 0f,
+            worstAt = -1f,
             hiddenGap = 0f,
             suspendedGap = 0f;
         while (Now - emotePlayStart < EmotePlayWatch)
@@ -293,7 +296,9 @@ internal sealed partial class SelfTestRunner
             float t = Now - emotePlayStart;
             if (t < 0.3f || t > 1.5f || !emoting(c.refs.animations))
                 continue;
-            frames++;
+            if (frames++ == 0)
+                firstFrame = t;
+            lastFrame = t;
             bool suspended = driver.ArmsSuspended;
             if (suspended != expect)
             {
@@ -317,7 +322,11 @@ internal sealed partial class SelfTestRunner
                 else if (tracked)
                 {
                     judged++;
-                    worst = Mathf.Max(worst, gap);
+                    if (gap > worst)
+                    {
+                        worst = gap;
+                        worstAt = t;
+                    }
                 }
                 else if (suspended)
                     suspendedGap = Mathf.Max(suspendedGap, gap);
@@ -329,7 +338,7 @@ internal sealed partial class SelfTestRunner
         string run = $"{label} {anim}";
         notes.Add(
             F(
-                $"{run}: suspend {expect} expected, {frames} playing frames, {wrong} off; tracked hand gap max {worst:0.000} m over {judged} hand frames ({unjudged} moving or limp, not judged; {hidden} under a black view, not judged, at most {hiddenGap:0.000} m); suspended hand gap max {suspendedGap:0.000} m; suspended at {EmotePlayWatch:0.0} s {stuck}"
+                $"{run}: suspend {expect} expected, {frames} playing frames from {firstFrame:0.00} to {lastFrame:0.00} s, {wrong} off; tracked hand gap max {worst:0.000} m at {worstAt:0.00} s over {judged} hand frames ({unjudged} moving or limp, not judged; {hidden} under a black view, not judged, at most {hiddenGap:0.000} m); suspended hand gap max {suspendedGap:0.000} m; suspended at {EmotePlayWatch:0.0} s {stuck}"
             )
         );
         if (frames == 0)

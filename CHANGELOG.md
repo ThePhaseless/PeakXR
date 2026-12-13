@@ -22,7 +22,7 @@ You can play this version with friends who still have 0.3.3. The eye gaze and th
 - Your character always steps under your head when you move around the room. The `RoomScaleWalking` switch is gone, because turning it off left your view up to a metre away from your body. (#52)
 - Your character leans as far as you do, and friends with PeakXR see the same lean. (#293, #346)
 - Belt slots are sharp up close. The item you hold keeps its icon in its slot, and slots fade behind your hands and the held item. (#302, #313)
-- Fades are black, where they used to be very dark red. (#234)
+- Fades are black, where they used to be very dark red, and a lit campfire no longer glows through them. (#234, #366)
 - The title and loading screens sit at your eye height when you play seated, lie down or use a headset without floor tracking. (#52, #343)
 - Recentering while you lie down no longer changes the size of the world. (#343)
 - An open book or the passport looks the same size whatever your height. (#288)
