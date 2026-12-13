@@ -225,4 +225,111 @@ public class HiddenAreaTests
         Assert.Equal(1.2f / 2.2f, u, 5);
         Assert.Equal(1.1f / 2.4f, v, 5);
     }
+
+    // Monado's default mesh: the four corners of a view, cut off by an eighth of its width.
+    static (float[] U, float[] V, int[] Triangles) Corners(float halfX, float halfY)
+    {
+        float[] x = { 1f, 1f, 0.75f, -1f, -1f, -0.75f, -1f, -1f, -0.75f, 0.75f, 1f, 1f };
+        float[] y = { 0.75f, 1f, 1f, 1f, 0.75f, 1f, -0.75f, -1f, -1f, -1f, -1f, -0.75f };
+        var t = new int[12];
+        for (int i = 0; i < 12; i++)
+        {
+            // Tangents of the mesh's view, centred on the forward axis, in the rig's left eye (-1.43..1.19, +-1.43).
+            x[i] = ((x[i] * halfX) + 1.43f) / 2.62f;
+            y[i] = ((y[i] * halfY) + 1.43f) / 2.86f;
+            t[i] = i;
+        }
+        return (x, y, t);
+    }
+
+    [Fact]
+    public void AMeshMadeForANarrowerViewLeavesPictureOutsideIt()
+    {
+        // b61 on the second rig: Monado cuts its mesh for its nominal 85 degrees while the eyes render 105 by 110,
+        // so the "lens corners" were four black triangles in the middle of the picture.
+        var (u, v, t) = Corners(0.916f, 0.985f);
+        Assert.True(HiddenArea.ShownOutside(u, v, t, 0.546f, 0.5f, 64) > 0.9f);
+    }
+
+    [Fact]
+    public void AMaskOnTheViewsEdgeLeavesNoneOutsideIt()
+    {
+        Assert.Equal(0f, HiddenArea.ShownOutside(U, V, Tris, 0.546f, 0.46f, 64));
+        Assert.Equal(
+            0f,
+            HiddenArea.ShownOutside(
+                Array.Empty<float>(),
+                Array.Empty<float>(),
+                Array.Empty<int>(),
+                0.5f,
+                0.5f,
+                64
+            )
+        );
+    }
+
+    [Fact]
+    public void AMaskAHairShortOfTheEdgeStillCounts()
+    {
+        // Half a percent of the view left open between the mask and the edge.
+        float[] u = { 0.005f, 0.2f, 0.005f };
+        float[] v = { 0.005f, 0.005f, 0.2f };
+        Assert.Equal(0f, HiddenArea.ShownOutside(u, v, new[] { 0, 1, 2 }, 0.5f, 0.5f, 64));
+    }
+
+    [Fact]
+    public void GrowReachesTheCellsBesideTheMask()
+    {
+        var cells = new bool[5 * 4];
+        cells[0] = true;
+        var grown = HiddenArea.Grow(cells, 5, 4, 2);
+        for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 5; x++)
+            Assert.Equal(x <= 2 && y <= 2, grown[(y * 5) + x]);
+        Assert.Single(cells, c => c);
+    }
+
+    [Fact]
+    public void TheMasksSpillIsLeftOutButNotAChangeFartherIn()
+    {
+        // 16 by 16 cells, the first three columns hidden. The glow the mask takes off the picture, as the b61 read
+        // measured it: 5 of 255 in the next cell, 1 and less past the second.
+        const int N = 16;
+        var hidden = new bool[N * N];
+        var off = new float[N * N];
+        var on = new float[N * N];
+        for (int i = 0; i < on.Length; i++)
+        {
+            int past = (i % N) - 3;
+            hidden[i] = past < 0;
+            off[i] = 180f;
+            on[i] =
+                past < 0
+                    ? 5f
+                    : 180f
+                        - (
+                            past switch
+                            {
+                                0 => 5f,
+                                1 => 4f,
+                                _ => 0.8f,
+                            }
+                        );
+        }
+        Assert.NotNull(Judged(on, off, hidden));
+        Assert.Null(Judged(on, off, HiddenArea.Grow(hidden, N, N, HiddenArea.SpillCells)));
+        for (int y = 0; y < N; y++)
+            on[(y * N) + 9] -= 12f;
+        Assert.NotNull(Judged(on, off, HiddenArea.Grow(hidden, N, N, HiddenArea.SpillCells)));
+
+        static string Judged(float[] on, float[] off, bool[] cells)
+        {
+            var a = (float[])on.Clone();
+            var still = (float[])off.Clone();
+            HiddenArea.Neutralize(a, still, off, cells);
+            // The tile alone: one 16 by 16 tile is the whole field here, so the whole-eye limit does not apply.
+            var r = EyeImageMatch.ReadSwap(a, off, still, N, N, 0f, 0f);
+            return r.TilesPastNoise > 0 ? "changed" : null;
+        }
+    }
 }
