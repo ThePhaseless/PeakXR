@@ -188,7 +188,7 @@ public static class SelfTestChecks
     /// blend tree whose cycle never stops, so a 0.1-0.2 s push meets that cycle anywhere: read from the clips, a step back
     /// then lifts a foot 0.00-0.09 m and a side step 0.00-0.20 m, with the body walking as it should (#356). vr.45 judges
     /// its short steps together instead: over its three leans back and aside the highest never read under 0.061 m in 119
-    /// launches. A step forward lifted at least 0.057 m in 517 logged pushes.
+    /// launches. A step forward lifted at least 0.057 m in 379 logged pushes.
     /// </summary>
     public static bool PhaseDecidesLift(float travel, bool forward) =>
         !forward && travel < LongStep;

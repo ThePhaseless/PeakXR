@@ -327,7 +327,7 @@ public class SettleDeadlineTests
     [InlineData(0.203f, 0.015f, 0.50f, false, true)]
     [InlineData(0.206f, 0.012f, 0.50f, false, true)]
     [InlineData(0.319f, 0.018f, 0.42f, false, true)]
-    // A step forward always shows: 0.057 m or more over 517 logged.
+    // A step forward always shows: 0.057 m or more over 379 logged.
     [InlineData(0.247f, 0.057f, 0.50f, true, true)]
     [InlineData(0.247f, 0.015f, 0.50f, true, false)]
     // vr.301's long side step shows too.
