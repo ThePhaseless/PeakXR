@@ -483,7 +483,7 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.45b-head-turn</c>: the scripted head and hands turn on the neck in the room (no snap turn) by 24 each way, 90
     /// and 180 degrees and by 70 at 20 deg/s, each held 4 s and back, then held until the body rests (I4). Each turn:
     /// I5 through it, I16's glance clause, I17 and the hip's drag off the mass centre (<c>vr.45b-arm-drag</c>, #183,
-    /// recording) through the turn; at the hold's end the chest within 6 degrees of the head and the hips within
+    /// <see cref="SelfTestChecks.ArmDragMost"/>) through the turn; at the hold's end the chest within 6 degrees of the head and the hips within
     /// <c>BodyTurn.TwistLimit</c> + 1 of the chest (<c>vr.45b-facing</c>: the hands' axis brings the chest round, the
     /// hips step once it is twisted past the limit), and I3 there. The 24 (a degree under the limit) is a twist the hips stand under: they stay
     /// within 1 degree with no lower-body turn and each foot within 0.02 m level through its outward leg and hold
@@ -635,11 +635,11 @@ internal sealed partial class SelfTestRunner
             StanceJudges.I17(at, whole, fails, notes);
             StanceJudges.Judge(
                 "vr.45b-arm-drag",
-                whole.HipDragMost <= StanceJudges.ArmDragMost,
+                whole.HipDragMost <= SelfTestChecks.ArmDragMost(to),
                 F(
                     $"{at}: the hip moved {whole.HipDragMost:0.000} m off the mass centre in the body's frame"
                 ),
-                F($"{StanceJudges.ArmDragMost:0.000} m"),
+                F($"{SelfTestChecks.ArmDragMost(to):0.000} m"),
                 fails,
                 notes,
                 whole

@@ -124,6 +124,7 @@ internal static class StanceJudges
         // still stands, so neither starts a walk.
         "vr.314-item-switch",
         // #183/#169 torso model: the hands drive the chest, the neck limits it, a look down at the body holds it.
+        "vr.45b-arm-drag",
         "vr.45b-feet-twist",
         "vr.45b-eyes-twist",
         "vr.45b-twist-mirror",
@@ -178,13 +179,6 @@ internal static class StanceJudges
     /// <summary>I17: the debt's largest jump in one turning frame beyond the head's own motion (m). I17's starting
     /// value; a still head's per-frame debt change is its floor.</summary>
     internal const float I17TurnJump = 0.01f;
-
-    /// <summary>vr.45b-arm-drag: the hip's largest level move off the mass centre in the body's heading frame through a
-    /// head turn (m). The hands following the head swing round a body that has not turned, and the game answers each
-    /// part's pull on the hip (Bodypart.cs:193-206). The u5 calibration run read 0.040, 0.074, 0.098 and 0.067 m (turns
-    /// 40, 90, 180, 70 at 20 deg/s): the limit is the worst plus a third, so it flags a drag grown past today's and
-    /// records until #183's decision (a fix tightens it).</summary>
-    internal const float ArmDragMost = 0.13f;
 
     /// <summary>I1: the view's largest level artificial step in one judged frame (m). I1's starting value; per frame,
     /// so its floor is read at the window's fps.</summary>

@@ -6,6 +6,24 @@ public class SelfTestChecksTests
     static readonly Vector3 Forward = new(0f, 0f, 1f);
 
     [Theory]
+    // #183, what the arms swinging round first did before the torso model (u5 calibration, 2026-11-28): never again.
+    [InlineData(90f, 0.074f, false)]
+    [InlineData(70f, 0.067f, false)]
+    [InlineData(180f, 0.098f, false)]
+    // b35's rejected body hold, whose view swung with the arms: I5 was red on the same turns.
+    [InlineData(180f, 0.101f, false)]
+    [InlineData(180f, 0.105f, false)]
+    // The most any of the 58 saved runs since then read, on either graphics card.
+    [InlineData(24f, 0.023f, true)]
+    [InlineData(-24f, 0.022f, true)]
+    [InlineData(90f, 0.036f, true)]
+    [InlineData(70f, 0.050f, true)]
+    [InlineData(180f, 0.084f, true)]
+    [InlineData(-180f, 0.084f, true)]
+    public void ArmDragMost_PartsTheOldDragFromTodays(float turn, float drag, bool passes) =>
+        Assert.Equal(passes, drag <= SelfTestChecks.ArmDragMost(turn));
+
+    [Theory]
     // #268: the torso swings 0.02-0.04 m with the arms as vr.45c's scripted hands drop; 0.2 s on reads nothing.
     [InlineData(0.042f, 10f, 0.2f, 0f)]
     [InlineData(0.042f, 10f, 0.49f, 0f)]

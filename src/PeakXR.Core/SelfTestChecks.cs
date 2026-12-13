@@ -53,6 +53,15 @@ public static class SelfTestChecks
     /// <summary>Signed heading change from <paramref name="from"/> to <paramref name="to"/> in degrees, in (-180, 180].</summary>
     public static float YawDelta(float from, float to) => LookMath.WrapDegrees(to - from);
 
+    /// <summary>
+    /// vr.45b: how far (m) the hip may move off the mass centre while the head and both hands turn by
+    /// <paramref name="turn"/> degrees (#183). The arms swinging round ahead of the body dragged it 0.074 m at 90 degrees,
+    /// 0.067 m in a slow 70 and 0.098 m at 180. Up to 90 degrees, where a player can look down at their own hip, 0.055 m is
+    /// about two fingers, 4 degrees seen from the eye, and under the 0.06 m the drawn eyes may stand off the view. Half
+    /// turns carry the view round at 450 degrees a second meanwhile: a palm's width, and still under the old drag.
+    /// </summary>
+    public static float ArmDragMost(float turn) => MathF.Abs(turn) <= 90f ? 0.055f : 0.09f;
+
     /// <summary>How near (deg) the look's wanted angle counts as there (<see cref="TurnOwed"/>).</summary>
     public const float TurnClose = 5f;
 
