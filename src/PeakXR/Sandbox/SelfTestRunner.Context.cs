@@ -817,6 +817,10 @@ internal sealed partial class SelfTestRunner
     /// (:845), the RPC the game's spore death sends (:603-609); as master it spawns the zombie and <c>RPC_Arise</c>
     /// (:851, MushroomZombie.cs:344), which runs <c>FinishZombifying</c> (Character.cs:857). The revive must then
     /// remove the zombie (MushroomZombie.cs:417).
+    /// <para>Half a second after it rose the zombie was 5 m under the segment's floor, then 13 m down (#340, b61), though
+    /// the same floor holds the statue. It rises in the player's own pose while the player is still there
+    /// (MushroomZombie.cs:352-361; the warp away waits a physics step, Character.cs:1932), so the two bodies most likely
+    /// push each other apart and it through the one-sided mesh. A thick box under the floor holds it.</para>
     /// </summary>
     IEnumerator ZombieStep(Vector3 home)
     {
@@ -827,6 +831,7 @@ internal sealed partial class SelfTestRunner
         // that there is one to see and for the revive to remove.
         var culling = ZombieManager.Instance;
         culling.enabled = false;
+        var slab = ZombieFloor(home);
         try
         {
             Character.Zombify();
@@ -845,13 +850,16 @@ internal sealed partial class SelfTestRunner
                 Fail("the zombie was gone before the revive");
                 yield break;
             }
-            // Before the revive, which removes the zombie and blacks the view for its warp. It has dropped 13 m through
-            // the segment's floor by now (b61); half a second after it rose the camera was inside that floor, all black.
-            yield return ShotAt(
-                "05-mob-MushroomZombie_Player",
-                zombie.GetComponent<Character>().Center,
-                2.5f
-            );
+            // Before the revive, which removes the zombie and blacks the view for its warp.
+            var at = zombie.GetComponent<Character>().Center;
+            yield return ShotAt("05-mob-MushroomZombie_Player", at, 2.5f);
+            float fell = home.y - at.y;
+            if (fell > 1f)
+                Fail(
+                    F(
+                        $"the zombie is {fell:0.0} m under the ground it rose from: the shot cannot show it standing"
+                    )
+                );
             ReviveAt(c, home);
             yield return Until(
                 () => !c.data.dead && zombie == null,
@@ -859,13 +867,32 @@ internal sealed partial class SelfTestRunner
                 "the revived player's zombie was not removed"
             );
             yield return FadeClears("the revive");
-            Note($"{(zombie == null ? "zombie removed" : "zombie still there")} after the revive");
+            Note(
+                F(
+                    $"zombie {at.y - home.y:0.0} m over its ground 3 s after it rose, {(zombie == null ? "removed" : "still there")} after the revive"
+                )
+            );
         }
         finally
         {
+            UnityEngine.Object.Destroy(slab);
             if (culling != null)
                 culling.enabled = true;
         }
+    }
+
+    /// <summary>An unseen Map-layer box 4 m across and 4 m deep, its top on the ground under <paramref name="home"/>
+    /// (<see cref="StandUnder"/> stands 0.1 m over it). A body pushed into a box comes back out of its top; one pushed
+    /// through a terrain mesh falls on.</summary>
+    static GameObject ZombieFloor(Vector3 home)
+    {
+        var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        slab.name = "PeakXR_TestZombieFloor";
+        slab.layer = LayerMask.NameToLayer("Map");
+        slab.GetComponent<Renderer>().enabled = false;
+        slab.transform.localScale = Vector3.one * 4f;
+        slab.transform.position = home + Vector3.down * 2.1f;
+        return slab;
     }
 
     /// <summary>
