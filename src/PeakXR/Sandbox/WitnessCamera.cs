@@ -110,8 +110,8 @@ internal sealed class WitnessCamera
     /// Puts the camera 2.4 m from <paramref name="subject"/> at <paramref name="headingDegrees"/> from
     /// <paramref name="flatForward"/>, 0.25 m up, looking at its centre. A view is clear when nothing on terrain, map
     /// or Default and no other player lies within 0.3 m of the camera and no ray to the head, torso, hip or feet hits
-    /// one before it stops 0.1 m short (so the ground under the feet does not count), and no other player's drawn head
-    /// covers the subject's (<see cref="WitnessSight"/>); the subject's own colliders and held item are ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none
+    /// one before it stops 0.1 m short (so the ground under the feet does not count), and no other player's drawn head,
+    /// shoulders or chest cover the subject's face (<see cref="WitnessSight"/>); the subject's own colliders and held item are ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none
     /// clear the asked heading pulls in to its centre-line hit, never closer than 1.4 m. Adds <c>distance</c>,
     /// <c>heading</c>, <c>occluded</c> and, when occluded, <c>blocked</c> (e.g. <c>torso PalmTrunk_03, camera player 2 Head</c>) to
     /// <paramref name="meta"/>; false when the view is still blocked.
@@ -243,7 +243,7 @@ internal sealed class WitnessCamera
                 || other == subject
                 || !other.IsPlayerControlled
                 || !other.gameObject.activeInHierarchy
-                || !WitnessSight.HeadCovers(Num(pos), Num(subject.Head), Num(other.Head))
+                || !HidesFace(pos, subject, other)
             )
                 continue;
             if (names == null)
@@ -252,6 +252,42 @@ internal sealed class WitnessCamera
             clear = false;
         }
         return clear;
+    }
+
+    /// <summary>Whether <paramref name="other"/>'s drawn body covers <paramref name="subject"/>'s face from
+    /// <paramref name="pos"/>: the heads, then their shoulders and chest too.</summary>
+    static bool HidesFace(Vector3 pos, Character subject, Character other)
+    {
+        var eye = Num(pos);
+        var face = HeadBall(subject);
+        var head = HeadBall(other);
+        if (WitnessSight.HeadCovers(eye, face, head))
+            return true;
+        var ragdoll = other.refs != null ? other.refs.ragdoll : null;
+        var parts = ragdoll != null ? ragdoll.partDict : null;
+        var chest = other.Center;
+        return WitnessSight.BodyCovers(
+            eye,
+            face,
+            Num(subject.data.lookDirection_Flat),
+            head,
+            Num(Part(parts, BodypartType.Arm_L, chest)),
+            Num(Part(parts, BodypartType.Arm_R, chest)),
+            Num(Part(parts, BodypartType.Hip, chest))
+        );
+    }
+
+    /// <summary>The middle of a drawn head: its collider's own transform (the prefab's Head/RigCollider), which leans with
+    /// the neck, or straight over the head bone without one.</summary>
+    static System.Numerics.Vector3 HeadBall(Character c)
+    {
+        var ragdoll = c.refs != null ? c.refs.ragdoll : null;
+        var parts = ragdoll != null ? ragdoll.partDict : null;
+        var ball =
+            parts != null && parts.TryGetValue(BodypartType.Head, out var head) && head != null
+                ? head.transform.Find("RigCollider")
+                : null;
+        return Num(ball != null ? ball.position : c.Head + Vector3.up * WitnessSight.HeadOver);
     }
 
     static System.Numerics.Vector3 Num(Vector3 v) => new(v.x, v.y, v.z);
