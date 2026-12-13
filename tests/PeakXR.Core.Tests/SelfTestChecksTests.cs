@@ -205,6 +205,55 @@ public class SelfTestChecksTests
         Assert.True(t > MathF.Sqrt(2f * 430f / 9.8f));
         TestUtil.Near(0f, SelfTestChecks.FallSeconds(-1f, 9.8f, 50f));
     }
+
+    /// <summary>How far (deg) a look at heading <paramref name="look"/> stands off a friend <paramref name="ahead"/> metres
+    /// in front of the eye, read from the body as the game's reach does: the body hangs 0.249 m behind the eye (b62's eye
+    /// model) and swings round it with every turn, since a turn pivots on the eye.</summary>
+    static float OffFromBody(float look, float ahead)
+    {
+        float rad = look * MathF.PI / 180f;
+        float x = -0.249f * MathF.Sin(rad);
+        float z = -0.249f * MathF.Cos(rad);
+        return SelfTestChecks.YawDelta(MathF.Atan2(-x, ahead - z) * 180f / MathF.PI, look);
+    }
+
+    [Fact]
+    public void AFixedTurnFromAFriendClose_FallsShort_SeenFromTheBody()
+    {
+        // b62 r1, reach-look: the host 0.34 m ahead of the eye (0.59 m from the body), turned 100 degrees, read 60 off.
+        Assert.InRange(OffFromBody(-100f, 0.34f), -62f, -58f);
+    }
+
+    [Theory]
+    [InlineData(0.3f)]
+    [InlineData(0.34f)]
+    [InlineData(0.6f)]
+    [InlineData(1.5f)]
+    public void TurningByWhatIsStillOwed_LeavesTheFriendsDirection(float ahead)
+    {
+        foreach (float want in new[] { -80f, 80f })
+        {
+            float look = 0f;
+            for (int i = 0; i < 4; i++)
+                look += SelfTestChecks.TurnOwed(OffFromBody(look, ahead), want);
+            float off = OffFromBody(look, ahead);
+            Assert.InRange(
+                MathF.Abs(off),
+                80f - SelfTestChecks.TurnClose,
+                80f + SelfTestChecks.TurnClose
+            );
+            Assert.Equal(MathF.Sign(want), MathF.Sign(off));
+            Assert.Equal(0f, SelfTestChecks.TurnOwed(off, want));
+        }
+    }
+
+    [Fact]
+    public void AFriendInsideTheBodysSwing_CannotBeTurnedAwayFrom()
+    {
+        // Why reach-look stands off first: 0.2 m ahead of the eye, no heading reads the 65 degrees the step needs.
+        for (int look = -180; look <= 180; look++)
+            Assert.True(MathF.Abs(OffFromBody(look, 0.2f)) < 65f);
+    }
 }
 
 public class SettleDeadlineTests

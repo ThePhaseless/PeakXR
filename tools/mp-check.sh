@@ -441,7 +441,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (prevT($y) as $p
        | if any($samples[]; .t > $p and .t <= $y.t + $lag and .climbing == true) then "PASS climb: B sampled A climbing"
          else "FAIL climb: no B sample shows A climbing in the step" end)
-      ,(if ($x.note // "") | test("passed over") then "INFO climb: \($x.note)" else empty end)
+      ,(if ($x.note // "") | test("passed over|reached by a warp") then "INFO climb: \($x.note)" else empty end)
     elif $x.name == "feed" or $x.name == "feed-held-ahead" then
       (if any(seen($y)[]; .local and .name == "GetFedItemRPC")
           and any(seen($y)[]; (.local | not) and .name == "SendFeedDataRPC")

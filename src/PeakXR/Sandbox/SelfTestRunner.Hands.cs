@@ -2758,14 +2758,16 @@ internal sealed partial class SelfTestRunner
     internal static string WallProfile = "";
 
     /// <summary>One <see cref="FindWall"/> seed: 24 level rays at three heights within 40 m of
-    /// <paramref name="spot"/>; keeps a face nearer <paramref name="home"/> than <paramref name="best"/>.</summary>
+    /// <paramref name="spot"/>; keeps a face nearer <paramref name="home"/> than <paramref name="best"/> that
+    /// <paramref name="also"/> takes.</summary>
     static void WallsFrom(
         Vector3 spot,
         Vector3 home,
         float headroom,
         ref float best,
         ref RaycastHit wall,
-        ref Vector3 stand
+        ref Vector3 stand,
+        Func<RaycastHit, bool> also = null
     )
     {
         const int Rays = 24;
@@ -2817,7 +2819,7 @@ internal sealed partial class SelfTestRunner
                     continue;
                 // Chest height over that ground still meets the wall: the face starts at the standing spot's level.
                 float rise = hit.point.y - ground.point.y;
-                if (rise < 0.3f || rise > 1.6f)
+                if (rise < 0.3f || rise > 1.6f || (also != null && !also(hit)))
                     continue;
                 best = away;
                 wall = hit;

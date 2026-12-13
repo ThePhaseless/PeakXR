@@ -268,8 +268,29 @@ public static class CueTones
             CueSound.Cancel => Soft(OneNote(sampleRate, 1200f, 0.015f), 0.5f),
             CueSound.EndStop => Knock(sampleRate, 170f, 0.05f),
             CueSound.Danger => Tremble(sampleRate, 660f, 0.2f),
-            _ => Bell(sampleRate, 880f, 0.22f),
+            _ => Bell(sampleRate, NoticeHz, 0.22f),
         };
+
+    /// <summary>The notice's note (Hz).</summary>
+    public const float NoticeHz = 880f;
+
+    /// <summary>The amplitude of the note at <paramref name="hz"/> in a block of sound, for the self-test that looks for a
+    /// cue in what the player hears (#327). Hann-weighted, so a loud rumble elsewhere in the block does not leak in.</summary>
+    public static float Level(float[] samples, float hz, int rate)
+    {
+        float re = 0f;
+        float im = 0f;
+        float weight = 0f;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            float w = 0.5f - 0.5f * MathF.Cos(2f * MathF.PI * i / samples.Length);
+            float turn = 2f * MathF.PI * hz * i / rate;
+            re += w * samples[i] * MathF.Cos(turn);
+            im += w * samples[i] * MathF.Sin(turn);
+            weight += w;
+        }
+        return weight > 0f ? 2f * MathF.Sqrt(re * re + im * im) / weight : 0f;
+    }
 
     private static float[] Soft(float[] samples, float gain)
     {
