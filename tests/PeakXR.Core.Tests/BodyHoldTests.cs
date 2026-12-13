@@ -1025,6 +1025,91 @@ public class BodyHoldTests
         Assert.True(a.Length() < 0.01f, $"push {a}");
     }
 
+    /// <summary>A chest twisted over the hips stands bent until the hold has spent its budget on that stand; the body
+    /// then rests at the centre <see cref="Start"/>.</summary>
+    static BodyHold TwistedStand()
+    {
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt, twistOnly: true);
+        for (int i = 0; i < 5000 && h.Holding; i++)
+            h.Update(
+                Start + new Vector2(0.012f, 0f),
+                Vector2.Zero,
+                true,
+                true,
+                Dt,
+                twistOnly: true
+            );
+        Assert.Equal("budget", h.Why);
+        h.Update(Start, Vector2.Zero, true, true, Dt, twistOnly: true);
+        return h;
+    }
+
+    [Fact]
+    public void ALeanOverAHeldTwist_GetsAFreshBudget()
+    {
+        // vr.45 (#356): the twist's own lean had spent 5.3-8 m/s before the head leaned, so the lean's creep moved the
+        // body 0.015-0.045 m; leans that started with under 4.8 spent moved it at most 0.009 m.
+        var x = Creep(TwistedStand(), 1.3f, 0f, 1f);
+        Assert.True(x.Max(MathF.Abs) < 0.012f, $"crept {x.Max(MathF.Abs):0.000} m");
+    }
+
+    [Fact]
+    public void ALeanOverAHeldTwist_HoldsAgainAfterAGiveUp()
+    {
+        // The twist outlasts the push that moved the body, and so would the give-up.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt, twistOnly: true);
+        var pushed = Start + new Vector2(h.MaxOffset + 0.05f, 0f);
+        for (float t = 0f; t < 2f; t += Dt)
+            h.Update(pushed, Vector2.Zero, true, true, Dt, twistOnly: true);
+        Assert.True(h.GaveUp);
+        h.Update(pushed, Vector2.Zero, true, true, Dt);
+        Assert.False(h.GaveUp);
+        Assert.True(h.Holding, h.Why);
+        TestUtil.Near(pushed.X, h.Anchor.X, 1e-4f);
+    }
+
+    [Fact]
+    public void ASecondLeanWithNoTwist_StaysInTheFirstOnesBudget()
+    {
+        // Standing up for over a second while the hold still pushes ends no lean's budget: only a twist's stand does.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        var off = Start + new Vector2(0.012f, 0f);
+        for (int i = 0; i < 50; i++)
+            h.Update(off, Vector2.Zero, true, true, Dt);
+        for (float t = 0f; t < 1.5f; t += Dt)
+            h.Update(off, Vector2.Zero, false, true, Dt, twistOnly: true);
+        Assert.True(h.Holding, h.Why);
+        float spent = h.Spent;
+        h.Update(off, Vector2.Zero, true, true, Dt);
+        Assert.True(h.Spent >= spent, $"spent {h.Spent:0.00} after {spent:0.00}");
+    }
+
+    [Fact]
+    public void ALeanThatDipsIntoTheTwist_IsStillOneLean()
+    {
+        // A head swaying over the lean's dead band is one lean: only a second back over the body ends it.
+        var h = TwistedStand();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        Assert.True(h.Holding, h.Why);
+        for (int i = 0; i < 5000; i++)
+        {
+            h.Update(
+                Start + new Vector2(0.012f, 0f),
+                Vector2.Zero,
+                true,
+                true,
+                Dt,
+                twistOnly: i % 10 == 9
+            );
+            if (!h.Holding)
+                break;
+        }
+        Assert.Equal("budget", h.Why);
+    }
+
     [Fact]
     public void ASnapDuringAFullHold_KeepsItsAnchor()
     {

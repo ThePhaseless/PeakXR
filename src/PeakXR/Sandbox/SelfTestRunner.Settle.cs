@@ -38,13 +38,15 @@ internal sealed partial class SelfTestRunner
     /// <summary>Clearance (m) around the body, at chest height, a home spot needs.</summary>
     const float SettleClear = 0.6f;
 
-    /// <summary>The longest <see cref="Settle"/> that still ends settled: a revive (5 s), one warp home (3.5 s), and on
+    /// <summary>The longest <see cref="Settle"/> that still ends settled: a revive (5 s), one warp home (3.5 s), the
+    /// stick push of <see cref="Untwist"/> (0.5 s), and on
     /// a poor spot up to three rounds of recentre (3 s, the eye guard's 4 s, the 0.5 s fade) and stand-still (its budget on
     /// flat ground plus a stillness that starts just before it runs out). Step budgets start from it, so a slow
     /// settle ends in its own "not settled" note instead of the step's timeout (run 46 settled in 2-5 s).</summary>
     internal static readonly float SettleSeconds =
         5f
         + 3.5f
+        + 0.5f
         + 3f
             * (
                 3f
@@ -141,6 +143,7 @@ internal sealed partial class SelfTestRunner
         // chain step turns the view to aim and kept it, and the beach home then faced the sea (#59, #62).
         if ((hasHome ? saved.Facing : levelFacing) is { } facing)
             rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), facing, Vector3.up));
+        yield return Untwist(c, rig);
         yield return SettleRecenter(rig);
         yield return StandStill(c);
         string why = SettleProblem(c, needSpot: !hasHome);
@@ -276,6 +279,25 @@ internal sealed partial class SelfTestRunner
         return F(
             $"skeleton {d.isSkeleton}, zombie {c.isZombie}, dead {d.dead}, passed out {d.passedOut}/{d.fullyPassedOut}, invincible {Invincible(c)}, statuses locked {c.statusesLocked}, scoutmaster {c.isScoutmaster}"
         );
+    }
+
+    /// <summary>Turns hips the last step's hands left behind back under the look. Standing, they stay up to
+    /// <see cref="BodyTurn.TwistLimit"/> off it with no time limit, and the spine leans 12 degrees for it: vr.45 started
+    /// so in 5 of 16 runs after vr.29 (#356). A short stick push is not standing, so both headings catch up to the look
+    /// (as vr.45c and vr.311 clear a twist). Against the look and not the chest: the hands the last step held the chest
+    /// turned with have only just let go.</summary>
+    static IEnumerator Untwist(Character c, VRRig rig)
+    {
+        float hips = AvatarPatches.BodyFacing.Heading - AvatarPatches.BodyFacing.Twist;
+        // The heading has this frame's rig turn in it and the game's look does not.
+        float look = AvatarPatches.Pivot.LookYaw(
+            c.data.lookDirection_Flat,
+            rig.Origin.eulerAngles.y
+        );
+        if (!(Mathf.Abs(Mathf.DeltaAngle(hips, look)) > 3f))
+            yield break;
+        Locomotion.LocomotionInput.TestPush(new Vector2(0f, 0.3f), 0.15f);
+        yield return Wait(0.5f);
     }
 
     /// <summary>Recentres the rig (its fade included) and fails the step if it never does.</summary>

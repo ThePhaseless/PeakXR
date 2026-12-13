@@ -55,9 +55,9 @@ public sealed class BodyHold
     public float Cooldown = 1f;
 
     /// <summary>Corrective velocity (m/s, the integral of the push) one lean may spend: about the measured creep
-    /// (1.3 m/s^2) over six seconds; a body turn's episode spends none. A head held off the eyes is one long lean:
-    /// the hold then fades out and the body settles on the creep's own rest point, a few centimetres off, instead of
-    /// being held (or rocked) for good.</summary>
+    /// (1.3 m/s^2) over six seconds; a body turn's episode spends none, and a lean over a held
+    /// twist has its own. A head held off the eyes is one long lean: the hold then fades out and the body settles on the
+    /// creep's own rest point, a few centimetres off, instead of being held (or rocked) for good.</summary>
     public float Budget = 8f;
 
     /// <summary>The last part of <see cref="Budget"/> (m/s) over which the push fades out.</summary>
@@ -88,7 +88,7 @@ public sealed class BodyHold
 
     /// <summary>The body went past <see cref="MaxOffset"/> during this lean or turn while the push was not fading:
     /// something real moved it, so its travel is not PeakXR's own (<see cref="OwnMotion"/>). It holds through later
-    /// turns of the same episode, and is cleared when the lean or turn ends.</summary>
+    /// turns of the same episode, and is cleared when the lean or turn ends, or a lean starts over a held twist.</summary>
     public bool GaveUp { get; private set; }
 
     /// <summary>The centre's distance from <see cref="Anchor"/> (m) as this update began, 0 when not holding, for the trace.</summary>
@@ -138,6 +138,9 @@ public sealed class BodyHold
     }
 
     float _sinceSwing = Never;
+
+    /// <summary>Seconds the bend was a held twist's alone since the head last leaned on its own.</summary>
+    float _twistAlone;
     float _spent;
 
     /// <summary>Corrective velocity (m/s) this lean or turn has spent of <see cref="Budget"/>, for the trace.</summary>
@@ -206,6 +209,8 @@ public sealed class BodyHold
     /// <param name="bendRate">How fast the lean's bend is changing (deg/s): its contact jolt is not an outside force.</param>
     /// <param name="lookRate">How fast the body's heading is turning (deg/s): past <see cref="SwingSpeed"/> it counts as a
     /// lean, and its jolt as the lean's own.</param>
+    /// <param name="twistOnly">The bend is only a held chest twist's (<see cref="BodyLean.TwistBack"/>), which lasts as
+    /// long as the stand does: a lean that starts on top of it is a lean of its own.</param>
     public Vector2 Update(
         Vector2 centre,
         Vector2 velocity,
@@ -213,7 +218,8 @@ public sealed class BodyHold
         bool free,
         float dt,
         float bendRate = 0f,
-        float lookRate = 0f
+        float lookRate = 0f,
+        bool twistOnly = false
     )
     {
         AnchorOffset = Holding ? Vector2.Distance(centre, Anchor) : 0f;
@@ -249,6 +255,10 @@ public sealed class BodyHold
             _sinceSwing = 0f;
         else if (_sinceSwing < Never)
             _sinceSwing += dt;
+        // A lean comes back on top of a twist's bend as late as one that ended would have let the hold go.
+        bool freshLean = leaning && !twistOnly && _twistAlone >= ReleaseSeconds;
+        if (leaning)
+            _twistAlone = twistOnly ? _twistAlone + dt : 0f;
         // The push goes to every part, so it is the mass centre's own: only the rest can be a kick. The integral's
         // push equals the steady drive it holds, so that drive and its stopping are the creep's own
         // (vr.300: a 2.8 m/s^2 drive read as a kick when the turn's limit ran out).
@@ -280,9 +290,13 @@ public sealed class BodyHold
         {
             if (_sinceLean == Never)
                 _spent = 0f;
+            // Under a held twist the bend never ends, so the stand spent the budget of the lean on top of it, and that
+            // lean's creep carried the body 0.045 m (vr.45, #356).
+            if (freshLean)
+                GaveUp = false;
             // Snaps a second apart keep one episode alive, and each turn's creep spends about 5 of the budget
             // (vr.311); a give-up holds through later turns of the episode.
-            if (freshSwing && !GaveUp)
+            if ((freshSwing || freshLean) && !GaveUp)
             {
                 // A faded push let the creep settle the body off the anchor on purpose: the turn holds it from where it is
                 // (vr.310: 0.117 m off, read as a give-up on the old anchor, #299).

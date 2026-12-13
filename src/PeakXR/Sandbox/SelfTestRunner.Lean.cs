@@ -39,14 +39,10 @@ internal sealed partial class SelfTestRunner
     /// (inside band about 0.033, forward 0.083).</summary>
     const float LeanReachMost = 0.025f;
 
-    /// <summary>How far short of its aim the bend's solve stops only where a bend limit holds it (m):
-    /// <see cref="AvatarPoseDriver.LeanAimGap"/> is 0 within the limits, 0.066-0.126 on #293's clamped model
-    /// rows.</summary>
-    const float LeanLimitGap = 0.01f;
-
-    /// <summary>How close (degrees) a bend reads to its direction's limit when that limit holds it: b45 read 24.8-25.6
-    /// at the 25 degree side limit and 15.0-15.2 at the 15 degree back one.</summary>
-    const float LeanLimitSlack = 0.5f;
+    /// <summary><see cref="LeanReachMost"/> for a side lean (m). The ragdoll lands the eyes 0.009-0.028 m short of the
+    /// solved bend there, the same from 24 to 68 fps (94 leans, median 0.022), where a forward lean lands within
+    /// 0.020 m and a back lean within 0.017 m (over 40 leans each, #356).</summary>
+    const float SideReachMost = 0.035f;
 
     /// <summary>The drawn eyes along <paramref name="worldDir"/> against the mass centre, the anchor
     /// <see cref="RigDriver.LeanOffset"/> is measured from while the root latch is on it (a standing lean's is), so
@@ -58,9 +54,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.45-reach</c> (#293): the drawn eyes travelled the lean's want along <paramref name="worldDir"/> since
-    /// the start, within <see cref="LeanReachMost"/> either way. A lean short while a bend limit held its solve, or
-    /// whose bend reads within <see cref="LeanLimitSlack"/> of <paramref name="bendLimit"/>, is a note; an overshoot
-    /// is always judged. The start must bend nothing (its want inside the band), else it is a note.
+    /// the start, at most <paramref name="most"/> short and <see cref="LeanReachMost"/> past it. What a bend limit kept
+    /// the solve from reaching (<see cref="AvatarPoseDriver.LeanAimGap"/>) is the stance step's to close on a side or
+    /// back lean (<paramref name="limited"/>; #293, decision 2) and is not counted as short; a forward lean lands on the
+    /// head (decision 1), limit or not. The start must bend nothing (its want inside the band), else it is a note.
     /// </summary>
     static void JudgeReach(
         Character c,
@@ -69,7 +66,8 @@ internal sealed partial class SelfTestRunner
         Vector3 worldDir,
         float eyesStart,
         float wantStart,
-        float bendLimit,
+        float most,
+        bool limited,
         List<string> fails,
         List<string> notes
     )
@@ -91,31 +89,23 @@ internal sealed partial class SelfTestRunner
         float want = Vector3.Dot(RigDriver.LeanOffset, worldDir);
         float landed = eyesNow - eyesStart;
         float shortBy = want - landed;
-        bool ok = Mathf.Abs(shortBy) <= LeanReachMost;
+        bool ok = SelfTestChecks.LeanLands(
+            want,
+            landed,
+            limited ? driver.LeanAimGap : 0f,
+            most,
+            LeanReachMost
+        );
         string value = F(
             $"{at}: want {want:0.000} (start {wantStart:0.000}), landed {landed:0.000}, {(shortBy >= 0f ? "short" : "past")} {Mathf.Abs(shortBy):0.000} m, bend {driver.LeanDegrees:0.0} deg, aim gap {driver.LeanAimGap:0.000}, eye-shift {Vector3.Dot(driver.EyeLeanShift, worldDir):0.000}, leg-shift {Vector3.Dot(driver.LegShiftNow, worldDir):0.000}"
         );
-        // The side and back limits stay and the stance step takes the rest (#293, decision 2); forward passes +inf
-        // because a forward lean lands on the head (decision 1) and stays judged.
-        // shortcut: LeanDegrees is the whole swing angle, so this assumes a pure side or back lean; a diagonal lean held
-        // at the elliptic cone's edge reads under the limit. Expose the cone's e > 1 from BodyLean.TrySwing when a
-        // diagonal lean is judged.
-        if (
-            !ok
-            && shortBy > 0f
-            && (
-                driver.LeanAimGap > LeanLimitGap || driver.LeanDegrees >= bendLimit - LeanLimitSlack
-            )
-        )
-        {
-            notes.Add("vr.45-reach " + value + " (at a bend limit, by design)");
-            return;
-        }
         StanceJudges.Judge(
             "vr.45-reach",
             ok,
             value,
-            F($"{LeanReachMost:0.000} m either way"),
+            F(
+                $"{most:0.000} m short{(limited ? " past the aim gap" : "")}, {LeanReachMost:0.000} m over"
+            ),
             fails,
             notes
         );
@@ -209,7 +199,8 @@ internal sealed partial class SelfTestRunner
             insideDir,
             insideStart,
             insideWant,
-            float.PositiveInfinity,
+            LeanReachMost,
+            false,
             fails,
             notes
         );
@@ -241,15 +232,15 @@ internal sealed partial class SelfTestRunner
         yield return StanceSettle();
 
         foreach (
-            var (name, dir, bendLimit) in new[]
+            var (name, dir, reach) in new[]
             {
-                ("forward", leanForward, float.PositiveInfinity),
-                ("right", leanRight, BodyLean.MaxSideDeg),
-                ("back", -leanForward, BodyLean.MaxBackDeg),
-                ("left", -leanRight, BodyLean.MaxSideDeg),
+                ("forward", leanForward, LeanReachMost),
+                ("right", leanRight, SideReachMost),
+                ("back", -leanForward, LeanReachMost),
+                ("left", -leanRight, SideReachMost),
             }
         )
-            yield return HeldLean(c, rig, name, dir, bendLimit, fails, notes);
+            yield return HeldLean(c, rig, name, dir, reach, fails, notes);
 
         // A fast lean and back: nothing to step under.
         var fast = StanceSampler.Open();
@@ -309,13 +300,13 @@ internal sealed partial class SelfTestRunner
     static Vector3 Lean(Vector3 dir, float d) => dir * d + Vector3.down * LeanDrop(d);
 
     /// <summary>One of vr.45's 0.25 m leans: judged at 1 s into its hold, held 2.5 s, its walk, I3 at rest, back.
-    /// <paramref name="bendLimit"/> is its direction's bend limit in degrees, +inf where it stays judged.</summary>
+    /// <paramref name="reach"/> is its direction's <c>vr.45-reach</c> limit (m).</summary>
     IEnumerator HeldLean(
         Character c,
         VRRig rig,
         string name,
         Vector3 dir,
-        float bendLimit,
+        float reach,
         List<string> fails,
         List<string> notes
     )
@@ -358,7 +349,8 @@ internal sealed partial class SelfTestRunner
             worldDir,
             eyesStart,
             wantStart,
-            bendLimit,
+            reach,
+            name != "forward",
             fails,
             notes
         );
@@ -398,18 +390,7 @@ internal sealed partial class SelfTestRunner
             );
         }
         yield return StanceRest(7f);
-        // After a walk that closed, the view hold's own offset on top of I3's band: EyesOff does not subtract it (#301).
-        bool closed = lean.Pushes > 0 && LocomotionInput.StanceClosed;
-        StanceJudges.I3(
-            c,
-            at,
-            closed,
-            fails,
-            notes,
-            closed
-                ? StanceJudges.EyesLimit(true) + LevelOf(RigDriver.ViewHeld)
-                : StanceJudges.EyesLimit(false)
-        );
+        StanceJudges.I3(c, at, lean.Pushes > 0 && LocomotionInput.StanceClosed, fails, notes);
         if (name == "forward")
         {
             yield return Witness("C3-after-step");

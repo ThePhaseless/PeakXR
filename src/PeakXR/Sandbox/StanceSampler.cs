@@ -1254,6 +1254,12 @@ internal static class StanceSampler
     /// <summary>The most chest twist over the hips (degrees, <c>BodyFacing.Twist</c>) a frame of an I4 rest stands with.</summary>
     const float RestTwistMost = 3f;
 
+    /// <summary>The chest stands over the hips. A twisted one (#183) leans the torso off the hip by design, so it is no
+    /// rest and no baseline (I4): vr.45 took its baseline in a twist vr.29 had left and read every untwisted rest
+    /// 0.07 m off it (#356). NaN (no model) is untwisted.</summary>
+    internal static bool Untwisted =>
+        !(Mathf.Abs(Avatar.AvatarPatches.BodyFacing.Twist) > RestTwistMost);
+
     static void TrackRest(Character c, float now, Vector3 head, Quaternion headRot, bool own)
     {
         bool walking = RigDriver.StanceWalking;
@@ -1267,9 +1273,7 @@ internal static class StanceSampler
         bool was = AtRest;
         // A deliberate lean inside the band bends the torso by design; a rest is the body standing (I4 at ~14 s).
         bool standing = Level(RigDriver.LeanOffset) < 0.01f;
-        // A chest twisted over the hips (#183) leans the torso off the hip by design: no rest. NaN (no model) rests.
-        bool untwisted = !(Mathf.Abs(Avatar.AvatarPatches.BodyFacing.Twist) > RestTwistMost);
-        if (!(own && RestGate(c) && still && !walking && standing && untwisted))
+        if (!(own && RestGate(c) && still && !walking && standing && Untwisted))
         {
             stillSince = now;
             AtRest = false;

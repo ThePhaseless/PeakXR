@@ -93,8 +93,7 @@ internal static class StanceJudges
         "vr.318",
         // #299: the body hold holds through both arms swung forward into a grab.
         "vr.319",
-        // #293: the lean lands the drawn eyes on the head within 0.025 m either way; a lean its bend limit holds
-        // short is a note.
+        // #293: the lean lands the drawn eyes where its bend solved for, a bend limit's share taken off (#356).
         "vr.45-reach",
         "vr.45-inside-band",
         "vr.300-inside-band",
@@ -147,6 +146,7 @@ internal static class StanceJudges
         "vr.45c-slope",
         "vr.45c-aim-down",
         "vr.45c-walk-release",
+        "vr.45c-twist-lean",
         // #50: a stance push the walk waited out sends no move bit, so peers see the body slide; a stepped push and
         // every stick walk send the gait.
         "I20",
@@ -417,9 +417,9 @@ internal static class StanceJudges
 
     /// <summary>
     /// I4's baseline, once per step before its first scripted motion: waits up to 3 s for a still stand (grounded,
-    /// upright, no climb, rope, carry or takeover, the stick idle, the mass centre's level speed under 0.05 m/s for
-    /// 0.5 s), then records the physical torso's offset from the hip. Nothing outside a stance session. A step
-    /// that changes the standing pose before its judged part (vr.311 takes an item in hand, which moves the hands and
+    /// upright, no climb, rope, carry or takeover, the stick idle, the mass centre's level speed under 0.05 m/s, the
+    /// chest untwisted over the hips as a rest needs (<see cref="StanceSampler.Untwisted"/>), for 0.5 s), then records
+    /// the physical torso's offset from the hip. Nothing outside a stance session. A step that changes the standing pose before its judged part (vr.311 takes an item in hand, which moves the hands and
     /// the torso 0.05 m with them) asks again with <paramref name="retake"/>, which drops the rest running then
     /// (<see cref="StanceSampler.RestartRest"/>).
     /// </summary>
@@ -449,6 +449,7 @@ internal static class StanceJudges
             float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
             bool calm =
                 StanceSampler.RestGate(c)
+                && StanceSampler.Untwisted
                 && !c.data.isClimbingAnything
                 && Level(root - last) / dt < 0.05f;
             last = root;
@@ -463,7 +464,11 @@ internal static class StanceJudges
         }
         StanceSampler.PinViewGround();
         StanceSampler.Baseline = StanceSampler.TorsoHipOf(c);
-        stepNotes.Add("I4 baseline taken unsettled");
+        stepNotes.Add(
+            F(
+                $"I4 baseline taken unsettled, the chest twisted {Avatar.AvatarPatches.BodyFacing.Twist:0.0} deg over the hips"
+            )
+        );
     }
 
     /// <summary>
@@ -824,14 +829,16 @@ internal static class StanceJudges
         return Level(drawn - rig.Head.position);
     }
 
-    /// <summary>I3's limit: the band plus the renderers' spread, or after a walk that closed, I3's own sum:
-    /// <c>HoldBand</c> 0.05 m plus the 0.02 m spread (its literal 0.06 m disagreed with that reason).</summary>
-    internal static float EyesLimit(bool closed) => closed ? 0.07f : 0.17f;
+    /// <summary>I3's limit: the band plus the renderers' spread, or after a walk that closed, the parts its gap is made
+    /// of (<see cref="SelfTestChecks.ClosedEyesLimit"/>, #123).</summary>
+    internal static float EyesLimit(bool closed) =>
+        closed ? SelfTestChecks.ClosedEyesLimit(Level(RigDriver.ViewHeld)) : 0.17f;
 
     /// <summary>I3: looking level with the body facing within 6 degrees of the look, the drawn eyes within 0.17 m
-    /// level of the view, 0.07 m after a walk that closed (<paramref name="closed"/>); <paramref name="most"/>, when
-    /// given, replaces that limit. The value also prints the terms the gap is made of, forward and right of the body:
-    /// the stance debt at the judge, the view hold's offset and the renderers off the eye model (#301).</summary>
+    /// level of the view, or within a closed walk's parts (<paramref name="closed"/>, <see cref="EyesLimit"/>), whose
+    /// own remainder is then judged too (<see cref="SelfTestChecks.ClosedWalkDebt"/>): the eye model's lean to the left
+    /// can hide a walk that stopped short. <paramref name="most"/>, when given, replaces the eyes' limit. The value also
+    /// prints the terms the gap is made of, forward and right of the body: the stance debt at the judge, the view hold's offset and the renderers off the eye model (#301).</summary>
     internal static void I3(
         Character c,
         string at,
@@ -865,11 +872,13 @@ internal static class StanceJudges
         var seen = RigDriver.RenderersFromModel(c);
         Judge(
             "I3",
-            off <= most,
+            closed ? SelfTestChecks.ClosedWalkStands(off, Level(debt), most) : off <= most,
             F(
                 $"{at}: drawn eyes {off:0.000} m off the view{(StanceSampler.AtRest ? "" : ", not at rest")}; debt f{Vector3.Dot(debt, f):0.000} r{Vector3.Dot(debt, r):0.000}, view hold f{Vector3.Dot(held, f):0.000} r{Vector3.Dot(held, r):0.000}, renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000}"
             ),
-            F($"{most:0.000} m"),
+            closed
+                ? F($"{most:0.000} m, the debt {SelfTestChecks.ClosedWalkDebt:0.000} m")
+                : F($"{most:0.000} m"),
             fails,
             notes
         );

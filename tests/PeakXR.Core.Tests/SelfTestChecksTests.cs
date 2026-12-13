@@ -225,4 +225,50 @@ public class SettleDeadlineTests
     [Fact]
     public void EarlyStillness_DoesNotShortenTheDeadline() =>
         TestUtil.Near(5f, SelfTestChecks.SettleDeadline(5f, 2f, 0.5f, 1f, 0.5f));
+
+    [Theory]
+    // vr.301 and vr.45 on walks that rested within HoldBand: drawn eyes, debt, view hold (#123, #356).
+    [InlineData(0.073f, 0.054f, 0.004f)]
+    [InlineData(0.081f, 0.054f, 0.006f)]
+    [InlineData(0.095f, 0.058f, 0.016f)]
+    public void AClosedWalk_PassesOnWhatItsPartsAddUpTo(float eyes, float debt, float hold) =>
+        Assert.True(
+            SelfTestChecks.ClosedWalkStands(eyes, debt, SelfTestChecks.ClosedEyesLimit(hold))
+        );
+
+    [Theory]
+    // Bodies that stood short of the view (#123): vr.45b's 0.109 and 0.129 m of debt, and one whose eyes lean back over
+    // the gap.
+    [InlineData(0.108f, 0.109f, 0f)]
+    [InlineData(0.102f, 0.129f, 0f)]
+    [InlineData(0.055f, 0.075f, 0.005f)]
+    [InlineData(0.095f, 0.050f, 0.005f)]
+    public void AWalkThatStopsShort_Fails(float eyes, float debt, float hold) =>
+        Assert.False(
+            SelfTestChecks.ClosedWalkStands(eyes, debt, SelfTestChecks.ClosedEyesLimit(hold))
+        );
+
+    [Fact]
+    public void TheClosedWalksRemainder_IsTheWalksOwnBandAndADrift() =>
+        Assert.InRange(SelfTestChecks.ClosedWalkDebt - new StanceWalk().HoldBand, 0.005f, 0.0101f);
+
+    [Theory]
+    // vr.45-reach (#356): side leans as the rigs read them, solved, at the cone's edge and held by the side limit.
+    [InlineData(0.149f, 0.122f, 0.000f, 0.035f, true)]
+    [InlineData(0.158f, 0.128f, 0.008f, 0.035f, true)]
+    [InlineData(0.251f, 0.138f, 0.085f, 0.035f, true)]
+    // A forward lean keeps the 0.025 m.
+    [InlineData(0.256f, 0.238f, 0.004f, 0.025f, true)]
+    [InlineData(0.256f, 0.222f, 0.004f, 0.025f, false)]
+    // #293's fault, the dead band and the leg shift lost: the limit no longer excuses it.
+    [InlineData(0.251f, 0.050f, 0.085f, 0.035f, false)]
+    // Past the want, whatever the gap.
+    [InlineData(0.150f, 0.180f, 0.000f, 0.035f, false)]
+    public void ALean_IsJudgedOnWhatTheBendSolvedFor(
+        float want,
+        float landed,
+        float aimGap,
+        float shortMost,
+        bool lands
+    ) => Assert.Equal(lands, SelfTestChecks.LeanLands(want, landed, aimGap, shortMost, 0.025f));
 }

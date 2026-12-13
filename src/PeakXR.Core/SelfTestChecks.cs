@@ -162,6 +162,45 @@ public static class SelfTestChecks
     public static float RestOffset(float off, float sinceTurn, float sinceHands) =>
         sinceTurn < RestTurnGrace || sinceHands < RestHandGrace ? 0f : off;
 
+    /// <summary>The most debt (m, world) the body still owes the view after a walk that closed: the walk's
+    /// <see cref="StanceWalk.HoldBand"/> 0.05 m, and the 0.01 m the standing body drifts after the rest (median 0.003,
+    /// most 0.011 over 193 closed walks, #123).</summary>
+    public const float ClosedWalkDebt = 0.06f;
+
+    /// <summary>How far the drawn eyes rest off the eye model (m): 0.003-0.024 to the left, since the scout's idle stands
+    /// its head beside the mass centre the model rides and the model has no sideways term (#123).</summary>
+    public const float ClosedEyeModel = 0.025f;
+
+    /// <summary>
+    /// I3's limit after a walk that closed: the parts the drawn eyes' distance is made of. The distance is the debt, the
+    /// view hold and the model's offset added up as vectors (within 0.002 m over 199 readings), so a walk that did all it
+    /// should can read <see cref="ClosedWalkDebt"/> plus <see cref="ClosedEyeModel"/> plus the
+    /// <paramref name="viewHold"/> it is judged under. The walk cannot close further instead: its rest is already as
+    /// fine as one push lands.
+    /// </summary>
+    public static float ClosedEyesLimit(float viewHold) =>
+        ClosedWalkDebt + ClosedEyeModel + viewHold;
+
+    /// <summary>I3's verdict after a walk that closed: the drawn eyes <paramref name="eyesOff"/> the view within
+    /// <paramref name="most"/>, and the walk's own remainder <paramref name="debt"/> within
+    /// <see cref="ClosedWalkDebt"/>, which the model's offset to the other side would hide in the first.</summary>
+    public static bool ClosedWalkStands(float eyesOff, float debt, float most) =>
+        eyesOff <= most && debt <= ClosedWalkDebt;
+
+    /// <summary>
+    /// vr.45-reach: the drawn eyes <paramref name="landed"/> where the lean's <paramref name="want"/> asked, at most
+    /// <paramref name="overMost"/> past it and <paramref name="shortMost"/> short of what the bend solved for. The
+    /// solve itself stopped <paramref name="aimGap"/> short of the want where a bend limit held it, by design on a
+    /// side or back lean (#293); 0 judges the whole want.
+    /// </summary>
+    public static bool LeanLands(
+        float want,
+        float landed,
+        float aimGap,
+        float shortMost,
+        float overMost
+    ) => landed - want <= overMost && want - landed - aimGap <= shortMost;
+
     /// <summary>Seconds to fall <paramref name="height"/> from rest: free fall up to
     /// <paramref name="terminalSpeed"/>, then at that speed.</summary>
     public static float FallSeconds(float height, float gravity, float terminalSpeed)
