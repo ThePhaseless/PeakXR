@@ -2394,7 +2394,9 @@ internal sealed class RigDriver : MonoBehaviour
         bool chaseLive = chase && watched != null && !watched.data.dead;
         if (live && (shownKind == ViewKind.FirstPerson || chaseLive))
         {
-            var from = chase ? watched.VirtualCenter : c.Center;
+            // The view stands at VirtualCenter, a warp's target until the body arrives: read from Center, the whole way
+            // back lay between them and every long warp went black with the wall cue's note (#358).
+            var from = (chase ? watched : c).VirtualCenter;
             if (
                 Physics.Linecast(
                     from,
@@ -2447,7 +2449,7 @@ internal sealed class RigDriver : MonoBehaviour
             rig.Head,
             rig.HeadCamera != null ? rig.HeadCamera.transform : null,
             headBlocked || eyeGuard.Black,
-            leaned ? c.Center - rig.Head.position : Vector3.zero
+            leaned ? c.VirtualCenter - rig.Head.position : Vector3.zero
         );
     }
 

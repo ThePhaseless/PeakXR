@@ -2240,7 +2240,11 @@ internal sealed partial class SelfTestRunner
         Extra("aim", aim);
         yield return Wait(0.5f);
         var from = Character.localCharacter.Center;
-        var toHost = HelperFunctions.ZeroY(HostCenter() - from);
+        // From the eye, as the heading was picked: the turn swings the body about 0.3 m behind it, and at 1 m from the host
+        // the same aim reads 15 degrees closer to them from there (b64, r1: 44 of 60).
+        eye = VRRig.Instance.Head.position;
+        Extra("throwEye", eye);
+        var toHost = HelperFunctions.ZeroY(HostCenter() - eye);
         yield return ThrowHeld();
         if (lastLanding is { } landed)
         {
