@@ -30,6 +30,21 @@ public static class ArmPoseJudge
     public static float PerFrame(float degrees, float frameSeconds) =>
         frameSeconds > LongestFrame ? degrees * (LongestFrame / frameSeconds) : degrees;
 
+    /// <summary>Most a joint's roll may travel over a move past the shortest way between its ends, degrees
+    /// (<see cref="RollDetour"/>). Over 23 saved runs of vr.502 the short turns read 82 at most (122 and 152 in
+    /// one whose wrists stopped halfway, twisted) and the long ones 302-324; the two poses rest up to 38 apart, so a long one cannot read
+    /// under 284 (#351).</summary>
+    public const float MaxRollDetour = 180f;
+
+    /// <summary>How much further a roll turned over a move than it had to, degrees: <paramref name="travel"/> (the sum of
+    /// its steps from <paramref name="first"/> to <paramref name="last"/>) and what is left from there to where the pose
+    /// rests (<paramref name="rest"/>), less the shortest way. A turn the long way round in small steps passes
+    /// <see cref="MaxFlipDegrees"/>, and one cut off halfway would look like a short one without the rest (#351).</summary>
+    public static float RollDetour(float travel, float first, float last, float rest) =>
+        travel
+        + MathF.Abs(MathF.IEEERemainder(rest - last, 360f))
+        - MathF.Abs(MathF.IEEERemainder(rest - first, 360f));
+
     /// <summary>Degrees of bend turn excused per degree the shoulder-hand line turned in the same frame: a hand
     /// swinging about the shoulder carries the elbow's pole round with it.</summary>
     public const float FlipPerArmTurn = 2f;

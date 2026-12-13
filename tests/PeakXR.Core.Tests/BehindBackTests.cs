@@ -16,6 +16,7 @@ public class BehindBackTests
         Assert.Equal(0f, BehindBack.Target(behind, viewCos, -0.6f, false));
 
     [Theory]
+    [InlineData(0.18f)] // hands met at the back, the ragdoll's hip 6 cm behind the body (#351)
     [InlineData(0.24f)]
     [InlineData(0.3f)]
     [InlineData(0.6f)]

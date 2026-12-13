@@ -260,6 +260,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     Scout.Upper,
                     Scout.Fore,
                     Left ? -Right : Right,
+                    BackWeight > 0f ? -Forward : Vector3.Zero,
                     1f
                 );
                 Moved = Deflection.Length();
@@ -951,10 +952,10 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
     /// unmeasured default's x1.031 of a filtered run): a real metre is fewer world metres, so every grip sits nearer
     /// the eye while the scout's shoulders stay where they are, and own-back rests 0.25-0.27 m from the shoulder
     /// (0.33 at x1.031). There the pose head stood 3 cm behind the scout's eye (lean want f-0.022), which took the
-    /// shift's weight to 0.89 (own-back is scripted 1 cm inside <see cref="BehindBack.FullDepth"/>): the third case,
-    /// which settles as the arm-geom line read (reach 0.261 against 0.246 and 0.272, shifted 0.320 against 0.313,
-    /// deflected 0.083 against 0.093 and 0.109). On the way to the hips the fading shift then took the hand 0.153 m
-    /// from the shoulder, inside the 0.16 m the arm folds to: the game read the wrist's roll jumping 148 degrees in a
+    /// shift's weight to 0.89 while it was whole only from 0.24 m behind the eye (0.18 since #351,
+    /// <see cref="BehindBack.FullDepth"/>): the third case, which settled as the arm-geom line read (reach 0.261 against
+    /// 0.246 and 0.272, shifted 0.320 against 0.313, deflected 0.083 against 0.093 and 0.109). On the way to the hips
+    /// the fading shift then took the hand 0.153 m from the shoulder, inside the 0.16 m the arm folds to: the game read the wrist's roll jumping 148 degrees in a
     /// frame and the elbow 72, the model 64 (and 27 at full weight, 21 at x1.031). Kept where the elbow still folds
     /// (<see cref="BodyClearance.Unfold"/>) it reads 22.</summary>
     [Theory]
@@ -1066,6 +1067,132 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             // Settled on Unfold(Deflect(mapped)): the floor does not leave the hand stuck where it slid.
             Assert.True(a.Lag <= 1e-3f, $"settled {a.Lag} m off the unfolded target");
         }
+    }
+
+    /// <summary>The way down from behind the head, once per world scale, hand, sweep time and hip lag, read a tick at a
+    /// time (#351). The drawn head rides the ragdoll's hip, which hangs 3-6 cm behind the body while both hands are
+    /// behind the head, so the shoulders sit that much further from the controllers and the back shift saw a hand
+    /// 0.19 m behind the body instead of 0.25. From the front of the shoulder to behind it the hand then slid the
+    /// shorter way round, in front of the chest and through it, and the forearm's turn wrapped: the wrist came back
+    /// through a half turn. World scale 2 is past the setting (<see cref="WorldScale.Max"/>), so the rig stands at the
+    /// limit there. The self-test's sweep takes 1.5 s. From about 1.1 s down the hand is under the shoulder before the
+    /// shift's ramp (<see cref="BehindBack.RampSeconds"/>) has taken it back, and the wrist can still go round.</summary>
+    [Theory]
+    [InlineData(0.97f)]
+    [InlineData(1.06f)]
+    [InlineData(1.10f)]
+    [InlineData(WorldScale.Max)]
+    [InlineData(2f)]
+    [InlineData(WorldScale.Min)]
+    public void Sweep_FromBehindHeadToOwnBack_TurnsTheWristTheShortWay(float worldScale)
+    {
+        float scale = WorldScale.RigScale(worldScale);
+        var from = Array.Find(ArmPoseCatalog.All, p => p.Name == "behind-head");
+        var to = Array.Find(ArmPoseCatalog.All, p => p.Name == "own-back");
+        var fails = new List<string>();
+        foreach (bool left in new[] { false, true })
+        foreach (float seconds in new[] { 1.5f, 1.3f })
+        foreach (float lag in new[] { 0f, 0.03f, 0.045f, 0.06f })
+        foreach (bool stays in new[] { true, false })
+        {
+            // The hip comes back under the body once the hands are behind it, or stays back.
+            float Lag(float t) => stays ? lag : lag * Math.Clamp((2.2f - t) / 1f, 0f, 1f);
+            var (round, detour, step) = RollOver(from, to, left, scale, seconds, Lag);
+            string at = string.Create(
+                CultureInfo.InvariantCulture,
+                $"x{scale:F3} {(left ? "L" : "R")} {seconds} s lag {lag} {(stays ? "stays" : "fades")}: {(round ? "the long way round, " : "")}{detour:F0} deg further than the shortest way, {step:F0} deg in a tick"
+            );
+            output.WriteLine(at);
+            if (round || detour > ArmPoseJudge.MaxRollDetour || step > ArmPoseJudge.MaxFlipDegrees)
+                fails.Add(at);
+        }
+        Assert.True(fails.Count == 0, string.Join("\n", fails));
+    }
+
+    /// <summary>The other moves in and out of the back, over the same scales and lags: the way round the shoulder
+    /// (<see cref="BodyClearance.FollowUnfolded"/>) brings no long turn and no one-tick flip to any of them
+    /// (#351).</summary>
+    [Theory]
+    [InlineData("own-back", "behind-head")]
+    [InlineData("own-back", "front")]
+    [InlineData("own-back", "hips")]
+    [InlineData("own-back", "sides")]
+    [InlineData("front", "own-back")]
+    [InlineData("hips", "own-back")]
+    [InlineData("sides", "own-back")]
+    public void Sweep_InAndOutOfTheBack_TurnsTheWristTheShortWay(string fromName, string toName)
+    {
+        var from = Array.Find(ArmPoseCatalog.All, p => p.Name == fromName);
+        var to = Array.Find(ArmPoseCatalog.All, p => p.Name == toName);
+        var fails = new List<string>();
+        foreach (float worldScale in new[] { 0.97f, 1.10f, WorldScale.Max })
+        foreach (bool left in new[] { false, true })
+        foreach (float seconds in new[] { 1.5f, 0.8f })
+        foreach (float lag in new[] { 0f, 0.03f, 0.06f })
+        {
+            var (round, detour, step) = RollOver(
+                from,
+                to,
+                left,
+                WorldScale.RigScale(worldScale),
+                seconds,
+                _ => lag
+            );
+            string at = string.Create(
+                CultureInfo.InvariantCulture,
+                $"world scale {worldScale} {(left ? "L" : "R")} {seconds} s lag {lag}: {(round ? "the long way round, " : "")}{detour:F0} deg further than the shortest way, {step:F0} deg in a tick"
+            );
+            output.WriteLine(at);
+            if (round || step > ArmPoseJudge.MaxFlipDegrees)
+                fails.Add(at);
+        }
+        Assert.True(fails.Count == 0, string.Join("\n", fails));
+    }
+
+    /// <summary>One sweep's wrist roll: whether it got where it ends the long way round (its steps add up to another turn
+    /// than the shortest way), and as vr.502 reads it, how much further it turned than the shortest way
+    /// (<see cref="ArmPoseJudge.RollDetour"/>) and its largest step in a tick, degrees. The body hangs
+    /// <paramref name="lag"/> (world m, by the time since the sweep began) behind the head and the controllers.</summary>
+    static (bool Round, float Detour, float Step) RollOver(
+        ArmPoseSpec from,
+        ArmPoseSpec to,
+        bool left,
+        float scale,
+        float seconds,
+        Func<float, float> lag
+    )
+    {
+        var arm = new ArmSim(left, false, scale, BodyClearance.MaxArmMargin);
+        Grip(from, left, out var fromP, out var fromR);
+        Grip(to, left, out var toP, out var toR);
+        void Tick(float time)
+        {
+            float t = Math.Clamp(time / seconds, 0f, 1f);
+            t = t * t * (3f - 2f * t);
+            arm.HeadOff = Forward * lag(MathF.Max(0f, time));
+            arm.Controller = Vector3.Lerp(fromP, toP, t) * scale + arm.HeadOff;
+            arm.Rotation = Quaternion.Slerp(fromR, toR, t);
+            arm.Tick();
+        }
+        for (int i = -SettleTicks; i <= 0; i++)
+            Tick(i * Dt);
+        float first = arm.WristTwist,
+            last = first,
+            travel = 0f,
+            net = 0f,
+            worst = 0f;
+        // Until the lag is gone and the wrist rests.
+        for (int i = 1; i <= 4 * Hz; i++)
+        {
+            Tick(i * Dt);
+            float step = MathF.IEEERemainder(arm.WristTwist - last, 360f);
+            net += step;
+            travel += MathF.Abs(step);
+            worst = MathF.Max(worst, MathF.Abs(step));
+            last = arm.WristTwist;
+        }
+        bool round = MathF.Abs(net - MathF.IEEERemainder(last - first, 360f)) > 180f;
+        return (round, ArmPoseJudge.RollDetour(travel, first, last, last), worst);
     }
 
     /// <summary>The arm collider's real thickness (#199): at the margin the driver clears, own-back's arm keeps that

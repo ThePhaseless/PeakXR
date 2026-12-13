@@ -318,4 +318,29 @@ public class ArmPoseJudgeTests
         Assert.Equal(68f, ArmPoseJudge.PerFrame(68f, 0.038f));
         Assert.Equal(68f, ArmPoseJudge.PerFrame(68f, ArmPoseJudge.LongestFrame), 3);
     }
+
+    /// <summary>The saved vr.502 sweeps from behind the head to the own back (#351): travel, first and last roll by the
+    /// ragdoll wrist's ticks, and the roll own-back rested at before the way up.</summary>
+    [Theory]
+    [InlineData(71f, -36f, -1f, -1f, 36f)] // alone, world scale 0.97, left
+    [InlineData(83f, -34f, -1f, -1f, 50f)] // the longest short turn down
+    [InlineData(318f, -37f, 29f, -1f, 312f)] // b60's full run, 1.10, left
+    [InlineData(339f, 38f, 1f, 0f, 302f)] // its right hand, steps under 10 degrees throughout
+    [InlineData(208f, -35f, 149f, -1f, 324f)] // still on its way round when the step stopped reading
+    public void RollDetour_OfTheSavedSweeps(
+        float travel,
+        float first,
+        float last,
+        float rest,
+        float detour
+    ) => Assert.Equal(detour, ArmPoseJudge.RollDetour(travel, first, last, rest), 1);
+
+    /// <summary>The way up at its longest in b58 (78 degrees further than it had to) clears the limit and the least a
+    /// long turn can read fails it: from 38 degrees, the furthest apart the two poses rest, the long way is 322.</summary>
+    [Fact]
+    public void MaxRollDetour_SitsBetweenTheShortWayAndTheLong()
+    {
+        Assert.True(ArmPoseJudge.RollDetour(112f, -1f, -35f, -35f) < ArmPoseJudge.MaxRollDetour);
+        Assert.True(ArmPoseJudge.RollDetour(322f, 38f, 0f, 0f) > ArmPoseJudge.MaxRollDetour);
+    }
 }

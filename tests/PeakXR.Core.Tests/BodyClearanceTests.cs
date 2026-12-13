@@ -598,6 +598,7 @@ public class BodyClearanceTests(ITestOutputHelper output)
                 Upper,
                 Fore,
                 Vector3.UnitX,
+                Vector3.Zero,
                 1f
             )
         );
@@ -613,6 +614,7 @@ public class BodyClearanceTests(ITestOutputHelper output)
                 Upper,
                 Fore,
                 Vector3.UnitX,
+                Vector3.Zero,
                 0f
             )
         );
@@ -634,6 +636,7 @@ public class BodyClearanceTests(ITestOutputHelper output)
             Upper,
             Fore,
             Vector3.UnitX,
+            Vector3.Zero,
             1f
         );
         Assert.Equal(min, Vector3.Distance(shoulder, target + result), 1e-4f);
@@ -677,6 +680,7 @@ public class BodyClearanceTests(ITestOutputHelper output)
                     Upper,
                     Fore,
                     outSide,
+                    Vector3.Zero,
                     1f
                 );
                 Assert.True(
@@ -706,6 +710,54 @@ public class BodyClearanceTests(ITestOutputHelper output)
             output.WriteLine($"{at}: settled {t:F2} s after the stop");
         }
         output.WriteLine($"slowest {worst:F2} s against {limit:F2}");
+    }
+
+    /// <summary>A hand shifted behind the back crosses to its goal on the other side of the shoulder by the arm's own
+    /// side, over the shoulder from above and under it from below, though the shorter way leads past the neck and
+    /// through the chest (#351); with no shift it takes the shorter way. Both arrive.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void FollowUnfolded_BehindTheBack_CrossesOnTheArmsOwnSide(bool left, bool fromAbove)
+    {
+        float side = left ? -1f : 1f;
+        float min = BodyClearance.MinReach(Upper, Fore);
+        var shoulder = new Vector3(side * 0.26f, -0.45f, -0.37f);
+        // In front of the shoulder and inboard of it; the goal straight behind, inboard too.
+        var start = min * Vector3.Normalize(new(-side * 0.3f, fromAbove ? 0.8f : -0.8f, 0.5f));
+        var goal = min * Vector3.Normalize(new(-side * 0.3f, fromAbove ? -0.8f : 0.8f, -0.6f));
+        foreach (bool shifted in new[] { true, false })
+        {
+            var applied = start;
+            float widest = float.MinValue;
+            for (int i = 0; i < 100; i++)
+            {
+                var next = BodyClearance.FollowUnfolded(
+                    applied,
+                    goal,
+                    BodyClearance.MaxDeflectRate / 50f,
+                    shoulder,
+                    shoulder,
+                    Upper,
+                    Fore,
+                    side * Vector3.UnitX,
+                    shifted ? -Vector3.UnitZ : Vector3.Zero,
+                    1f
+                );
+                Assert.InRange(
+                    Vector3.Distance(next, applied),
+                    0f,
+                    BodyClearance.MaxDeflectRate / 50f + 1e-3f
+                );
+                applied = next;
+                widest = MathF.Max(widest, side * applied.X);
+            }
+            Assert.True(Vector3.Distance(applied, goal) < 1e-3f, $"ends {applied}, not {goal}");
+            if (shifted)
+                Assert.True(widest > 0f, $"stayed inboard, {widest} m at most");
+        }
     }
 
     [Theory]

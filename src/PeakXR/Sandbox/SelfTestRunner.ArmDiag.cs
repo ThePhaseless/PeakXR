@@ -598,6 +598,8 @@ internal sealed partial class SelfTestRunner
         public Vector3 Target;
         public Vector3 Ragdoll;
         public float Roll;
+        public float RollFirst;
+        public float RollTravel;
         public float TargetStep;
         public float RagdollStep;
         public float RollStep;
@@ -648,6 +650,9 @@ internal sealed partial class SelfTestRunner
                 float rollStep = w.Seen ? Mathf.Abs(Mathf.DeltaAngle(w.Roll, roll)) : 0f;
                 w.TargetStep = Mathf.Max(w.TargetStep, targetStep);
                 w.RagdollStep = Mathf.Max(w.RagdollStep, ragdollStep);
+                w.RollTravel += rollStep;
+                if (!w.Seen)
+                    w.RollFirst = roll;
                 if (rollStep > w.RollStep)
                 {
                     w.RollStep = rollStep;
@@ -776,7 +781,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.502-arm-transitions</c>: the two moves the pose sweep leaves out (#199). A hand raised from behind the
     /// back (<c>own-back</c>) to behind the head and back passes the shoulder where the arm folds shut: judged on the
-    /// roll and elbow watch of vr.500, traced a frame and a tick, with a witness pair held at the frame the wrist
+    /// roll and elbow watch of vr.500 and on the wrist taking the short way round
+    /// (<see cref="ArmPoseJudge.MaxRollDetour"/>), traced a frame and a tick, with a witness pair held at the frame the wrist
     /// rolled most. An item given to a hand resting behind the back ends that hand's behind-the-back shift: the IK
     /// target's largest step in one tick is judged against <see cref="MaxTargetStep"/>, with the same grab in front
     /// of the chest as the control. The own-back grab's drawn fist is judged on its largest frame step against
@@ -814,6 +820,7 @@ internal sealed partial class SelfTestRunner
             yield return ArmSweepTo(c, driver, eye, forward, right, ownBack, ownBack, 0f, 0f);
             yield return Wait(ArmPoseSettle);
             yield return Witness("own-back");
+            var up = new TickWatch[2];
             for (int leg = 0; leg < 2; leg++)
             {
                 string legTag = leg == 0 ? "own-back>behind-head" : "behind-head>own-back";
@@ -858,6 +865,21 @@ internal sealed partial class SelfTestRunner
                         F($"{ArmPoseJudge.MaxFlipDegrees:0} deg a frame or a tick"),
                         fails
                     );
+                    // Each way ends where the other began, so the way up is judged once the way down has started.
+                    if (leg == 0)
+                        up[i] = armTicks[i];
+                    else
+                    {
+                        string hand = i == 0 ? ".L" : ".R";
+                        RollTravelClause(
+                            id,
+                            "own-back>behind-head" + hand,
+                            up[i],
+                            armTicks[i].RollFirst,
+                            fails
+                        );
+                        RollTravelClause(id, clause, armTicks[i], up[i].RollFirst, fails);
+                    }
                     ArmClause(
                         id,
                         clause + ".fold-reach",
@@ -1052,6 +1074,31 @@ internal sealed partial class SelfTestRunner
             "every clause is a [selftest] judge vr.502-arm-transitions line; arm-frame and arm-tick lines trace both sweeps and both grabs"
         );
         Conclude(fails, notes);
+    }
+
+    /// <summary>vr.502's <c>roll-travel</c>: the ragdoll wrist of one sweep took the short way to where its pose rests
+    /// (<paramref name="rest"/>, degrees). Small steps the long way round pass <c>roll-flip</c> (#351).</summary>
+    static void RollTravelClause(
+        string id,
+        string clause,
+        TickWatch ticks,
+        float rest,
+        List<string> fails
+    )
+    {
+        float detour = ArmPoseJudge.RollDetour(ticks.RollTravel, ticks.RollFirst, ticks.Roll, rest);
+        ArmClause(
+            id,
+            clause + ".roll-travel",
+            ticks.Seen && detour <= ArmPoseJudge.MaxRollDetour,
+            ticks.Seen
+                ? F(
+                    $"the ragdoll wrist's roll travelled {ticks.RollTravel:0} deg from {ticks.RollFirst:0} to {ticks.Roll:0}, {detour:0} further than the shortest way to its rest at {rest:0}"
+                )
+                : "no physics tick saw the arm",
+            F($"{ArmPoseJudge.MaxRollDetour:0} deg over the shortest way"),
+            fails
+        );
     }
 
     /// <summary>Where the drawn <paramref name="left"/> hand closes on its controller's grip.</summary>
