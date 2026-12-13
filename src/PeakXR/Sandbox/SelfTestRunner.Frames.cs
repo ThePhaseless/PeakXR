@@ -69,10 +69,11 @@ internal sealed partial class SelfTestRunner
             case FrameVerdict.Skip:
                 stepSkip = "no timing: " + note;
                 break;
-            // A machine too slow for the headset by itself launches with -peakxr-perf-lenient to keep the numbers.
+            // A machine too slow for the headset by itself, or running several instances, launches with
+            // -peakxr-perf-lenient to keep the numbers.
             case FrameVerdict.Fail when PerfLenient:
                 stepSkip = FormattableString.Invariant(
-                    $"MISSED budget, not judged ({PerfLenientFlag}): p95 {r.Interval.P95:0.00} ms vs {r.BudgetMs:0.00} ms; {note}"
+                    $"MISSED budget, not judged ({PerfLenientFlag}: this machine is too slow or shares its GPU; a run of this step alone without the flag judges it, docs/testing.md): p95 {r.Interval.P95:0.00} ms, a pass is at most {FrameBudget.SelfTestMargin * r.BudgetMs:0.00} ms; {note}"
                 );
                 break;
             case FrameVerdict.Fail:
