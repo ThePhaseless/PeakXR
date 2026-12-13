@@ -11,7 +11,8 @@ namespace PeakXR.Core;
 /// still lifts it) and the tracked head gives every real duck or rise. A closed gate (a jump, a fall, a crouch, stick
 /// walking, an outside force) releases it onto the body. It engages after <see cref="EngageSeconds"/> with the
 /// height settled (a lean or head turn begun in that time waits for the hip to settle), and a body more than
-/// <see cref="Deadband"/> off the held height carries it along. A ground ray that jumps past <see cref="GroundJump"/> in
+/// <see cref="Deadband"/> off the held height carries it along for as long as it is, and for good only once that has
+/// lasted <see cref="EngageSeconds"/>. A ground ray that jumps past <see cref="GroundJump"/> in
 /// one update releases it too: it no longer reads what the feet stand on. Vertical only: <see cref="ViewHold"/> keeps the idle
 /// sway out of the level view.
 /// </summary>
@@ -32,7 +33,9 @@ public sealed class ViewHeight
     public const float SettleSeconds = 0.12f;
 
     /// <summary>Most the held view may sit off the body's own height (m). Above the 0.131 m a stance push lifted the hip
-    /// over the ground (run 20, vr.396 t346.46); a body further off stands on something the ground ray missed.</summary>
+    /// over the ground (run 20, vr.396 t346.46); a body further off for long stands on something the ground ray missed. A
+    /// push over a bump passes it for an instant (0.16-0.17 m in vr.45, b62 and b63), and the height it carried the view
+    /// to must not stay: it left the view 0.020-0.024 m too high until the next stick walk (#356).</summary>
     public const float Deadband = 0.15f;
 
     /// <summary>Most the ground under the feet may move in one update and still be the footing the body stands on (m).
@@ -51,6 +54,9 @@ public sealed class ViewHeight
     private float above;
     private float off;
     private float openFor;
+
+    /// <summary>Seconds the body has been past the deadband while held.</summary>
+    private float carriedFor;
     private float lastGround;
 
     // The body's smoothed height, and where it was when the open window began.
@@ -96,15 +102,24 @@ public sealed class ViewHeight
         else
             openFor += dt;
         Holding = have && openFor >= EngageSeconds;
+        float wanted = ground + above - body;
+        float past = Holding ? MathF.Abs(wanted) - Deadband : float.NegativeInfinity;
+        if (past > 0f)
+            carriedFor += dt;
+        // Once it has lasted, a sway back over the edge does not start the time again, or the view rides every sway.
+        else if (carriedFor < EngageSeconds || past < -SettleBand)
+            carriedFor = 0f;
         if (Holding)
-            off = Math.Clamp(ground + above - body, -Deadband, Deadband);
+            off = Math.Clamp(wanted, -Deadband, Deadband);
         else
             off *= MathF.Exp(-dt / ReleaseSeconds);
         float output = body + off;
         have = grounded;
         if (grounded)
         {
-            above = output - ground;
+            // A hop past the deadband keeps the held height, so the view comes back to it.
+            if (past <= 0f || carriedFor >= EngageSeconds)
+                above = output - ground;
             lastGround = ground;
         }
         return output;
@@ -117,6 +132,7 @@ public sealed class ViewHeight
         Holding = false;
         Jump = 0f;
         openFor = 0f;
+        carriedFor = 0f;
         smooth = float.NaN;
         settleFrom = float.NaN;
         off = 0f;
