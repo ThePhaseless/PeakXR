@@ -5,8 +5,9 @@
 #   build                  build Monado with the rig's patch into the rig folder (once; podman, about 6 minutes)
 #   setup N DIST           (re)make instance N with the packaged build in DIST (<worktree>/dist)
 #   run N NAME MAX [args]  one game run: start Monado, launch, wait for the self-test's end or MAX seconds, collect; a
-#                          launch with no BepInEx log after 100 s is started again once, and a run is refused beside
-#                          three others when it or one of them is full length
+#                          launch with no BepInEx log after 100 s is started again once. It waits until the card has
+#                          room (free memory, at most three instances), and is refused at once when that could take
+#                          a full-length run; a run that ran out of the card's memory is marked VOID in result.txt
 #   shards K LOG           split the steps of a full run's PeakXR-selftest.log into K lists of equal time, one per line,
 #                          each for -peakxr-selftest-only: K instances then do a full run's steps in a K-th of the time
 #   stop N                 stop instance N (its own processes only)
@@ -37,17 +38,25 @@ instance() {
 }
 running() { systemctl --user is-active --quiet "$UNIT.scope"; }
 
-# Three full-length runs fill the card's 8 GB; a fourth game crashed at start. Longer than this (s) is full length: a
-# filtered run takes minutes, a third of a full run about 50.
+# From the 448 saved gpu.csv files of b61 to b64 (8188 MiB card, used memory): one instance peaks at 2.9 to 3.6 GB, two
+# at 5.5 GB (median), and any three at 7.8 GB whatever their lists: the driver then moves textures to RAM and they go
+# on, one-step lists and full-run shards alike. What fails there is a VR start, whose eye images cannot be moved: 1 of
+# 18 launches as the fourth (b62, s344a), none of 202 as the third, and 1 of 10 VR restarts inside a run beside two
+# others (b64, L1-mouth, in vr.588; vr.261 restarts VR too). So three at most, of any length.
+MOST=3
+# Free memory (MiB, as nvidia-smi gives it) a launch needs: a game takes 2.0 GB by the title, and the fullest card a
+# third one came up on had this much.
+ROOM=2100
+# Longer than this (s) is full length: a filtered run takes minutes, a third of a full run about 50. No launch waits
+# for one of those to end.
 FULL_LENGTH=1200
-MOST_FULL=3
+ROOM_WAIT=900
 # No BepInEx log this long (s) after a launch is a hang: the ones that hung never wrote a line (#361).
 SILENT=100
 
-# Refuses instance N's run of MAX seconds when the card has no room for it.
-card_has_room() {
-    local n=$1 max=$2 d others=0 full=0
-    ((max <= FULL_LENGTH)) || full=1
+# Says why the card has no room for instance N's launch now; nothing when it has. Fails when waiting is no use.
+no_room() {
+    local n=$1 d others=0 short=0 free
     for d in "$RIG_HOME"/i[0-9]*; do
         [[ ${d##*/i} != "$n" ]] || continue
         (
@@ -55,10 +64,36 @@ card_has_room() {
             running
         ) || continue
         others=$((others + 1))
-        (($(cat "$d/max" 2>/dev/null || echo 0) <= FULL_LENGTH)) || full=1
+        (($(cat "$d/max" 2>/dev/null || echo 0) > FULL_LENGTH)) || short=$((short + 1))
     done
-    ((others < MOST_FULL || full == 0)) ||
-        die "$others instances run already and the card holds $MOST_FULL at full length (over $FULL_LENGTH s): a fourth fills its memory and a game crashes. Wait for one to end"
+    if ((others >= MOST)); then
+        ((short > 0)) ||
+            die "$others full-length instances run already (over $FULL_LENGTH s each) and the card holds $MOST: wait for one to end"
+        echo "$others instances run already and the card holds $MOST"
+        return
+    fi
+    ((others > 0)) || return 0
+    free="$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)" || die "nvidia-smi does not answer"
+    ((free >= ROOM)) || echo "the card has $free MiB free and a launch needs $ROOM"
+}
+
+# Waits until the card has room for instance N, and returns holding the launch lock (fd 9), until the run's scope is up,
+# so runs started together count each other.
+wait_for_room() {
+    local until=$((SECONDS + ROOM_WAIT)) why said=""
+    while :; do
+        exec 9> "$RIG_HOME/launch.lock"
+        flock 9
+        why="$(no_room "$1")" || exit 1
+        [[ -n $why ]] || return 0
+        # Not held while waiting: a silent launch beside this one takes it to start again.
+        exec 9>&-
+        [[ ! -e $I/stop ]] || die "instance $1 was stopped while it waited"
+        ((SECONDS < until)) || die "no room after $ROOM_WAIT s: $why"
+        [[ -n $said ]] || say "instance $1 waits: $why"
+        said=1
+        sleep 2
+    done
 }
 
 # Monado from Fedora's source package, pinned, plus tools/rig2-monado.patch, which gives its "remote" headset a wear
@@ -99,6 +134,9 @@ cmd_setup() {
     local dist="${2:?usage: setup N DIST}" cfg
     [[ -f $dist/PeakXR/BepInEx/plugins/PeakXR/PeakXR.dll ]] || die "no packaged build in $dist"
     running && die "instance $N runs"
+    mkdir -p "$I"
+    exec 8> "$I/run.lock"
+    flock -n 8 || die "instance $N has a run waiting or ending"
     mkdir -p "$I/config/monado" "$I/config/openvr" "$I/config/openxr/1" "$I/runs"
     rm -rf "$I/game"
     mkdir "$I/game"
@@ -144,18 +182,20 @@ cmd_run() {
     shift 3
     [[ -d $I/game ]] || die "instance $N is not set up"
     running && die "instance $N runs already"
+    # For the whole run: it may wait for room with no scope up yet, and nothing else may take or rebuild the instance.
+    exec 8> "$I/run.lock"
+    flock -w 30 8 || die "instance $N has a run already"
+    rm -f "$I/stop"
     pgrep -x steam >/dev/null || die "Steam is not running"
     [[ $(cat /sys/class/power_supply/A*/online) == 1 ]] || die "not on AC power"
     local out="$I/runs/$name" before
     [[ ! -e $out ]] || die "$out exists"
-    # Held until this run's scope is up, so runs started together count each other.
-    exec 9> "$RIG_HOME/launch.lock"
-    flock 9
-    card_has_room "$N" "$max"
+    # Before the wait: whoever watches these for the new run must not read the last one's.
+    rm -f "$I/game/BepInEx/PeakXR-selftest.log" "$I/game/BepInEx/LogOutput.log"
+    wait_for_room "$N"
     echo "$max" > "$I/max"
     mkdir -p "$out" "$RUN"
     chmod 700 "$HOST_RUNTIME/peakxr-rig" "$RUN"
-    rm -f "$I/game/BepInEx/PeakXR-selftest.log" "$I/game/BepInEx/LogOutput.log"
     rm -rf "$I/game/BepInEx/PeakXR-selftest"
     cp "$I/peakxr.cfg" "$I/game/BepInEx/config/com.thephaseless.peakxr.cfg"
     cp "$I/boot.config" "$I/game/PEAK_Data/boot.config"
@@ -168,13 +208,13 @@ cmd_run() {
         : > "$out/load.txt"
         # A scope of its own: stop ends exactly these processes, and systemd counts their CPU time and RAM.
         systemd-run --user --scope --collect --quiet --unit="$UNIT" -p TimeoutStopSec=10 \
-            "$HERE/rig2.sh" _inner "$N" "$out" "$@" >> "$out/launch.log" 2>&1 9>&- &
+            "$HERE/rig2.sh" _inner "$N" "$out" "$@" >> "$out/launch.log" 2>&1 8>&- 9>&- &
         pid=$! start=$SECONDS
         for _ in {1..50}; do running && break; sleep 0.1; done
         exec 9>&-
     }
     nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw,clocks.sm --format=csv,noheader,nounits -l 2 \
-        > "$out/gpu.csv" 2>/dev/null 9>&- &
+        > "$out/gpu.csv" 2>/dev/null 8>&- 9>&- &
     local gpu=$!
     # shellcheck disable=SC2064 # the values of now
     trap "kill $gpu 2>/dev/null; systemctl --user stop '$UNIT.scope' 2>/dev/null" EXIT
@@ -214,6 +254,8 @@ cmd_run() {
     cp "$I/compat/pfx/drive_c/users/steamuser/AppData/LocalLow/LandCrab/PEAK/Player.log" "$out/" 2>/dev/null || true
     {
         echo "$end after $((SECONDS - start)) s$retried, build $(cat "$I/build"), args: $*"
+        grep -qs OUT_OF_DEVICE_MEMORY "$out/monado.log" &&
+            echo "VOID: the card ran out of memory as VR started (Monado's log). Run it again"
         [[ $before == "$(account_state)" ]] && echo "account and rig 1 files unchanged" || echo "ACCOUNT OR RIG 1 FILES CHANGED"
         awk -F', *' '{n++; u+=$2; p+=$4; if($3>m)m=$3} END{if(n) printf "4070: util %.0f %%, VRAM max %d MiB, %.1f W mean\n", u/n, m, p/n}' "$out/gpu.csv"
         awk 'NR==1{t=$1;c=$2} {if($3>m)m=$3; f+=$4; n++; T=$1; C=$2} END{if(T>t) printf "CPU %.2f threads mean, RAM max %.1f GB, clock %.0f MHz mean\n", (C-c)/1e9/(T-t), m/1e9, f/n}' "$out/load.txt" 2>/dev/null
@@ -277,6 +319,8 @@ cmd_shards() {
 
 cmd_stop() {
     instance "${1:-}"
+    # Ends a run still waiting for room, which has no scope yet.
+    [[ ! -d $I ]] || touch "$I/stop"
     systemctl --user stop "$UNIT.scope" 2>/dev/null || true
     running && die "instance $N still runs"
     say "instance $N stopped"
