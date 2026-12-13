@@ -11,8 +11,8 @@ using Vector3 = UnityEngine.Vector3;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>vr.628 (#269): a room-scale step under a book held in both hands. The stance push moves the body under
-/// controllers that stay still in the room, so anything that drags the ragdoll arm ends with the body (the game's walk
+/// <summary>vr.628 (#269): a room-scale step with a book held in both hands. The controllers go along with the head,
+/// then all stay still while the stance push brings the body after them, so anything that drags the ragdoll arm ends with the body (the game's walk
 /// force on every part, the push's own move input squaring the chest to the look) shows as the held book's hands
 /// leaving their controllers.</summary>
 internal sealed partial class SelfTestRunner
@@ -48,9 +48,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>Most a hand bone may slide in its controller's frame while the step runs, metres. The owner accepted a
     /// short slide that comes back (#269, choice C): 0.053-0.111 m was measured over 9 sides, the right side the
     /// highest; by 0.5 s after the walk stops each bone must be back within <see cref="BookOnPoint"/> (0.002-0.016 m
-    /// measured). Each bone's slide is judged less the change since the first push of its hand's
-    /// <see cref="BodyClearance.FoldPush"/>, as vectors (#289): with the target inside the arm's 0.183 m shut fold no
-    /// arm reaches the controller, and a slide another way than the fold's push still counts.</summary>
+    /// measured). The controllers go along with the head so that an arm can follow (#289): with the controllers left behind in the room, the push
+    /// took the shoulders to 0.02-0.16 m from them, inside the 0.183 m the shut elbow leaves
+    /// (<see cref="BodyClearance.ShutReach"/>), and 25 of 26 sides failed; where they stayed outside it, with the arms
+    /// passing the body, both sides slid at most 0.095 m and came back within 0.006 m (b63, b64).</summary>
     const float StepHandsSlide = 0.12f;
 
     /// <summary>How long the head's turn eases in, and its return after the step, seconds.</summary>
@@ -73,7 +74,9 @@ internal sealed partial class SelfTestRunner
     /// then the walk the turn owes is waited out, and its eye moves level along the chest's forward, as read after that
     /// settle, until the head stands
     /// <see cref="StepHandsDebt"/> off the body and the debt has left that rest (at most <see cref="StepHandsMove"/>),
-    /// the controllers held still. At the first push's frame
+    /// the controllers going along as a walking reader's do, as far as both stay within <see cref="BookChestReach"/> of
+    /// their shoulders, so the push ends with room to fold the arms.
+    /// At the first push's frame
     /// the chest must sit at least <see cref="StepHandsFacing"/> off the look, and the hand baselines are taken there
     /// (the drift before it, from the eye's move, is logged apart). From that frame through the settle and 0.5 s after,
     /// every frame:
@@ -90,7 +93,7 @@ internal sealed partial class SelfTestRunner
     /// The walk must rest (<c>LocomotionInput.StanceRests</c> rises, not blocked). Setup failures: no pickup, no
     /// two-hand hold, the walk the join or the head's turn owed still running (or the hold let go after the turn), the
     /// chest following the head before the step, no push, a tracked bone past the ghost reach
-    /// (<see cref="BookTwoHandReach"/>). Then the head stays still <see cref="StepHandsTail"/> more, logged and not
+    /// (<see cref="BookTwoHandReach"/>). A slide whose hand's target came inside its arm's shut fold fails as a setup failure too. Then the head stays still <see cref="StepHandsTail"/> more, logged and not
     /// judged. Each side logs <c>[selftest] vr.628 &lt;side&gt;</c>.
     /// </summary>
     IEnumerator StepHandsStep()
@@ -277,7 +280,17 @@ internal sealed partial class SelfTestRunner
         // b44 (#289); the head keeps that read, so it does not jump.
         var forward = Quaternion.Euler(0f, chestNow, 0f) * Vector3.forward;
         var eye = eye0;
+        Vector3 scriptL = Script(true).Position,
+            scriptR = Script(false).Position;
+        // The head and both controllers along the step from where the settle left them, metres (tracking space).
+        void StepTo(float head, float hands)
+        {
+            eye = eye0 + forward * head;
+            Script(true).Position = scriptL + forward * hands;
+            Script(false).Position = scriptR + forward * hands;
+        }
         float travel = 0f,
+            carried = 0f,
             stopAt = float.NaN,
             moveAt = Now;
         // Where the settle after the turn left the walk's debt: a rest re-arms only once the debt moves the walk's start off it.
@@ -296,10 +309,6 @@ internal sealed partial class SelfTestRunner
             slideR = 0f,
             endL = 0f,
             endR = 0f,
-            netSlideL = 0f,
-            netSlideR = 0f,
-            endNetL = 0f,
-            endNetR = 0f,
             gap = 0f,
             reachL = 0f,
             reachR = 0f,
@@ -355,30 +364,11 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(u.transform.position, aim)
                 : float.NaN;
         }
-        // How far this hand cannot reach its target inside the arm's shut fold (#289), traced; the judge uses Fold.
+        // How far this hand cannot reach its target inside the arm's shut fold (#289), traced.
         float Shortfall(bool h, float aim) =>
             h
                 ? BodyClearance.FoldShortfall(upL, foreLenL, aim)
                 : BodyClearance.FoldShortfall(upR, foreLenR, aim);
-        // The shut fold's push on this hand, out from its ragdoll shoulder, in its controller's frame as InHand reads
-        // the slide: the judge takes off only its change since the first push, so a slide another way still counts.
-        Vector3 Fold(Transform hand, bool h)
-        {
-            var u = h ? upperL : upperR;
-            return u != null && driver != null && driver.HandTarget(h, out var aim)
-                ? Quaternion.Inverse(hand.rotation)
-                    * BodyClearance
-                        .FoldPush(
-                            u.transform.position.N(),
-                            aim.N(),
-                            h ? upL : upR,
-                            h ? foreLenL : foreLenR
-                        )
-                        .U()
-                : Vector3.zero;
-        }
-        Vector3 pushFoldL = Vector3.zero,
-            pushFoldR = Vector3.zero;
         static string Axes(Vector3 v) =>
             F(
                 $"({v.x:+0.000;-0.000}, {v.y:+0.000;-0.000}, {v.z:+0.000;-0.000}) {v.magnitude:0.000}"
@@ -467,8 +457,12 @@ internal sealed partial class SelfTestRunner
                     stopAt = Now;
                 else
                 {
+                    float was = travel;
                     travel = Mathf.Min(StepHandsMove, travel + StepHandsSpeed * (Now - moveAt));
-                    eye = eye0 + forward * travel;
+                    // The body still stands back here: past the arm's reach the hands would start the step short.
+                    if (Mathf.Max(ToAim(true), ToAim(false)) < BookChestReach)
+                        carried += travel - was;
+                    StepTo(travel, carried);
                 }
                 moveAt = Now;
             }
@@ -489,8 +483,6 @@ internal sealed partial class SelfTestRunner
                     float preR = Vector3.Distance(nowR, startR);
                     startL = nowL;
                     startR = nowR;
-                    pushFoldL = Fold(handL, true);
-                    pushFoldR = Fold(handR, false);
                     pushHeading = RigDriver.BodyHeading(c, 0f);
                     pushFacing = Mathf.DeltaAngle(pushHeading, RigDriver.LookHeading(c, 0f));
                     wasPushing = true;
@@ -506,7 +498,7 @@ internal sealed partial class SelfTestRunner
                             : float.NaN;
                     Plugin.Log.LogInfo(
                         F(
-                            $"[selftest] {what} first push: heading {pushHeading:0.0}, facing-off {pushFacing:0} degrees (needs {StepHandsFacing:0}), move {moveOff:0} degrees off the chest, eye travel {travel:0.000} m, push debt {pushDebt:0.000} m (head off the body {LocomotionInput.HeadOffBody:0.000} m, {debtOff:0} degrees off the chest), item gap {(driver != null ? driver.HeldItemGap : -1f):0.000} m, pre-push slide (eye-move drift) main {(left ? preL : preR):0.000} free {(left ? preR : preL):0.000} m"
+                            $"[selftest] {what} first push: heading {pushHeading:0.0}, facing-off {pushFacing:0} degrees (needs {StepHandsFacing:0}), move {moveOff:0} degrees off the chest, eye travel {travel:0.000} m, controllers {carried:0.000} m, push debt {pushDebt:0.000} m (head off the body {LocomotionInput.HeadOffBody:0.000} m, {debtOff:0} degrees off the chest), item gap {(driver != null ? driver.HeldItemGap : -1f):0.000} m, pre-push slide (eye-move drift) main {(left ? preL : preR):0.000} free {(left ? preR : preL):0.000} m"
                         )
                     );
                     hip0 = hip != null ? hip.transform.position.y : float.NaN;
@@ -526,19 +518,9 @@ internal sealed partial class SelfTestRunner
                 break;
             }
             frames++;
-            var slideVecL = InHand(handL, true) - startL;
-            var slideVecR = InHand(handR, false) - startR;
-            float nowSlideL = slideVecL.magnitude;
-            float nowSlideR = slideVecR.magnitude;
+            float nowSlideL = Vector3.Distance(InHand(handL, true), startL);
+            float nowSlideR = Vector3.Distance(InHand(handR, false), startR);
             Sample("step", Mathf.Max(nowSlideL, nowSlideR), ToAim(true), ToAim(false));
-            // Judged net of the shut fold's change since the first push, as vectors; the raw slides are kept and
-            // logged beside them.
-            float netL = (slideVecL - (Fold(handL, true) - pushFoldL)).magnitude;
-            float netR = (slideVecR - (Fold(handR, false) - pushFoldR)).magnitude;
-            netSlideL = Mathf.Max(netSlideL, netL);
-            netSlideR = Mathf.Max(netSlideR, netR);
-            endNetL = netL;
-            endNetR = netR;
             if (Mathf.Max(nowSlideL, nowSlideR) > Mathf.Max(slideL, slideR))
             {
                 peakAt = Now - pushAt;
@@ -573,6 +555,9 @@ internal sealed partial class SelfTestRunner
         // The walk judged once it is quiet, not at the frame StanceWalking drops.
         yield return WaitFor(() => StanceQuiet, StanceWaitMax);
         bool walkBlocked = LocomotionInput.StanceBlocked;
+        // The judged window's, before the tail reads on: inside the shut fold no arm reaches its target (#289).
+        bool foldedL = nearAimL < shutL,
+            foldedR = nearAimR < shutR;
         bool rested = LocomotionInput.StanceRests > rests0 && !walkBlocked;
         int pushCount = StanceCounters.Pushes - pushes0;
         // Not judged (#289): the head held still past the judged window, where b16's slides grew after the walk rested.
@@ -606,7 +591,7 @@ internal sealed partial class SelfTestRunner
                 )
             );
         var line = F(
-            $"{side}: facing-off {facing:0} degrees before the move, {pushFacing:0} at the first push, {pushCount} pushes from {pushDebt:0.000} m of debt (most {maxDebt:0.000}), {frames} frames judged; slide in the controller's frame from the first push main {mainSlide:0.000} m, free {freeSlide:0.000} m (limit {StepHandsSlide:0.00}), 0.5 s after the walk stopped main {(left ? endL : endR):0.000} m, free {(left ? endR : endL):0.000} m (limit {BookOnPoint:0.00}); judged past the arm's shut fold (L {shutL:0.000} R {shutR:0.000} m) push slide main {(left ? netSlideL : netSlideR):0.000} free {(left ? netSlideR : netSlideL):0.000} m, 0.5 s after main {(left ? endNetL : endNetR):0.000} free {(left ? endNetR : endNetL):0.000} m; not judged, {StepHandsTail:0.0} s later main {(left ? tailL : tailR):0.000} m, free {(left ? tailR : tailL):0.000} m (most main {(left ? tailPeakL : tailPeakR):0.000}, free {(left ? tailPeakR : tailPeakL):0.000}); item gap {gap:0.000} m at most; chest turn while pushing {turn:0.0} degrees (limit {StepHandsTurn:0}); tracked bones from their shoulders L {reachL:0.00} R {reachR:0.00} m (ghost reach {BookTwoHandReach:0.00}), nearest L {nearL:0.00} R {nearR:0.00} m; ragdoll shoulders to their targets nearest L {nearAimL:0.00} R {nearAimR:0.00} m (fold reach L {foldL:0.00} R {foldR:0.00}); ghost frames L {ghostL.Frames} R {ghostR.Frames}; walk rested {rested} (blocked {walkBlocked}){(pushed && travel < 0.1f ? F($"; early push: eye travel {travel:0.000} m at the first push") : "")}; setup{setupNote}"
+            $"{side}: facing-off {facing:0} degrees before the move, {pushFacing:0} at the first push, {pushCount} pushes from {pushDebt:0.000} m of debt (most {maxDebt:0.000}), {frames} frames judged; slide in the controller's frame from the first push main {mainSlide:0.000} m, free {freeSlide:0.000} m (limit {StepHandsSlide:0.00}), 0.5 s after the walk stopped main {(left ? endL : endR):0.000} m, free {(left ? endR : endL):0.000} m (limit {BookOnPoint:0.00}); not judged, {StepHandsTail:0.0} s later main {(left ? tailL : tailR):0.000} m, free {(left ? tailR : tailL):0.000} m (most main {(left ? tailPeakL : tailPeakR):0.000}, free {(left ? tailPeakR : tailPeakL):0.000}); item gap {gap:0.000} m at most; chest turn while pushing {turn:0.0} degrees (limit {StepHandsTurn:0}); tracked bones from their shoulders L {reachL:0.00} R {reachR:0.00} m (ghost reach {BookTwoHandReach:0.00}), nearest L {nearL:0.00} R {nearR:0.00} m; ragdoll shoulders to their targets nearest L {nearAimL:0.000} R {nearAimR:0.000} m (shut fold L {shutL:0.000} R {shutR:0.000}, fold reach L {foldL:0.00} R {foldR:0.00}); ghost frames L {ghostL.Frames} R {ghostR.Frames}; walk rested {rested} (blocked {walkBlocked}){(pushed && travel < 0.1f ? F($"; early push: eye travel {travel:0.000} m at the first push") : "")}; setup{setupNote}"
         );
         Plugin.Log.LogInfo("[selftest] vr.628 " + line);
         notes.Add(line);
@@ -633,10 +618,24 @@ internal sealed partial class SelfTestRunner
             );
         else
         {
-            if (!(Mathf.Max(netSlideL, netSlideR) <= StepHandsSlide))
-                failures.Add(what + ": a hand left its controller through the step; " + line);
-            if (!(Mathf.Max(endNetL, endNetR) <= BookOnPoint))
-                failures.Add(what + ": a hand stayed off its controller after the step; " + line);
+            string Miss(float l, float r, float limit) =>
+                (foldedL && !(l <= limit)) || (foldedR && !(r <= limit))
+                    ? ": could not set up: the step took a hand's target inside its arm's shut fold, and it "
+                    : ": a hand ";
+            if (!(Mathf.Max(slideL, slideR) <= StepHandsSlide))
+                failures.Add(
+                    what
+                        + Miss(slideL, slideR, StepHandsSlide)
+                        + "left its controller through the step; "
+                        + line
+                );
+            if (!(Mathf.Max(endL, endR) <= BookOnPoint))
+                failures.Add(
+                    what
+                        + Miss(endL, endR, BookOnPoint)
+                        + "stayed off its controller after the step; "
+                        + line
+                );
             if (!(turn <= StepHandsTurn))
                 failures.Add(what + ": the chest turned off the hands during the step; " + line);
         }
@@ -655,9 +654,11 @@ internal sealed partial class SelfTestRunner
         for (float t0 = Now; Now - t0 < StepHandsEase; )
         {
             float s = (Now - t0) / StepHandsEase;
-            ScriptHead(Vector3.Lerp(eye, eye0, s), level, Quaternion.Slerp(turned, level, s));
+            StepTo(travel * (1f - s), carried * (1f - s));
+            ScriptHead(eye, level, Quaternion.Slerp(turned, level, s));
             yield return null;
         }
+        StepTo(0f, 0f);
         ScriptHead(eye0, level, level);
         yield return StanceSettle();
     }

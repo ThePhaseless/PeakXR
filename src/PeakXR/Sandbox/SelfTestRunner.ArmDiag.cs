@@ -239,6 +239,12 @@ internal sealed partial class SelfTestRunner
                         )
                         : "none"
                 )
+                .Append("; off the joint's rest: shoulder ")
+                .Append(JointSeam(upper))
+                .Append(", elbow ")
+                .Append(JointSeam(fore))
+                .Append(", hand ")
+                .Append(JointSeam(hand))
                 .Append("; hand joints: ");
             hand.GetComponents(handJoints);
             for (int j = 0; j < handJoints.Count; j++)
@@ -282,14 +288,46 @@ internal sealed partial class SelfTestRunner
                     inside = Mathf.Max(inside, i / 20f);
             }
         }
-        // What the arm's colliders rest on: the ragdoll follows rotations only, so a body part in the way holds the
-        // arm off its animated pose.
+        // What the arm's colliders rest on: the ragdoll follows rotations only, so a body part or the held item in the
+        // way holds the arm off its animated pose.
         var touching = new System.Text.StringBuilder();
+        void Touch(Bodypart part, Collider own, Collider col, string on)
+        {
+            bool overlap = Physics.ComputePenetration(
+                own,
+                own.transform.position,
+                own.transform.rotation,
+                col,
+                col.transform.position,
+                col.transform.rotation,
+                out _,
+                out float depth
+            );
+            var near = own.ClosestPoint(col.bounds.center);
+            float gap = Vector3.Distance(col.ClosestPoint(near), near);
+            if (!overlap && gap > 0.03f)
+                return;
+            bool ignored =
+                Physics.GetIgnoreCollision(own, col)
+                || Physics.GetIgnoreLayerCollision(own.gameObject.layer, col.gameObject.layer);
+            touching
+                .Append(touching.Length > 0 ? ", " : "")
+                .Append(
+                    F(
+                        $"{part.partType} on {on} {(overlap ? F($"overlapping {depth:0.000} m") : F($"{gap:0.000} m apart"))} ({(ignored ? "collision ignored" : "colliding")})"
+                    )
+                );
+        }
+        var item = c.data.currentItem;
         foreach (var part in new[] { upper, fore, hand })
         foreach (var own in part.GetComponentsInChildren<Collider>())
         {
             if (!own.enabled || own.isTrigger || own.attachedRigidbody != part.Rig)
                 continue;
+            if (item != null)
+                foreach (var col in item.GetComponentsInChildren<Collider>())
+                    if (col.enabled && !col.isTrigger && col is not MeshCollider { convex: false })
+                        Touch(part, own, col, item.name);
             foreach (var other in refs.ragdoll.partList)
             {
                 // The hand and its own upper arm share no joint and meet in a deep fold (#288).
@@ -302,33 +340,7 @@ internal sealed partial class SelfTestRunner
                 {
                     if (!col.enabled || col.isTrigger || col.attachedRigidbody != other.Rig)
                         continue;
-                    bool overlap = Physics.ComputePenetration(
-                        own,
-                        own.transform.position,
-                        own.transform.rotation,
-                        col,
-                        col.transform.position,
-                        col.transform.rotation,
-                        out _,
-                        out float depth
-                    );
-                    var near = own.ClosestPoint(col.bounds.center);
-                    float gap = Vector3.Distance(col.ClosestPoint(near), near);
-                    if (!overlap && gap > 0.03f)
-                        continue;
-                    bool ignored =
-                        Physics.GetIgnoreCollision(own, col)
-                        || Physics.GetIgnoreLayerCollision(
-                            own.gameObject.layer,
-                            col.gameObject.layer
-                        );
-                    touching
-                        .Append(touching.Length > 0 ? ", " : "")
-                        .Append(
-                            F(
-                                $"{part.partType} on {other.partType} {(overlap ? F($"overlapping {depth:0.000} m") : F($"{gap:0.000} m apart"))} ({(ignored ? "collision ignored" : "colliding")})"
-                            )
-                        );
+                    Touch(part, own, col, other.partType.ToString());
                 }
             }
         }
@@ -355,6 +367,32 @@ internal sealed partial class SelfTestRunner
             Quaternion.Inverse(parent.transform.rotation) * child.transform.rotation,
             Quaternion.Inverse(parentAnim) * childAnim
         );
+
+    /// <summary>A joint's twist about its axis and its swing off the rotation it was made at, ragdoll then animated,
+    /// degrees (the game limits both to 177, RigCreator.cs:168-192). In b62's bookf3 the main forearm sat folded past
+    /// flat, on the far side of its upper arm: its elbow was off by the animated and the ragdoll interior angle together
+    /// (32 + 31, read 62), for seconds and with no body part touching it. What holds it there is not known (#289).
+    /// </summary>
+    static string JointSeam(Bodypart child)
+    {
+        var joint = child.GetComponent<ConfigurableJoint>();
+        if (joint == null || animRest == null || animLocal == null)
+            return "unread";
+        var rest = Quaternion.Inverse(animRest(child));
+        var axis = joint.axis.normalized;
+        string Off(Quaternion local)
+        {
+            var q = rest * local;
+            float along = Vector3.Dot(new Vector3(q.x, q.y, q.z), axis);
+            float twist = Mathf.DeltaAngle(0f, 2f * Mathf.Atan2(along, q.w) * Mathf.Rad2Deg);
+            float swing =
+                2f
+                * Mathf.Acos(Mathf.Min(1f, Mathf.Sqrt(along * along + q.w * q.w)))
+                * Mathf.Rad2Deg;
+            return F($"twist {twist:0} swing {swing:0}");
+        }
+        return F($"{Off(child.transform.localRotation)} (animated {Off(animLocal(child))})");
+    }
 
     /// <summary>Once per launch, each arm's colliders (<c>[selftest] arm colliders L|R</c>) with the rigidbody
     /// physics gives each: <see cref="LogArmChain"/>'s contact read sees only a part's colliders on that part's own
@@ -467,6 +505,11 @@ internal sealed partial class SelfTestRunner
 
     static HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> animForward;
     static HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> animUp;
+
+    /// <summary>A part's local rotation when its joint was made, and the animated one its drive aims at
+    /// (Bodypart.cs:25, :31, :179).</summary>
+    static HarmonyLib.AccessTools.FieldRef<Bodypart, Quaternion> animRest,
+        animLocal;
     static bool animResolved;
 
     /// <summary>The world rotation the animation (with the IK) last gave a ragdoll part (Bodypart.cs:133-135); the
@@ -489,12 +532,15 @@ internal sealed partial class SelfTestRunner
             {
                 animForward = GameMember.Field<Bodypart, Vector3>("targetForward");
                 animUp = GameMember.Field<Bodypart, Vector3>("targetUp");
+                animRest = GameMember.Field<Bodypart, Quaternion>("startLocal");
+                animLocal = GameMember.Field<Bodypart, Quaternion>("targetRotation");
             }
             catch (System.Exception e)
             {
                 animForward = animUp = null;
+                animRest = animLocal = null;
                 Plugin.Log.LogWarning(
-                    "[selftest] arm-chain: Bodypart.targetForward/targetUp not found, the animated arm reads as the ragdoll's: "
+                    "[selftest] arm-chain: Bodypart.targetForward/targetUp/startLocal/targetRotation not found, the animated arm reads as the ragdoll's: "
                         + e.Message
                 );
             }
