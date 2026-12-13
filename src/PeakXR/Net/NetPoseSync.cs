@@ -453,6 +453,9 @@ internal sealed class NetPoseSync
             );
         // The aim offsets only matter to a held barrel: sent while something is in hand.
         world.HasAim &= character.data.currentItem != null;
+        // The bend as this avatar makes it: the twist's share, the gates and the fades are known only here (#346).
+        world.HasBend = true;
+        world.Bend = localDriver.Bend;
         // So is the chosen grip.
         if (character.data.currentItem == null)
             world.GripChoice = 0;
@@ -467,7 +470,7 @@ internal sealed class NetPoseSync
             ? Rig.RigDriver.BodyHeading(character, look)
             : localDriver.PoseHeading;
         local = PoseFrame.ToLocal(world, frame, look, heading);
-        return true;
+        return RemotePoseStream.Plausible(local);
     }
 
     static PosePacket FromAvatarPose(in AvatarPose pose)
@@ -737,6 +740,7 @@ internal sealed class NetPoseSync
             RightAimInGrip = p.RightAimInGrip.U(),
             GripChoice = p.GripChoice,
             PackHand = p.PackHand,
+            Bend = p.HasBend ? p.Bend : null,
         };
 
     /// <summary>

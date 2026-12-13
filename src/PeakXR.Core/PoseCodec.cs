@@ -66,6 +66,13 @@ public struct PosePacket
     public bool HasGaze;
     public Vector2 Gaze;
 
+    /// <summary>Extension bits 5 and 6 (<see cref="PoseCodec.BendSize"/> bytes): how far the sender's own avatar bends now
+    /// (<see cref="BodyLean.ToBend"/>, degrees over its own chest's facing), so a copy bends exactly as the player does (#346).
+    /// Zero is sent too: an upright player is told from a build that says nothing. It is relative to the body, so the
+    /// frame conversions leave it alone.</summary>
+    public bool HasBend;
+    public Vector2 Bend;
+
     public bool HasHead => (Flags & PoseFlags.Head) != 0;
     public bool HasLeftHand => (Flags & PoseFlags.LeftHand) != 0;
     public bool HasRightHand => (Flags & PoseFlags.RightHand) != 0;
@@ -80,7 +87,7 @@ public struct PosePacket
 /// Layout: version (1), flags (1), sequence (2), then only the parts present, in order:
 /// head, left hand, right hand (each: 3 x int16 millimetres + 4-byte smallest-three rotation),
 /// fingers (5 bytes left, 5 bytes right, 0..255): 44 bytes with every part (<see cref="MaxSize"/>). The trailing
-/// extension (aim, grip, pack hand, eye gaze) brings the longest packet to 57 bytes (<see cref="MaxEncodedSize"/>).
+/// extension (aim, grip, pack hand, eye gaze, bend) brings the longest packet to 59 bytes (<see cref="MaxEncodedSize"/>).
 /// </summary>
 /// <remarks>
 /// <see cref="Version"/> stays 1 for the hold bits (<see cref="PoseFlags.ItemInLeftHand"/>,
@@ -111,6 +118,10 @@ public struct PosePacket
 /// each (127ths), after the pack byte. They are sent only while a peer announced <see cref="Handshake.GazeBit"/> and
 /// carry only the clamped head-relative eye direction. A released decoder reads none of it: a gaze-only extension is
 /// three bytes, too short for the aim, and builds that read bits 0 to 2 stop at the pack byte.</para>
+/// <para>Extension byte bits 5 and 6 (<see cref="BendSize"/>): <see cref="PosePacket.Bend"/> x then y, one signed byte each
+/// (<see cref="BendUnit"/> degrees), after the gaze. No handshake bit: every older decoder stops before them and bends its
+/// copy for the head as it always did, and everything above bit 0 together is seven bytes, still too short for the aim.
+/// Bit 7 is the last free one: keep it for a second flags byte.</para>
 /// </remarks>
 public static class PoseCodec
 {
@@ -132,6 +143,15 @@ public static class PoseCodec
     /// <summary>Extension bit 4: <see cref="PosePacket.Gaze"/> y.</summary>
     public const byte GazeYBit = 16;
 
+    /// <summary>Extension bit 5: <see cref="PosePacket.Bend"/> x.</summary>
+    public const byte BendXBit = 32;
+
+    /// <summary>Extension bit 6: <see cref="PosePacket.Bend"/> y.</summary>
+    public const byte BendYBit = 64;
+
+    /// <summary>Degrees per step of a bend byte: 63.5 at most, past <see cref="BodyLean.MaxForwardDeg"/>.</summary>
+    public const float BendUnit = 0.5f;
+
     /// <summary>Trailing bytes the aim offsets take: the extension flags byte and two rotations.</summary>
     public const int AimSize = 1 + AimBytes;
 
@@ -146,8 +166,12 @@ public static class PoseCodec
     /// <summary>Bytes the eye gaze adds after the pack hand: x and y, one byte each.</summary>
     public const int GazeSize = 2;
 
-    /// <summary>Longest packet this build encodes: every part, the aim offsets, the chosen grip, the pack hand and the gaze.</summary>
-    public const int MaxEncodedSize = MaxSize + AimSize + GripSize + PackSize + GazeSize;
+    /// <summary>Bytes the bend adds after the gaze: x and y, one byte each.</summary>
+    public const int BendSize = 2;
+
+    /// <summary>Longest packet this build encodes: every part, the aim offsets, the chosen grip, the pack hand, the gaze and
+    /// the bend.</summary>
+    public const int MaxEncodedSize = MaxSize + AimSize + GripSize + PackSize + GazeSize + BendSize;
 
     /// <summary>Largest packet a receiver accepts: <see cref="MaxSize"/> plus room for trailing extension data.</summary>
     public const int MaxPacketSize = 128;
@@ -161,14 +185,15 @@ public static class PoseCodec
     {
         bool grip = p.GripChoice != 0;
         bool hasPack = p.PackHand != 0;
-        bool ext = p.HasAim || grip || hasPack || p.HasGaze;
+        bool ext = p.HasAim || grip || hasPack || p.HasGaze || p.HasBend;
         int size =
             SizeFor(p.Flags)
             + (ext ? 1 : 0)
             + (p.HasAim ? AimBytes : 0)
             + (grip ? GripSize : 0)
             + (hasPack ? PackSize : 0)
-            + (p.HasGaze ? GazeSize : 0);
+            + (p.HasGaze ? GazeSize : 0)
+            + (p.HasBend ? BendSize : 0);
         if (buffer == null || buffer.Length < size)
             return 0;
 
@@ -194,6 +219,7 @@ public static class PoseCodec
             | (grip ? GripBit : 0)
             | (hasPack ? PackBit : 0)
             | (p.HasGaze ? GazeXBit | GazeYBit : 0)
+            | (p.HasBend ? BendXBit | BendYBit : 0)
         );
         if (p.HasAim)
         {
@@ -210,6 +236,12 @@ public static class PoseCodec
             var g = EyeGaze.Clamp(p.Gaze);
             buffer[o++] = QuantizeGaze(g.X);
             buffer[o++] = QuantizeGaze(g.Y);
+        }
+        if (p.HasBend)
+        {
+            var b = BodyLean.ClampBend(p.Bend);
+            buffer[o++] = unchecked((byte)(sbyte)MathF.Round(b.X / BendUnit));
+            buffer[o++] = unchecked((byte)(sbyte)MathF.Round(b.Y / BendUnit));
         }
         return o;
     }
@@ -283,11 +315,20 @@ public static class PoseCodec
             q++;
         }
         const int gazeBits = GazeXBit | GazeYBit;
+        const int bendBits = BendXBit | BendYBit;
         if ((ext & gazeBits) == gazeBits && length >= q + GazeSize)
         {
             p.HasGaze = true;
             p.Gaze = EyeGaze.Clamp(
                 new Vector2(DequantizeGaze(data[q]), DequantizeGaze(data[q + 1]))
+            );
+        }
+        q += ((ext & GazeXBit) != 0 ? 1 : 0) + ((ext & GazeYBit) != 0 ? 1 : 0);
+        if ((ext & bendBits) == bendBits && length >= q + BendSize)
+        {
+            p.HasBend = true;
+            p.Bend = BodyLean.ClampBend(
+                new Vector2((sbyte)data[q] * BendUnit, (sbyte)data[q + 1] * BendUnit)
             );
         }
     }

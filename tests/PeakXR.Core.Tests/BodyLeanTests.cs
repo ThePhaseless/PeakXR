@@ -78,6 +78,41 @@ public class BodyLeanTests
         Assert.True(MathF.Abs(moved.Z) < 1e-3f, $"rolled sideways to z {moved.Z:0.000}");
         Assert.True(moved.X > 0.25f);
     }
+
+    [Theory]
+    [InlineData(0f, 0f, 0.1f)]
+    [InlineData(75f, 0.08f, -0.03f)]
+    [InlineData(-140f, -0.1f, 0.2f)]
+    public void ABend_SurvivesTheWire_OnABodyFacingElsewhere(float yaw, float right, float ahead)
+    {
+        // The player bends over their own chest; the copy stands at another heading and must bend the same way over its own.
+        var sender = Vector3.Transform(
+            Forward,
+            Quaternion.CreateFromAxisAngle(Up, yaw * UnityQuat.Deg2Rad)
+        );
+        var head = Eye + sender * ahead + Vector3.Cross(Up, sender) * right;
+        var swing = Swing(Eye, head, sender);
+        var bend = BodyLean.ToBend(swing, sender);
+        TestUtil.SameRotation(swing, BodyLean.FromBend(bend, sender), 1.5f);
+
+        var copy = BodyLean.FromBend(bend, Forward);
+        var turned = Vector3.Transform(Up, copy);
+        var own = Vector3.Transform(Up, BodyLean.FromBend(bend, sender));
+        TestUtil.Near(Vector3.Dot(own, sender), Vector3.Dot(turned, Forward), 1e-3f);
+    }
+
+    [Fact]
+    public void ABendForward_IsPositiveX_AndGarbageBendsNothing()
+    {
+        var bend = BodyLean.ToBend(Swing(Eye + new Vector3(0f, 0f, 0.2f)), Forward);
+        Assert.True(bend.X > 5f && MathF.Abs(bend.Y) < 1e-3f, $"got {bend}");
+        Assert.True(Vector3.Transform(Up, BodyLean.FromBend(bend, Forward)).Z > 0.05f);
+        TestUtil.SameRotation(
+            Quaternion.Identity,
+            BodyLean.FromBend(new Vector2(float.NaN, 3f), Forward)
+        );
+        Assert.Equal(Vector2.Zero, BodyLean.ToBend(Swing(Eye + new Vector3(0f, 0f, 0.2f)), Up));
+    }
 }
 
 public class BodyLeanTryTests

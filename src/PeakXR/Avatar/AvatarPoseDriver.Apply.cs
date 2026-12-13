@@ -615,6 +615,7 @@ public partial class AvatarPoseDriver
             // Vanilla animation takes the whole body back (the arms snap back too), so the lean ends with it.
             EyeLeanShift = Vector3.zero;
             UnleanedEye = null;
+            Bend = default;
             ShiftLegs(Vector3.zero);
             leanWeight = 0f;
             torsoTwist = 0f;
@@ -780,6 +781,9 @@ public partial class AvatarPoseDriver
     /// (<c>currentClimbHandle</c>, set by <c>StartHang</c>), gliding, a full-body emote, the setting, the head below
     /// the pivot, for the local player an uncalibrated eye (rig.camera samples the unleaned eyes first), and for a copy
     /// its synced move input ("walking"; the local lean fades through rig.camera's walk fade instead).
+    /// <para>A copy whose player sends its bend (<see cref="AvatarPose.Bend"/>) judges none of that: it bends as the player's
+    /// avatar does, over its own facing. Judged here from the sent head, the copy missed the twist's lean (12 degrees in a
+    /// held turn) and bent up to 18 degrees for another idle's eyes (#346). Only this viewer's own setting still closes it.</para>
     /// </summary>
     private bool ApplyLean(float w)
     {
@@ -792,6 +796,7 @@ public partial class AvatarPoseDriver
             ) * LegShiftNow;
         EyeLeanShift = Vector3.zero;
         LeanDegrees = 0f;
+        Bend = default;
         LeanAimGap = 0f;
         LeanShoulderShift = Vector3.zero;
         // Until the bend below takes some of it: a closed lean leaves the whole swing.
@@ -799,7 +804,8 @@ public partial class AvatarPoseDriver
         ShiftLegs(Vector3.zero);
         UnleanedEye = null;
         headOffBody = Vector3.zero;
-        if (spine == null || torso == null || head == null || !haveEyeInHead)
+        var sent = Owner.IsLocal ? null : Pose.Bend;
+        if (spine == null || torso == null || head == null || (!haveEyeInHead && sent == null))
         {
             LeanGate =
                 head == null || torso == null ? "no head or torso bodypart" : "eyes not learned";
@@ -838,9 +844,19 @@ public partial class AvatarPoseDriver
         // A still head bends nothing (BodyLean.WantDeadband), or the hip's own sway feeds back (MP run 9); the aim goes
         // past the hip that the last tick's leg shift took back (#293).
         var aim = BodyLean.Aim((target - eye).N(), legShiftBefore.N(), Vector3.up.N());
-        LeanGate = ClosedGate(c, w, forward);
+        LeanGate =
+            sent == null ? ClosedGate(c, w, forward)
+            : AvatarConfig.Instance.BodyLean ? null
+            : "setting off";
         bool allowed = false;
-        if (
+        if (sent is { } own)
+        {
+            // Already eased by the sender, so no fade of its own.
+            lastSwing = BodyLean.FromBend(own, forward.N()).U();
+            allowed = LeanGate == null;
+            leanWeight = allowed ? 1f : 0f;
+        }
+        else if (
             LeanGate == null
             // Solved for the head joint: the head keeps its world rotation below, so the eyes move only as it does.
             && BodyLean.TrySwingHeld(
@@ -890,6 +906,7 @@ public partial class AvatarPoseDriver
         TwistSwingLeft = twistSwing + twistKept * amount;
         LeanShoulderShift = ShoulderMid() - shoulders;
         LeanDegrees = Quaternion.Angle(Quaternion.identity, q);
+        Bend = BodyLean.ToBend(q.N(), forward.N());
         TraceLean(target - eye, forward);
         return true;
     }
@@ -941,6 +958,10 @@ public partial class AvatarPoseDriver
     /// <summary>Degrees of spine bend applied this tick (weighted), and how far it moved the animated shoulders
     /// (world metres). Read by the self-test, which compares them with what the ragdoll does.</summary>
     internal float LeanDegrees { get; private set; }
+
+    /// <summary>The bend applied this tick over the chest's facing (<see cref="BodyLean.ToBend"/>), zero while upright. net.pose
+    /// sends the local one, so friends' copies bend the same way.</summary>
+    internal System.Numerics.Vector2 Bend { get; private set; }
 
     /// <summary>How far (level world metres) this tick's full swing stopped short of its aim: 0 within the bend
     /// limits, the stopped part where the elliptic cone or the reach held it. Read by the self-test (vr.45-reach),

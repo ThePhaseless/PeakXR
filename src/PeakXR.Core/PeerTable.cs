@@ -241,9 +241,10 @@ public sealed class RemotePoseStream
     /// <summary>
     /// Event 151 is not ours alone (any mod on a VR peer may raise it), so beyond the codec's version byte and minimum
     /// length a pose must carry <see cref="PoseFlags.VrActive"/> (every sender sets it), fit in
-    /// <see cref="PoseCodec.MaxPacketSize"/> and keep head and hands near the hip.
+    /// <see cref="PoseCodec.MaxPacketSize"/> and keep head and hands near the hip. The sender asks too: the few poses built
+    /// while a warp carries its body off would only be dropped by every peer, with a warning that blames another mod.
     /// </summary>
-    static bool Plausible(in PosePacket p)
+    public static bool Plausible(in PosePacket p)
     {
         if (!p.VrActive)
             return false;

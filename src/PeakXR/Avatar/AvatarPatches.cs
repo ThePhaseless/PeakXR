@@ -51,6 +51,13 @@ internal static class AvatarPatches
     /// <summary><c>Bodypart.character</c> (Bodypart.cs:15, private): whose ragdoll a part belongs to.</summary>
     private static AccessTools.FieldRef<Bodypart, Character> partCharacter;
 
+    /// <summary>CharacterAnimations._idle (CharacterAnimations.cs:27, private; set at :458), the idle pose. Read by
+    /// <see cref="AvatarPoseDriver"/>'s own-idle hold, which sets <c>holdingItemIdleIndex</c> to it, and by the eye
+    /// sample's trace line (#123: the first eye sample reads 0.21 m or 0.113 m between runs). Resolved here and not in
+    /// rig.camera, which a flat client does not install: there a VR friend's copy kept the game's item idle and bent 10
+    /// to 18 degrees for it (#346).</summary>
+    internal static AccessTools.FieldRef<CharacterAnimations, int> AnimIdle;
+
     public static void Resolve()
     {
         partCharacter = GameMember.Field<Bodypart, Character>("character");
@@ -79,6 +86,15 @@ internal static class AvatarPatches
             "Toggle",
             new[] { typeof(bool) }
         );
+        // A rename must not roll the body back: the trace drops its field, and the item-idle hold logs once and stays off.
+        try
+        {
+            AnimIdle = GameMember.Field<CharacterAnimations, int>("_idle");
+        }
+        catch (System.MissingFieldException)
+        {
+            AnimIdle = null;
+        }
     }
 
     /// <summary>Whether <paramref name="hide"/> shows the whole body, head included (HideTheBody.isShowing,
