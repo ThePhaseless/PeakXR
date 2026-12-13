@@ -70,7 +70,7 @@ internal sealed partial class SelfTestRunner
         var restore = bodyRestore;
         bodyRestore = null;
         restore?.Invoke();
-        SandboxActions.WarpToSpawn();
+        WarpToSpawn(c);
         yield return Wait(2f);
     }
 

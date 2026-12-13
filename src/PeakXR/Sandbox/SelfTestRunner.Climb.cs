@@ -220,6 +220,19 @@ internal sealed partial class SelfTestRunner
         return stand + Vector3.up * standLift;
     }
 
+    /// <summary>Back to the spawn, standing on the ground under it. The game's own command (<c>Character.WarpToSpawn</c>,
+    /// Character.cs:2338) puts the centre on the spawn point, 0.11 m over the beach's sand: 295 of 432 logged warps read
+    /// the hip 0.8 m low, and 49 of them for about a second before physics threw the body out of the ground. vr.54 judged
+    /// one of those throws as its own.</summary>
+    static void WarpToSpawn(Character c)
+    {
+        if (c != null && SpawnPoint.allSpawnPoints.Count > 0)
+            SandboxActions.Warp(
+                c,
+                CentreOver(c, StandUnder(SpawnPoint.allSpawnPoints[0].transform.position))
+            );
+    }
+
     /// <summary>The centre's height over the feet, less the stand's 0.1 m, last read with the body standing
     /// (<see cref="CentreOver"/>). A body mid-fall, lying after a fall or over no ground reads near zero: a warp with
     /// that lift sank the centre into the vine test ledge, the body fell through and settled 12-14 m off (#142).
@@ -1885,7 +1898,7 @@ internal sealed partial class SelfTestRunner
         Script(false).StickTouch = false;
         if (!FaceOpenGround(c, rig))
         {
-            SandboxActions.WarpToSpawn();
+            WarpToSpawn(c);
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1.5f);
@@ -5829,7 +5842,7 @@ internal sealed partial class SelfTestRunner
         var d = c.data;
         if (d.isRopeClimbing || d.isVineClimbing || d.currentClimbHandle != null || d.isClimbing)
             c.refs.climbing.StopAnyClimbing();
-        SandboxActions.WarpToSpawn();
+        WarpToSpawn(c);
         yield return Wait(2f);
         // A body still falling from a vine or rope warp fails the next step's settle (run 33's vr.43b).
         yield return WaitFor(() => c.data.isGrounded, 3f);
