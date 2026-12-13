@@ -231,7 +231,13 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
 
-        yield return InsertCard(cardLeft);
+        // Bending to the counter, as vr.653: from one of the kiosk's sides at world scale 1.10 the slot is 1.04-1.11 m
+        // from a standing eye (b63, b64).
+        yield return Sampled(InsertCard(cardLeft), StoopWithCard);
+        if (cardMiss == null && headDrop > KioskStoopMost)
+            cardMiss = F(
+                $"the head {headDrop:0.00} m down, past a bend to a counter ({KioskStoopMost:0.00} m)"
+            );
         if (cardMiss != null)
         {
             Fail("inserting the card: " + cardMiss);

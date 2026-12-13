@@ -3915,6 +3915,10 @@ internal sealed partial class SelfTestRunner
         HeadFrame(out var at, out var ahead, out _);
         SetHand(true, at - ahead * 0.1f + Vector3.down * 0.4f);
         SetHand(false, at - ahead * 0.1f + Vector3.down * 0.4f);
+        // The turn comes before the warp, as vr.580's: it pivots about the eyes, and after the warp it left the eye 0.9 m
+        // from the gate's face, the hand past a player's reach at world scale 1.10 (b64). The stand is on the line from
+        // here to the gate, so the heading holds there; what is left to turn after the warp is small.
+        yield return TurnToward(gate.center, "portal from afar");
         yield return WarpTo(stand);
         yield return TurnToward(gate.center, "portal");
         bool left = !VRInput.LeftHanded;
