@@ -5,6 +5,8 @@
 #   build                  build Monado with the rig's patch into the rig folder (once; podman, about 6 minutes)
 #   setup N DIST           (re)make instance N with the packaged build in DIST (<worktree>/dist)
 #   run N NAME MAX [args]  one game run: start Monado, launch, wait for the self-test's end or MAX seconds, collect
+#   shards K LOG           split the steps of a full run's PeakXR-selftest.log into K lists of equal time, one per line,
+#                          each for -peakxr-selftest-only: K instances then do a full run's steps in a K-th of the time
 #   stop N                 stop instance N (its own processes only)
 #   status                 what runs, with CPU, RAM and VRAM
 #   remove [N]             delete instance N, or the whole rig folder
@@ -210,6 +212,15 @@ cmd__inner() {
     kill %1 %2 2>/dev/null || true
 }
 
+cmd_shards() {
+    [[ ${1:-} =~ ^[1-9]$ && -f ${2:-} ]] || die "usage: shards K LOG"
+    # Steps that only run when named stay out, as in a full run.
+    sed -nE '/runs only when chosen by name/d; s/^(.+) (PASS|FAIL|SKIP)( \(partial\))? ([0-9.]+)s( .*)?$/\4\t\1/p' "$2" |
+        awk -F'\t' -v k="$1" '{ t[NR] = $1; id[NR] = $2; all += $1 }
+            END { for (i = 1; i <= NR; i++) { s = int(at / all * k); line[s] = line[s] (line[s] == "" ? "" : ",") id[i]; at += t[i] }
+                  for (s = 0; s < k; s++) print line[s] }'
+}
+
 cmd_stop() {
     instance "${1:-}"
     systemctl --user stop "$UNIT.scope" 2>/dev/null || true
@@ -242,6 +253,6 @@ cmd_remove() {
 }
 
 case "${1:-}" in
-build | setup | run | stop | status | remove | _inner) c=$1; shift; "cmd_$c" "$@" ;;
+build | setup | run | shards | stop | status | remove | _inner) c=$1; shift; "cmd_$c" "$@" ;;
 *) sed -n '2,/^set -/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac
