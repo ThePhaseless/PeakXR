@@ -133,6 +133,11 @@ internal sealed partial class SelfTestRunner
         /// <summary><see cref="HipThrow.Speed"/>'s largest over the same frames: what is judged.</summary>
         public float HandBackThrow;
 
+        /// <summary>The hip's velocity at that largest speed, to the right, up and forward of the look, and the seconds
+        /// after the weld it came (#300).</summary>
+        public Vector3 HandBackVelocity;
+        public float HandBackAt;
+
         /// <summary>The hip's highest point over the same frames, and its stand on the last frame before ignition
         /// (world metres).</summary>
         public float HandBackTop;
@@ -479,7 +484,7 @@ internal sealed partial class SelfTestRunner
 
     static string RocketFlightNote(string name, RocketFlightRead r) =>
         F(
-            $"{name}: heading {r.Heading:0} deg, {r.SeatOff:0.00} m off the hold before the wear, re-seated {r.Reseated}, lean at the light {r.LightBend:0} deg, fuse tilt {r.FuseTiltMin:0.0}-{r.FuseTiltMax:0.0} deg (max {r.FuseTiltAt:0.0} s after the light), ride stick max {r.RideMove:0.00} at {r.RideMoveAt:0.0} s after the light, arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back ({r.HandBackThrow:0.0} without the ride's stand-up, at most {(r.HandBackHip >= 0f ? r.HandBackTop - r.HipStand : 0f):0.00} m over its stand), hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg (pitch {r.EarlyPitch:0} roll {r.EarlyRoll:0}) rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
+            $"{name}: heading {r.Heading:0} deg, {r.SeatOff:0.00} m off the hold before the wear, re-seated {r.Reseated}, lean at the light {r.LightBend:0} deg, fuse tilt {r.FuseTiltMin:0.0}-{r.FuseTiltMax:0.0} deg (max {r.FuseTiltAt:0.0} s after the light), ride stick max {r.RideMove:0.00} at {r.RideMoveAt:0.0} s after the light, arm weight after the light {r.Arm:0.00}, item gap {r.Gap:0.00}, at ignition hand {r.Hand:0.00} item {r.Item:0.00} m off the torso, item {r.HoldOff:0.00} m off the game's hold, torso yaw {r.Yaw:0} deg off the look, joints ours {r.Ours} game R {r.GameR} L {r.GameL}, hands {r.GripR:0.00}/{r.GripL:0.00} m off the game's grips, hip {r.HandBackHip:0.0} m/s after the hand-back ({r.HandBackThrow:0.0} without the ride's stand-up, going {r.HandBackVelocity:0.0} right, up, forward {r.HandBackAt:0.00} s after the weld, at most {(r.HandBackHip >= 0f ? r.HandBackTop - r.HipStand : 0f):0.00} m over its stand), hold back {r.Back:0.0} s after landing; first {RocketFlightEarly:0} s tilt {r.EarlyTilt:0} deg (pitch {r.EarlyPitch:0} roll {r.EarlyRoll:0}) rise {r.EarlyRise:0.0} m; flight tilt {r.Tilt:0} deg rise {r.Rise:0.0} m"
         );
 
     /// <summary>
@@ -737,7 +742,17 @@ internal sealed partial class SelfTestRunner
                 {
                     var v = hip.linearVelocity;
                     r.HandBackHip = Mathf.Max(r.HandBackHip, v.magnitude);
-                    r.HandBackThrow = Mathf.Max(r.HandBackThrow, HipThrow.Speed(v.N()));
+                    float thrown = HipThrow.Speed(v.N());
+                    if (thrown > r.HandBackThrow)
+                    {
+                        r.HandBackThrow = thrown;
+                        r.HandBackVelocity = new Vector3(
+                            Vector3.Dot(v, lookRight),
+                            v.y,
+                            Vector3.Dot(v, lookFwd)
+                        );
+                        r.HandBackAt = Now - backAt;
+                    }
                     r.HandBackTop = Mathf.Max(r.HandBackTop, r.HipStand);
                 }
             }
