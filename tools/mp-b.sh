@@ -417,6 +417,14 @@ cmd_start() {
             fails="$(asb awk -v s="$since" -v a="AppID $APP," 'substr($0, 1, 21) >= s && index($0, a) &&
                 /LaunchApp failed with AppError_/ { n++ } END { print n + 0 }' \
                 "$B_HOME/.local/share/Steam/logs/console_log.txt" 2>/dev/null)" || fails=0
+            # Steam asks whether to end the session B's account has on another device, and starts nothing until answered.
+            # Nobody here may answer that, and a re-send does not help: it read as a dropped launch (b64).
+            # shellcheck disable=SC2016 # awk's own fields
+            if [[ $(asb awk -v s="$since" 'substr($0, 1, 21) >= s && /waiting for user response to KickingOtherSession/ { n++ }
+                END { print n + 0 }' "$B_HOME/.local/share/Steam/logs/console_log.txt" 2>/dev/null) == [1-9]* ]]; then
+                ended="failure: B's account is in a game on another device (KickingOtherSession); that session is left alone"
+                break
+            fi
             why=""
             if ((fails > handled)); then
                 why="LaunchApp failed with AppError_ in console_log.txt"
