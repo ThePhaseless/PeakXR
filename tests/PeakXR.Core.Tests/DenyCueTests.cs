@@ -4,6 +4,21 @@ public class DenyCueTests
 {
     static readonly Vector3 Eye = new(0f, 1.6f, 0f);
 
+    [Theory]
+    [InlineData(0f, 0f)]
+    [InlineData(2.5f, 2.5f)]
+    [InlineData(CueLayout.MaxSoundDistance, CueLayout.MaxSoundDistance)]
+    // A refused ping at the sky: 30 m away, past the 25 m where the game plays nothing.
+    [InlineData(30f, CueLayout.MaxSoundDistance)]
+    public void SoundSpot_KeepsANearSpot_AndPullsAFarOneCloser(float away, float heard)
+    {
+        var ears = new Vector3(10f, 400f, -20f);
+        var direction = Vector3.Normalize(new Vector3(1f, 2f, -2f));
+        var at = CueLayout.SoundSpot(ears + direction * away, ears);
+        Assert.Equal(heard, Vector3.Distance(at, ears), 3);
+        Assert.True(Vector3.Distance(at, ears + direction * heard) < 1e-3f);
+    }
+
     [Fact]
     public void Fade_StaysFullWhileTheAttemptIsHeld_ThenFadesFromRelease()
     {

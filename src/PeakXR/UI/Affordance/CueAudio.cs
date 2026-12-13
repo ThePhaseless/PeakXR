@@ -1,5 +1,6 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.VR;
 using UnityEngine;
 
 namespace PeakXR.UI.Affordances;
@@ -9,15 +10,17 @@ namespace PeakXR.UI.Affordances;
 /// with a clip synthesised once (<see cref="CueTones"/>), played by <c>SFX_Player.PlaySFX</c> (SFX_Player.cs:83),
 /// which pools its sources, routes them to its default mixer group (so the game's SFX volume applies) and plays them
 /// 3D at the spot. Quiet, no pitch or volume randomness, a short range, and the instance cooldown on top of the
-/// service's own rate limit. Where the game has no SFX player or main camera (menus, loading), a small pool of our
-/// own sources plays the same clip instead, with no mixer group (so it never touches the game's mixer state), so a
-/// cue is never silent.
+/// service's own rate limit. Where the game has no SFX player or live main camera (menus, loading, a cutscene), a small
+/// pool of our own sources plays the same clip instead, with no mixer group (so it never touches the game's mixer
+/// state). A far spot sounds closer (<see cref="CueLayout.SoundSpot"/>), so a cue is never silent: only a second
+/// request within the cooldown plays nothing, under the same note still ringing.
 /// </summary>
 internal static class CueAudio
 {
     private const int Rate = 44100;
     private const int Count = (int)CueSound.Danger + 1;
     private const int FallbackSources = 4;
+    private const string NoClip = "no clip";
     private static readonly SFX_Instance[] Instances = new SFX_Instance[Count];
     private static readonly AudioClip[] Clips = new AudioClip[Count];
     private static readonly AudioSource[] Fallback = new AudioSource[FallbackSources];
@@ -36,39 +39,63 @@ internal static class CueAudio
     /// <summary><c>UI.CueVolume</c>: 1 before ui.affordance binds it.</summary>
     private static float CueVolume => AffordanceFeature.CueVolume?.Value ?? 1f;
 
-    /// <summary>Plays the cue; false only when neither path could play it (clips failed to build).</summary>
+    /// <summary>Plays the cue; false when this request played nothing: the same note began under the cooldown ago, or
+    /// the clips failed to build.</summary>
     public static bool Play(CueSound sound, Vector3 position, float volume)
     {
-        bool played = TryPlay(sound, position, volume);
-        CueLog.Capture.Sound(sound, position.N(), played, Time.unscaledTime);
-        return played;
+        // The listener sits on the game's camera while that is live, else on the rig (RigDriver.SetFallback).
+        var main = MainCamera.instance;
+        bool live = main != null && main.gameObject.activeInHierarchy;
+        var ears =
+            live ? main.transform
+            : VRRig.Instance != null ? VRRig.Instance.Head
+            : null;
+        float distance = ears != null ? Vector3.Distance(ears.position, position) : 0f;
+        var heard =
+            ears != null ? CueLayout.SoundSpot(position.N(), ears.position.N()).U() : position;
+        string miss = TryPlay(sound, heard, volume, live);
+        CueLog.Capture.Sound(sound, position.N(), miss, Time.unscaledTime);
+        Interact.PulseTrace.Sound(sound, position, distance, LastVolume, LastWasFallback, miss);
+        return miss == null;
     }
 
-    private static bool TryPlay(CueSound sound, Vector3 position, float volume)
+    /// <summary>Null when the note started, else why not.</summary>
+    private static string TryPlay(CueSound sound, Vector3 position, float volume, bool live)
     {
         if (failed || (int)sound >= Count)
-            return false;
+            return NoClip;
         var player = SFX_Player.instance;
-        // PlaySFX reads MainCamera for its range check (SFX_Player.cs:95).
-        if (!ForceFallback && player != null && MainCamera.instance != null)
+        // PlaySFX measures its range from MainCamera (SFX_Player.cs:97), which a cutscene leaves behind, switched off.
+        if (!ForceFallback && player != null && live)
         {
             var sfx = Instance(sound);
             if (sfx == null)
-                return false;
+                return NoClip;
             LastVolume = CueTones.Volume(volume, CueVolume);
-            // PlaySFX plays settings.volume times the multiplier (SFX_Player.cs:131).
-            player.PlaySFX(sfx, position, null, null, LastVolume / CueTones.BaseVolume);
             LastWasFallback = false;
-            return true;
+            // PlaySFX plays settings.volume times the multiplier (SFX_Player.cs:133).
+            var handle = player.PlaySFX(
+                sfx,
+                position,
+                null,
+                null,
+                LastVolume / CueTones.BaseVolume
+            );
+            // Null for no clip, the cooldown or the range (SFX_Player.cs:85-100); Play has ruled out the other two.
+            if (handle == null)
+                return "cooldown";
+            // The note starts inside the call (:107, :145), and gives its handle a source only then.
+            if (handle.source != null)
+                return null;
         }
         return PlayFallback(sound, position, volume);
     }
 
-    private static bool PlayFallback(CueSound sound, Vector3 position, float volume)
+    private static string PlayFallback(CueSound sound, Vector3 position, float volume)
     {
         var clip = Clip(sound);
         if (clip == null)
-            return false;
+            return NoClip;
         var source = Fallback[nextFallback];
         if (source == null)
         {
@@ -92,7 +119,7 @@ internal static class CueAudio
         source.volume = LastVolume = CueTones.Volume(volume, CueVolume);
         source.Play();
         LastWasFallback = true;
-        return true;
+        return null;
     }
 
     /// <summary>Builds every clip and SFX instance up front (VR start), so the first cue never stalls a frame.</summary>

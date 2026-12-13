@@ -384,6 +384,19 @@ public static class CueLayout
     /// <summary>Nearest a cue sits to the eye: a comfortable focus distance.</summary>
     public const float MinEyeDistance = 0.35f;
 
+    /// <summary>Farthest a cue sounds from the ears, metres: the game's own reach. Its sources fade as 1/distance from
+    /// 1 m and play nothing past the cue's 25 m range (SFX_Player.cs:97).</summary>
+    public const float MaxSoundDistance = 4f;
+
+    /// <summary>Where a cue about <paramref name="spot"/> sounds: there, or in that direction at
+    /// <see cref="MaxSoundDistance"/> when it is farther (a ping refused at the sky, 30 m away).</summary>
+    public static Vector3 SoundSpot(Vector3 spot, Vector3 ears)
+    {
+        var to = spot - ears;
+        float d = to.Length();
+        return d > MaxSoundDistance ? ears + to * (MaxSoundDistance / d) : spot;
+    }
+
     /// <summary>Where a cue about the hand goes: above it, a little toward the eye, never closer than
     /// <see cref="MinEyeDistance"/>.</summary>
     public static Vector3 HandAnchor(Vector3 hand, Vector3 eye)

@@ -201,7 +201,7 @@ internal static class PulseTrace
 
     /// <summary>The run's pulse log, one JSON line per pulse handed to the runtime, per pulse
     /// <c>Interaction.Haptics</c> off withheld and per cue a step judged, for <c>tools/haptics-check.py</c> to compare
-    /// with the runtime's own haptic events (#327). Null outside a VR self-test.</summary>
+    /// with the runtime's own haptic events, and one per cue sound (#327). Null outside a VR self-test.</summary>
     internal static TextWriter Out { get; set; }
 
     /// <summary>The running step, or the last one between steps.</summary>
@@ -242,6 +242,34 @@ internal static class PulseTrace
     {
         if (Out != null)
             Write(Line("judged", left, Unix).Num("at", at).Str("cue", cue));
+    }
+
+    /// <summary>A cue sound was asked for at <paramref name="position"/>, <paramref name="distance"/> from the ears;
+    /// <paramref name="miss"/> says why it did not play, null when it did.</summary>
+    internal static void Sound<T>(
+        T cue,
+        Vector3 position,
+        float distance,
+        float volume,
+        bool fallback,
+        string miss
+    )
+        where T : struct, Enum
+    {
+        if (Out != null)
+            Write(
+                new JsonLine()
+                    .Str("kind", "sound")
+                    .Str("step", Step)
+                    .Str("cue", cue.ToString())
+                    .Num("unix", Unix)
+                    .Num("at", Time.unscaledTime)
+                    .Vec("pos", position.x, position.y, position.z)
+                    .Num("dist", distance)
+                    .Num("vol", volume)
+                    .Bool("fallback", fallback)
+                    .Str("miss", miss)
+            );
     }
 
     private static JsonLine Line(string kind, bool left, double unix) =>

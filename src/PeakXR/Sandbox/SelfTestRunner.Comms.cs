@@ -721,7 +721,7 @@ internal sealed partial class SelfTestRunner
                 Fail(
                     $"push-to-talk pressed but the mic did not send (transmitting {voice.transmitting})"
                 );
-            else if (click.At < mark || !click.Played)
+            else if (click.At < mark)
                 Fail("no radio click as the mic opened");
             else if (glyph != MicGlyph.Open)
                 Fail($"mic icon shows {glyph}, not Open");
@@ -956,7 +956,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             var click = CueLog.Capture.LastSound(CueSound.Transmit);
-            if (click.At < mark || !click.Played)
+            if (click.At < mark)
                 Fail("no radio click as the mic opened");
             else if (VoiceRuntime.GlyphShown != MicGlyph.Open)
                 Fail($"mic icon shows {VoiceRuntime.GlyphShown}, not Open");

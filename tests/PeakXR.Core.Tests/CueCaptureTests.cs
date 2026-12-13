@@ -9,7 +9,7 @@ public class CueCaptureTests
     {
         c.Reason(left, reason, notice: false, t);
         c.Ring(left, reason, DenyGlyph.For(reason), Spot, CueLayout.DenyDegrees, tint: false, t);
-        c.Sound(CueSound.Refused, Spot, played: true, t);
+        c.Sound(CueSound.Refused, Spot, miss: null, t);
         c.Pulse(left, 0.6f, 0.05f, delivered: true, t + 0.01f);
     }
 
@@ -45,7 +45,7 @@ public class CueCaptureTests
         if (missing != "ring")
             c.Ring(false, DenyReason.CantUse, CueGlyph.Slash, Spot, 5f, false, t);
         if (missing != "sound")
-            c.Sound(CueSound.Refused, Spot, true, t);
+            c.Sound(CueSound.Refused, Spot, null, t);
         if (missing != "haptic")
             c.Pulse(false, 0.5f, 0.04f, true, t);
         Assert.False(c.Fired(false, DenyReason.CantUse, 9f, out var why));
@@ -76,7 +76,7 @@ public class CueCaptureTests
     {
         var c = new CueCapture();
         Refuse(c, true, DenyReason.OutOfReach, 10f);
-        c.Sound(CueSound.WouldWork, Vector3.Zero, true, 10.15f);
+        c.Sound(CueSound.WouldWork, Vector3.Zero, null, 10.15f);
         Assert.True(c.Fired(true, DenyReason.OutOfReach, 9f, out var why), why);
     }
 
@@ -87,10 +87,10 @@ public class CueCaptureTests
         c.Reason(true, DenyReason.Stowed, notice: true, 10f);
         c.Ring(true, DenyReason.Stowed, CueGlyph.Pin, Spot, 5f, false, 10f);
         c.Pulse(true, 0.25f, 0.04f, true, 10f);
-        c.Sound(CueSound.Refused, Spot, true, 10f);
+        c.Sound(CueSound.Refused, Spot, null, 10f);
         Assert.False(c.Fired(true, DenyReason.Stowed, 9f, out var why));
         Assert.Contains("no sound", why);
-        c.Sound(CueSound.Notice, Spot, true, 10f);
+        c.Sound(CueSound.Notice, Spot, null, 10f);
         Assert.True(c.Fired(true, DenyReason.Stowed, 9f, out why), why);
     }
 
@@ -154,10 +154,12 @@ public class CueCaptureTests
     public void UnplayedSound_TooSmallRing_UndeliveredPulse_Fail()
     {
         var c = new CueCapture();
-        Refuse(c, true, DenyReason.NoWall, 10f);
-        c.Sound(CueSound.Refused, Spot, played: false, 10f);
+        c.Reason(true, DenyReason.NoWall, notice: false, 10f);
+        c.Ring(true, DenyReason.NoWall, CueGlyph.Slash, Spot, CueLayout.DenyDegrees, false, 10f);
+        c.Sound(CueSound.Refused, Spot, miss: "cooldown", 10f);
+        c.Pulse(true, 0.6f, 0.05f, delivered: true, 10f);
         Assert.False(c.Fired(true, DenyReason.NoWall, 9f, out var why));
-        Assert.Contains("not played", why);
+        Assert.Contains("not played: cooldown", why);
 
         Refuse(c, true, DenyReason.NoWall, 11f);
         c.Ring(
@@ -206,7 +208,7 @@ public class CueCaptureTests
     {
         var c = new CueCapture();
         // Sounds have no hand; a hover cue elsewhere plays one.
-        c.Sound(CueSound.Refused, Spot, true, 10f);
+        c.Sound(CueSound.Refused, Spot, null, 10f);
         c.Reason(false, DenyReason.CantUse, false, 10f);
         c.Ring(false, DenyReason.CantUse, CueGlyph.Slash, Spot, 5f, false, 10f);
         c.Pulse(false, 0.5f, 0.04f, true, 10f);
@@ -259,7 +261,7 @@ public class CueCaptureTests
         Assert.True(c.Quiet(true, 9f, out _));
         c.Reason(true, DenyReason.NoWall, false, 10f);
         c.Ring(true, DenyReason.NoWall, CueGlyph.Slash, Spot, 5f, false, 10f);
-        c.Sound(CueSound.Refused, Spot, true, 10f);
+        c.Sound(CueSound.Refused, Spot, null, 10f);
         Assert.False(c.Fired(true, DenyReason.NoWall, 9f, out var why));
         Assert.Contains("no haptic", why);
     }
@@ -267,7 +269,6 @@ public class CueCaptureTests
     [Theory]
     [InlineData(CueFeel.Progress)]
     [InlineData(CueFeel.Contact)]
-    [InlineData(CueFeel.Cancel)]
     [InlineData(CueFeel.EndStop)]
     [InlineData(CueFeel.Danger)]
     [InlineData(CueFeel.StepWarn)]
@@ -301,23 +302,42 @@ public class CueCaptureTests
     }
 
     [Fact]
-    public void Cancel_IsSoundOnly_ButTheRecordCountsAsFelt()
+    public void Cancel_IsSoundOnly_FeltOnlyWhenItsSoundPlayed()
     {
-        // Affordance.Cancel sends no pulse: it records amplitude 0, delivered, so the cue reads as emitted.
+        // Affordance.Cancel sends no pulse: it records amplitude 0 on the hand, and the click carries the cue.
         var c = new CueCapture();
         c.Feel(false, CueFeel.Cancel, 0f, delivered: true, muted: false, 10f);
-        Assert.True(c.Felt(false, CueFeel.Cancel, 9f, out var why), why);
+        Assert.False(c.Felt(false, CueFeel.Cancel, 9f, out var why));
+        Assert.Contains("no sound (Cancel)", why);
+        c.Sound(CueSound.Cancel, Spot, miss: "no clip", 10f);
+        Assert.False(c.Felt(false, CueFeel.Cancel, 9f, out why));
+        Assert.Contains("sound Cancel not played: no clip", why);
+        c.Sound(CueSound.Cancel, Spot, miss: null, 10f);
+        Assert.True(c.Felt(false, CueFeel.Cancel, 9f, out why), why);
+        Assert.False(c.Felt(true, CueFeel.Cancel, 9f, out _));
         Assert.Equal(0f, c.Hand(false).FeelAmplitude[(int)CueFeel.Cancel]);
     }
 
     [Fact]
-    public void NewSounds_AreRecorded()
+    public void NewSounds_AreRecordedOnlyWhenPlayed()
     {
         var c = new CueCapture();
-        c.Sound(CueSound.Transmit, Spot, true, 10f);
-        c.Sound(CueSound.Cancel, Spot, false, 11f);
+        c.Sound(CueSound.Transmit, Spot, null, 10f);
+        c.Sound(CueSound.Cancel, Spot, "cooldown", 11f);
         Assert.Equal(10f, c.LastSound(CueSound.Transmit).At);
-        Assert.False(c.LastSound(CueSound.Cancel).Played);
+        Assert.Equal(float.NegativeInfinity, c.LastSound(CueSound.Cancel).At);
+    }
+
+    [Fact]
+    public void SoundDroppedByTheCooldown_KeepsTheOneThatPlayed()
+    {
+        // Both hands refused within the cooldown: the player hears one note, and it carries both cues.
+        var c = new CueCapture();
+        Refuse(c, true, DenyReason.NoWall, 10f);
+        c.Sound(CueSound.Refused, Vector3.Zero, miss: "cooldown", 10.05f);
+        Assert.True(c.Fired(true, DenyReason.NoWall, 9f, out var why), why);
+        Assert.Equal(10f, c.LastSound(CueSound.Refused).At);
+        Assert.Equal(Spot, c.LastSound(CueSound.Refused).Position);
     }
 
     [Fact]

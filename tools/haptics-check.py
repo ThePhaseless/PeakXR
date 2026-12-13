@@ -6,10 +6,10 @@
   tools/haptics-check.py --self-check
 
 The game logs every pulse it hands to the runtime ("sent"), every one it withholds because Interaction.Haptics is off
-("muted") and every cue a step passed on PeakXR's own record ("judged"). HAPTICS holds what the runtime played. Each
-runtime event answers for one sent pulse: same hand, at most WINDOW seconds later (0.25), and where there is a choice
-the one with the sent strength and length. One driver session records every launch made in it, so events from before the
-run's first line or after its last are left out.
+("muted") and every cue a step passed on PeakXR's own record ("judged"); its "sound" lines are not read here. HAPTICS
+holds what the runtime played. Each runtime event answers for one sent pulse: same hand, at most WINDOW seconds later
+(0.25), and where there is a choice the one with the sent strength and length. One driver session records every launch
+made in it, so events from before the run's first line or after its last are left out.
 
 Prints FAIL <step> for a cue or refusal pulse with no event, for a judged cue that was never sent, and for an event on
 a muted hand. Background feel (Environment, Ambient) is only counted: no step judges it, and a rumble's overlapping
@@ -140,6 +140,7 @@ def self_check():
     triple = [5, 5.07, 5.14]
     log = [sent(t, "vr.1") for t in triple] + [judged(5.07, "vr.1"), sent(5.1, "vr.1", 0.1, 0.2, "Environment")]
     log += [sent(9, "vr.2", 0.2, 0.025, "Cue"), judged(9, "vr.2"), muted(20, "vr.3")]
+    log += [{"kind": "sound", "step": "vr.1", "cue": "Refused", "unix": t0 + 5, "at": 5, "miss": None}]
     played = [event(t) for t in triple] + [event(5.1, 0.1, 0.2), event(9, 0.2, 0.025)]
 
     def verdict(log, played, around=(start, end)):

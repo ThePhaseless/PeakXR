@@ -50,16 +50,25 @@ internal static class ClimbCues
         Amplitude[i] = felt.Amplitude;
     }
 
-    /// <summary>The <paramref name="cue"/>'s sound at <paramref name="position"/>, recorded on both hands' slots,
-    /// except the whirr's: that cue is recorded by its haptic alone.</summary>
+    /// <summary>The <paramref name="cue"/>'s sound at <paramref name="position"/>, recorded on both hands' slots when it
+    /// played, except the whirr's: that cue is recorded by its haptic alone.</summary>
     public static void Sound(ClimbCue cue, ClimbSound sound, Vector3 position)
     {
         var player = SFX_Player.instance;
         var sfx = Instance(sound);
         if (player == null || MainCamera.instance == null || sfx == null)
             return;
-        player.PlaySFX(sfx, position, null, null, 1f);
-        if (cue == ClimbCue.Whirr)
+        // Null on the cooldown (SFX_Player.cs:93); these sounds are on the climber, so never out of range.
+        bool played = player.PlaySFX(sfx, position, null, null, 1f) != null;
+        PulseTrace.Sound(
+            sound,
+            position,
+            Vector3.Distance(MainCamera.instance.transform.position, position),
+            sfx.settings.volume,
+            fallback: false,
+            played ? null : "cooldown"
+        );
+        if (cue == ClimbCue.Whirr || !played)
             return;
         int i = (int)cue * 2;
         At[i] = At[i + 1] = UI.Affordances.CueLog.Now;

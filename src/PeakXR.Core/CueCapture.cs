@@ -33,7 +33,7 @@ public sealed class CueCapture
     /// <summary>One hand's record; <c>float.NegativeInfinity</c> times mean never.</summary>
     public ref CueHand Hand(bool isLeft) => ref isLeft ? ref left : ref right;
 
-    /// <summary>The last time <paramref name="sound"/> was asked for.</summary>
+    /// <summary>The last time <paramref name="sound"/> played, and the last time it was asked for and did not.</summary>
     public CueSoundShot LastSound(CueSound sound) => sounds[(int)sound];
 
     public void Clear()
@@ -41,7 +41,11 @@ public sealed class CueCapture
         left = CueHand.Empty;
         right = CueHand.Empty;
         for (int i = 0; i < sounds.Length; i++)
-            sounds[i] = new CueSoundShot { At = float.NegativeInfinity };
+            sounds[i] = new CueSoundShot
+            {
+                At = float.NegativeInfinity,
+                MissAt = float.NegativeInfinity,
+            };
     }
 
     /// <summary>A refusal (or a notice) was accepted for this hand.</summary>
@@ -104,7 +108,7 @@ public sealed class CueCapture
     }
 
     /// <summary>A non-refusal haptic (progress, contact, cancel, end stop, danger, slip) on this hand. Cancel is
-    /// sound-only; the record marks the cue emitted (amplitude 0, delivered).</summary>
+    /// sound-only (amplitude 0): <see cref="Felt"/> asks for its click.</summary>
     public void Feel(
         bool isLeft,
         CueFeel feel,
@@ -123,15 +127,32 @@ public sealed class CueCapture
         h.FeelDelivered[i] = delivered || muted;
     }
 
-    /// <summary>A cue sound; <paramref name="played"/> false when neither the game's SFX player nor the fallback
-    /// source could play it.</summary>
-    public void Sound(CueSound sound, Vector3 position, bool played, float time) =>
-        sounds[(int)sound] = new CueSoundShot
+    /// <summary>A cue sound asked for at <paramref name="position"/>; <paramref name="miss"/> says why it did not play,
+    /// null when it did. A miss keeps the record of the one that played: a note dropped by the cooldown falls into the
+    /// same note, still ringing, which the player hears.</summary>
+    public void Sound(CueSound sound, Vector3 position, string miss, float time)
+    {
+        ref var s = ref sounds[(int)sound];
+        if (miss == null)
         {
-            Position = position,
-            Played = played,
-            At = time,
-        };
+            s.Position = position;
+            s.At = time;
+        }
+        else
+        {
+            s.Miss = miss;
+            s.MissAt = time;
+        }
+    }
+
+    /// <summary>Null when <paramref name="sound"/> played since <paramref name="since"/>, else why not.</summary>
+    private string Silent(CueSound sound, float since)
+    {
+        ref var s = ref sounds[(int)sound];
+        return s.At >= since ? null
+            : s.MissAt >= since ? $"sound {sound} not played: {s.Miss}"
+            : $"no sound ({sound})";
+    }
 
     /// <summary>
     /// True when, since <paramref name="since"/>, <paramref name="reason"/> was reported for this hand and its ring was
@@ -172,15 +193,9 @@ public sealed class CueCapture
             return false;
         }
         bool audible = CueBudget.SoundFor(reason, h.Notice, out var kind);
-        var s = sounds[(int)kind];
-        if (audible && s.At < since)
+        if (audible && Silent(kind, since) is { } silent)
         {
-            why = $"no sound ({kind})";
-            return false;
-        }
-        if (audible && !s.Played)
-        {
-            why = $"sound {kind} not played (no SFX player)";
+            why = silent;
             return false;
         }
         if (h.PulseAt < since)
@@ -245,7 +260,8 @@ public sealed class CueCapture
         return true;
     }
 
-    /// <summary>True when <paramref name="feel"/> reached this hand (or was muted) since <paramref name="since"/>.</summary>
+    /// <summary>True when <paramref name="feel"/> reached this hand (or was muted) since <paramref name="since"/>; for
+    /// <see cref="CueFeel.Cancel"/>, which has no pulse, when its click also played.</summary>
     public bool Felt(bool isLeft, CueFeel feel, float since, out string why)
     {
         ref var h = ref Hand(isLeft);
@@ -259,6 +275,11 @@ public sealed class CueCapture
         if (!h.FeelDelivered[i])
         {
             why = $"{feel} pulse not delivered (no device or no impulse support)";
+            return false;
+        }
+        if (feel == CueFeel.Cancel && Silent(CueSound.Cancel, since) is { } silent)
+        {
+            why = silent;
             return false;
         }
         why = $"{feel} pulse {h.FeelAmplitude[i]:0.00}";
@@ -337,10 +358,11 @@ public struct CueHand
     }
 }
 
-/// <summary>The last request for one cue sound.</summary>
+/// <summary>One cue sound: where and when it last played, and when and why a request last did not.</summary>
 public struct CueSoundShot
 {
     public Vector3 Position;
-    public bool Played;
     public float At;
+    public float MissAt;
+    public string Miss;
 }
