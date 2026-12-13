@@ -67,4 +67,29 @@ public class MouthTriesTests
         Assert.Equal(0f, t.Rested);
         Assert.False(t.Back);
     }
+
+    /// <summary>How near (m) the mouth's spot a ball-shaped item of <paramref name="radius"/> comes, its middle held
+    /// <paramref name="height"/> over the spot, before it meets the friend's head.</summary>
+    static float NearestGap(float height, float radius)
+    {
+        float apart = MouthTries.HeadRadius + radius;
+        float up = MouthTries.HeadOver - height;
+        float level = MathF.Sqrt(MathF.Max(0f, apart * apart - up * up));
+        return MathF.Max(0f, MathF.Sqrt(level * level + height * height) - radius);
+    }
+
+    [Fact]
+    public void TheFirstTry_IsTheOneTheHeadLeavesOpen()
+    {
+        // #112: a Compass brought in level with the mouth stopped 0.27 m off it in b62.
+        var t = new MouthTries();
+        Assert.InRange(NearestGap(0f, 0.1f), 0.25f, 0.28f);
+        Assert.True(NearestGap(t.Height, 0.1f) < HandOver.PlaceRadius - 0.05f);
+        for (; !t.Last; Run(t, 0.9f, 0.6f, MouthTries.BackFor + 2f * Dt))
+        {
+            Assert.True(Math.Abs(t.Height) < HandOver.PlaceRadius);
+            t.GiveUp();
+        }
+        Assert.True(Math.Abs(t.Height) < HandOver.PlaceRadius);
+    }
 }

@@ -110,8 +110,8 @@ internal sealed class WitnessCamera
     /// Puts the camera 2.4 m from <paramref name="subject"/> at <paramref name="headingDegrees"/> from
     /// <paramref name="flatForward"/>, 0.25 m up, looking at its centre. A view is clear when nothing on terrain, map
     /// or Default and no other player lies within 0.3 m of the camera and no ray to the head, torso, hip or feet hits
-    /// one before it stops 0.1 m short (so the ground under the feet does not count); the subject's own colliders and
-    /// held item are ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none
+    /// one before it stops 0.1 m short (so the ground under the feet does not count), and no other player's drawn head
+    /// covers the subject's (<see cref="WitnessSight"/>); the subject's own colliders and held item are ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none
     /// clear the asked heading pulls in to its centre-line hit, never closer than 1.4 m. Adds <c>distance</c>,
     /// <c>heading</c>, <c>occluded</c> and, when occluded, <c>blocked</c> (e.g. <c>torso PalmTrunk_03, camera player 2 Head</c>) to
     /// <paramref name="meta"/>; false when the view is still blocked.
@@ -234,8 +234,27 @@ internal sealed class WitnessCamera
             names.Add(ProbeNames[p] + " " + Name(Hits[hit].collider));
             clear = false;
         }
+        var all = Character.AllCharacters;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var other = all[i];
+            if (
+                other == null
+                || other == subject
+                || !other.IsPlayerControlled
+                || !other.gameObject.activeInHierarchy
+                || !WitnessSight.HeadCovers(Num(pos), Num(subject.Head), Num(other.Head))
+            )
+                continue;
+            if (names == null)
+                return false;
+            names.Add($"face player {other.photonView.OwnerActorNr}");
+            clear = false;
+        }
         return clear;
     }
+
+    static System.Numerics.Vector3 Num(Vector3 v) => new(v.x, v.y, v.z);
 
     /// <summary>Distance to the first hit that counts along <paramref name="dir"/>, or <paramref name="length"/> with none.</summary>
     static float NearestHit(Character subject, Vector3 from, Vector3 dir, float length)

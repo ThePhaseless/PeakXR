@@ -11,8 +11,11 @@ public static class MpThrowAim
     /// <summary>The nearest a heading comes to the line to the host (degrees).</summary>
     public const float Aside = 60f;
 
-    /// <summary>How many headings <see cref="Heading"/> gives: 60, 90 and 120 degrees, each side.</summary>
-    public const int Count = 6;
+    /// <summary>The farthest (degrees): straight away from the host, when their sides are walled in (b62, r1).</summary>
+    public const float Most = 180f;
+
+    /// <summary>How many headings <see cref="Heading"/> gives: 60 to 150 degrees, each side, and <see cref="Most"/>.</summary>
+    public const int Count = 9;
 
     /// <summary>The <paramref name="index"/>-th heading to try, alternating sides and widening by 30 degrees.</summary>
     public static float Heading(int index, bool itemInLeftHand) =>

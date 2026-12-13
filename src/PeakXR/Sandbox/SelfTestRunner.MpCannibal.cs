@@ -84,9 +84,9 @@ internal sealed partial class SelfTestRunner
         bodyRestore = () => CannibalRestore(c, left, before);
         try
         {
-            bool added =
-                before >= CannibalHunger
-                || aff.AddStatus(CannibalHungerType, CannibalHunger - before);
+            // SetStatus, not AddStatus: A can carry a no-hunger effect by now, which refuses a rise (b62, r2).
+            if (before < CannibalHunger)
+                aff.SetStatus(CannibalHungerType, CannibalHunger);
             yield return null;
             yield return null;
             float raised = aff.GetCurrentStatus(CannibalHungerType);
@@ -94,7 +94,7 @@ internal sealed partial class SelfTestRunner
             {
                 SetupSkip(
                     F(
-                        $"could not raise Hunger: {before:0.00} -> {raised:0.00} (AddStatus {added}, can get hungry {aff.canGetHungry}, god mode {SandboxActions.GodMode}, {BodyState(c)})"
+                        $"could not raise Hunger: {before:0.00} -> {raised:0.00} (can get hungry {aff.canGetHungry}, god mode {SandboxActions.GodMode}, {BodyState(c)})"
                     )
                 );
                 yield break;
