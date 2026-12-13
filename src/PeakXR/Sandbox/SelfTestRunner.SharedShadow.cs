@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Text;
 using BepInEx.Configuration;
 using PeakXR.Core;
@@ -418,8 +419,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.477 (#6): <see cref="HiddenAreaMask"/> keeps each eye from drawing the corners its lens never
     /// shows; see <see cref="SamePictureStep"/>, judged only over the cells the mask does not reach
-    /// (<see cref="LeaveOutHidden"/>). SKIP when the runtime gives no mesh, or one cut for another view (the mod
-    /// keeps that one out). FAIL when an eye's mesh was refused because it covers the eye's axis, or never drew.</summary>
+    /// (<see cref="LeaveOutHidden"/>), with the game's bloom off for the step (<see cref="BloomOff"/>). SKIP when the
+    /// runtime gives no mesh, or one cut for another view (the mod keeps that one out). FAIL when an eye's mesh was
+    /// refused because it covers the eye's axis, or never drew.</summary>
     IEnumerator HiddenAreaStep()
     {
         int drawn0 = 0;
@@ -431,6 +433,7 @@ internal sealed partial class SelfTestRunner
         string atStart = F(
             $"with the switch {(HiddenAreaMask.Setting.Value ? "on" : "off")} the runtime gave a mesh in {HiddenAreaMask.MeshSeen - seen0} of {HiddenAreaMask.MeshSeen - seen0 + HiddenAreaMask.MeshMissing - missing0} eye passes"
         );
+        atStart += F($"; bloom off in {BloomOff()} volume profiles");
         yield return SamePictureStep(
             HiddenAreaMask.Setting,
             false,
@@ -486,6 +489,43 @@ internal sealed partial class SelfTestRunner
             },
             HiddenAreaCellsOf
         );
+    }
+
+    /// <summary>
+    /// Switches the game's bloom off in every Volume profile until the step's restore, and returns in how many it was
+    /// on. Bloom spreads light about 100 px, so a masked corner darkened bright spots far past
+    /// <see cref="HiddenArea.SpillCells"/> (b62: 1.6-4.7 of 255 in up to 4 tiles an eye, never brighter): light lost
+    /// from a corner the lens hides, not a fault of the mask.
+    /// </summary>
+    int BloomOff()
+    {
+        var off = new HashSet<Bloom>();
+        OnRestore(() =>
+        {
+            foreach (var bloom in off)
+                if (bloom != null)
+                    bloom.active = true;
+        });
+        foreach (
+            var volume in FindObjectsByType<Volume>(
+                FindObjectsInactive.Include,
+                FindObjectsSortMode.None
+            )
+        )
+        {
+            TurnOff(volume.sharedProfile);
+            if (volume.HasInstantiatedProfile())
+                TurnOff(volume.profile);
+        }
+        return off.Count;
+
+        void TurnOff(VolumeProfile profile)
+        {
+            if (profile == null || !profile.TryGet(out Bloom bloom) || !bloom.active)
+                return;
+            bloom.active = false;
+            off.Add(bloom);
+        }
     }
 
     /// <summary>The cells eye <paramref name="eye"/>'s mask reaches in <paramref name="read"/>, or null without a
