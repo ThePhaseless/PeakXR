@@ -532,7 +532,10 @@ public partial class AvatarPoseDriver
             dt,
             bendRate,
             lookRate,
-            twistOnly: new Vector2(headOffBody.x, headOffBody.z).magnitude <= BodyLean.WantDeadband
+            twistOnly: BodyLean.StandsBent(
+                new System.Numerics.Vector2(headOffBody.x, headOffBody.z),
+                twistBack != Vector3.zero
+            )
         );
         if (a == System.Numerics.Vector2.Zero)
             return;

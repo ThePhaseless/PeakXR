@@ -23,6 +23,21 @@ public class BodyLeanTests
         TestUtil.SameRotation(Quaternion.Identity, Swing(Eye));
     }
 
+    [Theory]
+    [InlineData(-0.023f, 0.006f, true, true)] // the twisted stand of vr.45c-twist-lean, 3 launches (#356)
+    [InlineData(-0.023f, 0.006f, false, false)]
+    [InlineData(0.015f, 0f, false, true)]
+    [InlineData(0.08f, -0.02f, true, false)] // its lean
+    public void ATwistedStandRestsWhereAWalkLeavesIt(
+        float ahead,
+        float right,
+        bool twisted,
+        bool stands
+    )
+    {
+        Assert.Equal(stands, BodyLean.StandsBent(new Vector2(right, ahead), twisted));
+    }
+
     [Fact]
     public void HeadStraightBelow_NoLean()
     {
