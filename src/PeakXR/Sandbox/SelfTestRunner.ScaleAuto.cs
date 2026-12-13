@@ -15,6 +15,57 @@ internal sealed partial class SelfTestRunner
     /// standing-eye measure (<c>StillSpeed</c>), so a stance this still lets the measure run.</summary>
     const float ScaleAutoStillSpeed = 0.2f;
 
+    /// <summary>The world scale as <c>Camera.WorldScale</c> counts it; 0 outside VR.</summary>
+    static float WorldScaleNow =>
+        VRSession.Active && VRRig.Instance != null ? 1f / VRRig.Instance.Scale : 0f;
+
+    /// <summary><see cref="WorldScaleNow"/> as the running step began, for its line.</summary>
+    float stepScale;
+
+    /// <summary>
+    /// <see cref="SelfTestFeature.MeasuredScaleFlag"/>: the scale the product measures by itself, waited for. No launch
+    /// measured at the airport's spawn, where the eyes read 1.52 m over the ground under them against 1.45 m on the hall's
+    /// floor: that ground is not flat. The item room's steps stand still there between two warps for about as long as the
+    /// measure takes, so it landed by chance, in 1 launch of 4 (#367). The scout stands on that floor until it lands, then
+    /// goes back. About 6 s.
+    /// </summary>
+    IEnumerator MeasuredScaleStart()
+    {
+        var rig = VRRig.Instance;
+        var c = Character.localCharacter;
+        // Where the launches of b62 to b64 that measured in the airport stood: before the item room's fixed place.
+        var stand = new Vector3(
+            AirportRoom.OriginX,
+            AirportRoom.FloorY + 0.1f,
+            AirportRoom.OriginZ - 0.3f
+        );
+        warpedForProp = true;
+        SandboxActions.Warp(c, CentreOver(c, stand));
+        // The warp and its hold 1 s, the stand 1 s still and 1 s sampled (StandingEye).
+        yield return WaitFor(() => RigDriver.StandingEyeMeasured, 8f);
+        bool measured = RigDriver.StandingEyeMeasured;
+        static float Want() =>
+            WorldScale.RigScale(
+                WorldScale.Auto(RigDriver.ScaleEyes.Real, RigDriver.ScaleEyes.Avatar)
+            );
+        // The new scale lands behind a blink.
+        if (measured)
+            yield return WaitFor(
+                () => Mathf.Abs(rig.Scale - Want()) <= 0.002f && FadeView.Alpha < FadedAbove,
+                3f
+            );
+        string note = F(
+            $"world scale {WorldScaleNow:0.00}, the scout's standing eye {RigDriver.ScaleEyes.Avatar:0.000} ({(measured ? "measured" : "not measured")})"
+        );
+        if (!measured || Mathf.Abs(rig.Scale - Want()) > 0.002f)
+            Fail(
+                $"{SelfTestFeature.MeasuredScaleFlag}: the measured scale did not land: {note}, eyes {RigDriver.EyeGate ?? "sampled"}"
+            );
+        else
+            stepNote = note;
+        yield return WarpBack();
+    }
+
     /// <summary>
     /// vr.616 (#220): Auto world scale on open, flat ground. Once the scout's standing eye is measured
     /// (<see cref="RigDriver.StandingEyeMeasured"/>) the scale is the real eye over the scout's, so the real floor

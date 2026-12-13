@@ -34,6 +34,7 @@ internal sealed class FadeSphere : MonoBehaviour
     private static FadeSphere eyeSphere;
     private static bool hooked;
     private static UniversalAdditionalCameraData postOff;
+    private static readonly int DstBlend = Shader.PropertyToID("_DstBlend");
 
     /// <summary>The headset's last render ran with post-processing off under the full fade (vr.560, #234).</summary>
     internal static bool PostOff { get; private set; }
@@ -54,6 +55,10 @@ internal sealed class FadeSphere : MonoBehaviour
             mesh = UIMaterials.SphereMesh();
 
         var fadeMaterial = UIMaterials.Create(Color.clear, drawOnTop: true, renderQueue: 5000);
+        if (!fadeMaterial.HasProperty(DstBlend))
+            Plugin.Log.LogWarning(
+                $"[ui] fade drawn with '{fadeMaterial.shader.name}', which has no blend setting: bright light can glow through a full fade"
+            );
         var go = UIMaterials.MeshObject("PeakXR_Fade", mesh, fadeMaterial, parent);
         go.GetComponent<MeshRenderer>().sortingOrder = PeakXR.Core.DrawOrder.Fade;
         EyeOnly.Add(go, eye);
@@ -121,7 +126,16 @@ internal sealed class FadeSphere : MonoBehaviour
         if (meshRenderer.enabled != visible)
             meshRenderer.enabled = visible;
         if (visible)
+        {
             material.color = new Color(0f, 0f, 0f, alpha);
+            // At full black the picture behind leaves the blend. With it in, a lit campfire read through in the sphere's
+            // triangle pattern, single pixels up to 42 of 255 red, on an NVIDIA card only: likely the interpolated alpha a
+            // hair under 1 times the fire's HDR light (#366).
+            material.SetInt(
+                DstBlend,
+                (int)(alpha >= 1f ? BlendMode.Zero : BlendMode.OneMinusSrcAlpha)
+            );
+        }
         drawn = visible ? alpha : 0f;
     }
 

@@ -59,6 +59,13 @@ public sealed class SelfTestFeature : Feature
         }
     }
 
+    /// <summary>Stand in the airport until the Auto world scale is measured, before the first step that has a scout
+    /// (<see cref="SelfTestRunner.MeasuredScaleStart"/>, #367): every later step then runs at the scale a player gets.</summary>
+    public const string MeasuredScaleFlag = "-peakxr-selftest-measured-scale";
+
+    internal static bool MeasuredScale =>
+        Array.IndexOf(Environment.GetCommandLineArgs(), MeasuredScaleFlag) >= 0;
+
     /// <summary>Seeds the fault the UI steps' pixel proofs are there for: each proved element keeps its place, alpha and
     /// text but never reaches the eye (<see cref="SelfTestRunner.DrawnOrRecordOnly"/>), so every step with a proof must
     /// fail.</summary>

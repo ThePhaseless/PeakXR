@@ -26,6 +26,9 @@ public sealed class SelfTestReport
         public float Seconds;
         public string Note;
         public string FirstLog;
+
+        /// <summary>The world scale the step ran at (<see cref="ScaleNote"/>), null outside VR.</summary>
+        public string Scale;
         internal bool SawException;
         internal string Vanilla;
         internal string ModError;
@@ -374,7 +377,20 @@ public sealed class SelfTestReport
         steps.Add(s);
     }
 
-    /// <summary><c>id PASS|FAIL|SKIP 1.23s [note] [| first log line]</c>.</summary>
+    /// <summary>A step's world scale for its line: <c>1.10</c>, or <c>0.97->1.10</c> when it changed during the step. The
+    /// Auto scale is measured on the scout's first still stand on flat ground, which may come in any step (#367). Null with
+    /// no rig at the end (<paramref name="to"/> 0).</summary>
+    public static string ScaleNote(float from, float to)
+    {
+        if (to <= 0f)
+            return null;
+        string end = to.ToString("0.00", CultureInfo.InvariantCulture);
+        string start = from.ToString("0.00", CultureInfo.InvariantCulture);
+        return from <= 0f || start == end ? end : start + "->" + end;
+    }
+
+    /// <summary><c>id PASS|FAIL|SKIP 1.23s [scale 1.10] [note] [| first log line]</c>; the scale in its brackets, VR
+    /// only.</summary>
     public string Line(int index)
     {
         var s = steps[index];
@@ -386,6 +402,8 @@ public sealed class SelfTestReport
             )
             .Append(s.Seconds.ToString("0.00", CultureInfo.InvariantCulture))
             .Append('s');
+        if (s.Scale != null)
+            sb.Append(" [scale ").Append(s.Scale).Append(']');
         if (!string.IsNullOrEmpty(s.Note))
             sb.Append(' ').Append(s.Note);
         if (s.Warnings > 0)
