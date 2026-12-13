@@ -36,6 +36,12 @@ public partial class AvatarPoseDriver
     private ArmTwist.TwistState twistL;
     private ArmTwist.TwistState twistR;
 
+    /// <summary>Per arm bone: the roll off the arm's plane it shows, behind its clip's (<see cref="ArmTwist.FollowRoll"/>).</summary>
+    private ArmTwist.RollState upperRollL;
+    private ArmTwist.RollState upperRollR;
+    private ArmTwist.RollState foreRollL;
+    private ArmTwist.RollState foreRollR;
+
     private void InitTwist(
         Dictionary<BodypartType, Bodypart> parts,
         Transform handL,
@@ -72,6 +78,45 @@ public partial class AvatarPoseDriver
                 return (poses[f] * poses[h].inverse).rotation;
         }
         return Quaternion.Inverse(forearm.rotation) * hand.rotation;
+    }
+
+    /// <summary>Keeps a tracked arm's bones from rolling over when the animation under the IK changes
+    /// (<see cref="ArmTwist.FollowRoll"/>): turns the upper arm and the forearm about their own axes, so the shoulder,
+    /// elbow and hand stay where the IK put them. A straight arm has no plane to read a roll off and starts over. Runs
+    /// in the fixed step after the last solve, before <see cref="SpreadTwist"/> takes the forearm's roll from here.</summary>
+    private void SteadyRoll(bool left, bool on)
+    {
+        ref var upperRoll = ref left ? ref upperRollL : ref upperRollR;
+        ref var foreRoll = ref left ? ref foreRollL : ref foreRollR;
+        var upper = left ? upperL : upperR;
+        var forearm = left ? forearmL : forearmR;
+        var hand = left ? wristL : wristR;
+        bool read = on && upper != null && forearm != null && hand != null;
+        var along = read ? (forearm.position - upper.position).normalized : Vector3.zero;
+        var beyond = read ? (hand.position - forearm.position).normalized : Vector3.zero;
+        var plane = Vector3.Cross(along, beyond);
+        // Within 5 degrees of straight.
+        if (plane.sqrMagnitude < 0.0076f)
+        {
+            upperRoll = foreRoll = default;
+            return;
+        }
+        // The scout's arm bones run along their +Y, so their own right lies across them.
+        float Turn(ref ArmTwist.RollState state, Transform bone, Vector3 axis) =>
+            ArmTwist.FollowRoll(
+                ref state,
+                Vector3.SignedAngle(plane, bone.right, axis) * Mathf.Deg2Rad,
+                tickDt
+            ) * Mathf.Rad2Deg;
+        float upperTurn = Turn(ref upperRoll, upper, along);
+        float foreTurn = Turn(ref foreRoll, forearm, beyond);
+        var elbow = forearm.position;
+        var wrist = hand.position;
+        var foreRotation = Quaternion.AngleAxis(foreTurn, beyond) * forearm.rotation;
+        var handRotation = hand.rotation;
+        upper.rotation = Quaternion.AngleAxis(upperTurn, along) * upper.rotation;
+        forearm.SetPositionAndRotation(elbow, foreRotation);
+        hand.SetPositionAndRotation(wrist, handRotation);
     }
 
     /// <summary>Shares one tracked hand's roll with its forearm in the animated pose: the forearm turns about its own

@@ -24,10 +24,10 @@ internal sealed partial class SelfTestRunner
     /// 60 Hz.</summary>
     const float MaxTargetStep = 0.05f;
 
-    /// <summary>vr.502: most the own-back grab's drawn fist may move in one rendered frame, metres. The grab read
-    /// 0.10-0.20 m over six runs once its target eased (the game snaps the ragdoll at an equip); the one-tick shift
-    /// drop it replaced read 0.32-0.35 m (#199).</summary>
-    const float MaxOwnBackFistStep = 0.25f;
+    /// <summary>vr.502: most the own-back grab's drawn fist may move in one rendered frame, metres. Over 53 saved
+    /// launches it read 0.03-0.15 m; the one-tick shift drop read 0.32-0.35 m (#199), and a drawn hand leaping after an
+    /// item the equip still held at the other hand 0.15-0.26 m over 23 launches (#351).</summary>
+    const float MaxOwnBackFistStep = 0.16f;
 
     /// <summary>vr.502: most the drawn fist may end off its controller a second after the own-back grab, metres. Over 40
     /// saved launches it read 0.07 or less in 35, and 0.24-0.29 in the five (all at world scale 1.10) where the hand stayed
@@ -659,7 +659,7 @@ internal sealed partial class SelfTestRunner
             }
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] arm-tick {armTickTag} t={Now - armTickStart:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} reach calls {driver.ReachCalls} shift L {driver.ShiftWeight(true):0.000} R {driver.ShiftWeight(false):0.000} held {HeldItem() != null}{line}"
+                    $"[selftest] arm-tick {armTickTag} t={Now - armTickStart:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} reach calls {driver.ReachCalls} shift L {driver.ShiftWeight(true):0.000} R {driver.ShiftWeight(false):0.000} held {HeldItem() != null} eye off head {(driver.EyeOffHead is { } off ? Vector3.Dot(off, Vector3.ProjectOnPlane(frame.forward, Vector3.up).normalized) : float.NaN):0.000} wound L {-driver.TwistOf(true).Total * Mathf.Rad2Deg:0} R {driver.TwistOf(false).Total * Mathf.Rad2Deg:0}{line}"
                 )
             );
         }

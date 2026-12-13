@@ -252,6 +252,7 @@ public class ArmPoseJudgeTests
     [InlineData(71f, 95f)] // cross-chest, far under the limit
     [InlineData(88f, 98f)] // hips-R at its highest floor: 95 drawn passes, an elbow 10 off the best still fails
     [InlineData(96.4f, 106.4f)]
+    [InlineData(91f, 101f)] // own-back at 1.10: 98 drawn passes
     public void WristLimit_GivesAHeldItemTheElbowsClearance(float least, float limit) =>
         TestUtil.Near(
             limit,
