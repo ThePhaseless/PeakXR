@@ -2547,14 +2547,22 @@ internal sealed partial class SelfTestRunner
             var (face, stand, profile) = walls[warp ? i - walks : i];
             if (warp)
             {
+                // Turned first, as at the lip (LedgeSpot): a turn after it moves the body off its spot.
+                rig.RotateYaw(
+                    Vector3.SignedAngle(Flat(rig.Head.forward), -Flat(face.normal), Vector3.up)
+                );
                 warpHome = from;
                 yield return MpWarp(c, CentreOver(c, stand), "the wall");
+                // Refused: A has not moved, so it walks back as after any step (BackToHost).
+                if (!PhotonNetwork.IsMasterClient && AskFailed)
+                    warpHome = null;
                 if (!stepOk || stepSkip != null)
                     yield break;
             }
             else
                 yield return MpWalkBounded(() => stand, 0.4f, MpWallWalkSeconds);
-            if (FlatDistance(stand, c.Center) > 0.6f)
+            // On its ground, not under a roof or a terrace the wall stands on.
+            if (FlatDistance(stand, c.Center) > 0.6f || !SelfTestChecks.OnLip(c.Center.y - stand.y))
                 continue;
             reached = true;
             tried++;
@@ -2605,7 +2613,8 @@ internal sealed partial class SelfTestRunner
     bool climbLetGo;
 
     /// <summary>Walls the climb step tries, the farthest it looks (m), and how long each walk may take: 5 walks of up
-    /// to 25 s, plus the settle (about 14 s) and the climb itself (about 20 s), fit the step's 200 s. MP run 18 found
+    /// to 25 s, plus the settle (about 14 s) and the climb itself (about 20 s), fit the step's 255 s, and so do two
+    /// warps and climbs when no walk arrived. MP run 18 found
     /// one wall within 40 m and skipped, once the climb kept to faces under 68 degrees. On the same level a start 60 m
     /// from the nearest found none, and a walk covers 100 m in its 25 s (#60).</summary>
     const int MpWallTries = 5;
@@ -4700,7 +4709,7 @@ internal sealed partial class SelfTestRunner
     {
         yield return MpStep("feed-refuse", 150f, true, FeedRefuse());
         yield return MpStep("reach-deny", 40f, true, ReachDeny());
-        yield return MpStep("reach-look", 60f, true, MpReachLook());
+        yield return MpStep("reach-look", 75f, true, MpReachLook());
         yield return MpStep("reach", 50f, true, MpReach());
         yield return MpStep("vr.586-cannibal-hold", 60f, true, CannibalHoldStep());
         // The reach-out (#70) from 3 m: the no-catch steps first, so one web lasts.

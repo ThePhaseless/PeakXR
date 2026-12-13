@@ -64,6 +64,10 @@ internal sealed partial class SelfTestRunner
                 yield return null;
             }
             float around = heard;
+            // The note as its clip has it, for how much of it must be left at the ears.
+            var clip = CueTones.Make(CueSound.Notice, AudioSettings.outputSampleRate);
+            System.Array.Resize(ref clip, mix.Length);
+            float sent = CueTones.Level(clip, CueTones.NoticeHz, AudioSettings.outputSampleRate);
             note = F($"{CueTones.NoticeHz:0} Hz in the mix {around:0.0000} before; ");
             for (int pass = 0; pass < 4 && stepOk; pass++)
             {
@@ -97,9 +101,9 @@ internal sealed partial class SelfTestRunner
                     continue;
                 if (heard == 0f && around == 0f)
                     SetupFailed("the listener's mix is empty: no audio output runs: " + note);
-                else if (heard <= MixOver * around)
+                else if (heard <= Mathf.Max(MixOver * around, MixLeft * sent * CueAudio.LastVolume))
                     Fail(
-                        $"the {(fallback ? "fallback's" : "SFX player's")} note started and is not in the listener's mix: {note}"
+                        $"the {(fallback ? "fallback's" : "SFX player's")} note started and is not heard in the listener's mix (faded out, or the game's volume is down): {note}"
                     );
             }
         }
@@ -115,8 +119,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>How many times over the sound around it the notice's note stands in the mix when it is heard.</summary>
     const float MixOver = 3f;
 
+    /// <summary>The least of what its source put out that must reach the mix (-34 dB): a fade of the whole mix takes the
+    /// sound around it down too, so <see cref="MixOver"/> alone would pass it.</summary>
+    const float MixLeft = 0.02f;
+
     /// <summary>The notice's note in the last 85 ms of what the listener put out (<paramref name="block"/> long), the louder
-    /// ear; every rig has it, muted in the system's mixer or with no sound server.</summary>
+    /// ear. Read inside the game, before the system's mixer.</summary>
     static float MixLevel(float[] block)
     {
         float best = 0f;
