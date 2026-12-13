@@ -76,6 +76,9 @@ internal static class ClimbHands
     private static UnityEngine.Object held;
     private static bool engaged;
     private static float stickY;
+
+    /// <summary>The smoothed pull behind <see cref="stickY"/>.</summary>
+    private static float pull;
     private static float lastSign;
 
     /// <summary>The rope's end was reached on the last frame (one knock per arrival).</summary>
@@ -189,7 +192,7 @@ internal static class ClimbHands
         }
         catch (Exception e)
         {
-            stickY = 0f;
+            stickY = pull = 0f;
             if (!faulted)
                 Plugin.Log.LogWarning($"[interact.climb] {mode} hands stopped: {e}");
             faulted = true;
@@ -274,9 +277,7 @@ internal static class ClimbHands
             .U();
         var world = (rig.Origin != null ? rig.Origin.TransformVector(d) : d) * cfg.ClimbGain;
         float target = Target(c, (world / dt).N());
-        float smoothed = ClimbInput.Smooth(new(0f, stickY), new(0f, target), 12f, dt).Y;
-        // Smoothing never reaches zero, and any residue would keep climbing (and paying up-stamina) with still hands.
-        stickY = Mathf.Abs(smoothed) < 0.05f ? 0f : smoothed;
+        stickY = ClimbInput.LinePull(ref pull, target, dt);
         if (mode == Mode.Rope && !frozen)
         {
             RopeEnd(c, l, r);
@@ -319,7 +320,7 @@ internal static class ClimbHands
         held = obj;
         engaged = false;
         faulted = false;
-        stickY = 0f;
+        stickY = pull = 0f;
         lastSign = 0f;
         LeftHand.Anchored = RightHand.Anchored = false;
         atEnd = false;
@@ -474,7 +475,7 @@ internal static class ClimbHands
             // Looking across the vine flips the game's stick meaning (CharacterVineClimbing.cs:67-68). Re-express the
             // smoothed stick in the new sign so the body keeps moving the same way instead of blipping back.
             if (lastSign != 0f && sign != lastSign)
-                stickY = -stickY;
+                pull = -pull;
             lastSign = sign;
             rate = vine.LengthFactor() * climb.climbSpeed * climb.climbSpeedMod * sign;
             negative = 1f;
