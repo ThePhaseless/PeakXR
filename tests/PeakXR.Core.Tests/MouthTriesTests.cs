@@ -125,4 +125,109 @@ public class MouthTriesTests
         Assert.Equal(0.2f + MouthTries.UnderSpeed * Dt, MouthTries.Lower(0.2f, false, Dt), 5);
         Assert.Equal(MouthTries.UnderMost, MouthTries.Lower(0.2f, false, 60f));
     }
+
+    // The ritual dagger in the hand, by its collider box in the item frame and its grip from the vr.504 runs
+    // (ItemMirrorRulesTests): half length, thickness and width, and the grip from the box's middle.
+    static readonly Vector3 Half = new(0.72f, 0.19f, 0.22f);
+    static readonly Vector3 Grip = new(-0.14f, 0.18f, 0.05f);
+
+    /// <summary>The friend's colliders about the mouth's spot, A toward +Z: head, chest, waist and hanging upper arms (the
+    /// Character prefab's RigColliders).</summary>
+    static readonly (Vector3 A, Vector3 B, float Radius)[] Friend =
+    {
+        (new(0f, 0.317f, 0f), new(0f, 0.317f, 0f), WitnessSight.HeadRadius),
+        (new(-0.116f, -0.147f, 0f), new(0.116f, -0.147f, 0f), MouthTries.ChestRadius),
+        (new(-0.15f, -0.396f, 0f), new(0.15f, -0.396f, 0f), 0.1225f),
+        (new(-0.28f, -0.15f, 0f), new(-0.36f, -0.5f, 0f), 0.1f),
+        (new(0.28f, -0.15f, 0f), new(0.36f, -0.5f, 0f), 0.1f),
+    };
+
+    /// <summary>How deep (m) the dagger's box, its middle at <paramref name="at"/>, is in the friend; 0 clear.</summary>
+    static float Depth(Vector3 at, Quaternion turn)
+    {
+        float worst = 0f;
+        foreach (var part in Friend)
+            for (int i = 0; i <= 8; i++)
+            {
+                var p = Vector3.Transform(
+                    Vector3.Lerp(part.A, part.B, i / 8f) - at,
+                    Quaternion.Conjugate(turn)
+                );
+                var off = Vector3.Max(Vector3.Abs(p) - Half, Vector3.Zero);
+                worst = MathF.Max(worst, part.Radius - off.Length());
+            }
+        return worst;
+    }
+
+    /// <summary>The feed zone's measure (SocialHands.ItemBounds): the box along the world's axes, 0.75 the size about the
+    /// grip, from the mouth, for a friend who faces <paramref name="yaw"/> degrees off them.</summary>
+    static float Zone(Vector3 at, Quaternion turn, float yaw)
+    {
+        var world = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw * MathF.PI / 180f);
+        var q = world * turn;
+        var grip = at + Vector3.Transform(Grip, turn);
+        var middle = Vector3.Transform(grip + (at - grip) * 0.75f, world);
+        var extent =
+            0.75f
+            * (
+                Vector3.Abs(Vector3.Transform(Vector3.UnitX * Half.X, q))
+                + Vector3.Abs(Vector3.Transform(Vector3.UnitY * Half.Y, q))
+                + Vector3.Abs(Vector3.Transform(Vector3.UnitZ * Half.Z, q))
+            );
+        return Vector3.Max(Vector3.Abs(middle) - extent, Vector3.Zero).Length();
+    }
+
+    [Fact]
+    public void AnUprightDagger_StopsOnTheHead_OutsideTheZone()
+    {
+        // #224: at every height a try used, the nearest place clear of the friend. Two rounds read 0.40 m.
+        var up = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f);
+        foreach (float height in new[] { -0.12f, 0f, 0.12f })
+        {
+            float z = 0f;
+            while (Depth(new Vector3(0f, height, z), up) > 0f)
+                z += 0.005f;
+            Assert.True(Zone(new Vector3(0f, height, z), up, 0f) > HandOver.PlaceRadius);
+        }
+    }
+
+    [Fact]
+    public void ADaggerLaidAcross_ReachesTheZone_WhicheverWayTheFriendFaces()
+    {
+        float near = MouthTries.Across(Half.Z, Half.Y, 0.75f, out float ahead, out float under);
+        Assert.InRange(near, 0f, HandOver.PlaceRadius);
+        for (float yaw = -90f; yaw <= 90f; yaw += 5f)
+        {
+            float best = float.MaxValue;
+            for (var t = new MouthTries(across: true); ; )
+            {
+                var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, t.Skew * MathF.PI / 180f);
+                var at = new Vector3(0f, -under, ahead + MouthTries.SkewAhead(t.Skew));
+                Assert.Equal(0f, Depth(at, turn));
+                best = MathF.Min(best, Zone(at, turn, yaw));
+                if (t.Last)
+                    break;
+                t.GiveUp();
+                Run(t, 0.9f, 0.9f, MouthTries.BackFor + 2f * Dt);
+            }
+            // With room for a swaying friend.
+            Assert.True(best < HandOver.PlaceRadius - 0.02f, $"{best} m at {yaw} deg");
+        }
+    }
+
+    [Fact]
+    public void ABladeThatDoesNotReachTheZone_IsTurnedForTheNextTry()
+    {
+        // Its place past the zone too, which any other item waits out on its first try.
+        var t = new MouthTries(across: true);
+        float first = t.Skew;
+        Run(t, 0.24f, 0.24f, 3f);
+        Assert.Equal(1, t.Try);
+        Assert.Equal(-first, t.Skew);
+        Assert.Equal(0f, t.Height);
+        var plain = new MouthTries();
+        Run(plain, 0.24f, 0.24f, 3f);
+        Assert.Equal(0, plain.Try);
+        Assert.Equal(0f, plain.Skew);
+    }
 }

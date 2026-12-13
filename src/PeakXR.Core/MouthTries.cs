@@ -24,6 +24,20 @@ public sealed class MouthTries
     /// the zone's radius, so the place on the controller still counts as at the mouth.</summary>
     static readonly float[] Heights = { -0.12f, 0f, 0.12f };
 
+    /// <summary>How each try turns a blade laid across (<see cref="Across"/>) off the level line across the view (deg). The
+    /// feed zone measures a box along the world's axes, which grows round a blade that lies askew to them: of two turns
+    /// 30 degrees apart one always does.</summary>
+    static readonly float[] Skews = { 15f, -15f, 0f };
+
+    /// <summary>How long (s) a blade laid across gets to come to the zone: the way in, then <see cref="KeptFor"/>.</summary>
+    const float AcrossFor = KeptFor + 1f;
+
+    private readonly bool across;
+
+    /// <param name="across">The item is laid across under their chin: tries differ by its turn, not its height, and one
+    /// that does not reach the zone counts as kept off, wherever its place is.</param>
+    public MouthTries(bool across = false) => this.across = across;
+
     private bool inZone;
     private float keptFor;
     private float backFor;
@@ -38,7 +52,10 @@ public sealed class MouthTries
     public bool Back => backFor > 0f;
 
     /// <summary>How far over the mouth this try aims (m).</summary>
-    public float Height => Heights[Try];
+    public float Height => across ? 0f : Heights[Try];
+
+    /// <summary>This try's turn of a blade laid across (deg about up); 0 for any other item.</summary>
+    public float Skew => across ? Skews[Try] : 0f;
 
     /// <summary>Seconds the item itself has rested in the zone, on end.</summary>
     public float Rested { get; private set; }
@@ -60,8 +77,8 @@ public sealed class MouthTries
             backFor -= dt;
             return;
         }
-        keptFor = held && !inZone ? keptFor + dt : 0f;
-        if (keptFor >= KeptFor)
+        keptFor = (held || across) && !inZone ? keptFor + dt : 0f;
+        if (keptFor >= (across ? AcrossFor : KeptFor))
             GiveUp();
     }
 
@@ -86,6 +103,71 @@ public sealed class MouthTries
     /// <summary>The next <paramref name="under"/>: lower until the item is in the zone, and there it stays.</summary>
     public static float Lower(float under, bool inZone, float dt) =>
         inZone ? under : Math.Min(UnderMost, under + UnderSpeed * dt);
+
+    /// <summary>The chest: the Character prefab's RigCollider under Torso, a capsule from side to side (m), and how far its
+    /// line lies under the mouth's spot.</summary>
+    public const float ChestRadius = 0.125f;
+    public const float ChestUnder = 0.147f;
+
+    /// <summary>
+    /// Where an item longer than a head goes so that it rests nearest a friend's mouth (#224). The ritual dagger is 1.44 m
+    /// long, and its collider keeps that size while it is drawn at 0.75. Held upright it stands against the ball of the
+    /// head, its middle on the mouth or 0.12 m under it alike: 0.40 m off in two rounds. Pointed at the mouth, the tip
+    /// meets the chest 0.26 m before the drawn one is there. Laid across, its flat side up, it passes under the chin and
+    /// before the chest. Gives the nearest such place, seen from the side.
+    /// </summary>
+    /// <param name="wide">Half the item's width, level and toward the friend (m).</param>
+    /// <param name="thin">Half its thickness, up and down (m).</param>
+    /// <param name="drawn">How much smaller the item is drawn, and measured by the feed zone, than it collides.</param>
+    /// <param name="ahead">How far before the mouth its middle goes (m).</param>
+    /// <param name="under">How far under it (m).</param>
+    /// <returns>How near the drawn item then is to the mouth (m), by its box about its own middle.</returns>
+    public static float Across(
+        float wide,
+        float thin,
+        float drawn,
+        out float ahead,
+        out float under
+    )
+    {
+        const float Step = 0.01f;
+        // Unity's contact offset. The sweep that keeps an item off a body takes the same off the item's box
+        // (ItemFollow.ProbeSkin), so the two leave 0.02 m.
+        const float Clear = ItemFollow.ProbeSkin;
+        float best = float.PositiveInfinity;
+        ahead = under = 0f;
+        for (int i = 0; i <= 60; i++)
+        for (int k = 0; k <= 60; k++)
+        {
+            float z = i * Step;
+            float h = k * Step;
+            if (
+                Gap(z, h + WitnessSight.HeadOver, wide, thin) < WitnessSight.HeadRadius + Clear
+                || Gap(z, h - ChestUnder, wide, thin) < ChestRadius + Clear
+            )
+                continue;
+            float near = Gap(z, h, wide * drawn, thin * drawn);
+            if (near >= best)
+                continue;
+            best = near;
+            ahead = z;
+            under = h;
+        }
+        return best;
+    }
+
+    /// <summary>How much farther ahead (m) a blade laid across goes when it is turned <paramref name="skew"/> degrees, so the
+    /// end turned toward the friend still passes before their arm, 0.35 m to the side.</summary>
+    public static float SkewAhead(float skew) =>
+        0.35f * MathF.Tan(MathF.Abs(skew) * MathF.PI / 180f);
+
+    /// <summary>How far a point <paramref name="z"/> along and <paramref name="h"/> up from a box's middle lies off it.</summary>
+    static float Gap(float z, float h, float wide, float thin)
+    {
+        float dz = Math.Max(Math.Abs(z) - wide, 0f);
+        float dh = Math.Max(Math.Abs(h) - thin, 0f);
+        return MathF.Sqrt(dz * dz + dh * dh);
+    }
 
     /// <summary>The zone's exit radius (m, <c>SocialHands.FeedExitRadius</c>).</summary>
     public const float ExitRadius = 0.3f;

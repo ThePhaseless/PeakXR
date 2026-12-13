@@ -3604,9 +3604,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         bool left = LocalHold.ItemInLeftHand;
-        yield return OfferFromBelow(left, host);
-        yield return HoldingHandSettled();
-        var grip = HeldGrip.Of(rig, Script(left), item);
+        // In with the blade up beside A, then laid across: across on the way, it would meet the host's chest first. Round
+        // what stands between the two before the bounded steps, as OfferFromBelow.
+        yield return MpWalkAround(HostCenter, 0.8f, 5f, 2);
+        Face(Mouth());
         yield return MpStepInFront(host, MpOfferEye);
         if (!stepOk || stepSkip != null)
         {
@@ -3626,11 +3627,31 @@ internal sealed partial class SelfTestRunner
         }
         Face(Mouth());
         LookAtPoint(Mouth());
+        yield return CarryFoodBack(left);
+        yield return HoldingHandSettled();
+        LayAcross(left, item, out var half);
+        yield return HoldingHandSettled();
+        var grip = HeldGrip.Of(rig, Script(left), item);
+        float wanted = MouthTries.Across(
+            half.y,
+            half.z,
+            HeldItemScale.Factor(item),
+            out float ahead,
+            out float under
+        );
+        // Before the mouth on A's side, and under it.
+        Vector3 Chin(float skew) =>
+            Mouth()
+            + Flat(rig.Head.position - Mouth()) * (ahead + MouthTries.SkewAhead(skew))
+            + Vector3.down * under;
         // Five times the mouth dwell, and well past HandOver.Grace.
         const float DaggerAfterDwell = 1.5f;
-        var tries = new MouthTries();
+        var tries = new MouthTries(across: true);
+        float skewed = 0f;
         float end = Now + 15f;
         float best = float.MaxValue;
+        // Its place, in the zone or not: at their mouth at all, the dwell owes an answer.
+        float placeEver = float.MaxValue;
         float placeBest = float.MaxValue;
         float inZoneFor = 0f;
         float maxOff = 0f;
@@ -3654,11 +3675,17 @@ internal sealed partial class SelfTestRunner
         {
             float gapNow = Social.SocialHands.FeedGap(item, Mouth());
             best = Mathf.Min(best, gapNow);
-            tries.Update(
-                gapNow,
-                Social.SocialHands.FeedPlaceGap(item, Mouth()),
-                Time.unscaledDeltaTime
-            );
+            float placeNow = Social.SocialHands.FeedPlaceGap(item, Mouth());
+            placeEver = Mathf.Min(placeEver, placeNow);
+            tries.Update(gapNow, placeNow, Time.unscaledDeltaTime);
+            if (!Mathf.Approximately(tries.Skew, skewed))
+            {
+                HoldTurn(
+                    left,
+                    Quaternion.AngleAxis(tries.Skew - skewed, Vector3.up) * Script(left).Rotation
+                );
+                skewed = tries.Skew;
+            }
             if (tries.Last && !tries.Back && float.IsPositiveInfinity(lastTryAt))
                 lastTryAt = Now;
             if (gapNow <= Social.SocialHands.FeedRadius)
@@ -3675,8 +3702,17 @@ internal sealed partial class SelfTestRunner
                 item.isUsingSecondary
                 || item.isUsingPrimary
                 || social.FeedState == HandOverState.Apply;
-            // As feed-refuse drives it; the trigger and grip stay as they are.
-            OfferStep(left, grip, Mouth(), Social.SocialHands.FeedPlaceGap(item, Mouth()), tries);
+            // As feed-refuse drives it, but all the way to its place: that is clear of their body. The trigger and grip stay
+            // as they are.
+            OfferStep(
+                left,
+                grip,
+                Chin(tries.Skew),
+                float.PositiveInfinity,
+                tries,
+                CarriedBack(left),
+                MpAcrossHold
+            );
             yield return null;
         }
         // A use the dwell started late still shows within a second, trigger up.
@@ -3694,13 +3730,19 @@ internal sealed partial class SelfTestRunner
         // mp-check reads it: a run whose dagger the host's body kept off all along leaves #224 untested.
         Extra("mouthDwell", ownDwell);
         var note = F(
-            $"{MpDagger} {inZoneFor:0.0} s in the zone at the host's mouth, {tries.Longest:0.0} s on end in {tries.Try + 1} approach(es) (closest {GapNote(best)}, its place {GapNote(placeBest)}, zone {Social.SocialHands.FeedRadius:0.00}), the dwell {(dwellAt >= 0f ? "finished" : "never finished")}, up to {maxOff:0} deg off their front, hand-over last {lastState}; {mouthStepNote}; {mpFrontNote}"
+            $"{MpDagger} {inZoneFor:0.0} s in the zone at the host's mouth, {tries.Longest:0.0} s on end in {tries.Try + 1} approach(es) (closest {GapNote(best)}, its place {GapNote(placeBest)}, zone {Social.SocialHands.FeedRadius:0.00}), laid across {ahead:0.00} m before the mouth and {under:0.00} m under it for {wanted:0.00} m, box half {half.x:0.00} x {half.y:0.00} x {half.z:0.00} m, the dwell {(dwellAt >= 0f ? "finished" : "never finished")}, up to {maxOff:0} deg off their front, hand-over last {lastState}; {mouthStepNote}; {mpFrontNote}"
         );
         if (host != null && host.data.dead)
             Fail("the dagger sacrificed the host on the dwell: " + note);
         // A checkpoint sacrifice leaves the host alive: it shows only as a use.
         else if (used || c.data.lastConsumedItem != consumedBefore || HeldItem() != item)
             Fail("a use started on the host from the dwell, no squeeze: " + note);
+        else if (dwellAt < 0f && inZoneFor <= 0f && placeEver > HandOver.PlaceRadius)
+            SetupSkip(
+                F(
+                    $"neither the dagger nor its place ({placeEver:0.00} m) came to the host's mouth: "
+                ) + note
+            );
         else if (dwellAt < 0f)
             Fail(
                 "the hand-over's dwell never finished at the host's mouth, so it went untested: "
@@ -3807,15 +3849,15 @@ internal sealed partial class SelfTestRunner
     const float OfferAhead = 0.2f;
 
     /// <summary>The food low at the holding side and a little back, out of a host's mouth zone on the walk in.</summary>
-    IEnumerator CarryFoodBack(bool left)
+    IEnumerator CarryFoodBack(bool left) =>
+        // MoveTrack itself, not a wrapper around it: a caller's MoveNext gets every frame (FeedFetchFront).
+        MoveTrack(left, CarriedBack(left), 0.3f);
+
+    /// <summary>Where <see cref="CarryFoodBack"/> holds the hand (tracking space).</summary>
+    static Vector3 CarriedBack(bool left)
     {
         HeadFrame(out var head, out var forward, out var right);
-        // MoveTrack itself, not a wrapper around it: a caller's MoveNext gets every frame (FeedFetchFront).
-        return MoveTrack(
-            left,
-            head + (left ? -right : right) * 0.3f + Vector3.down * 0.6f - forward * 0.1f,
-            0.3f
-        );
+        return head + (left ? -right : right) * 0.3f + Vector3.down * 0.6f - forward * 0.1f;
     }
 
     // ---------------------------------------------------------------- movement and hands
@@ -4246,26 +4288,35 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>How near (m) the item's place on the controller goes to the mouth's spot: there the hand stops, about where
-    /// the host's head stops the item too (<see cref="MouthTries"/>). Aimed on to the item's middle, a dagger's blade went
-    /// through their head and their body threw it off (#224).</summary>
+    /// the host's head stops the item too (<see cref="MouthTries"/>).</summary>
     const float MpOfferStop = 0.15f;
 
     /// <summary>One frame of an item offered at <paramref name="mouth"/>: the item, not the hand, to the moving mouth, as
     /// feed does (MP run 24: chasing the gap kept a Frisbee at the mouth 0.4 s in all), at rest once its place on the
     /// controller (<paramref name="place"/>) is there, or back down while <paramref name="tries"/> draws back.</summary>
-    void OfferStep(bool left, in HeldGrip grip, Vector3 mouth, float place, MouthTries tries)
+    /// <param name="back">Where the hand draws back to (tracking space); low ahead by default.</param>
+    /// <param name="hold">How far from the eye the hand may go (m).</param>
+    void OfferStep(
+        bool left,
+        in HeldGrip grip,
+        Vector3 mouth,
+        float place,
+        MouthTries tries,
+        Vector3? back = null,
+        float hold = MpFeedHold
+    )
     {
         if (!tries.Back && place <= MpOfferStop)
             return;
         var rig = VRRig.Instance;
         var goal = tries.Back
-            ? LowAhead(left, OfferAhead)
+            ? back ?? LowAhead(left, OfferAhead)
             : VRInput.HeadPosition
                 + Vector3.ClampMagnitude(
                     rig.Origin.InverseTransformPoint(
                         mouth + Vector3.up * tries.Height - grip.World(rig, Script(left))
                     ) - VRInput.HeadPosition,
-                    MpFeedHold
+                    hold
                 );
         // Under a throw's speed and slow enough for the weld: the item sweeps the line the hand takes.
         SetHand(
@@ -4276,6 +4327,62 @@ internal sealed partial class SelfTestRunner
                     .U()
                 : goal
         );
+    }
+
+    /// <summary>How far (m) from the eye the hand goes with a blade across: to the side and low, 0.7 m off the eye but only
+    /// half an arm from its shoulder.</summary>
+    const float MpAcrossHold = 0.85f;
+
+    /// <summary>Turns the holding hand so the long item lies level across A's view, from the hand to the other side, its
+    /// flat side up and under the fist (<see cref="MouthTries.Across"/>). Read off the item's own colliders in the box the hold's sweep
+    /// uses (the ritual dagger's Animator moves its blade off the prefab's pose).</summary>
+    /// <param name="half">Half the box: its length, width and thickness (m).</param>
+    void LayAcross(bool left, Item item, out Vector3 half)
+    {
+        half = Vector3.zero;
+        var frame = item.transform;
+        if (
+            !PeakXR.Interact.ItemGrabShape.ColliderBox(
+                item,
+                frame.worldToLocalMatrix,
+                out var min,
+                out var max
+            )
+        )
+            return;
+        var size = Vector3.Scale((max - min).U(), frame.lossyScale) * 0.5f;
+        int along =
+            size.x >= size.y && size.x >= size.z ? 0
+            : size.y >= size.z ? 1
+            : 2;
+        int a = (along + 1) % 3;
+        int b = (along + 2) % 3;
+        int flat = size[a] <= size[b] ? a : b;
+        half = new Vector3(size[along], size[3 - along - flat], size[flat]);
+        var origin = VRRig.Instance.Origin;
+        Vector3 Axis(int i)
+        {
+            var axis = Vector3.zero;
+            axis[i] = 1f;
+            return origin.InverseTransformDirection(frame.rotation * axis);
+        }
+        HeadFrame(out _, out _, out var right);
+        var length = Axis(along);
+        var up = Axis(flat);
+        // From the hand to the box's middle: the long way points off the hand, and the blade hangs under the fist, which
+        // keeps the drawn one, pulled toward the grip, up by the chin.
+        var toMiddle = origin.InverseTransformDirection(
+            frame.TransformPoint(((min + max) * 0.5f).U())
+                - origin.TransformPoint(Script(left).Position)
+        );
+        if (Vector3.Dot(length, toMiddle) < 0f)
+            length = -length;
+        if (Vector3.Dot(up, toMiddle) > 0f)
+            up = -up;
+        var turn =
+            Quaternion.LookRotation(left ? right : -right, Vector3.up)
+            * Quaternion.Inverse(Quaternion.LookRotation(length, up));
+        HoldTurn(left, turn * Script(left).Rotation);
     }
 
     /// <summary>A world point brought within a player's reach of the eye (<see cref="MaxHandFromEye"/>): the hand is
