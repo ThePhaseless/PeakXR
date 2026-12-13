@@ -24,6 +24,7 @@ You can play this version with friends who still have 0.3.3. The eye gaze and th
 - Belt slots are sharp up close. The item you hold keeps its icon in its slot, and slots fade behind your hands and the held item. (#302, #313)
 - Fades are black, where they used to be very dark red. (#234)
 - The title and loading screens sit at your eye height when you play seated, lie down or use a headset without floor tracking. (#52, #343)
+- Recentering while you lie down no longer changes the size of the world. (#343)
 - An open book or the passport looks the same size whatever your height. (#288)
 
 ### Fixed
@@ -33,6 +34,7 @@ Hands and arms:
 - Your own hands no longer vanish when your character stands a little behind your eyes. (#355)
 - A friend's outstretched arm no longer disappears at the edge of your view. (#363)
 - Reaching behind your back or hip, your hand no longer gets stuck on your own chest or legs, and friends no longer see your wrist wind a full turn. (#362, #289, #351)
+- Your arm no longer stays folded the wrong way when you move a hand quickly past your shoulder. (#289)
 - A held torch no longer stays behind in the air when you stoop. (#193)
 - A held item pushed against a wall or a thin prop no longer slips through, gets stuck or shoots off. (#295)
 - A stutter during a teleport no longer leaves an arm folded behind your back. (#297)
@@ -62,6 +64,9 @@ View and comfort:
 
 Menus, sound and controllers:
 
+- Arriving in a new place no longer plays the pal jump's note or a false head-in-the-wall warning. (#358)
+- A note such as "Mic is always on" no longer shows up right after a refusal as if it were the reason. (#365)
+- At the edge of a body slot the light no longer flickers when your hand shakes. (#324)
 - A refused ping at the sky, and other cues far away, can be heard. (#358)
 - OpenVR: controllers left idle before the start show up without a button press. (#349)
 - The preview card in the VR settings no longer jumps sides or covers the menu header, and a note about restarting stays up long enough to read. (#316)
