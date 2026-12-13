@@ -364,7 +364,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Boxed luma cells a switch may change because the lens never shows them (vr.477): any part of the cell
-    /// (<see cref="Touched"/>) or all of it (<see cref="Covered"/>).</summary>
+    /// (<see cref="Touched"/>, with the cells beside it its spill reaches) or all of it (<see cref="Covered"/>).</summary>
     private sealed class HiddenCells
     {
         public bool[] Touched;
@@ -418,8 +418,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.477 (#6): <see cref="HiddenAreaMask"/> keeps each eye from drawing the corners its lens never
     /// shows; see <see cref="SamePictureStep"/>, judged only over the cells the mask does not reach
-    /// (<see cref="LeaveOutHidden"/>). SKIP when the runtime gives no mesh. FAIL when an eye's mesh was refused (it
-    /// covers the eye's axis) or never drew.</summary>
+    /// (<see cref="LeaveOutHidden"/>). SKIP when the runtime gives no mesh, or one cut for another view (the mod
+    /// keeps that one out). FAIL when an eye's mesh was refused because it covers the eye's axis, or never drew.</summary>
     IEnumerator HiddenAreaStep()
     {
         int drawn0 = 0;
@@ -457,6 +457,7 @@ internal sealed partial class SelfTestRunner
                     );
                 var text = new StringBuilder(atStart).Append("; ");
                 string failure = null;
+                string misfit = null;
                 for (int eye = 0; eye < 2; eye++)
                 {
                     var e = HiddenAreaMask.Eyes[eye];
@@ -466,7 +467,9 @@ internal sealed partial class SelfTestRunner
                                 $"{e.SourceVertices} vertices, {(e.Triangles?.Length ?? 0) / 3} triangles, {e.Fraction * 100f:0.0}% hidden, hole ({e.Hole.x:0.000}, {e.Hole.y:0.000}) axis ({e.Axis.x:0.000}, {e.Axis.y:0.000})"
                             )
                         );
-                    if (e.Refused != null)
+                    if (e.WrongView)
+                        misfit ??= $"{(eye == 0 ? "left" : "right")} mask not drawn: {e.Refused}";
+                    else if (e.Refused != null)
                         failure ??= $"{(eye == 0 ? "left" : "right")} mask not drawn: {e.Refused}";
                 }
                 text.Append(
@@ -474,6 +477,9 @@ internal sealed partial class SelfTestRunner
                         $"; mask drawn in {drawn} eye passes, built {HiddenAreaMask.Builds} times so far"
                     )
                 );
+                // The runtime's fault, and the mod kept its mesh out of the picture: nothing to compare.
+                if (failure == null && misfit != null)
+                    return (null, null, $"{misfit}; {text}");
                 if (drawn == 0)
                     failure ??= "the mask never drew";
                 return (text.ToString(), failure, null);
@@ -509,6 +515,7 @@ internal sealed partial class SelfTestRunner
             cells.Touched,
             cells.Covered
         );
+        cells.Touched = HiddenArea.Grow(cells.Touched, w, h, HiddenArea.SpillCells);
         return cells;
     }
 

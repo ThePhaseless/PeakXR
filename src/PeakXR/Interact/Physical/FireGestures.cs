@@ -17,7 +17,7 @@ namespace PeakXR.Interact.Physical;
 /// <c>cookTime</c> (Campfire.cs:40, :321-332); pulling the item out releases interact, which is the vanilla
 /// <c>CancelCast</c> (Campfire.cs:340, Interaction.cs:109-112).</item>
 /// <item>Light (G6): a lit held flame touched to a scout cannon fuse (ScoutCannonFuse.cs:99), rocket fuse
-/// (RocketFuse.cs:101), ghost fire (GhostFire.cs:149) or unlit campfire (Campfire.cs:334; its own solid colliders, or the
+/// (RocketFuse.cs:101; the wearer's own from farther at a bigger world scale, <see cref="OwnFuseTouch"/>), ghost fire (GhostFire.cs:149) or unlit campfire (Campfire.cs:334; its own solid colliders, or the
 /// zone over its fire base) holds interact on it.</item>
 /// <item>Fire rumble (G10): a hand at a lit campfire's flames feels a continuous crackling rumble, full in the flames
 /// and fading out a hand's width past them (<see cref="EnvironmentRumble"/>). Feel only: campfire warmth stays the
@@ -43,6 +43,9 @@ internal static class FireGestures
 
     private const float TouchEnter = 0.12f;
     private const float TouchExit = 0.2f;
+
+    /// <summary>A player's reach, eye to hand, in real metres: 0.27 m to the shoulder and a stretched arm.</summary>
+    private const float PlayerReach = 1f;
 
     /// <summary>Time constant (s) over which the measured flame bounds follow their flicker.</summary>
     private const float FlameEaseSeconds = 0.5f;
@@ -384,7 +387,7 @@ internal static class FireGestures
                 : "none";
         string line =
             $"[interact.light] f{Time.frameCount} {item.name}: lit {lit}, flame kind {flameKind}, target "
-            + $"{WorldHolds.Name(target)} at {distance:0.00} m (enter {TouchEnter:0.00}), touching {touching} "
+            + $"{WorldHolds.Name(target)} at {distance:0.00} m (enter {TouchEnter:0.00}{(target != null && ReferenceEquals(target, ownFuse) ? $", the own fuse's distance less {ReachLost:0.00}" : "")}), touching {touching} "
             + $"(interact requested {touching}); nearest listed campfire within 2 m {nearText} of "
             + $"{(all != null ? all.Count : -1)} listed; hovered {WorldHolds.Name(hovered)}, hold on {WorldHolds.Name(held)}";
         if (Time.unscaledTime < lightTraceInfoUntil)
@@ -523,7 +526,54 @@ internal static class FireGestures
                 best = fire;
             }
         }
+
+        // The wearer's own rocket fuse: the overlap above finds it only within the plain touch.
+        float lost = ReachLost;
+        if (lost > 0f && OwnFuse(c, out var fuse) is { } own && Lightable(c, fuse))
+        {
+            // Ranked by its real distance: a cannon's fuse at the flame stays the target.
+            float real = (own.bounds.ClosestPoint(flame) - flame).magnitude;
+            float d = Mathf.Max(0f, real - lost);
+            if (d <= TouchExit && (real < distance || ReferenceEquals(best, fuse)))
+            {
+                distance = d;
+                best = fuse;
+            }
+        }
         return best;
+    }
+
+    /// <summary>How near (world units) the flame must come to the wearer's own rocket fuse (#352). The fuse hangs about
+    /// 1.6 units from the eye, behind the back, and the player cannot step up to it as to any other: at world scale 1.10
+    /// a player's arm ends 0.09 units sooner than at 1, and a torch held at the end of it stopped over 0.12 short of the
+    /// fuse (b60); at 1.25 it ends 0.2 sooner. The touch grows by what the world scale takes off the reach, so it asks
+    /// the same of the arm as at 1.</summary>
+    internal static float OwnFuseTouch => TouchEnter + ReachLost;
+
+    private static float ReachLost =>
+        VRRig.Instance != null ? WorldScale.ReachLost(PlayerReach, VRRig.Instance.Scale) : 0f;
+
+    private static GameObject ownFuseRoot;
+    private static RocketFuse ownFuse;
+    private static Collider ownFuseCollider;
+
+    /// <summary>The collider of the fuse on <paramref name="c"/>'s own back, or null with no Rocketpack worn
+    /// (CharacterBackpackHandler.cs:74).</summary>
+    private static Collider OwnFuse(Character c, out RocketFuse fuse)
+    {
+        fuse = null;
+        var root = c.refs.backpackHandler != null ? c.refs.backpackHandler.rocketPackFuse : null;
+        if (root == null || !root.activeInHierarchy)
+            return null;
+        if (root != ownFuseRoot)
+        {
+            ownFuseRoot = root;
+            ownFuse = root.GetComponentInChildren<RocketFuse>(true);
+            ownFuseCollider =
+                ownFuse != null ? ownFuse.GetComponentInChildren<Collider>(true) : null;
+        }
+        fuse = ownFuse;
+        return fuse != null && ownFuseCollider != null ? ownFuseCollider : null;
     }
 
     /// <summary>How far <paramref name="flame"/> is outside <paramref name="fire"/>'s light zone (0 inside); the

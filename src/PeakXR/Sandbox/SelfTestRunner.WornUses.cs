@@ -47,7 +47,7 @@ internal sealed partial class SelfTestRunner
     const float WornTipSettle = 0.3f;
 
     /// <summary>Metres off the worn fuse's bounds within which the steer leaves the flame be: well inside the light's
-    /// 0.12 m touch, so a sway does not carry it out.</summary>
+    /// touch (<see cref="FireGestures.OwnFuseTouch"/>, 0.12 and up), so a sway does not carry it out.</summary>
     const float WornFlameBand = 0.02f;
 
     /// <summary>
@@ -509,7 +509,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The held lit torch brought down past the <paramref name="left"/> hip and behind it onto the wearer's own rocket
-    /// fuse, the hand kept within <see cref="WornArm"/> of its shoulder; then the fuse lights (<c>rocketLit</c>), fires
+    /// fuse, the hand kept within a player's reach of the eye all the way (<see cref="TowardInReach"/>) and within
+    /// <see cref="WornArm"/> of the drawn shoulder; then the fuse lights (<c>rocketLit</c>), fires
     /// (<c>rocketActive</c>, CharacterBackpackHandler.cs:209-250) and must lift the body 3 m within 4 s of firing.
     /// After a light it always waits out the flight and the landing, so the teardown never warps a flying body.
     /// </summary>
@@ -545,12 +546,21 @@ internal sealed partial class SelfTestRunner
             Vector3.Distance(Track(rig.Hand(left).position), Track(flame.position)),
             TorchInHand
         );
-        float need = Vector3.Distance(Track(WornShoulder(c, left)), Track(Touch()));
-        if (need > WornArm + lead)
+        float centre = Vector3.Distance(Track(WornShoulder(c, left)), Track(Touch()));
+        // From the player's eye to where the light takes the flame: the fuse's bounds less the gesture's touch. Measured
+        // to the collider's middle from the drawn shoulder, which hangs 0.36 m behind the player's eye, it read 1.17 m
+        // of 1.17 at world scale 1.10 whatever the flame could do (#352).
+        var eye = ScriptedEye();
+        var nearest =
+            fuseCol != null
+                ? Track(fuseCol.ClosestPointOnBounds(rig.Origin.TransformPoint(eye)))
+                : Track(Touch());
+        float need = Vector3.Distance(eye, nearest) - FireGestures.OwnFuseTouch / rig.Scale;
+        if (need > MaxHandFromEye + lead)
         {
             Fail(
                 F(
-                    $"worn rocket fuse out of a hand's reach: {need:0.00} m from the shoulder (arm {WornArm:0.00} m, flame {lead:0.00} m past the hand)"
+                    $"worn rocket fuse out of a player's reach: its light starts {need:0.00} m from the eye (a hand reaches {MaxHandFromEye:0.00} m, the flame {lead:0.00} m past it) at world scale {1f / rig.Scale:0.00}"
                 )
             );
             yield break;
@@ -594,7 +604,7 @@ internal sealed partial class SelfTestRunner
                 else
                     freeFor += Time.deltaTime;
                 var interaction = Interaction.instance;
-                if (off <= 0.12f)
+                if (off <= FireGestures.OwnFuseTouch)
                     inTouch += Time.deltaTime;
                 if (interaction != null && ReferenceEquals(interaction.currentHovered, fuse))
                     hovered += Time.deltaTime;
@@ -622,13 +632,20 @@ internal sealed partial class SelfTestRunner
         HeadFrame(out _, out var level, out var across);
         var side = left ? -across : across;
         var torchShoulder = Track(WornShoulder(c, left));
-        yield return MoveTrack(left, torchShoulder + side * 0.2f + Vector3.down * 0.45f, 0.6f);
+        // Every goal in a player's reach: the hand went 1.26-1.36 m from the eye here, lit the fuse from a pose nobody can
+        // hold, and at world scale 1.10 the cap below took it back, and the flame off the fuse, 0.1 s short of the light
+        // (#352).
+        yield return MoveTrack(
+            left,
+            TowardInReach(torchShoulder + side * 0.2f + Vector3.down * 0.45f),
+            0.6f
+        );
         var pocket = torchShoulder + side * 0.1f + Vector3.down * 0.55f - level * 0.1f;
         var fuseAt = Track(Touch());
         var grip = fuseAt + (pocket - fuseAt).normalized * lead;
         yield return MoveTrack(
             left,
-            torchShoulder + Vector3.ClampMagnitude(grip - torchShoulder, WornArm),
+            TowardInReach(torchShoulder + Vector3.ClampMagnitude(grip - torchShoulder, WornArm)),
             0.6f
         );
         // Past the weld's release the torch rides the controller's pose free of the hand (AvatarPoseDriver.Held): that
@@ -693,11 +710,11 @@ internal sealed partial class SelfTestRunner
                 ? m.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m"
                 : "never";
         var reach = F(
-            $"{(Lit() ? (litFree ? "lit with the torch free of the hand; " : "lit with the torch on the hand; ") : "")}flame closest {Metres(closest)} to the worn fuse ({inTouch:0.0} s within 0.12 m), on the hand {Metres(welded)}, the torch free of the hand {freeFor:0.0} s of the reach and hold and on {aimsFree} of {WornAimPasses} aims{unwelded}; fuse {need:0.00} m from the shoulder ({Track(Touch()).y - Track(WornShoulder(c, left)).y:+0.00;-0.00} m up from it, {Vector3.Distance(Track(WornShoulder(c, !left)), Track(Touch())):0.00} m from the other), hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it; the game hovered the fuse {hovered:0.0} s, held it {heldFor:0.0} s, hold progress {progress:0.00}, fuse takes a light {fuse.IsInteractible(c)}; fuse collider {FuseColliderNote(fuseCol)}"
+            $"{(Lit() ? (litFree ? "lit with the torch free of the hand; " : "lit with the torch on the hand; ") : "")}flame closest {Metres(closest)} to the worn fuse ({inTouch:0.0} s within its {FireGestures.OwnFuseTouch:0.00} m touch at world scale {1f / rig.Scale:0.00}), on the hand {Metres(welded)}, the torch free of the hand {freeFor:0.0} s of the reach and hold and on {aimsFree} of {WornAimPasses} aims{unwelded}; fuse {centre:0.00} m from the shoulder ({Track(Touch()).y - Track(WornShoulder(c, left)).y:+0.00;-0.00} m up from it, {Vector3.Distance(Track(WornShoulder(c, !left)), Track(Touch())):0.00} m from the other), hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it and {Vector3.Distance(ScriptedEye(), Script(left).Position):0.00} m from the eye, the light's start {need:0.00} m from the eye; the game hovered the fuse {hovered:0.0} s, held it {heldFor:0.0} s, hold progress {progress:0.00}, fuse takes a light {fuse.IsInteractible(c)}; fuse collider {FuseColliderNote(fuseCol)}"
         );
         if (!Lit())
         {
-            // A flame in the light's 0.12 m touch (FireGestures) for its 1 s hold, on the hand or free of it, that did
+            // A flame in the light's touch (FireGestures.OwnFuseTouch) for its 1 s hold, on the hand or free of it, that did
             // not light the fuse is the game refusing it: a real fail. Short of that the reach did not set the light up.
             Fail(
                 (

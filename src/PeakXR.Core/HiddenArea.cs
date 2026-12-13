@@ -15,6 +15,11 @@ public static class HiddenArea
     /// exactly.</summary>
     private const float Edge = 1e-5f;
 
+    /// <summary>Cells (4 px) past the mask the self-test leaves out too: the edge pixels are part mask, and the game's
+    /// bloom loses the light of what the mask took away. On the beach the picture got 1.3 of 255 darker in the first
+    /// cell, 0.8 in the second and under 0.6 after (b61, second rig), next to a corner the lens hides.</summary>
+    public const int SpillCells = 2;
+
     /// <summary>Viewport point (<paramref name="u"/>, <paramref name="v"/>) in eye space at
     /// <paramref name="depth"/> metres ahead (-Z), on an eye whose edges sit at these tangents
     /// (<see cref="StereoCull.Tangents"/>).</summary>
@@ -178,6 +183,74 @@ public static class HiddenArea
         return shown == 0
             ? (hidden, 0.5f, 0.5f)
             : (hidden, (float)(su / shown), (float)(sv / shown));
+    }
+
+    /// <summary>
+    /// The share of the mask (on an <paramref name="n"/> by <paramref name="n"/> grid) with shown picture farther out on
+    /// the same ray from the eye's axis. A lens hides the rim, so what lies past a hidden point is hidden too and this
+    /// is about 0. A mesh cut for a narrower view than the eye draws reads about 1: it would black out pieces in the
+    /// middle of the picture. A strip of half a grid step along the view's edge counts as hidden.
+    /// </summary>
+    public static float ShownOutside(
+        float[] u,
+        float[] v,
+        int[] triangles,
+        float axisU,
+        float axisV,
+        int n
+    )
+    {
+        float inset = 0.5f / n;
+        int hidden = 0;
+        int open = 0;
+        for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++)
+        {
+            float pu = (x + 0.5f) / n;
+            float pv = (y + 0.5f) / n;
+            if (!InsideAny(u, v, triangles, pu, pv))
+                continue;
+            hidden++;
+            float k = MathF.Min(ToEdge(axisU, pu, inset), ToEdge(axisV, pv, inset));
+            if (
+                k > 1f
+                && !InsideAny(
+                    u,
+                    v,
+                    triangles,
+                    axisU + (k * (pu - axisU)),
+                    axisV + (k * (pv - axisV))
+                )
+            )
+                open++;
+        }
+        return hidden == 0 ? 0f : (float)open / hidden;
+
+        // How many times the way from the axis to the point reaches the view's edge, along one side.
+        static float ToEdge(float axis, float at, float inset)
+        {
+            float way = at - axis;
+            if (way > 0f)
+                return (1f - inset - axis) / way;
+            return way < 0f ? (inset - axis) / way : float.PositiveInfinity;
+        }
+    }
+
+    /// <summary><paramref name="cells"/> (<paramref name="w"/> by <paramref name="h"/>, row-major) grown by
+    /// <paramref name="by"/> cells on every side, as a new field.</summary>
+    public static bool[] Grow(bool[] cells, int w, int h, int by)
+    {
+        var grown = new bool[cells.Length];
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            if (!cells[y * w + x])
+                continue;
+            for (int gy = Math.Max(0, y - by); gy <= Math.Min(h - 1, y + by); gy++)
+            for (int gx = Math.Max(0, x - by); gx <= Math.Min(w - 1, x + by); gx++)
+                grown[gy * w + gx] = true;
+        }
+        return grown;
     }
 
     private static bool InsideAny(float[] u, float[] v, int[] triangles, float pu, float pv)

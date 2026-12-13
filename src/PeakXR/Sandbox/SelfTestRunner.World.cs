@@ -1230,9 +1230,16 @@ internal sealed partial class SelfTestRunner
     /// keeping its turn: a carry heading past it stops at the edge.</summary>
     void CapHandToReach(bool left)
     {
-        var eye = ScriptedEye();
         ref var hand = ref Script(left);
-        hand.Position = eye + Vector3.ClampMagnitude(hand.Position - eye, MaxHandFromEye * 0.97f);
+        hand.Position = TowardInReach(hand.Position);
+    }
+
+    /// <summary><paramref name="tracking"/>, or the point on the way to it from the scripted eye where a player's reach
+    /// ends (<see cref="OverReach"/>'s measure).</summary>
+    Vector3 TowardInReach(Vector3 tracking)
+    {
+        var eye = ScriptedEye();
+        return eye + Vector3.ClampMagnitude(tracking - eye, MaxHandFromEye * 0.97f);
     }
 
     IEnumerator FuseRefused(Item torchPrefab, Component fuse)

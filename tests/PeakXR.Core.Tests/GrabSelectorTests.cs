@@ -47,6 +47,35 @@ public class GrabSelectorTests
         Assert.Equal(0, GrabSelector.Select(Vector3.Zero, Fwd, pos, null, 1, 0.2f));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AHandInsideTwoTakesTheOneItIsDeepestIn(bool bigFirst)
+    {
+        // vr.591: the hand inside a Fannypack and the Backpack lying against it. Both surfaces are at the hand, and
+        // the first one physics listed won.
+        var big = new Vector3(0, 0, 0.4f);
+        var small = new Vector3(0, 0, -0.15f);
+        var centres = bigFirst ? new[] { big, small } : new[] { small, big };
+        var atHand = new Vector3[2];
+        Assert.Equal(
+            bigFirst ? 1 : 0,
+            GrabSelector.Select(Vector3.Zero, Fwd, atHand, null, 2, 0.12f, centres: centres)
+        );
+    }
+
+    [Fact]
+    public void CentresDecideOnlyBetweenTwoTheHandIsInside()
+    {
+        // The second one's centre is at the hand, but its surface is 1 cm off and the first one's is not.
+        var pos = new[] { Vector3.Zero, new Vector3(0, 0, 0.01f) };
+        var centres = new[] { new Vector3(0, 0, 0.5f), Vector3.Zero };
+        Assert.Equal(
+            0,
+            GrabSelector.Select(Vector3.Zero, Fwd, pos, null, 2, 0.12f, centres: centres)
+        );
+    }
+
     [Fact]
     public void SightPoints_IncludeTheTopOfTheItem()
     {

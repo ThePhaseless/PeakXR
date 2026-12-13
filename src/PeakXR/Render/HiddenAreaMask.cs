@@ -33,6 +33,10 @@ internal static class HiddenAreaMask
     /// about 2 px. At 0.2 m that is a quarter pixel; geometry nearer than that in a hidden corner still draws.</summary>
     private const float MinDepth = 0.2f;
 
+    /// <summary>Most of the mask that may have shown picture farther out before it counts as cut for a narrower view
+    /// (<see cref="HiddenArea.ShownOutside"/>: a real one reads about 0, a misfit about 1).</summary>
+    private const float MaxShownOutside = 0.25f;
+
     /// <summary>Projection change (in tangents or metres of near plane) below which the built mask is kept.</summary>
     private const float Same = 1e-4f;
 
@@ -76,6 +80,9 @@ internal static class HiddenAreaMask
 
         /// <summary>Why the mesh is not drawn, or null.</summary>
         public string Refused;
+
+        /// <summary>It is refused because the runtime cut it for another view than the one this eye draws.</summary>
+        public bool WrongView;
     }
 
     /// <summary>By multipass id: left, right.</summary>
@@ -191,10 +198,18 @@ internal static class HiddenAreaMask
         e.Axis = new Vector2(axis.U, axis.V);
         // Logged for the headset check of the mesh's v convention; nothing ties the hole's centre to the axis exactly.
         e.Hole = new Vector2(scan.HoleU, scan.HoleV);
+        // Monado's virtual headset cuts its mesh for a fixed 85 degrees whatever its eyes render, which put four black
+        // triangles in the middle of the picture (vr.477 on the second rig, b61).
+        float outside = HiddenArea.ShownOutside(e.U, e.V, e.Triangles, axis.U, axis.V, 64);
+        bool covers = HiddenArea.Covers(e.U, e.V, e.Triangles, axis.U, axis.V);
+        e.WrongView = !covers && outside > MaxShownOutside;
         e.Refused =
             e.Triangles.Length < 3 ? "the mesh has no triangles"
-            : HiddenArea.Covers(e.U, e.V, e.Triangles, axis.U, axis.V)
-                ? "the mesh covers the eye's forward axis"
+            : covers ? "the mesh covers the eye's forward axis"
+            : e.WrongView
+                ? System.FormattableString.Invariant(
+                    $"the runtime cut the mesh for a narrower view than this eye draws: it spans {Mathf.Min(e.U):0.000}-{Mathf.Max(e.U):0.000} by {Mathf.Min(e.V):0.000}-{Mathf.Max(e.V):0.000} of the view, with picture farther out past {outside * 100f:0}% of it"
+                )
             : null;
 
         if (e.Built == null)

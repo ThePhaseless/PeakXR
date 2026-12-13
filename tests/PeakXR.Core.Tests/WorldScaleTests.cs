@@ -47,6 +47,14 @@ public class WorldScaleTests
         TestUtil.Near(0.2f, WorldScale.ToReal(0.25f, 1.25f));
     }
 
+    [Theory]
+    [InlineData(1.25f, 0.2f)]
+    [InlineData(1.1f, 0.0909f)]
+    [InlineData(1f, 0f)]
+    [InlineData(0.8f, 0f)]
+    public void ReachLost_IsWhatABiggerWorldTakesOffTheArm(float worldScale, float lost) =>
+        Assert.Equal(lost, WorldScale.ReachLost(1f, WorldScale.RigScale(worldScale)), 3);
+
     [Fact]
     public void FloorReach_TheGameFloorIsAboveTheRealOneWhenThePlayerIsBigger()
     {

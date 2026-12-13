@@ -98,6 +98,11 @@ public static class WorldScale
 
     public static float ToReal(float units, float rigScale) => units / rigScale;
 
+    /// <summary>World units a <paramref name="reach"/> (real metres) falls short of the same reach at world scale 1: a
+    /// world that looks bigger takes it off the player's arm. 0 at world scale 1 and below.</summary>
+    public static float ReachLost(float reach, float rigScale) =>
+        MathF.Max(0f, reach * (1f - rigScale));
+
     /// <summary>Real hand height above the real floor that reaches the game floor, with the eyes on the avatar's
     /// (<paramref name="avatarEye"/> units above its feet) and the player's calibrated <paramref name="realEye"/>:
     /// positive means the game floor is reached before the real one.</summary>

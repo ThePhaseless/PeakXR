@@ -60,7 +60,9 @@ public static class GrabSelector
     /// Returns the index of the best of the first <paramref name="count"/> candidates, or -1 if none is within
     /// <paramref name="grabRadius"/>. Distance is measured to the candidate's surface when
     /// <paramref name="radii"/> is given. Score = distance + angleWeight * (1 - cos(angle to hand forward)) / 2;
-    /// lowest wins.
+    /// lowest wins. Between candidates the hand is inside of (score 0) the one whose <paramref name="centres"/> point
+    /// is nearest wins: they came in physics' order, so of two packs lying against each other the grip took either
+    /// (vr.591), and a hand at an item's middle could get its bigger neighbour.
     /// </summary>
     public static int Select(
         Vector3 handPos,
@@ -69,7 +71,8 @@ public static class GrabSelector
         float[] radii,
         int count,
         float grabRadius,
-        float angleWeight = DefaultAngleWeight
+        float angleWeight = DefaultAngleWeight,
+        Vector3[] centres = null
     )
     {
         if (positions == null)
@@ -93,7 +96,14 @@ public static class GrabSelector
             float score = dist;
             if (centerDist > 1e-6f)
                 score += angleWeight * (1f - Vector3.Dot(fwd, to / centerDist)) * 0.5f;
-            if (score < bestScore)
+            bool deeper =
+                best >= 0
+                && centres != null
+                && score <= 0f
+                && bestScore <= 0f
+                && Vector3.DistanceSquared(centres[i], handPos)
+                    < Vector3.DistanceSquared(centres[best], handPos);
+            if (score < bestScore || deeper)
             {
                 bestScore = score;
                 best = i;
