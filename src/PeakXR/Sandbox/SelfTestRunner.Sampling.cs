@@ -299,6 +299,13 @@ internal sealed partial class SelfTestRunner
         {
             VRInput.TestOverride = saved;
             ClosePause();
+            // Drive 9 presses the right stick, the game's crouch toggle (CharacterMovement.cs:237-240): left on, it kept
+            // the player crouched through the airport steps after this one (#360).
+            var c = Character.localCharacter;
+            if (c != null)
+                Framework.GameMember.Field<CharacterMovement, bool>("crouchToggleEnabled")(
+                    c.refs.movement
+                ) = false;
             Conclude(fails, notes);
         }
     }

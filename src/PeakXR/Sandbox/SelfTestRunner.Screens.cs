@@ -56,13 +56,17 @@ internal sealed partial class SelfTestRunner
         MenuWindow.CloseAllWindows();
         UnpinPassInHand();
         // #275: the pass as a card in the free hand, boarded on the kiosk's card pad (the kiosk's start stubbed).
-        yield return ScreenHandStep("vr.623-pass-card", 45f, PassCardStep());
+        yield return ScreenHandStep("vr.623-pass-card", 45f, CardIn(true, PassCardStep()));
         EndCardStep();
-        yield return ScreenHandStep("vr.623b-pass-card-right", 45f, Right(PassCardStep()));
+        yield return ScreenHandStep("vr.623b-pass-card-right", 45f, CardIn(false, PassCardStep()));
         EndCardStep();
-        yield return ScreenHandStep("vr.624-pass-card-deny", 30f, PassCardDenyStep());
+        yield return ScreenHandStep("vr.624-pass-card-deny", 30f, CardIn(true, PassCardDenyStep()));
         EndCardStep();
-        yield return ScreenHandStep("vr.624b-pass-card-deny-right", 30f, Right(PassCardDenyStep()));
+        yield return ScreenHandStep(
+            "vr.624b-pass-card-deny-right",
+            30f,
+            CardIn(false, PassCardDenyStep())
+        );
         EndCardStep();
         yield return ScreenHandStep("vr.653-kiosk-walk-card", 120f, KioskWalkCardStep());
         EndCardStep();
