@@ -281,12 +281,9 @@ internal sealed class PassCard : MonoBehaviour
         if (r.width < 1f || canvasWidth < 1f)
             return false;
         bool left = Hand == 0;
-        var hand = rig.Hand(left);
-        var bone = hand.position;
-        HandRig.Built(left)?.BoneFromController(hand.position, hand.rotation, out bone, out _);
         var head = rig.Head;
         BookPose.ComputeHeld(
-            bone.N(),
+            Passport.HandBook.HoldPoint(rig, left).N(),
             head.position.N(),
             head.forward.N(),
             left,

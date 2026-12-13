@@ -1327,9 +1327,10 @@ internal sealed partial class SelfTestRunner
             var across = (corners[3] - corners[0]).normalized;
             var upward = corners[1] - corners[0];
             var drop = upward * (0.5f * BookPose.OpenEdgeDrop);
+            float gap = BookPose.OpenEdgeGap * VRRig.Instance.Scale;
             var outer = left
-                ? (corners[0] + corners[1]) * 0.5f - across * BookPose.OpenEdgeGap - drop
-                : (corners[2] + corners[3]) * 0.5f + across * BookPose.OpenEdgeGap - drop;
+                ? (corners[0] + corners[1]) * 0.5f - across * gap - drop
+                : (corners[2] + corners[3]) * 0.5f + across * gap - drop;
             float edge = Vector3.Distance(BoneNow(left), outer);
             var moved = EdgeHoldMoved(VRRig.Instance, left, true);
             var why = PageViewJudge(

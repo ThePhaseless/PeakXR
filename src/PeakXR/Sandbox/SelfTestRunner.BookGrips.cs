@@ -1810,21 +1810,11 @@ internal sealed partial class SelfTestRunner
             );
             yield return GlanceSettled(1f);
             yield return Wait(0.3f);
-            var across = Point(free) - Point(left);
-            var line = Shoulder(free) - Shoulder(left);
-            across.y = 0f;
-            line.y = 0f;
-            if (across.sqrMagnitude > 1e-4f && line.sqrMagnitude > 1e-4f)
-            {
-                // The controller turned about world up: the book turns with it about the hand.
-                var yaw = Quaternion.AngleAxis(
-                    Vector3.SignedAngle(across, line, Vector3.up),
-                    Vector3.up
-                );
-                var o = rig.Origin.rotation;
-                HoldTurn(left, Quaternion.Inverse(o) * yaw * o * Script(left).Rotation);
-                yield return Wait(0.3f);
-            }
+            yield return TurnBookAlong(
+                left,
+                Point(free) - Point(left),
+                Shoulder(free) - Shoulder(left)
+            );
             level = Shoulder(false) - Shoulder(true);
             level.y = 0f;
             if (level.sqrMagnitude > 1e-4f)
@@ -1853,6 +1843,20 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>The book in the <paramref name="left"/> hand turned about world up, with its controller, until the level
+    /// line <paramref name="across"/> (from this hand's point to the other's) runs along <paramref name="line"/>.</summary>
+    IEnumerator TurnBookAlong(bool left, Vector3 across, Vector3 line)
+    {
+        across.y = 0f;
+        line.y = 0f;
+        if (across.sqrMagnitude <= 1e-4f || line.sqrMagnitude <= 1e-4f)
+            yield break;
+        var yaw = Quaternion.AngleAxis(Vector3.SignedAngle(across, line, Vector3.up), Vector3.up);
+        var o = VRRig.Instance.Origin.rotation;
+        HoldTurn(left, Quaternion.Inverse(o) * yaw * o * Script(left).Rotation);
+        yield return Wait(0.3f);
+    }
+
     /// <summary>
     /// The free hand of a book held in the <paramref name="left"/> hand brought open onto <paramref name="aim"/> while
     /// looking at the middle between the main bone and it (round 8: a look at the free point turned the body away from
@@ -1861,7 +1865,10 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="BookOpenGrowth"/>): each within <see cref="BookChestReach"/>, a failure past it. The body follows a
     /// turned head, so a book posed within reach before the chest sat 0.71-0.84 m from a shoulder once the free hand
     /// reached for its point (run 5): while over, the book is carried again so both bones and the opened point sit
-    /// about the chest (<see cref="BookChestAhead"/> along the view), <see cref="BookCarryGain"/> of the way each time, up to <see cref="BookReachCarries"/> times, the free hand following its point. Only a
+    /// about the chest (<see cref="BookChestAhead"/> along the view), <see cref="BookCarryGain"/> of the way each time, up to <see cref="BookReachCarries"/> times, the free hand following its point. Each carry first turns the book
+    /// along the shoulders again: where the body had turned a quarter round since the book was laid along them, one
+    /// hand's point stayed 0.23 m or more farther out than the other's and the carries settled at 0.53-0.62 m (5 of 100
+    /// joins at rig x0.911, none of 62 at x1.031; why the body turns so at that scale is open, #288). Only a
     /// step that <paramref name="opens"/> the book in both hands adds the open's growth: the tray hand change never
     /// opens it, and the growth on its tray left the opened point over reach on every pass (run 6: 0.53-0.61 m). The
     /// pass with the nearest worst hand is kept: a later carry that ended farther (run 6: a left bone 0.93-1.09 m after
@@ -1932,11 +1939,17 @@ internal sealed partial class SelfTestRunner
             }
             if (worst <= BookChestReach || passes == BookReachCarries)
                 break;
+            yield return TurnBookAlong(
+                left,
+                BoneNow(free) - BoneNow(left),
+                Shoulder(free) - Shoulder(left)
+            );
             // Ahead of the shoulders along the view, which looks at the hands' middle: the carried pair then lies
             // where the next look goes, so the body does not turn away under it.
             var ahead = Flat(VRRig.Instance.Head.forward);
             var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead;
-            var lift = (BoneNow(left) + Opened()) * 0.5f - BoneNow(left);
+            // The free hand still waits where the book was before the turn: its point is read off the book.
+            var lift = (aim() + Opened() - BoneNow(free) - BoneNow(left)) * 0.5f;
             // Part of the way only (#269): the body turns after the carried hands, so a full carry overshot and the
             // passes swung between the bones in reach with the opened point out and the opened point in reach with
             // the bones out (0.33/0.36/0.54 m, then 0.52/0.61/0.40 m, every Book of Bones join).
@@ -1947,11 +1960,10 @@ internal sealed partial class SelfTestRunner
         string carried = F($"the book carried again {passes} time(s)");
         if (Mathf.Max(main, Mathf.Max(other, opened)) > best + 0.01f)
         {
-            // The carries went the wrong way: back to the nearest pass, the main hand at its place and turn there (the
-            // head has moved since, so SetHand's aim from it would turn the hand another way), the free hand on its
-            // point again.
+            // The carries went the wrong way: back to the nearest pass, the main hand at its place and turn there, the
+            // free hand on its point again.
+            HoldTurn(left, bestTurn);
             yield return MoveTrack(left, bestMain, 0.4f);
-            Script(left).Rotation = bestTurn;
             yield return Reach();
             carried += F($", then back to pass {bestPass}");
         }
@@ -2065,7 +2077,7 @@ internal sealed partial class SelfTestRunner
             ? new Vector2(entry.HalfSize.X, entry.HalfSize.Y)
             : GuidebookPageHalf;
         var scale = t.lossyScale;
-        float w = half.x * scale.x + BookPose.OpenEdgeGap;
+        float w = half.x * scale.x + BookPose.OpenEdgeGap * VRRig.Instance.Scale;
         float v = BookPose.OpenEdgeDrop * half.y * scale.y;
         return t.TransformPoint(centre) + t.rotation * new Vector3(left ? -w : w, -v, 0f);
     }
@@ -2086,7 +2098,7 @@ internal sealed partial class SelfTestRunner
     const float OpenNearestSlack = 0.01f;
 
     /// <summary>
-    /// Why the <c>HandBook.TryPose</c> pose does not put the hand bone on its outer edge (Core
+    /// Why the <c>HandBook.TryPose</c> pose does not put the hand (<c>HandBook.HoldPoint</c>) on its outer edge (Core
     /// <c>BookPose.ComputeHeld</c>: <c>BookPose.OpenEdgeGap</c> past it, <c>BookPose.OpenEdgeDrop</c> of the half height
     /// below the centre), or null. Only a page posed at its smallest (<c>BookPose.MinOpenScale</c>) is excused: a hand
     /// nearer the eyes than that page needs (about 0.3 m) leaves the edge (documented, accepted); at any larger scale
@@ -2104,11 +2116,11 @@ internal sealed partial class SelfTestRunner
             ? HandBook.PassportScale
             : HandBook.GuidebookScale(HandBook.OpenGuidebook());
         var half = now > 1e-4f ? drawn / now : drawn;
-        float w = half.x * scale + BookPose.OpenEdgeGap;
+        float w = half.x * scale + BookPose.OpenEdgeGap * rig.Scale;
         float v = BookPose.OpenEdgeDrop * half.y * scale;
         float shift = Vector3.Distance(
             pose + rot * new Vector3(left ? -w : w, -v, 0f),
-            BoneNow(left)
+            HandBook.HoldPoint(rig, left)
         );
         return shift > 0.01f
             ? F($"the hand too near the eyes for the edge: the pose's edge {shift:0.000} m off it")
