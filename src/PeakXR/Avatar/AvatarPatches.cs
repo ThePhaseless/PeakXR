@@ -414,6 +414,55 @@ internal static class AvatarPatches
         }
     }
 
+    /// <summary>Item.RPC_SetThrownData (Item.cs:1451), sent to every client right after a drop spawns
+    /// (CharacterItems.cs:426): the item passes its VR dropper's body (<see cref="AvatarPoseDriver.BeginDropPass"/>,
+    /// #354).</summary>
+    [HarmonyPatch]
+    internal static class DropStart
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(
+                typeof(Item),
+                "RPC_SetThrownData",
+                new[] { typeof(int), typeof(float) }
+            );
+
+        private static void Postfix(Item __instance, int characterID)
+        {
+            try
+            {
+                var view = Photon.Pun.PhotonNetwork.GetPhotonView(characterID);
+                if (view != null && view.TryGetComponent<Character>(out var dropper))
+                    AvatarPoseDriver.BeginDropPass(__instance, dropper);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
+        }
+    }
+
+    /// <summary>GameUtils.UpdateCollisionIgnores (GameUtils.cs:121, private, every FixedUpdate): after its timer may
+    /// have turned a drop's collisions with its dropper back on (#354).</summary>
+    [HarmonyPatch]
+    internal static class DropIgnores
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(GameUtils), "UpdateCollisionIgnores");
+
+        private static void Postfix()
+        {
+            try
+            {
+                AvatarPoseDriver.KeepDropPasses();
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
+        }
+    }
+
     /// <summary>HideTheBody.Toggle (HideTheBody.cs:57, private): first-person body hiding via the shader's
     /// <c>_VertexGhost</c>. In VR, show the body (arms) and keep the head, face and hats out of the eyes.</summary>
     [HarmonyPatch]

@@ -483,6 +483,11 @@ internal sealed partial class SelfTestRunner
             }
             float mark = CueMark();
             yield return GripTo(free, 1f, 0.1f);
+            // The hand reads the ramp's last value in the next frame (GroundGrip, #354).
+            yield return WaitFor(
+                () => PhysicalInteraction.HandAction(free) != GripPressAction.None,
+                0.5f
+            );
             var action = PhysicalInteraction.HandAction(free);
             if (action != GripPressAction.Extension)
             {

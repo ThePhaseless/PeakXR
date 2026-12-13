@@ -560,7 +560,13 @@ internal sealed partial class SelfTestRunner
         }
         yield return GripTo(left, 1f, 0.1f);
         // The hand's own grab, not the interact fallback (the head's hover), must take it: a grip beside the pack
-        // fell back to the interact and picked nothing (vr.591, after9).
+        // fell back to the interact and picked nothing (vr.591, after9). The ramp ends in the frame that writes the full
+        // grip and the hand reads it in the next: read at once, a ramp that jumped from under GripLatch.PressThreshold
+        // to 1 still said None (#354).
+        yield return WaitFor(
+            () => PhysicalInteraction.HandAction(left) != GripPressAction.None,
+            0.5f
+        );
         var action = PhysicalInteraction.HandAction(left);
         if (action != GripPressAction.GrabItem)
         {
@@ -902,13 +908,20 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- vr.29
 
+    /// <summary>vr.29: the body is watched this long (s) after the drop, past vanilla's 0.5 s collision ignore.</summary>
+    const float DropWatch = 1.2f;
+
+    /// <summary>vr.29: the hip may rise this far (m) after the drop. In 102 launches before #354's fix it stayed within
+    /// 0.03 m on every drop without a kick and rose 0.13 m or more on every one that threw the pack too far.</summary>
+    const float DropHipRise = 0.1f;
+
     /// <summary>
     /// vr.29, in each hand: a ground Backpack glows for the open hand, and its grip picks it up into that hand (Held,
     /// slot 3 selected) with the carried panel open. Opened behind the shoulder it goes on, and no carry starts again
     /// within 1 s. A grip over the shoulder takes it off (the hand's action stays the shoulder claim), and opened in
     /// the zone after a move out and back it goes on through <c>PackHold.EndPress</c> (B1); taken off again and opened
-    /// in front it drops within 0.6 m. With <c>Interaction.ReleaseToDrop</c> off the release in front keeps it, carry
-    /// and panel. An open hand at the shoulder with a pack worn gets the shoulder's preview answer. In Toggle grip mode
+    /// in front it drops within 0.6 m and does not shove the body (#354). With <c>Interaction.ReleaseToDrop</c> off the
+    /// release in front keeps it, carry and panel. An open hand at the shoulder with a pack worn gets the shoulder's preview answer. In Toggle grip mode
     /// the carry holds through the first tap and drops on the next.
     /// </summary>
     IEnumerator GroundBackpackStep()
@@ -1041,19 +1054,25 @@ internal sealed partial class SelfTestRunner
                 Fail("the Held pack opened in front did not drop: " + PackNote());
                 yield break;
             }
-            // Measured once the pack lies still (0.3 s under 5 cm/s), at most 3 s: it falls and tips over first.
+            // Measured once the pack lies still (0.3 s under 5 cm/s), at most 3 s: it falls and tips over first. Watched
+            // for DropWatch at least: the pack used to kick the body 0.5 s after the drop, as vanilla's ignore ended (#354).
             Backpack dropped = null;
             bool rested = false;
+            var hip = c.refs.hip.Rig;
+            float hipFrom = hip.position.y,
+                hipRise = 0f,
+                seen = 0f;
             float spawnSpeed = -1f,
                 peakSpeed = 0f;
             for (float until = Now + 3f, still = Now; Now < until; )
             {
+                hipRise = Mathf.Max(hipRise, hip.position.y - hipFrom);
                 if (dropped != null && dropped.rig != null)
                     peakSpeed = Mathf.Max(peakSpeed, dropped.rig.linearVelocity.magnitude);
                 if (dropped == null)
                 {
                     dropped = GroundPackNear(released, 1.5f);
-                    still = Now;
+                    still = seen = Now;
                     if (dropped != null && dropped.rig != null)
                         spawnSpeed = dropped.rig.linearVelocity.magnitude;
                 }
@@ -1065,21 +1084,23 @@ internal sealed partial class SelfTestRunner
                     )
                 )
                     still = Now;
-                else if (Now - still >= 0.3f)
+                else if (Now - still >= 0.3f && Now - seen >= DropWatch)
                 {
                     rested = true;
                     break;
                 }
                 yield return null;
             }
+            // Where a pack in the body is proved: it lies in the legs and neither it nor the body was thrown.
+            bool inBody = dropped != null && AvatarPoseDriver.DropPassing(dropped);
             float landed = dropped != null ? FlatDistance(dropped.Center(), released) : -1f;
             string landNote =
                 dropped == null
                     ? "no pack on the ground after the drop"
                     : F(
-                        $"the pack landed {landed:0.00} m from where it let go (its pivot {FlatDistance(dropped.transform.position, released):0.00} m, at rest {rested}); the carry's last velocity on it {releaseVel.magnitude:0.00} m/s, tilted {releaseTilt:0} deg off upright, the dropped pack {spawnSpeed:0.00} m/s when first seen and up to {peakSpeed:0.00} m/s as it fell"
+                        $"the pack landed {landed:0.00} m from where it let go (its pivot {FlatDistance(dropped.transform.position, released):0.00} m, at rest {rested}); the carry's last velocity on it {releaseVel.magnitude:0.00} m/s, tilted {releaseTilt:0} deg off upright, the dropped pack {spawnSpeed:0.00} m/s when first seen and up to {peakSpeed:0.00} m/s as it fell; the hip rose {hipRise:0.00} m, the pack in the body {inBody}"
                     );
-            if (dropped == null || landed > 0.6f)
+            if (dropped == null || landed > 0.6f || hipRise > DropHipRise)
             {
                 Fail(landNote);
                 yield break;
@@ -1173,7 +1194,7 @@ internal sealed partial class SelfTestRunner
             yield return StandUp(left);
             notes.Add(
                 F(
-                    $"{Side(left)}: picked up into the hand, worn behind the shoulder, taken off and worn again, dropped in front ({landed:0.00} m from the let-go, at rest {rested}), kept with ReleaseToDrop off, shoulder preview, Toggle latch"
+                    $"{Side(left)}: picked up into the hand, worn behind the shoulder, taken off and worn again, dropped in front ({landed:0.00} m from the let-go, at rest {rested}, the hip rose {hipRise:0.00} m, the pack in the body {inBody}), kept with ReleaseToDrop off, shoulder preview, Toggle latch"
                 )
             );
         }
