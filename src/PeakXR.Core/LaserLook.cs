@@ -36,8 +36,9 @@ public static class LaserLook
 
     /// <summary>The least contrast of the beam's edge over the title's sunlit water, in the eye's own pixels. Not
     /// <see cref="Contrast.MinPart"/>: the game's bloom lays that water's glow over the beam, so even a solid black edge
-    /// of 0.3 degrees read 2.3-2.8:1 there. At 0.2 degrees it reads 1.9 to 2.4:1 at render scales 0.7 and 1 (b65).</summary>
-    public const float MinOverWater = 1.8f;
+    /// of 0.3 degrees read 2.3-2.8:1 there. At 0.2 degrees it reads 1.7-2.4:1 at render scales 0.7 and 1, and the
+    /// faint one of 0.08 degrees read 1.2-1.4:1 (b65).</summary>
+    public const float MinOverWater = 1.5f;
 
     public static float EdgeWidth(float eyeDistance) =>
         MathF.Max(MinEdge, SpatialMath.SpanMeters(eyeDistance, EdgeDegrees));
