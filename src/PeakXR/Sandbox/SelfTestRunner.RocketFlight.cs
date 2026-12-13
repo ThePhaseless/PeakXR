@@ -81,13 +81,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>Degrees the torso may yaw off the look at ignition: the game stands the body on the look.</summary>
     const float RocketYawTolerance = 10f;
 
-    /// <summary>Hip speed (m/s) the 0.5 s after the hand-back may reach, the ride's stand-up taken off
-    /// (<see cref="HipThrow"/>): idle sway is 0.05-0.10 m/s, and a weld made off the arms threw the hip at 2.2 m/s
-    /// (vr.594b, #230).</summary>
-    const float RocketHandBackHipSpeed = 1.5f;
-
-    /// <summary>Metres the hip may pass its stand over the same 0.5 s, for a throw straight up that the stand-up hides:
-    /// 159 saved flights passed it by 0.05 m at most, and 1.5 m/s up carries a standing body 0.11 m.</summary>
+    /// <summary>Metres the hip may travel over the 0.5 s after the hand-back: off its place, down, or past its stand.
+    /// Not its speed: at about 35 fps some rides read 1.6-1.8 m/s on the weld's own frame and nowhere else, with the hip
+    /// at most 0.02 m off its place and 0.03 m down (#300, b65), like the slow ones (0.03 and 0.05 m). A throw that
+    /// keeps 1.5 m/s is past this in 0.07 s, and 1.5 m/s up carries a standing body 0.11 m.</summary>
     const float RocketHandBackHipOver = 0.10f;
 
     /// <summary>Seconds after landing the hold has to come back to the VR hand: a landing fall, then the arms' 0.5 s
@@ -130,7 +127,7 @@ internal sealed partial class SelfTestRunner
         /// weld on; below 0 when never seen or flat.</summary>
         public float HandBackHip;
 
-        /// <summary><see cref="HipThrow.Speed"/>'s largest over the same frames: what is judged.</summary>
+        /// <summary><see cref="HipThrow.Speed"/>'s largest over the same frames: a note.</summary>
         public float HandBackThrow;
 
         /// <summary>The hip's velocity on that frame along the look, to its right and up (m/s), and seconds after the
@@ -220,10 +217,8 @@ internal sealed partial class SelfTestRunner
             carried |= r.Gap >= 0f;
             thrown |=
                 r.HandBackHip >= 0f
-                && (
-                    r.HandBackThrow > RocketHandBackHipSpeed
-                    || r.HandBackTop - r.HipStand > RocketHandBackHipOver
-                );
+                && Mathf.Max(r.HandBackOff, r.HandBackDip, r.HandBackTop - r.HipStand)
+                    > RocketHandBackHipOver;
             notBack |= r.Back < 0f;
         }
         if (arm > 0f)
