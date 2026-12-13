@@ -2551,14 +2551,16 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- game state helpers
 
     /// <summary>Gives an item to the hand through the game (<c>GameUtils.InstantiateAndGrab</c>) and waits for it.</summary>
-    IEnumerator GiveAndHold(Item item)
+    IEnumerator GiveAndHold(Item item, bool? left = null)
     {
         if (item == null)
         {
             Fail("item not in the database");
             yield break;
         }
-        if (!SandboxActions.GiveItem(item))
+        if (
+            left is { } hand ? !SandboxActions.GiveItem(item, hand) : !SandboxActions.GiveItem(item)
+        )
         {
             Fail(SandboxActions.LastMessage);
             yield break;

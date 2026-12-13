@@ -240,7 +240,7 @@ internal sealed partial class SelfTestRunner
                 .Append(
                     elbowJoint != null
                         ? F(
-                            $"X {elbowJoint.lowAngularXLimit.limit:0}..{elbowJoint.highAngularXLimit.limit:0} Y {elbowJoint.angularYLimit.limit:0} Z {elbowJoint.angularZLimit.limit:0}"
+                            $"{elbowJoint.angularXMotion} X {elbowJoint.lowAngularXLimit.limit:0}..{elbowJoint.highAngularXLimit.limit:0} Y {elbowJoint.angularYLimit.limit:0} Z {elbowJoint.angularZLimit.limit:0}"
                         )
                         : "none"
                 )
@@ -376,8 +376,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>A joint's twist about its axis and its swing off the rotation it was made at, ragdoll then animated,
     /// degrees (the game limits both to 177, RigCreator.cs:168-192). In b62's bookf3 the main forearm sat folded past
     /// flat, on the far side of its upper arm: its elbow was off by the animated and the ragdoll interior angle together
-    /// (32 + 31, read 62), for seconds and with no body part touching it. What holds it there is not known (#289).
-    /// </summary>
+    /// (32 + 31, read 62), for seconds and with no body part touching it. Those limits held it (#289); the driver takes
+    /// them off a tracked arm, and <see cref="OverFold"/> proves it.</summary>
     static string JointSeam(Bodypart child)
     {
         var joint = child.GetComponent<ConfigurableJoint>();
@@ -777,7 +777,8 @@ internal sealed partial class SelfTestRunner
     /// target's largest step in one tick is judged against <see cref="MaxTargetStep"/>, with the same grab in front
     /// of the chest as the control. The own-back grab's drawn fist is judged on its largest frame step against
     /// <see cref="MaxOwnBackFistStep"/> (logged with its swing beside the control's) and on reaching its controller
-    /// (<see cref="MaxOwnBackFistGap"/>).
+    /// (<see cref="MaxOwnBackFistGap"/>), in each hand. Before the grabs both elbows are thrown past flat
+    /// (<see cref="OverFold"/>).
     /// </summary>
     IEnumerator ArmTransitionsStep(Item prefab)
     {
@@ -937,6 +938,8 @@ internal sealed partial class SelfTestRunner
                 }
             }
 
+            yield return OverFold(id, c, driver, forward, fails);
+
             // The grab: behind the back, then in front of the chest as the control. The own-back grab's drawn fist's
             // largest frame step is judged on its own; it and the swing (path less net move) are logged beside the
             // control's, #199.
@@ -945,13 +948,16 @@ internal sealed partial class SelfTestRunner
                 ownNet = 0f,
                 ownPath = 0f;
             string ownTag = "";
-            for (int round = 0; round < 2; round++)
+            for (int round = 0; round < 3; round++)
             {
-                var at = round == 0 ? ownBack : front;
-                string grabTag = round == 0 ? "grab-own-back" : "grab-forward";
+                // Behind the back with the left hand, then the right one, then the control.
+                bool own = round < 2;
+                var at = own ? ownBack : front;
+                string grabTag = own ? "grab-own-back" : "grab-forward";
                 yield return ArmSweepTo(c, driver, eye, forward, right, at, at, 0f, 0f);
                 yield return Wait(ArmPoseSettle + 0.5f);
-                yield return Witness(grabTag + "-before");
+                if (round != 1)
+                    yield return Witness(grabTag + "-before");
                 var before = new Vector3[2];
                 for (int i = 0; i < 2; i++)
                     before[i] = DrawnFist(c, driver, i == 0);
@@ -960,10 +966,12 @@ internal sealed partial class SelfTestRunner
                 // The rest pose's own noise, before the grab.
                 float restL = armTicks[0].TargetStep,
                     restR = armTicks[1].TargetStep;
-                yield return GiveAndHold(prefab);
+                yield return GiveAndHold(prefab, round == 0);
                 if (!stepOk)
                     yield break;
                 bool heldLeft = LocalHold.ItemInLeftHand;
+                if (heldLeft != (round == 0))
+                    fails.Add($"{grabTag}: the Compass came to the {Side(heldLeft)} hand");
                 Script(heldLeft).Grip = 1f;
                 int h = heldLeft ? 0 : 1;
                 // The drawn fist a rendered frame, in the body's axes: what the player and a mirror see of the jump.
@@ -995,7 +1003,7 @@ internal sealed partial class SelfTestRunner
                 );
                 // The grab in front is the control: its target moves as far (the reach map's weight drops, #199 item 7),
                 // and the drawn stretch covers it, so only its numbers are logged.
-                if (round == 0)
+                if (own)
                     ArmClause(
                         id,
                         grabTag + (heldLeft ? ".L" : ".R") + ".target-step",
@@ -1009,8 +1017,10 @@ internal sealed partial class SelfTestRunner
                         $"[selftest] judge {id} {grabTag}{(heldLeft ? ".L" : ".R")}.target-step CONTROL {grabValue}"
                     );
                 float net = Vector3.Distance(before[h], after);
-                if (round == 0)
+                if (own)
                 {
+                    // What holds a hand that did not come round.
+                    LogArmChain(id, grabTag + (heldLeft ? ".L" : ".R"), c, driver, heldLeft);
                     ownTag = heldLeft ? ".L" : ".R";
                     ownStep = fistStep;
                     ownNet = net;
@@ -1047,7 +1057,7 @@ internal sealed partial class SelfTestRunner
                         )
                     );
                 }
-                yield return Witness(grabTag + "-after");
+                yield return Witness(grabTag + (round == 0 ? "-left-after" : "-after"));
                 yield return DropHeld();
                 yield return Wait(0.5f);
             }
@@ -1066,14 +1076,136 @@ internal sealed partial class SelfTestRunner
         finally
         {
             armTickTag = null;
+            driver.KeepArmLimits = false;
             StopCoroutine(ticks);
             Emotes.EmotesFeature.Gestures.Value = gestures;
             walk.Delay = savedWalkDelay;
         }
         notes.Add(
-            "every clause is a [selftest] judge vr.502-arm-transitions line; arm-frame and arm-tick lines trace both sweeps and both grabs"
+            "every clause is a [selftest] judge vr.502-arm-transitions line; arm-frame and arm-tick lines trace both sweeps and the grabs"
         );
         Conclude(fails, notes);
+    }
+
+    /// <summary>vr.502: most a hand may be off its target <see cref="OverFoldSeconds"/> after its elbow was thrown past
+    /// flat, metres (vr.500's limit for a hand at rest). The joint limits held it 0.13-0.15 m off in the replay.</summary>
+    const float MaxOverFoldGap = 0.05f;
+    const float OverFoldSeconds = 0.7f;
+
+    /// <summary>
+    /// vr.502's <c>over-fold</c> (#289): with both hands close under the front of their shoulders, fingers up, each elbow
+    /// is thrown just past its joint's limit, as a fast move beside the shoulder leaves one now and then, and must bring
+    /// its hand back. The same throw with the game's limits on is the control, logged only. In the replay they hold the
+    /// arm in this pose under each of five idles, whose elbows bend about different axes.
+    /// </summary>
+    IEnumerator OverFold(
+        string id,
+        Character c,
+        AvatarPoseDriver driver,
+        Vector3 forward,
+        List<string> fails
+    )
+    {
+        var body = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+        var origin = VRRig.Instance.Origin;
+        for (int i = 0; i < 2; i++)
+        {
+            bool left = i == 0;
+            if (!DrawnArm(c, left, out var upper, out _, out _))
+                continue;
+            // The wrist 0.27 m from the shoulder, where an empty hand's elbow folds most (BodyClearance.Unfold), the
+            // grip a wrist's 0.07 m above it.
+            var grip =
+                upper.transform.position
+                + body.TransformDirection(new Vector3(0f, -0.19f, 0.19f))
+                + Vector3.up * 0.07f;
+            Script(left).Position = origin.InverseTransformPoint(grip);
+            Script(left).Rotation = HandLook(Vector3.up, -forward);
+        }
+        yield return Wait(ArmPoseSettle);
+        var fixedStep = new WaitForFixedUpdate();
+        var before = new float[2];
+        var thrown = new float[2];
+        for (int round = 0; round < 2; round++)
+        {
+            bool limits = round == 0;
+            driver.KeepArmLimits = limits;
+            // The driver takes it up in its next LateUpdate, and an arm the control left over there comes back first.
+            yield return Wait(0.5f);
+            yield return fixedStep;
+            for (int i = 0; i < 2; i++)
+            {
+                before[i] = HandMiss(c, driver, i == 0);
+                thrown[i] = ThrowPastFlat(c, i == 0);
+            }
+            yield return Wait(OverFoldSeconds);
+            for (int i = 0; i < 2; i++)
+            {
+                bool left = i == 0;
+                string clause = "over-fold" + (left ? ".L" : ".R");
+                float gap = HandMiss(c, driver, left);
+                // Read from the joint: a driver that no longer frees it must fail here, held or not.
+                bool free =
+                    DrawnArm(c, left, out _, out var fore, out _)
+                    && fore.TryGetComponent<ConfigurableJoint>(out var elbow)
+                    && elbow.angularXMotion == ConfigurableJointMotion.Free;
+                string value = F(
+                    $"the ragdoll hand {gap:0.000} m off its target {OverFoldSeconds:0.0} s after the elbow was thrown past flat, {before[i]:0.000} m before it, moved {thrown[i]:0.000} m by it; elbow limits {(free ? "off" : "on")}"
+                );
+                LogArmChain(id, clause + (limits ? ".control" : ""), c, driver, left);
+                if (limits)
+                    Plugin.Log.LogInfo(
+                        $"[selftest] judge {id} {clause} CONTROL {(free ? "void, the limits did not come back" : gap > MaxOverFoldGap ? "held by the limits" : "not held")}: {value}"
+                    );
+                else
+                    ArmClause(
+                        id,
+                        clause,
+                        free
+                            && before[i] <= MaxOverFoldGap
+                            && thrown[i] > 2f * MaxOverFoldGap
+                            && gap <= MaxOverFoldGap,
+                        value,
+                        F(
+                            $"{MaxOverFoldGap:0.00} m before and after a throw over {2f * MaxOverFoldGap:0.00} m, limits off"
+                        ),
+                        fails
+                    );
+            }
+        }
+    }
+
+    /// <summary>How far the <paramref name="left"/> ragdoll hand is off where its controller asks for it, metres;
+    /// infinite when it cannot be read.</summary>
+    static float HandMiss(Character c, AvatarPoseDriver driver, bool left) =>
+        DrawnArm(c, left, out _, out _, out var hand) && driver.HandTarget(left, out var aimed)
+            ? Vector3.Distance(hand.transform.position, aimed)
+            : float.PositiveInfinity;
+
+    /// <summary>Degrees off its rest a thrown elbow is put at: 10 past the half turn its joint's limits shut.</summary>
+    const float PastFlat = 190f;
+
+    /// <summary>Turns the <paramref name="left"/> ragdoll forearm on about its elbow, the way it is turned off the
+    /// joint's rest already, to <see cref="PastFlat"/>, and takes the hand along, not turned. Call in a physics step.
+    /// Returns how far the hand moved, metres.</summary>
+    static float ThrowPastFlat(Character c, bool left)
+    {
+        if (!DrawnArm(c, left, out var upper, out var fore, out var hand))
+            return 0f;
+        var elbow = fore.Rig.position;
+        var was = fore.Rig.rotation;
+        // The elbow rests straight: its prefab has no local rotation (Elbow_L, Elbow_R).
+        (Quaternion.Inverse(upper.Rig.rotation) * was).ToAngleAxis(out float angle, out var axis);
+        if (angle > 180f)
+            axis = -axis;
+        var now = upper.Rig.rotation * Quaternion.AngleAxis(PastFlat, axis);
+        var along = hand.Rig.position - elbow;
+        var turned = now * Quaternion.Inverse(was) * along;
+        fore.Rig.rotation = now;
+        hand.Rig.position = elbow + turned;
+        fore.Rig.linearVelocity = fore.Rig.angularVelocity = Vector3.zero;
+        hand.Rig.linearVelocity = hand.Rig.angularVelocity = Vector3.zero;
+        return Vector3.Distance(along, turned);
     }
 
     /// <summary>vr.502's <c>roll-travel</c>: the ragdoll wrist of one sweep took the short way to where its pose rests
