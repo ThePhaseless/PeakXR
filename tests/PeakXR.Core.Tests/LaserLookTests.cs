@@ -47,8 +47,8 @@ public class LaserLookTests
         Assert.False(LaserLook.CrossesFace(hand, hand + new Vector3(0.3f, 0.8f, 0.5f), Eye));
     }
 
-    /// <summary>#338: over bright water and white glints, from the hand to past the title's panel, the edge is at least a
-    /// pixel of a 15 px per degree headset wide and dark enough for a UI part.</summary>
+    /// <summary>#338: over bright water and white glints, from the hand to past the title's panel, the edge is at least
+    /// two pixels wide and dark enough for a UI part before the bloom.</summary>
     [Theory]
     [InlineData(0.4f)]
     [InlineData(1.5f)]
@@ -56,8 +56,9 @@ public class LaserLookTests
     [InlineData(6f)]
     public void BeamEdge_ReadsOverBrightWater(float distance)
     {
-        float pixels = MathF.Atan(LaserLook.EdgeWidth(distance) / distance) * 180f / MathF.PI * 15f;
-        Assert.True(pixels >= 1f, $"{pixels:0.00} px at {distance} m");
+        // 11 px a degree is the 1536 px wide eye of the test rigs, less than any headset's own.
+        float pixels = MathF.Atan(LaserLook.EdgeWidth(distance) / distance) * 180f / MathF.PI * 11f;
+        Assert.True(pixels >= 2f, $"{pixels:0.00} px at {distance} m");
         // The last is sunlit water before the tonemap: what is over 1 shows as white.
         foreach (float water in new[] { SlotCell.BrightGround, 1f, 6f })
             Assert.True(

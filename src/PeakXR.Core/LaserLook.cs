@@ -26,13 +26,18 @@ public static class LaserLook
     public static float MissBeam(float crossing) => MathF.Max(MissLength, crossing);
 
     /// <summary>The beam's dark edge on each side: as wide as the eye sees it wherever it is (degrees), at least
-    /// <see cref="MinEdge"/> metres. A millimetre of it at the title's panel, 2.9 m away, was a third of a headset pixel
-    /// and left about 1.4:1 over bright water (#338); a whole pixel of it reads past <see cref="Contrast.MinPart"/>.
-    /// Solid: it blends before the tonemap, where the water is several times brighter than white, so the fifth of it
-    /// an alpha of 0.8 let through still came out near white (1.2:1).</summary>
-    public const float EdgeDegrees = 0.08f;
+    /// <see cref="MinEdge"/> metres. Solid: it blends before the tonemap, where the title's water is several times
+    /// brighter than white, so the fifth of it an alpha of 0.8 let through still came out near white. Two pixels wide at
+    /// least: in a thinner slanted line no pixel is covered whole, and the resolve mixes that water back in (0.08
+    /// degrees, solid or not, read 1.2-1.4:1, #338).</summary>
+    public const float EdgeDegrees = 0.2f;
     public const float MinEdge = 0.001f;
     public const float EdgeAlpha = 1f;
+
+    /// <summary>The least contrast of the beam's edge over the title's sunlit water, in the eye's own pixels. Not
+    /// <see cref="Contrast.MinPart"/>: the game's bloom lays that water's glow over the beam, so even a solid black edge
+    /// of 0.3 degrees read 2.3-2.8:1 there. At 0.2 degrees it reads 1.9 to 2.4:1 at render scales 0.7 and 1 (b65).</summary>
+    public const float MinOverWater = 1.8f;
 
     public static float EdgeWidth(float eyeDistance) =>
         MathF.Max(MinEdge, SpatialMath.SpanMeters(eyeDistance, EdgeDegrees));

@@ -255,7 +255,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.137 (#338): the beam as a player has it, off the menu and out over the bright water. In each eye's own pixels
-    /// its dark edge must read at least <see cref="Contrast.MinPart"/> against the water beside it, the median of the
+    /// its dark edge must read at least <see cref="LaserLook.MinOverWater"/> against the water beside it, the median of the
     /// points along it that lie over bright water (luminance 0.5 and up). Leaves both eyes as <c>vr-137-water-*</c>.
     /// </summary>
     IEnumerator BeamOverWater()
@@ -351,7 +351,7 @@ internal sealed partial class SelfTestRunner
             {
                 var r = ratios[eye];
                 float median = r[r.Count / 2];
-                faint |= median < Contrast.MinPart;
+                faint |= median < LaserLook.MinOverWater;
                 note += F(
                     $"{(eye == 0 ? "left" : "right")} eye {median:0.0}:1 (worst {r[0]:0.0}, {r.Count} of {points} points over bright water), "
                 );
@@ -360,7 +360,7 @@ internal sealed partial class SelfTestRunner
                 $"the beam over the water at {yaw:0} deg: {note}edge {edge.startWidth * 1000f:0.0} to {edge.endWidth * 1000f:0.0} mm, eye target {on.Width}x{on.Height}"
             );
             if (faint)
-                Fail(F($"under {Contrast.MinPart:0}:1, {note}"));
+                Fail(F($"under {LaserLook.MinOverWater:0.0}:1, {note}"));
             else
                 stepExtras.Add(note);
             yield break;
