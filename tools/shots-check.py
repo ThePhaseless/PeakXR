@@ -16,15 +16,17 @@ Writes a ranked list (default: shots-review.tsv next to RUN), worst first, and p
 
 A black or flat picture is listed but not an error when the manifest says why (the fade or the loading room was up), or
 when the same shot was black or flat in a previous run (the steps that prove a fade). After them come, for a reader:
-shots of FAIL and SKIP steps, "gone" ones (a shot the previous run had, of a step both ran), witness shots whose body is
-hidden, "changed" ones by how much, and a share of the rest that moves with each run, so every shot comes up in turn.
+shots of FAIL steps, "gone" ones (a shot the previous run had, of a step both ran), "odd" ones (farther from every
+previous run than those are from one another: needs two of them), "changed" ones by how much, shots of SKIP steps, witness
+shots whose body is hidden, and a share of the rest that moves with each run, so every shot comes up in turn.
 
-This finds an empty or very different picture. It cannot see a missing hand or a wrong label: that is the reader's part
+This finds an empty or very different picture, and with "odd" a big thing gone from a steady view, such as the own hands
+(#355). It names no cause, and a small or fine fault, such as a wrong label, stays the reader's part
 (docs/testing.md, "Reviewing the shots"). The images can show Steam names: keep them, and the list, off public issues.
 
 Exit status: 0 nothing to explain, 1 something missing, black or flat, 2 no previous run, so changes went unchecked.
 """
-import argparse, collections, concurrent.futures, json, os, re, sys, tempfile, zlib
+import argparse, collections, concurrent.futures, itertools, json, os, re, sys, tempfile, zlib
 
 import numpy as np
 from PIL import Image
@@ -33,6 +35,9 @@ SIZE = 64  # both sides of the grey thumbnail the pictures are judged on
 BLACK = 16  # 0-255; the 99th percentile. The darkest real picture of three full runs had 54, a 97 % fade 40
 FLAT = 2.5  # standard deviation, 0-255. The flattest real picture had 3.1, the loading white 0.7
 CHANGED = 0.5  # 1 - correlation with the closest previous picture; 4 % of a full run's shots against two others
+# How much farther from the previous runs than those are apart. Own hands gone (#355) read 0.15 to 0.45 in 13 of
+# 17 steps against two runs; against four the weakest of those fell to 0.09, since more runs lie farther apart.
+ODD = 0.14
 MANIFESTS = ("shots.jsonl", "a-shots.jsonl", "b-shots.jsonl")
 
 
@@ -106,9 +111,12 @@ def review(shots, previous, steps=(), sample=15):
     for shot in shots:
         picture, before = shot["picture"], [o[shot["key"]] for o in old if shot["key"] in o]
         before = [b for b in before if b["picture"] is not None]
-        closest, path = 0.0, ""
+        closest, path, odd = 0.0, "", 0.0
         if picture is not None and before:
             closest, path = min((change(picture, b["picture"]), b["path"]) for b in before)
+            seen = [b["picture"] for b in before if not blank(b["picture"])]  # a black one is far from everything
+            if len(seen) > 1:
+                odd = min(change(picture, b) for b in seen) - max(change(*pair) for pair in itertools.combinations(seen, 2))
         kind = blank(picture)
         if picture is None:
             rows.append((0, "missing: " + (shot.get("error") or "no readable file"), shot, ""))
@@ -120,8 +128,12 @@ def review(shots, previous, steps=(), sample=15):
                 else None
             )
             rows.append((4 if why else 1, f"{kind}: {why}" if why else kind, shot, path))
-        elif shot.get("result") in ("FAIL", "SKIP"):
-            rows.append((2 if shot["result"] == "FAIL" else 5, shot["result"], shot, path))
+        elif shot.get("result") == "FAIL":
+            rows.append((2, "FAIL", shot, path))
+        elif odd > ODD:
+            rows.append((3 - odd / 4, f"odd: {odd:.2f} past what it varies", shot, path))
+        elif shot.get("result") == "SKIP":
+            rows.append((5, "SKIP", shot, path))
         elif closest > CHANGED:
             rows.append((3.5 - closest / 4, f"changed: {closest:.2f}", shot, path))
         elif shot.get("occluded"):
@@ -178,12 +190,20 @@ def self_check():
         got = [(why.split(":")[0], step) for why, step in found(bad, steps=["vr.0", "vr.9"])]
         assert got == [("missing", "vr.5"), ("missing", "vr.8"), ("missing", "vr.9"), ("black", "vr.0"), ("flat", "vr.1"),
                        ("FAIL", "vr.6"), ("changed", "vr.2"), ("black", "vr.3")], got
+        # A small thing gone from a steady view: too little to count as changed, but more than the runs differ.
+        again = run(top + "/4", vr3=dark)
+        gone = scenes["vr.7"].copy()
+        gone[200:] = 130
+        small = run(top + "/5", vr3=dark, vr7=gone)
+        one, two = review(small, [before], sample=0)[0], review(small, [before, again], sample=0)[0]
+        assert "vr.7" not in [shot["step"] for _, _, shot, _ in one], one
+        assert [(why.split(":")[0], shot["step"]) for _, why, shot, _ in two] == [("odd", "vr.7"), ("black", "vr.3")], two
         # A shot dropped from a step that still ran is listed; a share of the rest covers every shot in turn.
         more = [{**before[0], "key": ("vr.0", "mid", "eye", 1)}, *before]
         assert [why for _, why, _, _ in review(same, [more], sample=0)[0]].count("gone: the previous run had it") == 1
         turns = [{s["step"] for _, w, s, _ in review([{**x, "unix": t} for x in same], [], sample=25)[0] if "share" in w} for t in range(4)]
         assert set.union(*turns) == set(scenes) - {"vr.3", "vr.4"}, turns
-    print("shots-check self-check ok: missing, black, flat, changed and gone shots found")
+    print("shots-check self-check ok: missing, black, flat, odd, changed and gone shots found")
 
 
 def main():

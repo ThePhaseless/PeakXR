@@ -29,6 +29,11 @@ internal sealed partial class SelfTestRunner
     /// drop it replaced read 0.32-0.35 m (#199).</summary>
     const float MaxOwnBackFistStep = 0.25f;
 
+    /// <summary>vr.502: most the drawn fist may end off its controller a second after the own-back grab, metres. Over 40
+    /// saved launches it read 0.07 or less in 35, and 0.24-0.29 in the five (all at world scale 1.10) where the hand stayed
+    /// behind the back while its controller was before the chest (#199, as #362).</summary>
+    const float MaxOwnBackFistGap = 0.15f;
+
     /// <summary>
     /// One <c>[selftest] item-hold</c> line: the held item against the fist (the controller's origin) as the hold
     /// places it, and as it would lie with the front's turn (<see cref="ItemFront.Turn"/>) left out. The turn pivots
@@ -725,7 +730,8 @@ internal sealed partial class SelfTestRunner
     /// rolled most. An item given to a hand resting behind the back ends that hand's behind-the-back shift: the IK
     /// target's largest step in one tick is judged against <see cref="MaxTargetStep"/>, with the same grab in front
     /// of the chest as the control. The own-back grab's drawn fist is judged on its largest frame step against
-    /// <see cref="MaxOwnBackFistStep"/>; that step and its swing are logged beside the control's.
+    /// <see cref="MaxOwnBackFistStep"/> (logged with its swing beside the control's) and on reaching its controller
+    /// (<see cref="MaxOwnBackFistGap"/>).
     /// </summary>
     IEnumerator ArmTransitionsStep(Item prefab)
     {
@@ -937,8 +943,9 @@ internal sealed partial class SelfTestRunner
                 var controller = heldLeft
                     ? driver.Pose.LeftHandPosition
                     : driver.Pose.RightHandPosition;
+                float gap = Vector3.Distance(after, controller);
                 string grabValue = F(
-                    $"IK target {armTicks[h].TargetStep:0.000} m in one tick (at rest before the grab {(heldLeft ? restL : restR):0.000}), ragdoll hand {armTicks[h].RagdollStep:0.000} m in one tick, drawn fist moved {Vector3.Distance(before[h], after):0.000} m in all ({fistStep:0.000} m in its largest frame, {fistPath:0.000} m of path in the second after) and ends {Vector3.Distance(after, controller):0.000} m off its controller; wrist roll stepped {armTicks[h].RollStep:0} deg in one tick"
+                    $"IK target {armTicks[h].TargetStep:0.000} m in one tick (at rest before the grab {(heldLeft ? restL : restR):0.000}), ragdoll hand {armTicks[h].RagdollStep:0.000} m in one tick, drawn fist moved {Vector3.Distance(before[h], after):0.000} m in all ({fistStep:0.000} m in its largest frame, {fistPath:0.000} m of path in the second after) and ends {gap:0.000} m off its controller; wrist roll stepped {armTicks[h].RollStep:0} deg in one tick"
                 );
                 // The grab in front is the control: its target moves as far (the reach map's weight drops, #199 item 7),
                 // and the drawn stretch covers it, so only its numbers are logged.
@@ -969,6 +976,14 @@ internal sealed partial class SelfTestRunner
                         fistStep <= MaxOwnBackFistStep,
                         F($"{fistStep:0.000} m in the drawn fist's largest frame after the grab"),
                         F($"{MaxOwnBackFistStep:0.00} m"),
+                        fails
+                    );
+                    ArmClause(
+                        id,
+                        grabTag + ownTag + ".fist-end",
+                        gap <= MaxOwnBackFistGap,
+                        F($"{gap:0.000} m off its controller a second after the grab"),
+                        F($"{MaxOwnBackFistGap:0.00} m"),
                         fails
                     );
                 }
