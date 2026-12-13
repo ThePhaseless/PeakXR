@@ -167,4 +167,58 @@ public partial class AvatarPoseDriver : MonoBehaviour
             return;
         Pose = pose;
     }
+
+    /// <summary>Half the side (m) of a cull box on the hip that holds the hands wherever the arms can put them. The
+    /// prefab's scout, at its 0.331 scale: hip to shoulder 0.58, arm 0.60, hand to fingertips 0.21, and the authored
+    /// box's centre 0.08 off the hip.</summary>
+    private const float CullHalf = 1.5f;
+
+    /// <summary>The meshes that draw a friend's arms, with the game's own cull boxes.</summary>
+    private (SkinnedMeshRenderer Skin, Bounds Box)[] cullBoxes;
+    private bool cullWide;
+
+    /// <summary>
+    /// Widens the cull box of a friend's body to <see cref="CullHalf"/> while its VR pose moves the arms, and gives the
+    /// game's back when the pose stops: a friend in flat play keeps the vanilla box. That one is the T-pose's: 1.08 m to
+    /// each side, but 0.38 m ahead of the hip and 0.85 m above it, so a tracked arm held out ahead or overhead was
+    /// dropped while the body stood outside the view (#363; the local player's: <see cref="DrawnHands"/>, #355). A fixed
+    /// box rather than <c>updateWhenOffscreen</c>, which would skin every VR friend every frame, wherever they are. A
+    /// mesh swap (an outfit, CharacterCustomization.cs:288; a skeleton, CustomizationRefs.cs:82-104) leaves
+    /// <c>localBounds</c> alone.
+    /// </summary>
+    private void HoldCullBoxes(Character c)
+    {
+        bool wide = HasFreshPose && c != null && !c.IsLocal;
+        if (wide == cullWide)
+            return;
+        cullWide = wide;
+        cullBoxes ??= ArmMeshes(c);
+        foreach (var (skin, box) in cullBoxes)
+        {
+            if (skin == null || skin.rootBone == null)
+                continue;
+            var held = box;
+            // The centre stays: light probes are read there.
+            if (wide)
+                held.extents = Vector3.Max(
+                    box.extents,
+                    Vector3.one * (CullHalf / skin.rootBone.lossyScale.x)
+                );
+            skin.localBounds = held;
+        }
+    }
+
+    private static (SkinnedMeshRenderer Skin, Bounds Box)[] ArmMeshes(Character c)
+    {
+        var refs = c.refs.customization.refs;
+        var found = new List<(SkinnedMeshRenderer, Bounds)>();
+        foreach (
+            var renderer in new[] { refs.mainRenderer, refs.skeletonRenderer, refs.chickenRenderer }
+        )
+        {
+            if (renderer is SkinnedMeshRenderer skin && skin != null)
+                found.Add((skin, skin.localBounds));
+        }
+        return found.ToArray();
+    }
 }

@@ -563,6 +563,7 @@ public partial class AvatarPoseDriver
         else
             armBlend.Reset();
         LearnEyes(c);
+        HoldCullBoxes(c);
         // Animation only runs in FixedUpdate; refresh fingers every rendered frame so curls stay smooth at 90 Hz+.
         if (rigReady && HasFreshPose)
             ApplyFingers();
