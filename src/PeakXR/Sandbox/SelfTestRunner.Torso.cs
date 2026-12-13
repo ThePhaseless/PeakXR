@@ -888,20 +888,28 @@ internal sealed partial class SelfTestRunner
         yield return TcSettle();
     }
 
-    /// <summary>The mean of every slot anchor (tracking space).</summary>
-    static Vector3 MeanAnchor(BodyInventory inv)
-    {
-        var sum = Vector3.zero;
-        for (int i = 0; i < inv.Count; i++)
-            sum += inv.Anchor(i);
-        return inv.Count > 0 ? sum / inv.Count : sum;
-    }
+    /// <summary>World metres (level) the chest's slots may swing with the drawn chest in <c>vr.45c-slots-32</c>: what the
+    /// lean leaves of the twist under its 12 degree cap. An eye model of 0.265-0.267 leaves 0.031-0.035 m at world scale
+    /// 0.97 and 0.038-0.039 m at 1.10 (the player's neck sits nearer the eyes in the world there, so the chest's lever
+    /// is longer); #318's re-learned models (0.245-0.255), which stand the body off the head, left 0.048-0.058 m.</summary>
+    const float ChestSwingMost = 0.045f;
+
+    /// <summary>How far the drawn chest's neck stands off the hips' one now (world, level).</summary>
+    static Vector3 ChestOffHips() => RigDriver.ChestFromView - RigDriver.BodyFromView;
+
+    /// <summary>Whether slot <paramref name="i"/> rides the belt, else the drawn chest, as <c>BodyInventory</c> places
+    /// it.</summary>
+    static bool OnBelt(BodyInventory inv, int i) =>
+        InventoryConfig.Instance.Layout != BodySlotLayout.Chest
+        && inv.Slot(i).GameSlot < BodySlotLayout.MaxHotbar;
 
     /// <summary><c>vr.45c-slots-32</c> (the unlocked slot hold): the other hand hanging, the head pitches to 32 degrees
     /// (0.4 s) with its yaw kept: under the lock's entry, and past <c>BodyYaw.LookDownPitch</c>. Then this hand sweeps
     /// out to its side at 80 degrees (0.5 s) and holds 1 s. The chest turns at least 15 degrees with it, unlocked,
-    /// while the slots hold on master's rule: their yaw changes at most 1 degree and their mean anchor at most 0.02 m
-    /// level from the end of the pitch (the body offset's change printed beside it). No hand is in a slot at the end of
+    /// while the slots hold on master's rule: their yaw changes at most 1 degree, and each anchor stays within 0.02 m
+    /// level (real) of where the body carries it from the end of the pitch: the belt's where they were, the chest's with the
+    /// drawn chest (<c>RigDriver.ChestFromView</c>), which swings at most <see cref="ChestSwingMost"/>. The body
+    /// offset's change is printed beside it. No hand is in a slot at the end of
     /// the pitch or through the sweep and hold, so nothing freezes the chest. Each hand in turn; SKIP without body
     /// slots.</summary>
     IEnumerator TcSlots32(List<string> fails, List<string> notes)
@@ -921,7 +929,7 @@ internal sealed partial class SelfTestRunner
             int lockedPitch = tcWatch.LockedSteps;
             bool clear = !inv.HandInSlot(!left) && !inv.HandInSlot(left);
             float yaw0 = inv.SlotYaw;
-            var anchor0 = MeanAnchor(inv);
+            var chest0 = ChestOffHips();
             var view0 = RigDriver.BodyFromView;
             // #318: each slot's own move, and the lean's terms at both reads.
             var slots0 = new Vector3[inv.Count];
@@ -935,11 +943,18 @@ internal sealed partial class SelfTestRunner
             TcLog(at);
             float toward = tcWatch.Toward(left);
             float yawMoved = Mathf.Abs(Mathf.DeltaAngle(yaw0, inv.SlotYaw));
-            float anchorMoved = LevelOf(MeanAnchor(inv) - anchor0);
+            // The body's swing is world metres, the anchors are real ones (tracking space).
+            var chestSwing = ChestOffHips() - chest0;
+            var chestMove = VRRig.Instance.Origin.InverseTransformVector(chestSwing);
             float viewMoved = LevelOf(RigDriver.BodyFromView - view0);
             var slotMoves = new string[Mathf.Min(slots0.Length, inv.Count)];
+            float slotOff = 0f;
             for (int i = 0; i < slotMoves.Length; i++)
-                slotMoves[i] = F($"{LevelOf(inv.Anchor(i) - slots0[i]):0.000}");
+            {
+                var move = inv.Anchor(i) - slots0[i];
+                slotMoves[i] = F($"{LevelOf(move):0.000}");
+                slotOff = Mathf.Max(slotOff, LevelOf(OnBelt(inv, i) ? move : move - chestMove));
+            }
             Plugin.Log.LogInfo(
                 F(
                     $"[selftest] vr.45c-slots-32 {at}: each slot moved [{string.Join(" ", slotMoves)}] m level; at the end of the pitch {lean0}; at the end of the hold {SlotsLeanNote(tcDriver)}"
@@ -953,11 +968,14 @@ internal sealed partial class SelfTestRunner
                     && tcWatch.InSlot == 0
                     && toward >= 15f
                     && yawMoved <= 1f
-                    && anchorMoved <= 0.02f,
+                    && slotOff <= 0.02f
+                    && LevelOf(chestSwing) <= ChestSwingMost,
                 F(
-                    $"{at}: the chest turned {toward:0.0} deg toward it, the slots' yaw {yawMoved:0.00} deg and their mean anchor {anchorMoved:0.000} m level (the body offset {viewMoved:0.000} m); {(clear ? "no hand in a slot" : "a hand in a slot")} at the end of the pitch ({lockedPitch} locked steps there), through the sweep and hold {tcWatch.Lock()}; {LookDownReadout()}"
+                    $"{at}: the chest turned {toward:0.0} deg toward it, the slots' yaw {yawMoved:0.00} deg, the worst anchor {slotOff:0.000} m level off where the body carries it, the chest's swing {LevelOf(chestSwing):0.000} m (world) (the body offset {viewMoved:0.000} m); {(clear ? "no hand in a slot" : "a hand in a slot")} at the end of the pitch ({lockedPitch} locked steps there), through the sweep and hold {tcWatch.Lock()}; {LookDownReadout()}"
                 ),
-                "15 deg, 1 deg, 0.02 m, never locked, no hand in a slot",
+                F(
+                    $"15 deg, 1 deg, 0.02 m, a chest swing of {ChestSwingMost:0.000} m, never locked, no hand in a slot"
+                ),
                 fails,
                 notes
             );
