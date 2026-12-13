@@ -47,6 +47,41 @@ public class LaserLookTests
         Assert.False(LaserLook.CrossesFace(hand, hand + new Vector3(0.3f, 0.8f, 0.5f), Eye));
     }
 
+    /// <summary>#338: over bright water and white glints, from the hand to past the title's panel, the edge is at least a
+    /// pixel of a 15 px per degree headset wide and dark enough for a UI part.</summary>
+    [Theory]
+    [InlineData(0.4f)]
+    [InlineData(1.5f)]
+    [InlineData(2.9f)]
+    [InlineData(6f)]
+    public void BeamEdge_ReadsOverBrightWater(float distance)
+    {
+        float pixels = MathF.Atan(LaserLook.EdgeWidth(distance) / distance) * 180f / MathF.PI * 15f;
+        Assert.True(pixels >= 1f, $"{pixels:0.00} px at {distance} m");
+        foreach (float water in new[] { SlotCell.BrightGround, 1f })
+            Assert.True(
+                Contrast.Ratio(water, water * (1f - LaserLook.EdgeAlpha)) >= Contrast.MinPart
+            );
+    }
+
+    [Fact]
+    public void LineRatio_IsTheBestDarkenedPixelNearTheLine()
+    {
+        const int width = 8;
+        var off = new byte[width * 4 * 4];
+        Array.Fill(off, (byte)255);
+        var on = (byte[])off.Clone();
+        Assert.Equal(1f, WidgetPixels.LineRatio(on, off, width, 3, 1, 2, out float ground));
+        Assert.Equal(1f, ground, 3);
+        // A black pixel two off reads 21:1, one past the reach does not count.
+        int i = (1 * width + 5) * 4;
+        on[i] = on[i + 1] = on[i + 2] = 0;
+        Assert.Equal(21f, WidgetPixels.LineRatio(on, off, width, 3, 1, 2, out _), 2);
+        Assert.Equal(1f, WidgetPixels.LineRatio(on, off, width, 2, 1, 2, out _));
+        // A pixel the line lightens is no dark edge.
+        Assert.Equal(1f, WidgetPixels.LineRatio(off, on, width, 3, 1, 2, out _));
+    }
+
     [Fact]
     public void ZeroLengthRay_UsesItsOrigin()
     {

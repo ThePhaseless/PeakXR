@@ -9,6 +9,9 @@ public static class Contrast
 {
     public const float MinText = 4.5f;
 
+    /// <summary>A part that is no text (an outline, a line) against what it sits on: WCAG 1.4.11.</summary>
+    public const float MinPart = 3f;
+
     /// <summary>Relative luminance of an sRGB colour.</summary>
     public static float Luminance(Vector3 srgb) =>
         0.2126f * Linear(srgb.X) + 0.7152f * Linear(srgb.Y) + 0.0722f * Linear(srgb.Z);
