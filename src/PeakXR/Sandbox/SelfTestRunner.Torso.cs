@@ -687,7 +687,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary><c>vr.45c-twist-lean</c> (#356): head and hands a degree under the twist limit, held until the body hold
     /// has spent some of its budget on the twist's standing lean (a turn's episode spends none for 3 s), then head and
-    /// hands to 0.08 m of debt forward over 0.5 s, held 1 s. The lean starts a budget of its own, so the spent one drops,
+    /// hands forward over 0.5 s, aimed at 0.08 m of debt (0.064 m read), held 1 s. The lean starts a budget of its own, so the spent one drops,
     /// and the mass centre stays within vr.45's inside-band 0.02 m.</summary>
     IEnumerator TcTwistLean(List<string> fails, List<string> notes)
     {
@@ -727,7 +727,7 @@ internal sealed partial class SelfTestRunner
                 key,
                 least <= 0.5f * spent0 && w.RootMost <= 0.02f && w.Pushes == 0,
                 F(
-                    $"to 0.08 m of debt forward over a held {AvatarPatches.BodyFacing.Twist:0.0} deg twist (debt now {Vector3.Dot(RigDriver.LeanOffset, ahead):0.000}): the body hold had spent {spent0:0.00} m/s on the stand and {least:0.00} at the lean's least, mass centre {w.RootMost:0.000} m, {w.Pushes} pushes"
+                    $"a lean forward over a held {AvatarPatches.BodyFacing.Twist:0.0} deg twist (debt now {Vector3.Dot(RigDriver.LeanOffset, ahead):0.000}): the body hold had spent {spent0:0.00} m/s on the stand and {least:0.00} at the lean's least, mass centre {w.RootMost:0.000} m, {w.Pushes} pushes"
                 ),
                 "half the stand's spend, 0.02 m, 0 pushes",
                 fails,

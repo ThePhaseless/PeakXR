@@ -27,8 +27,8 @@ public class BodyLeanTests
     [InlineData(-0.023f, 0.006f, true, true)] // the twisted stand of vr.45c-twist-lean, 3 launches (#356)
     [InlineData(-0.023f, 0.006f, false, false)]
     [InlineData(0.015f, 0f, false, true)]
-    [InlineData(0.08f, -0.02f, true, false)] // its lean
-    public void ATwistedStandRestsWhereAWalkLeavesIt(
+    [InlineData(0.064f, -0.02f, true, false)] // its lean
+    public void ATwistedStandRestsOffTheBodyWithoutALean(
         float ahead,
         float right,
         bool twisted,

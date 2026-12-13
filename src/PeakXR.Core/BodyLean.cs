@@ -227,15 +227,15 @@ public static class BodyLean
     /// it the want ramps in, whole from twice this (<see cref="Deadband"/>).</summary>
     public const float WantDeadband = 0.02f;
 
-    /// <summary>Horizontal head offset (m) a twisted stand may rest at without a lean of the head's own: what a walk
-    /// leaves (<see cref="StanceWalk.HoldBand"/>).</summary>
+    /// <summary>Horizontal head offset (m) a twisted stand may rest at without a lean of the head's own: twice the
+    /// 0.024 m that 8 launches of vr.45c-twist-lean read. A lean that ends under it spends the stand's budget.</summary>
     public const float TwistRest = 0.05f;
 
     /// <summary>
     /// Whether the bend is the stand's and no lean of the head's own, for <see cref="BodyHold"/>'s budget:
     /// <paramref name="headOff"/> (the head off the unbent eyes, level) within <see cref="WantDeadband"/>, or within
-    /// <see cref="TwistRest"/> over a held twist. A twisted stand rested at 0.024 m, so with the dead band alone no
-    /// lean over it got a budget of its own (vr.45c-twist-lean, #356).
+    /// <see cref="TwistRest"/> over a twist. With the dead band alone a twisted stand counted as a lean, so no lean
+    /// over it got a budget of its own (#356).
     /// </summary>
     public static bool StandsBent(Vector2 headOff, bool twisted) =>
         headOff.Length() <= (twisted ? TwistRest : WantDeadband);
