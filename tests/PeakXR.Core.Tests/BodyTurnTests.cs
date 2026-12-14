@@ -160,7 +160,7 @@ public class BodyTurnTests
     [Theory]
     [InlineData(0.3f, -0.4f, -0.25f, 0.55f)]
     [InlineData(0.45f, -0.35f, -0.3f, 0.5f)]
-    public void AThrowsWindUp_HoldsTheChest(float rx, float rz, float lx, float lz)
+    public void AThrowsWindUp_FromHandsAhead_HoldsTheChest(float rx, float rz, float lx, float lz)
     {
         var turn = Standing();
         for (float t = 0f; t < 1.4f; t += Dt)
