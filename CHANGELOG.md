@@ -38,6 +38,7 @@ Hands and arms:
 - Your arm no longer stays folded the wrong way when you move a hand quickly past your shoulder. (#289)
 - With your arms held out to the sides, a hand no longer jumps back behind you. (#381)
 - With your arms held out to the sides, your elbows hang under your arms. They used to end up on top. (#199)
+- Your arm stays round at the elbow when you roll your hand. It used to look wrung at the strap, worst with the palm down or the arms out. Friends with PeakXR see the same. (#388)
 - The arm that holds an item in front of you keeps a natural bend at the elbow. You used to see it locked straight. (#199)
 - A held torch no longer stays behind in the air when you stoop. (#193)
 - A held item pushed against a wall or a thin prop no longer slips through, gets stuck or shoots off. (#295)

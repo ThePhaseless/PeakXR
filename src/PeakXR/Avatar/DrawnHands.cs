@@ -8,6 +8,7 @@ namespace PeakXR.Avatar;
 /// <summary>
 /// Draws the local VR player's hands smaller (<c>Avatar.HandScale</c>) about the controller grip, the forearms
 /// thinned to match and the upper arms halfway, so the scout's chunky hands stop making the world read as gigantic.
+/// The upper arm is also rolled after the forearm, so no elbow is drawn wrung (<see cref="UpperArmProxy"/>, #388).
 /// Only the drawing changes: the character's skinned meshes are pointed at proxy copies of the arm bones, posed here
 /// after everything else this frame, while the real bones (ragdoll rigidbodies on each Bodypart, Bodypart.cs:72-83, interpolated,
 /// RigCreator.cs:100; colliders, IK, animation, the item
@@ -35,6 +36,7 @@ internal sealed class DrawnHands : MonoBehaviour
         public Transform UpperProxy,
             ForeProxy,
             HandProxy;
+        public UpperArmProxy UpperArm;
 
         /// <summary>The skinned bones under the hand (fingers, thumb) and their proxies.</summary>
         public Transform[] Parts = System.Array.Empty<Transform>();
@@ -153,7 +155,14 @@ internal sealed class DrawnHands : MonoBehaviour
     private void LateUpdate()
     {
         // On in VR at every hand size: the stretch to the controller needs the proxies at the game's size too.
-        if (!VRSession.Active || character != Character.localCharacter || !Build())
+        if (
+            !VRSession.Active
+            || character != Character.localCharacter
+            || !Build()
+            // Both draw on the same meshes.
+            || driver.DrawnAsFriend
+            || driver.FriendUpper(true) != null
+        )
         {
             Swap(false);
             return;
@@ -305,6 +314,7 @@ internal sealed class DrawnHands : MonoBehaviour
         );
         float along = was.sqrMagnitude > 1e-8f ? k * now.magnitude / was.magnitude : k;
         side.UpperProxy.localScale = Vector3.Scale(side.Upper.lossyScale, new Vector3(u, along, u));
+        side.UpperArm.Roll(driver, side.Left, side.ForeProxy, true);
     }
 
     /// <summary>
@@ -409,6 +419,13 @@ internal sealed class DrawnHands : MonoBehaviour
         side.Fore = f.transform;
         side.Hand = h.transform;
         side.UpperProxy = Proxy(side.Upper);
+        side.UpperArm = new UpperArmProxy(
+            side.UpperProxy,
+            side.Upper,
+            side.Fore,
+            original,
+            proxyOf
+        );
         side.ForeProxy = Proxy(side.Fore);
         side.HandProxy = Proxy(side.Hand);
         var under = new List<Transform>();
@@ -460,13 +477,7 @@ internal sealed class DrawnHands : MonoBehaviour
                 skins[i].localBounds = culling[i].Box;
                 continue;
             }
-            var bones = (Transform[])original[i].Clone();
-            for (int b = 0; b < bones.Length; b++)
-            {
-                if (bones[b] != null && proxyOf.TryGetValue(bones[b], out var p))
-                    bones[b] = p;
-            }
-            skins[i].bones = bones;
+            skins[i].bones = UpperArmProxy.Swapped(original[i], proxyOf);
             skins[i].updateWhenOffscreen = true;
         }
     }

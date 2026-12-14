@@ -484,4 +484,23 @@ public class ArmPoseJudgeTests
             0.1f
         );
     }
+
+    /// <summary>The elbow's limit fails the rolls that were drawn as a waist (#388), and an elbow rolled as far as the
+    /// forearm ever takes it passes at every bend once the upper arm is drawn after it.</summary>
+    [Fact]
+    public void ElbowTwistLimit_FailsThePinch_AndPassesTheDrawnArm()
+    {
+        foreach (float pinched in new[] { 57f, 67f, 88f, 110f })
+            Assert.True(pinched > ArmPoseJudge.ElbowTwistLimit(112f));
+        Assert.True(31f < ArmPoseJudge.ElbowTwistLimit(54f));
+        for (int bend = 0; bend <= 180; bend++)
+        {
+            float drawn =
+                ArmTwist.MaxElbow - ArmTwist.UpperRoll(ArmTwist.MaxElbow, bend * MathF.PI / 180f);
+            Assert.True(
+                drawn * 180f / MathF.PI < ArmPoseJudge.ElbowTwistLimit(bend),
+                $"bend {bend}"
+            );
+        }
+    }
 }
