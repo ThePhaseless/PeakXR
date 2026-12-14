@@ -144,7 +144,7 @@ internal sealed partial class SelfTestRunner
     /// no step warning tick, I3, <c>vr.45-reach</c>); leans of 0.25 m forward, right, back and left with the head
     /// lowered by the bend's own drop, judged at 1 s into each hold (<c>vr.45-bend</c>, <c>vr.45-hold-still</c>,
     /// <c>vr.45-reach</c>, I19's off-hand ticking) and held 2.5 s (I6, I7, the warning silent within 0.05 s of the
-    /// push, then I3 at rest); a fast 0.3 m lean in 0.25 s and back (<c>vr.45-fast-lean</c>); a far 0.5 m lean whose
+    /// push, then I3 at rest); a fast lean to 0.3 m of debt in 0.25 s and back (<c>vr.45-fast-lean</c>); a far 0.5 m lean whose
     /// push starts as the debt passes the at-once distance (<c>vr.45-far-lean</c>, I6, I7). Checkpoints C1-C4; C2 and
     /// C4 come from unjudged repeats at the end. The hands reach 0.45 m ahead and 0.3 m under the head.
     /// </summary>
@@ -244,9 +244,14 @@ internal sealed partial class SelfTestRunner
             yield return HeldLean(c, rig, name, dir, reach, fails, notes);
         StanceJudges.I7Short(leans, fails, notes);
 
-        // A fast lean and back: nothing to step under.
+        // A fast lean and back: nothing to step under. 0.3 m of debt, not of head: the last walk rests up to 0.05 m short,
+        // and on top of that 0.3 m of head passed the 0.35 m the walk steps under at once (#356: 2 of 53 launches).
+        float owed = Vector3.Dot(
+            rig.Origin.InverseTransformVector(RigDriver.StanceDebt),
+            leanForward
+        );
         var fast = StanceSampler.Open();
-        yield return Track(c, Lean(leanForward, 0.3f), 0.25f, 0f);
+        yield return Track(c, Lean(leanForward, 0.3f - owed), 0.25f, 0f);
         yield return Track(c, Vector3.zero, 0.25f, 1f);
         StanceSampler.Close(fast);
         StanceJudges.NoPush("vr.45-fast-lean", "fast lean", fast, fails, notes);

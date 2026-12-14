@@ -189,6 +189,9 @@ internal sealed class RigDriver : MonoBehaviour
             ? new(instance.MassEyesAhead(c), instance.massEyes.Offset.Y)
             : default;
 
+    /// <summary>The view's height is held (<see cref="ViewHeight.Holding"/>); for the self-test.</summary>
+    internal static bool ViewHeightHeld => instance != null && instance.viewHeight.Holding;
+
     /// <summary>The learned eyes' forward part over the trunk's mass centre (m), which no arm moves; for the
     /// self-test.</summary>
     internal static float EyeLearned => instance != null ? instance.massEyes.Offset.X : float.NaN;
