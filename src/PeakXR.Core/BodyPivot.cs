@@ -249,7 +249,7 @@ public static class BodyPivot
         return length > 1e-6f ? v.Y / length : 0f;
     }
 
-    static Vector2 ClampMagnitude(Vector2 v, float max)
+    internal static Vector2 ClampMagnitude(Vector2 v, float max)
     {
         float length = v.Length();
         return length > max && length > 0f ? v * (max / length) : v;
