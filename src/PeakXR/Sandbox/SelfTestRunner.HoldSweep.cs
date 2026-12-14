@@ -984,15 +984,24 @@ internal sealed partial class SelfTestRunner
         r.GameGap = DrawnGap(gameFist, pivotR, s);
         r.HandOff = Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left));
 
-        // The forearm's centre line, elbow toward the wrist, against the item; for the right hand also with that arm,
-        // as it lies against its hand bone now but without the bend PeakXR draws it with (DrawnHands.Bend), in the game's
+        // The forearm's centre line, elbow toward the wrist, against the item; also with that arm, as
+        // it lies against its hand bone now but without the bend PeakXR draws it with (DrawnHands.Bend), in the game's
         // own hold (the bone on Hand_R, unturned).
         float radius = ForearmRadius(fore);
         var gripR = info.GripRight;
         var gripRot =
             gripR != null ? Quaternion.Inverse(t.rotation) * gripR.rotation : Quaternion.identity;
-        var boneInv = Quaternion.Inverse(tip.rotation);
-        var unbentArm = DrawnHands.UnbentElbow(left, elbow.position) - tip.position;
+        // A left arm mirrored in its grip onto the right hand: the two arms lie up to 2 cm off each other's mirror image
+        // as the body happens to stand, which against the right arm's depth failed the chalk and a chess bishop.
+        var armOnHand =
+            Quaternion.Inverse(tip.rotation)
+            * (DrawnHands.UnbentElbow(left, elbow.position) - tip.position);
+        if (left)
+        {
+            rightRig.ControllerToBone(out _, out var rightTurn);
+            var inGrip = lr * armOnHand;
+            armOnHand = Quaternion.Inverse(rightTurn) * new Vector3(-inGrip.x, inGrip.y, inGrip.z);
+        }
         float clear = float.PositiveInfinity,
             gameClear = float.PositiveInfinity,
             colliderClear = float.PositiveInfinity;
@@ -1004,22 +1013,15 @@ internal sealed partial class SelfTestRunner
             var p = HeldItemScale.FromVisual(item, v);
             clear = Mathf.Min(clear, SurfaceGap(p, out _) * s);
             colliderClear = Mathf.Min(colliderClear, ItemSolidGap(item, p, out _) * s);
-            if (!left && gripR != null)
+            if (gripR != null)
                 gameClear = Mathf.Min(
                     gameClear,
-                    DrawnGap(
-                        gripR.localPosition + gripRot * (boneInv * (unbentArm * (1f - along))),
-                        pivotR,
-                        s
-                    )
+                    DrawnGap(gripR.localPosition + gripRot * (armOnHand * (1f - along)), pivotR, s)
                 );
         }
         if (!float.IsInfinity(clear))
             r.ForearmDepth = radius - clear;
-        r.GameForearmDepth =
-            left ? right?.GameForearmDepth ?? float.NaN
-            : float.IsInfinity(gameClear) ? float.NaN
-            : radius - gameClear;
+        r.GameForearmDepth = float.IsInfinity(gameClear) ? float.NaN : radius - gameClear;
         var wristGame = HeldItemScale.FromVisual(item, tip.position);
         float wrist = SurfaceGap(wristGame, out _) * s;
         float colliderWrist = ItemSolidGap(item, wristGame, out _) * s;
@@ -1117,6 +1119,9 @@ internal sealed partial class SelfTestRunner
         {
             r.GameGap = right.Value.GameGap;
             r.GameSecondGap = right.Value.GameSecondGap;
+            // Its own arm judges a left hold of any item whose surface stays put.
+            if (HeldPassport.Shrunk(item))
+                r.GameForearmDepth = right.Value.GameForearmDepth;
         }
         float spacing =
             info.GripLeft != null && info.GripRight != null

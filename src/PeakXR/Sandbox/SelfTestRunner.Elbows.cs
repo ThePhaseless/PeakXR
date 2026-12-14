@@ -161,7 +161,7 @@ internal sealed partial class SelfTestRunner
             if (!File.Exists(path))
                 File.WriteAllText(
                     path,
-                    "step,phase,state,frame,t,dt,ticks,arm,speed,hand_speed,swivel,fold,trunk,head,turn,excess,off_driver,off_pose,sx,sy,sz,ex,ey,ez,hx,hy,hz\n"
+                    "step,phase,state,frame,t,dt,ticks,arm,speed,hand_speed,swivel,fold,trunk,head,turn,excess,off_driver,off_pose,sx,sy,sz,ex,ey,ez,hx,hy,hz,tx,ty,tz,body_behind\n"
                 );
             File.AppendAllText(path, elbowCsv.ToString());
         }
@@ -380,9 +380,19 @@ internal sealed partial class SelfTestRunner
             w.OffDriver = Mathf.Max(w.OffDriver, offDriver);
         w.OffPose = Mathf.Max(w.OffPose, offPose);
 
+        // What a quick turn throws the arm with (vr.655's half turn left the upper arm 100-178 degrees off its pose): where
+        // the hand is pulled to, and how far the hips trail the head.
+        var aim = driver.HandTarget(left, out var aimed)
+            ? body * (aimed - between)
+            : new Vector3(float.NaN, float.NaN, float.NaN);
+        float behind = Mathf.DeltaAngle(
+            TickFacing(c).eulerAngles.y,
+            driver.Pose.HeadRotation.eulerAngles.y
+        );
+
         elbowCsv.Append(
             F(
-                $"{elbowWatch},{phase},{state},{Time.frameCount},{Now:0.000},{dt:0.0000},{ticks},{(left ? "L" : "R")},{speed:0.00},{handSpeed:0.00},{swivel:0.0},{fold:0.0},{trunk:0.000},{head:0.000},{turn:0.0},{excess:0.0},{offDriver:0.0},{offPose:0.0},{now.Shoulder.x:0.000},{now.Shoulder.y:0.000},{now.Shoulder.z:0.000},{now.Elbow.x:0.000},{now.Elbow.y:0.000},{now.Elbow.z:0.000},{now.Hand.x:0.000},{now.Hand.y:0.000},{now.Hand.z:0.000}\n"
+                $"{elbowWatch},{phase},{state},{Time.frameCount},{Now:0.000},{dt:0.0000},{ticks},{(left ? "L" : "R")},{speed:0.00},{handSpeed:0.00},{swivel:0.0},{fold:0.0},{trunk:0.000},{head:0.000},{turn:0.0},{excess:0.0},{offDriver:0.0},{offPose:0.0},{now.Shoulder.x:0.000},{now.Shoulder.y:0.000},{now.Shoulder.z:0.000},{now.Elbow.x:0.000},{now.Elbow.y:0.000},{now.Elbow.z:0.000},{now.Hand.x:0.000},{now.Hand.y:0.000},{now.Hand.z:0.000},{aim.x:0.000},{aim.y:0.000},{aim.z:0.000},{behind:0}\n"
             )
         );
         return handSpeed;
