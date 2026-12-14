@@ -65,6 +65,9 @@ internal sealed partial class SelfTestRunner
     int cpItemId = -1;
     Item mpItem;
 
+    /// <summary>The steps of a filtered run (<see cref="MpSteps.Chosen"/>); null runs them all.</summary>
+    string[] mpChosen;
+
     static double Unix => (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
 
     static bool MpReady =>
@@ -115,15 +118,22 @@ internal sealed partial class SelfTestRunner
             );
         }
         Plugin.Log.LogInfo(UserPath.Redact($"[mptest] started, results in {MpDirectory}"));
-        if (SelfTestFeature.OnlySpec != null)
+        if (SelfTestFeature.OnlySpec is { } spec)
         {
-            // Each MP step writes a checkpoint the vanilla peer answers, and mp-check pairs them in order; a filtered
-            // run would leave both sides out of step, so it is refused rather than half-honoured.
-            Plugin.Log.LogError(
-                $"[mptest] {SelfTestFeature.OnlyFlag} is not supported with the two-player test"
-            );
-            MpFinish($"{SelfTestFeature.OnlyFlag} is not supported with the two-player test");
-            return;
+            // A typo would run the way to the beach and nothing else, so it ends here.
+            string bad =
+                !StepFilter.TryParse(spec, out var wanted, out string error) ? error
+                : wanted.MatchingNothing(MpSteps.All, Array.Empty<string>()) is { Length: > 0 } none
+                    ? "matches no two-client step: " + string.Join(", ", none)
+                : null;
+            if (bad != null)
+            {
+                Plugin.Log.LogError($"[mptest] {SelfTestFeature.OnlyFlag}: {bad}");
+                MpFinish($"{SelfTestFeature.OnlyFlag}: {bad}");
+                return;
+            }
+            mpChosen = MpSteps.Chosen(wanted);
+            Plugin.Log.LogInfo("[mptest] only: " + string.Join(", ", mpChosen));
         }
         StartCoroutine(
             Guard(
@@ -800,6 +810,9 @@ internal sealed partial class SelfTestRunner
     /// destroyed in a closed hand, and luggage's grip on the lid was then no new press).</summary>
     IEnumerator MpStep(string id, float timeout, bool vr, IEnumerator body, string after = null)
     {
+        // Left out, not skipped: no checkpoint, which mp-check knows from the join's list.
+        if (mpChosen != null && Array.IndexOf(mpChosen, id) < 0)
+            yield break;
         cpExtra.Clear();
         cpItemId = -1;
         string skip =
@@ -1184,6 +1197,8 @@ internal sealed partial class SelfTestRunner
             .Num("t", Unix)
             .Str("status", status)
             .Str("note", note);
+        if (mpChosen != null && id == "join")
+            j.Raw("only", "[\"" + string.Join("\",\"", mpChosen) + "\"]");
         if (c != null)
         {
             j.Vec("pos", c.Center.x, c.Center.y, c.Center.z)
@@ -2206,6 +2221,9 @@ internal sealed partial class SelfTestRunner
         stepNote = $"dropped {dropped.name}";
     }
 
+    /// <summary>How many times <see cref="PickUpAgain"/> reaches for an item that moves off.</summary>
+    const int MpPickupReaches = 3;
+
     /// <summary>Picks up the item the drop step left; another item would not test the pickup of a dropped one.</summary>
     IEnumerator PickUpAgain()
     {
@@ -2216,18 +2234,31 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return GrabWorld(item);
-        // A can rolls off under the reach (#100, vanilla B: 1.25 m down a 7 degree slope): a player reaches again.
-        if (!stepOk && OnGround(mpItem) is { } rolled)
+        // It rolls off under the reach, or the own leg kicks it (#100, vanilla B: a can 1.25 m down a 7 degree slope; b66:
+        // bandages 7 m away): a player lets it come to rest, walks after it and reaches again.
+        string first = failNote;
+        int reaches = 1;
+        for (; !stepOk && reaches < MpPickupReaches; reaches++)
         {
-            string first = failNote;
             stepOk = true;
             failNote = null;
             // A grip on air takes what the view aims at (#100).
             yield return MpDropHeld();
-            yield return GrabWorld(rolled);
+            yield return Settle(mpItem);
+            if (OnGround(mpItem) is not { } rolled)
+                break;
+            yield return GrabReachable(i => i == rolled, rolled, tries: 1);
+            if (stepOk && stepSkip == null && HeldItem() == rolled)
+            {
+                stepNote = F($"reached {reaches + 1} times: the first reach said {first}");
+                break;
+            }
             if (stepOk)
-                stepNote = "reached twice: the first reach said " + first;
+                Fail(stepSkip ?? "the reach after it ended with nothing in hand");
+            stepSkip = null;
         }
+        if (HeldItem() != item && stepOk)
+            Fail(first ?? "the dropped item did not come to hand");
         mpItem = HeldItem();
     }
 
@@ -2611,6 +2642,13 @@ internal sealed partial class SelfTestRunner
             Script(VRInput.LeftHanded).Grip = 0f;
             yield return WaitFor(() => !c.data.isClimbing, 2f);
             yield return Wait(1f);
+            // Down and still before the checkpoint: the body hung a second after the hand let go, dropped 1.1 m as the
+            // checkpoint was written, and B's copy read 1.02 m lower (b66).
+            yield return WaitFor(
+                () => c.data.isGrounded && c.data.avarageVelocity.magnitude < 0.3f,
+                4f
+            );
+            yield return Wait(0.5f);
             if (stepOk && warp)
                 stepNote += F(
                     $"; reached by a warp, since none of the {walks} nearest wall(s) was reachable on foot"

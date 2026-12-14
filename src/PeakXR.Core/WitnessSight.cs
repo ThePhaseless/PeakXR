@@ -18,8 +18,9 @@ public static class WitnessSight
     public const float HeadOver = 0.317f;
 
     /// <summary>How much of the face may be hidden, of its width or of its points, and the picture still count as
-    /// clear.</summary>
-    public const float Sliver = 0.15f;
+    /// clear. Less than the 0.15 mp-check allows: A picks the camera by its copy of the host, up to 0.09 m from where the host
+    /// says it stood, and at 0.15 the chosen view had a cheek or the mouth behind them (b66).</summary>
+    public const float Sliver = 0.02f;
 
     /// <summary>How thick (m, radius) the drawn shoulders are about the line between the upper arms' joints, and the chest
     /// about the spine. In b64's picture the shirt reached 0.39 m to each side and up to the head bone; the body's
