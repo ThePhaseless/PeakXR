@@ -2964,6 +2964,7 @@ internal sealed partial class SelfTestRunner
         // itself kept farther off (#119).
         float placeMin = float.MaxValue;
         float offFor = 0f;
+        float closeFor = 0f;
         string offNote = null;
         var driver = AvatarPoseDriver.Of(c);
         void NoteUse(float gap)
@@ -3028,6 +3029,29 @@ internal sealed partial class SelfTestRunner
                 steer > bandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
                     ? shortFor + Time.unscaledDeltaTime
                     : 0f;
+            // So near that the carry itself is inside the band: the hand can draw back no farther, A can (b66: 9 s with the
+            // food 0.28 m from their mouth).
+            closeFor =
+                bandMark < 0f
+                && steer < bandLow
+                && Vector3.Distance(Script(left).Position, LowAhead(left)) < 0.02f
+                    ? closeFor + Time.unscaledDeltaTime
+                    : 0f;
+            if (closeFor >= 1f && bandSteps < 3)
+            {
+                bandSteps++;
+                closeFor = 0f;
+                var away = c.Center - mouthNow;
+                away.y = 0f;
+                var back = c.Center + away.normalized * 0.4f;
+                yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
+                yield return Sampled(MpWalkBounded(() => back, 0.1f, 2f), () => NoteUse(d));
+                yield return Sampled(EyeOverBody(), () => NoteUse(d));
+                Face(HostPart(host, BodypartType.Head));
+                yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), () => NoteUse(d));
+                bandEnd = Now + MpBandBudget;
+                continue;
+            }
             // The place rests in the band and the item stays past it: the hand holds still there, so nothing else would
             // end the loop. Named by what keeps the item off, not as "never rested".
             offFor =
@@ -3870,8 +3894,10 @@ internal sealed partial class SelfTestRunner
                     )
                     .U()
             );
+            // Their body keeps the item off and the arm is out: nearer, as when the hold falls short.
             shortFor =
-                steer > MpBandHigh && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
+                (steer > MpBandHigh || kept)
+                && Vector3.Distance(Script(left).Position, fullHold) < 0.02f
                     ? shortFor + Time.unscaledDeltaTime
                     : 0f;
             if (shortFor >= 1f && steps < 3)
