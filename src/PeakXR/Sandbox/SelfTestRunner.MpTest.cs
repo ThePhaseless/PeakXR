@@ -1157,6 +1157,9 @@ internal sealed partial class SelfTestRunner
             yield return MpStandOff(host);
         yield return CarryFoodBack(driver.Pose.ItemInLeftHand);
         yield return HoldingHandSettled();
+        // B draws the copy from a pose buffer: compared 0.1 s after the hand moved, it still held the old place, 0.28 m
+        // off (b66, twice).
+        yield return Wait(0.5f);
     }
 
     /// <summary>How the last <see cref="HoldingHandSettled"/> ended, and its note.</summary>
@@ -4432,6 +4435,7 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         float startEye = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
         var startAt = c.Center;
+        float eyeBefore = float.PositiveInfinity;
         mouthStepNote = F($"no step-in needed (eye {startEye:0.00} m from the mouth)");
         for (int i = 0; i < MpStepsIn; i++)
         {
@@ -4443,8 +4447,14 @@ internal sealed partial class SelfTestRunner
             var hand = Script(LocalHold.ItemInLeftHand);
             var handAt =
                 held != null ? mouth - HeldGrip.Of(rig, hand, held).World(rig, hand) : mouth;
+            float eyeNow = Vector3.Distance(rig.Head.position, mouth);
+            // Against the host's body the eye may gain nothing, and pushing on only slides A round them (b66: 0.89 to
+            // 1.06 m over six steps, 68 degrees off their front).
+            if (i >= 3 && eyeNow > eyeBefore - 0.03f)
+                yield break;
+            eyeBefore = eyeNow;
             float over = Mathf.Max(
-                Vector3.Distance(rig.Head.position, mouth) - eyeStep,
+                eyeNow - eyeStep,
                 Vector3.Distance(rig.Head.position, handAt) - MpFeedHold
             );
             if (over <= 0f)
