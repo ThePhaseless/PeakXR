@@ -967,10 +967,8 @@ internal sealed partial class SelfTestRunner
         float handTurn =
             ctrl != null ? Quaternion.Angle(tip.rotation, ctrl.rotation * lr) : float.NaN;
         var shoulder = DrawnHands.DrawnBone(upper.transform).position;
-        var bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
-        var elbowOff = bodyFrame.InverseTransformDirection(
-            elbow.position - (shoulder + tip.position) * 0.5f
-        );
+        var elbowOff =
+            Quaternion.Inverse(TickFacing(c)) * (elbow.position - (shoulder + tip.position) * 0.5f);
 
         // Levitation: the drawn fist off the drawn item, against the game's own fist: where the controller's origin
         // sits in the game's right hold, Hand_R on the hand bone, before any front or barrel turn. The game's preview

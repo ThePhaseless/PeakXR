@@ -341,18 +341,11 @@ internal sealed partial class SelfTestRunner
         last = now;
 
         float offDriver = float.NaN;
-        if (!straight && driver.SwivelDirection(left, out var dir))
-        {
-            // Kept in the tick's frame, read here in rigCreator's between ticks: turned to the former.
-            var frame =
-                c.refs.rigCreator != null
-                    ? c.refs.rigCreator.transform.rotation
-                    : Quaternion.identity;
+        if (!straight && driver.SwivelInBody(left, out var dir))
             offDriver = Vector3.Angle(
                 Vector3.ProjectOnPlane(e - s, h - s),
-                Vector3.ProjectOnPlane(TickFacing(c) * Quaternion.Inverse(frame) * dir, h - s)
+                Vector3.ProjectOnPlane(TickFacing(c) * dir, h - s)
             );
-        }
         float offPose = Quaternion.Angle(upper.transform.rotation, AnimatedRotation(upper));
 
         string phase = elbowPhase ?? state;

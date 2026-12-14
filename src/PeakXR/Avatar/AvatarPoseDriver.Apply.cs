@@ -1261,16 +1261,13 @@ public partial class AvatarPoseDriver
     /// <summary><see cref="Deflection"/> as the world offset it moved the hand's IK target by.</summary>
     internal Vector3 DeflectionShift(bool left) => left ? deflectL : deflectR;
 
-    /// <summary>The world direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the
-    /// driver's swivel); false while the hint is off or not yet set.</summary>
-    internal bool SwivelDirection(bool left, out Vector3 dir)
+    /// <summary>The direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the driver's
+    /// swivel), in the axes the body has inside the physics tick; false while the hint is off or not yet set.</summary>
+    internal bool SwivelInBody(bool left, out Vector3 dir)
     {
         var swivel = left ? swivelL : swivelR;
-        dir = default;
-        if (bodyFrame == null || swivel.LengthSquared() < 1e-8f)
-            return false;
-        dir = bodyFrame.TransformDirection(swivel.U());
-        return true;
+        dir = swivel.U();
+        return swivel.LengthSquared() >= 1e-8f;
     }
 
     /// <summary>The wrist bone pose a tracked hand asks for, in physics (world) space; false when the hand is not

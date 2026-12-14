@@ -2479,8 +2479,8 @@ internal sealed class RigDriver : MonoBehaviour
             return;
         var eye = rig.Head.position;
         var torso = c.Center;
-        float bodyYaw =
-            c.refs.rigCreator != null ? c.refs.rigCreator.transform.eulerAngles.y : float.NaN;
+        // The hips' own heading: rigCreator stands that way only inside the physics tick (#376).
+        float bodyYaw = AvatarPatches.BodyFacing.StepHips;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
                 $"{Tag} turn f{Time.frameCount} eye ({eye.x:0.000},{eye.z:0.000}) rig {rig.Origin.eulerAngles.y:0.0} body {bodyYaw:0.0} torso ({torso.x:0.000},{torso.z:0.000}) offset {EyesAhead(c):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000}"
