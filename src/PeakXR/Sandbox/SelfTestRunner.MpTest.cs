@@ -4983,7 +4983,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         string seen = F(
-            $"A {stands:0} deg off their front, the hand {rested:0.0} s at their mouth, WrongAngle {cues} time(s); a try for {gates[0]:0.0} s, else hand moving {gates[1]:0.0}, a player moving {gates[2]:0.0}, place off {gates[3]:0.0}, not looking {gates[4]:0.0}, own slot {gates[5]:0.0}, their wheel {gates[6]:0.0}"
+            $"A {stands:0} deg off their front, the hand {rested:0.0} s at their mouth, WrongAngle {cues} time(s); a try for {gates[0]:0.0} s, else hand moving {gates[1]:0.0}, a player moving {gates[2]:0.0}, place off {gates[3]:0.0}, not looking {gates[4]:0.0}, a pack's wheel {gates[5]:0.0}"
         );
         if (used || c.data.lastConsumedItem != consumedBefore)
             Fail("a use-on-friend from behind their shoulder: " + seen);
