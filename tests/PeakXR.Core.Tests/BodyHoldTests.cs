@@ -390,6 +390,33 @@ public class BodyHoldTests
             Assert.Equal("kick", h.Why);
     }
 
+    [Theory]
+    // vr.319: both hands at 3 m/s over a held lean jolted the body by up to 6.3 m/s^2; vr.304's knockback is 15.6.
+    [InlineData(3f, 0, 6.3f, false)]
+    [InlineData(3f, 10, 6.3f, false)]
+    [InlineData(3f, 0, 15.6f, true)]
+    // Slow hands, or ones that have rested since: the jolt is someone else's.
+    [InlineData(0.5f, 0, 6.3f, true)]
+    [InlineData(3f, 20, 6.3f, true)]
+    public void AnArmSwingsJolt_IsAKickOnlyPastTheTurnsLimit(
+        float handSpeed,
+        int stepsSince,
+        float jolt,
+        bool kick
+    )
+    {
+        var h = new BodyHold();
+        for (float t = 0f; t < 1f; t += Dt)
+            h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Update(Start, Vector2.Zero, true, true, Dt, handSpeed: handSpeed);
+        for (int i = 0; i < stepsSince; i++)
+            h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Update(Start, new Vector2(0f, jolt * Dt), true, true, Dt);
+        Assert.Equal(!kick, h.Holding);
+        if (kick)
+            Assert.Equal("kick", h.Why);
+    }
+
     [Fact]
     public void AJoltAfterTheTurnHasRungOut_IsAKick()
     {

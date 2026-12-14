@@ -114,6 +114,7 @@ public sealed class BodyHold
     float _sinceBlocked = Never;
     float _sinceBend = Never;
     float _sinceArms = Never;
+    float _sinceArmSwing = Never;
 
     /// <summary>The gate last closed for the player's own walk alone.</summary>
     bool _walked;
@@ -136,6 +137,10 @@ public sealed class BodyHold
     /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 raw (vr.311),
     /// past <see cref="ExternalAccel"/>; read like it, less the drive the integral holds.</summary>
     public float SwingKickAccel = 8f;
+
+    /// <summary>Hand speed (m/s, real) that counts as a swing of the arms: both at 3 m/s over a held lean jolted the body
+    /// by 3 to 6.3 m/s^2 (vr.319), which read as a kick and let it go for <see cref="Cooldown"/> (#299).</summary>
+    public float ArmSwingSpeed = 1f;
 
     float _jolt;
 
@@ -222,6 +227,8 @@ public sealed class BodyHold
     /// lean, and its jolt as the lean's own.</param>
     /// <param name="arms">What the still world pushed the body with through its arms since the last update (m/s^2 of the whole
     /// mass).</param>
+    /// <param name="handSpeed">The faster tracked hand's speed (m/s, real): past <see cref="ArmSwingSpeed"/> the jolt its
+    /// swing gives the body through the feet is the player's own.</param>
     /// <param name="walking">The player's own walk alone closes the gate: an arm on the wall it ended at needs no
     /// <see cref="Cooldown"/>, and a coasting body takes the anchor along.</param>
     /// <param name="twistOnly">The bend is only a held chest twist's (<see cref="BodyLean.TwistBack"/>), which lasts as
@@ -236,7 +243,8 @@ public sealed class BodyHold
         float lookRate = 0f,
         bool twistOnly = false,
         Vector2 arms = default,
-        bool walking = false
+        bool walking = false,
+        float handSpeed = 0f
     )
     {
         AnchorOffset = Holding ? Vector2.Distance(centre, Anchor) : 0f;
@@ -303,9 +311,14 @@ public sealed class BodyHold
             _sinceArms = 0f;
         else if (_sinceArms < Never)
             _sinceArms += dt;
+        if (handSpeed > ArmSwingSpeed)
+            _sinceArmSwing = 0f;
+        else if (_sinceArmSwing < Never)
+            _sinceArmSwing += dt;
+        bool ownArms = MathF.Min(_sinceArms, _sinceArmSwing) < BendSettleSeconds;
         bool kicked =
             _sinceBend >= BendSettleSeconds
-            && jolt > (turning || _sinceArms < BendSettleSeconds ? SwingKickAccel : ExternalAccel);
+            && jolt > (turning || ownArms ? SwingKickAccel : ExternalAccel);
         _lastVelocity = velocity;
         _haveVelocity = true;
         if (!free || kicked)

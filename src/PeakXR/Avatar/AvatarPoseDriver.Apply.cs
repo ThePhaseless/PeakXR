@@ -602,7 +602,11 @@ public partial class AvatarPoseDriver
                 twistBack != Vector3.zero
             ),
             arms: new System.Numerics.Vector2(ArmsPush.x, ArmsPush.z),
-            walking: holdGateWhy == HoldGate.MoveInputReason
+            walking: holdGateWhy == HoldGate.MoveInputReason,
+            handSpeed: Mathf.Max(
+                PeakXR.VR.VRInput.Left.Tracked ? PeakXR.VR.VRInput.Left.Velocity.magnitude : 0f,
+                PeakXR.VR.VRInput.Right.Tracked ? PeakXR.VR.VRInput.Right.Velocity.magnitude : 0f
+            )
         );
         if (a == System.Numerics.Vector2.Zero)
             return;
