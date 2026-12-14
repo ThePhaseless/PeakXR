@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace PeakXR.Core;
 
 /// <summary>
@@ -47,6 +49,18 @@ public static class DrawOrder
     /// stacking (modal over pause over title) holds and every menu stays under <see cref="HandUi"/>.</summary>
     public static short WorldCanvas(int original) =>
         (short)(WorldUi + System.Math.Clamp(original, -1000, 1500));
+
+    /// <summary>Hand UI behind a page a hand holds up: under every converted canvas, still after the world's
+    /// transparents.</summary>
+    public const short BehindPage = WorldUi - 1001;
+
+    /// <summary>The order of hand UI at <paramref name="at"/> while a hand holds up a page (a canvas through
+    /// <paramref name="onPage"/>, its <paramref name="pageForward"/> away from the reader). Neither writes depth, so only
+    /// the order can put the nearer one on top (#374).</summary>
+    // shortcut: the page counts as endless, so UI beside it and past its plane also sorts under menus and name tags;
+    // test the page's rect if that ever shows.
+    public static short HandUiAt(Vector3 at, Vector3 onPage, Vector3 pageForward) =>
+        Vector3.Dot(at - onPage, pageForward) > 0f ? BehindPage : HandUi;
 
     /// <summary>The loading space's floor (it has no walls): world-space UI sorts by order before distance, and the
     /// floor's centre is nearer the eye than the progress bar and skip ring on it.</summary>

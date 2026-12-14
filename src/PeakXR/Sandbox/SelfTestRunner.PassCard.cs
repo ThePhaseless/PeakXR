@@ -175,6 +175,10 @@ internal sealed partial class SelfTestRunner
             seen += glove;
         if (!stepOk)
             yield break;
+        yield return WristBehindCard(free);
+        if (!stepOk)
+            yield break;
+        seen += wristNote;
 
         // The free hand's laser on the card: one ascent step (BoardingPass.cs:107-108).
         string ascentNote;
@@ -505,7 +509,12 @@ internal sealed partial class SelfTestRunner
         note = F(
             $"; as drawn, the arms ({arms.Length / 3} triangles) hide {worst} of {samples} card samples from the worse eye at {where}"
         );
-        if (SlotOverCard(cam.transform.position) is { } over)
+        if (
+            (
+                SlotOverCard(cam.transform.position) ?? WristOverCard(cam.transform.position, out _)
+            ) is
+            { } over
+        )
             return over + note;
         Plugin.Log.LogInfo("[selftest] card-view" + note);
         return visible >= MasterGuidebookCoverVisible
@@ -517,29 +526,121 @@ internal sealed partial class SelfTestRunner
     /// whose middle lies behind the card must be faded out (#371). Not a slot a hand is in, which stays lit.</summary>
     static string SlotOverCard(Vector3 eye)
     {
-        var across = cardCorners[3] - cardCorners[0];
-        var up = cardCorners[1] - cardCorners[0];
-        var plane = new Plane(cardCorners[0], cardCorners[1], cardCorners[2]);
         for (int i = 0; i < BodyInventory.Instance.Count; i++)
         {
             var slot = SlotGhosts.Drawn(i);
             if (slot == null || BodyInventory.Instance.Hovered(i) || SlotGhosts.Cover(i) < 0.05f)
                 continue;
-            var ray = new Ray(eye, slot.position - eye);
-            if (
-                !plane.Raycast(ray, out float at)
-                || at > Vector3.Distance(eye, slot.position) - slot.lossyScale.x
-            )
-                continue;
-            var on = ray.GetPoint(at) - cardCorners[0];
-            float x = Vector3.Dot(on, across) / across.sqrMagnitude;
-            float y = Vector3.Dot(on, up) / up.sqrMagnitude;
-            if (x is > 0f and < 1f && y is > 0f and < 1f)
+            if (BehindCard(eye, slot.position, slot.lossyScale.x, out var on))
                 return F(
-                    $"belt slot {i} is drawn over the card at {x:0.00},{y:0.00} of it (cover {SlotGhosts.Cover(i):0.00})"
+                    $"belt slot {i} is drawn over the card at {on.x:0.00},{on.y:0.00} of it (cover {SlotGhosts.Cover(i):0.00})"
                 );
         }
         return null;
+    }
+
+    /// <summary>The card in <see cref="cardCorners"/> lies between the eye and <paramref name="point"/>, more than
+    /// <paramref name="margin"/> metres nearer; <paramref name="on"/> is where, 0 to 1 along its width and height.</summary>
+    static bool BehindCard(Vector3 eye, Vector3 point, float margin, out Vector2 on)
+    {
+        on = default;
+        var across = cardCorners[3] - cardCorners[0];
+        var up = cardCorners[1] - cardCorners[0];
+        var plane = new Plane(cardCorners[0], cardCorners[1], cardCorners[2]);
+        var ray = new Ray(eye, point - eye);
+        if (!plane.Raycast(ray, out float at) || at > Vector3.Distance(eye, point) - margin)
+            return false;
+        var hit = ray.GetPoint(at) - cardCorners[0];
+        on = new Vector2(
+            Vector3.Dot(hit, across) / across.sqrMagnitude,
+            Vector3.Dot(hit, up) / up.sqrMagnitude
+        );
+        return on.x is > 0f and < 1f && on.y is > 0f and < 1f;
+    }
+
+    /// <summary>The wrist's stamina bar or fps text drawn over the card in <see cref="cardCorners"/>, or null: both skip
+    /// the depth test, so a part behind the card must sort under it (#374). Read along each one's middle line, since a
+    /// bar can cross the card with its end alone. One canvas has one order, so a part that cuts through the card goes by
+    /// its middle. <paramref name="barBehind"/>: part of the bar is behind the card.</summary>
+    static string WristOverCard(Vector3 eye, out bool barBehind)
+    {
+        barBehind = false;
+        var card = PassCard.Instance.CardRect.GetComponentInParent<Canvas>().rootCanvas;
+        var stats = GameObject.Find("PeakXR_FrameStats");
+        var parts = new[]
+        {
+            HudSplit.WristValid && HudSplit.WristPlate != null
+                ? HudSplit.WristPlate.rectTransform
+                : null,
+            stats != null ? (RectTransform)stats.transform : null,
+        };
+        var corners = new Vector3[4];
+        for (int p = 0; p < parts.Length; p++)
+        {
+            if (parts[p] == null || !parts[p].gameObject.activeInHierarchy)
+                continue;
+            parts[p].GetWorldCorners(corners);
+            var from = (corners[0] + corners[1]) * 0.5f;
+            var to = (corners[3] + corners[2]) * 0.5f;
+            if (card.transform.InverseTransformPoint((from + to) * 0.5f).z <= 0f)
+                continue;
+            int order = parts[p].GetComponentInParent<Canvas>().sortingOrder;
+            for (int i = 0; i <= 10; i++)
+            {
+                if (!BehindCard(eye, Vector3.Lerp(from, to, i / 10f), 0.01f, out var on))
+                    continue;
+                barBehind |= p == 0;
+                if (order >= card.sortingOrder)
+                    return F(
+                        $"the wrist's {(p == 0 ? "stamina bar" : "fps text")} is drawn over the card at {on.x:0.00},{on.y:0.00} of it (order {order}, the card {card.sortingOrder})"
+                    );
+            }
+        }
+        return null;
+    }
+
+    /// <summary>What <see cref="WristBehindCard"/> judged.</summary>
+    string wristNote;
+
+    /// <summary>The free hand brings its wrist bar behind the card's middle, where the bar must not draw over the card
+    /// (#374), and parks again. Nothing to judge when the bar is on the card hand (vr.623 for a right-handed player) or
+    /// not on a wrist.</summary>
+    IEnumerator WristBehindCard(bool free)
+    {
+        wristNote = "; no wrist bar on the free hand to put behind the card";
+        if (
+            !HudSplit.WristValid
+            || UIWorldFeature.Settings.WristLeft != free
+            || HudSplit.WristPlate == null
+            || !HudSplit.WristPlate.gameObject.activeInHierarchy
+        )
+            yield break;
+        var rig = VRRig.Instance;
+        var rect = PassCard.Instance.CardRect;
+        // Twice: the hand turns as it moves, which carries the bar with it.
+        for (int leg = 0; leg < 2; leg++)
+        {
+            var centre = CentreOf(rect);
+            var away = (centre - rig.Head.position).normalized;
+            var error = centre + away * RealScale.World(0.1f) - HudSplit.WristPosition;
+            var goal = rig.Origin.TransformPoint(Script(free).Position) + error;
+            yield return MoveTo(free, () => goal, 0.4f);
+            yield return Wait(0.2f);
+        }
+        rect.GetWorldCorners(cardCorners);
+        var over = WristOverCard(rig.HeadCamera.transform.position, out bool behind);
+        yield return ShotAt("vr-623-wrist-behind", CentreOf(rect));
+        if (over != null)
+            Fail(over);
+        else if (!behind)
+            Fail(
+                F(
+                    $"staging: the wrist bar at {HudSplit.WristPosition} is not behind the card at {CentreOf(rect)}"
+                )
+            );
+        else
+            wristNote = "; the free hand's wrist bar behind the card sorts under it";
+        yield return ParkFreeHand(!free);
     }
 
     /// <summary>The local arms as drawn this frame, world triangles (three corners each): every drawn skin baked, with

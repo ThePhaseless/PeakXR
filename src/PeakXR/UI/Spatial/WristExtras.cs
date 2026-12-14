@@ -1,4 +1,5 @@
 using PeakXR.Core;
+using PeakXR.UI.Common;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using Portningsbolaget;
@@ -76,5 +77,6 @@ internal sealed class WristExtras
             SpatialRuntime.DegreesPerPixel * 0.8f
         );
         box.Pose(p, rotation, mpp);
+        OnTop.SortAt(box.Rect, p);
     }
 }
