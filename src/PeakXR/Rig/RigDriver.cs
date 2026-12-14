@@ -135,8 +135,13 @@ internal sealed class RigDriver : MonoBehaviour
         public System.Numerics.Vector2 Head;
         public System.Numerics.Vector2 Debt;
 
-        /// <summary>The eye model's forward term less the neck's level offset (m): the body's neck ahead of its root.</summary>
+        /// <summary>The eye model's forward term less the neck's level offset (m): the body's neck ahead of its trunk's mass
+        /// centre, or of the torso.</summary>
         public float EyeLessNeck;
+
+        /// <summary>The root's level world offset from the trunk's mass centre (<see cref="ViewReach"/>), zero over the
+        /// torso.</summary>
+        public System.Numerics.Vector2 Reach;
 
         /// <summary>The walk's band (m, world): the debt up to it turns with the body (Dk).</summary>
         public float Start;
@@ -178,9 +183,15 @@ internal sealed class RigDriver : MonoBehaviour
     /// the next still stand with them in learns anew (self-test).</summary>
     internal static bool EyesLearnedHandsIn => EyeCalibrated && !instance.massEyes.HandsOut;
 
-    /// <summary>The eye model the view rides (forward, up of the mass centre, m), for self-test notes.</summary>
+    /// <summary>The eyes now (forward, up of the mass centre with the arms where they are, m), for self-test notes.</summary>
     internal static System.Numerics.Vector2 EyeModel =>
-        instance != null ? instance.massEyes.Offset : default;
+        instance != null && Character.localCharacter is { } c && c != null
+            ? new(instance.MassEyesAhead(c), instance.massEyes.Offset.Y)
+            : default;
+
+    /// <summary>The learned eyes' forward part over the trunk's mass centre (m), which no arm moves; for the
+    /// self-test.</summary>
+    internal static float EyeLearned => instance != null ? instance.massEyes.Offset.X : float.NaN;
 
     /// <summary>The walk fade the stance last used (<see cref="BodyStance.WalkFade"/>), 1 with no rig; for the
     /// self-test's walk-turn trace (#265).</summary>
@@ -355,7 +366,8 @@ internal sealed class RigDriver : MonoBehaviour
 
     private Character boundCharacter;
 
-    /// <summary>The eyes over the mass-centre root (upright) and over the torso (pitched bodies), learned together.</summary>
+    /// <summary>The eyes over the trunk's mass centre (upright; <see cref="ViewReach"/> takes the arms out of the root) and
+    /// over the torso (pitched bodies), learned together.</summary>
     private readonly EyeCalibration massEyes = new(DefaultEyeOffset);
     private readonly EyeCalibration torsoEyes = new(DefaultTorsoEyeOffset);
 
@@ -673,11 +685,13 @@ internal sealed class RigDriver : MonoBehaviour
         var torso = c.Center;
         var origin = rig.Origin.position;
         var eyes = RootEyes.Offset;
+        // What the arms pull the root by, and what of that the view leaves out (#318, #368).
+        var reach = ViewReach(c);
         var feet = FeetMid(c) - root;
         var seen = RenderersFromModel(c);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} pivot-drift {pivotDrift.Offset.Length():0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} pivot-drift {pivotDrift.Offset.Length():0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} reach f{Vector3.Dot(reach, f):0.000} r{Vector3.Dot(reach, r):0.000} arms-off f{Vector3.Dot(ArmsOff, f):0.000} r{Vector3.Dot(ArmsOff, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
             )
         );
     }
@@ -845,7 +859,7 @@ internal sealed class RigDriver : MonoBehaviour
         // on the headset, which would carry the head's offset into the anchor, and a reaching arm pulls the body after
         // it. The reach is the player's own, in real metres, measured from the head the hands hang from.
         var driver = AvatarPoseDriver.Of(c);
-        var mass = ViewRoot(c).N();
+        var mass = (ViewRoot(c) - ViewReach(c)).N();
         var head = rig.Head.position.N();
         var left = rig.LeftHand.position.N();
         var right = rig.RightHand.position.N();
@@ -1490,6 +1504,9 @@ internal sealed class RigDriver : MonoBehaviour
         lastRawGoal = rawGoal;
         haveLastGoal = true;
         DrawPivot(c, goal, shownKind == ViewKind.FirstPerson && !snap);
+        // After the jump test and the ledger, which read the root itself.
+        UpdateArms(c, yaw, shownKind == ViewKind.FirstPerson && !snap);
+        goal -= ArmsOff;
         // The stance walk or the pivot moves the feet under a still head, so the stride bob stays out of the view.
         bool feetMoving = RigMath.MovesTheFeet(
             StanceWalking,
@@ -1505,8 +1522,8 @@ internal sealed class RigDriver : MonoBehaviour
             viewHoldWhy = ViewHoldGate.Why(ViewHoldNow(c, dt));
             ViewHoldWhy = viewHoldWhy;
             var body = (goal - extra).N();
-            // The arms and the held item move the root with no body travel; in the play space's frame, so a turn is
-            // none (#290).
+            // UpdateArms took the arms' shift off the body point; the reach only widens the hold's band, for the trunk a fast
+            // reach throws back. In the play space's frame, so a turn is none (#290).
             var reach = rootLatch.OnTorso
                 ? Vector3.zero
                 : Quaternion.Euler(0f, -yaw, 0f) * ViewReach(c);
@@ -1717,6 +1734,62 @@ internal sealed class RigDriver : MonoBehaviour
             warpRequested = true;
     }
 
+    private readonly ArmsShift arms = new();
+
+    // shortcut: the swing after a turn left to the game is not measured, 0.5 s is a guess; read it off lean-view if a view slides.
+    private const float ArmsTrailSeconds = 0.5f;
+    private float armsHeadedAt = float.NegativeInfinity;
+    private bool armsHeaded;
+
+    /// <summary>What of the arms' reach the view leaves out now (<see cref="ArmsShift"/>, level world m).</summary>
+    internal static Vector3 ViewArmsOff => instance != null ? instance.ArmsOff : Vector3.zero;
+
+    private Vector3 ArmsOff => new(arms.Off.X, 0f, arms.Off.Y);
+
+    /// <summary>This frame's <see cref="ArmsOff"/>; none while the view is being placed or is elsewhere
+    /// (<paramref name="ride"/> false), or over the torso, which the arms do not move.</summary>
+    private void UpdateArms(Character c, float yaw, bool ride)
+    {
+        if (!ride || rootLatch.OnTorso)
+        {
+            arms.Drop();
+            return;
+        }
+        // The pose trails a heading whose turn the pivot left to the game (a refusal, a slide, a steep slope), or that
+        // comes or goes, until the game has swung the body round: the view rides the whole mass centre meanwhile, which stays put, and starts over from the arms after.
+        bool headed = !float.IsNaN(AvatarPatches.BodyFacing.Heading);
+        if (headed != armsHeaded)
+            armsHeadedAt = Time.unscaledTime;
+        armsHeaded = headed;
+        if (
+            Time.unscaledTime - Mathf.Max(armsHeadedAt, AvatarPatches.BodyFacing.UnturnedAt)
+            < ArmsTrailSeconds
+        )
+        {
+            RigidShift(ArmsOff);
+            arms.Drop();
+            return;
+        }
+        var reach = TurnedReach(c, yaw);
+        float twist = AvatarPatches.BodyFacing.Twist;
+        arms.Step(
+            new System.Numerics.Vector2(reach.x, reach.z),
+            BodyHeading(c, yaw) - (float.IsNaN(twist) ? 0f : twist)
+        );
+        if (arms.Turned != System.Numerics.Vector2.Zero)
+            RigidShift(new Vector3(-arms.Turned.X, 0f, -arms.Turned.Y));
+    }
+
+    /// <summary><see cref="ViewReach"/> at this frame's headings: the pose still stands on the last physics step's, so a rig
+    /// turn no step has counted yet turns it, as it does the headings.</summary>
+    private static Vector3 TurnedReach(Character c, float yaw)
+    {
+        float uncounted = Mathf.DeltaAngle(AvatarPatches.BodyFacing.CountedRigYaw, yaw);
+        return float.IsNaN(uncounted)
+            ? ViewReach(c)
+            : Quaternion.AngleAxis(uncounted, Vector3.up) * ViewReach(c);
+    }
+
     /// <summary>The room anchor's math: the absorb's cap and the placement (<see cref="RoomAnchorMath"/>).</summary>
     private readonly RoomAnchorMath roomAnchor = new();
 
@@ -1766,7 +1839,9 @@ internal sealed class RigDriver : MonoBehaviour
             || !firstPerson
         )
             return false;
-        var from = FirstPersonGoal(c, wasTorso);
+        // Less the arms' shift, as the view followed it; the new root starts without one.
+        var from = FirstPersonGoal(c, wasTorso) - ArmsOff;
+        arms.Drop();
         var jump = FirstPersonGoal(c, rootLatch.OnTorso) - from;
         // The ledger reads the root's travel, which the switch just jumped: what it still owed counts as drawn.
         ledger.Settle();
@@ -2181,7 +2256,7 @@ internal sealed class RigDriver : MonoBehaviour
         // Character.cs:1569-1586): nothing to step under. Before the first eye sample the eyes are a guess, which the
         // sample then replaces behind a blink: no walk on the guess.
         bool stands = !c.data.isClimbingAnything && c.data.carrier == null && massEyes.Have;
-        float back = stands ? BodyStance.StepBack(c.data.lookValues.y, RootEyes.Offset.X) : 0f;
+        float back = stands ? BodyStance.StepBack(c.data.lookValues.y, EyesAhead(c)) : 0f;
         // D0 is owed against the hips' neck: the held twist is no step to walk (the lean takes its swing).
         var d0 =
             BodyStance
@@ -2287,8 +2362,16 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>The walk fade (<see cref="BodyStance.WalkFade"/>).</summary>
     private float walkFade = 1f;
 
-    /// <summary>The eye model's forward term less the neck's level offset (m): the body's neck ahead of its root.</summary>
+    /// <summary>The eye model's forward term less the neck's level offset (m): the body's neck ahead of the trunk's mass
+    /// centre (or the torso), which no arm moves.</summary>
     private float EyeLessNeck => RootEyes.Offset.X + HeadNeck.Offset.Z * rig.Scale;
+
+    /// <summary>How far (m) the eyes stand ahead of the root the body turns about, with the arms where they are.</summary>
+    private float EyesAhead(Character c) =>
+        rootLatch.OnTorso ? torsoEyes.Offset.X : MassEyesAhead(c);
+
+    private float MassEyesAhead(Character c) =>
+        massEyes.Offset.X - RigMath.EyeOffset(ViewReach(c).N(), default, BodyHeading(c, 0f)).X;
 
     /// <summary>The held twist W (<see cref="BodyPivot.HeldTwist"/>) at the chest heading <paramref name="bodyYaw"/>,
     /// level world; zero while the model is off.</summary>
@@ -2322,6 +2405,7 @@ internal sealed class RigDriver : MonoBehaviour
             facing.z + ledger.Outstanding.Y
         );
         var debt = drawnDebt - queued;
+        var reach = rootLatch.OnTorso ? Vector3.zero : ViewReach(c);
         var root = (rootLatch.OnTorso ? c.VirtualCenter : ViewRoot(c)) + queued;
         var r = new System.Numerics.Vector2(root.x, root.z);
         var h = new System.Numerics.Vector2(head.X, head.Z);
@@ -2338,6 +2422,7 @@ internal sealed class RigDriver : MonoBehaviour
             Head = h,
             Debt = before,
             EyeLessNeck = eyeLessNeck,
+            Reach = new(reach.x, reach.z),
             Start = start,
         };
         var provisional = valid
@@ -2370,7 +2455,7 @@ internal sealed class RigDriver : MonoBehaviour
             c.refs.rigCreator != null ? c.refs.rigCreator.transform.eulerAngles.y : float.NaN;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} turn f{Time.frameCount} eye ({eye.x:0.000},{eye.z:0.000}) rig {rig.Origin.eulerAngles.y:0.0} body {bodyYaw:0.0} torso ({torso.x:0.000},{torso.z:0.000}) offset {RootEyes.Offset.X:0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000}"
+                $"{Tag} turn f{Time.frameCount} eye ({eye.x:0.000},{eye.z:0.000}) rig {rig.Origin.eulerAngles.y:0.0} body {bodyYaw:0.0} torso ({torso.x:0.000},{torso.z:0.000}) offset {EyesAhead(c):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000}"
             )
         );
     }
@@ -2695,7 +2780,13 @@ internal sealed class RigDriver : MonoBehaviour
     private Vector3 BodyEye(Character c, float yaw) =>
         c != Character.localCharacter || rootLatch.OnTorso
             ? RigMath.EyeAnchor(c.VirtualCenter.N(), yaw, torsoEyes.Offset).U()
-            : RigMath.EyeAnchor(ViewRoot(c).N(), yaw, massEyes.Offset).U();
+            : RigMath
+                .EyeAnchor(
+                    (ViewRoot(c) - TurnedReach(c, rig.Origin.eulerAngles.y)).N(),
+                    yaw,
+                    massEyes.Offset
+                )
+                .U();
 
     /// <summary>The heading the body faces, the frame the eyes are measured in (<see cref="UpdateEyeOffset"/>): the local
     /// VR body's chest heading (T, <see cref="Avatar.AvatarPatches.BodyFacing.Heading"/>), else its flat look

@@ -242,6 +242,9 @@ internal sealed partial class SelfTestRunner
     Quaternion tcLevel;
     float tcYaw;
     float tcPitch;
+
+    /// <summary>The neck the case's head turns on (<see cref="EyeOnNeck"/>'s form).</summary>
+    Vector3 tcOnNeck;
     HandPoses tcRest;
     HandPoses tcRestLocal;
     Character tcC;
@@ -253,6 +256,7 @@ internal sealed partial class SelfTestRunner
         tcHome = CaseHome(rig);
         tcLevel = LevelNow();
         tcYaw = tcPitch = 0f;
+        tcOnNeck = EyeOnNeck;
         ScriptHead(tcHome, tcLevel);
         var l = tcRestLocal;
         tcRest = (
@@ -268,11 +272,8 @@ internal sealed partial class SelfTestRunner
     {
         tcYaw = yaw;
         tcPitch = pitch;
-        ScriptHead(
-            tcHome,
-            tcLevel,
-            Quaternion.Euler(0f, yaw, 0f) * tcLevel * Quaternion.Euler(pitch, 0f, 0f)
-        );
+        var turn = Quaternion.Euler(0f, yaw, 0f) * tcLevel * Quaternion.Euler(pitch, 0f, 0f);
+        ScriptHead(tcHome - tcLevel * tcOnNeck + turn * tcOnNeck, turn);
     }
 
     /// <summary>Turns and pitches the scripted head on its neck from where it is, eased over
@@ -282,7 +283,7 @@ internal sealed partial class SelfTestRunner
         float yaw0 = tcYaw;
         float pitch0 = tcPitch;
         var from = HandsNow();
-        var pivot = tcHome - tcLevel * EyeOnNeck;
+        var pivot = tcHome - tcLevel * tcOnNeck;
         float t0 = Now;
         while (Now - t0 < seconds)
         {
@@ -396,7 +397,7 @@ internal sealed partial class SelfTestRunner
     /// gate.</summary>
     static string EyeModelNote() =>
         F(
-            $"eye model f{RigDriver.EyeModel.X:0.000} after {RigDriver.EyeSamples} samples ({(RigDriver.EyeSamples > 0 ? F($"the last {Time.unscaledTime - RigDriver.EyeSampleAt:0.0} s ago") : "none yet")}), gate now {RigDriver.EyeGate ?? "open"}; last still stand {Time.unscaledTime - RigDriver.EyeStillAt:0.0} s ago: {RigDriver.EyeStillGate ?? "sampled"} (bend {RigDriver.EyeBend:0.00} deg of {EyeCalibration.MaxBendDegrees:0.0}, hands {RigDriver.EyeReach:0.00} real m of {EyeCalibration.MaxHandReach:0.00})"
+            $"eye model f{RigDriver.EyeLearned:0.000} (over the mass centre f{RigDriver.EyeModel.X:0.000}) after {RigDriver.EyeSamples} samples ({(RigDriver.EyeSamples > 0 ? F($"the last {Time.unscaledTime - RigDriver.EyeSampleAt:0.0} s ago") : "none yet")}), gate now {RigDriver.EyeGate ?? "open"}; last still stand {Time.unscaledTime - RigDriver.EyeStillAt:0.0} s ago: {RigDriver.EyeStillGate ?? "sampled"} (bend {RigDriver.EyeBend:0.00} deg of {EyeCalibration.MaxBendDegrees:0.0}, hands {RigDriver.EyeReach:0.00} real m of {EyeCalibration.MaxHandReach:0.00})"
         );
 
     /// <summary>vr.45c-slots-32 (#318): what moves the chest's slots off the belt's, the stance the lean bends for and
@@ -503,7 +504,7 @@ internal sealed partial class SelfTestRunner
         yield return TcLookAhead(fails, notes);
         yield return TcLookTurn(fails, notes);
         yield return TcAimDown(fails, notes);
-        // The stands elsewhere last: the slope's slab goes before the cliff's test ledge, which stays to the end.
+        // The stands elsewhere last: the slope's slab goes before the cliff's test ledge, which goes before the return.
         yield return TcWalkRelease(fails, notes);
         yield return TcLeanOffChest(notes);
         yield return TcSlope(start, fails, notes);
@@ -890,9 +891,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>World metres (level) the chest's slots may swing with the drawn chest in <c>vr.45c-slots-32</c>: what the
-    /// lean leaves of the twist under its 12 degree cap. An eye model of 0.265-0.267 leaves 0.031-0.035 m at world scale
-    /// 0.97 and 0.038-0.039 m at 1.10 (the player's neck sits nearer the eyes in the world there, so the chest's lever
-    /// is longer); #318's re-learned models (0.245-0.255), which stand the body off the head, left 0.048-0.058 m.</summary>
+    /// lean leaves of the twist under its 12 degree cap. A body under the head leaves 0.034 m at world scale 0.97 and
+    /// 0.039 m at 1.10 (the player's neck sits nearer the eyes in the world there, so the chest's lever is longer);
+    /// every centimetre the body stands off the head takes about another from the cap (#318: 0.048-0.058 m).</summary>
     const float ChestSwingMost = 0.045f;
 
     /// <summary>How far the drawn chest's neck stands off the hips' one now (world, level).</summary>
@@ -911,8 +912,9 @@ internal sealed partial class SelfTestRunner
     /// level (real) of where the body carries it from the end of the pitch: the belt's where they were, the chest's with the
     /// drawn chest (<c>RigDriver.ChestFromView</c>), which swings at most <see cref="ChestSwingMost"/>. The body
     /// offset's change is printed beside it. No hand is in a slot at the end of
-    /// the pitch or through the sweep and hold, so nothing freezes the chest. Each hand in turn; SKIP without body
-    /// slots.</summary>
+    /// the pitch or through the sweep and hold, so nothing freezes the chest. The head nods on the product's own neck
+    /// (<c>HeadNeck.Offset</c>): the script's sits 0.05 m higher, so its 32 degrees carried the head 0.028 m off the body,
+    /// which spent the lean's cap and read as chest swing (#318). Each hand in turn; SKIP without body slots.</summary>
     IEnumerator TcSlots32(List<string> fails, List<string> notes)
     {
         var inv = BodyInventory.Instance;
@@ -925,6 +927,7 @@ internal sealed partial class SelfTestRunner
         {
             string at = HandName(left) + " out at a 32 degree look";
             yield return TcHandTo(!left, TcHanging(!left), 0.4f);
+            tcOnNeck = -HeadNeck.Offset.U();
             tcWatch.Begin();
             yield return TcHeadTo(0f, 32f, 0.4f);
             int lockedPitch = tcWatch.LockedSteps;
@@ -981,6 +984,7 @@ internal sealed partial class SelfTestRunner
                 notes
             );
             yield return TcHeadTo(0f, 0f, 0.4f);
+            tcOnNeck = EyeOnNeck;
             yield return TcHandsTo(tcRest, 0.5f);
             yield return Wait(0.5f);
         }
@@ -1575,6 +1579,7 @@ internal sealed partial class SelfTestRunner
         string where = null;
         string seen = null;
         bool clear = false;
+        GameObject ledge = null;
         if (FindEdge(tcC, out var edgeStand, out var edgeOut))
         {
             where = "an edge of the map";
@@ -1588,7 +1593,7 @@ internal sealed partial class SelfTestRunner
         {
             if (clear)
                 break;
-            var block = TestLedge(
+            ledge = TestLedge(
                 feet,
                 Quaternion.Euler(0f, turn, 0f) * back,
                 3f,
@@ -1602,7 +1607,7 @@ internal sealed partial class SelfTestRunner
                 "[selftest] vr.45c-cliff at " + where + ": the head ray met " + seen
             );
             if (!clear)
-                UnityEngine.Object.DestroyImmediate(block);
+                UnityEngine.Object.DestroyImmediate(ledge);
         }
         if (!clear)
         {
@@ -1670,7 +1675,16 @@ internal sealed partial class SelfTestRunner
             notes
         );
         yield return TcHeadTo(0f, 0f, 0.3f);
+        // The ledge's back wall stands 0.10-0.61 m ahead of the eyes on the start, and the rest pose puts the hands
+        // there in one frame: inside it under 0.22 m, and the body was thrown back 0.2 m and the view 0.007 m (#318).
+        if (ledge != null)
+            UnityEngine.Object.DestroyImmediate(ledge);
         yield return TcStandAt(start, back);
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.45c back on the start: {(Physics.Raycast(rig.Head.position, Flat(rig.Head.forward), out var ahead, 1.5f, HelperFunctions.terrainMapMask, QueryTriggerInteraction.Ignore) ? F($"{ahead.collider.name} {ahead.distance:0.00} m ahead of the eyes") : "1.5 m clear ahead of the eyes")}"
+            )
+        );
         yield return TcSettle();
     }
 }

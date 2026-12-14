@@ -963,7 +963,8 @@ internal static class AvatarPatches
                     b.Head,
                     b.Debt,
                     b.Start,
-                    b.EyeLessNeck
+                    b.EyeLessNeck,
+                    b.Reach
                 )
                 : System.Numerics.Vector2.Zero;
         }

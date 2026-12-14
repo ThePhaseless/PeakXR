@@ -3,7 +3,9 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The avatar's eyes relative to the body root the view rides (forward, up), learned from the eye renderers. A
+/// The avatar's eyes relative to a point of the body (forward, up), learned from the eye renderers. Upright that point
+/// is the trunk's mass centre: the arms move the whole body's by up to 0.07 m under eyes that stand still, and a model
+/// over it rested wherever they were at its last sample, 0.244 to 0.280 m, another in every launch (#318, #368). The hands gates below date from that model; now they only delay samples. A
 /// sample is taken only on a still stand that <see cref="MaySample"/> lets through: a bent spine puts the avatar's
 /// eyes on the headset, so even a 2 cm held lean, sampled, would glide the offset (and the view) after the head, and
 /// a walk's eyes sit elsewhere on the body than the idle pose's. The first sample replaces the starting guess at once;
