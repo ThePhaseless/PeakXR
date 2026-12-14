@@ -3059,6 +3059,16 @@ public class StanceWalkTests
         Assert.False(w.Walking);
     }
 
+    /// <summary>No frame of a held debt asks for a step.</summary>
+    static void NoStep(StanceWalk w, Vector2 debt, float seconds)
+    {
+        for (float t = 0f; t < seconds; t += Dt)
+        {
+            w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
+            Assert.False(w.Walking, $"a step after {t:0.00} s at {debt.X:0.00} m");
+        }
+    }
+
     /// <summary>A walk at rest <paramref name="left"/> m short of a head that leaned forward.</summary>
     static StanceWalk RestedShort(float left, float dt)
     {
@@ -3103,7 +3113,7 @@ public class StanceWalkTests
     {
         var w = RestedShort(left, Dt);
         var debt = new Vector2(to, 0f);
-        Assert.Equal(Vector2.Zero, Hold(w, debt, 10f));
+        NoStep(w, debt, 10f);
         Assert.False(w.Owes(debt));
     }
 
@@ -3118,7 +3128,7 @@ public class StanceWalkTests
                 Hold(w, new Vector2(-0.12f, 0f), 0.2f);
             w.Update(Vector2.Zero, Vector2.Zero, 1f, canWalk: false, Dt);
             Hold(w, Vector2.Zero, 0.2f);
-            Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.12f, 0f), 10f));
+            NoStep(w, new Vector2(-0.12f, 0f), 10f);
         }
     }
 
@@ -3139,7 +3149,7 @@ public class StanceWalkTests
         // Rested 0.14 m short, then stood over the body: that is straight, and a 0.1 m lean from it is held in the band.
         var w = RestedShort(0.14f, Dt);
         Hold(w, new Vector2(-0.02f, 0f), w.Delay + 0.2f);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.1f, 0f), 10f));
+        NoStep(w, new Vector2(-0.1f, 0f), 10f);
     }
 
     [Fact]
@@ -3151,7 +3161,7 @@ public class StanceWalkTests
         w.Refused(new Vector2(0.25f, 0f));
         Hold(w, new Vector2(0.25f, 0f), 0.5f);
         Assert.True(w.Rested);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.09f, 0f), 10f));
+        NoStep(w, new Vector2(0.09f, 0f), 10f);
     }
 
     [Theory]
