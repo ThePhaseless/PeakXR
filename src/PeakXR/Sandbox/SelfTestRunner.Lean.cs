@@ -244,9 +244,14 @@ internal sealed partial class SelfTestRunner
             yield return HeldLean(c, rig, name, dir, reach, fails, notes);
         StanceJudges.I7Short(leans, fails, notes);
 
-        // A fast lean and back: nothing to step under.
+        // A fast lean and back: nothing to step under. 0.3 m of debt, not of head: the last walk rests up to 0.05 m short,
+        // and on top of that 0.3 m of head passed the 0.35 m the walk steps under at once (#356: 2 of 53 launches).
+        float owed = Vector3.Dot(
+            rig.Origin.InverseTransformVector(RigDriver.StanceDebt),
+            leanForward
+        );
         var fast = StanceSampler.Open();
-        yield return Track(c, Lean(leanForward, 0.3f), 0.25f, 0f);
+        yield return Track(c, Lean(leanForward, 0.3f - owed), 0.25f, 0f);
         yield return Track(c, Vector3.zero, 0.25f, 1f);
         StanceSampler.Close(fast);
         StanceJudges.NoPush("vr.45-fast-lean", "fast lean", fast, fails, notes);

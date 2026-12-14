@@ -1413,7 +1413,17 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         yield return GuidebookEdgeMedian(book, left);
         float natural = guidebookEdgeOff;
+        // The spread is still opening up to 2.6 s after its trigger, its centre 0.005-0.011 m nearer (b66): read it at rest.
         float near = GuidebookCentreFromEyes(book, info);
+        for (float still = 0f, end = Now + 3f; still < 0.3f && Now < end; )
+        {
+            yield return null;
+            float now = GuidebookCentreFromEyes(book, info);
+            bool rests = Mathf.Abs(now - near) < 0.001f;
+            still = rests ? still + Time.unscaledDeltaTime : 0f;
+            if (!rests)
+                near = now;
+        }
         // At a glance first, as master's share was read: logged, since part of it is where the page hangs. Then its size,
         // judged with the head facing it.
         GuidebookPageViewJudge(
