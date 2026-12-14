@@ -1305,6 +1305,8 @@ internal sealed partial class SelfTestRunner
         }
         yield return DropHeld();
         yield return GiveAndHold(shooter, hold);
+        if (stepOk && LocalHold.ItemInLeftHand != hold)
+            Fail(F($"staging: the RopeShooter went to the other hand, not the {HandName(hold)}"));
         if (!stepOk)
             yield break;
         var rig = VRRig.Instance;

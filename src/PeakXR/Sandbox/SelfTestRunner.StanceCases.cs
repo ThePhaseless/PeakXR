@@ -1122,11 +1122,14 @@ internal sealed partial class SelfTestRunner
         float intoWall = Vector3.Dot(since, ahead);
         StanceJudges.Judge(
             "vr.309-wall",
-            dropped <= 0.005f && apart <= 0.01f && sumAfter <= tally.Closed + 0.01f,
+            dropped <= 0.005f
+                && apart <= 0.01f
+                && LevelOf(armsPaid) <= 0.02f
+                && sumAfter <= tally.Closed + 0.01f,
             F(
                 $"into the wall: the ledger dropped {dropped:0.000} m; {pieces} pieces drawn {LevelOf(drawn):0.000} m, {intoWallPieces:0.000} m toward the wall (context: dropped and apart catch a piece the wall shoves back); the view and the body {apart:0.000} m apart in level travel less the drawn pieces, the share and the {LevelOf(armsPaid):0.000} m the arms' part changed (body {LevelOf(StanceSampler.Root - body0):0.000} m); the stick share took {shareSum:0.000} m over the step, {sumAfter:0.000} m after the debt's post-snap peak (its vector {vecAfter:0.000} m, so {sumAfter - vecAfter:0.000} m of sum over vector, the bounce sign); the peak came {peakTime - snapTime:0.00} s after the snap, with {sumAtPeak - sumAtSnap:0.000} m shared between them (a debt still rising while the share takes moves the peak late and leaves it there); the debt went from ({debtAtPeak.x:0.000}, {debtAtPeak.z:0.000}) at the peak ({debtPeak:0.000} m) to ({debtEnd.x:0.000}, {debtEnd.z:0.000}) ({LevelOf(debtEnd):0.000} m), so {tally.Closed:0.000} m closed per frame along each frame's share direction, {closed:0.000} m along the window's summed share direction ({closed - vecAfter:0.000} m more than the share vector: positive when something besides the share closed it, negative when it grew back) and {debtPeak - LevelOf(debtEnd):0.000} m of length; the body moved {bodyAlong:0.000} m along the share's direction since the peak, less its drawn pieces; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {turns} turn and {sweeps} sweep refusals"
             ),
-            "0.005 m dropped, 0.01 m apart less the drawn pieces, the share and the arms' part, share after the debt's post-snap peak within the debt it closed, per frame along each frame's share direction, + 0.01 m",
+            "0.005 m dropped, 0.01 m apart less the drawn pieces, the share and the arms' part (itself at most 0.02 m), share after the debt's post-snap peak within the debt it closed, per frame along each frame's share direction, + 0.01 m",
             fails,
             notes,
             into

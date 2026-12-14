@@ -70,7 +70,9 @@ internal sealed partial class SelfTestRunner
                     + ": the card took no hand (laser pressed Start), so the card path did not run"
             );
         else
-            stepNote = F($"{walked}; {stepNote}; stooped {headDrop:0.00} m, {ScaleNote()}");
+            stepNote = F(
+                $"{walked}; {stepNote}; bent {headLean.magnitude:0.00} m in and {headDrop:0.00} m down, {ScaleNote()}"
+            );
     }
 
     /// <summary>
@@ -94,7 +96,7 @@ internal sealed partial class SelfTestRunner
     const float CounterReach = 0.85f;
 
     /// <summary>The farthest in (m) a bend to the counter takes the head with the feet where they are: under
-    /// <c>Locomotion.LeanRadius</c> (0.35), past which the body walks after it.</summary>
+    /// <c>Locomotion.LeanRadius</c> (0.35), past which the body steps after it at once.</summary>
     const float CounterLeanMost = 0.3f;
 
     /// <summary>One frame of the head leaning in level, at 1 m/s, after a hand out past <see cref="CounterReach"/>. The open pass
