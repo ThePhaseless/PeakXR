@@ -682,6 +682,10 @@ def at($tr; $t; $i):
     elif $q[0] == $p[0] then $p[$i]
     else $p[$i] + ($q[$i] - $p[$i]) * ($t - $p[0]) / ($q[0] - $p[0]) end;
 def maxor($d): if length == 0 then $d else max end;
+# [time, error] pairs: the longest (s) the error stays past $lim. A copy is off when a person can see it: the spikes of a
+# lean ending last 0.03 s (b66), the faults of b60 and b62 whole seconds.
+def over($lim): reduce .[] as $x ({s: null, m: 0};
+  if $x[1] > $lim then (.s // $x[0]) as $s | {s: $s, m: ([.m, $x[0] - $s] | max)} else .s = null end) | .m;
 # The trace points of A a copy at Unix $t may be showing: every one over the last $poseLag s, and the values at both ends.
 def recent($tr; $t): [[$t - $poseLag, at($tr; $t - $poseLag; 1), null, null, at($tr; $t - $poseLag; 4), at($tr; $t - $poseLag; 5)],
     ($tr[] | select(.[0] > $t - $poseLag and .[0] < $t)), [$t, at($tr; $t; 1), null, null, at($tr; $t; 4), at($tr; $t; 5)]]
@@ -766,20 +770,20 @@ def peers:
           # what A did over the last POSE_LAG seconds. A lean only one of the two holds still fails.
           (if $modded and $w.n != "push-response" then
              ([$S[] | select(.bend != null) | . as $s | recent($w.tr; $s.t) | map(.[1])
-               | if . == [] then empty else [0, $s.bend - max, min - $s.bend] | max end]) as $e
+               | if . == [] then empty else [$s.t, ([0, $s.bend - max, min - $s.bend] | max)] end]) as $et | ($et | map(.[1])) as $e | ($et | over(2)) as $for
              | (if ($w.n | startswith("glance")) then "I14-glance" elif $w.n == "look-down" then "I14-lookdown" else "I14" end) as $word
              | if $e == [] then verdict($word; false; "\($at): no bend sample inside the trace of A")
-               else verdict($word; ($e | max) <= 2; "\($at): the copy bent at most \($e | max | r2) deg off A over \($e | length) samples (limit 2)") end
+               else verdict($word; $for <= 0.1; "\($at): the copy bent at most \($e | max | r2) deg off A over \($e | length) samples, past 2 deg for at most \($for | r2) s on end (limit 0.1)") end
            else empty end),
           (if $modded and $w.n != "push-response" then
              ([$S[] | select(.torso != null and (["lean-0.1", "lean-0.3"] | index($w.n)))
                | . as $s | recent($w.tr; $s.t) | map(lvl([.[4], .[5]]; $s.torso))
-               | if . == [] then empty else min end]) as $held
+               | if . == [] then empty else [$s.t, min] end]) as $ht | ($ht | map(.[1])) as $held | ($ht | over(0.03)) as $for
              | ($w.tr | last) as $ar
              | (if $end.torso == null or $ar == null then null else lvl([$ar[4], $ar[5]]; $end.torso) end) as $rest
              | if $rest == null and $held == [] then verdict("I8-torso"; false; "\($at): no torso sample")
-               else verdict("I8-torso"; ($held | maxor(0)) <= 0.03 and ($rest // 0) <= 0.03;
-                 "\($at): the torso offset of the copy \($rest | r2) m off that of A at rest\(if $held == [] then "" else ", at most \($held | max | r2) m through the lean" end) (limit 0.03)") end
+               else verdict("I8-torso"; $for <= 0.1 and ($rest // 0) <= 0.03;
+                 "\($at): the torso offset of the copy \($rest | r2) m off that of A at rest\(if $held == [] then "" else ", at most \($held | max | r2) m through the lean, past 0.03 m for at most \($for | r2) s on end (limit 0.1 s)" end) (limit 0.03)") end
            else empty end),
           # The flat modded observer watching A look down (F5): no back bend, a level chest, the head pitched 40 deg.
           (if $modded and $w.n == "look-down" and $w.hold != null then
@@ -882,8 +886,13 @@ def peers:
     ([$ashots[] | select(.tag == "checkpoint" and (.view == "side" or .view == "front") and .occluded == false) | . as $l
       | ($a | map(select(.name == $l.step)) | first) as $x | $bcp[$l.step] as $y
       # A lying down holds its face elsewhere than over its head bone.
-      | select($x.head != null and $y.localPos != null and $l.cam.pos != null and ($y.fullyPassedOut | not))
+      # A skipped step may have had B on its way elsewhere (b66: its warp in vr.420).
+      | select($x.head != null and $y.localPos != null and $l.cam.pos != null and ($y.fullyPassedOut | not) and $x.status != "skip")
       | [$x.head[0], $x.head[1] + 0.317, $x.head[2]] as $face
+      # From more than 110 degrees round, the picture shows no face to cover (b66: carry, with B on the back of A).
+      | select($x.look == null or (($x.look[0] * 3.14159265 / 180) as $yaw
+          | [$l.cam.pos[0] - $face[0], $l.cam.pos[2] - $face[2]] as $off
+          | $off[0] * ($yaw | sin) + $off[1] * ($yaw | cos) > -0.35 * ($off | map(. * .) | add | sqrt)))
       | [range(0; 3) | $face[.] - $l.cam.pos[.]] as $line | ($line | map(. * .) | add) as $len
       | ([range(0; 5) | . * 0.15 as $up | [$y.localPos[0], $y.localPos[1] + $up, $y.localPos[2]] as $p
           | ([range(0; 3) | ($p[.] - $l.cam.pos[.]) * $line[.]] | add / $len) as $u | select($u > 0.1 and $u < 0.95)

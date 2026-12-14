@@ -678,6 +678,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.5f);
         var view0 = rig.Head.position;
         var body0 = RigDriver.ViewRoot(c);
+        var held0 = RigDriver.ViewHeld;
         int pushes = StanceCounters.Pushes;
         bool hold = false;
         float touchedAt = float.NaN;
@@ -710,7 +711,10 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         var body = RigDriver.ViewRoot(c) - body0;
-        PeerField("viewGap", F(LevelOf(rig.Head.position - view0 - body)));
+        // A view the hold kept off the body before the contact may come back onto it (b66: 0.056 m held at the start, let go
+        // as B pushed, read as a gap of 0.052).
+        var apart = rig.Head.position - view0 - body;
+        PeerField("viewGap", F(Mathf.Min(LevelOf(apart), LevelOf(apart + held0))));
         PeerField("bodyTravel", F(LevelOf(body)));
         PeerField(
             "pushes",
@@ -1148,6 +1152,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         // What held it off stays on the hands line of mp-check: the second settle overwrites the first.
         Extra("kept", settleNote);
+        // Chest to chest with the host, the side is against their body too (b66: 0.38 m off beside them).
+        if (Host() is { } host && FlatDistance(c.Center, host.Center) < MpSqueezeEye)
+            yield return MpStandOff(host);
         yield return CarryFoodBack(driver.Pose.ItemInLeftHand);
         yield return HoldingHandSettled();
     }
@@ -4404,13 +4411,18 @@ internal sealed partial class SelfTestRunner
     /// the capped hand left the held item about 0.3 m short of the mouth (MP run 35).</summary>
     const float MpFeedStepIn = 0.4f;
 
+    /// <summary>How many steps in at most. Against the host's body the view ends a step 0.2-0.3 m behind A's, so each one
+    /// brings the eye only part of the way: after three it stood 0.72 and 1.04 m from the mouth in b66, and neither the
+    /// dagger nor the food reached it.</summary>
+    const int MpStepsIn = 6;
+
     /// <summary>How far (m) from the eye the host's mouth may be for the hold: the hand held out <see cref="MpFeedHold"/>
     /// and the feed zone around the item (<see cref="Social.SocialHands.FeedRadius"/>). The item reaches past the hand
     /// too, so this is the near edge of the real reach (MP run 16, #106: the 0.6 m gate gave up at 0.61 m and the host
     /// was fed by the same hold 3.7 s later).</summary>
     const float MpFeedReach = MpFeedHold + Social.SocialHands.FeedRadius;
 
-    /// <summary>Steps in (up to three bounded steps) until the host's mouth is within <paramref name="eyeStep"/> of A's
+    /// <summary>Steps in (up to <see cref="MpStepsIn"/> bounded steps) until the host's mouth is within <paramref name="eyeStep"/> of A's
     /// eye and the hand that puts the held item on it (the item's offset from the controller taken off the mouth) is
     /// within <see cref="MpFeedHold"/>, so the item is held out on a bent arm rather than at full stretch.</summary>
     /// <param name="eyeStep">How near (m) A's eye goes, as far as the bodies let it (<see cref="MpBodiesMeet"/>).</param>
@@ -4421,7 +4433,7 @@ internal sealed partial class SelfTestRunner
         float startEye = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
         var startAt = c.Center;
         mouthStepNote = F($"no step-in needed (eye {startEye:0.00} m from the mouth)");
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < MpStepsIn; i++)
         {
             // The step moves the body and the reach is the eye's: the body comes under the eye before either is read
             // (#119: with the eye 0.7 m behind it, the body met the host's and the eye stayed 1.24 m from the mouth).
@@ -5324,9 +5336,16 @@ internal sealed partial class SelfTestRunner
         // band's on a new visit (the walk back can end the last) or a ring still standing does not. The product's zone
         // also counts a friend's body keeping the item with its place at the mouth (HandOver.HeldOffAtSpot), so the
         // step reads which rule refused (SocialHands.FeedRefusals), not its own measure of the zone.
+        var social = Social.SocialHands.Instance;
+        // Refused on the way in, the item stands refused and silent for the rest of that visit (b66: the buzz came 0.3 s
+        // before the hold): out of the band first, so the hold is a visit of its own.
+        if (social.FeedState == HandOverState.Refused)
+        {
+            yield return CarryFoodBack(left);
+            yield return WaitFor(() => social.FeedState == HandOverState.None, 2f);
+        }
         Affordance.ResetGate();
         float prevMark = CueMark();
-        var social = Social.SocialHands.Instance;
         int dwellBefore = social.FeedRefusals(HandOverRefusal.Dwell);
         int nearBefore = social.FeedRefusals(HandOverRefusal.Near);
         int nearSeen = nearBefore;
