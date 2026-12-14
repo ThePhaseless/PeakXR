@@ -63,6 +63,9 @@ internal sealed class TargetPrompt
     private static TargetPrompt current;
 
     private readonly SpatialBox box = new("PeakXR_TargetPrompt");
+
+    /// <summary>About half a long target name's width, box pixels.</summary>
+    private const float HalfPixels = 250f;
     private readonly GameObject[] parts = new GameObject[Parts];
     private readonly bool[] shown = new bool[Parts];
     private IInteractible target;
@@ -175,6 +178,8 @@ internal sealed class TargetPrompt
         primaryTexts.Clear();
         nameTexts.Clear();
         ClearGlyphs();
+        if (box.Holding)
+            OnTop.Set(box.Rect, false);
         box.Restore();
         target = null;
         if (current == this)
@@ -300,6 +305,7 @@ internal sealed class TargetPrompt
         if (target != null && TargetPose(rig, out var p, out var mpp, out _))
         {
             box.Pose(p, SpatialRuntime.FaceEye(p, eye, rig.Head.up), mpp);
+            OnTop.CoverAt(box.Rect, p, mpp * HalfPixels);
             return;
         }
         if (!anyShown)
