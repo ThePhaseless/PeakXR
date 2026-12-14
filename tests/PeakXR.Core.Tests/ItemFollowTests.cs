@@ -1475,4 +1475,152 @@ public class ItemFollowTests
         Assert.Equal(float.PositiveInfinity, ItemFollow.RoomAlong(-1f, ref probe));
         Assert.Empty(seen);
     }
+
+    private static int TicksToCaught(
+        TakenItem t,
+        float gap,
+        bool settled = true,
+        bool blocked = true,
+        bool byBody = false
+    )
+    {
+        for (int i = 1; i <= 100; i++)
+        {
+            if (t.Update(settled, blocked, byBody, gap, 0.02f))
+                return i;
+        }
+        return -1;
+    }
+
+    [Fact]
+    public void ATakenItemTheWorldHoldsBack_IsCaughtWithinItsHold()
+    {
+        // #383: the rope shooter 0.88 m from its place in the suitcase.
+        var t = new TakenItem();
+        t.Taken();
+        Assert.InRange(TicksToCaught(t, 0.88f) * 0.02f, 0.28f, 0.34f);
+    }
+
+    [Fact]
+    public void AnItemThatWasAtTheHand_IsNeverCaught()
+    {
+        // #17, vr.246: the player presses it on the wall from then on, however far the hand goes.
+        var t = new TakenItem();
+        t.Taken();
+        Assert.False(t.Update(true, true, false, TakenItem.Arrived, 0.02f));
+        Assert.Equal(-1, TicksToCaught(t, 0.9f));
+    }
+
+    [Fact]
+    public void ATakenItemOnAClearWay_FollowsItsHand()
+    {
+        var t = new TakenItem();
+        t.Taken();
+        Assert.Equal(-1, TicksToCaught(t, 0.9f, blocked: false));
+        // And is caught by what it meets there, a clear read or two between the case and its lid included.
+        bool caught = false;
+        for (int i = 0; i < 40; i++)
+            caught |= t.Update(true, i % 4 != 0, false, 0.9f, 0.02f);
+        Assert.True(caught);
+    }
+
+    [Fact]
+    public void ATakenItem_WaitsForItsEquip_AndAnotherPlayersBody()
+    {
+        var t = new TakenItem();
+        t.Taken();
+        Assert.Equal(-1, TicksToCaught(t, 0.9f, settled: false, blocked: false));
+        Assert.Equal(-1, TicksToCaught(t, 0.9f, byBody: true));
+        // Pressed a little off its place it stays on the weld, and comes once the hand has gone on.
+        Assert.Equal(-1, TicksToCaught(t, ItemFollow.SnapGap));
+        Assert.True(t.Coming);
+        Assert.True(TicksToCaught(t, 0.9f) > 1);
+    }
+
+    [Fact]
+    public void ATakenItemPutShortOfItsPlace_IsNotCaughtAgain()
+    {
+        var t = new TakenItem();
+        t.Taken();
+        Assert.True(TicksToCaught(t, 0.9f) > 0);
+        t.Done();
+        Assert.Equal(-1, TicksToCaught(t, 0.5f));
+        t.Taken();
+        Assert.True(TicksToCaught(t, 0.9f) > 1);
+    }
+
+    [Fact]
+    public void AnItemPutAwayFromItsHand_WaitsForTheHandBeforeItRejoins()
+    {
+        // Put 0.2 m short of its place in a post, which keeps it and shuts its place: the hand is still 0.7 m off it at
+        // the case, and the rejoin would jerk it there after RejoinHold.
+        var g = new WeldGate();
+        g.LetGo(TakenItem.HandComes);
+        for (float t = 0f; t < 0.2f; t += 0.02f)
+            Assert.True(g.Update(0.8f, 0.7f, 0.02f, itemBlocked: true, placeBlocked: true));
+        // The hand has come: the usual hold, no more.
+        int ticks = 0;
+        while (g.Update(0.25f, 0.1f, 0.02f, itemBlocked: true, placeBlocked: true))
+            Assert.True(++ticks < 5);
+        // One that never comes near (the arm goes to the controller past it) is not waited for longer than that.
+        g.LetGo(TakenItem.HandComes);
+        float waited = 0f;
+        while (g.Update(0f, 0.35f, 0.02f, itemBlocked: true, placeBlocked: true))
+            waited += 0.02f;
+        Assert.InRange(waited, TakenItem.HandComes - 0.02f, TakenItem.HandComes + 0.12f);
+        // Any other let-go rejoins as before.
+        g.LetGo();
+        ticks = 0;
+        while (g.Update(0.3f, 0.35f, 0.02f, itemBlocked: true))
+            Assert.True(++ticks < 5);
+    }
+
+    /// <summary>Open from <c>near</c> to <c>far</c> metres back, and counts what it was asked.</summary>
+    private struct OpenBetween(float near, float far) : ItemFollow.IBackProbe
+    {
+        public int Asked;
+
+        public bool OpenAt(float back)
+        {
+            Asked++;
+            return back >= near && back <= far;
+        }
+    }
+
+    [Fact]
+    public void OpenBack_TakesThePlaceItself_WhenItIsOpen()
+    {
+        var probe = new OpenBetween(0f, 1f);
+        Assert.Equal(0f, ItemFollow.OpenBack(0.88f, 1.35f, ref probe));
+        Assert.Equal(1, probe.Asked);
+    }
+
+    [Fact]
+    public void OpenBack_StopsOnTheNearSideOfWhatThePlaceLiesIn()
+    {
+        // #383: the place in the palm, the first clear spot 0.22 m toward the shoulder.
+        var probe = new OpenBetween(0.22f, 1f);
+        Assert.Equal(0.25f, ItemFollow.OpenBack(0.88f, 1.35f, ref probe), 4);
+    }
+
+    [Fact]
+    public void OpenBack_OnlyWhereTheItemGetsClearlyNearer()
+    {
+        // 0.6 m off, a spot 0.35 m short brings it 0.25 m: it stays. Nor past the farthest step back or the shoulder.
+        var probe = new OpenBetween(0.35f, 9f);
+        Assert.Equal(-1f, ItemFollow.OpenBack(0.6f, 1.35f, ref probe));
+        Assert.Equal(0.35f, ItemFollow.OpenBack(0.65f, 1.35f, ref probe), 4);
+        var far = new OpenBetween(ItemFollow.BackMost + 0.01f, 9f);
+        Assert.Equal(-1f, ItemFollow.OpenBack(5f, 5f, ref far));
+        var past = new OpenBetween(0.15f, 9f);
+        Assert.Equal(-1f, ItemFollow.OpenBack(2f, 0.4f, ref past));
+        Assert.Equal(0.15f, ItemFollow.OpenBack(2f, 0.5f, ref past), 4);
+        // An item held close to the shoulder still goes to its own place.
+        var close = new OpenBetween(0f, 9f);
+        Assert.Equal(0f, ItemFollow.OpenBack(2f, 0.2f, ref close));
+        // At the hand already: not even the place is asked.
+        var none = new OpenBetween(0f, 9f);
+        Assert.Equal(-1f, ItemFollow.OpenBack(0.2f, 1f, ref none));
+        Assert.Equal(0, none.Asked);
+    }
 }

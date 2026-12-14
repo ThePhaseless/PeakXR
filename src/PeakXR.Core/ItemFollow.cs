@@ -71,6 +71,7 @@ public sealed class WeldGate
     private float best = float.PositiveInfinity;
     private float off;
     private float clear = float.PositiveInfinity;
+    private float comes;
 
     public bool Released { get; private set; }
 
@@ -117,6 +118,15 @@ public sealed class WeldGate
         float lag = handToController - reach;
         // The item is judged past the shortfall too: free, it sits on the controller the arm cannot reach.
         float itemLag = handToItem - reach;
+        if (Released && comes > 0f)
+        {
+            comes -= dt;
+            if (itemLag >= Release)
+            {
+                timer = 0f;
+                return true;
+            }
+        }
         bool kept = itemBlocked && (lag <= KeepLag || blocked || placeBlocked);
         bool toward = Released
             ? kept || (lag < Rejoin && itemLag < Release)
@@ -180,6 +190,7 @@ public sealed class WeldGate
     public void Reset()
     {
         Released = false;
+        comes = 0f;
         timer = 0f;
         settle = 0f;
         still = 0f;
@@ -190,9 +201,12 @@ public sealed class WeldGate
 
     /// <summary>Hands the item to the free carry now, as a release would; the rejoin rules weld it again once it has
     /// arrived (#230: a hand change welded the new hand to an item still on its way).</summary>
-    public void LetGo()
+    /// <param name="handComes">How long (s) the hand has to come to an item put away from it before a rejoin may take it
+    /// there: the rejoin puts the hand on the grip at once, and half a metre of that throws the body (#230, #383).</param>
+    public void LetGo(float handComes = 0f)
     {
         Released = true;
+        comes = handComes;
         timer = 0f;
         settle = 0f;
         still = 0f;
@@ -205,6 +219,65 @@ public sealed class WeldGate
     /// <paramref name="target"/>, metres; 0 within reach.</summary>
     public static float Shortfall(Vector3 shoulder, Vector3 target, float armLength) =>
         MathF.Max(0f, Vector3.Distance(shoulder, target) - armLength);
+}
+
+/// <summary>
+/// A just taken item on its way to the hand. The equip puts it where the game holds it (CharacterItems.cs:618), which can
+/// be inside the suitcase it came from, and the weld kept it there as it keeps an item the player presses on a wall: a
+/// rope shooter hung 0.3-1.2 m from its hand for 12 s, held by the case, its lid and a palm in turn (#383). Until it has
+/// once been at the hand nobody has pressed it on anything: held back past <see cref="ItemFollow.SnapGap"/> for
+/// <see cref="Hold"/> it is caught, and goes to the nearest open spot to its place
+/// (<see cref="ItemFollow.OpenBack"/>).
+/// </summary>
+public sealed class TakenItem
+{
+    /// <summary>How long (s) the world holds it back before it is caught: with the equip's own settle, under a second
+    /// after the grip.</summary>
+    public const float Hold = 0.3f;
+
+    /// <summary>How long (s) the hand has to follow a put item (<see cref="WeldGate.LetGo"/>): an arm let go came 0.4 m in
+    /// 0.1 s.</summary>
+    public const float HandComes = 0.3f;
+
+    /// <summary>This near its place (m) it has reached the hand.</summary>
+    public const float Arrived = 0.1f;
+
+    private float heldFor;
+
+    /// <summary>Taken and not yet at the hand.</summary>
+    public bool Coming { get; private set; }
+
+    public void Taken()
+    {
+        Coming = true;
+        heldFor = 0f;
+    }
+
+    /// <summary>It reached the hand, or was put as near as the world lets it: from here on it is the player's to press on
+    /// things.</summary>
+    public void Done() => Coming = false;
+
+    /// <param name="settled">The equip has settled: before that its pose and colliders are not its own.</param>
+    /// <param name="itemBlocked">The world holds it back from its place.</param>
+    /// <param name="byBody">Another player's body does: it gives way on its own, and no spot past it is open (#119).</param>
+    /// <param name="gap">The item from its place (m), an arm too short for it not taken off: the item rides out past the
+    /// hand (<see cref="ArmReach.HeldShift"/>).</param>
+    /// <param name="dt">Seconds since the last update.</param>
+    /// <returns>True while it is caught.</returns>
+    public bool Update(bool settled, bool itemBlocked, bool byBody, float gap, float dt)
+    {
+        if (!Coming || !settled)
+            return false;
+        if (gap <= Arrived)
+        {
+            Done();
+            return false;
+        }
+        // Counted down, not cleared: on its way from the case to its lid a probe or two reads clear.
+        bool held = itemBlocked && !byBody && ItemFollow.Snaps(gap);
+        heldFor = held ? heldFor + dt : MathF.Max(0f, heldFor - dt);
+        return held && heldFor >= Hold;
+    }
 }
 
 /// <summary>A held item carried by its rigidbody's velocity onto the controller-held pose: the hand's own motion plus a
@@ -380,6 +453,44 @@ public static class ItemFollow
                 return MathF.Max(ProbeSkin, dist * (k - 1) / n);
         }
         return float.PositiveInfinity;
+    }
+
+    /// <summary>Spacing (m) of the spots <see cref="OpenBack{TProbe}"/> tries.</summary>
+    public const float BackStep = 0.05f;
+
+    /// <summary>Farthest (m) short of its place a taken item is put.</summary>
+    public const float BackMost = 0.6f;
+
+    /// <summary>Nearest (m) to the shoulder a spot short of the place is: no item before the player's face.</summary>
+    public const float BackClear = 0.3f;
+
+    /// <summary>A spot <c>back</c> metres short of the held item's place on the line to the holder's shoulder is open: the
+    /// item clears the map there and nothing lies between it and the shoulder.</summary>
+    public interface IBackProbe
+    {
+        bool OpenAt(float back);
+    }
+
+    /// <summary>How far short of its place, toward the shoulder, a caught item (<see cref="TakenItem"/>) is put: 0 on the
+    /// place itself, else the first open spot that brings it at least <see cref="SnapGap"/> nearer, -1 for none. The
+    /// place can lie in something else again (#383: a palm beside the suitcase), and the item then stops on its near side,
+    /// as a hand carrying it there would. On the shoulder's line, so it is never put past a fence or a fin (#124).</summary>
+    /// <param name="gap">The item from its place (m).</param>
+    /// <param name="toShoulder">The place from the shoulder (m).</param>
+    public static float OpenBack<TProbe>(float gap, float toShoulder, ref TProbe probe)
+        where TProbe : struct, IBackProbe
+    {
+        // The place itself is asked however near the shoulder the player holds it.
+        float most = MathF.Min(
+            MathF.Min(gap - SnapGap, BackMost),
+            MathF.Max(0f, toShoulder - BackClear)
+        );
+        for (int k = 0; k * BackStep <= most + 1e-4f; k++)
+        {
+            if (probe.OpenAt(k * BackStep))
+                return k * BackStep;
+        }
+        return -1f;
     }
 
     /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
