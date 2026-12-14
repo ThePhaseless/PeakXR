@@ -36,6 +36,8 @@ Hands and arms:
 - A friend's outstretched arm no longer disappears at the edge of your view. (#363)
 - Reaching behind your back or hip, your hand no longer gets stuck on your own chest or legs, and friends no longer see your wrist wind a full turn. (#362, #289, #351)
 - Your arm no longer stays folded the wrong way when you move a hand quickly past your shoulder. (#289)
+- With your arms held out to the sides, your elbows hang under your arms. They used to end up on top. (#199)
+- The arm that holds an item in front of you keeps a natural bend at the elbow. You used to see it locked straight. (#199)
 - A held torch no longer stays behind in the air when you stoop. (#193)
 - A held item pushed against a wall or a thin prop no longer slips through, gets stuck or shoots off. (#295)
 - A stutter during a teleport no longer leaves an arm folded behind your back. (#297)
@@ -66,6 +68,7 @@ View and comfort:
 - The view no longer steps or drifts when you lean over a turned body, swing both arms, grab something or recenter. (#356, #299, #290)
 - Your character no longer stays bent forward after you reach behind your back or lean and stand up again. (#318, #368)
 - With an arm against a wall, a tree or the boarding kiosk, your character stays under you. It used to slide up to a quarter of a metre aside. (#378)
+- Walking with the stick, your character no longer jerks its back several times a second, for you and for your friends. (#380)
 - A long walk around your room no longer fades the view as if something blocked you. (#344)
 - After a short step in the room your character finishes the step, and the warning tick stops. (#123)
 

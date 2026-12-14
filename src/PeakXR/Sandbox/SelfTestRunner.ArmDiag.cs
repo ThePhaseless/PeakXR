@@ -127,10 +127,10 @@ internal sealed partial class SelfTestRunner
         contact.UpperOff = Quaternion.Angle(upper.transform.rotation, upperAnim);
         contact.ForeOff = Quaternion.Angle(fore.transform.rotation, foreAnim);
         ForearmContact(refs.ragdoll.partDict, fore, ref contact);
-        var frame = refs.rigCreator != null ? refs.rigCreator.transform : c.transform;
+        var toBody = Quaternion.Inverse(TickFacing(c));
         string B(Vector3 v)
         {
-            var b = frame.InverseTransformDirection(v);
+            var b = toBody * v;
             return F(
                 $"({b.x:+0.000;-0.000}, {b.y:+0.000;-0.000}, {b.z:+0.000;-0.000}) {b.magnitude:0.000}"
             );
@@ -612,6 +612,7 @@ internal sealed partial class SelfTestRunner
             yield return wait;
             if (armTickTag == null)
                 continue;
+            var toBody = Quaternion.Inverse(TickFacing(c));
             var line = new System.Text.StringBuilder();
             for (int i = 0; i < 2; i++)
             {
@@ -622,10 +623,8 @@ internal sealed partial class SelfTestRunner
                 )
                     continue;
                 ref var w = ref armTicks[i];
-                var target = frame.InverseTransformDirection(aimed - frame.position);
-                var ragdoll = frame.InverseTransformDirection(
-                    hand.transform.position - frame.position
-                );
+                var target = toBody * (aimed - frame.position);
+                var ragdoll = toBody * (hand.transform.position - frame.position);
                 driver.JointAngles(
                     left,
                     false,
@@ -977,16 +976,16 @@ internal sealed partial class SelfTestRunner
                 // The drawn fist a rendered frame, in the body's axes: what the player and a mirror see of the jump.
                 var bodyFrame =
                     c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
-                var lastFist = bodyFrame.InverseTransformDirection(before[h] - bodyFrame.position);
+                var lastFist = Quaternion.Inverse(TickFacing(c)) * (before[h] - bodyFrame.position);
                 float fistStep = 0f,
                     fistPath = 0f;
                 var frameEnd = new WaitForEndOfFrame();
                 for (float until = Now + 1f; Now < until; )
                 {
                     yield return frameEnd;
-                    var fistNow = bodyFrame.InverseTransformDirection(
-                        DrawnFist(c, driver, heldLeft) - bodyFrame.position
-                    );
+                    var fistNow =
+                        Quaternion.Inverse(TickFacing(c))
+                        * (DrawnFist(c, driver, heldLeft) - bodyFrame.position);
                     float step = Vector3.Distance(fistNow, lastFist);
                     fistStep = Mathf.Max(fistStep, step);
                     fistPath += step;
@@ -1106,7 +1105,7 @@ internal sealed partial class SelfTestRunner
         List<string> fails
     )
     {
-        var body = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+        var body = TickFacing(c);
         var origin = VRRig.Instance.Origin;
         for (int i = 0; i < 2; i++)
         {
@@ -1117,7 +1116,7 @@ internal sealed partial class SelfTestRunner
             // grip a wrist's 0.07 m above it.
             var grip =
                 upper.transform.position
-                + body.TransformDirection(new Vector3(0f, -0.19f, 0.19f))
+                + body * new Vector3(0f, -0.19f, 0.19f)
                 + Vector3.up * 0.07f;
             Script(left).Position = origin.InverseTransformPoint(grip);
             Script(left).Rotation = HandLook(Vector3.up, -forward);

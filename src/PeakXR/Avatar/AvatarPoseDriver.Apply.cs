@@ -910,7 +910,14 @@ public partial class AvatarPoseDriver
         var eye = head.transform.TransformPoint(eyeInHead);
         UnleanedEye = eye - hip.transform.position;
         UnleanedYaw = Rig.RigDriver.BodyHeading(c, 0f);
-        var target = Pose.HeadPosition + AnimatedOffset();
+        // The player's own lean is what rig.camera owes, over this step's eye. Taken back out of the pose's head, which
+        // stands on the eye of the step before the frame, it also carried how far the gait had moved the eye since: the
+        // bend flipped between 0 and 12 degrees through every stick walk, here and on the friends' copies (#380). With
+        // the view off the body rig.camera owes nothing and avatar.local holds the pose where it was.
+        var target =
+            c.IsLocal && Rig.RigDriver.ViewOnBody
+                ? eye + Rig.RigDriver.LeanOffset + Vector3.up * Rig.RigDriver.LeanRise
+                : Pose.HeadPosition + AnimatedOffset();
         headOffBody = target - eye;
         // Back by the twist's swing of the neck point, so a chest turned over still hips keeps under the view, as far
         // as the whole bend stays within BodyLean.TwistTiltMost.
@@ -1254,6 +1261,7 @@ public partial class AvatarPoseDriver
             ArmSwivel.Step(ref current, target, h - s, ArmSwivel.MaxSwivelRate * tickDt);
             data.hint.position = ((s + h) * 0.5f + current * ArmMath.HintDistance).U();
             swivel = bodyFrame.InverseTransformDirection(current.U()).N();
+            swivelFrame = bodyFrame.rotation;
             data.hintWeight = Mathf.Lerp(left ? hintWeightL : hintWeightR, 1f, w);
         }
         else
@@ -1276,17 +1284,24 @@ public partial class AvatarPoseDriver
     /// <summary><see cref="Deflection"/> as the world offset it moved the hand's IK target by.</summary>
     internal Vector3 DeflectionShift(bool left) => left ? deflectL : deflectR;
 
-    /// <summary>The world direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the
-    /// driver's swivel); false while the hint is off or not yet set.</summary>
-    internal bool SwivelDirection(bool left, out Vector3 dir)
+    /// <summary>The direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the driver's
+    /// swivel), in the axes the body has inside the physics tick; false while the hint is off or not yet set.</summary>
+    internal bool SwivelInBody(bool left, out Vector3 dir)
     {
         var swivel = left ? swivelL : swivelR;
-        dir = default;
-        if (bodyFrame == null || swivel.LengthSquared() < 1e-8f)
-            return false;
-        dir = bodyFrame.TransformDirection(swivel.U());
-        return true;
+        dir = swivel.U();
+        return swivel.LengthSquared() >= 1e-8f;
     }
+
+    /// <summary>Where the <paramref name="left"/> elbow's hint points in the world, between ticks too: as the last tick
+    /// had it, which is how the ragdoll is drawn. Zero without one. For the local player's drawn arm
+    /// (<see cref="DrawnHands"/>).</summary>
+    internal Vector3 SwivelInWorld(bool left) =>
+        SwivelInBody(left, out var dir) ? swivelFrame * dir : Vector3.zero;
+
+    /// <summary><see cref="bodyFrame"/>'s turn at the last tick that set a swivel: it faces the world between ticks
+    /// (#376).</summary>
+    private Quaternion swivelFrame = Quaternion.identity;
 
     /// <summary>The wrist bone pose a tracked hand asks for, in physics (world) space; false when the hand is not
     /// tracked. The self-test compares it with where the ragdoll hand really is.</summary>

@@ -503,7 +503,8 @@ internal sealed partial class SelfTestRunner
         yield return TcLookDeep(fails, notes);
         yield return TcLookAhead(fails, notes);
         yield return TcLookTurn(fails, notes);
-        yield return TcAimDown(fails, notes);
+        foreach (bool left in BothHands)
+            yield return TcAimDown(left, fails, notes);
         // The stands elsewhere last: the slope's slab goes before the cliff's test ledge, which goes before the return.
         yield return TcWalkRelease(fails, notes);
         yield return TcLeanOffChest(notes);
@@ -1288,12 +1289,13 @@ internal sealed partial class SelfTestRunner
         yield return TcSettle();
     }
 
-    /// <summary><c>vr.45c-aim-down</c>: the RopeShooter in hand, the other hand at the rest pose, the head pitched 40
-    /// degrees at the ground ahead and the holding hand aimed at a ground point 1.0 m ahead of the feet (closer until
-    /// the aim reads at least 35 degrees down). (a) A finger on the trigger from before the pitch: never locked, the
+    /// <summary><c>vr.45c-aim-down</c>, once with each hand: the RopeShooter given into the left hand
+    /// (<paramref name="hold"/>) or the right, the other hand at the rest pose, the head pitched 40 degrees at the
+    /// ground ahead and the holding hand aimed at a ground point 1.0 m ahead of the feet (closer until the aim reads at
+    /// least 35 degrees down). (a) A finger on the trigger from before the pitch: never locked, the
     /// lock refusing with <c>aiming</c> on every step of the hold. (b) The finger lifted: locked within 0.1 s (a
     /// carry). (c) The finger back: off with <c>aiming</c> within 3 steps. SKIP without the item.</summary>
-    IEnumerator TcAimDown(List<string> fails, List<string> notes)
+    IEnumerator TcAimDown(bool hold, List<string> fails, List<string> notes)
     {
         var shooter = FindItem(SandboxActions.Items, "RopeShooter");
         if (shooter == null)
@@ -1302,20 +1304,12 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return DropHeld();
-        if (!SandboxActions.GiveItem(shooter))
-        {
-            notes.Add("vr.45c-aim-down: skipped, the give failed: " + SandboxActions.LastMessage);
+        yield return GiveAndHold(shooter, hold);
+        if (stepOk && LocalHold.ItemInLeftHand != hold)
+            Fail(F($"staging: the RopeShooter went to the other hand, not the {HandName(hold)}"));
+        if (!stepOk)
             yield break;
-        }
-        yield return WaitFor(() => Holding(shooter), 5f);
-        if (!Holding(shooter))
-        {
-            notes.Add("vr.45c-aim-down: skipped, the RopeShooter never came into the hand");
-            yield break;
-        }
-        spawned.Add(HeldItem().gameObject);
         var rig = VRRig.Instance;
-        bool hold = LocalHold.ItemInLeftHand;
         var c = tcC;
         float ahead = 1f;
         Vector3 Ground()
@@ -1407,8 +1401,10 @@ internal sealed partial class SelfTestRunner
         Script(hold).TriggerTouch = false;
         aiming = false;
         yield return TcHeadTo(0f, 0f, 0.4f);
-        yield return DropHeld();
+        // Off the feet before the drop: from the aim the shooter fell onto the scout's own foot, which let go of the body
+        // and the view hold, and the view slid the held 0.05 m back (I1 0.0031 m in a frame).
         yield return TcHandsTo(tcRest, 0.3f);
+        yield return DropHeld();
         yield return TcSettle();
     }
 

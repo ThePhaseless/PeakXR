@@ -110,6 +110,7 @@ internal static class StanceJudges
         "vr.309-no-push",
         "vr.309-wall",
         "vr.395-walk",
+        "vr.395-walk-bend",
         "I1-height",
         // #107: standing still, the view less the ground under a probe pinned at the baseline stays within 0.03 m.
         // Expected red until #107 is resolved.

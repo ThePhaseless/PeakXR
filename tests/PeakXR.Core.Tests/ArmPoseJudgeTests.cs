@@ -355,4 +355,133 @@ public class ArmPoseJudgeTests
         Assert.True(ArmPoseJudge.RollDetour(112f, -1f, -35f, -35f) < ArmPoseJudge.MaxRollDetour);
         Assert.True(ArmPoseJudge.RollDetour(322f, 38f, 0f, 0f) > ArmPoseJudge.MaxRollDetour);
     }
+
+    /// <summary>A right arm reaching ahead: the elbow under the line, out, over it and in.</summary>
+    [Theory]
+    [InlineData(0f, -0.15f, 0f)]
+    [InlineData(0.15f, 0f, 90f)]
+    [InlineData(0f, 0.15f, 180f)]
+    [InlineData(-0.15f, 0f, -90f)]
+    public void SwivelDegrees_ReadsWhereTheElbowHangs(float x, float y, float degrees)
+    {
+        var elbow = new Vector3(x, y, 0.25f);
+        float right = ArmPoseJudge.SwivelDegrees(
+            Shoulder,
+            elbow,
+            Hand,
+            Vector3.UnitX,
+            Vector3.UnitY,
+            false
+        );
+        float left = ArmPoseJudge.SwivelDegrees(
+            Shoulder,
+            elbow with
+            {
+                X = -x,
+            },
+            Hand,
+            Vector3.UnitX,
+            Vector3.UnitY,
+            true
+        );
+        TestUtil.Near(degrees, MathF.Abs(right) > 179.9f ? 180f : right, 0.01f);
+        TestUtil.Near(degrees, MathF.Abs(left) > 179.9f ? 180f : left, 0.01f);
+    }
+
+    /// <summary>vr.500's out-side (arm66-4, world scale 1.10): the elbow drawn over and behind the arm, and the lower
+    /// one the choice with no memory takes.</summary>
+    [Fact]
+    public void SwivelDegrees_OfTheRaisedOutSideElbow()
+    {
+        var s = new Vector3(0.261f, 0f, 0f);
+        var h = new Vector3(0.609f, 0.285f, 0.385f);
+        float drawn = ArmPoseJudge.SwivelDegrees(
+            s,
+            new Vector3(0.521f, 0.309f, 0.170f),
+            h,
+            Vector3.UnitX,
+            Vector3.UnitY,
+            false
+        );
+        var lower = ArmSwivel.ElbowAt(
+            s,
+            h,
+            0.437f,
+            0.234f,
+            Vector3.Normalize(new Vector3(-0.46f, -0.46f, 0.76f)),
+            out _
+        );
+        float natural = ArmPoseJudge.SwivelDegrees(
+            s,
+            lower,
+            h,
+            Vector3.UnitX,
+            Vector3.UnitY,
+            false
+        );
+        Assert.True(MathF.Abs(drawn) > 120f, $"drawn {drawn:0}");
+        Assert.True(MathF.Abs(natural) < 90f, $"lower {natural:0}");
+    }
+
+    [Fact]
+    public void SwivelDegrees_HasNoSideOnAStraightOrUprightArm()
+    {
+        Assert.True(
+            float.IsNaN(
+                ArmPoseJudge.SwivelDegrees(
+                    Shoulder,
+                    new Vector3(0f, -0.01f, 0.25f),
+                    Hand,
+                    Vector3.UnitX,
+                    Vector3.UnitY,
+                    false
+                )
+            )
+        );
+        Assert.True(
+            float.IsNaN(
+                ArmPoseJudge.SwivelDegrees(
+                    Shoulder,
+                    new Vector3(0.15f, -0.25f, 0f),
+                    new Vector3(0f, -0.5f, 0.05f),
+                    Vector3.UnitX,
+                    Vector3.UnitY,
+                    false
+                )
+            )
+        );
+    }
+
+    /// <summary>An arm swung whole about the shoulder keeps its elbow; one turned about its own line reads that turn.</summary>
+    [Fact]
+    public void SwivelStep_LeavesTheSwingOutAndReadsTheTurn()
+    {
+        var elbow = new Vector3(0f, -0.15f, 0.25f);
+        var swing = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.5f);
+        TestUtil.Near(
+            0f,
+            ArmPoseJudge.SwivelStep(
+                Shoulder,
+                elbow,
+                Hand,
+                Shoulder,
+                Vector3.Transform(elbow, swing),
+                Vector3.Transform(Hand, swing)
+            ),
+            0.1f
+        );
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f);
+        TestUtil.Near(
+            0.5f * 180f / MathF.PI,
+            ArmPoseJudge.SwivelStep(
+                Shoulder,
+                elbow,
+                Hand,
+                Shoulder,
+                Vector3.Transform(elbow, turn),
+                Hand
+            ),
+            0.1f
+        );
+    }
 }

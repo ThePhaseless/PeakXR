@@ -70,12 +70,14 @@ internal sealed partial class SelfTestRunner
                     + ": the card took no hand (laser pressed Start), so the card path did not run"
             );
         else
-            stepNote = F($"{walked}; {stepNote}; stooped {headDrop:0.00} m, {ScaleNote()}");
+            stepNote = F(
+                $"{walked}; {stepNote}; bent {headLean.magnitude:0.00} m in and {headDrop:0.00} m down, {ScaleNote()}"
+            );
     }
 
     /// <summary>
-    /// One frame of the head stooping after the card hand (<see cref="StoopToFollow"/>), as a player bends to a counter
-    /// at the end of their arm. The walk cannot close that gap: in the reds at world scale 1.10 the body stood against
+    /// One frame of the head bending after the card hand, as a player bends to a counter at the end of their arm: in over
+    /// it (<see cref="LeanToFollow"/>), then down (<see cref="StoopToFollow"/>). The walk cannot close that gap: in the reds at world scale 1.10 the body stood against
     /// the kiosk with the eye 0.5 m to its side, the card hand 0.84-0.92 m out and 0.45-0.60 m under the eye (b62). The
     /// reach limit stays a player's 1 m.
     /// </summary>
@@ -83,6 +85,33 @@ internal sealed partial class SelfTestRunner
     {
         var card = PassCard.Instance;
         if (card != null && card.Hand >= 0)
+        {
+            LeanToFollow(card.Hand == 0);
             StoopToFollow(card.Hand == 0);
+        }
+    }
+
+    /// <summary>The farthest out on the level (m) the card hand goes before the head comes in after it: from there a stoop
+    /// of a few centimetres closes the rest.</summary>
+    const float CounterReach = 0.85f;
+
+    /// <summary>The farthest in (m) a bend to the counter takes the head with the feet where they are: under
+    /// <c>Locomotion.LeanRadius</c> (0.35), past which the body steps after it at once.</summary>
+    const float CounterLeanMost = 0.3f;
+
+    /// <summary>One frame of the head leaning in level, at 1 m/s, after a hand out past <see cref="CounterReach"/>. The open pass
+    /// blocks the stick (A/MenuWindow.cs:21), and from 0.5 m off the kiosk's face the card hand ends 0.97 to 1.07 m out:
+    /// going straight down closes none of that (b66).</summary>
+    void LeanToFollow(bool left)
+    {
+        var outward = Script(left).Position - ScriptedEye();
+        outward.y = 0f;
+        float past = outward.magnitude - CounterReach;
+        if (past <= 0f)
+            return;
+        headLean = Vector3.ClampMagnitude(
+            headLean + outward.normalized * Mathf.Min(past, Time.unscaledDeltaTime),
+            CounterLeanMost
+        );
     }
 }

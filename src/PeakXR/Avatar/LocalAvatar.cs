@@ -270,7 +270,8 @@ internal sealed class LocalAvatar : MonoBehaviour
             // landed (vr.315 level snap 90 with no debt: 17.4 degrees, and the
             // ragdoll crept after the last piece, I15 0.030 / 0.042 m at 90 / 180). The view's follow lag, the crouch
             // lift, the eyes' swing on the neck, the look-down step back and a walk's leftover are not the player
-            // leaning, and peers get the same lean. This reaches only the avatar's pose: the view never reads it.
+            // leaning, and peers get the same lean. This reaches only the avatar's pose: the view never reads it, and the
+            // player's own bend takes the owed lean itself (AvatarPoseDriver.ApplyLean, #380).
             pose.HeadPosition =
                 driver.UnleanedEye is { } eyeFromHip && character.refs.hip != null
                     ? BodyLean
