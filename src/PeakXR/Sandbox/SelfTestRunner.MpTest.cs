@@ -3053,6 +3053,7 @@ internal sealed partial class SelfTestRunner
                 // A cast can start and end inside these yields, where the loop does not look (b48).
                 yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
                 yield return Sampled(MpWalkBounded(() => to, 0.1f, 3f), () => NoteUse(d));
+                yield return Sampled(EyeOverBody(), () => NoteUse(d));
                 Face(HostPart(host, BodypartType.Head));
                 yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), () => NoteUse(d));
                 bandEnd = Now + MpBandBudget;
@@ -3791,6 +3792,15 @@ internal sealed partial class SelfTestRunner
         yield return MpDropHeld();
     }
 
+    /// <summary>After a step in: the head over the body again, as a player steps after it in the room. The bodies meet and
+    /// the view stays 0.3 to 0.45 m behind A's, so the arm fell that much short of the host's mouth, and the stance walk
+    /// took A back out to the head (b66: feed, feed-refuse and the dagger).</summary>
+    static IEnumerator EyeOverBody()
+    {
+        if (RigDriver.HeadOffBodyDebt > 0.15f)
+            yield return RecenterHead(VRRig.Instance);
+    }
+
     /// <summary>Where a step in brings A's middle so the hand's full hold reaches the band, and never into the host
     /// (<see cref="MpBodiesMeet"/>): aimed at a point inside them, the walk overran it, turned round and walked A back
     /// out, three times over (b66: the Compass rested 0.84 m from their mouth).</summary>
@@ -3873,6 +3883,7 @@ internal sealed partial class SelfTestRunner
                 toward.y = 0f;
                 var to = StepToBand(c, toward, steer, MpBandLow, MpBandHigh);
                 yield return MpWalkBounded(() => to, 0.1f, 3f);
+                yield return EyeOverBody();
                 Face(HostPart(host, BodypartType.Head));
                 yield return MoveTrack(left, LowAhead(left), 0.3f);
                 end = Now + MpBandBudget;
@@ -4551,6 +4562,7 @@ internal sealed partial class SelfTestRunner
                 + toward.normalized
                     * Mathf.Min(step, Mathf.Max(0f, toward.magnitude - MpBodiesMeet));
             yield return MpWalkBounded(() => to, 0.1f, 3f);
+            yield return EyeOverBody();
             Face(mouth);
             yield return Wait(0.3f);
             mouthStepNote = F(
@@ -5276,22 +5288,7 @@ internal sealed partial class SelfTestRunner
         // Turned away first when asked: the body and the look turn, the hand still reaches to the side. The angle is the
         // game's, from the body (CharacterGrabbing.cs:253), and a turn pivots on the eye: in b62 a fixed 100 degrees swung
         // the body 0.3 m round it, and with the host 0.5 m away that left 60 to 89, so what is owed is read again.
-        for (int i = 0; turnAway != 0f && i < 4; i++)
-        {
-            var body = Character.localCharacter;
-            float owed = SelfTestChecks.TurnOwed(
-                Vector3.SignedAngle(
-                    Flat(host.Center - body.Center),
-                    Flat(body.data.lookDirection),
-                    Vector3.up
-                ),
-                turnAway
-            );
-            if (owed == 0f)
-                break;
-            VRRig.Instance.RotateYaw(owed);
-            yield return Wait(0.5f);
-        }
+        yield return TurnAwayFrom(host, turnAway);
         float past = PastArm(left, Part());
         if (past > 0f)
         {
@@ -5316,8 +5313,36 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return MoveTo(left, Part, 0.5f);
+        if (turnAway != 0f)
+        {
+            // The reach moved the body, and the angle with it: 52 to 56 degrees left of 80 in three b66 rounds.
+            yield return TurnAwayFrom(host, turnAway);
+            yield return MoveTo(left, Part, 0.3f);
+        }
         gripMark = CueMark();
         yield return GripTo(left, 1f, 0.1f);
+    }
+
+    /// <summary>Turns A until the look stands <paramref name="degrees"/> off the host (to the right positive), in up to four
+    /// turns; 0 leaves it.</summary>
+    static IEnumerator TurnAwayFrom(Character host, float degrees)
+    {
+        for (int i = 0; degrees != 0f && i < 4; i++)
+        {
+            var body = Character.localCharacter;
+            float owed = SelfTestChecks.TurnOwed(
+                Vector3.SignedAngle(
+                    Flat(host.Center - body.Center),
+                    Flat(body.data.lookDirection),
+                    Vector3.up
+                ),
+                degrees
+            );
+            if (owed == 0f)
+                break;
+            VRRig.Instance.RotateYaw(owed);
+            yield return Wait(0.5f);
+        }
     }
 
     /// <summary>When <see cref="GripHostHand"/>'s grip started to close: a cue's window starts here, not before the
