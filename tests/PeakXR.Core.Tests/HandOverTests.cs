@@ -758,6 +758,103 @@ public class HandOverTests
         );
     }
 
+    /// <summary>The mouth's hand-over as <c>SocialHands</c> sets it: food resting there needs the look.</summary>
+    static HandOver WatchedMouth() => new() { Dwell = HandOver.MouthDwell, DwellNeedsLook = true };
+
+    static HandOverState Rest(HandOver h, bool looking, bool usable = true, float dt = 0.1f) =>
+        h.Update(true, false, usable, false, dt, true, placeGap: 0.1f, nearGap: 0.1f, looking);
+
+    [Fact]
+    public void FoodRestingAtTheMouth_FeedsNobodyWhileThePlayerLooksElsewhere()
+    {
+        // #372: a drink pressed against the host, chest to chest, for 4.98 s, the look off them all the time.
+        var h = WatchedMouth();
+        for (int i = 0; i < 50; i++)
+            Assert.Equal(HandOverState.Hint, Rest(h, looking: false));
+    }
+
+    [Fact]
+    public void TheMouthDwell_CountsFromTheLook()
+    {
+        var h = WatchedMouth();
+        Rest(h, looking: false, dt: 5f);
+        Assert.Equal(HandOverState.Hint, Rest(h, looking: true, dt: 0.2f));
+        Assert.Equal(HandOverState.Hint, Rest(h, looking: false));
+        Assert.Equal(HandOverState.Hint, Rest(h, looking: true, dt: 0.2f));
+        Assert.Equal(HandOverState.Apply, Rest(h, looking: true, dt: 0.2f));
+    }
+
+    [Fact]
+    public void AFeedUnderWay_OutlastsAGlanceAside()
+    {
+        var h = WatchedMouth();
+        Assert.Equal(HandOverState.Apply, Rest(h, looking: true, dt: 0.4f));
+        for (int i = 0; i < 20; i++)
+            Assert.Equal(HandOverState.Apply, Rest(h, looking: false));
+    }
+
+    [Fact]
+    public void ASqueezeAtTheMouth_NeedsNoLook()
+    {
+        var h = WatchedMouth();
+        Rest(h, looking: false);
+        Assert.Equal(
+            HandOverState.Apply,
+            h.Update(true, true, true, false, 0.02f, true, 0.1f, 0.1f, looking: false)
+        );
+    }
+
+    [Fact]
+    public void ARefusalAtTheWatchedMouth_NeedsNoLook()
+    {
+        var h = WatchedMouth();
+        Rest(h, looking: false, usable: false);
+        Assert.Equal(HandOverState.Refuse, Rest(h, looking: false, usable: false, dt: 0.3f));
+    }
+
+    /// <summary>A friend of the same height <paramref name="away"/> m ahead along Z: the player's eye 0.34 m over the mouth's
+    /// spot, as b66's checkpoints read it (the spot is the head bone, at the chin).</summary>
+    static bool Watches(float away, System.Numerics.Vector3 look) =>
+        HandOver.Watches(
+            new System.Numerics.Vector3(0f, 0.34f, 0f),
+            look,
+            new System.Numerics.Vector3(0f, 0f, away),
+            new System.Numerics.Vector3(0f, WitnessSight.HeadOver, away)
+        );
+
+    [Theory]
+    [InlineData(0.25f)]
+    [InlineData(0.42f)]
+    [InlineData(1f)]
+    public void LookingThemInTheEyesUpClose_IsWatchingThem(float away)
+    {
+        Assert.True(Watches(away, System.Numerics.Vector3.UnitZ));
+        // Down at the food at their mouth.
+        Assert.True(Watches(away, new System.Numerics.Vector3(0f, -0.34f, away)));
+    }
+
+    [Fact]
+    public void LookingPastThem_IsNot()
+    {
+        // #372's round: the host 62 degrees off the look on the level, 0.66 m away.
+        float a = 62f * MathF.PI / 180f;
+        Assert.False(Watches(0.66f, new System.Numerics.Vector3(MathF.Sin(a), 0f, MathF.Cos(a))));
+        Assert.False(Watches(0.42f, -System.Numerics.Vector3.UnitZ));
+    }
+
+    [Theory]
+    // How far the eye is from their mouth: the nearest two bodies come in the two-client rounds, then a bent arm's.
+    [InlineData(0.44f)]
+    [InlineData(0.6f)]
+    [InlineData(0.8f)]
+    public void WatchingTheFoodAtTheMouth_IsWatchingTheirFace(float eye)
+    {
+        // A berry 0.1 m across its middle on the zone's edge, on every side of the mouth the player can see it from.
+        float far = HandOver.PlaceRadius + 0.05f;
+        float widest = MathF.Asin(far / eye) * 180f / MathF.PI;
+        Assert.InRange(widest, 0f, HandOver.NearLookDegrees);
+    }
+
     [Fact]
     public void ALastingRefusalNeedsNoLook_ButTheFirstDoes()
     {
