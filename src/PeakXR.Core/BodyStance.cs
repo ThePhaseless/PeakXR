@@ -493,8 +493,13 @@ public sealed class StanceWalk
     // user's decision). A frame the body cannot be walked makes the point unkeepable.
     RestPoint _kept;
 
-    // The debt moved Start off the point where the last walk ended (_kept.At), and no push, stick or climb came since.
+    // The debt moved Start off the point where the last walk ended (_kept.At), and no push, stick or climb came since, nor
+    // a head that stood over the body for the delay (_overFor): that is the new place to measure from.
     bool _left;
+    float _overFor;
+
+    // Seconds a blocked walk's debt has been past AtOnce.
+    float _pastFor;
     bool _walkRefused;
 
     // The step warning's debt speed (WarnToStep).
@@ -529,12 +534,12 @@ public sealed class StanceWalk
     /// <summary>A walk gave up with the body further from the view (<paramref name="owed"/>, m) than the lean's
     /// <paramref name="limit"/>: the view has to come to the body. Pushes that ran out inside the limit did bring the
     /// body near enough, and a head that moves on from there walks again <see cref="Start"/> off that point: only one
-    /// that holds for <see cref="Delay"/> before that is stuck (#384, a step that gave up at 0.228 m blacked out the view
+    /// that stays past the at-once distance for <see cref="Delay"/> before that is stuck (#384, a step that gave up at 0.228 m blacked out the view
     /// and placed it on the body as the player stood up).</summary>
     public bool StuckPast(float limit, float owed) =>
         Blocked
         && owed > limit
-        && (_blockedBy != StanceBlock.Exhausted || _rest.At.Length() > limit || HeldLongEnough);
+        && (_blockedBy != StanceBlock.Exhausted || _rest.At.Length() > limit || _pastFor >= Delay);
 
     /// <summary>The debt is one the walk steps under once it has held for <see cref="Delay"/>: past <see cref="Start"/>,
     /// or inside it where the head moved <see cref="Start"/> off the point the last walk ended on. A lean whose step fell
@@ -750,11 +755,14 @@ public sealed class StanceWalk
             // the lean's: only a debt that moves past Start, or Reset, gives it back to the walk. A push coasts out.
             if (!canWalk)
             {
-                // The stick, the air or a climb moves the body, so neither a kept point nor the current rest point marks
-                // where it stood any longer (the user's rule: stick movement brings the body back under the head). An
-                // outside force (suppressed) moves body and view together, so the point stays.
-                ForgetKept();
-                _rest.Keepable = false;
+                // The stick or a climb moves the body, so neither a kept point nor the current rest point marks where it
+                // stood any longer (the user's rule: stick movement brings the body back under the head). An outside
+                // force (suppressed) and a fall move body and view together, and a menu moves nothing: the point stays.
+                if (!stays)
+                {
+                    ForgetKept();
+                    _rest.Keepable = false;
+                }
                 WarnToStep = ToStep;
             }
             _cut = (canWalk || stays) && (_cut || Walking);
@@ -786,7 +794,8 @@ public sealed class StanceWalk
             _kept.At = _rest.At;
             _kept.Closed = _rest.Closed;
             _kept.Refusal = _rest.Refusal && _rest.Keepable;
-            _left = true;
+            // A refused chord's point stands over an edge: inside the band nothing walks toward it.
+            _left = _rest.Keepable && !_rest.Refusal;
             _rest.Refusal = false;
             _rest.Keepable = true;
             Blocked = Rested = false;
@@ -794,6 +803,10 @@ public sealed class StanceWalk
                 Reason = StanceBlock.None;
             HoldFrom(debt);
         }
+        _pastFor = Blocked && dist > AtOnce ? _pastFor + dt : 0f;
+        _overFor = _left && dist <= HoldBand ? _overFor + dt : 0f;
+        if (_overFor >= Delay)
+            ForgetKept();
         if (waiting)
         {
             // A push under way coasts out, as at a stall.

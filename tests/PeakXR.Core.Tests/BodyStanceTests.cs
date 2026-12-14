@@ -3111,15 +3111,52 @@ public class StanceWalkTests
     public void TheStick_ForgetsWhereTheStepLeftTheBody()
     {
         // The stick brings the body under the head: a lean of 0.12 m after it is measured from there.
+        foreach (bool leftFirst in new[] { true, false })
+        {
+            var w = RestedShort(0.12f, Dt);
+            if (leftFirst)
+                Hold(w, new Vector2(-0.12f, 0f), 0.2f);
+            w.Update(Vector2.Zero, Vector2.Zero, 1f, canWalk: false, Dt);
+            Hold(w, Vector2.Zero, 0.2f);
+            Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.12f, 0f), 10f));
+        }
+    }
+
+    [Fact]
+    public void AMenuOpenedWhileStandingUp_KeepsTheStepOwed()
+    {
         var w = RestedShort(0.14f, Dt);
-        Hold(w, new Vector2(-0.14f, 0f), 0.2f);
-        w.Update(Vector2.Zero, Vector2.Zero, 1f, canWalk: false, Dt);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.12f, 0f), 10f));
+        var debt = new Vector2(-0.14f, 0f);
+        Hold(w, debt, 0.5f);
+        for (float t = 0f; t < 1f; t += Dt)
+            w.Update(debt, Vector2.Zero, 0f, canWalk: false, Dt, stays: true);
+        Assert.NotEqual(Vector2.Zero, Hold(w, debt, w.Delay + 0.1f));
+    }
+
+    [Fact]
+    public void AHeadThatStoodOverTheBody_IsMeasuredFromThere()
+    {
+        // Rested 0.14 m short, then stood over the body: that is straight, and a 0.1 m lean from it is held in the band.
+        var w = RestedShort(0.14f, Dt);
+        Hold(w, new Vector2(-0.02f, 0f), w.Delay + 0.2f);
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.1f, 0f), 10f));
+    }
+
+    [Fact]
+    public void ARefusedChord_IsNotWalkedInsideTheBand()
+    {
+        // The ledge guard refused 0.25 m; the head moves 0.16 m back. Walking the 0.09 m left would go toward the edge.
+        var w = new StanceWalk();
+        Hold(w, Vector2.Zero, 0.2f);
+        w.Refused(new Vector2(0.25f, 0f));
+        Hold(w, new Vector2(0.25f, 0f), 0.5f);
+        Assert.True(w.Rested);
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.09f, 0f), 10f));
     }
 
     [Theory]
-    [MemberData(nameof(Rates))]
-    public void StandingUpFromAStepThatGaveUpInsideTheLean_PlacesNoView(float hz)
+    [MemberData(nameof(PlacedAtRates))]
+    public void StandingUpFromAStepThatGaveUpInsideTheLean_PlacesNoView(float hz, bool near)
     {
         float dt = 1f / hz;
         // #384's round: the step under the lean gave up 0.228 m short, and standing up moved the head 0.3 m away over
@@ -3128,13 +3165,15 @@ public class StanceWalkTests
         const float limit = 0.361f;
         var w = new StanceWalk();
         w.AtOnce = w.AtOnceFor(limit);
-        var debt = new Vector2(0.3f, 0f);
+        // Given up just inside the limit, the head passes it while its hold still counts.
+        var debt = new Vector2(near ? 0.35f : 0.3f, 0f);
         Hold(w, debt, w.Delay + 3f * dt, dt);
         PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, dt);
         PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, dt);
         Assert.Equal(StanceBlock.Exhausted, w.Reason);
         var gaveUp = debt.X;
         Assert.InRange(gaveUp, w.Start, limit);
+        Hold(w, debt, w.Delay + 0.5f, dt);
         Assert.False(w.StuckPast(limit, gaveUp));
         while (!w.Walking)
         {

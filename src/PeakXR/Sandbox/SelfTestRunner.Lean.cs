@@ -44,6 +44,10 @@ internal sealed partial class SelfTestRunner
     /// 0.020 m and a back lean within 0.017 m (over 40 leans each, #356).</summary>
     const float SideReachMost = 0.035f;
 
+    /// <summary>The most of a forward lean's gap at its 40 degree limit that counts as the limit's (m): launches at world
+    /// scale 0.97 read 0.007-0.014 (#356), and a want that grew past what that explains must still fail.</summary>
+    const float ForwardGapMost = 0.02f;
+
     /// <summary>The drawn eyes along <paramref name="worldDir"/> against the mass centre, the anchor
     /// <see cref="RigDriver.LeanOffset"/> is measured from while the root latch is on it (a standing lean's is), so
     /// body creep between a lean's start and its judgement cancels. NaN without eye renderers.</summary>
@@ -93,13 +97,8 @@ internal sealed partial class SelfTestRunner
         float landed = eyesNow - eyesStart;
         float shortBy = want - landed;
         bool atLimit = limited || driver.LeanDegrees > BodyLean.MaxForwardDeg - 0.5f;
-        bool ok = SelfTestChecks.LeanLands(
-            want,
-            landed,
-            atLimit ? driver.LeanAimGap : 0f,
-            most,
-            LeanReachMost
-        );
+        float gap = limited ? driver.LeanAimGap : Mathf.Min(driver.LeanAimGap, ForwardGapMost);
+        bool ok = SelfTestChecks.LeanLands(want, landed, atLimit ? gap : 0f, most, LeanReachMost);
         string value = F(
             $"{at}: want {want:0.000} (start {wantStart:0.000}), landed {landed:0.000}, {(shortBy >= 0f ? "short" : "past")} {Mathf.Abs(shortBy):0.000} m, bend {driver.LeanDegrees:0.0} deg, aim gap {driver.LeanAimGap:0.000}, eye-shift {Vector3.Dot(driver.EyeLeanShift, worldDir):0.000}, leg-shift {Vector3.Dot(driver.LegShiftNow, worldDir):0.000}"
         );
