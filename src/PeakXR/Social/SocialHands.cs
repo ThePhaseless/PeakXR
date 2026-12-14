@@ -1544,9 +1544,14 @@ internal sealed class SocialHands : IGripExtension
             else
             {
                 if (
+                    // Any side at all: the front rule, however wide, still wants the player within 90 degrees (b66 f1: the
+                    // player 101 round, 3 s at the mouth, no word). An ungated friend is the candidate already.
                     body != null
                     && part == BodypartType.Head
-                    && HeldOffAtSpot(c, body, item, box, part, point, grow, degrees: 180f)
+                    && HandOver.HeldOffAtSpot(
+                        true,
+                        PlaceGap(c, item, box, PartPosition(body, part, point)) - grow
+                    )
                 )
                     keptOff = body;
                 LogKeepMiss(driver, body, item, box, part, point, grow);
