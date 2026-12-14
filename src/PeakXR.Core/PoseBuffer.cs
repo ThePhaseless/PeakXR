@@ -15,6 +15,9 @@ public sealed class PoseBuffer
     /// <summary>Silence after which the sequence check restarts (the peer rejoined or re-entered VR).</summary>
     public const double ResetAfter = 1.0;
 
+    /// <summary>The spacing (s) packets delivered together are taken to have been sent at, at most: one at 25 Hz.</summary>
+    const double SameFrameSpread = 0.04;
+
     /// <summary>Playback delay behind the newest arrival, in seconds.</summary>
     public double Delay { get; set; } = 0.1;
 
@@ -54,8 +57,13 @@ public sealed class PoseBuffer
                 Add(held, time - interval);
                 newestStamp = time - interval;
             }
-            // Packets delivered in the same frame get spread out so each one is visible.
-            stamp = Math.Max(time, newestStamp + 0.5 * interval);
+            // Packets delivered in the same frame get spread out so each one is visible. Never by more than half the gap this
+            // one came after: at rest the keepalives teach an interval of up to 0.25 s, and by half of that the first
+            // packets of the next move played later and later, up to 0.5 s behind.
+            stamp = Math.Max(
+                time,
+                newestStamp + 0.5 * Math.Min(interval, Math.Max(gap, SameFrameSpread))
+            );
         }
 
         Add(pose, stamp);

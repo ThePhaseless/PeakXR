@@ -283,6 +283,52 @@ public class PoseBufferTests
         TestUtil.Near(0.5f, p.HeadPosition.Z, 1e-3f);
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(60)]
+    public void AMoveAfterARest_ShowsNoLaterThanAnyOther(int keepalives)
+    {
+        // At rest only keepalives come, 0.25 s apart give or take the network's jitter. Learned as the packets' spacing, they
+        // spread the first packets of the next move out 0.1 s apart (b66: a lean drawn 0.3 to 0.5 s late).
+        var buf = new PoseBuffer { Delay = 0.1 };
+        ushort seq = 0;
+        double now = 1.0;
+        for (int i = 0; i < 30; i++, now += 1 / 30.0)
+            buf.Push(At(++seq, 0f), now);
+        for (int i = 0; i < keepalives; i++)
+        {
+            now += i % 2 == 0 ? 0.235 : 0.265;
+            buf.Push(At(++seq, 0f), now);
+        }
+        double began = now;
+        double latest = 0;
+        for (int i = 1; i <= 45; i++)
+        {
+            now = began + i / 30.0;
+            buf.Push(At(++seq, (float)(now - began)), now);
+            Assert.True(buf.Sample(now, out var shown));
+            latest = Math.Max(latest, now - began - shown.HeadPosition.Z);
+        }
+        Assert.InRange(latest, 0.09, 0.14);
+    }
+
+    [Fact]
+    public void ABurstAfterARest_PlaysOutWithinATenthOfASecond()
+    {
+        // Four packets the network held up arrive in one frame, after a rest: still each on its own, and soon over.
+        var buf = new PoseBuffer { Delay = 0.1 };
+        ushort seq = 0;
+        double now = 1.0;
+        for (int i = 0; i < 60; i++, now += 0.245)
+            buf.Push(At(++seq, 0f), now);
+        for (int i = 1; i <= 4; i++)
+            buf.Push(At(++seq, i), now);
+        Assert.True(buf.Sample(now + 0.1 + 0.02, out var early));
+        Assert.True(buf.Sample(now + 0.1 + 0.1, out var late));
+        Assert.InRange(early.HeadPosition.Z, 1f, 3f);
+        TestUtil.Near(4f, late.HeadPosition.Z, 1e-3f);
+    }
+
     [Fact]
     public void Sample_PastNewest_HoldsNewest()
     {
