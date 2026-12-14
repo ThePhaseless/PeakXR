@@ -42,6 +42,10 @@ internal sealed partial class SelfTestRunner
     /// steps (CharacterItems.cs:599-636); later the arms settle by pulling on the trunk, as a swing does.</summary>
     const float WalkTakeRead = 0.2f;
 
+    /// <summary>vr.397: how far ahead the hands go as the apple is given, and how far up (real m).</summary>
+    const float WalkTakeReach = 0.45f;
+    const float WalkTakeRise = 0.4f;
+
     const float WalkLaneLength = 16f;
 
     /// <summary>One walk's reads: the view as drawn, the view against the mass centre the body moves by, that mass centre,
@@ -79,7 +83,8 @@ internal sealed partial class SelfTestRunner
     /// the walk and across it. What the mass centre itself does is the game's, printed with the view as drawn. That view read, with
     /// the hands still, 0.001 to 0.025 m at that frequency and 0.007 m a frame, the walk's own ripple and a lag that
     /// follows the frame time. Fails with no case when the swing together moved the reach under <see cref="WalkSwingCase"/>.
-    /// In the fourth walk the hands hang and an apple is given: the view's place over the trunk may leave its own noise by at
+    /// In the fourth walk the hands hang, then go <see cref="WalkTakeReach"/> m ahead at once as an apple is given, so the
+    /// equip carries arms that have not come yet (hanging ones moved the reach 0.004 to 0.010 m): the view's place over the trunk may leave its own noise by at
     /// most <see cref="WalkSwingMost"/> within <see cref="WalkTakeRead"/> s of the apple in hand. The equip puts the arms on their animation with no pull on the trunk, so the mass
     /// centre jumps, and a view that rides it lurches. The arm-swing sprint is off: it would change the speed.
     /// </summary>
@@ -221,7 +226,7 @@ internal sealed partial class SelfTestRunner
                 Swung(WalkSwingReach * Mathf.Sin(2f * Mathf.PI * WalkSwingHertz * t)),
                 Vector3.zero,
                 Quaternion.identity,
-                Vector3.zero
+                t < takeAt ? Vector3.zero : level * new Vector3(0f, WalkTakeRise, WalkTakeReach)
             );
             yield return end;
             if (t >= WalkSwingLead)

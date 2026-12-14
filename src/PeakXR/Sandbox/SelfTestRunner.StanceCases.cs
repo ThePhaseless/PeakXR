@@ -1706,6 +1706,14 @@ internal sealed partial class SelfTestRunner
     /// hand, or a hold with no controller-held pose, cannot pass with nothing counted.</summary>
     const int WalkTurnGaps = 3;
 
+    /// <summary>vr.311-twist-item: the most the drawn eyes stand off the view (m, level), twisted toward the hand that holds
+    /// the item and away from it. Away, a sound body reads 0.019 m more since the stance counts neither the item nor the arms
+    /// as the body (#318: 0.097 and 0.098 m, from 0.078): the stoop of the game's item idle, there before any twist, is
+    /// 0.079 m off the view, from 0.060, and the twist adds no more than it did. Every known fault read 0.017 m or more over
+    /// its side's sound reading.</summary>
+    const float TwistItemToward = 0.09f;
+    const float TwistItemAway = 0.105f;
+
     /// <summary><c>vr.311-twist-item</c>: the twist's lean under a held item's stoop, where the swing is past the tilt
     /// cap: the cap holds the spine at <c>BodyLean.TwistTiltMost</c> and leaves more of the swing than with empty hands
     /// (0.074 and 0.083 m at 12 degrees, accepted on #183). Needs the twist at the limit, or the eyes pass on a body
@@ -1716,9 +1724,10 @@ internal sealed partial class SelfTestRunner
         float eyes = StanceJudges.EyesOff(c, out _);
         float twist = AvatarPatches.BodyFacing.Twist;
         float lean = driver != null ? driver.LeanDegrees : float.NaN;
+        float most = side > 0f == LocalHold.ItemInLeftHand ? TwistItemAway : TwistItemToward;
         StanceJudges.Judge(
             "vr.311-twist-item",
-            eyes <= 0.09f
+            eyes <= most
                 // To the side asked, at the limit and not past it.
                 && side * twist >= BodyTurn.TwistLimit - 1f
                 && side * twist <= BodyTurn.TwistLimit + 1f
@@ -1727,7 +1736,7 @@ internal sealed partial class SelfTestRunner
                 $"{(side > 0f ? "right" : "left")}: the drawn eyes {eyes:0.000} m off the view at a {twist:0.0} deg twist with an item, lean {lean:0.0} deg"
             ),
             F(
-                $"0.09 m, a twist of {BodyTurn.TwistLimit:0} ± 1 deg to that side, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
+                $"{most:0.000} m, a twist of {BodyTurn.TwistLimit:0} ± 1 deg to that side, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
             ),
             fails,
             notes
