@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -68,6 +69,21 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
             return;
         canvas.overrideSorting = true;
         canvas.sortingOrder = DrawOrder.HandUi;
+    }
+
+    /// <summary>Sorts <paramref name="box"/>'s canvas for its place <paramref name="at"/> this frame: as hand UI, or
+    /// under the page a hand holds in front of it (<see cref="HeldPage"/>).</summary>
+    public static void SortAt(Component box, Vector3 at)
+    {
+        if (box == null || !box.TryGetComponent<Canvas>(out var canvas))
+            return;
+        var page = HeldPage.Rect;
+        int order =
+            page != null
+                ? DrawOrder.HandUiAt(at.N(), page.position.N(), page.forward.N())
+                : DrawOrder.HandUi;
+        if (canvas.sortingOrder != order)
+            canvas.sortingOrder = order;
     }
 
     /// <summary>Destroys every clone (VR stopped); graphics still on top build fresh ones on their next rebuild.</summary>

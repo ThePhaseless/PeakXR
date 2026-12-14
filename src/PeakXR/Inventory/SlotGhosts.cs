@@ -109,12 +109,12 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly float[] covers = new float[Max];
 
     /// <summary>What may lie between the eye and a cell: the held item (first, so <see cref="ItemCover"/> can test it
-    /// alone), then per side the hand, forearm and upper arm, and last the boarding card in a hand.</summary>
+    /// alone), then per side the hand, forearm and upper arm, and last the page a hand holds up.</summary>
     private readonly Capsule[] occluders = new Capsule[8];
-    private readonly Vector3[] cardCorners = new Vector3[4];
+    private readonly Vector3[] pageCorners = new Vector3[4];
     private int occluderCount;
     private bool itemOccludes;
-    private bool cardOccludes;
+    private bool pageOccludes;
     private Vector3 eye;
 
     /// <summary>The local character's shoulder, elbow and wrist bodyparts, left then right, bound once per character.</summary>
@@ -191,11 +191,11 @@ internal sealed class SlotGhosts : MonoBehaviour
         int item = instance.itemOccludes ? 1 : 0;
         if (by < item)
             return by < 0 ? "nothing" : "the held item";
-        int card = instance.cardOccludes ? 1 : 0;
-        if (card == 1 && by == instance.occluderCount - 1)
-            return "the boarding card";
+        int page = instance.pageOccludes ? 1 : 0;
+        if (page == 1 && by == instance.occluderCount - 1)
+            return "the page in a hand";
         // Hand, forearm and upper arm per side; the hand alone with vanilla's ghost body.
-        int parts = (instance.occluderCount - item - card) / 2;
+        int parts = (instance.occluderCount - item - page) / 2;
         string part = ((by - item) % parts) switch
         {
             0 => "hand",
@@ -441,7 +441,7 @@ internal sealed class SlotGhosts : MonoBehaviour
     private void GatherOccluders(Character c)
     {
         occluderCount = 0;
-        itemOccludes = cardOccludes = false;
+        itemOccludes = pageOccludes = false;
         var rig = VRRig.Instance;
         if (rig == null || rig.HeadCamera == null || !BindArms(c))
             return;
@@ -467,23 +467,20 @@ internal sealed class SlotGhosts : MonoBehaviour
             occluders[occluderCount++] = new Capsule(elbow.N(), wrist.N(), 0.05f);
             occluders[occluderCount++] = new Capsule(shoulder.N(), elbow.N(), 0.06f);
         }
-        cardOccludes = CardOccluder();
+        pageOccludes = PageOccluder();
     }
 
-    /// <summary>Adds the boarding card a hand holds (<see cref="UI.Lobby.PassCard"/>): its middle line, half its height
-    /// thick. It is a canvas, no item, so the cells behind it drew over its text (#371).</summary>
-    private bool CardOccluder()
+    /// <summary>Adds the boarding card or passport page a hand holds up (<see cref="HeldPage"/>): its middle line, half
+    /// its height thick. It is a canvas, no item, so the cells behind it drew over its text (#371).</summary>
+    private bool PageOccluder()
     {
-        var card =
-            UI.Lobby.PassCard.HeldIn(true) || UI.Lobby.PassCard.HeldIn(false)
-                ? UI.Lobby.PassCard.Instance.CardRect
-                : null;
-        if (card == null)
+        var page = HeldPage.Rect;
+        if (page == null)
             return false;
-        card.GetWorldCorners(cardCorners);
-        var left = (cardCorners[0] + cardCorners[1]) * 0.5f;
-        var right = (cardCorners[3] + cardCorners[2]) * 0.5f;
-        float half = (cardCorners[1] - cardCorners[0]).magnitude * 0.5f;
+        page.GetWorldCorners(pageCorners);
+        var left = (pageCorners[0] + pageCorners[1]) * 0.5f;
+        var right = (pageCorners[3] + pageCorners[2]) * 0.5f;
+        float half = (pageCorners[1] - pageCorners[0]).magnitude * 0.5f;
         var inset = (right - left).normalized * half;
         occluders[occluderCount++] = new Capsule((left + inset).N(), (right - inset).N(), half);
         return true;

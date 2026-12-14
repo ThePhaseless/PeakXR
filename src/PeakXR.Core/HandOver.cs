@@ -80,6 +80,10 @@ public static class FeedZone
     /// <summary>A feeder further round their friend than this stands behind them, whatever the food rests on.</summary>
     public const float FeederDegrees = 90f;
 
+    /// <summary>A feeder this far off the friend's front (degrees) stands behind them: food at rest feeds nothing then,
+    /// wherever it lies.</summary>
+    public static bool FeederBehind(float offFront) => offFront > FeederDegrees;
+
     /// <summary>A friend's body keeps the item off their mouth with its controller there: it came from their front.
     /// The <paramref name="item"/> itself must be on their face side, since their body never lets it through the head.
     /// Its controller-held <paramref name="place"/> does go through, so its angle only counts past
