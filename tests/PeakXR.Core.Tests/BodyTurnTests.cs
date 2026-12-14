@@ -107,6 +107,77 @@ public class BodyTurnTests
         Assert.Equal(0f, turn.Hips, 2);
     }
 
+    /// <summary>Both hands from <paramref name="from"/> to <paramref name="to"/> (right hand, the left mirrors it: x
+    /// right, y over the eyes, z ahead of the neck) over <paramref name="seconds"/>, then held.</summary>
+    static void Raise(BodyTurn turn, Vector3 from, Vector3 to, float seconds, float look)
+    {
+        for (float t = 0f; t < seconds + 2f; t += Dt)
+        {
+            var p = Vector3.Lerp(from, to, Smooth(t / seconds));
+            turn.Update(
+                In(
+                    look,
+                    TorsoAxisTests.Hand(0f, -p.X, p.Z, p.Y),
+                    TorsoAxisTests.Hand(0f, p.X, p.Z, p.Y)
+                ),
+                Dt
+            );
+        }
+    }
+
+    [Fact]
+    public void ArmsRaisedToTheSides_LeaveTheChestInTheMiddle()
+    {
+        // A T-pose turned the chest about 55 degrees to one side (#387), from hanging hands and from hands held ahead,
+        // with the arms a little bent too, and under a head turned aside.
+        foreach (var from in new Vector3[] { new(0.2f, -0.7f, 0.03f), new(0.25f, -0.3f, 0.49f) })
+        foreach (float x in new[] { 0.5f, 0.55f, 0.6f, 0.7f })
+        foreach (float z in new[] { 0.10f, 0.05f, 0f, -0.05f, -0.10f, -0.15f })
+        foreach (float look in new[] { 0f, 20f, -40f, 70f })
+        foreach (float off in new[] { 1f, -3f, 10f, -10f })
+        {
+            var turn = Standing(off);
+            Raise(turn, from, new Vector3(x, -0.2f, z), 0.5f, look);
+            Assert.True(
+                MathF.Abs(turn.Heading) < 1f,
+                $"out {x}, ahead {z}, look {look}, from {from} at {off}: {turn.Heading}"
+            );
+        }
+    }
+
+    [Fact]
+    public void ALookOverTheShoulder_WithTheArmsOut_LetsTheChestComeBack()
+    {
+        var turn = Standing();
+        var l = TorsoAxisTests.Hand(0f, -0.7f, -0.05f, -0.2f);
+        var r = TorsoAxisTests.Hand(0f, 0.7f, -0.05f, -0.2f);
+        Hold(turn, In(95f, l, r), 1f);
+        Assert.InRange(turn.Heading, 15f, 25f);
+        Hold(turn, In(60f, l, r), 1f);
+        Assert.Equal(0f, turn.Heading, 1f);
+    }
+
+    [Theory]
+    [InlineData(0.3f, -0.4f, -0.25f, 0.55f)]
+    [InlineData(0.45f, -0.35f, -0.3f, 0.5f)]
+    public void AThrowsWindUp_HoldsTheChest(float rx, float rz, float lx, float lz)
+    {
+        var turn = Standing();
+        for (float t = 0f; t < 1.4f; t += Dt)
+        {
+            float k = Smooth(t / 0.4f);
+            turn.Update(
+                In(
+                    0f,
+                    TorsoAxisTests.Hand(0f, -0.25f + (lx + 0.25f) * k, 0.4f + (lz - 0.4f) * k),
+                    TorsoAxisTests.Hand(0f, 0.25f + (rx - 0.25f) * k, 0.4f + (rz - 0.4f) * k)
+                ),
+                Dt
+            );
+        }
+        Assert.InRange(MathF.Abs(turn.Heading), 0f, 10f);
+    }
+
     [Theory]
     [InlineData(1f)]
     [InlineData(-1f)]

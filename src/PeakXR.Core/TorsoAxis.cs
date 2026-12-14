@@ -25,7 +25,8 @@ public struct TorsoHand
 /// faces that line's normal; the head picks which of its two facings, so crossed arms and either hand read the same.
 /// One hand clearly out pulls the chest too, at lower confidence, only as far as an arm can't reach off the chest's
 /// forward (<see cref="ReachSlack"/>). Hands at the face, the chest, the sides, behind the shoulders or above the head
-/// say nothing about the chest. The pair and the reach blend continuously, with no switch between them.
+/// say nothing about the chest. Arms out to both sides are never two reaches (<see cref="Apart"/>), and held straight out
+/// they are a pair even a little behind the shoulders (<see cref="Across"/>). The pair and the reach blend continuously, with no switch between them.
 /// </summary>
 public static class TorsoAxis
 {
@@ -69,6 +70,35 @@ public static class TorsoAxis
     /// <summary>The one-hand reach's confidence against a full pair's.</summary>
     public const float ReachShare = 0.5f;
 
+    /// <summary>How far out along their line, to either side of the neck (m), both hands start to be <see cref="Apart"/>:
+    /// a hand hanging, on the hip or behind the back sits at 0.28 m or less.</summary>
+    public const float ApartZero = 0.30f;
+
+    /// <summary>The way out (m) at which they are apart fully, and from which they start to be
+    /// <see cref="Across"/>.</summary>
+    public const float ApartFull = 0.45f;
+
+    /// <summary>The way out (m) at which they are across fully: a straight arm puts its hand at 0.65-0.75.</summary>
+    public const float AcrossFull = 0.60f;
+
+    /// <summary>How far before or behind the neck (m) the line of two arms straight out still passes.</summary>
+    public const float DepthFull = 0.15f;
+
+    /// <summary>This far from the neck (m) the line is no longer theirs.</summary>
+    public const float DepthZero = 0.30f;
+
+    /// <summary>The line's facing this close to the chest (degrees) is the chest's own.</summary>
+    public const float SquareFull = 15f;
+
+    /// <summary>This far off the chest (degrees) it is one hand ahead and one behind: a throw's wind-up, a swing.</summary>
+    public const float SquareZero = 35f;
+
+    /// <summary>As <see cref="SquareFull"/>, to the look: it brings back a chest that has turned away from the line.</summary>
+    public const float LookFull = 10f;
+
+    /// <summary>As <see cref="SquareZero"/>, to the look.</summary>
+    public const float LookZero = 25f;
+
     const float Deg = 180f / MathF.PI;
 
     /// <summary>How much a hand says about the chest at <paramref name="torso"/> (degrees), 0 to 1.</summary>
@@ -79,6 +109,47 @@ public static class TorsoAxis
         return Ramp(hand.Level.Length(), ExtendZero, ExtendFull)
             * Ramp(Vector2.Dot(hand.Level, Facing(torso)), ShoulderZero, ShoulderFull)
             * Ramp(hand.Rise, RiseZero, RiseFull);
+    }
+
+    /// <summary>
+    /// How much the hands are out to both sides of the neck on one line past it (0 to 1), which faces
+    /// <paramref name="facing"/> (degrees). Neither of them pulls the chest alone then: the one the chest leans to
+    /// counted more and the other less, so a T-pose turned the chest about 55 degrees to one side (#387).
+    /// </summary>
+    public static float Apart(in TorsoHand a, in TorsoHand b, float facing) =>
+        Ramp(OutBothWays(a, b), ApartZero, ApartFull)
+        * Ramp(MathF.Max(a.Rise, b.Rise), RiseZero, RiseFull)
+        * Ramp(MathF.Abs(Vector2.Dot(a.Level, Facing(facing))), DepthZero, DepthFull);
+
+    /// <summary>
+    /// How much the hands are two arms held straight out across the chest (0 to 1), by their line's
+    /// <paramref name="facing"/> (degrees): they put the chest on it even from a little behind the shoulders, where
+    /// <see cref="HandWeight"/> counts neither (#387).
+    /// </summary>
+    public static float Across(
+        in TorsoHand a,
+        in TorsoHand b,
+        float facing,
+        float torso,
+        float look
+    ) =>
+        Ramp(OutBothWays(a, b), ApartFull, AcrossFull)
+        * Ramp(MathF.Max(a.Rise, b.Rise), RiseZero, RiseFull)
+        * Ramp(Vector2.Dot(a.Level, Facing(facing)), -DepthZero, -DepthFull)
+        * MathF.Max(
+            Ramp(MathF.Abs(BodySlotLayout.DeltaAngle(facing, torso)), SquareZero, SquareFull),
+            Ramp(MathF.Abs(BodySlotLayout.DeltaAngle(facing, look)), LookZero, LookFull)
+        );
+
+    /// <summary>How far each hand is out from the neck along the line between them (m), the nearer one; 0 for a hand that
+    /// does not count, negative with both on one side.</summary>
+    static float OutBothWays(in TorsoHand a, in TorsoHand b)
+    {
+        var along = b.Level - a.Level;
+        float spread = along.Length();
+        if (!a.Tracked || !b.Tracked || a.Busy || b.Busy || spread < 1e-6f)
+            return 0f;
+        return MathF.Min(-Vector2.Dot(a.Level, along), Vector2.Dot(b.Level, along)) / spread;
     }
 
     /// <summary>The heading (degrees) the hands put the chest at, and how sure they are (0 to 1, 0 when no hand counts).
@@ -95,10 +166,11 @@ public static class TorsoAxis
             wb = HandWeight(b, torso);
 
         float pair = 0f,
+            apart = 0f,
             facing = torso;
         var axis = b.Level - a.Level;
         float spread = axis.Length();
-        if (wa > 0f && wb > 0f && spread > 1e-6f)
+        if (spread > 1e-6f)
         {
             facing = Heading(new Vector2(axis.Y, -axis.X));
             if (MathF.Abs(BodySlotLayout.DeltaAngle(facing, look)) > 90f)
@@ -106,12 +178,16 @@ public static class TorsoAxis
             // Hands behind the facing they would define say nothing for it: a head glanced past 90 degrees off the
             // hands' line picks the back facing, which the hands, still out in front, deny. Both hands lie on the
             // line across that facing, so one hand's offset along it is the pair's.
+            apart = Apart(a, b, facing);
             pair =
-                wa
-                * wb
-                * Ramp(spread, SpreadZero, SpreadFull)
+                Ramp(spread, SpreadZero, SpreadFull)
                 * Ramp(MathF.Abs(BodySlotLayout.DeltaAngle(facing, look)), AlignZero, AlignFull)
-                * Ramp(Vector2.Dot(a.Level, Facing(facing)), ShoulderZero, ShoulderFull);
+                * MathF.Max(
+                    wa
+                        * wb
+                        * Ramp(Vector2.Dot(a.Level, Facing(facing)), ShoulderZero, ShoulderFull),
+                    Across(a, b, facing, torso, look)
+                );
         }
 
         float reach = 0f,
@@ -122,7 +198,7 @@ public static class TorsoAxis
             float off = BodySlotLayout.DeltaAngle(torso, Heading(sum));
             if (MathF.Abs(off) > ReachSlack)
                 reachTarget = torso + off - MathF.Sign(off) * ReachSlack;
-            reach = ReachShare * MathF.Max(wa, wb);
+            reach = ReachShare * MathF.Max(wa, wb) * (1f - apart);
         }
 
         var v = pair * Facing(facing) + (1f - pair) * reach * Facing(reachTarget);
