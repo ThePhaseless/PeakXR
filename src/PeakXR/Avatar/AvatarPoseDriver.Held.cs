@@ -58,6 +58,10 @@ public partial class AvatarPoseDriver
         var handBody = HandBody(left);
         float moved = Vector3.Distance(handBody.position, bonePos);
         handBody.transform.SetPositionAndRotation(bonePos, boneRot);
+        // A hand that lagged its controller jumps here as the pose did in the equip's snaps: 0.41 m moved the mass centre
+        // 0.012 m, and a walking view with it (vr.397).
+        if (Owner.IsLocal && moved > 0.01f)
+            PoseSnapped();
         DestroyItemJoint();
         DestroyHandJoint(BodypartType.Hand_L, item.rig);
         DestroyHandJoint(BodypartType.Hand_R, item.rig);

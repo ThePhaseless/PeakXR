@@ -1363,4 +1363,195 @@ public class BodyHoldTests
         if (!shifted)
             Assert.Equal("kick", h.Why);
     }
+
+    /// <summary>A standing body, an arm against a wall at 0.5 s (#378): the bump gives it <paramref name="bump"/> m/s, then the
+    /// arm's drive presses on with <paramref name="press"/> m/s^2 after <paramref name="bounce"/> steps off the wall; the game
+    /// drags the last step's speed to 0.85, then adds the forces (CharacterMovement.cs:331-332). The contacts tell
+    /// <paramref name="told"/> of the push. How far the mass centre went after the bump in <paramref name="seconds"/>, and the
+    /// hold; with <paramref name="walk"/> the player walked up to the wall until then.</summary>
+    static (float Moved, BodyHold Hold) ArmOnAWall(
+        float told,
+        bool leaning,
+        float lookRate,
+        float bump = 0.38f,
+        float press = 2f,
+        float seconds = 12f,
+        int bounce = 0,
+        bool walk = false
+    )
+    {
+        const float dt = 1f / 60f;
+        var h = new BodyHold();
+        var centre = Start;
+        var velocity = Vector2.Zero;
+        var arms = Vector2.Zero;
+        for (int i = 0; i < (int)(seconds / dt); i++)
+        {
+            var a = h.Update(
+                centre,
+                velocity,
+                leaning,
+                !walk || i > 30,
+                dt,
+                lookRate: i is >= 29 and < 35 ? lookRate : 0f,
+                arms: told * arms,
+                walking: walk && i <= 30
+            );
+            arms = new Vector2(
+                i < 30 ? 0f
+                    : i == 30 ? bump / dt
+                    : i <= 30 + bounce ? 0f
+                    : press,
+                0f
+            );
+            velocity = 0.85f * velocity + (a + arms) * dt;
+            centre += velocity * dt;
+        }
+        return (Vector2.Distance(centre, Start), h);
+    }
+
+    [Theory]
+    [InlineData(false, 0f)]
+    [InlineData(true, 0f)]
+    [InlineData(false, 400f)]
+    [InlineData(true, 400f)]
+    public void AnArmOnAWall_PushesNoStandingBody(bool leaning, float lookRate)
+    {
+        // Kiosk and test wall: the bump read as a kick, and the arm pushed the body 0.14-0.27 m in the cooldown; a hold that
+        // stayed on ran out of the lean's budget after 5 s.
+        var (moved, hold) = ArmOnAWall(1f, leaning, lookRate);
+        Assert.InRange(moved, 0f, 0.03f);
+        Assert.True(hold.Holding);
+        Assert.True(ArmOnAWall(0f, leaning, lookRate).Moved > 0.2f);
+    }
+
+    [Theory]
+    // The walls' bumps were 0.38 to 0.43 m/s: off the wall for a step, the drag alone reads as 9 times the speed (m/s^2).
+    [InlineData(0.38f, 1, 1f)]
+    [InlineData(0.43f, 2, 1f)]
+    // And contacts that tell less than the push.
+    [InlineData(0.43f, 0, 0.75f)]
+    public void AnArmThatBouncesOffAWall_IsNoKick(float bump, int bounce, float told)
+    {
+        // Short of the budget, which what the contacts do not tell still spends.
+        var (moved, hold) = ArmOnAWall(told, false, 0f, bump, seconds: 4f, bounce: bounce);
+        Assert.InRange(moved, 0f, 0.04f);
+        Assert.True(hold.Holding);
+    }
+
+    [Fact]
+    public void AnArmOnTheWallAWalkEndedAt_PushesNobodyBack()
+    {
+        // The walk's own closed gate kept the hold away for its cooldown: the arm pushed the body 0.07-0.09 m back.
+        var (moved, hold) = ArmOnAWall(1f, false, 0f, bump: 0f, walk: true);
+        Assert.InRange(moved, 0f, 0.03f);
+        Assert.True(hold.Holding);
+    }
+
+    [Theory]
+    [InlineData(0.5f, 0f)]
+    [InlineData(0.5f, 0.02f)]
+    [InlineData(1f, 0.05f)]
+    [InlineData(2f, 0.05f)]
+    public void AWalkThatCoastsIntoAWall_IsPushedBackByNoArm(float speed, float gap)
+    {
+        // The gate opens as the input ends, and the body coasts on the game's drag alone, 9 times its speed (m/s^2): read as
+        // a kick, that brought the cooldown back before the arm met the wall.
+        const float dt = 1f / 60f;
+        var h = new BodyHold();
+        float at = 0f,
+            velocity = speed,
+            arms = 0f,
+            furthest = 0f;
+        for (int i = 0; i < 360; i++)
+        {
+            bool walk = i < 30;
+            var a = h.Update(
+                new Vector2(at, 0f),
+                new Vector2(velocity, 0f),
+                false,
+                !walk,
+                dt,
+                arms: new Vector2(arms, 0f),
+                walking: walk
+            );
+            // The arm's spring stops the body over 0.02 m past the gap, then presses on with 3 m/s^2.
+            arms =
+                walk || at < gap ? 0f : -MathF.Min(3f + MathF.Max(velocity, 0f) / dt * 0.5f, 60f);
+            velocity = walk ? speed : 0.85f * velocity + (a.X + arms) * dt;
+            at = walk ? 0f : at + velocity * dt;
+            furthest = MathF.Max(furthest, at);
+        }
+        Assert.True(h.Holding);
+        Assert.InRange(furthest - at, 0f, 0.03f);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AfterAnOutsideForceOrAKick_TheCooldownStays_ArmOrNot(bool kick)
+    {
+        var h = new BodyHold();
+        var arms = new Vector2(2f, 0f);
+        // A walk, and in its last step the wind or a knockback.
+        for (int i = 0; i < 30; i++)
+            h.Update(Start, Vector2.Zero, false, false, Dt, arms: arms, walking: true);
+        h.Update(Start, new Vector2(0f, kick ? 16f * Dt : 0f), false, kick, Dt, arms: arms);
+        for (float t = 2f * Dt; t < h.Cooldown - Dt; t += Dt)
+        {
+            h.Update(Start, new Vector2(0f, kick ? 16f * Dt : 0f), false, true, Dt, arms: arms);
+            Assert.False(h.Holding);
+        }
+    }
+
+    [Fact]
+    public void TheArmGone_TheHoldEndsAsItDid()
+    {
+        var h = new BodyHold();
+        for (int i = 0; i < 60; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt, arms: new Vector2(2f, 0f));
+        Assert.True(h.Holding);
+        for (int i = 0; i < 200; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt);
+        Assert.False(h.Holding);
+        Assert.Equal("no lean", h.Why);
+    }
+
+    [Theory]
+    // A knockback across the arm's push, along it but past it, and against it.
+    [InlineData(0f, 16f)]
+    [InlineData(16f, 0f)]
+    [InlineData(-16f, 0f)]
+    public void AShoveWithAnArmOnAWall_StillKicks(float x, float y)
+    {
+        var h = new BodyHold();
+        var arms = new Vector2(2f, 0f);
+        for (int i = 0; i < 60; i++)
+            h.Update(Start, Vector2.Zero, true, true, Dt, arms: arms);
+        Assert.True(h.Holding);
+        h.Update(Start, new Vector2(x, y) * Dt, true, true, Dt, arms: arms);
+        Assert.False(h.Holding);
+        Assert.Equal("kick", h.Why);
+    }
+
+    [Fact]
+    public void AnArmAtRestOnAWall_IsNoKick()
+    {
+        // The feet take what the wall gives: nothing moves, and the push alone may not read as a jolt.
+        var h = new BodyHold();
+        for (int i = 0; i < 120; i++)
+            h.Update(Start, Vector2.Zero, true, true, Dt, arms: new Vector2(9f, 0f));
+        Assert.True(h.Holding);
+    }
+
+    [Fact]
+    public void AClosedGate_HoldsNoBodyAgainstItsArm()
+    {
+        var h = new BodyHold();
+        for (int i = 0; i < 60; i++)
+            Assert.Equal(
+                Vector2.Zero,
+                h.Update(Start, Vector2.Zero, true, false, Dt, arms: new Vector2(5f, 0f))
+            );
+    }
 }

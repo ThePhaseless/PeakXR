@@ -264,7 +264,8 @@ public class BoardingCardTests
             out var pos,
             out _,
             out float scale,
-            edgeGap: BoardingCard.EdgeGap
+            edgeGap: BoardingCard.EdgeGap,
+            wrist: 0f
         );
         float em = BoardingCard.BodyEmUnits * width * scale / BoardingCard.PassUnitsWide;
         return ReadableText.Degrees(em, Vector3.Distance(pos, eye));
@@ -317,7 +318,8 @@ public class BoardingCardTests
             out var turn,
             out float scale,
             rig,
-            edgeGap
+            edgeGap,
+            wrist: 0f
         );
         Vector3 Corner(float x, float y) =>
             centre + UnityQuat.Rotate(turn, new Vector3(x * half.X, y * half.Y, 0f) * scale);

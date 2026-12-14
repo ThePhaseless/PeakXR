@@ -32,6 +32,10 @@ internal sealed class DebugDriver : MonoBehaviour
     private Item heldItem;
     private string heldName;
 
+    /// <summary>The readout's width in pixels and its metres per pixel.</summary>
+    private const float StatsWidth = 240f;
+    private const float StatsScale = 0.0005f;
+
     private GameObject statsRoot;
     private TextMeshProUGUI statsText;
     private GUIManager fontFrom;
@@ -134,7 +138,7 @@ internal sealed class DebugDriver : MonoBehaviour
         var toEye = t.position - rig.Head.position;
         if (toEye.sqrMagnitude > 1e-6f)
             t.rotation = Quaternion.LookRotation(toEye, rig.Head.up);
-        OnTop.SortAt(t, t.position);
+        OnTop.CoverAt(t, t.position, StatsWidth * StatsScale * 0.5f);
 
         float dt = Time.unscaledDeltaTime;
         statsFrames++;
@@ -159,12 +163,12 @@ internal sealed class DebugDriver : MonoBehaviour
         var canvas = statsRoot.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.sortingOrder = DrawOrder.HandUi;
-        ((RectTransform)statsRoot.transform).sizeDelta = new Vector2(240f, 70f);
-        // 0.5 mm per pixel: 24 px text is 12 mm tall, about 1.7 degrees at a raised wrist.
-        statsRoot.transform.localScale = Vector3.one * 0.0005f;
+        ((RectTransform)statsRoot.transform).sizeDelta = new Vector2(StatsWidth, 70f);
+        // 24 px text is 12 mm tall, about 1.7 degrees at a raised wrist.
+        statsRoot.transform.localScale = Vector3.one * StatsScale;
         var textGo = new GameObject("Text", typeof(RectTransform));
         textGo.transform.SetParent(statsRoot.transform, false);
-        ((RectTransform)textGo.transform).sizeDelta = new Vector2(240f, 70f);
+        ((RectTransform)textGo.transform).sizeDelta = new Vector2(StatsWidth, 70f);
         statsText = textGo.AddComponent<TextMeshProUGUI>();
         statsText.fontSize = 24f;
         statsText.alignment = TextAlignmentOptions.Center;

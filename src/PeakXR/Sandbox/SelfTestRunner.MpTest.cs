@@ -189,10 +189,10 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("vr.314-idle-eyes", 120f, true, MpIdleEyes());
         yield return MpStep("vr.363-peer-arm-edge", 60f, true, MpPeerArmEdge());
         yield return MpStep("luggage", 300f, true, OpenLuggage());
-        yield return MpStep("grab", 40f, true, GrabNearest(food: false));
+        yield return MpStep("grab", 60f, true, GrabNearest(food: false));
         // One item passes along this chain (mpItem): a link after a failed one would judge what that failure left.
         yield return MpStep("drop", 15f, true, DropByButton(), after: "grab");
-        yield return MpStep("pickup", 40f, true, PickUpAgain(), after: "drop");
+        yield return MpStep("pickup", 60f, true, PickUpAgain(), after: "drop");
         yield return MpStep("throw", 60f, true, ThrowToHost(), after: "pickup");
         // Its own Compass, never mpItem: holster still finds the thrown one where throw left it.
         yield return MpStep("vr.249b-mp-button-throw", 90f, true, MpButtonThrowAim());
@@ -1139,6 +1139,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         Extra("kept", true);
         yield return CarryFoodBack(driver.Pose.ItemInLeftHand);
+        yield return Wait(PeerCopyLag);
     }
 
     /// <summary>The same for a hand that did not settle: the ground under the item (b62, r4: a dart held low after the
@@ -1154,13 +1155,19 @@ internal sealed partial class SelfTestRunner
         Extra("kept", settleNote);
         // Chest to chest with the host, the side is against their body too (b66: 0.38 m off beside them).
         if (Host() is { } host && FlatDistance(c.Center, host.Center) < MpSqueezeEye)
+        {
             yield return MpStandOff(host);
+            // The walk back leaves a stance walk owed, which swings the hands in the body frame (#145).
+            yield return WaitStanceQuiet();
+        }
         yield return CarryFoodBack(driver.Pose.ItemInLeftHand);
         yield return HoldingHandSettled();
-        // B draws the copy from a pose buffer: compared 0.1 s after the hand moved, it still held the old place, 0.28 m
-        // off (b66, twice).
-        yield return Wait(0.5f);
+        yield return Wait(PeerCopyLag);
     }
+
+    /// <summary>How long (s) B needs to draw a hand where A has just put it: it draws the copy from a pose buffer, and
+    /// compared 0.1 s after the hand moved it still held the old place, 0.28 m off (b66, twice).</summary>
+    const float PeerCopyLag = 0.5f;
 
     /// <summary>How the last <see cref="HoldingHandSettled"/> ended, and its note.</summary>
     bool handSettled;
@@ -3171,6 +3178,8 @@ internal sealed partial class SelfTestRunner
                 ? "fed by the mouth dwell on the way back in, before the hold; "
                 : "fed by resting at the mouth; ";
         Face(HostPart(host, BodypartType.Head));
+        // Food at rest feeds only a friend A looks at (HandOver.DwellNeedsLook, #372), up or down a slope too.
+        LookAtPoint(HostPart(host, BodypartType.Head));
         float holdFrom = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
         string standNote = F(
             $"A's eye {holdFrom:0.00} m from the host's mouth ({FlatDistance(c.Center, host.Center):0.00} m level) at the hold"
@@ -3317,6 +3326,9 @@ internal sealed partial class SelfTestRunner
         if (!stepOk || stepSkip != null)
             yield break;
         Face(HostPart(host, BodypartType.Head));
+        // On their mouth, so that only its place on the controller keeps the food from feeding: a look elsewhere would too
+        // (HandOver.DwellNeedsLook).
+        LookAtPoint(HostPart(host, BodypartType.Head));
         if (Fed() || used)
         {
             SetupSkip("the walk in fed the host, so the stance never came: " + Seen());
@@ -3491,6 +3503,8 @@ internal sealed partial class SelfTestRunner
         yield return Sampled(MpStepInFront(host), Sample);
         if (!stepOk || stepSkip != null)
             yield break;
+        Face(HostPart(host, BodypartType.Head));
+        LookAtPoint(HostPart(host, BodypartType.Head));
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
         // The raise alone (#119): b50 and b51 failed here with no hand-over visit at all, and the whole-step minima
         // above come from the walk.
@@ -3627,11 +3641,11 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float gap = Vector3.Distance(rig.Head.position, Mouth());
-        if (gap > MpFeedReach)
+        if (gap > MpAcrossReach)
         {
-            Fail(
+            SetupSkip(
                 F(
-                    $"not in reach of the host's mouth after stepping in: A's eye {gap:0.00} m from it, reach {MpFeedReach:0.00} m; {mouthStepNote}; {mpFrontNote}"
+                    $"not in reach of the host's mouth after stepping in: A's eye {gap:0.00} m from it, reach {MpAcrossReach:0.00} m; {mouthStepNote}; {mpFrontNote}"
                 )
             );
             yield return MpDropHeld();
@@ -3662,9 +3676,12 @@ internal sealed partial class SelfTestRunner
         float skewed = 0f;
         float end = Now + 15f;
         float best = float.MaxValue;
-        // Its place, in the zone or not: at their mouth at all, the dwell owes an answer.
+        // Its place, in the zone or not, and how long it stayed there on end: at rest at their mouth the dwell owes an
+        // answer, passing through it none (b66: 0.12 m from the mouth for a moment on the way).
         float placeEver = float.MaxValue;
         float placeBest = float.MaxValue;
+        float placeFor = 0f;
+        float placeRest = 0f;
         float inZoneFor = 0f;
         float maxOff = 0f;
         float dwellAt = -1f;
@@ -3689,6 +3706,8 @@ internal sealed partial class SelfTestRunner
             best = Mathf.Min(best, gapNow);
             float placeNow = Social.SocialHands.FeedPlaceGap(item, Mouth());
             placeEver = Mathf.Min(placeEver, placeNow);
+            placeFor = placeNow <= HandOver.PlaceRadius ? placeFor + Time.unscaledDeltaTime : 0f;
+            placeRest = Mathf.Max(placeRest, placeFor);
             tries.Update(gapNow, placeNow, Time.unscaledDeltaTime);
             if (!Mathf.Approximately(tries.Skew, skewed))
             {
@@ -3749,10 +3768,10 @@ internal sealed partial class SelfTestRunner
         // A checkpoint sacrifice leaves the host alive: it shows only as a use.
         else if (used || c.data.lastConsumedItem != consumedBefore || HeldItem() != item)
             Fail("a use started on the host from the dwell, no squeeze: " + note);
-        else if (dwellAt < 0f && inZoneFor <= 0f && placeEver > HandOver.PlaceRadius)
+        else if (dwellAt < 0f && placeRest < 2f * HandOver.MouthDwell)
             SetupSkip(
                 F(
-                    $"neither the dagger nor its place ({placeEver:0.00} m) came to the host's mouth: "
+                    $"the dagger's place never rested at the host's mouth (nearest {placeEver:0.00} m, {placeRest:0.0} s on end): "
                 ) + note
             );
         else if (dwellAt < 0f)
@@ -3781,6 +3800,10 @@ internal sealed partial class SelfTestRunner
         float shortFor = 0f;
         int steps = 0;
         yield return MoveTrack(left, LowAhead(left), 0.3f);
+        // The item goes to the mouth, not the hand, and from under it (MouthTries): with the hand on the line to the mouth a
+        // Compass hung 0.1 m over it, met the host's head and rested 0.55 m off, its place in the band (#112, b66).
+        var grip = item != null ? HeldGrip.Of(rig, Script(left), item) : default;
+        float under = MouthTries.UnderFrom;
         for (
             float end = Now + MpBandBudget;
             Now < end && item != null && HeldItem() == item && !done();
@@ -3791,12 +3814,20 @@ internal sealed partial class SelfTestRunner
             bandGap = Social.SocialHands.FeedGap(item, mouth);
             // Steered by the nearer of the item and its place, as feed: the host's body can keep the item off while the
             // hand goes on (b62: the Compass caught on their head 0.9 m from the mouth, the controller at it).
-            float place = Social.SocialHands.FeedPlaceGap(item, mouth);
+            float place = bandPlace = Social.SocialHands.FeedPlaceGap(item, mouth);
             float steer = float.IsInfinity(place) ? bandGap : HandScript.BandGap(bandGap, place);
+            // Its place in the band and the item still kept off it: lower, until it comes in under their head.
+            under = MouthTries.Lower(
+                under,
+                steer > MpBandHigh || bandGap <= MpBandHigh,
+                Time.unscaledDeltaTime
+            );
             var fullHold =
                 VRInput.HeadPosition
                 + Vector3.ClampMagnitude(
-                    rig.Origin.InverseTransformPoint(mouth) - VRInput.HeadPosition,
+                    rig.Origin.InverseTransformPoint(
+                        mouth + Vector3.down * under - grip.World(rig, Script(left))
+                    ) - VRInput.HeadPosition,
                     MpFeedHold
                 );
             float speed = HandScript.BandSpeed(steer, MpBandLow, MpBandHigh);
@@ -3834,8 +3865,10 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>The nearest point of the item from the mouth at the last frame of <see cref="MpRestInBand"/> (m).</summary>
+    /// <summary>The nearest point of the item from the mouth at the last frame of <see cref="MpRestInBand"/> (m), and the
+    /// same at its place on the controller.</summary>
     float bandGap;
+    float bandPlace;
 
     /// <summary>The band just short of the mouth (m, the zone's own measure, SocialHands.FeedGap): past the zone's exit
     /// radius, not its entry, and inside the radius where a press says "closer" (MP run 17, #111).</summary>
@@ -4091,6 +4124,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m) a hand follows an item from where it lay; past it the item slid off and is not chased.</summary>
     const float GripFollow = 0.3f;
 
+    /// <summary>How much longer (s) a pickup waits for a host who has not answered: Photon gives a silent client up after
+    /// 10 s.</summary>
+    const float MpHostAway = 10f;
+
     /// <summary>The last <see cref="GrabWorld"/> missed an item that had moved past <see cref="GripNudged"/>.</summary>
     bool grabMoved;
 
@@ -4214,20 +4251,32 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return GripTo(left, 1f, 0.1f);
-        yield return Until(
-            () => HeldItem() != null && HeldItem().itemID == id,
-            3f,
-            F(
-                $"{label} not picked up ({Vector3.Distance(VRRig.Instance.Hand(left).position, at):0.00} m from the hand to where it was aimed, the item now {(world != null ? PeakXR.Interact.ItemGrabShape.Distance(world, VRRig.Instance.Hand(left).position, out _) : -1f):0.00} m from it and {(world != null ? Vector3.Distance(world.Center(), lay) : -1f):0.00} m from where it lay, stooped {headDrop:0.00} m; {GroundNote(world)}; {PeakXR.Interact.PhysicalInteraction.LastGripNote})"
-            )
-        );
+        bool Got() => HeldItem() != null && HeldItem().itemID == id;
+        float asked = Now;
+        yield return WaitFor(Got, 3f);
+        // The game hides the item until the master answers (Item.cs:590; a refusal shows it again, :601). A host whose
+        // network is away for 5 s (mp-check's back) answers that much later (b66, #145: 5.4 s, and the spool came to hand
+        // after the step had failed). An item the game never asked for stays in sight and fails at 3 s as before.
+        bool Waiting() => !Got() && (world == null || !world.gameObject.activeInHierarchy);
+        bool late = Waiting();
+        if (late)
+            yield return WaitFor(() => !Waiting(), MpHostAway);
+        if (!Got())
+            Fail(
+                F(
+                    $"{label} not picked up{(Waiting() ? F($", the host silent on it for {Now - asked:0.0} s") : "")} ({Vector3.Distance(VRRig.Instance.Hand(left).position, at):0.00} m from the hand to where it was aimed, the item now {(world != null ? PeakXR.Interact.ItemGrabShape.Distance(world, VRRig.Instance.Hand(left).position, out _) : -1f):0.00} m from it and {(world != null ? Vector3.Distance(world.Center(), lay) : -1f):0.00} m from where it lay, stooped {headDrop:0.00} m; {GroundNote(world)}; {PeakXR.Interact.PhysicalInteraction.LastGripNote})"
+                )
+            );
         headDrop = 0f;
         grabMoved = !stepOk && world != null && Vector3.Distance(world.Center(), lay) > GripNudged;
         if (!stepOk)
             yield break;
         // What was fetched, not what is held: a later failure appends this note (MP run 17: "holding TrailMix" after
         // the host had eaten it).
-        stepNote = "fetched " + label;
+        stepNote =
+            "fetched "
+            + label
+            + (late ? F($" (the host answered only after {Now - asked:0.0} s)") : "");
         HeadFrame(out var head, out var forward, out var right);
         yield return MoveTrack(left, Rest(head, forward, right).Position, 0.4f);
     }
@@ -4239,6 +4288,17 @@ internal sealed partial class SelfTestRunner
     {
         var centre = item.Center();
         var eye = VRRig.Instance.Head.position;
+        var best = SolidCollider(item);
+        if (best == null || best.bounds.extents.magnitude < 0.15f)
+            return centre;
+        var surface = best.ClosestPoint(eye);
+        var outward = eye - surface;
+        return surface + (outward.sqrMagnitude > 1e-6f ? outward.normalized * 0.02f : Vector3.zero);
+    }
+
+    /// <summary>The item's biggest solid collider, null with none on.</summary>
+    static Collider SolidCollider(Item item)
+    {
         Collider best = null;
         foreach (var col in item.GetComponentsInChildren<Collider>())
         {
@@ -4249,11 +4309,7 @@ internal sealed partial class SelfTestRunner
             )
                 best = col;
         }
-        if (best == null || best.bounds.extents.magnitude < 0.15f)
-            return centre;
-        var surface = best.ClosestPoint(eye);
-        var outward = eye - surface;
-        return surface + (outward.sqrMagnitude > 1e-6f ? outward.normalized * 0.02f : Vector3.zero);
+        return best;
     }
 
     /// <summary>The world position of <paramref name="ch"/>'s body part nearest <paramref name="world"/>.</summary>
@@ -4345,14 +4401,21 @@ internal sealed partial class SelfTestRunner
     /// half an arm from its shoulder.</summary>
     const float MpAcrossHold = 0.85f;
 
+    /// <summary>How far (m) from the mouth A's eye may stand with a blade laid across: the fist, a third of a metre to the
+    /// side and as much before the mouth, is <see cref="MpAcrossHold"/> from the eye there.</summary>
+    const float MpAcrossReach = 1f;
+
     /// <summary>Turns the holding hand so the long item lies level across A's view, from the hand to the other side, its
-    /// flat side up and under the fist (<see cref="MouthTries.Across"/>). Read off the item's own colliders in the box the hold's sweep
-    /// uses (the ritual dagger's Animator moves its blade off the prefab's pose).</summary>
-    /// <param name="half">Half the box: its length, width and thickness (m).</param>
+    /// broad side upright and under the fist (<see cref="MouthTries.Across"/>). Read in the frame of the item's own solid collider,
+    /// not the item's: the ritual dagger's idle animation leans the blade 19 degrees off its item, and the box about a
+    /// leaning blade is twice as wide and three times as thick as the blade (b66, #224: half 0.41 x 0.33 m for 0.20 x 0.10),
+    /// so the step held it 0.55 m before the mouth and 19 degrees off level.</summary>
+    /// <param name="half">Half the box as it lies: along, toward the host, and up and down (m).</param>
     void LayAcross(bool left, Item item, out Vector3 half)
     {
         half = Vector3.zero;
-        var frame = item.transform;
+        var solid = SolidCollider(item);
+        var frame = solid != null ? solid.transform : item.transform;
         if (
             !PeakXR.Interact.ItemGrabShape.ColliderBox(
                 item,
@@ -4369,8 +4432,8 @@ internal sealed partial class SelfTestRunner
             : 2;
         int a = (along + 1) % 3;
         int b = (along + 2) % 3;
-        int flat = size[a] <= size[b] ? a : b;
-        half = new Vector3(size[along], size[3 - along - flat], size[flat]);
+        int tall = size[a] >= size[b] ? a : b;
+        half = new Vector3(size[along], size[3 - along - tall], size[tall]);
         var origin = VRRig.Instance.Origin;
         Vector3 Axis(int i)
         {
@@ -4380,7 +4443,7 @@ internal sealed partial class SelfTestRunner
         }
         HeadFrame(out _, out _, out var right);
         var length = Axis(along);
-        var up = Axis(flat);
+        var up = Axis(tall);
         // From the hand to the box's middle: the long way points off the hand, and the blade hangs under the fist, which
         // keeps the drawn one, pulled toward the grip, up by the chin.
         var toMiddle = origin.InverseTransformDirection(
@@ -4887,7 +4950,7 @@ internal sealed partial class SelfTestRunner
         // After every step that fetches an item: the dropped dagger refuses a second hand and vr.423's fetch would take it (#224).
         yield return MpStep("feed-dagger-dwell", 120f, true, FeedDaggerDwell());
         yield return HostWake();
-        yield return MpStep("pal-jump", 40f, true, PalJump());
+        yield return MpStep("pal-jump", 90f, true, PalJump());
         // A timed-out step is dropped without its finally: put the head back from the crouch dip.
         if (VRSession.Active && VRInput.TestOverride != null)
             VRInput.TestOverride = applyHands;
@@ -4928,7 +4991,7 @@ internal sealed partial class SelfTestRunner
     /// a refusal, unless <paramref name="refusalSkips"/> says the refusal is the map's (no ground there): then the
     /// step SKIPs. With <paramref name="optional"/> none of that touches the verdict; it only logs. Callers test
     /// <see cref="AskFailed"/>. A non-zero <paramref name="dir"/> goes with the request as a level direction
-    /// (hang-below's lip outward), and <paramref name="item"/> as the prefab to spawn (spawn-item).
+    /// (spawn-item's side of A), and <paramref name="item"/> as the prefab to spawn (spawn-item).
     /// </summary>
     IEnumerator Ask(
         string what,
@@ -5286,7 +5349,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         yield return MpStandOff(Host());
-        // The near band's refusal comes only with the view on the spot (HandOver.NearLookDegrees).
+        // The near band's refusal comes only with the view on them (HandOver.Watches).
         LookAtPoint(HostPart(Host(), BodypartType.Head));
         Affordance.ResetGate();
         float nearMark = CueMark();
@@ -5300,7 +5363,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
         {
             failNote += F(
-                $"; the item rested {bandGap:0.00} m from the host's mouth with the trigger up"
+                $"; the item rested {bandGap:0.00} m from the host's mouth with the trigger up, its place {bandPlace:0.00} m (band {MpBandLow:0.00}-{MpBandHigh:0.00})"
             );
             yield break;
         }
@@ -6630,8 +6693,10 @@ internal sealed partial class SelfTestRunner
     /// pal-jump (CharacterMovement.StandOnPlayer :992-1022, CheckForPalJump :1024-1034): A crouches by a scripted head
     /// dip (player.locomotion's physical crouch), the host is put on A's head (<see cref="HostOntoA"/>, the game's warp
     /// RPC), and A jumps with the jump button. B's own client boosts B (JumpRpc true, checked by
-    /// tools/mp-check.sh). A feels no pressure ramp with a friend on its back: pal pressure is removed (only the boosted
-    /// player gets a thump).
+    /// tools/mp-check.sh). Up to three jumps, as two players try it: the boost needs B's own client to have felt A under it
+    /// within 0.3 s of the jump (CharacterMovement.cs:1021), and B sways on the head and loses touch now and then (b66:
+    /// 0.33 s; 14 of the 15 boosted jumps before it read 0.02 to 0.08), which A's copy of B never shows. A feels no
+    /// pressure ramp with a friend on its back: pal pressure is removed (only the boosted player gets a thump).
     /// </summary>
     IEnumerator PalJump()
     {
@@ -6648,9 +6713,12 @@ internal sealed partial class SelfTestRunner
         var hands = applyHands;
         float low = VRInput.HeadPosition.y * 0.6f;
         float drop = VRInput.HeadPosition.y - low;
+        bool dipped = true;
         VRInput.TestOverride = () =>
         {
             hands();
+            if (!dipped)
+                return;
             var p = VRInput.HeadPosition;
             p.y = low;
             VRInput.HeadPosition = p;
@@ -6663,100 +6731,116 @@ internal sealed partial class SelfTestRunner
         };
         try
         {
-            yield return WaitFor(() => c.data.isCrouching, 2f);
-            if (!c.data.isCrouching)
-            {
-                Fail("setup failed: A did not crouch");
-                yield break;
-            }
-            // B lands on A's head and slides off within about a second (MP runs 19 and 21: B 0.65 m off A at the
-            // checkpoint, so the jump 1.4 s after the warp boosted nobody). The jump goes the moment B is seen standing
-            // on A, and the warp is asked again if B slid off first.
             var host = Host();
-            bool onTop = false;
-            float mark = CueMark();
-            for (int ask = 0; ask < 2 && !onTop; ask++)
+            bool boosted = false;
+            string missed = "";
+            for (int jump = 0; jump < 3; jump++)
             {
-                yield return HostOntoA();
-                if (AskFailed)
-                    yield break;
-                float until = Now + 3f;
-                // The host's height a moment ago: its remote position steps at the network rate, so a per-frame
-                // speed reads 0 between packets while it still falls (MP run 32: the jump went 0.9 s after the warp,
-                // before B had settled on A, and boosted nobody).
-                float sampledY = host.Center.y;
-                float sampledAt = Now;
-                float onHeadFor = 0f;
-                while (Now < until && !onTop)
+                yield return WaitFor(() => c.data.isCrouching, 2f);
+                if (!c.data.isCrouching)
                 {
-                    yield return null;
-                    var flat = host.Center - c.Center;
-                    flat.y = 0f;
-                    bool still = true;
-                    if (Now - sampledAt >= 0.2f)
-                    {
-                        still = Mathf.Abs(host.Center.y - sampledY) < 0.05f;
-                        sampledY = host.Center.y;
-                        sampledAt = Now;
-                    }
-                    // On A's head and settled there (the warp drops B from 0.6 m above): B's own check needs B already
-                    // standing on the crouched A when A's jump arrives, as JumpRpc ends A's crouch
-                    // (CharacterMovement.cs:646, :1006-1013, :1021). B's centre at least 0.45 m over A's crouched head:
-                    // a B standing on the ground beside A has its centre about 0.1 m over it (MP run 16, #108: B slid
-                    // off, stood 0.56 m from A, counted as on top, and the jump 2.36 s after the warp boosted nobody).
-                    // Standing on the head puts it about 0.85 m over; the stillness check keeps out a B still falling.
-                    bool there =
-                        flat.magnitude < 0.45f
-                        && host.Center.y > c.Head.y + 0.45f
-                        && host.Center.y < c.Head.y + 1.2f;
-                    onHeadFor = there && still ? onHeadFor + Time.unscaledDeltaTime : 0f;
-                    onTop = onHeadFor >= 0.3f;
+                    Fail("setup failed: A did not crouch");
+                    yield break;
                 }
+                // B lands on A's head and slides off within about a second (MP runs 19 and 21: B 0.65 m off A at the
+                // checkpoint, so the jump 1.4 s after the warp boosted nobody). The jump goes the moment B is seen standing
+                // on A, and the warp is asked again if B slid off first.
+                bool onTop = false;
+                float mark = CueMark();
+                for (int ask = 0; ask < 2 && !onTop; ask++)
+                {
+                    yield return HostOntoA();
+                    if (AskFailed)
+                        yield break;
+                    float until = Now + 3f;
+                    // The host's height a moment ago: its remote position steps at the network rate, so a per-frame
+                    // speed reads 0 between packets while it still falls (MP run 32: the jump went 0.9 s after the warp,
+                    // before B had settled on A, and boosted nobody).
+                    float sampledY = host.Center.y;
+                    float sampledAt = Now;
+                    float onHeadFor = 0f;
+                    while (Now < until && !onTop)
+                    {
+                        yield return null;
+                        var flat = host.Center - c.Center;
+                        flat.y = 0f;
+                        bool still = true;
+                        if (Now - sampledAt >= 0.2f)
+                        {
+                            still = Mathf.Abs(host.Center.y - sampledY) < 0.05f;
+                            sampledY = host.Center.y;
+                            sampledAt = Now;
+                        }
+                        // On A's head and settled there (the warp drops B from 0.6 m above): B's own check needs B already
+                        // standing on the crouched A when A's jump arrives, as JumpRpc ends A's crouch
+                        // (CharacterMovement.cs:646, :1006-1013, :1021). B's centre at least 0.45 m over A's crouched head:
+                        // a B standing on the ground beside A has its centre about 0.1 m over it (MP run 16, #108: B slid
+                        // off, stood 0.56 m from A, counted as on top, and the jump 2.36 s after the warp boosted nobody).
+                        // Standing on the head puts it about 0.85 m over; the stillness check keeps out a B still falling.
+                        bool there =
+                            flat.magnitude < 0.45f
+                            && host.Center.y > c.Head.y + 0.45f
+                            && host.Center.y < c.Head.y + 1.2f;
+                        onHeadFor = there && still ? onHeadFor + Time.unscaledDeltaTime : 0f;
+                        onTop = onHeadFor >= 0.3f;
+                    }
+                }
+                if (!onTop)
+                {
+                    Fail("setup failed: the host never came to stand on A after two warps");
+                    yield break;
+                }
+                bool felt =
+                    !Unfelt(true, CueFeel.Progress, mark) || !Unfelt(false, CueFeel.Progress, mark);
+                if (felt)
+                {
+                    Fail(
+                        "A felt a pressure ramp with the host on its back (pal pressure is removed)"
+                    );
+                    yield break;
+                }
+                // Read before the press: the head rises with the jump, and read after it the note understated the height. The
+                // boost needs B on a crouched A within 0.3 s of the jump arriving (CharacterMovement.cs:1021); this is A's copy
+                // of that clock, and the observer logs B's own on the JumpRpc line (#108).
+                float over = host.Center.y - c.Head.y;
+                float off = FlatDistance(host.Center, c.Center);
+                string stood =
+                    host.data.lastStoodOnPlayer == c
+                        ? F($"last on A {host.data.sinceStandOnPlayer:0.00} s before")
+                        : "not on A";
+                // Jump is the dominant hand's primary (Bindings: VRAction.Jump); Script takes "left" (MP run 7 pressed the
+                // off hand's, so A never jumped and B was never boosted).
+                bool jumper = VRInput.LeftHanded;
+                Script(jumper).Primary = true;
+                yield return Wait(0.15f);
+                Script(jumper).Primary = false;
+                yield return Until(() => c.data.sinceJump < 1f, 1f, "A did not jump");
+                if (!stepOk)
+                    yield break;
+                // B's boost is the step: B's own JumpRpc(true) reaches A too and stamps sincePalJump on A's copy of B
+                // (CharacterMovement.cs:625-629, Character.cs:1281).
+                yield return WaitFor(() => host.data.sincePalJump < 1f, 1.5f);
+                boosted = host.data.sincePalJump < 1f;
+                if (boosted)
+                    break;
+                missed += F(
+                    $"; jump {jump + 1}: B {over:0.00} m over A's head and {off:0.00} m off it at the press, {stood}"
+                );
+                // Up, and down again for the next one: the jump ended the crouch.
+                dipped = false;
+                yield return Wait(1f);
+                dipped = true;
+                yield return Wait(0.3f);
             }
-            if (!onTop)
+            if (!boosted)
             {
-                Fail("setup failed: the host never came to stand on A after two warps");
+                Fail("the host was not boosted" + missed);
                 yield break;
             }
-            bool felt =
-                !Unfelt(true, CueFeel.Progress, mark) || !Unfelt(false, CueFeel.Progress, mark);
-            if (felt)
-            {
-                Fail("A felt a pressure ramp with the host on its back (pal pressure is removed)");
-                yield break;
-            }
-            // Read before the press: the head rises with the jump, and read after it the note understated the height. The
-            // boost needs B on a crouched A within 0.3 s of the jump arriving (CharacterMovement.cs:1021); this is A's copy
-            // of that clock, and the observer logs B's own on the JumpRpc line (#108).
-            float over = host.Center.y - c.Head.y;
-            float off = FlatDistance(host.Center, c.Center);
-            string stood =
-                host.data.lastStoodOnPlayer == c
-                    ? F($"last on A {host.data.sinceStandOnPlayer:0.00} s before")
-                    : "not on A";
-            // Jump is the dominant hand's primary (Bindings: VRAction.Jump); Script takes "left" (MP run 7 pressed the
-            // off hand's, so A never jumped and B was never boosted).
-            bool jumper = VRInput.LeftHanded;
-            Script(jumper).Primary = true;
-            yield return Wait(0.15f);
-            Script(jumper).Primary = false;
-            yield return Until(() => c.data.sinceJump < 1f, 1f, "A did not jump");
-            if (!stepOk)
-                yield break;
-            // B's boost is the step: B's own JumpRpc(true) reaches A too and stamps sincePalJump on A's copy of B
-            // (CharacterMovement.cs:625-629, Character.cs:1281).
-            yield return Until(
-                () => host.data.sincePalJump < 1f,
-                1.5f,
-                F(
-                    $"the host was not boosted: B {over:0.00} m over A's head and {off:0.00} m off it at the press, {stood}"
-                )
-            );
-            if (!stepOk)
-                yield break;
             yield return PeerShot("boost");
             stepNote =
-                "crouched under the host and jumped, the host was boosted; no pressure ramp on A";
+                "crouched under the host and jumped, the host was boosted; no pressure ramp on A"
+                + missed;
         }
         finally
         {

@@ -93,7 +93,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.153-spectate-single", Budget(15f), SpectateSingleStep());
         yield return Restoring("vr.157-spectate-point", Budget(15f), SpectatePointStep());
         yield return Restoring("vr.230-stoop-reach", Budget(10f), StoopReachStep());
-        yield return Restoring("vr.625-arm-on-post", Budget(16f), ArmOnPostStep());
+        yield return Restoring("vr.625-arm-on-post", Budget(30f), ArmOnPostStep());
         yield return Restoring("vr.246-walk-held-weld", Budget(15f), WalkHeldStep());
         yield return Restoring("vr.239-seated-floor-reach", Budget(10f), SeatedReachStep());
         yield return Restoring("vr.616-world-scale-auto", Budget(25f), ScaleAutoStep());
@@ -2690,6 +2690,76 @@ internal sealed partial class SelfTestRunner
         else
             stepNote = note;
         yield return WaitFor(() => c.data.isGrounded, 4f);
+        if (stepOk)
+            yield return ArmsOnWall(c, rig, left, HeldItem() == null);
+    }
+
+    /// <summary>vr.625's wall: the near face this far ahead of the eyes (m). Under 0.22 m every saved launch was pushed
+    /// off.</summary>
+    const float ArmWallAhead = 0.2f;
+
+    /// <summary>vr.625's wall: the most the mass centre goes off in <see cref="ArmWallSeconds"/> (m, level): a held body went
+    /// 0.02 m at most, a pushed one 0.14 to 0.27 m (#378).</summary>
+    const float ArmWallMost = 0.05f;
+
+    /// <summary>vr.625's wall: longer than the lean's budget lasts against an arm (5 s).</summary>
+    const float ArmWallSeconds = 8f;
+
+    /// <summary>
+    /// vr.625's second part (#378): a static wall <see cref="ArmWallAhead"/> m ahead of the eyes, and the empty hands go from
+    /// hanging to 0.45 m ahead, past its face, in one frame, as a turn swings them into a counter. The arms press on it, and
+    /// the body must stay: the bump read as an outside kick, and the arms pushed the slippery body off with the hold away.
+    /// Fails with no case when the hold was told of no push.
+    /// </summary>
+    IEnumerator ArmsOnWall(Character c, VRRig rig, bool left, bool both)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        Vector3 At(bool l, float ahead, float down) =>
+            head + forward * ahead + Vector3.down * down + (l ? -right : right) * 0.25f;
+        yield return MoveTrack(left, At(left, 0f, 0.85f), 0.4f);
+        if (both)
+            yield return MoveTrack(!left, At(!left, 0f, 0.85f), 0.4f);
+        var ahead = Flat(rig.Origin.rotation * forward);
+        var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        bodyRestore += () =>
+        {
+            if (wall != null)
+                UnityEngine.Object.Destroy(wall);
+        };
+        wall.name = "PeakXR_TestWallAhead";
+        wall.layer = LayerMask.NameToLayer("Map");
+        var face = rig.Head.position + ahead * ArmWallAhead;
+        wall.transform.SetPositionAndRotation(face + ahead * 0.15f, Quaternion.LookRotation(ahead));
+        wall.transform.localScale = new Vector3(3f, 3f, 0.3f);
+        Physics.SyncTransforms();
+        yield return Wait(1f);
+        var driver = AvatarPoseDriver.Of(c);
+        var start = RigDriver.ViewRoot(c);
+        float most = 0f,
+            push = 0f;
+        for (float until = Now + ArmWallSeconds; Now < until; )
+        {
+            SetHand(left, At(left, 0.45f, 0.35f));
+            if (both)
+                SetHand(!left, At(!left, 0.45f, 0.35f));
+            yield return null;
+            most = Mathf.Max(most, LevelOf(RigDriver.ViewRoot(c) - start));
+            push = Mathf.Max(push, driver.ArmsPush.magnitude);
+        }
+        float end = LevelOf(RigDriver.ViewRoot(c) - start);
+        UnityEngine.Object.Destroy(wall);
+        yield return MoveTrack(left, At(left, 0f, 0.85f), 0.4f);
+        if (both)
+            yield return MoveTrack(!left, At(!left, 0f, 0.85f), 0.4f);
+        string note = F(
+            $"{(both ? "both hands" : "one hand")} into a wall {ArmWallAhead:0.00} m ahead of the eyes for {ArmWallSeconds:0} s: the mass centre went {most:0.000} m off at most, {end:0.000} m at the end, the arms' push up to {push:0.0} m/s^2"
+        );
+        if (push < 0.3f)
+            Fail("no case, the wall pushed no arm: " + note);
+        else if (most > ArmWallMost)
+            Fail(F($"the arms pushed the standing body off (limit {ArmWallMost:0.00} m): ") + note);
+        else
+            stepNote += "; " + note;
     }
 
     /// <summary>The lower foot's rig height (as AvatarPatches reads the feet), NaN when a foot part is missing.</summary>

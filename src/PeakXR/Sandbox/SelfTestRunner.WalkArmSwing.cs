@@ -26,52 +26,67 @@ internal sealed partial class SelfTestRunner
     const float WalkSwingLead = 1.2f;
     const float WalkSwingRead = 2f;
 
-    /// <summary>vr.397: the most the swing may add to the view's ripple over the still walks' (m, peak to peak, each axis):
-    /// <see cref="StanceJudges.I18Lead"/>, the slack a stick walk's view has against the body's travel. And in a frame:
-    /// <see cref="StanceJudges.I1FrameStep"/>, what the view may step with nobody moving it.</summary>
+    /// <summary>vr.397: the most the view may swing against the mass centre (m, peak to peak, each axis), and an item taken
+    /// in a walk may move it over the trunk: <see cref="StanceJudges.I18Lead"/>, the slack a stick walk's view has against
+    /// the body's travel.</summary>
     const float WalkSwingMost = StanceJudges.I18Lead;
 
     /// <summary>vr.397: the least reach swing (m, peak to peak) that makes a case: half of what the game's force balance gives
     /// two arms swung together (0.033-0.071 m).</summary>
     const float WalkSwingCase = 0.015f;
 
-    /// <summary>vr.397: the most the still walks' own ripple at the swing's frequency may take off a swinging one's (m): the
-    /// two need not be in phase, so a larger floor could hide a rocking view.</summary>
-    const float WalkSwingFloor = 0.004f;
+    /// <summary>vr.397: seconds of the fifth walk before the apple is given, after the lead.</summary>
+    const float WalkTakeAfter = 0.8f;
+
+    /// <summary>vr.397: seconds after the apple is in hand that count for the equip: its snaps and the weld take four physics
+    /// steps (CharacterItems.cs:599-636); later the arms settle by pulling on the trunk, as a swing does.</summary>
+    const float WalkTakeRead = 0.2f;
+
+    /// <summary>vr.397: how far ahead the hands go as the apple is given, and how far up (real m).</summary>
+    const float WalkTakeReach = 0.45f;
+    const float WalkTakeRise = 0.4f;
 
     const float WalkLaneLength = 16f;
 
-    /// <summary>One walk's reads: the view, the mass centre the body moves by, the trunk without the arms, and the two's
-    /// difference.</summary>
+    /// <summary>One walk's reads: the view as drawn, the view against the mass centre the body moves by, that mass centre,
+    /// the trunk without the arms, and the two's difference.</summary>
     sealed class SwingWalk
     {
         public string Name;
         public float Left;
         public float Right;
+        public WalkRipple Seen;
         public WalkRipple View;
         public WalkRipple Centre;
         public WalkRipple Trunk;
         public WalkRipple Reach;
         public bool Grounded = true;
 
+        /// <summary>The walk an apple is taken in, and how far the view then left its place over the trunk.</summary>
+        public bool Takes;
+        public bool Taken;
+        public float ReachJump;
+        public (float Before, float After) Lurch;
+
         public string Note() =>
             F(
-                $"{Name}: {View.Speed:0.00} m/s, the view's ripple {View.Along:0.0000} m along and {View.Across:0.0000} m across (at the swing's {View.SwingAlong:0.0000} and {View.SwingAcross:0.0000}), {View.FrameStep:0.0000} m in a frame; at the swing's, along: mass centre {Centre.SwingAlong:0.0000} m, trunk {Trunk.SwingAlong:0.0000} m, reach {Reach.SwingAlong:0.0000} m{(Grounded ? "" : "; LEFT THE GROUND")}"
+                $"{Name}: {Centre.Speed:0.00} m/s; at the swing's, along: the view {View.SwingAlong:0.0000} m against the mass centre ({View.SwingAcross:0.0000} across), mass centre {Centre.SwingAlong:0.0000} m, trunk {Trunk.SwingAlong:0.0000} m, reach {Reach.SwingAlong:0.0000} m; the view as drawn {Seen.SwingAlong:0.0000} m, its whole ripple {Seen.Along:0.0000} m along and {Seen.Across:0.0000} m across, {Seen.FrameStep:0.0000} m in a frame{(Grounded ? "" : "; LEFT THE GROUND")}"
             );
     }
 
     /// <summary>
     /// <c>vr.397-walk-arm-swing</c>: on a level test lane (3 by <see cref="WalkLaneLength"/> m, built over the ground), four
-    /// stick walks from the same spot, the head still: hands hanging, swung in opposite phases, swung together, and hanging
-    /// again. Over <see cref="WalkSwingRead"/> s of each, read at the end of every rendered frame, the view's track less its
-    /// straight line at a constant speed (Core <see cref="WalkRipple"/>). Each swinging walk may add at most
-    /// <see cref="WalkSwingMost"/> at the swing's frequency, along the walk (the speed's ripple) and across it, and
-    /// <see cref="StanceJudges.I1FrameStep"/> to the step in a frame (all but the top twentieth, which hitches make), over the larger of the two still walks, whose
-    /// own part at that frequency counts for at most <see cref="WalkSwingFloor"/>. The
-    /// swing is read at its own frequency, as a stride is at another; the whole ripple is printed beside it. The note's mass
-    /// centre and trunk say which of the two the swing moves: the game answers an arm's pull on the trunk
-    /// (Bodypart.cs:193-205), so in a walk the mass centre should keep its course. Fails with no case when the swing together
-    /// moved the reach under <see cref="WalkSwingCase"/>. The arm-swing sprint is off: it would change the speed.
+    /// stick walks from the same spot, the head still. Three over <see cref="WalkSwingRead"/> s each, read at the end of every
+    /// rendered frame: hands hanging, swung in opposite phases and swung together. Judged is what the mod adds: the view, less
+    /// the follow's lag, against the mass centre, which keeps its course while the trunk swings (0.061-0.067 m in the first
+    /// runs). At the swing's frequency (Core <see cref="WalkRipple"/>) it may move at most <see cref="WalkSwingMost"/> along
+    /// the walk and across it. What the mass centre itself does is the game's, printed with the view as drawn. That view read, with
+    /// the hands still, 0.001 to 0.025 m at that frequency and 0.007 m a frame, the walk's own ripple and a lag that
+    /// follows the frame time. Fails with no case when the swing together moved the reach under <see cref="WalkSwingCase"/>.
+    /// In the fourth walk the hands hang, then go <see cref="WalkTakeReach"/> m ahead at once as an apple is given, so the
+    /// equip carries arms that have not come yet (hanging ones moved the reach 0.004 to 0.010 m): the view's place over the trunk may leave its own noise by at
+    /// most <see cref="WalkSwingMost"/> within <see cref="WalkTakeRead"/> s of the apple in hand. The equip puts the arms on their animation with no pull on the trunk, so the mass
+    /// centre jumps, and a view that rides it lurches. The arm-swing sprint is off: it would change the speed.
     /// </summary>
     IEnumerator WalkArmSwingStep()
     {
@@ -111,7 +126,7 @@ internal sealed partial class SelfTestRunner
                 Left = 1f,
                 Right = 1f,
             },
-            new SwingWalk { Name = "hands still again" },
+            new SwingWalk { Name = "an apple taken", Takes = true },
         };
         foreach (var walk in walks)
             yield return SwingWalkOnce(c, rig, start, ahead, walk);
@@ -120,8 +135,9 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         foreach (var walk in walks)
         {
-            notes.Add(walk.Note());
-            if (!walk.Grounded || !(walk.View.Speed >= 1f))
+            if (!walk.Takes)
+                notes.Add(walk.Note());
+            if (!walk.Grounded || !(walk.Centre.Speed >= 1f))
                 fails.Add(walk.Name + ": no steady walk on the lane");
         }
         if (!(walks[2].Reach.SwingAlong >= WalkSwingCase))
@@ -130,37 +146,30 @@ internal sealed partial class SelfTestRunner
                     $"no swing case: two arms swung together moved the reach {walks[2].Reach.SwingAlong:0.000} m, under {WalkSwingCase:0.000} m"
                 )
             );
-        float along = Mathf.Min(
-            Mathf.Max(walks[0].View.SwingAlong, walks[3].View.SwingAlong),
-            WalkSwingFloor
-        );
-        float across = Mathf.Min(
-            Mathf.Max(walks[0].View.SwingAcross, walks[3].View.SwingAcross),
-            WalkSwingFloor
-        );
-        float frame = Mathf.Max(walks[0].View.FrameStep, walks[3].View.FrameStep);
-        foreach (var walk in new[] { walks[1], walks[2] })
+        foreach (var walk in walks)
         {
-            float addAlong = walk.View.SwingAlong - along;
-            float addAcross = walk.View.SwingAcross - across;
-            float addFrame = walk.View.FrameStep - frame;
-            string added = F(
-                $"{walk.Name} adds {addAlong:0.0000} m along, {addAcross:0.0000} m across and {addFrame:0.0000} m in a frame to the still walks' {along:0.0000}, {across:0.0000} and {frame:0.0000}"
-            );
             if (
-                addAlong <= WalkSwingMost
-                && addAcross <= WalkSwingMost
-                && addFrame <= StanceJudges.I1FrameStep
+                !walk.Takes
+                && !(
+                    walk.View.SwingAlong <= WalkSwingMost && walk.View.SwingAcross <= WalkSwingMost
+                )
             )
-                notes.Add(added);
-            else
                 fails.Add(
-                    added
-                        + F(
-                            $" (limit {WalkSwingMost:0.000} m each way, {StanceJudges.I1FrameStep:0.0000} m in a frame)"
-                        )
+                    F(
+                        $"{walk.Name}: the view swings {walk.View.SwingAlong:0.0000} m along and {walk.View.SwingAcross:0.0000} m across against the mass centre (limit {WalkSwingMost:0.000} m each way)"
+                    )
                 );
         }
+        var take = walks[3];
+        float lurch = take.Lurch.After - take.Lurch.Before;
+        string taken = F(
+            $"{take.Name} in the walk: the reach moved {take.ReachJump:0.000} m; the view left its place over the trunk by {take.Lurch.After:0.0000} m, {take.Lurch.Before:0.0000} m before it"
+        );
+        notes.Add(taken);
+        if (!take.Taken || !(take.ReachJump >= WalkSwingCase))
+            fails.Add(F($"no item case (in hand {take.Taken}): ") + taken);
+        else if (!(lurch <= WalkSwingMost))
+            fails.Add(taken + F($" (limit {WalkSwingMost:0.000} m more)"));
         Plugin.Log.LogInfo("[selftest] vr.397 " + string.Join(" | ", notes));
         if (fails.Count > 0)
             Fail(string.Join("; ", fails) + " | " + string.Join(" | ", notes));
@@ -196,21 +205,28 @@ internal sealed partial class SelfTestRunner
 
         bool stick = !VRInput.LeftHanded;
         var times = new List<float>(512);
+        var seen = new List<NVector2>(512);
         var view = new List<NVector2>(512);
         var centre = new List<NVector2>(512);
         var trunk = new List<NVector2>(512);
         var reaches = new List<NVector2>(512);
+        var over = new List<NVector2>(512);
         var end = new WaitForEndOfFrame();
+        float takeAt = walk.Takes ? WalkSwingLead + WalkTakeAfter : float.PositiveInfinity;
+        float until = WalkSwingLead + WalkSwingRead + (walk.Takes ? WalkTakeAfter : 0f);
+        var reach0 = Vector3.zero;
+        bool asked = false;
+        float tookAt = float.PositiveInfinity;
         float t0 = Time.unscaledTime;
         Script(stick).Stick = new Vector2(0f, 1f);
-        while (Time.unscaledTime - t0 < WalkSwingLead + WalkSwingRead)
+        while (Time.unscaledTime - t0 < until)
         {
             float t = Time.unscaledTime - t0;
             PlaceHands(
                 Swung(WalkSwingReach * Mathf.Sin(2f * Mathf.PI * WalkSwingHertz * t)),
                 Vector3.zero,
                 Quaternion.identity,
-                Vector3.zero
+                t < takeAt ? Vector3.zero : level * new Vector3(0f, WalkTakeRise, WalkTakeReach)
             );
             yield return end;
             if (t >= WalkSwingLead)
@@ -218,22 +234,46 @@ internal sealed partial class SelfTestRunner
                 var root = RigDriver.ViewRoot(c);
                 var reach = RigDriver.ViewReach(c);
                 times.Add(t);
-                view.Add(Level2(rig.Head.position));
+                seen.Add(Level2(rig.Head.position));
+                // Where the view is going: the follow's lag changes with the frame time and with the equip's halt.
+                var goal = rig.Head.position + RigDriver.LastViewStep.LagOut;
+                // On the walk's line, so its axes are the walk's.
+                view.Add(Level2(ahead * t + goal - root));
                 centre.Add(Level2(root));
                 trunk.Add(Level2(root - reach));
-                // On the walk's line, so its axes are the walk's.
                 reaches.Add(Level2(ahead * t + reach));
+                if (c.data.currentItem != null && float.IsPositiveInfinity(tookAt))
+                    tookAt = t;
+                bool counts = t < tookAt + WalkTakeRead;
+                if (counts)
+                    over.Add(Level2(goal - (root - reach)));
+                if (t < takeAt)
+                    reach0 = reach;
+                else if (counts)
+                    walk.ReachJump = Mathf.Max(walk.ReachJump, LevelOf(reach - reach0));
                 walk.Grounded &= c.data.isGrounded || c.data.sinceGrounded < HoldGate.GroundGrace;
+            }
+            if (t >= takeAt && !asked)
+            {
+                asked = true;
+                if (!SandboxActions.GiveItem(FindItem(SandboxActions.Items, AppleFragment), false))
+                    break;
             }
             yield return null;
         }
         Script(stick).Stick = Vector2.zero;
+        walk.Taken = c.data.currentItem != null;
+        if (walk.Takes)
+            walk.Lurch = WalkRipple.Lurch(times, over, takeAt);
+        walk.Seen = WalkRipple.Read(times, seen, WalkSwingHertz);
         walk.View = WalkRipple.Read(times, view, WalkSwingHertz);
         walk.Centre = WalkRipple.Read(times, centre, WalkSwingHertz);
         walk.Trunk = WalkRipple.Read(times, trunk, WalkSwingHertz);
         walk.Reach = WalkRipple.Read(times, reaches, WalkSwingHertz);
         yield return TcHandsTo(Swung(0f), 0.3f);
         yield return Wait(0.5f);
+        if (walk.Taken)
+            yield return DropHeld();
     }
 
     /// <summary>A level Map-layer lane over <paramref name="feet"/>, removed after the step: the beach has no level 9 m. The

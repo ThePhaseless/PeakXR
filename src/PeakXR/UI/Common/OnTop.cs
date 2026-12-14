@@ -18,23 +18,48 @@ namespace PeakXR.UI.Common;
 /// </summary>
 internal sealed class OnTop : MonoBehaviour, IMaterialModifier
 {
-    private static readonly Dictionary<Material, Material> Clones = new();
+    private static readonly Dictionary<(Material, CompareFunction), Material> Clones = new();
     private static readonly List<Graphic> Scratch = new();
 
     private Graphic graphic;
     private bool on,
-        wall;
+        wall,
+        covered;
+
+    /// <summary>Why a graphic's depth test is set.</summary>
+    private enum Reason
+    {
+        HandUi,
+        Wall,
+        Covered,
+    }
+
+    /// <summary>The depth test this graphic draws with, null for its material's own. An open guidebook in front wins: its
+    /// pages write depth, so the test lets them hide exactly what is behind them.</summary>
+    private CompareFunction? Test =>
+        covered ? CompareFunction.LessEqual
+        : on || wall ? CompareFunction.Always
+        : null;
 
     /// <summary>Turns drawing on top on or off for every graphic under <paramref name="root"/>, inactive ones
     /// included. Call again after the game adds children (a new feed row).</summary>
-    public static void Set(Transform root, bool onTop) => Mark(root, onTop, wall: false);
+    public static void Set(Transform root, bool onTop)
+    {
+        Mark(root, onTop, Reason.HandUi);
+        // Off means back to the game, which gets no depth test of ours either.
+        if (!onTop)
+            Cover(root, false);
+        // Graphics added behind the open guidebook join the rest there.
+        else if (root != null && root.TryGetComponent<OnTop>(out var box) && box.covered)
+            Mark(root, true, Reason.Covered);
+    }
 
     /// <summary>Like <see cref="Set"/>, for a whole panel held in front of rock nearer than the comfort floor
     /// (<see cref="PanelMath.FitBeforeWall"/>). A flag of its own, so clearing it never puts hand UI inside that
     /// panel (the wrist box under the HUD) back to depth tested.</summary>
-    public static void SetWall(Transform root, bool onTop) => Mark(root, onTop, wall: true);
+    public static void SetWall(Transform root, bool onTop) => Mark(root, onTop, Reason.Wall);
 
-    private static void Mark(Transform root, bool onTop, bool wall)
+    private static void Mark(Transform root, bool onTop, Reason reason)
     {
         if (root == null)
             return;
@@ -51,12 +76,14 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
                 m = g.gameObject.AddComponent<OnTop>();
             }
             m.graphic = g;
-            bool was = m.on || m.wall;
-            if (wall)
+            var was = m.Test;
+            if (reason == Reason.Wall)
                 m.wall = onTop;
+            else if (reason == Reason.Covered)
+                m.covered = onTop;
             else
                 m.on = onTop;
-            if (was != (m.on || m.wall))
+            if (was != m.Test)
                 g.SetMaterialDirty();
         }
         Scratch.Clear();
@@ -71,9 +98,10 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
         canvas.sortingOrder = DrawOrder.HandUi;
     }
 
-    /// <summary>Sorts <paramref name="box"/>'s canvas for its place <paramref name="at"/> this frame: as hand UI, or
-    /// under the page a hand holds in front of it (<see cref="HeldPage"/>).</summary>
-    public static void SortAt(Component box, Vector3 at)
+    /// <summary>Lets the page a hand holds up cover <paramref name="box"/>, posed <paramref name="at"/> and reaching
+    /// <paramref name="halfWidth"/> metres to either side (<see cref="HeldPage"/>): under a canvas page it sorts, behind
+    /// the open guidebook it takes the depth test. With nothing in front it is hand UI. Call it each frame.</summary>
+    public static void CoverAt(Component box, Vector3 at, float halfWidth)
     {
         if (box == null || !box.TryGetComponent<Canvas>(out var canvas))
             return;
@@ -84,6 +112,25 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
                 : DrawOrder.HandUi;
         if (canvas.sortingOrder != order)
             canvas.sortingOrder = order;
+        Cover(box.transform, HeldPage.BookMayHide(at, halfWidth));
+    }
+
+    /// <summary>The box carries a modifier of its own, with no graphic, that remembers its state: the graphics are walked
+    /// only on a change.</summary>
+    private static void Cover(Transform root, bool covered)
+    {
+        if (root == null)
+            return;
+        if (!root.TryGetComponent<OnTop>(out var box))
+        {
+            if (!covered)
+                return;
+            box = root.gameObject.AddComponent<OnTop>();
+        }
+        if (box.covered == covered)
+            return;
+        Mark(root, covered, Reason.Covered);
+        box.covered = covered;
     }
 
     /// <summary>Destroys every clone (VR stopped); graphics still on top build fresh ones on their next rebuild.</summary>
@@ -98,10 +145,10 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
     // Mask stencil materials are rebuilt per open, so their clones go once the stencil material is destroyed.
     private static void PruneClones()
     {
-        List<Material> dead = null;
+        List<(Material, CompareFunction)> dead = null;
         foreach (var pair in Clones)
-            if (pair.Key == null)
-                (dead ??= new List<Material>()).Add(pair.Key);
+            if (pair.Key.Item1 == null)
+                (dead ??= new List<(Material, CompareFunction)>()).Add(pair.Key);
         if (dead == null)
             return;
         foreach (var key in dead)
@@ -142,20 +189,21 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
 
     public Material GetModifiedMaterial(Material baseMaterial)
     {
-        if (!(on || wall) || baseMaterial == null)
+        if (Test is not { } test || baseMaterial == null)
             return baseMaterial;
-        if (!Clones.TryGetValue(baseMaterial, out var clone) || clone == null)
+        var key = (baseMaterial, test);
+        if (!Clones.TryGetValue(key, out var clone) || clone == null)
         {
-            clone = new Material(baseMaterial) { name = baseMaterial.name + " (PeakXR on top)" };
-            clone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
-            Clones[baseMaterial] = clone;
+            clone = new Material(baseMaterial) { name = $"{baseMaterial.name} (PeakXR {test})" };
+            clone.SetInt("unity_GUIZTestMode", (int)test);
+            Clones[key] = clone;
         }
         return clone;
     }
 
     private void OnDestroy()
     {
-        if ((on || wall) && graphic != null)
+        if (Test != null && graphic != null)
             graphic.SetMaterialDirty();
     }
 }

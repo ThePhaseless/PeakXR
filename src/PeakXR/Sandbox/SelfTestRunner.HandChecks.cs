@@ -505,7 +505,7 @@ internal sealed partial class SelfTestRunner
         var info = new ItemHoldInfo();
         bool bookLeft = HandBook.BookInLeftHand();
         bool grips = info.Bind(guidebook) && info.IsBook;
-        yield return GuidebookEdgeMedian(guidebook, info, bookLeft);
+        yield return GuidebookEdgeMedian(guidebook, bookLeft);
         float gap = guidebookPoseGap;
         if (!(gap <= 0.05f))
         {
@@ -556,18 +556,39 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        // Again with the eyes on the page, as it is read: looking at the hand, the step missed the glove over it (#377).
+        yield return LookAtGuidebookPage(guidebook, exact: true);
+        yield return Wait(0.3f);
+        var hiddenWhy = PagesHidden(
+            guidebook,
+            "the chin, looking at the page (vr.587)",
+            out var pages
+        );
+        yield return ShotAt("vr-587-page", guidebook.bookTransform.position);
+        if (hiddenWhy != null)
+        {
+            Fail(hiddenWhy);
+            yield break;
+        }
+        yield return WristBehindBook(guidebook, !left);
+        if (!stepOk)
+            yield break;
+        // The look went to the page for the shot: back to the hand, as the first read had it.
+        LookAtHand(left);
+        yield return GlanceSettled(1f);
+        yield return Wait(0.3f);
         HeadFrame(out _, out _, out var right);
         var to = Script(left).Position + right * (left ? -0.3f : 0.3f);
         yield return MoveTrack(left, to, 0.2f);
         yield return Wait(0.3f);
         // Read in the same phase as before the move (each frame's end, medians): under option B the book keeps its
         // centre 0.25 m from the eyes, so it travels as far as its pose does, not as far as the hand.
-        yield return GuidebookEdgeMedian(guidebook, info, bookLeft);
+        yield return GuidebookEdgeMedian(guidebook, bookLeft);
         float after = guidebookPoseGap;
         float shifted = Vector3.Distance(guidebookAt, at);
         float poseTravel = Vector3.Distance(guidebookWant, wantAt);
         var note = F(
-            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} real m from the eyes (rig x{VRRig.Instance.Scale:0.000}) at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}; after a 0.3 m hand move {after:0.000} m from the new pose (median of {GuidebookFrames} frames), moved {shifted:0.000} m against the pose's own {poseTravel:0.000} m (PoseGuidebook, HandBook.GuidebookTarget)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} real m from the eyes (rig x{VRRig.Instance.Scale:0.000}) at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}{pages}; after a 0.3 m hand move {after:0.000} m from the new pose (median of {GuidebookFrames} frames), moved {shifted:0.000} m against the pose's own {poseTravel:0.000} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
         if (
             !(after <= GuidebookOnPose)
@@ -600,6 +621,12 @@ internal sealed partial class SelfTestRunner
                 )
             );
         else
-            stepNote = F($"{note}; closed by a {Now - squeeze:0.00} s squeeze");
+        {
+            yield return Frames(2);
+            if (WristBarOn(!left) && !UI.Common.OnTop.AllOnTop(UI.World.HudSplit.WristRoot))
+                Fail("the wrist bar is still depth tested with the book closed");
+            else
+                stepNote = F($"{note}{wristNote}; closed by a {Now - squeeze:0.00} s squeeze");
+        }
     }
 }

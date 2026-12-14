@@ -470,14 +470,13 @@ internal sealed class SlotGhosts : MonoBehaviour
         pageOccludes = PageOccluder();
     }
 
-    /// <summary>Adds the boarding card or passport page a hand holds up (<see cref="HeldPage"/>): its middle line, half
-    /// its height thick. It is a canvas, no item, so the cells behind it drew over its text (#371).</summary>
+    /// <summary>Adds the page a hand holds up (<see cref="HeldPage"/>): its middle line, half its height thick. The card
+    /// and the passport are canvases, no items, and the open guidebook is drawn away from the item whose bounds
+    /// <see cref="HeldItemOccluder"/> reads, so the cells behind them drew over the text (#371, #375).</summary>
     private bool PageOccluder()
     {
-        var page = HeldPage.Rect;
-        if (page == null)
+        if (!HeldPage.TryCorners(pageCorners))
             return false;
-        page.GetWorldCorners(pageCorners);
         var left = (pageCorners[0] + pageCorners[1]) * 0.5f;
         var right = (pageCorners[3] + pageCorners[2]) * 0.5f;
         float half = (pageCorners[1] - pageCorners[0]).magnitude * 0.5f;

@@ -222,12 +222,8 @@ public static class MpRequest
     public const string StandOn = "stand-on";
 
     /// <summary>Warp B to the request's point (the game's WarpPlayerRPC on B's own view, which counts only from the
-    /// master): onto open level ground before a feed (#119). A sends the warp itself when it hosts.</summary>
+    /// master): onto open level ground before a feed (#119), onto the face below A's lip (#95). A sends the warp itself when it hosts.</summary>
     public const string StandAt = "stand-at";
-
-    /// <summary>Warp B onto the ground below and ahead of A's look, under a ledge A stands on (the game's
-    /// WarpPlayerRPC), for the reach-out over a ledge.</summary>
-    public const string HangBelow = "hang-below";
 
     /// <summary>Warp A's character to the request's point (the game's WarpPlayerRPC on A's view): only the master may
     /// send it (Character.cs:1867-1876), and a warp A makes locally leaves B's copy of A behind, so B, hosting, sends it
@@ -282,7 +278,6 @@ public static class MpRequest
                 or Wake
                 or StandOn
                 or StandAt
-                or HangBelow
                 or WarpRemote
                 or StartClimb
                 or WearPack
@@ -336,8 +331,7 @@ public static class MpRequest
     public static string Line(int id, string what, double t) =>
         new JsonLine().Num("id", id).Str("do", what).Num("t", t).ToString();
 
-    /// <summary>A request with a level direction (x, z): hang-below takes the lip's outward direction A measured, as
-    /// A's look can be off it (MP run 14, #95).</summary>
+    /// <summary>A request with a level direction (x, z).</summary>
     public static string Line(int id, string what, double t, double dirX, double dirZ) =>
         new JsonLine()
             .Num("id", id)
@@ -347,8 +341,7 @@ public static class MpRequest
             .Num("dz", dirZ)
             .ToString();
 
-    /// <summary>A request with a level direction and a world point: hang-below takes the lip's ground point A measured,
-    /// so B searches from the lip rather than from where it sees A (MP run 16, #95).</summary>
+    /// <summary>A request with a level direction and a world point (stand-at's and warp-remote's place).</summary>
     public static string Line(
         int id,
         string what,

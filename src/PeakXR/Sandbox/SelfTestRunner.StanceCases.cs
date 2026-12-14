@@ -1706,6 +1706,12 @@ internal sealed partial class SelfTestRunner
     /// hand, or a hold with no controller-held pose, cannot pass with nothing counted.</summary>
     const int WalkTurnGaps = 3;
 
+    /// <summary>vr.311-twist-item: the most the drawn eyes stand off the view (m, level), to either side. What the tilt cap
+    /// leaves of the swing is 0.082 to 0.086 m, read with no debt, with the item and without. The stance leaves up to 0.024 m
+    /// of debt unpaid under its start, and it adds in part: the first turn left, always with 0.024 m, reads 0.091 to 0.098 m,
+    /// the turns after it 0.068 to 0.086 m. The item's hand makes no difference.</summary>
+    const float TwistItemMost = 0.105f;
+
     /// <summary><c>vr.311-twist-item</c>: the twist's lean under a held item's stoop, where the swing is past the tilt
     /// cap: the cap holds the spine at <c>BodyLean.TwistTiltMost</c> and leaves more of the swing than with empty hands
     /// (0.074 and 0.083 m at 12 degrees, accepted on #183). Needs the twist at the limit, or the eyes pass on a body
@@ -1718,7 +1724,7 @@ internal sealed partial class SelfTestRunner
         float lean = driver != null ? driver.LeanDegrees : float.NaN;
         StanceJudges.Judge(
             "vr.311-twist-item",
-            eyes <= 0.09f
+            eyes <= TwistItemMost
                 // To the side asked, at the limit and not past it.
                 && side * twist >= BodyTurn.TwistLimit - 1f
                 && side * twist <= BodyTurn.TwistLimit + 1f
@@ -1727,7 +1733,7 @@ internal sealed partial class SelfTestRunner
                 $"{(side > 0f ? "right" : "left")}: the drawn eyes {eyes:0.000} m off the view at a {twist:0.0} deg twist with an item, lean {lean:0.0} deg"
             ),
             F(
-                $"0.09 m, a twist of {BodyTurn.TwistLimit:0} ± 1 deg to that side, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
+                $"{TwistItemMost:0.000} m, a twist of {BodyTurn.TwistLimit:0} ± 1 deg to that side, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
             ),
             fails,
             notes

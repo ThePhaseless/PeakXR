@@ -296,6 +296,11 @@ public sealed class HandOver
     /// pressed in the zone does. It still rings, and a friend who cannot take it is still refused on the dwell.</summary>
     public bool SqueezeOnly;
 
+    /// <summary>The <see cref="Dwell"/> uses the item only with the view on them (<see cref="Watches"/>):
+    /// food at a friend's mouth (#372, a drink pressed on them, chest to chest, fed them while the player looked away).
+    /// Once it has applied, a glance aside ends nothing; a trigger and a refusal need no look.</summary>
+    public bool DwellNeedsLook;
+
     /// <summary>Food rests this long at a friend's mouth before it feeds (issue #14: the squeeze it needed was the
     /// hard part).</summary>
     public const float MouthDwell = 0.3f;
@@ -335,8 +340,28 @@ public sealed class HandOver
     /// <summary>A visit to the near band ends only this far (m) past it: a wobble over its edge refuses nothing twice.</summary>
     public const float NearExitMargin = 0.05f;
 
-    /// <summary>The near band's refusal comes with the view at most this far (degrees) off the spot.</summary>
+    /// <summary>The near band's refusal, and a dwell that needs the look (<see cref="DwellNeedsLook"/>), come with the view
+    /// at most this far (degrees) off the spot, or off their face.</summary>
     public const float NearLookDegrees = 45f;
+
+    /// <summary>The view is on a friend: on the <paramref name="spot"/> the item goes to, or on their
+    /// <paramref name="face"/>. The mouth's spot is the head bone, at the chin, 0.34 m under a level look: with the eye
+    /// 0.42 m from it (b66) that is 54 degrees off a player who looks their friend in the eyes.</summary>
+    public static bool Watches(
+        System.Numerics.Vector3 eye,
+        System.Numerics.Vector3 forward,
+        System.Numerics.Vector3 spot,
+        System.Numerics.Vector3 face
+    ) => Math.Min(Off(forward, spot - eye), Off(forward, face - eye)) <= NearLookDegrees;
+
+    private static float Off(System.Numerics.Vector3 a, System.Numerics.Vector3 b) =>
+        MathF.Acos(
+            Math.Clamp(
+                System.Numerics.Vector3.Dot(a, b) / Math.Max(a.Length() * b.Length(), 1e-6f),
+                -1f,
+                1f
+            )
+        ) * (180f / MathF.PI);
 
     /// <summary>A friend's body holds the item off the spot its controller has reached: it cannot get closer, and
     /// letting go would only snap it inside them (#116, #119), so it counts as there (#112: a Frisbee 0.24 m off on a
@@ -370,7 +395,7 @@ public sealed class HandOver
     /// trigger does not read it.</param>
     /// <param name="nearGap">The item from the nearest friend's mouth or chest (m): out of the zone, within
     /// <see cref="NearPlaceRadius"/> it is just short of it (<see cref="NearStep"/>).</param>
-    /// <param name="looking">The view is on the spot (<see cref="NearLookDegrees"/>).</param>
+    /// <param name="looking">The view is on them (<see cref="Watches"/>).</param>
     public HandOverState Update(
         bool inZone,
         bool trigger,
@@ -400,7 +425,12 @@ public sealed class HandOver
         nearFor = 0f;
         var state = Step(trigger, usable);
         if (Dwell > 0f && state is HandOverState.None or HandOverState.Hint)
-            state = DwellStep(usable, state, dt, still && placeGap <= PlaceRadius);
+            state = DwellStep(
+                usable,
+                state,
+                dt,
+                still && placeGap <= PlaceRadius && (looking || !usable || !DwellNeedsLook)
+            );
         applying = state == HandOverState.Apply;
         nearRefused |= state == HandOverState.Refuse;
         return state;

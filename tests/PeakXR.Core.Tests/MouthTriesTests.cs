@@ -93,6 +93,22 @@ public class MouthTriesTests
         Assert.True(Math.Abs(t.Height) < HandOver.PlaceRadius);
     }
 
+    [Fact]
+    public void EveryTry_AimsWhereACompassGetsIn()
+    {
+        // #112, b66: 0.23 and 0.26 m from the mouth after three tries, two of which the head's ball shuts.
+        const float Compass = 0.17f;
+        Assert.True(NearestGap(0f, Compass) > HandOver.PlaceRadius);
+        Assert.True(NearestGap(0.12f, Compass) > HandOver.PlaceRadius);
+        for (var t = new MouthTries(); ; Run(t, 0.9f, 0.6f, MouthTries.BackFor + 2f * Dt))
+        {
+            Assert.True(NearestGap(t.Height, Compass) < HandOver.PlaceRadius - 0.03f);
+            if (t.Last)
+                break;
+            t.GiveUp();
+        }
+    }
+
     /// <summary>The food of feed-fetch-front with its place past the friend, lowered frame by frame until it is in the
     /// zone; how far under the mouth that took, or null when it never came.</summary>
     static float? LoweredInto(float radius)
@@ -126,10 +142,14 @@ public class MouthTriesTests
         Assert.Equal(MouthTries.UnderMost, MouthTries.Lower(0.2f, false, 60f));
     }
 
-    // The ritual dagger in the hand, by its collider box in the item frame and its grip from the vr.504 runs
-    // (ItemMirrorRulesTests): half length, thickness and width, and the grip from the box's middle.
-    static readonly Vector3 Half = new(0.72f, 0.19f, 0.22f);
-    static readonly Vector3 Grip = new(-0.14f, 0.18f, 0.05f);
+    // The ritual dagger's blade as its idle animation holds it, in the blade's own frame (RitualDagger's
+    // StoneDagger/Blade mesh and the RitualDaggerIdle clip, resources.assets): half length, width and thickness, and the
+    // grip from the blade's middle, as LayAcross lays it: broad side upright, the fist to the side and above.
+    static readonly Vector3 Half = new(0.718f, 0.197f, 0.104f);
+    static readonly Vector3 Grip = new(0.33f, 0.157f, 0.006f);
+
+    // The same blade boxed along the item's axes, 19 degrees off it: what the step read in b66.
+    static readonly Vector3 LeaningHalf = new(0.725f, 0.328f, 0.409f);
 
     /// <summary>The friend's colliders about the mouth's spot, A toward +Z: head, chest, waist and hanging upper arms (the
     /// Character prefab's RigColliders).</summary>
@@ -210,9 +230,22 @@ public class MouthTriesTests
                 t.GiveUp();
                 Run(t, 0.9f, 0.9f, MouthTries.BackFor + 2f * Dt);
             }
-            // With room for a swaying friend.
-            Assert.True(best < HandOver.PlaceRadius - 0.02f, $"{best} m at {yaw} deg");
+            // With room for a swaying friend and an item that lags its hand by up to 0.1 m beside a body (b66).
+            Assert.True(best < HandOver.PlaceRadius - 0.09f, $"{best} m at {yaw} deg");
         }
+    }
+
+    [Fact]
+    public void TheBoxAboutALeaningBlade_HoldsItTooFarOff()
+    {
+        // #224, b66: 0.55 m before the mouth and 0.38 m under it in five rounds; the blade's own box goes much nearer.
+        MouthTries.Across(LeaningHalf.Z, LeaningHalf.Y, 0.75f, out float ahead, out float under);
+        Assert.InRange(ahead, 0.5f, 0.6f);
+        Assert.InRange(under, 0.33f, 0.43f);
+        float near = MouthTries.Across(Half.Z, Half.Y, 0.75f, out ahead, out under);
+        Assert.InRange(near, 0f, HandOver.PlaceRadius - 0.02f);
+        Assert.True(ahead < 0.4f);
+        Assert.True(under < 0.3f);
     }
 
     [Fact]

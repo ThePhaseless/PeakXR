@@ -700,7 +700,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.420-reach-out-ledge (the issue's pose): A stands at a lip over a 2.3-4 m steep drop, the host warped
-    /// onto the face below (<see cref="MpRequest.HangBelow"/>) and climbing (<see cref="MpRequest.StartClimb"/>), so
+    /// onto the face below (<see cref="HostTo"/>, so with either side hosting) and climbing (<see cref="MpRequest.StartClimb"/>), so
     /// helpable (TargetCanBeHelped: climbing below, CharacterGrabbing.cs:304). A looks down at them and reaches; the
     /// grip holds the game's reach, which catches and drags them up (CharacterGrabbing.Reach, :269-275).
     /// </summary>
@@ -714,26 +714,20 @@ internal sealed partial class SelfTestRunner
         yield return LedgeSpot(c);
         if (!stepOk || stepSkip != null)
             yield break;
-        var stand = ledgeStand;
-        var outward = ledgeOutward;
         var host = Host();
-        // B looks for the face along the lip's own outward direction, not A's look (MP run 14, #95: along the look B
-        // found no drop below a lip A had measured), and from the lip's own ground point, not from where B sees A.
-        yield return Ask(MpRequest.HangBelow, dir: outward, from: stand, refusalSkips: true);
-        if (AskFailed)
+        // Onto the face the lip search itself met. B used to look for it again, 1.5 m down, and met none under a lip that
+        // overhangs (b66: 14 casts), and as a guest the game refused its warp (#347).
+        // Twice: B finds no face while the warp A sent is still on its way to it, or once it has slid down past it.
+        for (int go = 0; go < 2; go++)
         {
-            var lip = F(
-                $"A's lip: {LipNote(stand, outward)} from ({stand.x:0.00}, {stand.y:0.00}, {stand.z:0.00}), A {FlatDistance(c.Center, stand):0.00} m from it on the level, look {Vector3.Angle(Flat(c.data.lookDirection), outward):0} deg off its outward"
-            );
-            if (stepSkip != null)
-                stepSkip += " (" + lip + ")";
-            else
-                Note(lip);
-            yield return BringHostBack(c, host);
-            yield break;
+            yield return HostTo(ledgeHang, optional: false);
+            if (AskFailed)
+                yield break;
+            yield return Wait(0.3f + 0.3f * go);
+            yield return Ask(MpRequest.StartClimb, refusalSkips: go == 1, optional: go == 0);
+            if (!AskFailed)
+                break;
         }
-        yield return Wait(0.3f);
-        yield return Ask(MpRequest.StartClimb, refusalSkips: true);
         if (AskFailed)
         {
             yield return BringHostBack(c, host);
@@ -937,13 +931,28 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>After <see cref="MpRequest.HangBelow"/>, a host left on the face or below the lip is warped back onto
-    /// A (<see cref="HostOntoA"/>) for the next steps.</summary>
+    /// <summary>A host left on the face or below the lip is warped back onto A (<see cref="HostOntoA"/>) for the next
+    /// steps. It slides off A's head, so the checkpoint waits for it to stand: its pictures and B's own place are read
+    /// 0.15 s apart (b66, #339: the host still moving, beside the line to A's face in one and not in the other). Not for
+    /// long: mp-check wants B caught at most 5 s before, and leaves out a picture with B still moving.</summary>
     IEnumerator BringHostBack(Character c, Character host)
     {
-        if (host == null || (!host.data.isClimbing && c.Center.y - host.Center.y <= 1f))
+        if (host == null)
             yield break;
-        yield return HostOntoA(optional: true);
+        if (host.data.isClimbing || c.Center.y - host.Center.y > 1f)
+            yield return HostOntoA(optional: true);
+        float still = 0f;
+        yield return WaitFor(
+            () =>
+            {
+                still =
+                    host != null && !host.warping && host.data.avarageVelocity.magnitude < 0.2f
+                        ? still + Time.unscaledDeltaTime
+                        : 0f;
+                return still >= 0.5f;
+            },
+            2.5f
+        );
     }
 
     /// <summary>The host's hand nearest this hand's shoulder by distance (the centre without a ragdoll): a target the
@@ -969,11 +978,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The nearest walkable spot within <see cref="LedgeRadius"/> with a lip in one of 8 headings over a steep drop:
     /// down casts on a 1 m grid, in the style of <see cref="FindWall"/>, one grid row per frame. Sets
-    /// <see cref="ledgeFound"/>, <see cref="ledgeStand"/>, <see cref="ledgeOutward"/> and <see cref="ledgeGround"/>.</summary>
+    /// <see cref="ledgeFound"/>, <see cref="ledgeStand"/>, <see cref="ledgeOutward"/>, <see cref="ledgeHang"/> and
+    /// <see cref="ledgeGround"/>.</summary>
     IEnumerator FindLedge(Character c)
     {
         ledgeFound = false;
-        ledgeStand = ledgeOutward = default;
+        ledgeStand = ledgeOutward = ledgeHang = default;
         ledgeGround = null;
         var home = c.Center;
         int mask = HelperFunctions.terrainMapMask;
@@ -1000,11 +1010,12 @@ internal sealed partial class SelfTestRunner
                 for (int o = 0; o < 8; o++)
                 {
                     var dir = Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward;
-                    if (!Lip(ground.point, dir, mask))
+                    if (!Lip(ground.point, dir, mask, out var hang))
                         continue;
                     best = sq;
                     ledgeStand = ground.point;
                     ledgeOutward = dir;
+                    ledgeHang = hang;
                     ledgeGround = ground.collider.name;
                     ledgeFound = true;
                     break;
@@ -1018,9 +1029,9 @@ internal sealed partial class SelfTestRunner
     /// 2 m grid of MP run 12 stepped over most edges and found none within 40 m of the beach spawn.</summary>
     const float LedgeRadius = 60f;
 
-    /// <summary>The drop under the lip (m): B is warped onto the face about 2.5 m under A's centre
-    /// (<see cref="MpRequest.HangBelow"/>), so a shallower drop leaves B standing; deeper keeps B 2.5 m from A, inside the
-    /// game's 4 m reach (CharacterGrabbing.cs:252), and is still found by the 4.5 m cast in <see cref="Lip"/>.</summary>
+    /// <summary>The drop under the lip (m): B is warped onto the face half way down it (<see cref="ledgeHang"/>), so a
+    /// shallower drop leaves B standing; at the deepest B hangs 3 m under A's centre, inside the game's 4 m reach
+    /// (CharacterGrabbing.cs:252), and the drop is still found by the 4.5 m cast in <see cref="Lip"/>.</summary>
     const float LedgeDropMin = 2.3f;
 
     const float LedgeDropMax = 4f;
@@ -1037,11 +1048,14 @@ internal sealed partial class SelfTestRunner
     Vector3 ledgeStand;
     Vector3 ledgeOutward;
 
+    /// <summary>B's centre on the face below the lip.</summary>
+    Vector3 ledgeHang;
+
     /// <summary>The collider under <see cref="ledgeStand"/>, for the step's note (#95: is the lip the wreck's roof?).</summary>
     string ledgeGround;
 
     /// <summary>What <see cref="Lip"/> measured at <paramref name="ground"/>: the drop 0.7 m out along
-    /// <paramref name="dir"/>, for a refused hang-below's note.</summary>
+    /// <paramref name="dir"/>, for the step's note.</summary>
     static string LipNote(Vector3 ground, Vector3 dir)
     {
         var past = ground + dir * 0.7f;
@@ -1058,9 +1072,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Walkable ground behind <paramref name="ground"/>, and 0.7 m out along <paramref name="dir"/> a drop of
-    /// <see cref="LedgeDropMin"/>-<see cref="LedgeDropMax"/> m whose middle is a steep face.</summary>
-    static bool Lip(Vector3 ground, Vector3 dir, int mask)
+    /// <see cref="LedgeDropMin"/>-<see cref="LedgeDropMax"/> m whose middle is a steep face;
+    /// <paramref name="hang"/> is a body's centre against it.</summary>
+    static bool Lip(Vector3 ground, Vector3 dir, int mask, out Vector3 hang)
     {
+        hang = default;
         const QueryTriggerInteraction ignore = QueryTriggerInteraction.Ignore;
         if (
             !Physics.Raycast(
@@ -1082,8 +1098,13 @@ internal sealed partial class SelfTestRunner
         if (drop < LedgeDropMin || drop > LedgeDropMax)
             return false;
         var mid = past + Vector3.down * (drop * 0.5f);
-        return Physics.Raycast(mid, -dir, out var face, 1f, mask, ignore)
-            && Mathf.Abs(face.normal.y) < 0.5f;
+        if (
+            !Physics.Raycast(mid, -dir, out var face, 1f, mask, ignore)
+            || Mathf.Abs(face.normal.y) >= 0.5f
+        )
+            return false;
+        hang = face.point + face.normal * 0.3f;
+        return true;
     }
 
     /// <summary>

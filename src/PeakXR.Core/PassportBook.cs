@@ -74,13 +74,16 @@ public static class BookPose
                 : UnityQuat.LookRotation(headForward, Up);
     }
 
-    /// <summary>How far past the open page's outer edge the hand bone sits, real metres: the fingers wrap the rim, so the
-    /// fist sits beside it (#221). Held up to read, the forearm runs back toward the eyes and the fist, 0.07 m ahead of the
-    /// bone, lies behind the page's plane as the eye sees it, so the page hides it rather than the other way round.
-    /// The closed book's grip seats the fist on the cover (<see cref="BookGrip.EdgeInset"/>). Small enough that at the
+    /// <summary>How far past the open page's outer edge the hand bone sits, real metres: what the
+    /// page's size is solved for (#221). It then turns clear of the drawn glove (<see cref="DrawnWrist"/>). The closed
+    /// book's grip seats the fist on the cover (<see cref="BookGrip.EdgeInset"/>). Small enough that at the
     /// natural hold (<c>ItemFront.NaturalGrip</c>, the hand bone 0.38 m out) the open Guidebook covers more of the eye
     /// than the page above the hand did (book-grips.md, "Open hold").</summary>
     public const float OpenEdgeGap = 0.03f;
+
+    /// <summary>Half the width the scout's wrist and glove are drawn at, world units (Character MainMesh, its Elbow_R
+    /// part, #360): the open page turns aside until its edge clears them as the eye sees it (#377).</summary>
+    public const float DrawnWrist = 0.1f;
 
     /// <summary>The point of the hand the open book rests on: the hand bone, its distance from the controller taken as real
     /// metres. The avatar's wrist lies a fixed 0.07 world units behind the controller, so to the reader the bone itself
@@ -167,7 +170,7 @@ public static class BookPose
     /// eyes, drawn <paramref name="scale"/> times its size (<see cref="OpenScale"/>), its outer edge
     /// <see cref="OpenEdgeGap"/> inside the hand bone, the hand <see cref="OpenEdgeDrop"/> of the half height below
     /// the centre: the centre lies toward the free hand and a little above the hand. Solved exactly, the hand on the
-    /// edge and the page square to the line of sight, wherever the drawn page is larger than its smallest
+    /// edge and the page square to the line of sight, then turned aside about the eye off the <paramref name="wrist"/>, wherever the drawn page is larger than its smallest
     /// (<see cref="MinOpenScale"/>), from a hand at the waist to one above the eyes. Where the page is at its smallest
     /// the hand may leave the edge, the page staying <see cref="OpenNearest"/> out facing the eyes: a hand nearer the
     /// eyes than the smallest page needs (about 0.3 m), and a hand almost straight below the eyes, even 0.35 m or more
@@ -189,6 +192,8 @@ public static class BookPose
     /// <see cref="HoldPoint"/> the open page held by its edge is as large and as far to the eye at every world scale; the
     /// book itself stays in world units (#288).</param>
     /// <param name="edgeGap">How far past the page's outer edge the hand bone sits by the edge, real metres.</param>
+    /// <param name="wrist">The drawn wrist's half width the page turns clear of, world units; 0 where
+    /// <paramref name="edgeGap"/> clears it already.</param>
     public static void ComputeHeld(
         Vector3 hand,
         Vector3 head,
@@ -201,7 +206,8 @@ public static class BookPose
         out Quaternion rotation,
         out float scale,
         float worldPerReal = 1f,
-        float edgeGap = OpenEdgeGap
+        float edgeGap = OpenEdgeGap,
+        float wrist = DrawnWrist
     )
     {
         if (hold == BookHold.Tray)
@@ -245,7 +251,20 @@ public static class BookPose
         if (flat.LengthSquared() < 1e-4f)
             flat = new Vector2(headForward.X, headForward.Z);
         float yawHand = flat.LengthSquared() > 1e-8f ? MathF.Atan2(flat.X, flat.Y) : 0f;
-        float yaw = yawHand - MathF.Atan2(leftHand ? -w : w, k);
+        float turn = MathF.Atan2(w, k);
+        // The glove is far thicker than the gap and nearer the eye than the rim, so it hid the page's end. A wider gap
+        // would shrink the page (OpenScale); turned further about the eye it keeps its size, the edge on the glove's
+        // outline. A hand almost straight below the eyes counts as half its reach ahead, or the page would swing round.
+        if (wrist > 0f)
+        {
+            float ahead = MathF.Max(new Vector2(a.X, a.Z).Length(), 0.5f * reach);
+            turn = MathF.Max(
+                turn,
+                MathF.Atan2(halfSize.X * scale, k)
+                    + MathF.Asin(MathF.Min(1f, wrist / MathF.Max(ahead, 1e-3f)))
+            );
+        }
+        float yaw = yawHand - (leftHand ? -turn : turn);
         var forward = new Vector3(
             MathF.Cos(pitch) * MathF.Sin(yaw),
             MathF.Sin(pitch),

@@ -1448,7 +1448,8 @@ internal sealed class SocialHands : IGripExtension
     /// healing item on their torso, for the zone's dwell (<see cref="HandOver.DwellAt"/>), or the holding hand's
     /// trigger squeezed there, holds the game's use-on-friend (Item.StartUseSecondary, Item.cs:977, its cast and ring)
     /// while it stays. Passing close never spends one (external review row 9): the item has to rest there and would be
-    /// there at its controller-held place too (<see cref="FeedZone.PlaceGap"/>), the feeder, the friend and the feeder's
+    /// there at its controller-held place too (<see cref="FeedZone.PlaceGap"/>), food needs the player's look on the friend's
+    /// face (<see cref="HandOver.DwellNeedsLook"/>, #372), the feeder, the friend and the feeder's
     /// hand must be nearly still for the dwell (#93: walking up with food at chest height fed them; #119: a friend's body
     /// held the food on them with the controller 0.63 m off; #147: a hand on its way to the belt healed whoever stood
     /// close), and your own slot or pack in reach wins over a use, unless the trigger says otherwise, though not over a
@@ -1594,6 +1595,8 @@ internal sealed class SocialHands : IGripExtension
         atFriendMouth = inZone && !usable;
         // Food held at their mouth feeds as at your own, a bandage on their chest as on your own body.
         handOver.Dwell = HandOver.DwellAt(chest: part == BodypartType.Torso);
+        // Not on their chest: there the look goes to the hand or the wound, not to a face (#372).
+        handOver.DwellNeedsLook = part == BodypartType.Head;
         bool kills = KillsWhenFed(item);
         bool petrifies = !kills && FeedSqueezeOnly(c, item, who);
         handOver.SqueezeOnly = kills || petrifies;
@@ -1607,7 +1610,12 @@ internal sealed class SocialHands : IGripExtension
         var eye = VRRig.Instance != null ? VRRig.Instance.Head : null;
         bool looking =
             eye != null
-            && Vector3.Angle(eye.forward, spot - eye.position) <= HandOver.NearLookDegrees;
+            && HandOver.Watches(
+                eye.position.N(),
+                eye.forward.N(),
+                spot.N(),
+                (part == BodypartType.Head ? Face(who, spot) : spot).N()
+            );
         // Over their shoulder food comes to rest before their face as you walk into their back (b66, reaching for a pack):
         // from behind only the squeeze feeds (#119).
         bool behind =
@@ -1915,6 +1923,13 @@ internal sealed class SocialHands : IGripExtension
     private static Vector3 PartPosition(Character ch, BodypartType part, Vector3 fallback) =>
         ch.refs.ragdoll != null && ch.refs.ragdoll.partDict.TryGetValue(part, out var body)
             ? body.transform.position
+            : fallback;
+
+    /// <summary>The middle of a drawn head, along the head bone's own up: it leans with the neck and lies with the body.</summary>
+    private static Vector3 Face(Character ch, Vector3 fallback) =>
+        ch.refs.ragdoll != null
+        && ch.refs.ragdoll.partDict.TryGetValue(BodypartType.Head, out var h)
+            ? h.transform.position + h.transform.up * WitnessSight.HeadOver
             : fallback;
 
     /// <summary>A held item the friend cannot take sits at their mouth or chest this frame: any refusal of its own

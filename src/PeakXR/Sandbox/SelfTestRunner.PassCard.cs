@@ -425,7 +425,8 @@ internal sealed partial class SelfTestRunner
         }
         // Before the open: the hand is picked on the pass's open edge.
         PinPassInHand(true);
-        yield return OpenKioskByHand(kiosk, pass);
+        // From a fixed distance: nearer, an elbow stands in the kiosk and a turn pushed the body aside, or not (#378).
+        yield return OpenKioskByHand(kiosk, pass, fixedStart: true);
         if (!stepOk)
             yield break;
         // BoardingPass.OnOpen fades it in over 0.5 s (BoardingPass.cs:147).
@@ -489,22 +490,7 @@ internal sealed partial class SelfTestRunner
         var arms = DrawnArms(c);
         if (arms.Length == 0)
             return "no drawn arm was found: the card's cover was not measured";
-        int worst = 0,
-            samples = 1;
-        foreach (var which in new[] { Camera.StereoscopicEye.Left, Camera.StereoscopicEye.Right })
-        {
-            var view = cam.stereoEnabled ? cam.GetStereoViewMatrix(which) : cam.worldToCameraMatrix;
-            int hidden = PageCover.MeshHides(
-                view.inverse.MultiplyPoint(Vector3.zero).N(),
-                cardCorners[0].N(),
-                cardCorners[1].N(),
-                cardCorners[2].N(),
-                cardCorners[3].N(),
-                arms,
-                out samples
-            );
-            worst = Mathf.Max(worst, hidden);
-        }
+        int worst = HiddenByArms(cam, cardCorners, arms, out int samples);
         float visible = 1f - (float)worst / samples;
         note = F(
             $"; as drawn, the arms ({arms.Length / 3} triangles) hide {worst} of {samples} card samples from the worse eye at {where}"
@@ -523,17 +509,22 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The belt slot drawn over the card in <see cref="cardCorners"/>, or null: a cell skips the depth test, so one
-    /// whose middle lies behind the card must be faded out (#371). Not a slot a hand is in, which stays lit.</summary>
-    static string SlotOverCard(Vector3 eye)
+    /// whose middle lies behind the card must be faded out (#371). Not a slot a hand is in, which stays lit, nor one nearer
+    /// the card's edge than <paramref name="inset"/> of its size.</summary>
+    static string SlotOverCard(Vector3 eye, float inset = 0f)
     {
         for (int i = 0; i < BodyInventory.Instance.Count; i++)
         {
             var slot = SlotGhosts.Drawn(i);
             if (slot == null || BodyInventory.Instance.Hovered(i) || SlotGhosts.Cover(i) < 0.05f)
                 continue;
-            if (BehindCard(eye, slot.position, slot.lossyScale.x, out var on))
+            if (
+                BehindCard(eye, slot.position, slot.lossyScale.x, out var on)
+                && Mathf.Min(on.x, 1f - on.x) > inset
+                && Mathf.Min(on.y, 1f - on.y) > inset
+            )
                 return F(
-                    $"belt slot {i} is drawn over the card at {on.x:0.00},{on.y:0.00} of it (cover {SlotGhosts.Cover(i):0.00})"
+                    $"belt slot {i} is drawn over the page at {on.x:0.00},{on.y:0.00} of it (cover {SlotGhosts.Cover(i):0.00})"
                 );
         }
         return null;
@@ -608,27 +599,12 @@ internal sealed partial class SelfTestRunner
     IEnumerator WristBehindCard(bool free)
     {
         wristNote = "; no wrist bar on the free hand to put behind the card";
-        if (
-            !HudSplit.WristValid
-            || UIWorldFeature.Settings.WristLeft != free
-            || HudSplit.WristPlate == null
-            || !HudSplit.WristPlate.gameObject.activeInHierarchy
-        )
+        if (!WristBarOn(free))
             yield break;
-        var rig = VRRig.Instance;
         var rect = PassCard.Instance.CardRect;
-        // Twice: the hand turns as it moves, which carries the bar with it.
-        for (int leg = 0; leg < 2; leg++)
-        {
-            var centre = CentreOf(rect);
-            var away = (centre - rig.Head.position).normalized;
-            var error = centre + away * RealScale.World(0.1f) - HudSplit.WristPosition;
-            var goal = rig.Origin.TransformPoint(Script(free).Position) + error;
-            yield return MoveTo(free, () => goal, 0.4f);
-            yield return Wait(0.2f);
-        }
+        yield return BringWristBehind(free, () => CentreOf(rect));
         rect.GetWorldCorners(cardCorners);
-        var over = WristOverCard(rig.HeadCamera.transform.position, out bool behind);
+        var over = WristOverCard(VRRig.Instance.HeadCamera.transform.position, out bool behind);
         yield return ShotAt("vr-623-wrist-behind", CentreOf(rect));
         if (over != null)
             Fail(over);
@@ -640,6 +616,70 @@ internal sealed partial class SelfTestRunner
             );
         else
             wristNote = "; the free hand's wrist bar behind the card sorts under it";
+        yield return ParkFreeHand(!free);
+    }
+
+    /// <summary>The <paramref name="left"/> wrist shows the stamina bar now.</summary>
+    static bool WristBarOn(bool left) =>
+        HudSplit.WristValid
+        && UIWorldFeature.Settings.WristLeft == left
+        && HudSplit.WristPlate != null
+        && HudSplit.WristPlate.gameObject.activeInHierarchy;
+
+    /// <summary>Moves the <paramref name="left"/> hand until its wrist bar is 0.1 m (real) behind a page's
+    /// <paramref name="centre"/>, as the eye sees it.</summary>
+    IEnumerator BringWristBehind(bool left, Func<Vector3> centre)
+    {
+        var rig = VRRig.Instance;
+        // Twice: the hand turns as it moves, which carries the bar with it.
+        for (int leg = 0; leg < 2; leg++)
+        {
+            var page = centre();
+            var away = (page - rig.Head.position).normalized;
+            var error = page + away * RealScale.World(0.1f) - HudSplit.WristPosition;
+            var goal = rig.Origin.TransformPoint(Script(left).Position) + error;
+            yield return MoveTo(left, () => goal, 0.4f);
+            yield return Wait(0.2f);
+        }
+    }
+
+    /// <summary>The free hand brings its wrist bar behind the open guidebook, whose pages are meshes: there the bar and the
+    /// fps text must take the depth test, which lets the pages cover them (#375), and no belt slot may draw over the
+    /// spread. Then the hand parks again. Sets <see cref="wristNote"/>.</summary>
+    IEnumerator WristBehindBook(Guidebook book, bool free)
+    {
+        wristNote = "; no wrist bar on the free hand to put behind the book";
+        if (!WristBarOn(free))
+            yield break;
+        yield return BringWristBehind(
+            free,
+            () =>
+            {
+                GuidebookPage(book, cardCorners);
+                return (cardCorners[0] + cardCorners[2]) * 0.5f;
+            }
+        );
+        GuidebookPage(book, cardCorners);
+        var eye = VRRig.Instance.HeadCamera.transform.position;
+        bool behind = BehindCard(eye, HudSplit.WristPosition, 0.01f, out _);
+        // The corners are left out: the fade reads the page as a capsule, which rounds them off.
+        var over = SlotOverCard(eye, inset: 0.15f);
+        var stats = GameObject.Find("PeakXR_FrameStats");
+        foreach (var root in new[] { HudSplit.WristRoot, stats != null ? stats.transform : null })
+        {
+            if (root == null)
+                continue;
+            foreach (var g in root.GetComponentsInChildren<Graphic>(false))
+                if (g.enabled && UI.Common.OnTop.IsOnTop(g))
+                    over ??= $"'{g.name}' of {root.name} skips the depth test";
+        }
+        yield return ShotAt("vr-587-wrist-behind", (cardCorners[0] + cardCorners[2]) * 0.5f);
+        if (!behind)
+            Fail(F($"staging: the wrist bar at {HudSplit.WristPosition} is not behind the book"));
+        else if (over != null)
+            Fail("drawn over the open guidebook: " + over);
+        else
+            wristNote = "; the free hand's wrist bar behind the book is depth tested";
         yield return ParkFreeHand(!free);
     }
 
