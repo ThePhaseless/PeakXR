@@ -70,6 +70,11 @@ internal sealed partial class SelfTestRunner
     /// (b65).</summary>
     const float SwingMaxOffset = 0.03f;
 
+    /// <summary>vr.319: how far back (real m) the head leans before the swing, for a bend well past the 1 degree that arms
+    /// the hold. The folded arms alone bend 0.6, and the hold armed only on the jitter the lean read off the idle until
+    /// #380.</summary>
+    const float SwingLean = 0.03f;
+
     /// <summary>vr.319: swings made before one that never throws the root far enough fails as <c>no swing case</c>.</summary>
     const int SwingTries = 4;
 
@@ -83,8 +88,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.319-two-arm-swing</c>, on a level stand (as vr.311), empty handed, the lean on (it arms the body hold).
-    /// Both hands behind the back, as vr.318 (a)'s fold, for 1.6 s: the folded arms leave a 0.6-1.0 deg back bend at
-    /// the hold's 1 deg, so the hold re-arms for about 3 s at a time. Then both hands to vr.311's hold pose over
+    /// Both hands behind the back, as vr.318 (a)'s fold, for 1.6 s, then the head <see cref="SwingLean"/> back, which arms
+    /// the hold (its lean is at least 1 deg). Then both hands to vr.311's hold pose over
     /// <see cref="SwingSeconds"/> and an apple given to the right: over the swing, the give and 1.5 s after, the
     /// view's largest judged step is at most <see cref="StanceJudges.I1FrameStep"/>. The grab stays in: its equip runs
     /// <c>SnapToAnimation</c>, which teleports the lagging arms onto their targets with no velocity, and b28's root
@@ -137,6 +142,15 @@ internal sealed partial class SelfTestRunner
                 0.6f
             );
             yield return Wait(FoldOverBody);
+            yield return MoveHead(
+                home,
+                level,
+                HandsNow(),
+                Vector3.zero,
+                level * Vector3.back * SwingLean,
+                0.4f
+            );
+            yield return Wait(0.5f);
             string leanGate = poser != null ? poser.LeanGate ?? "open" : "no driver";
             var watch = new ViewHoldWatch();
             StartCoroutine(WatchViewHold(watch));
@@ -189,6 +203,7 @@ internal sealed partial class SelfTestRunner
                 watch.On = hold.On = false;
                 yield return DropHeld();
                 EmptyHotbar(c);
+                ScriptHead(home, level);
                 yield return StanceSettle();
                 continue;
             }
@@ -215,6 +230,7 @@ internal sealed partial class SelfTestRunner
             break;
         }
 
+        ScriptHead(home, level);
         yield return StanceSettle();
         // The setup's baseline stood empty handed: with the apple held the torso stands further over the hip (vr.311).
         yield return StanceJudges.Baseline(retake: true);

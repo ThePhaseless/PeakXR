@@ -2,6 +2,18 @@ namespace PeakXR.Core.Tests;
 
 public class HoldGateTests
 {
+    [Theory]
+    // A dropped or held item rolling under the foot: the game stands no body on it (CharacterMovement.StandableRig).
+    [InlineData(1f, false, false)]
+    [InlineData(500f, false, false)]
+    // What it does stand on: anything heavier, and what the level moves itself.
+    [InlineData(501f, false, true)]
+    [InlineData(1f, true, true)]
+    public void OnlyWhatTheGameStandsOn_CarriesTheBody(float mass, bool kinematic, bool carries)
+    {
+        Assert.Equal(carries, HoldGate.Carries(mass, kinematic));
+    }
+
     [Fact]
     public void AnOutsideForce_ClosesTheGate()
     {

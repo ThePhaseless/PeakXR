@@ -35,7 +35,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.475-stick-sprint-jump", 20f, StickSprintJumpStep());
         yield return Restoring("vr.45-lean", 180f, LeanStep());
         yield return Restoring("vr.45b-head-turn", 130f, HeadTurnStep());
-        yield return Restoring("vr.45c-torso-cases", 300f, TorsoCasesStep());
+        yield return Restoring("vr.45c-torso-cases", 320f, TorsoCasesStep());
         yield return Restoring("vr.273-look-down-step-back", 100f, LookDownStep());
         yield return Restoring("vr.300-snap-turn-step", 130f, SnapTurnStepStep());
         yield return Restoring("vr.301-room-step", 120f, RoomStepStep());
@@ -59,6 +59,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.317-step-warning", 240f, StepWarningStep());
         yield return Restoring("vr.318-view-hold-reach", 60f, ViewHoldReachStep());
         yield return Restoring("vr.319-two-arm-swing", 90f, TwoArmSwingStep());
+        yield return Restoring("vr.321-drop-on-foot", 110f, DropOnFootStep());
         yield return Restoring("vr.314-idle-eyes", 100f, IdleEyesStep());
         yield return Restoring("vr.315-pivot-probe", 180f, PivotProbeStep());
         yield return Restoring("vr.395-walk-forward-stick", 55f, WalkForwardStep(room: false));

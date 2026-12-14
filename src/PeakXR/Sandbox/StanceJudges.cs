@@ -93,6 +93,7 @@ internal static class StanceJudges
         "vr.318",
         // #299: the body hold holds through both arms swung forward into a grab.
         "vr.319",
+        "vr.321",
         // #293: the lean lands the drawn eyes where its bend solved for, a bend limit's share taken off (#356).
         "vr.45-reach",
         "vr.45-inside-band",
@@ -110,6 +111,7 @@ internal static class StanceJudges
         "vr.309-no-push",
         "vr.309-wall",
         "vr.395-walk",
+        "vr.395-walk-bend",
         "I1-height",
         // #107: standing still, the view less the ground under a probe pinned at the baseline stays within 0.03 m.
         // Expected red until #107 is resolved.
@@ -240,6 +242,7 @@ internal static class StanceJudges
         "vr.317-step-warning",
         "vr.318-view-hold-reach",
         "vr.319-two-arm-swing",
+        "vr.321-drop-on-foot",
     };
 
     /// <summary>Which steps run each per-step invariant judge; I1, I2 and I4 run on
@@ -547,7 +550,7 @@ internal static class StanceJudges
                                 && StanceSampler.HeightDrift <= StandingDrift.Most
                         ),
                     F(
-                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; drift between {StanceSampler.HeightStands} stands {StanceSampler.HeightDrift:0.0000} m; running range {StanceSampler.HeightRange:0.000} m (note)"
+                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height (eyes learned anew under the hold, taken out: {StanceSampler.HeightRelearned:0.000} m) over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; drift between {StanceSampler.HeightStands} stands {StanceSampler.HeightDrift:0.0000} m; running range {StanceSampler.HeightRange:0.000} m (note)"
                     ),
                     F(
                         $"the follow's rate, {I1HeightSettle:0.000} m standing, drift {StandingDrift.Most:0.0000} m over 2 stands or more (vr.45-lean)"

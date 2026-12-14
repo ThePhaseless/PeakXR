@@ -898,8 +898,11 @@ internal static class LocomotionInput
                 driver != null && driver.BodyHeld,
                 bodyYaw,
                 driver != null && driver.BodyGaveUp,
-                // The body's slip under PeakXR's bend is PeakXR's travel (I1 vr.45 "other by view hold: lean").
-                leaning: RigDriver.ViewHoldWhy == ViewHoldGate.LeanReason && !Stance.Walking
+                // The body's slip under PeakXR's bend is PeakXR's travel (I1 vr.45 "other by view hold: lean"), and so
+                // is its settling over the planted feet after a stick walk: 0.07 m in the 2 s after the coast, where the
+                // view hold takes 0.05 (I1 vr.395: 0.038 m in the view, #380). Under a steady force that is the force's.
+                leaning: (stickCoast && !Share.Steady(now))
+                    || (RigDriver.ViewHoldWhy == ViewHoldGate.LeanReason && !Stance.Walking)
             )
             && !stickCoast;
         var heading = Stance.Heading;
@@ -1068,8 +1071,13 @@ internal static class LocomotionInput
 
     private static readonly RaycastHit[] groundHits = new RaycastHit[4];
 
+    /// <summary>Times a loose body that cannot carry the feet was seen moving under them (<see cref="HoldGate.Carries"/>):
+    /// the self-test's proof that a dropped item came under the foot.</summary>
+    internal static int LooseUnderfoot { get; private set; }
+
     /// <summary>The body stands on ground steeper than it can stand on (it slides, CharacterMovement's max angle) or on
-    /// a moving body (a rolling log, a falling rock): the game moves it, not PeakXR.</summary>
+    /// a moving body that carries it (<see cref="HoldGate.Carries"/>): the game moves it, not PeakXR. A dropped item
+    /// rolling under the foot counted too, and let the view go (#382).</summary>
     private static bool OnMovingOrSteepGround(Character c)
     {
         var d = c.data;
@@ -1090,8 +1098,11 @@ internal static class LocomotionInput
             if (body == null)
                 continue;
             var v = body.GetPointVelocity(groundHits[i].point);
-            if (v.x * v.x + v.z * v.z > 0.05f * 0.05f)
+            if (!(v.x * v.x + v.z * v.z > 0.05f * 0.05f))
+                continue;
+            if (HoldGate.Carries(body.mass, body.isKinematic))
                 return true;
+            LooseUnderfoot++;
         }
         return false;
     }

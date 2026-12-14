@@ -2694,9 +2694,10 @@ internal sealed partial class SelfTestRunner
             yield return ArmsOnWall(c, rig, left, HeldItem() == null);
     }
 
-    /// <summary>vr.625's wall: the near face this far ahead of the eyes (m). Under 0.22 m every saved launch was pushed
-    /// off.</summary>
-    const float ArmWallAhead = 0.2f;
+    /// <summary>vr.625's wall: the near face this far ahead of the body's eyes (world m), not the head's: the arms press
+    /// from the body, and with the head 0.023 m ahead of it a wall 0.2 m off the head was out of their reach. Under 0.22 m
+    /// every saved launch was pushed off.</summary>
+    const float ArmWallAhead = 0.19f;
 
     /// <summary>vr.625's wall: the most the mass centre goes off in <see cref="ArmWallSeconds"/> (m, level): a held body went
     /// 0.02 m at most, a pushed one 0.14 to 0.27 m (#378).</summary>
@@ -2706,7 +2707,7 @@ internal sealed partial class SelfTestRunner
     const float ArmWallSeconds = 8f;
 
     /// <summary>
-    /// vr.625's second part (#378): a static wall <see cref="ArmWallAhead"/> m ahead of the eyes, and the empty hands go from
+    /// vr.625's second part (#378): a static wall <see cref="ArmWallAhead"/> m ahead of the body's eyes, and the empty hands go from
     /// hanging to 0.45 m ahead, past its face, in one frame, as a turn swings them into a counter. The arms press on it, and
     /// the body must stay: the bump read as an outside kick, and the arms pushed the slippery body off with the hold away.
     /// Fails with no case when the hold was told of no push.
@@ -2728,7 +2729,8 @@ internal sealed partial class SelfTestRunner
         };
         wall.name = "PeakXR_TestWallAhead";
         wall.layer = LayerMask.NameToLayer("Map");
-        var face = rig.Head.position + ahead * ArmWallAhead;
+        var bodyEyes = rig.Head.position - Vector3.Project(RigDriver.StanceDebt, ahead);
+        var face = bodyEyes + ahead * ArmWallAhead;
         wall.transform.SetPositionAndRotation(face + ahead * 0.15f, Quaternion.LookRotation(ahead));
         wall.transform.localScale = new Vector3(3f, 3f, 0.3f);
         Physics.SyncTransforms();
@@ -2752,7 +2754,7 @@ internal sealed partial class SelfTestRunner
         if (both)
             yield return MoveTrack(!left, At(!left, 0f, 0.85f), 0.4f);
         string note = F(
-            $"{(both ? "both hands" : "one hand")} into a wall {ArmWallAhead:0.00} m ahead of the eyes for {ArmWallSeconds:0} s: the mass centre went {most:0.000} m off at most, {end:0.000} m at the end, the arms' push up to {push:0.0} m/s^2"
+            $"{(both ? "both hands" : "one hand")} into a wall {ArmWallAhead:0.00} m ahead of the body's eyes for {ArmWallSeconds:0} s: the mass centre went {most:0.000} m off at most, {end:0.000} m at the end, the arms' push up to {push:0.0} m/s^2"
         );
         if (push < 0.3f)
             Fail("no case, the wall pushed no arm: " + note);
