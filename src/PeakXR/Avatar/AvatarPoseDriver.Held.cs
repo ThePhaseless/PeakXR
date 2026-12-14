@@ -3140,6 +3140,10 @@ public partial class AvatarPoseDriver
     internal bool HeldGuard(bool left, out float share, out float slide, out float modelDepth) =>
         hold.Guard(left, out share, out slide, out modelDepth);
 
+    /// <summary>How much of a holding arm's bend the <paramref name="left"/> hand's hold takes (<see cref="DrawnHands"/>,
+    /// <see cref="ItemHoldInfo.BendShare"/>).</summary>
+    internal float HeldBendShare(bool left) => hold.BendShare(left);
+
     /// <summary>Self-test (vr.598): the held book's covers move as the hold reads them, the window in which its
     /// front-turn share is kept (ItemHoldInfo.Keep); another info's read can run a latch apart.</summary>
     internal bool HeldBookMoving => hold.BookMoving;

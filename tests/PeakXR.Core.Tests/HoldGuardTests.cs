@@ -43,6 +43,49 @@ public class HoldGuardTests
             TestUtil.Near(wrist + 0.211f * (1f - 0.1f * i) * dir, points[i], 1e-6f);
     }
 
+    /// <summary>The bend a holding arm is drawn with (<see cref="ArmReach.HeldBones"/>) on the scout's bones, thumb up:
+    /// the elbow drops under the straight forearm and goes out from the palm, by the sine of the angle the forearm turns
+    /// about the wrist.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BentForearm_DropsTheElbowAndTakesItOut(bool left)
+    {
+        var straight = GripFrame.Forearm;
+        TestUtil.Near(straight, HoldGuard.BentForearm(straight, left, 0f), 1e-5f);
+        var bent = HoldGuard.BentForearm(straight, left, 1f);
+        TestUtil.Near(1f, bent.Length(), 1e-5f);
+        // The elbow stands off the shoulder-hand line by this much on an arm drawn at the bent reach.
+        const float Upper = 0.394f;
+        float reach = Upper + HoldGuard.ForearmLength;
+        ArmSwivel.ElbowAt(
+            Vector3.Zero,
+            new Vector3(0f, 0f, reach),
+            Upper * ArmReach.HeldBones(1f, 1f),
+            HoldGuard.ForearmLength * ArmReach.HeldBones(1f, 1f),
+            Vector3.UnitY,
+            out float off
+        );
+        float sin = off / (HoldGuard.ForearmLength * ArmReach.HeldBones(1f, 1f));
+        TestUtil.Near(sin, MathF.Sin(MathF.Acos(Vector3.Dot(bent, straight))), 0.01f);
+        Assert.True(Vector3.Dot(bent, GripFrame.ThumbSide) < -0.2f);
+        Assert.True(Vector3.Dot(bent, GripFrame.BackOfHand(left)) > 0.1f);
+    }
+
+    /// <summary>The bend may not push the item deeper into the forearm than the straight arm has it, once it is in as far
+    /// as the judge lets any item be.</summary>
+    [Fact]
+    public void BendShare_StopsAtTheStraightArmsDepth()
+    {
+        // Clear of the arm, or made shallower by the bend: whole.
+        Assert.Equal(1f, HoldGuard.BendShare(t => -0.05f + 0.03f * t));
+        Assert.Equal(1f, HoldGuard.BendShare(t => 0.05f - 0.01f * t));
+        // In already and pushed deeper: none. On its way in: as far as the judge's depth.
+        Assert.Equal(0f, HoldGuard.BendShare(t => 0.03f + 0.01f * t));
+        TestUtil.Near(0.5f, HoldGuard.BendShare(t => 0.01f + 0.02f * t), 0.01f);
+        Assert.Equal(1f, HoldGuard.BendShare(_ => float.NaN));
+    }
+
     [Fact]
     public void ForearmPoints_TakeTheDirectionOnly()
     {
