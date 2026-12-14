@@ -514,7 +514,6 @@ internal sealed class HudSplit
             width = WristHud.Width(baseWidth, distance, WristPulse);
         }
         wristBox.Pose(anchor, rotation, wristPanel.Center, width / wristPanel.Span);
-        OnTop.CoverAt(box, anchor, width * 0.5f);
         WristValid = true;
         WristWidthMeters = width;
         WristRoot = box;
@@ -590,7 +589,6 @@ internal sealed class HudSplit
             topPanel.Center,
             width * topScale / topPanel.Span
         );
-        OnTop.CoverAt(box, head.position + offset * topScale, width * topScale * 0.5f);
         TopRoot = box;
         TopWidthMeters = width * topScale;
     }
@@ -660,7 +658,5 @@ internal sealed class HudSplit
             point,
             Quaternion.LookRotation(point - eye, head.up)
         );
-        // The mark is at least MarkSize.ReticleRectDegrees across, some variants wider: about 3.5 degrees.
-        OnTop.CoverAt(reticleBox.Rect, point, 0.03f * distance);
     }
 }

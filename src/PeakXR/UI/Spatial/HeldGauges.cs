@@ -256,13 +256,13 @@ internal sealed class HeldGauges
     /// <summary>Just past the stamina bar frame's left end, in its plane and turned as it is, sized to its height but
     /// never under <see cref="PackMinDegrees"/>:
     /// wherever ui.world draws the bar (A/StaminaBar.cs:22, the frame whose left end stays put as afflictions widen it,
-    /// :135). Hidden while the frame is not drawn or the open guidebook is in front of it (#375).</summary>
+    /// :135). Hidden while the frame is not drawn.</summary>
     private void PosePack(VRRig rig)
     {
         if (packRoot == null)
             return;
         var frame = staminaFrame;
-        bool on = packFuel >= 0f && FrameDrawn(frame) && !HeldPage.BookMayHide(frame.position, 0f);
+        bool on = packFuel >= 0f && FrameDrawn(frame);
         if (packRoot.activeSelf != on)
             packRoot.SetActive(on);
         if (!on)

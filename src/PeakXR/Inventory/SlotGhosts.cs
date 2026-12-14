@@ -109,12 +109,10 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly float[] covers = new float[Max];
 
     /// <summary>What may lie between the eye and a cell: the held item (first, so <see cref="ItemCover"/> can test it
-    /// alone), then per side the hand, forearm and upper arm, and last the page a hand holds up.</summary>
-    private readonly Capsule[] occluders = new Capsule[8];
-    private readonly Vector3[] pageCorners = new Vector3[4];
+    /// alone), then per side the hand, forearm and upper arm.</summary>
+    private readonly Capsule[] occluders = new Capsule[7];
     private int occluderCount;
     private bool itemOccludes;
-    private bool pageOccludes;
     private Vector3 eye;
 
     /// <summary>The local character's shoulder, elbow and wrist bodyparts, left then right, bound once per character.</summary>
@@ -191,11 +189,8 @@ internal sealed class SlotGhosts : MonoBehaviour
         int item = instance.itemOccludes ? 1 : 0;
         if (by < item)
             return by < 0 ? "nothing" : "the held item";
-        int page = instance.pageOccludes ? 1 : 0;
-        if (page == 1 && by == instance.occluderCount - 1)
-            return "the page in a hand";
         // Hand, forearm and upper arm per side; the hand alone with vanilla's ghost body.
-        int parts = (instance.occluderCount - item - page) / 2;
+        int parts = (instance.occluderCount - item) / 2;
         string part = ((by - item) % parts) switch
         {
             0 => "hand",
@@ -441,7 +436,7 @@ internal sealed class SlotGhosts : MonoBehaviour
     private void GatherOccluders(Character c)
     {
         occluderCount = 0;
-        itemOccludes = pageOccludes = false;
+        itemOccludes = false;
         var rig = VRRig.Instance;
         if (rig == null || rig.HeadCamera == null || !BindArms(c))
             return;
@@ -467,22 +462,6 @@ internal sealed class SlotGhosts : MonoBehaviour
             occluders[occluderCount++] = new Capsule(elbow.N(), wrist.N(), 0.05f);
             occluders[occluderCount++] = new Capsule(shoulder.N(), elbow.N(), 0.06f);
         }
-        pageOccludes = PageOccluder();
-    }
-
-    /// <summary>Adds the page a hand holds up (<see cref="HeldPage"/>): its middle line, half its height thick. The card
-    /// and the passport are canvases, no items, and the open guidebook is drawn away from the item whose bounds
-    /// <see cref="HeldItemOccluder"/> reads, so the cells behind them drew over the text (#371, #375).</summary>
-    private bool PageOccluder()
-    {
-        if (!HeldPage.TryCorners(pageCorners))
-            return false;
-        var left = (pageCorners[0] + pageCorners[1]) * 0.5f;
-        var right = (pageCorners[3] + pageCorners[2]) * 0.5f;
-        float half = (pageCorners[1] - pageCorners[0]).magnitude * 0.5f;
-        var inset = (right - left).normalized * half;
-        occluders[occluderCount++] = new Capsule((left + inset).N(), (right - inset).N(), half);
-        return true;
     }
 
     /// <summary>Puts the held item's long axis in <see cref="occluders"/>[0], its ends pulled in by the middle

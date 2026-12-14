@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace PeakXR.Core;
 
 /// <summary>
@@ -50,17 +48,15 @@ public static class DrawOrder
     public static short WorldCanvas(int original) =>
         (short)(WorldUi + System.Math.Clamp(original, -1000, 1500));
 
-    /// <summary>Hand UI behind a page a hand holds up: under every converted canvas, still after the world's
-    /// transparents.</summary>
-    public const short BehindPage = WorldUi - 1001;
+    /// <summary>A page while a hand holds it up (the boarding card, the passport, the guidebook): over all hand UI, so
+    /// nothing at the hands or the belt draws on its face, whatever lies behind it and however near (#371, #374, #375).
+    /// It keeps its depth test: a glove in front still covers it, and the UI on that glove shows with it.</summary>
+    /// <param name="original">The game's own order, which still ranks the page's parts.</param>
+    public static short HeldPage(int original) =>
+        (short)(HandUi + 1 + System.Math.Clamp(original, 0, 800));
 
-    /// <summary>The order of hand UI at <paramref name="at"/> while a hand holds up a page (a canvas through
-    /// <paramref name="onPage"/>, its <paramref name="pageForward"/> away from the reader). Neither writes depth, so only
-    /// the order can put the nearer one on top (#374).</summary>
-    // shortcut: the page counts as endless, so UI beside it and past its plane also sorts under menus and name tags;
-    // test the page's rect if that ever shows.
-    public static short HandUiAt(Vector3 at, Vector3 onPage, Vector3 pageForward) =>
-        Vector3.Dot(at - onPage, pageForward) > 0f ? BehindPage : HandUi;
+    /// <summary>Why a hand was refused, and where: over a held page too, or a refusal at the page would be silent.</summary>
+    public const short Refusal = HandUi + 900;
 
     /// <summary>The loading space's floor (it has no walls): world-space UI sorts by order before distance, and the
     /// floor's centre is nearer the eye than the progress bar and skip ring on it.</summary>
