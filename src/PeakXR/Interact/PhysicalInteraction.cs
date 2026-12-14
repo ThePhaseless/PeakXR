@@ -3159,7 +3159,8 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// The surface for a grip: along the reach from <see cref="ProbeBack"/> behind the hand to the grab reach plus the
-    /// "too far" band past it; failing a hold within the grab radius there, along the hand. <paramref name="beyond"/>
+    /// "too far" band past it; failing a hold within the grab radius there, along the hand, then straight at the climbable
+    /// face the reach found. <paramref name="beyond"/>
     /// is the surface's distance past the hand (negative inside the rock). The held item's own colliders never count
     /// (VR run 38's held cactus read as rock).
     /// </summary>
@@ -3205,6 +3206,26 @@ internal static class PhysicalInteraction
             hit = ahead;
             beyond = ahead.distance - 0.1f;
             return true;
+        }
+        // A face close to the wall looks along it at the hand beside: 4 cm off the rock read as 13 along that look, and
+        // the second hand of a climb got no hold (vr.15). Straight at the rock it found, the hand is as near as it is.
+        if (
+            along
+            && ClimbRules.GrabAngleOk(Vector3.Angle(hit.normal, Vector3.up))
+            && Physics.Raycast(
+                handPos + hit.normal * 0.1f,
+                -hit.normal,
+                out var beside,
+                0.1f + radius,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+            && !OnHeld(beside, held)
+            && ClimbRules.GrabAngleOk(Vector3.Angle(beside.normal, Vector3.up))
+        )
+        {
+            hit = beside;
+            beyond = beside.distance - 0.1f;
         }
         return along;
     }
@@ -3256,7 +3277,7 @@ internal static class PhysicalInteraction
     /// The "can grab here" cue that replaces the game's climb reticle (<c>sinceCanClimb</c>, CharacterClimbing.cs:581),
     /// from the same probe and verdict as the grip (<see cref="ProbeHold"/>): a solid chalk ring and one contact tick
     /// where a grip now would catch, a faint ring on climbable rock just past the reach, and the red refusal ring
-    /// under an outstretched hand on rock the game will not take. Per frame, two casts at most, no allocation.
+    /// under an outstretched hand on rock the game will not take. Per frame, three casts at most, no allocation.
     /// </summary>
     private static void UpdateHover(
         Hand hand,

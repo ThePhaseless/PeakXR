@@ -14,7 +14,8 @@ namespace PeakXR.Core;
 /// bent a half turn whatever the elbow did; a hand reaching down past the back toward the ground loses the drop
 /// (<see cref="DropFade"/>), so it never goes into the terrain. Behind the head is not behind the back: from a
 /// person's shoulders up to the chin the shift fades out, since the scout's head is where the player's is. Heights
-/// are taken from the scout's unleaned eye (<see cref="Rise"/>), so a bow does not lift the hands on the back. The
+/// are taken from the scout's unleaned eye (<see cref="Rise"/>), so a bow does not lift the hands on the back. Out to
+/// the side is not behind the back either (<see cref="Aside"/>). The
 /// weight is continuous in the controller's place and followed at a bounded rate (<see cref="Step"/>), so it never
 /// pops.
 /// </summary>
@@ -65,6 +66,15 @@ public static class BehindBack
     /// decides.</summary>
     public const float UnseenCos = 0f;
 
+    /// <summary>Real metres out from the body's middle up to which a hand can be on the back: a person's shoulder
+    /// (0.20) and their hand past it.</summary>
+    public const float FullAside = 0.35f;
+
+    /// <summary>Real metres out from the body's middle from which no hand is on the back: an arm held out to the side,
+    /// which a person's own shoulders carry 0.10 m behind their eyes, in reach of <see cref="FromDepth"/>, took the whole
+    /// shift on one side and none on the other (#381).</summary>
+    public const float NoAside = 0.55f;
+
     /// <summary>Seconds the weight takes from 0 to 1: a 0.27 m shift back with 0.20 m down (0.34 m) moves the hand at
     /// most 1.1 m/s, 2.2 cm a 50 Hz tick.</summary>
     public const float RampSeconds = 0.3f;
@@ -73,15 +83,23 @@ public static class BehindBack
     /// The weight the shift heads for: <paramref name="behind"/> is how far the controller lies behind the player's
     /// body (<see cref="Depth"/>), real metres; <paramref name="viewCos"/> the cosine between the head's
     /// view and the head-to-controller line; <paramref name="rise"/> how far the controller is above the scout's
-    /// unleaned eye, real metres (<see cref="Rise"/>, <see cref="FullRise"/>, <see cref="NoRise"/>). 0 while <paramref name="blocked"/> (climbing, gripping a
-    /// hold).
+    /// unleaned eye, real metres (<see cref="Rise"/>, <see cref="FullRise"/>, <see cref="NoRise"/>);
+    /// <paramref name="aside"/> how far out to a side it is, real metres (<see cref="Aside"/>). 0 while
+    /// <paramref name="blocked"/> (climbing, gripping a hold).
     /// </summary>
-    public static float Target(float behind, float viewCos, float rise, bool blocked) =>
+    public static float Target(
+        float behind,
+        float viewCos,
+        float rise,
+        float aside,
+        bool blocked
+    ) =>
         blocked
             ? 0f
             : Smooth(FromDepth, FullDepth, behind)
                 * (1f - Smooth(UnseenCos, SeenCos, viewCos))
-                * (1f - Smooth(FullRise, NoRise, rise));
+                * (1f - Smooth(FullRise, NoRise, rise))
+                * (1f - Smooth(FullAside, NoAside, aside));
 
     /// <summary>
     /// How far behind the player's body (real metres, along the body's level <paramref name="forward"/>) the
@@ -99,6 +117,17 @@ public static class BehindBack
     /// put hands on the upper back at chin height and fade their shift out.</summary>
     public static float Rise(Vector3 toHand, Vector3 headOffBody, float scale) =>
         (toHand.Y + headOffBody.Y) / scale;
+
+    /// <summary>How far out to either side of the scout's unleaned eye (real metres, level, across the body's
+    /// <paramref name="forward"/>) the controller is, for <see cref="Target"/>: as <see cref="Rise"/> takes
+    /// <paramref name="toHand"/> and <paramref name="headOffBody"/>.</summary>
+    public static float Aside(Vector3 toHand, Vector3 headOffBody, Vector3 forward, float scale) =>
+        MathF.Abs(
+            Vector3.Dot(
+                toHand + headOffBody,
+                Vector3.Normalize(Vector3.Cross(Vector3.UnitY, forward))
+            )
+        ) / scale;
 
     /// <summary>The share of <see cref="Drop"/> a controller <paramref name="rise"/> above the unleaned eye (real
     /// metres, <see cref="Rise"/>) gets: whole down to <see cref="FullDropRise"/>, none from
