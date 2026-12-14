@@ -91,6 +91,11 @@ internal static class LocomotionInput
     /// <summary>The pushes one stance walk may make (<see cref="StanceWalk.MaxPushes"/>; self-test: vr.305).</summary>
     internal static int StanceMaxPushes => Stance.MaxPushes;
 
+    /// <summary>The body stands where its last step left it: it can be walked, and neither the stance walk nor the
+    /// stick (its coast included) is moving it. rig.camera keeps the rest offset whole then
+    /// (<see cref="RestOffset"/>).</summary>
+    internal static bool StanceStands { get; private set; }
+
     /// <summary>How far (world, level) the body still travels before the stance walk rests: the debt less
     /// <see cref="StanceWalk.PredictedRest"/> while it pushes or settles, else zero. A placement mid-walk puts the view
     /// on that rest point (#169).</summary>
@@ -622,6 +627,7 @@ internal static class LocomotionInput
             lastOwn = false;
             Own.Reset();
             RigDriver.StanceWalking = false;
+            StanceStands = false;
             StanceOwed = false;
             StanceRestAhead = Vector3.zero;
             OutsideNow = false;
@@ -641,11 +647,11 @@ internal static class LocomotionInput
         // (CharacterMovement.cs:547) and reads movementInput as steering torque (:555-564), and a walk in the fuse
         // tilted the body (vr.630 F, #300).
         bool ride = AvatarPoseDriver.RocketRide(c);
-        bool standing =
-            // A walking stride can leave the ground for a frame; that must not end a walk (and its settle), which
-            // hands the walk's travel to the view.
-            (data.isGrounded || data.sinceGrounded < 0.25f)
-            && data.fullyConscious
+        // A walking stride can leave the ground for a frame; that must not end a walk (and its settle), which hands the
+        // walk's travel to the view.
+        bool airborne = !data.isGrounded && data.sinceGrounded >= 0.25f;
+        bool onFeet =
+            data.fullyConscious
             && !data.isClimbingAnything
             && data.currentClimbHandle == null
             // The top-out walk moves the body onto the ledge under its own input: a walk toward the head behind it
@@ -654,6 +660,7 @@ internal static class LocomotionInput
             && data.carrier == null
             && !warped
             && !ride;
+        bool standing = onFeet && !airborne;
         // Own travel needs no walk: a look, pitch or lean creep is absorbed (I1) with the body held too, where no walk or
         // coast exists and only those windows open.
         bool canOwn = RigDriver.BodyAnchor != null && stickIdle && standing;
@@ -773,7 +780,8 @@ internal static class LocomotionInput
             bodyYaw,
             suppress,
             VRInput.HeadTracked,
-            body
+            body,
+            airborne: airborne && onFeet && stickIdle
         );
         if (Stance.HeldSeconds > 0f && lastHeld == 0f)
         {
@@ -851,6 +859,7 @@ internal static class LocomotionInput
         var request = new NVector2(request3.x, request3.z);
         bool following = canFollow && Stance.Walking;
         RigDriver.StanceWalking = following;
+        StanceStands = canFollow && !Stance.Walking && !Coast.Active;
         StancePushing = following && Stance.State == StanceWalkPhase.Push;
         bool waiting = canFollow && Stance.Reason == StanceBlock.Suppressed;
         // The suppression's first kind and every kind seen, reset on the edge CountBlock(StanceBlock.Suppressed) counts
@@ -909,7 +918,7 @@ internal static class LocomotionInput
         absorbHeading =
             Stance.Walking || Own.Coasting ? new NVector2(heading.X, heading.Y) : NVector2.Zero;
         // A walk that cannot get the body within the lean limit (a wall, a friend) ends in the recenter.
-        bool stalled = Stance.Blocked && owed > leanLimit;
+        bool stalled = Stance.StuckPast(leanLimit, owed);
         if (!canFollow && stickIdle && HeadOffBody > LocomotionConfig.LeanRadius)
             HeadAwayFrames++;
         // The ride's head-body gap is the game's camera takeover, nothing to come back to.

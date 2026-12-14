@@ -2858,28 +2858,51 @@ public class StanceWalkTests
         );
     }
 
+    public static TheoryData<float, bool> PlacedAtRates
+    {
+        get
+        {
+            var data = new TheoryData<float, bool>();
+            foreach (float hz in Hz)
+            {
+                data.Add(hz, true);
+                data.Add(hz, false);
+            }
+            return data;
+        }
+    }
+
     [Theory]
-    [MemberData(nameof(Rates))]
-    public void APlacementMidPush_CoastsOutAsTheWalks_ThenResets(float hz)
+    [MemberData(nameof(PlacedAtRates))]
+    public void APlacementMidPush_CoastsOutAsTheWalks_ThenRestsInsideStart(float hz, bool inside)
     {
         float dt = 1f / hz;
-        // The view is placed on PredictedRest: the push ends, the coast stays the walk's own travel (Walking) until the
-        // body is still, and then the walk starts over with nothing rested or blocked.
+        // The view is placed on PredictedRest: the push ends and the coast stays the walk's own travel (Walking) until
+        // the body is still. What the coast left is judged as any walk's: inside Start it rests, so the body stands
+        // upright on it (#384, 0.125 m left a 19 degree bend); past it, the walk starts over with a new debt.
         var w = new StanceWalk();
         var debt = new Vector2(w.AtOnce + 0.2f, 0f);
         w.Update(debt, Vector2.Zero, 0f, true, dt);
         Assert.Equal(StanceWalkPhase.Push, w.State);
         w.Placed();
-        var coast = new Vector2(0.3f, 0f);
+        var coast = new Vector2(inside ? 0.275f : 0.35f, 0f);
         for (float t = 0f; t < 0.3f; t += dt)
         {
             Assert.Equal(Vector2.Zero, w.Update(coast, new Vector2(0.5f, 0f), 0f, true, dt));
             Assert.True(w.Walking);
             coast.X -= 0.5f * dt;
         }
-        Hold(w, coast, w.StillSeconds + 2f * dt, dt);
+        int rests = 0;
+        for (float t = 0f; t < w.StillSeconds + 2f * dt; t += dt)
+        {
+            Assert.Equal(Vector2.Zero, w.Update(coast, Vector2.Zero, 0f, true, dt));
+            rests += w.RestedThisUpdate ? 1 : 0;
+        }
         Assert.False(w.Walking);
-        Assert.False(w.Rested);
+        Assert.Equal(inside, coast.X <= w.Start);
+        Assert.Equal(inside, w.Rested);
+        Assert.Equal(inside ? 1 : 0, rests);
+        Assert.False(w.Closed);
         Assert.False(w.Blocked);
         Assert.Equal(1, w.Pushes);
         // Idle, a placement starts over at once.
@@ -2887,6 +2910,143 @@ public class StanceWalkTests
         Hold(idle, new Vector2(0.3f, 0f), w.StallSeconds + 2f, dt);
         idle.Placed();
         Assert.False(idle.Blocked);
+    }
+
+    /// <summary>What cuts a step short before it is judged.</summary>
+    public enum Cut
+    {
+        /// <summary>A friend's shove, an item's knock, a slide.</summary>
+        Outside,
+
+        /// <summary>The feet left the ground: a drop off an edge.</summary>
+        Air,
+
+        /// <summary>The head's tracking was lost.</summary>
+        Tracking,
+
+        /// <summary>The stick took over.</summary>
+        Stick,
+    }
+
+    [Theory]
+    [InlineData(Cut.Outside, true)]
+    [InlineData(Cut.Air, true)]
+    [InlineData(Cut.Tracking, true)]
+    [InlineData(Cut.Stick, false)]
+    public void AStepCutShort_IsJudgedOnceTheBodyStandsAgain(Cut cut, bool rests)
+    {
+        foreach (float hz in Hz)
+        {
+            float dt = 1f / hz;
+            var w = new StanceWalk();
+            w.Update(new Vector2(w.AtOnce + 0.1f, 0f), Vector2.Zero, 0f, true, dt);
+            Assert.True(w.Walking);
+            // The step stops 0.12 m off the view, where nothing walks it any more: left to the lean, the body stayed
+            // bent until the next stick walk (#384).
+            var left = new Vector2(0.12f, 0f);
+            void Frame(bool held) =>
+                Assert.Equal(
+                    Vector2.Zero,
+                    w.Update(
+                        left,
+                        Vector2.Zero,
+                        0f,
+                        canWalk: !held || cut is Cut.Outside or Cut.Tracking,
+                        dt,
+                        suppressed: held && cut == Cut.Outside,
+                        tracked: !held || cut != Cut.Tracking,
+                        airborne: held && cut == Cut.Air
+                    )
+                );
+            for (float t = 0f; t < 0.5f; t += dt)
+            {
+                Frame(held: true);
+                Assert.False(w.Walking);
+                Assert.False(w.Rested);
+            }
+            int rested = 0;
+            for (float t = 0f; t < w.Delay + w.SettleMax; t += dt)
+            {
+                Frame(held: false);
+                rested += w.RestedThisUpdate ? 1 : 0;
+            }
+            Assert.Equal(rests, w.Rested);
+            Assert.Equal(rests ? 1 : 0, rested);
+            Assert.False(w.Walking);
+            Assert.Equal(1, w.Pushes);
+        }
+    }
+
+    [Fact]
+    public void AStepCutShortPastStart_WaitsItsDelayAsANewDebt()
+    {
+        var w = new StanceWalk();
+        w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, true, Dt);
+        var left = new Vector2(0.3f, 0f);
+        for (float t = 0f; t < 0.5f; t += Dt)
+            w.Update(left, Vector2.Zero, 0f, true, Dt, suppressed: true);
+        Assert.Equal(Vector2.Zero, Hold(w, left, w.Delay - 0.1f));
+        Assert.False(w.Walking);
+        Assert.False(w.Rested);
+        Assert.NotEqual(Vector2.Zero, Hold(w, left, 0.2f));
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void StandingUpFromAStepThatGaveUpInsideTheLean_PlacesNoView(float hz)
+    {
+        float dt = 1f / hz;
+        // #384's round: the step under the lean gave up 0.228 m short, and standing up moved the head 0.3 m away over
+        // 0.6 s. Between the 0.361 m lean limit and the 0.378 m where the walk re-arms the debt read as stuck: the
+        // screen went black and the view was placed on the body while it stepped.
+        const float limit = 0.361f;
+        var w = new StanceWalk();
+        w.AtOnce = w.AtOnceFor(limit);
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * dt, dt);
+        PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, dt);
+        PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, dt);
+        Assert.Equal(StanceBlock.Exhausted, w.Reason);
+        var gaveUp = debt.X;
+        Assert.InRange(gaveUp, w.Start, limit);
+        Assert.False(w.StuckPast(limit, gaveUp));
+        while (!w.Walking)
+        {
+            debt.X += 0.5f * dt;
+            w.Update(debt, Vector2.Zero, 0f, true, dt);
+            Assert.False(w.StuckPast(limit, debt.X), $"stuck at {debt.X:0.000} m");
+            Assert.True(debt.X < 1f, "never walked");
+        }
+    }
+
+    [Theory]
+    [InlineData(0.3f)]
+    [InlineData(0.62f)]
+    public void AWallThatStopsTheStep_IsStuck_PastTheLean(float stopped)
+    {
+        // The body is held where it is: past the lean limit the view has to come to it, wherever the step stopped.
+        const float limit = 0.35f;
+        var w = new StanceWalk();
+        var debt = new Vector2(stopped, 0f);
+        Hold(w, debt, w.Delay + w.StallSeconds + 0.2f);
+        Assert.Equal(StanceBlock.Stalled, w.Reason);
+        Assert.Equal(stopped > limit, w.StuckPast(limit, stopped));
+        debt.X = MathF.Max(stopped, limit) + 0.02f;
+        w.Update(debt, Vector2.Zero, 0f, true, Dt);
+        Assert.True(w.StuckPast(limit, debt.X));
+    }
+
+    [Fact]
+    public void AStepThatGaveUpPastTheLean_IsStuck()
+    {
+        var w = new StanceWalk();
+        var debt = new Vector2(0.5f, 0f);
+        w.Update(debt, Vector2.Zero, 0f, true, Dt);
+        PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, Dt);
+        PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, Dt);
+        Assert.Equal(StanceBlock.Exhausted, w.Reason);
+        Assert.True(debt.X > 0.35f);
+        Assert.True(w.StuckPast(0.35f, debt.X));
     }
 
     [Theory]

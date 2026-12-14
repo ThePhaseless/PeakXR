@@ -694,7 +694,7 @@ internal sealed class RigDriver : MonoBehaviour
         var seen = RenderersFromModel(c);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} pivot-drift {pivotDrift.Offset.Length():0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} reach f{Vector3.Dot(reach, f):0.000} r{Vector3.Dot(reach, r):0.000} arms-off f{Vector3.Dot(ArmsOff, f):0.000} r{Vector3.Dot(ArmsOff, r):0.000} arms-gap f{arms.Gap.X * f.x + arms.Gap.Y * f.z:0.000} r{arms.Gap.X * r.x + arms.Gap.Y * r.z:0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest.Now.U(), f):0.000} r{Vector3.Dot(rest.Now.U(), r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} pivot-drift {pivotDrift.Offset.Length():0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} reach f{Vector3.Dot(reach, f):0.000} r{Vector3.Dot(reach, r):0.000} arms-off f{Vector3.Dot(ArmsOff, f):0.000} r{Vector3.Dot(ArmsOff, r):0.000} arms-gap f{arms.Gap.X * f.x + arms.Gap.Y * f.z:0.000} r{arms.Gap.X * r.x + arms.Gap.Y * r.z:0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
             )
         );
     }
@@ -1987,7 +1987,7 @@ internal sealed class RigDriver : MonoBehaviour
         Avatar.AvatarPatches.Pivot.DropQueued();
         ledger.Reset();
         haveLedgerGoal = false;
-        rest = Vector3.zero;
+        rest.Reset();
         frameOwn = false;
         rootLatch.Clear();
         lastAbsorbAnchor = anchor;
@@ -2341,7 +2341,8 @@ internal sealed class RigDriver : MonoBehaviour
         );
         NeckRoomSpeed = headMotion.Update(new System.Numerics.Vector3(neck.X, 0f, neck.Z), dt);
         // The rest a refused chord is about to leave: the step will refuse the provisional pivot a closed gate holds back.
-        var free = d0 - skip - rest - pivotRefusing;
+        var kept = rest.Now.U();
+        var free = d0 - skip - kept - pivotRefusing;
         float bent = new Vector2(free.x, free.z).magnitude;
         leanLimit = BodyStance.LeanLimit(
             leanLimit,
@@ -2352,7 +2353,7 @@ internal sealed class RigDriver : MonoBehaviour
             dt
         );
         LeanOffset = BodyStance
-            .LeanOffset(d0.N(), skip.N(), (rest + pivotRefusing).N(), leanLimit, walkFade)
+            .LeanOffset(d0.N(), skip.N(), (kept + pivotRefusing).N(), leanLimit, walkFade)
             .U();
         // Read at the neck: a pitch about the neck lowers the eyes, not the body. Reading the eyes stooped the
         // body 0.10 m at a -45 degree look-down, and the slip landed in the debt (vr.273).
@@ -2365,7 +2366,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// The rest offset (<c>rest</c>) on this frame's <paramref name="free"/> (D0 less the skip and
     /// the chord a closed gate is about to refuse, which the refusal adds once the step books it): turned
     /// with the kept part by each rig turn, plus each chord and piece the pivot refused, set whole when a walk rests or
-    /// runs out of pushes, then kept only as far as the debt still reaches (it only shrinks). It turns on the frame the
+    /// runs out of pushes, then taken as far as the debt reaches (<see cref="RestOffset"/>). It turns on the frame the
     /// rig does (<paramref name="yaw"/>), not on the step that counts it, as the provisional pivot turns D0 then (I17).
     /// Off its feet (climbing, carried, before the first eye sample) the body owes no walk and keeps no rest.
     /// </summary>
@@ -2384,20 +2385,22 @@ internal sealed class RigDriver : MonoBehaviour
         restSeeded = true;
         if (!stands || !seeded)
         {
-            rest = Vector3.zero;
+            rest.Reset();
             return;
         }
-        rest =
-            BodyStance.TurnRest(rest.N(), turn, Locomotion.LocomotionInput.StanceStart).U()
-            + newlyRefused;
-        if (rested)
-            rest = Vector3.ProjectOnPlane(free, Vector3.up);
-        rest = BodyStance.KeepRest(rest.N(), free.N()).U();
+        rest.Update(
+            free.N(),
+            rested,
+            turn,
+            Locomotion.LocomotionInput.StanceStart,
+            newlyRefused.N(),
+            Locomotion.LocomotionInput.StanceStands
+        );
     }
 
     /// <summary><c>rest</c>: the leftover the lean leaves out (<see cref="UpdateRest"/>), level world; 0 at a
     /// placement.</summary>
-    private Vector3 rest;
+    private readonly RestOffset rest = new();
     private float restYaw;
     private System.Numerics.Vector2 restRefused;
     private int restWalks;
