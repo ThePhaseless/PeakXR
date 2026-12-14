@@ -416,6 +416,8 @@ internal sealed partial class SelfTestRunner
             Fail("wrist HUD too small to read");
         else if (!onTop)
             Fail("wrist HUD is depth tested: the arm can cover it");
+        else if (root.GetComponent<Canvas>().sortingOrder != DrawOrder.HandUi)
+            Fail("wrist HUD is not sorted as hand UI with no page in front of it");
         else if (afflictions == 0)
             Fail("Cold affliction not shown on the wrist");
         else if (!drawn)

@@ -514,6 +514,7 @@ internal sealed class HudSplit
             width = WristHud.Width(baseWidth, distance, WristPulse);
         }
         wristBox.Pose(anchor, rotation, wristPanel.Center, width / wristPanel.Span);
+        OnTop.SortAt(box, anchor);
         WristValid = true;
         WristWidthMeters = width;
         WristRoot = box;
@@ -589,6 +590,7 @@ internal sealed class HudSplit
             topPanel.Center,
             width * topScale / topPanel.Span
         );
+        OnTop.SortAt(box, head.position + offset * topScale);
         TopRoot = box;
         TopWidthMeters = width * topScale;
     }
