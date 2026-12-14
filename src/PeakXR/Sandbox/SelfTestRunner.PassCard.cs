@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Inventory;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Lobby;
@@ -504,10 +505,41 @@ internal sealed partial class SelfTestRunner
         note = F(
             $"; as drawn, the arms ({arms.Length / 3} triangles) hide {worst} of {samples} card samples from the worse eye at {where}"
         );
+        if (SlotOverCard(cam.transform.position) is { } over)
+            return over + note;
         Plugin.Log.LogInfo("[selftest] card-view" + note);
         return visible >= MasterGuidebookCoverVisible
             ? null
             : F($"the drawn glove or sleeve hides part of the card, {visible:0.00} visible") + note;
+    }
+
+    /// <summary>The belt slot drawn over the card in <see cref="cardCorners"/>, or null: a cell skips the depth test, so one
+    /// whose middle lies behind the card must be faded out (#371). Not a slot a hand is in, which stays lit.</summary>
+    static string SlotOverCard(Vector3 eye)
+    {
+        var across = cardCorners[3] - cardCorners[0];
+        var up = cardCorners[1] - cardCorners[0];
+        var plane = new Plane(cardCorners[0], cardCorners[1], cardCorners[2]);
+        for (int i = 0; i < BodyInventory.Instance.Count; i++)
+        {
+            var slot = SlotGhosts.Drawn(i);
+            if (slot == null || BodyInventory.Instance.Hovered(i) || SlotGhosts.Cover(i) < 0.05f)
+                continue;
+            var ray = new Ray(eye, slot.position - eye);
+            if (
+                !plane.Raycast(ray, out float at)
+                || at > Vector3.Distance(eye, slot.position) - slot.lossyScale.x
+            )
+                continue;
+            var on = ray.GetPoint(at) - cardCorners[0];
+            float x = Vector3.Dot(on, across) / across.sqrMagnitude;
+            float y = Vector3.Dot(on, up) / up.sqrMagnitude;
+            if (x is > 0f and < 1f && y is > 0f and < 1f)
+                return F(
+                    $"belt slot {i} is drawn over the card at {x:0.00},{y:0.00} of it (cover {SlotGhosts.Cover(i):0.00})"
+                );
+        }
+        return null;
     }
 
     /// <summary>The local arms as drawn this frame, world triangles (three corners each): every drawn skin baked, with
