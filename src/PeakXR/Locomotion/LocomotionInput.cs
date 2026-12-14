@@ -91,9 +91,9 @@ internal static class LocomotionInput
     /// <summary>The pushes one stance walk may make (<see cref="StanceWalk.MaxPushes"/>; self-test: vr.305).</summary>
     internal static int StanceMaxPushes => Stance.MaxPushes;
 
-    /// <summary>The body stands where its last step left it: it can be walked, and neither the stance walk nor the
-    /// stick (its coast included) is moving it. rig.camera keeps the rest offset whole then
-    /// (<see cref="RestOffset"/>).</summary>
+    /// <summary>The body is where its last step left it: neither the stance walk, the stick (its coast included), a climb
+    /// nor a warp has moved it since. An open menu leaves it there, and a jump takes the view along. rig.camera keeps the
+    /// rest offset whole then (<see cref="RestOffset"/>).</summary>
     internal static bool StanceStands { get; private set; }
 
     /// <summary>How far (world, level) the body still travels before the stance walk rests: the debt less
@@ -564,6 +564,7 @@ internal static class LocomotionInput
         OutsideNow = false;
         ShoveNow = false;
         SlideOrGround = false;
+        StanceStands = false;
         StepWarning(canFollow: false);
         BodyGestures.Reset();
     }
@@ -661,6 +662,8 @@ internal static class LocomotionInput
             && !warped
             && !ride;
         bool standing = onFeet && !airborne;
+        // Not stickIdle, which an open menu closes too.
+        bool stays = onFeet && StickIdle;
         // Own travel needs no walk: a look, pitch or lean creep is absorbed (I1) with the body held too, where no walk or
         // coast exists and only those windows open.
         bool canOwn = RigDriver.BodyAnchor != null && stickIdle && standing;
@@ -781,7 +784,7 @@ internal static class LocomotionInput
             suppress,
             VRInput.HeadTracked,
             body,
-            airborne: airborne && onFeet && stickIdle
+            stays: stays
         );
         if (Stance.HeldSeconds > 0f && lastHeld == 0f)
         {
@@ -859,7 +862,7 @@ internal static class LocomotionInput
         var request = new NVector2(request3.x, request3.z);
         bool following = canFollow && Stance.Walking;
         RigDriver.StanceWalking = following;
-        StanceStands = canFollow && !Stance.Walking && !Coast.Active;
+        StanceStands = stays && !Stance.Walking && !Coast.Active;
         StancePushing = following && Stance.State == StanceWalkPhase.Push;
         bool waiting = canFollow && Stance.Reason == StanceBlock.Suppressed;
         // The suppression's first kind and every kind seen, reset on the edge CountBlock(StanceBlock.Suppressed) counts
@@ -878,7 +881,10 @@ internal static class LocomotionInput
             suppressSeen |= 1 << k;
         }
         StanceOwed =
-            canFollow && Stance.Reason == StanceBlock.None && !Stance.Rested && owed > Stance.Start;
+            canFollow
+            && Stance.Reason == StanceBlock.None
+            && !Stance.Rested
+            && Stance.Owes(walkDebt);
         float facing = AvatarPatches.BodyFacing.Heading;
         StepWarning(
             canFollow,

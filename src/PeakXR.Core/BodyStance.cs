@@ -492,6 +492,9 @@ public sealed class StanceWalk
     // The last rest point outlives a re-arm until a push, so a debt that only left and came back is the same rest (the
     // user's decision). A frame the body cannot be walked makes the point unkeepable.
     RestPoint _kept;
+
+    // The debt moved Start off the point where the last walk ended (_kept.At), and no push, stick or climb came since.
+    bool _left;
     bool _walkRefused;
 
     // The step warning's debt speed (WarnToStep).
@@ -525,13 +528,22 @@ public sealed class StanceWalk
 
     /// <summary>A walk gave up with the body further from the view (<paramref name="owed"/>, m) than the lean's
     /// <paramref name="limit"/>: the view has to come to the body. Pushes that ran out inside the limit did bring the
-    /// body near enough, and a head that moves on from there walks again <see cref="Start"/> off that point, at most a
-    /// moment past the limit: no body is stuck (#384, a step that gave up at 0.228 m blacked out the view and placed it
-    /// on the body as the player stood up).</summary>
+    /// body near enough, and a head that moves on from there walks again <see cref="Start"/> off that point: only one
+    /// that holds for <see cref="Delay"/> before that is stuck (#384, a step that gave up at 0.228 m blacked out the view
+    /// and placed it on the body as the player stood up).</summary>
     public bool StuckPast(float limit, float owed) =>
         Blocked
         && owed > limit
-        && (_blockedBy != StanceBlock.Exhausted || _rest.At.Length() > limit);
+        && (_blockedBy != StanceBlock.Exhausted || _rest.At.Length() > limit || HeldLongEnough);
+
+    /// <summary>The debt is one the walk steps under once it has held for <see cref="Delay"/>: past <see cref="Start"/>,
+    /// or inside it where the head moved <see cref="Start"/> off the point the last walk ended on. A lean whose step fell
+    /// 0.14 m short ended 0.14 m off the other way as the player stood up, and bent the body 15 degrees for as long as
+    /// they stood (#384): that is a head that went somewhere, not one held in the band.</summary>
+    public bool Owes(Vector2 debt) =>
+        debt.Length() > Start || _left && debt.Length() > HoldBand && FromLeft(debt) > Start;
+
+    float FromLeft(Vector2 debt) => Vector2.Distance(debt, _kept.At);
 
     /// <summary>This update a walk rested or was exhausted: the stance sets its rest offset to the leftover.</summary>
     public bool RestedThisUpdate { get; private set; }
@@ -646,8 +658,8 @@ public sealed class StanceWalk
     /// walk waits, so a head that jumps back is no step.</param>
     /// <param name="body">The body's place for the hold, level and in the debt's frame (m), from
     /// <see cref="StanceHoldBody.Next"/>. Null integrates <paramref name="velocity"/> and keeps the hold as it was.</param>
-    /// <param name="airborne">Only its feet off the ground keep the body from walking: a step that dropped off an edge
-    /// is judged once it lands.</param>
+    /// <param name="stays">A body that cannot be walked still stands, or falls, by itself (a drop off an edge, an open
+    /// menu): the step that cuts short is judged after. Else the stick, a climb or a warp takes it elsewhere.</param>
     /// <returns>Requested move input in the frame of <paramref name="debt"/>, length 0..1.</returns>
     public Vector2 Update(
         Vector2 debt,
@@ -660,7 +672,7 @@ public sealed class StanceWalk
         bool suppressed = false,
         bool tracked = true,
         Vector2? body = null,
-        bool airborne = false
+        bool stays = false
     )
     {
         float dist = debt.Length();
@@ -705,7 +717,13 @@ public sealed class StanceWalk
             _rest.Refusal = _kept.Refusal;
             ForgetKept();
         }
-        ToStep = Start - ((Blocked || Rested) ? Vector2.Distance(debt, _rest.At) : dist);
+        ToStep =
+            Start
+            - (
+                Blocked || Rested ? Vector2.Distance(debt, _rest.At)
+                : _left && dist > HoldBand ? MathF.Max(dist, FromLeft(debt))
+                : dist
+            );
         float moved = _warnHaveLast && dt > 0f ? Vector2.Distance(debt, _warnLast) / dt : 0f;
         _debtSpeed += (moved - _debtSpeed) * ExpSmooth.Factor(1f / WarnSpeedSeconds, dt);
         _warnLast = debt;
@@ -739,8 +757,7 @@ public sealed class StanceWalk
                 _rest.Keepable = false;
                 WarnToStep = ToStep;
             }
-            // Judged once the body can be walked again. The stick, a climb or a warp takes the body elsewhere instead.
-            _cut = (canWalk || airborne) && (_cut || Walking);
+            _cut = (canWalk || stays) && (_cut || Walking);
             Halt();
             return Vector2.Zero;
         }
@@ -756,7 +773,7 @@ public sealed class StanceWalk
         HeldDrift = debt - _heldAt + _heldTravel;
         HeldTravel = _heldTravel;
         HeldMoving = _bodyMode && State == StanceWalkPhase.Idle && _debtSpeed > WarnMoveSpeed;
-        if (dist <= Start || HeldDrift.Length() > HoldBand || HeldMoving)
+        if (!Owes(debt) || HeldDrift.Length() > HoldBand || HeldMoving)
             HoldFrom(debt);
         else
             _heldFor += dt;
@@ -769,6 +786,7 @@ public sealed class StanceWalk
             _kept.At = _rest.At;
             _kept.Closed = _rest.Closed;
             _kept.Refusal = _rest.Refusal && _rest.Keepable;
+            _left = true;
             _rest.Refusal = false;
             _rest.Keepable = true;
             Blocked = Rested = false;
@@ -784,8 +802,7 @@ public sealed class StanceWalk
             _step = velocity * dt;
             return Vector2.Zero;
         }
-        if (_cut && dist <= Start)
-            // Past Start it is a new debt, which waits its own delay.
+        if (_cut && dist <= AtOnce)
             CoastOut();
         _cut = false;
         PhaseSeconds += dt;
@@ -809,33 +826,23 @@ public sealed class StanceWalk
                 if (
                     !Blocked
                     && (!Rested || !_rest.Refusal && dist > AtOnce)
-                    && dist > Start
-                    && (fromRest > AtOnce || HeldLongEnough)
+                    && (dist > Start && fromRest > AtOnce || Owes(debt) && HeldLongEnough)
                 )
                     return BeginWalk(debt, velocity, eased, dt);
                 return Vector2.Zero;
             case StanceWalkPhase.Settle:
+                // A placement jumps the debt a frame after it coasts the walk out: the view is measured from there.
+                if (float.IsNaN(_settleSince))
+                    AnchorSettle(debt);
                 _stallFor = velocity.Length() < StillSpeed ? _stallFor + dt : 0f;
                 PredictedRest = debt - velocity * Coast(eased, dt);
                 SettleDebtChange = debt - _settleDebt;
                 SettleBody = _travel - _settleTravel;
                 SettleBodyPoint = _bodyMode ? _bodyNow - _settleBody : new Vector2(float.NaN);
-                if (_coasting)
-                {
-                    // The coast stays the walk's until the body is still. What it left is judged as any walk's: no lean
-                    // bends for it inside Start (#384: 0.125 m after a placement bent the body 19 degrees until the next
-                    // stick walk). A head that walks on past AtOnce is a new walk, not waited for.
-                    if (_stallFor < StillSeconds && PhaseSeconds < SettleMax && dist <= AtOnce)
-                        return Vector2.Zero;
-                    if (dist <= Start)
-                        return Rest(debt, closed: dist <= HoldBand);
-                    Reset();
-                    return Vector2.Zero;
-                }
                 FeetBehind = FeetTrail();
                 Headway = _headway;
                 SpringBack = _mostHeadway - _headway;
-                if (dist <= AtOnce)
+                if (dist <= AtOnce || _coasting && SettleAnchors == 0)
                 {
                     if (SettleView.Length() > HoldBand)
                     {
@@ -870,7 +877,7 @@ public sealed class StanceWalk
                     // A head that walked on past AtOnce is a new walk, or a long room walk would run out of pushes.
                     return BeginWalk(debt, velocity, eased, dt);
                 _fruitless = _headway < StallProgress ? _fruitless + 1 : 0;
-                if (_fruitless > MaxFruitless || Pushes >= MaxPushes)
+                if (_coasting || _fruitless > MaxFruitless || Pushes >= MaxPushes)
                 {
                     // Out of tries: the leftover is the rest, and the body stands upright on it. Inside Start it is a
                     // rest like a closed walk's, so the step warning, the at-once step and the stall fade read it as one
@@ -878,8 +885,9 @@ public sealed class StanceWalk
                     // walk is exhausted.
                     if (dist <= Start)
                         return Rest(debt, closed: false);
-                    // Not what these pushes left, but where the head went since: it waits its own delay.
-                    if (SettleAnchors > 0)
+                    // Not what these pushes left, but where the head went since or where the walk was cut: it waits its
+                    // own delay.
+                    if (_coasting || SettleAnchors > 0)
                         return MoveOn(debt);
                     Block(debt, StanceBlock.Exhausted);
                     RestedThisUpdate = true;
@@ -1071,7 +1079,7 @@ public sealed class StanceWalk
         internal bool Keepable;
     }
 
-    void ForgetKept() => _kept.Keepable = _kept.Refusal = false;
+    void ForgetKept() => _kept.Keepable = _kept.Refusal = _left = false;
 
     void ForgetPoints()
     {
@@ -1133,7 +1141,8 @@ public sealed class StanceWalk
     /// <summary>
     /// A placement put the view on <see cref="PredictedRest"/>: a push ends now and its coast stays the walk's
     /// own travel (<see cref="Walking"/>) until the body is still, so the absorb takes the rest of the walk; then what it
-    /// left rests inside <see cref="Start"/>, and past it the walk resets. With no walk running it resets at once.
+    /// left rests inside <see cref="Start"/> (#384: 0.125 m bent the body 19 degrees until the next stick walk), and past
+    /// it waits its own delay. With no walk running it resets at once.
     /// </summary>
     public void Placed()
     {
@@ -1150,6 +1159,7 @@ public sealed class StanceWalk
     {
         Enter(StanceWalkPhase.Settle);
         SettleAnchors = 0;
+        _settleSince = float.NaN;
         _coasting = true;
     }
 
