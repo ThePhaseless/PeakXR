@@ -159,12 +159,18 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
         }
     }
 
-    /// <summary>Self-test: <paramref name="g"/> currently renders with the depth test off.</summary>
+    /// <summary>Self-test: <paramref name="g"/> currently renders with the depth test off, and a mask clears its stencil
+    /// the same way.</summary>
     public static bool IsOnTop(Graphic g)
     {
-        var m = g != null ? g.materialForRendering : null;
-        return m != null && m.GetInt("unity_GUIZTestMode") == (int)CompareFunction.Always;
+        if (g == null || !SkipsDepth(g.materialForRendering))
+            return false;
+        var drawn = g.canvasRenderer;
+        return drawn == null || drawn.popMaterialCount == 0 || SkipsDepth(drawn.GetPopMaterial(0));
     }
+
+    private static bool SkipsDepth(Material m) =>
+        m != null && m.GetInt("unity_GUIZTestMode") == (int)CompareFunction.Always;
 
     /// <summary>Self-test: every active graphic under <paramref name="root"/> skips the depth test (false when
     /// there is none).</summary>
@@ -191,6 +197,22 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
     {
         if (Test is not { } test || baseMaterial == null)
             return baseMaterial;
+        // A Mask, which runs before this, clears its stencil with a material of its own. Left depth tested, that one
+        // fails behind a nearer page or hand, the stencil stays set there, and the next masked part of the bar was drawn
+        // over the page past the bar's end (#375).
+        var drawn = graphic != null ? graphic.canvasRenderer : null;
+        if (
+            drawn != null
+            && drawn.popMaterialCount > 0
+            && drawn.GetPopMaterial(0) is var pop
+            && pop != null
+        )
+            drawn.SetPopMaterial(Clone(pop, test), 0);
+        return Clone(baseMaterial, test);
+    }
+
+    private static Material Clone(Material baseMaterial, CompareFunction test)
+    {
         var key = (baseMaterial, test);
         if (!Clones.TryGetValue(key, out var clone) || clone == null)
         {
