@@ -41,6 +41,8 @@ public static class MpSteps
         "feed",
         "feed-fetch-front",
         "feed-held-ahead",
+        "feed-bag-aside",
+        "feed-side",
         "feed-refuse",
         "reach-deny",
         "reach-look",

@@ -41,7 +41,7 @@ public class MpStepsTests
     [Fact]
     public void APrefix_ChoosesEveryStepItStarts() =>
         Assert.Equal(
-            5,
+            7,
             Chosen("feed*").Count(id => id.StartsWith("feed", StringComparison.Ordinal))
         );
 
