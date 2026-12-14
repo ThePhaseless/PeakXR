@@ -36,6 +36,7 @@ Hands and arms:
 - A friend's outstretched arm no longer disappears at the edge of your view. (#363)
 - Reaching behind your back or hip, your hand no longer gets stuck on your own chest or legs, and friends no longer see your wrist wind a full turn. (#362, #289, #351)
 - Your arm no longer stays folded the wrong way when you move a hand quickly past your shoulder. (#289)
+- With your arms held out to the sides, a hand no longer jumps back behind you. (#381)
 - With your arms held out to the sides, your elbows hang under your arms. They used to end up on top. (#199)
 - The arm that holds an item in front of you keeps a natural bend at the elbow. You used to see it locked straight. (#199)
 - A held torch no longer stays behind in the air when you stoop. (#193)
@@ -45,6 +46,7 @@ Hands and arms:
 
 Climbing, items and the world:
 
+- On a wall, the hand beside your face grips the rock when your head is close to it. It used to find nothing there.
 - A gentle pull along a rope or vine moves you at any frame rate. At 72 fps and up it could do nothing at all. (#357)
 - Food no longer starts a bite when it passes your face on the way to a backpack or a friend. (#359)
 - You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. Stand in front with your hand at their mouth and it feeds, even with the bag caught on their shoulder. When it can't feed from where you hold it, it buzzes "Wrong angle" where it used to do nothing. (#119)

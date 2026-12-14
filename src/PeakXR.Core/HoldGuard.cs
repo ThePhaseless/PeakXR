@@ -51,6 +51,38 @@ public static class HoldGuard
             into[i] = wrist + (1f - ForearmShare * i / (ForearmSamples - 1)) * arm;
     }
 
+    /// <summary>How far the bend a holding arm is drawn with (<see cref="ArmReach.HeldBones"/>) turns its forearm about the
+    /// wrist, radians (19 degrees on the scout's bones).</summary>
+    const float BendTilt = 0.33f;
+
+    /// <summary>How far out from straight down that bend puts the elbow, radians: the body's own preference for a hand
+    /// before the chest (28 degrees).</summary>
+    const float BendOut = 0.49f;
+
+    /// <summary>
+    /// <paramref name="towardElbow"/> (the straight arm's, in the controller frame) as the bend of a holding arm turns it,
+    /// <paramref name="share"/> of it (0 to 1). For a hand held thumb up, the pose the hold sweep judges: the elbow goes
+    /// down and out.
+    /// </summary>
+    public static Vector3 BentForearm(Vector3 towardElbow, bool left, float share)
+    {
+        var arm = Vector3.Normalize(towardElbow);
+        var aside =
+            MathF.Cos(BendOut) * -GripFrame.ThumbSide
+            + MathF.Sin(BendOut) * GripFrame.BackOfHand(left);
+        aside = Vector3.Normalize(aside - arm * Vector3.Dot(aside, arm));
+        float tilt = BendTilt * share;
+        return MathF.Cos(tilt) * arm + MathF.Sin(tilt) * aside;
+    }
+
+    /// <summary>
+    /// The share of a holding arm's bend that puts the item no deeper into the forearm (<paramref name="depthAt"/> the
+    /// share) than the straight arm has it, or than <see cref="ArmPoseJudge.MaxDepth"/> where that is less deep: a hold
+    /// already as deep as the judge allows lost 1 cm more to the bend (#199, BingBong).
+    /// </summary>
+    public static float BendShare(Func<float, float> depthAt) =>
+        LargestShare(depthAt, MathF.Max(ArmPoseJudge.MaxDepth, depthAt(0f)));
+
     /// <summary>
     /// The deepest a guarded hold may reach into the forearm, given the game's own hold depth: the judge fails past
     /// <c>max(MaxDepth, game + MaxDepth)</c>, a NaN game depth counting as 0.

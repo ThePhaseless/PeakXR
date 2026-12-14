@@ -314,7 +314,7 @@ internal sealed class DrawnHands : MonoBehaviour
     {
         side.Bent = Mathf.MoveTowards(
             side.Bent,
-            side.Holding ? 1f : 0f,
+            side.Holding ? driver.HeldBendShare(side.Left) : 0f,
             Time.deltaTime / ArmReach.FadeSeconds
         );
         // No bend without the driver's side for it (ArmIK off): a straight arm's own is millimetres of noise.

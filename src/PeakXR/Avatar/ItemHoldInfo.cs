@@ -2849,6 +2849,9 @@ internal sealed class ItemHoldInfo
         public Vector3 Aim;
         public float Slide;
         public float SlideDepth;
+
+        /// <summary>The share of the drawn arm's bend this hold takes (Core <see cref="HoldGuard.BendShare"/>).</summary>
+        public float Bend;
     }
 
     private GuardSlot rightGuard;
@@ -2939,6 +2942,15 @@ internal sealed class ItemHoldInfo
                 );
                 slot.HasShare = true;
                 slot.Shown.Set(share);
+                HoldGuard.TurnPart(
+                    pos0.N(),
+                    rot0.N(),
+                    rot.N(),
+                    slot.Shown.Shown,
+                    out var at,
+                    out var turned
+                );
+                slot.Bend = MeasureBend(rig, s, at.U(), turned.U());
                 // The slide was measured on the turned pose.
                 slot.HasSlide = false;
             }
@@ -2980,6 +2992,35 @@ internal sealed class ItemHoldInfo
         }
     }
 
+    /// <summary>The share of the drawn arm's bend that leaves the item, posed like this in the controller frame, no
+    /// deeper in the forearm (Core <see cref="HoldGuard.BendShare"/>).</summary>
+    private float MeasureBend(HandRig rig, float s, Vector3 pos, Quaternion rot)
+    {
+        rig.ControllerToBone(out var lp, out var lr);
+        var straight = (lr * rig.ForearmInBone).N();
+        var pivot = HoldPivot(rig.IsLeft);
+        return HoldGuard.BendShare(t =>
+        {
+            HoldGuard.ForearmPoints(
+                lp.N(),
+                HoldGuard.BentForearm(straight, rig.IsLeft, t),
+                armControl
+            );
+            return DrawnDepth(pos, rot, armControl, pivot, s);
+        });
+    }
+
+    /// <summary>How much of the bend a holding arm is drawn with the <paramref name="left"/> hand's hold takes: all of it
+    /// for an item in the game's own hold, which no guard has measured.</summary>
+    internal float BendShare(bool left)
+    {
+        ref var slot = ref Slot(left);
+        return
+            item != null && slot.Keyed && slot.Id == item.itemID && (slot.HasShare || slot.HasSlide)
+            ? slot.Bend
+            : 1f;
+    }
+
     /// <summary>
     /// Slides a barrel item forward along its own +Z (the aim) by the least distance that brings the drawn forearm
     /// within the guard limit while the fist stays on the item (Core <see cref="HoldGuard.SmallestSlide"/>). Measured
@@ -3009,6 +3050,7 @@ internal sealed class ItemHoldInfo
                 slot.Slide = MeasureSlide(rig, s, pos, rot, slot.Limit, out slot.SlideDepth);
                 slot.Aim = aim;
                 slot.HasSlide = true;
+                slot.Bend = MeasureBend(rig, s, pos + rot * new Vector3(0f, 0f, slot.Slide), rot);
             }
         }
         else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasSlide))

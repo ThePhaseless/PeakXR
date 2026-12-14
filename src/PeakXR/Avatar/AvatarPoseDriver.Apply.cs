@@ -1764,6 +1764,7 @@ public partial class AvatarPoseDriver
                         ? Vector3.Dot(toHand.normalized, pose.HeadRotation * Vector3.forward)
                         : 1f,
                     rise,
+                    BehindBack.Aside(toHand.N(), headOffBody.N(), fwd.N(), scale),
                     // A peer's hand grip on a hold is not sent: carrying a friend, its hands hold them (erring toward
                     // no shift); climbing, hanging and gliding fade the reach map on every client.
                     c.IsLocal

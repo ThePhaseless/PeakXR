@@ -224,6 +224,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                         ),
                         Vector3.Normalize(toHand).Z,
                         BehindBack.Rise(toHand, HeadOff, read),
+                        BehindBack.Aside(toHand, HeadOff, Forward, read),
                         false
                     ),
                     Dt
@@ -980,12 +981,13 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         foreach (float roll in new[] { 0f, -90f, 180f })
         foreach (float x in new[] { 0.6f, 0.7f, 0.8f })
         foreach (float y in new[] { -0.3f, -0.2f, -0.1f })
-        foreach (float z in new[] { -0.1f, -0.05f, 0f, 0.05f, 0.1f })
+        foreach (float z in new[] { -0.15f, -0.1f, -0.05f, 0f, 0.05f, 0.1f })
         {
             var pose = new ArmPoseSpec("out", new Vector3(x, y, z), Right, Forward, roll: roll);
             string at = $"hand ({x}, {y}, {z}) rolled {roll}";
             var below = Replay(false, false, Pose("front"), [("out", pose)], scale).Poses["out"];
             var above = Replay(false, false, Pose("overhead"), [("out", pose)], scale).Poses["out"];
+            Assert.Equal(Vector3.Zero, below.Back);
             float hang = Hang(below, false);
             worst = MathF.Max(worst, MathF.Abs(hang));
             wrist = MathF.Max(wrist, below.WristSwing);
