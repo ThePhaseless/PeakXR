@@ -67,6 +67,7 @@ View and comfort:
 
 - With `RenderScale` below 1, the picture fills the headset again. With SteamVR on Linux it sat in the top-left corner of each eye. (#316)
 - Turning your head on a slope no longer lifts or drops the view. (#107)
+- When you turn round quickly, your character's hips keep up, and a forearm no longer swings into your face. (#199)
 - The view no longer steps or drifts when you lean over a turned body, swing both arms, grab something or recenter. (#356, #299, #290)
 - Your character no longer stays bent after you reach behind your back, or lean, look down or take a short step and stand straight again. Standing up after such a step could also black out the view for a moment. (#318, #368, #384)
 - Dropping an item on your own foot no longer slides the view a few centimetres. (#382)

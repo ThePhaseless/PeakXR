@@ -305,14 +305,15 @@ public class BodyTurnTests
     }
 
     [Fact]
-    public void TheHips_TurnAtRate_AndTheChestStaysWithinTwistMax()
+    public void AHeadJump_DragsTheHips_AndTheChestStaysWithinTwistMax()
     {
         var turn = Standing();
         float hips = turn.Hips;
         for (int i = 0; i < 100; i++)
         {
             turn.Update(Down(170f), Dt);
-            Assert.InRange(MathF.Abs(Delta(hips, turn.Hips)), 0f, turn.Rate * Dt + 1e-3f);
+            // Past the waist's give the chest drags the hips, at most as fast as it turns itself (#199).
+            Assert.InRange(MathF.Abs(Delta(hips, turn.Hips)), 0f, BodyTurn.TorsoRate * Dt + 1e-3f);
             Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistMax + 1e-3f);
             hips = turn.Hips;
         }
@@ -325,7 +326,7 @@ public class BodyTurnTests
     public void TheTwistClamp_HoldsTheChestOverTheHips()
     {
         var turn = Standing();
-        turn.Update(Down(170f), Dt);
+        turn.Update(Down(179f), Dt);
         Assert.Equal(BodyTurn.TwistMax, turn.Twist, 3);
     }
 
@@ -472,14 +473,42 @@ public class BodyTurnTests
     }
 
     [Theory]
-    [InlineData(90f)]
-    [InlineData(180f)]
-    public void Vr45b_ABigTurn_StepsTheFeetAtRate(float angle)
+    [InlineData(0.3f)]
+    [InlineData(0.45f)]
+    [InlineData(0.6f)]
+    [InlineData(1f)]
+    public void AFastHalfTurn_LeavesTheChestUnderTheHead(float seconds)
+    {
+        // vr.655 (#199): the hips stepped at 120 degrees a second, 131 behind the head, and held the chest, which leads
+        // them by 90 at most, 36 behind the hands. The hand then went round the outside of the shoulder, and the forearm
+        // reached the head. A waist gives about 60 in a hurry; past that the feet come along.
+        var turn = Rest();
+        var trace = new Trace();
+        float behind = 0f;
+        for (float t = 0f; t < seconds + 2f; t += Dt)
+        {
+            float look = 180f * Smooth(t / seconds);
+            Step(turn, look, Dt, trace);
+            behind = MathF.Max(behind, MathF.Abs(Delta(turn.Heading, look)));
+        }
+        float peak = 1.5f * 180f / seconds;
+        // Its own follow's lag alone, up to its top rate.
+        if (peak < BodyTurn.TorsoRate)
+            Assert.InRange(behind, 0f, peak * BodyTurn.AxisTau + 5f);
+        Assert.InRange(trace.MaxTwist, 0f, BodyTurn.WaistMax + 1e-3f);
+        Assert.InRange(MathF.Abs(Delta(turn.Heading, 180f)), 0f, 6f);
+        Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistLimit + 1f);
+    }
+
+    [Theory]
+    [InlineData(90f, 0.6f)]
+    [InlineData(180f, 1.5f)]
+    public void Vr45b_ABigTurn_StepsTheFeetAtRate(float angle, float seconds)
     {
         var turn = Rest();
         foreach (var (from, to) in new[] { (0f, angle), (angle, 0f) })
         {
-            var trace = Leg(turn, from, to, 0.6f, 4f);
+            var trace = Leg(turn, from, to, seconds, 4f);
             Assert.InRange(trace.MaxHipsStep, 0f, turn.Rate * Dt + 1e-3f);
             Assert.InRange(trace.MaxTwist, 0f, BodyTurn.TwistMax + 1e-3f);
             Assert.InRange(MathF.Abs(Delta(turn.Heading, to)), 0f, 6f);

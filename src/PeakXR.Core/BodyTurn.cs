@@ -32,7 +32,8 @@ public struct TurnInputs
 /// glance, and their chest goes where their hands work. So the chest (<see cref="Heading"/>, T, the frame of the eyes)
 /// follows the hands (<see cref="TorsoAxis"/>) and holds while they say nothing; the neck drags it by exactly the excess
 /// once the head is past <see cref="NeckLimit"/>. The hips (<see cref="Hips"/>, H, what the feet stand on) stay until
-/// the chest is twisted past <see cref="TwistLimit"/> over them, then step at <see cref="Rate"/>. A snap or smooth turn
+/// the chest is twisted past <see cref="TwistLimit"/> over them, then step at <see cref="Rate"/>, and come along with a
+/// faster turn past <see cref="WaistMax"/>. A snap or smooth turn
 /// is no glance: both come with it. While anything but standing moves the body, both catch up at
 /// <see cref="CatchUpRate"/>: the stick and the walk go along the look, and a body in the air has no feet to load.
 /// No timers: every rule is a limit, a rate or a first-order follow.
@@ -51,7 +52,13 @@ public sealed class BodyTurn
     /// them back only so far (<see cref="BodyLean.TwistBack"/>): at 25 it is about a 10 degree tilt (#183).</summary>
     public const float TwistLimit = 25f;
 
-    /// <summary>The most the chest leads the hips (degrees), while the feet trail a fast turn at <see cref="Rate"/>.</summary>
+    /// <summary>The most a waist gives in a hurry (degrees): past it the chest drags the hips along, as the neck drags the
+    /// chest. With the hips left at <see cref="Rate"/> a half turn in 0.6 s put them 131 degrees behind the head and held
+    /// the chest (<see cref="TwistMax"/>) 36 behind the hands; a hand then went round the outside of its shoulder and the
+    /// forearm reached the head (vr.655, #199).</summary>
+    public const float WaistMax = 60f;
+
+    /// <summary>The most the chest leads the hips (degrees) on a step whose look jumped.</summary>
     public const float TwistMax = 90f;
 
     /// <summary>The chest's top turn rate (degrees/s), just over the peak of vr.45b's eased 180 (450).</summary>
@@ -60,7 +67,8 @@ public sealed class BodyTurn
     /// <summary>The chest's follow of a fully sure hand axis (s, time constant).</summary>
     public const float AxisTau = 0.05f;
 
-    /// <summary>How fast the standing feet step (degrees/s): a person turning on the spot, and the pivot's free-turn rate.</summary>
+    /// <summary>How fast the standing feet step (degrees/s) within <see cref="WaistMax"/>: a person turning on the spot,
+    /// and the pivot's free-turn rate.</summary>
     public float Rate = 120f;
 
     /// <summary>How fast the body catches up while it is not just standing (degrees/s): about 0.1 s for a turned head.</summary>
@@ -143,7 +151,12 @@ public sealed class BodyTurn
             Heading = look - MathF.Sign(off) * _neck;
         float twist = BodySlotLayout.DeltaAngle(Hips, Heading);
         if (MathF.Abs(twist) > TwistLimit)
-            Hips += MathF.Sign(twist) * MathF.Min(MathF.Abs(twist) - TwistLimit, Rate * dt);
+            Hips +=
+                MathF.Sign(twist)
+                * MathF.Max(
+                    MathF.Min(MathF.Abs(twist) - TwistLimit, Rate * dt),
+                    MathF.Min(MathF.Abs(twist) - WaistMax, TorsoRate * dt)
+                );
         twist = BodySlotLayout.DeltaAngle(Hips, Heading);
         if (MathF.Abs(twist) > TwistMax)
             Heading = Hips + MathF.Sign(twist) * TwistMax;
