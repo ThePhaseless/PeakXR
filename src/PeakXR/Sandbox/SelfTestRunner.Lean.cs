@@ -144,7 +144,7 @@ internal sealed partial class SelfTestRunner
     /// no step warning tick, I3, <c>vr.45-reach</c>); leans of 0.25 m forward, right, back and left with the head
     /// lowered by the bend's own drop, judged at 1 s into each hold (<c>vr.45-bend</c>, <c>vr.45-hold-still</c>,
     /// <c>vr.45-reach</c>, I19's off-hand ticking) and held 2.5 s (I6, I7, the warning silent within 0.05 s of the
-    /// push, then I3 at rest); a fast 0.3 m lean in 0.25 s and back (<c>vr.45-fast-lean</c>); a far 0.5 m lean whose
+    /// push, then I3 at rest); a fast lean to 0.3 m of debt in 0.25 s and back (<c>vr.45-fast-lean</c>); a far 0.5 m lean whose
     /// push starts as the debt passes the at-once distance (<c>vr.45-far-lean</c>, I6, I7). Checkpoints C1-C4; C2 and
     /// C4 come from unjudged repeats at the end. The hands reach 0.45 m ahead and 0.3 m under the head.
     /// </summary>

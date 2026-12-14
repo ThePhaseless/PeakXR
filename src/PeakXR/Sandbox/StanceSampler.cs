@@ -63,6 +63,9 @@ internal static class StanceSampler
 
     internal static float HeightSettleMost { get; private set; }
 
+    /// <summary>The most <see cref="HeldRelearn"/> took out of a settled frame's gap (m): the judge's line names it.</summary>
+    internal static float HeightRelearned { get; private set; }
+
     internal static int HeightSettleFrame { get; private set; } = -1;
 
     static readonly StandingDrift standDrift = new();
@@ -425,7 +428,7 @@ internal static class StanceSampler
         RigTurn = HeadingRate = OwnHeadingRate = 0f;
         heightRun = heightMin = heightMax = 0f;
         HeightFast = HeightSettleFrames = heightFastLines = 0;
-        HeightFastMost = HeightSettleMost = settledFor = 0f;
+        HeightFastMost = HeightSettleMost = HeightRelearned = settledFor = 0f;
         HeightSettleFrame = -1;
         standDrift.Reset();
         otherBy.Clear();
@@ -1028,6 +1031,7 @@ internal static class StanceSampler
         standDrift.Add(offBody, settled, dt);
         if (!settled)
             return;
+        HeightRelearned = Mathf.Max(HeightRelearned, Mathf.Abs(relearned));
         float gap = Mathf.Abs(offBody);
         HeightSettleFrames++;
         if (gap > HeightSettleMost)

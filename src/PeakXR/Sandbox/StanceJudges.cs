@@ -550,7 +550,7 @@ internal static class StanceJudges
                                 && StanceSampler.HeightDrift <= StandingDrift.Most
                         ),
                     F(
-                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; drift between {StanceSampler.HeightStands} stands {StanceSampler.HeightDrift:0.0000} m; running range {StanceSampler.HeightRange:0.000} m (note)"
+                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height (eyes learned anew under the hold, taken out: {StanceSampler.HeightRelearned:0.000} m) over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; drift between {StanceSampler.HeightStands} stands {StanceSampler.HeightDrift:0.0000} m; running range {StanceSampler.HeightRange:0.000} m (note)"
                     ),
                     F(
                         $"the follow's rate, {I1HeightSettle:0.000} m standing, drift {StandingDrift.Most:0.0000} m over 2 stands or more (vr.45-lean)"
