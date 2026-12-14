@@ -57,7 +57,10 @@ internal sealed partial class SelfTestRunner
     /// the start, at most <paramref name="most"/> short and <see cref="LeanReachMost"/> past it. What a bend limit kept
     /// the solve from reaching (<see cref="AvatarPoseDriver.LeanAimGap"/>) is the stance step's to close on a side or
     /// back lean (<paramref name="limited"/>; #293, decision 2) and is not counted as short; a forward lean lands on the
-    /// head (decision 1), limit or not. The start must bend nothing (its want inside the band), else it is a note.
+    /// head (decision 1) as far as its own 40 degree limit lets it, and only at that limit does the gap count. At world
+    /// scale 0.97 the 0.25 m lean wants 0.259-0.264 m, by how much of the hands' reach the view leaves out that launch
+    /// (2-10 mm), and 40 degrees reach 0.252 m; the ragdoll then lands 0.012-0.016 m short of the solve, as it does at
+    /// 1.10 with no limit met (#356). The start must bend nothing (its want inside the band), else it is a note.
     /// </summary>
     static void JudgeReach(
         Character c,
@@ -89,10 +92,11 @@ internal sealed partial class SelfTestRunner
         float want = Vector3.Dot(RigDriver.LeanOffset, worldDir);
         float landed = eyesNow - eyesStart;
         float shortBy = want - landed;
+        bool atLimit = limited || driver.LeanDegrees > BodyLean.MaxForwardDeg - 0.5f;
         bool ok = SelfTestChecks.LeanLands(
             want,
             landed,
-            limited ? driver.LeanAimGap : 0f,
+            atLimit ? driver.LeanAimGap : 0f,
             most,
             LeanReachMost
         );
@@ -104,7 +108,7 @@ internal sealed partial class SelfTestRunner
             ok,
             value,
             F(
-                $"{most:0.000} m short{(limited ? " past the aim gap" : "")}, {LeanReachMost:0.000} m over"
+                $"{most:0.000} m short{(atLimit ? " past the aim gap" : "")}, {LeanReachMost:0.000} m over"
             ),
             fails,
             notes
