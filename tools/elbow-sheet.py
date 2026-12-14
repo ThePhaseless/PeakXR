@@ -21,8 +21,8 @@ CROP = (320, 10, 960, 710)  # the body in the witness camera's 1280x720
 CELL = (320, 350)
 FONT = "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"
 
-# name: label, step, phases (a regular expression on the whole name), seconds of one cycle (None: all of it), seconds
-# kept before and after, video
+# name: label, step, phases (a regular expression on the whole name), seconds of one cycle (None: all of it, negative:
+# the last ones), seconds kept before and after, video
 MOVES = {
     "chod-rece-w-gorze": ("Chód drążkiem, ręce nieruchomo z przodu", r"vr\.395", r"walk", 1.0, 0, False),
     "chod-rece-sie-kolysza": ("Chód drążkiem, opuszczone ręce się kołyszą", r"vr\.655", r"walk-swing", 1.0, 0, True),
@@ -36,14 +36,14 @@ MOVES = {
     "zlapanie-sciany": ("Złapanie ściany w locie", r"vr\.51b", r"air|wall", None, 0, False),
     "wspinanie": ("Wspinanie po ścianie, ręka za ręką", r"vr\.15", r"wall", None, 0.2, True),
     "lina": ("Wspinanie po linie, ręka za ręką", r"vr\.42-", r"rope", None, 0.2, True),
-    "rzut": ("Rzut przedmiotem", r"vr\.13", r"stand|walk", None, 0, False),
+    "rzut": ("Rzut przedmiotem", r"vr\.13", r"stand|walk", -1.6, 0, True),
     "rece-w-gore-bokiem": ("Ręce bokiem w górę i przodem w dół", r"vr\.655", r"up-(to|at)-.*", None, 0, True),
     "rece-w-gore-przodem": ("Ręce przodem w górę i bokiem w dół", r"vr\.655", r"down-(to|at)-.*", None, 0, True),
     "rece-szybko-bokiem": ("To samo szybko: bokiem w górę", r"vr\.655", r"up-fast-(to|at)-.*", None, 0, False),
     "rece-szybko-przodem": ("To samo szybko: przodem w górę", r"vr\.655", r"down-fast-(to|at)-.*", None, 0, False),
     "rece-skrzyzowane": ("Ręce skrzyżowane przed sobą", r"vr\.655", r"arms-crossed", None, 0, False),
     "szybki-obrot": ("Szybki obrót o pół koła", r"vr\.655", r"half-turn", None, 0, True),
-    "ksiazka-oburacz": ("Książka w obu rękach, krok po pokoju", r"vr\.628", r"walk|stand", None, 0, False),
+    "ksiazka-oburacz": ("Książka w obu rękach, krok po pokoju", r"vr\.628", r"walk", None, 0.6, False),
 }
 
 POSES = [
@@ -101,6 +101,8 @@ def window(data, cycle, pad):
         if run[1] - run[0] > best[1] - best[0]:
             best = run
     a, b = best
+    if cycle and cycle < 0:
+        return times[-1] + cycle, times[-1]
     if cycle and b - a > cycle:
         mid = (a + b) / 2
         return mid - cycle / 2, mid + cycle / 2
@@ -258,7 +260,7 @@ def self_check():
     assert abs(hang((0, 0, 0), (-0.15, 0, 0.25), (0, 0, 0.5), True) - 90) < 1e-6
     assert hang((0, 0, 0), (0, -0.01, 0.25), (0, 0, 0.5), False) != hang((0, 0, 0), (0, -0.01, 0.25), (0, 0, 0.5), False)
     line = [{"t": t / 10} for t in (*range(5), *range(20, 41))]
-    assert window(line, None, 0) == (2.0, 4.0) and window(line, 1.0, 0) == (2.5, 3.5) and window([], 1, 0) is None
+    assert window(line, None, 0) == (2.0, 4.0) and window(line, 1.0, 0) == (2.5, 3.5) and window([], 1, 0) is None and window(line, -1.5, 0) == (2.5, 4.0)
     assert even(list(range(15)), 8) == [0, 2, 4, 6, 8, 10, 12, 14] and even([1, 2], 8) == [1, 2]
     print("self-check ok")
 

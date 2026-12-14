@@ -83,6 +83,9 @@ internal sealed partial class SelfTestRunner
         public float OffDriver;
         public float OffPose;
         public float FoldMost;
+
+        /// <summary>The most the two elbows missed each other's mirror image by, past the hands' own miss (m).</summary>
+        public float Mirror = float.NegativeInfinity;
     }
 
     /// <summary>The step watched now, null outside one.</summary>
@@ -194,6 +197,7 @@ internal sealed partial class SelfTestRunner
                 SampleElbow(c, driver, true, state, speed, count, ticks),
                 SampleElbow(c, driver, false, state, speed, count, ticks)
             );
+            SampleElbowMirror(state);
             if (speed > ElbowMoving || hands > ElbowMoving || state is "air" or "wall" or "rope")
             {
                 if (Now - elbowMoveAt > ElbowShotTail)
@@ -256,14 +260,18 @@ internal sealed partial class SelfTestRunner
         var s = DrawnHands.DrawnBone(upper.transform).position;
         var e = DrawnHands.DrawnBone(fore.transform).position;
         var h = DrawnHands.DrawnBone(hand.transform).position;
-        var frame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+        // The shoulders' own line, level: rigCreator faces as the body does only inside the physics tick (TickFacing).
+        var across = Flat(armR.transform.position - armL.transform.position);
+        var body = Quaternion.Inverse(
+            Quaternion.LookRotation(Vector3.Cross(across, Vector3.up), Vector3.up)
+        );
         var between = 0.5f * (armL.transform.position + armR.transform.position);
         var now = new ElbowRead
         {
             Ok = true,
-            Shoulder = frame.InverseTransformDirection(s - between),
-            Elbow = frame.InverseTransformDirection(e - between),
-            Hand = frame.InverseTransformDirection(h - between),
+            Shoulder = body * (s - between),
+            Elbow = body * (e - between),
+            Hand = body * (h - between),
         };
         float swivel = ArmPoseJudge.SwivelDegrees(
             now.Shoulder.N(),
@@ -317,10 +325,17 @@ internal sealed partial class SelfTestRunner
 
         float offDriver = float.NaN;
         if (!straight && driver.SwivelDirection(left, out var dir))
+        {
+            // Kept in the tick's frame, read here in rigCreator's between ticks: turned to the former.
+            var frame =
+                c.refs.rigCreator != null
+                    ? c.refs.rigCreator.transform.rotation
+                    : Quaternion.identity;
             offDriver = Vector3.Angle(
                 Vector3.ProjectOnPlane(e - s, h - s),
-                Vector3.ProjectOnPlane(dir, h - s)
+                Vector3.ProjectOnPlane(TickFacing(c) * Quaternion.Inverse(frame) * dir, h - s)
             );
+        }
         float offPose = Quaternion.Angle(upper.transform.rotation, AnimatedRotation(upper));
 
         string phase = elbowPhase ?? state;
@@ -361,6 +376,99 @@ internal sealed partial class SelfTestRunner
             )
         );
         return handSpeed;
+    }
+
+    /// <summary>This frame's miss of the elbows' mirror image, less the hands', into the left arm's phase.</summary>
+    void SampleElbowMirror(string state)
+    {
+        var l = elbowReads[0];
+        var r = elbowReads[1];
+        if (!l.Ok || !r.Ok || !elbowWorst.TryGetValue((elbowPhase ?? state) + ".L", out var w))
+            return;
+        static float Miss(Vector3 left, Vector3 right) =>
+            ArmPoseJudge.MirrorError(left.N(), right.N(), default, System.Numerics.Vector3.UnitX);
+        w.Mirror = Mathf.Max(w.Mirror, Miss(l.Elbow, r.Elbow) - Miss(l.Hand, r.Hand));
+    }
+
+    /// <summary>
+    /// vr.655's clauses, each phase on its worst frame, with vr.500's limits (Core <see cref="ArmPoseJudge"/>): the elbow
+    /// never flips (<see cref="ArmPoseJudge.MaxFlipDegrees"/> over the follower's own rate; 5 was the most two runs at
+    /// world scales 0.97 and 1.10 read), no forearm in the head (<see cref="ArmPoseJudge.MaxDepth"/>; -0.06 m read), and
+    /// where both hands mirror so do the elbows (<see cref="ArmPoseJudge.MaxMirror"/>). Two known faults are recorded and do
+    /// not fail the step: an elbow held over the arm with the hands out to the sides, and an arm that trails into the trunk
+    /// at the back of a walking swing.
+    /// </summary>
+    void JudgeElbows(List<string> fails)
+    {
+        foreach (var pair in elbowWorst)
+        {
+            string phase = pair.Key;
+            var w = pair.Value;
+            if (
+                phase.StartsWith("warp", StringComparison.Ordinal)
+                || phase.StartsWith("settle", StringComparison.Ordinal)
+            )
+                continue;
+            ArmClause(
+                ElbowMovesId,
+                phase + ".flip",
+                w.Excess <= ArmPoseJudge.MaxFlipDegrees,
+                F($"{w.Excess:0} deg over the follower's rate in a frame"),
+                F($"{ArmPoseJudge.MaxFlipDegrees:0} deg"),
+                fails
+            );
+            ArmClause(
+                ElbowMovesId,
+                phase + ".in-head",
+                w.Head <= ArmPoseJudge.MaxDepth,
+                F($"{w.Head:0.000} m"),
+                F($"{ArmPoseJudge.MaxDepth:0.00} m"),
+                fails
+            );
+            if (
+                phase.EndsWith(".L", StringComparison.Ordinal)
+                && (
+                    phase.StartsWith("up", StringComparison.Ordinal)
+                    || phase.StartsWith("down", StringComparison.Ordinal)
+                )
+            )
+                ArmClause(
+                    ElbowMovesId,
+                    phase + ".mirror",
+                    w.Mirror <= ArmPoseJudge.MaxMirror,
+                    F($"{w.Mirror:0.000} m past the hands' own miss"),
+                    F($"{ArmPoseJudge.MaxMirror:0.00} m"),
+                    fails
+                );
+            if (w.Trunk > ArmPoseJudge.MaxDepth)
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] judge {ElbowMovesId} {phase}.in-trunk RECORD {w.Trunk:0.000} m limit {ArmPoseJudge.MaxDepth:0.00} m"
+                    )
+                );
+            if (w.Over > 0)
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] judge {ElbowMovesId} {phase}.over RECORD over the arm in {w.Over} of {w.Sided} frames"
+                    )
+                );
+        }
+    }
+
+    /// <summary>How <c>rigCreator</c> stands while the driver poses the arms. The game turns it for the ragdoll's tick and
+    /// puts it back at its end (CharacterRagdoll.cs:181, :200-210), so between ticks it faces the world, not the body: as
+    /// Character.SetRotation (Character.cs:1569-1586), with the VR body's hips for the look.</summary>
+    static Quaternion TickFacing(Character c)
+    {
+        var d = c.data;
+        if (d.isRopeClimbing)
+            return Quaternion.LookRotation(-d.ropeClimbWorldNormal, d.ropeClimbWorldUp);
+        if (d.isClimbing)
+            return Quaternion.LookRotation(-d.climbNormal);
+        float hips = AvatarPatches.BodyFacing.StepHips;
+        return float.IsNaN(hips)
+            ? Quaternion.LookRotation(d.lookDirection_Flat)
+            : Quaternion.Euler(0f, hips, 0f);
     }
 
     /// <summary>Round the arm's line from straight under it, degrees, past which the elbow counts as over the line: 30
@@ -481,7 +589,7 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.655-elbow-moves</c>: the everyday movements no other step makes, for <see cref="WatchElbows"/>: a stick walk
     /// with hanging arms that swing, a sprint with bent arms that pump, the arms raised out to the sides, over the head
     /// and down the front (slowly, then at a real gesture's pace and the other way round), both arms crossed, and a half
-    /// turn on the spot.
+    /// turn on the spot. Judged by <see cref="JudgeElbows"/>.
     /// </summary>
     IEnumerator ElbowMovesStep()
     {
@@ -566,8 +674,16 @@ internal sealed partial class SelfTestRunner
             yield return Wait(1f);
         }
         ReleaseHead();
-        stepNote = F(
-            $"run-up {runway:0.0} m; every phase is a [selftest] elbow {ElbowMovesId} line, every frame a row of {ElbowCsv}"
+        var fails = new List<string>();
+        JudgeElbows(fails);
+        Conclude(
+            fails,
+            new List<string>
+            {
+                F(
+                    $"run-up {runway:0.0} m; every phase is a [selftest] elbow {ElbowMovesId} line, every frame a row of {ElbowCsv}"
+                ),
+            }
         );
     }
 
