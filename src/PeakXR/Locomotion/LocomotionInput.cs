@@ -898,8 +898,11 @@ internal static class LocomotionInput
                 driver != null && driver.BodyHeld,
                 bodyYaw,
                 driver != null && driver.BodyGaveUp,
-                // The body's slip under PeakXR's bend is PeakXR's travel (I1 vr.45 "other by view hold: lean").
-                leaning: RigDriver.ViewHoldWhy == ViewHoldGate.LeanReason && !Stance.Walking
+                // The body's slip under PeakXR's bend is PeakXR's travel (I1 vr.45 "other by view hold: lean"), and so
+                // is its settling over the planted feet after a stick walk: 0.07 m in the 2 s after the coast, where the
+                // view hold takes 0.05 (I1 vr.395: 0.038 m in the view, #380). Under a steady force that is the force's.
+                leaning: (stickCoast && !Share.Steady(now))
+                    || (RigDriver.ViewHoldWhy == ViewHoldGate.LeanReason && !Stance.Walking)
             )
             && !stickCoast;
         var heading = Stance.Heading;

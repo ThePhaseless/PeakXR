@@ -1191,7 +1191,7 @@ public sealed class StanceNotice
 /// Which of a free body's level travel PeakXR itself caused, so the view keeps it out (the room anchor takes it): the
 /// stance walk, its coast until the body is nearly still (at most <see cref="MaxCoastSeconds"/>, and never through an
 /// outside force), and the body's shift under the head's own turn or look down, or under PeakXR's lean while it moves,
-/// with the creep a large one leaves.
+/// with the creep a large one or the end of a stick walk leaves.
 /// Outside forces (wind, a push, a knockback, a slide, a moving ground) are never kept out: they move body and view
 /// as in vanilla, so the walk never walks them back and the player is never immune to them. An impulse or a shove ends
 /// every window; under a steady force the windows stay open and only the own share is kept (<see cref="OwnShare"/>).
@@ -1273,7 +1273,7 @@ public sealed class OwnMotion
     /// <see cref="BodyHold.MaxOffset"/>, so this travel is an outside force's.</param>
     /// <param name="leaning">The view hold is carrying a lean in motion: a moving look that reached
     /// <see cref="SettleTurnDegrees"/>, since the body's slip under PeakXR's bend is PeakXR's travel (I1 vr.45 "other by
-    /// view hold: lean").</param>
+    /// view hold: lean"). Also while a stick walk coasts to its stop, for the settling that follows it (#380).</param>
     /// <returns>This update's body travel is PeakXR's own.</returns>
     public bool Update(
         bool walking,

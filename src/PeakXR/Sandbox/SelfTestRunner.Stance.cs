@@ -1642,9 +1642,13 @@ internal sealed partial class SelfTestRunner
             );
             StanceJudges.Judge(
                 "vr.395-walk-bend",
-                walkBend <= MaxWalkBend,
-                F($"stick walk: the lean bent the body {walkBend:0.0} deg at most after its fade"),
-                F($"{MaxWalkBend:0} deg"),
+                // The held lean before the walk has to have bent it, or a closed lean gate would pass.
+                walkBend <= MaxWalkBend
+                    && bend > MaxWalkBend,
+                F(
+                    $"stick walk: the lean bent the body {walkBend:0.0} deg at most after its fade, {bend:0.0} deg before it"
+                ),
+                F($"{MaxWalkBend:0} deg after the fade, more before it"),
                 fails,
                 notes,
                 w
