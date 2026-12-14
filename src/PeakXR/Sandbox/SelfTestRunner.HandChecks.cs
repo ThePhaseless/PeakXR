@@ -556,6 +556,13 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        yield return WristBehindBook(guidebook, !left);
+        if (!stepOk)
+            yield break;
+        // The look went to the page for the shot: back to the hand, as the first read had it.
+        LookAtHand(left);
+        yield return GlanceSettled(1f);
+        yield return Wait(0.3f);
         HeadFrame(out _, out _, out var right);
         var to = Script(left).Position + right * (left ? -0.3f : 0.3f);
         yield return MoveTrack(left, to, 0.2f);
@@ -600,6 +607,12 @@ internal sealed partial class SelfTestRunner
                 )
             );
         else
-            stepNote = F($"{note}; closed by a {Now - squeeze:0.00} s squeeze");
+        {
+            yield return Frames(2);
+            if (WristBarOn(!left) && !UI.Common.OnTop.AllOnTop(UI.World.HudSplit.WristRoot))
+                Fail("the wrist bar is still depth tested with the book closed");
+            else
+                stepNote = F($"{note}{wristNote}; closed by a {Now - squeeze:0.00} s squeeze");
+        }
     }
 }
