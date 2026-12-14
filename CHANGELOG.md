@@ -45,6 +45,7 @@ Hands and arms:
 
 Climbing, items and the world:
 
+- On a wall, the hand beside your face grips the rock when your head is close to it. It used to find nothing there.
 - A gentle pull along a rope or vine moves you at any frame rate. At 72 fps and up it could do nothing at all. (#357)
 - Food no longer starts a bite when it passes your face on the way to a backpack or a friend. (#359)
 - You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. Stand in front with your hand at their mouth and it feeds, even with the bag caught on their shoulder. When it can't feed from where you hold it, it buzzes "Wrong angle" where it used to do nothing. (#119)
