@@ -76,6 +76,10 @@ internal static class LocomotionInput
     /// turns that much of the rest.</summary>
     internal static float StanceStart => Stance.Start;
 
+    /// <summary>The walk keeps a rested or refused debt and owes no step for it yet (<see cref="StanceWalk.Rested"/>,
+    /// <see cref="StanceWalk.Blocked"/>): the self-test moves the head until it does.</summary>
+    internal static bool StanceResting => Stance.Rested || Stance.Blocked;
+
     /// <summary>The walk's at-once distance (m, world): a debt past it walks without the delay. It scales with the world
     /// (<see cref="StanceWalk.AtOnceFor"/> of the lean limit), so the self-test sizes its steps from it.</summary>
     internal static float StanceAtOnce => Stance.AtOnce;

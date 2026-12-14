@@ -76,7 +76,7 @@ internal sealed partial class SelfTestRunner
     /// left. Then the body follows again and its walk is allowed to rest, and the scripted head turns 60 degrees on its neck toward the free hand's side,
     /// then the walk the turn owes is waited out, and its eye moves level along the chest's forward, as read after that
     /// settle, until the head stands
-    /// <see cref="StepHandsDebt"/> off the body and the debt has left that rest (at most <see cref="StepHandsMove"/>),
+    /// <see cref="StepHandsDebt"/> off the body and the walk has left its last rest (at most <see cref="StepHandsMove"/>),
     /// the controllers going along as a walking reader's do, as far as both stay within <see cref="BookChestReach"/> of
     /// their shoulders, so the push ends with room to fold the arms.
     /// At the first push's frame
@@ -327,8 +327,6 @@ internal sealed partial class SelfTestRunner
             carried = 0f,
             stopAt = float.NaN,
             moveAt = Now;
-        // Where the settle after the turn left the walk's debt: a rest re-arms only once the debt moves the walk's start off it.
-        var debt0 = rig.Origin.InverseTransformVector(RigDriver.StanceDebt);
         var endOfFrame = new WaitForEndOfFrame();
         yield return endOfFrame;
         var handL = rig.Hand(true);
@@ -480,13 +478,10 @@ internal sealed partial class SelfTestRunner
             if (float.IsNaN(stopAt))
             {
                 // The debt read is last frame's, of the eye as it was then: at StepHandsSpeed a frame's lag is small.
+                // A rested walk re-arms only once the debt is its start off where it rested, which the turn since may
+                // have left: from the debt at the move's start it read 0.21 m, from that rest 0.143, and no step came.
                 bool owed =
-                    LocomotionInput.HeadOffBody >= StepHandsDebt
-                    && Vector3.Distance(
-                        rig.Origin.InverseTransformVector(RigDriver.StanceDebt),
-                        debt0
-                    )
-                        > StanceStart + 0.02f;
+                    LocomotionInput.HeadOffBody >= StepHandsDebt && !LocomotionInput.StanceResting;
                 if (pushed || owed || travel >= StepHandsMove)
                     stopAt = Now;
                 else

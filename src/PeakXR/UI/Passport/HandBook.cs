@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
@@ -36,6 +37,22 @@ internal static class HandBook
     // home on close (A/Guidebook.cs:167-168), over the same BookPose.CloseSeconds; the ease's start (Time.time, -1
     // while posed) and the share it started from.
     private static Transform scaledBook;
+
+    /// <summary>The open book drawn as a page (<see cref="DrawAsPage"/>), its parts and their own queues.</summary>
+    private static Transform pageBook;
+    private static readonly List<(Renderer, Material, int)> pageParts = new();
+    private static readonly List<Renderer> pageDepth = new();
+
+    /// <summary>The last render queue URP draws with the opaques.</summary>
+    private const int LastOpaque = 2500;
+
+    /// <summary>The light modes URP colours a mesh with.</summary>
+    private static readonly string[] ColourPasses =
+    [
+        "UniversalForward",
+        "UniversalForwardOnly",
+        "SRPDefaultUnlit",
+    ];
     private static Vector3 scaledRest;
     private static float easeStart = -1f;
     private static float easeFrom = 1f;
@@ -183,15 +200,20 @@ internal static class HandBook
             ? scaledBook.localScale.x / scaledRest.x
             : 1f;
 
-    /// <summary>Draws <paramref name="book"/> at <paramref name="scale"/> of its own size, keeping its own scale to
+    /// <summary>Draws <paramref name="guidebook"/> at <paramref name="scale"/> of its own size, keeping its own scale to
     /// put back (<see cref="RestoreGuidebookScale"/>).</summary>
-    internal static void ApplyGuidebookScale(Transform book, float scale)
+    internal static void ApplyGuidebookScale(Guidebook guidebook, float scale)
     {
+        var book = guidebook.bookTransform;
         if (book != scaledBook)
         {
             RestoreGuidebookScale();
             scaledBook = book;
             scaledRest = book.localScale;
+            // The pages' canvas sits under the book and shrank with it, but not in the eye of the camera that draws it
+            // into the page texture: from the first page turn the text came out as small as the book is drawn. On the
+            // item it keeps its size; the camera places it, so only the parent's scale reaches it.
+            guidebook.canvasScaler.transform.SetParent(guidebook.transform, false);
         }
         easeStart = -1f;
         SetScale(book, scaledRest * scale);
@@ -227,6 +249,89 @@ internal static class HandBook
             SetScale(scaledBook, scaledRest);
         scaledBook = null;
         easeStart = -1f;
+    }
+
+    /// <summary>Draws <paramref name="book"/>'s meshes after the hand UI while it is open, as a canvas page in a hand is
+    /// (<see cref="DrawOrder.HeldPage"/>), and puts the last one back; null for none. Opaque queues draw before every
+    /// transparent whatever their order, so they move to the transparent one, where they still test and write depth. On
+    /// the book's own material instances, which the game makes for its page textures (A/Guidebook.cs:113). A copy stays
+    /// behind for the depth prepass, which draws opaque queues only: the fog and the outlines read that depth after
+    /// everything else, and would treat the page as the mountain behind it.</summary>
+    internal static void DrawAsPage(Transform book)
+    {
+        if (book == pageBook)
+            return;
+        pageBook = book;
+        foreach (var (renderer, material, queue) in pageParts)
+        {
+            if (renderer != null)
+                renderer.sortingOrder = 0;
+            if (material != null)
+                material.renderQueue = queue;
+        }
+        pageParts.Clear();
+        foreach (var copy in pageDepth)
+        {
+            if (copy == null)
+                continue;
+            foreach (var material in copy.sharedMaterials)
+                UnityEngine.Object.Destroy(material);
+            UnityEngine.Object.Destroy(copy.gameObject);
+        }
+        pageDepth.Clear();
+        if (book == null)
+            return;
+        foreach (var renderer in book.GetComponentsInChildren<Renderer>(true))
+        {
+            bool solid = false;
+            foreach (var material in renderer.materials)
+            {
+                pageParts.Add((renderer, material, material.renderQueue));
+                if (material.renderQueue > LastOpaque)
+                    continue;
+                // Under the book's own text meshes, which are transparent already.
+                if (!solid)
+                    pageDepth.Add(DepthCopy(renderer));
+                solid = true;
+                material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent - 1;
+            }
+            renderer.sortingOrder = DrawOrder.HeldPage(0);
+        }
+    }
+
+    /// <summary><paramref name="of"/>'s mesh again, in the depth prepass alone: the passes that colour are off.</summary>
+    private static Renderer DepthCopy(Renderer of)
+    {
+        var go = new GameObject("PeakXR.PageDepth") { layer = of.gameObject.layer };
+        go.transform.SetParent(of.transform, false);
+        Renderer copy;
+        if (of is SkinnedMeshRenderer skin)
+        {
+            var same = go.AddComponent<SkinnedMeshRenderer>();
+            same.sharedMesh = skin.sharedMesh;
+            same.bones = skin.bones;
+            same.rootBone = skin.rootBone;
+            same.localBounds = skin.localBounds;
+            copy = same;
+        }
+        else
+        {
+            if (of.TryGetComponent<MeshFilter>(out var mesh))
+                go.AddComponent<MeshFilter>().sharedMesh = mesh.sharedMesh;
+            copy = go.AddComponent<MeshRenderer>();
+        }
+        var materials = of.sharedMaterials;
+        for (int i = 0; i < materials.Length; i++)
+        {
+            if (materials[i] == null)
+                continue;
+            materials[i] = new Material(materials[i]);
+            foreach (var pass in ColourPasses)
+                materials[i].SetShaderPassEnabled(pass, false);
+        }
+        copy.sharedMaterials = materials;
+        copy.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        return copy;
     }
 
     // Written only on a change: LateUpdate and the before-render pose both set it each frame.
@@ -506,6 +611,7 @@ internal sealed class HandBookRuntime : MonoBehaviour
             passportWasOpen = false;
             HeldPassport.HideWhileOpen(false);
             HandBook.RestoreGuidebookScale();
+            HandBook.DrawAsPage(null);
             Forget();
             PassportPoke.Reset();
             return;
@@ -514,7 +620,9 @@ internal sealed class HandBookRuntime : MonoBehaviour
         var cfg = PassportFeature.Settings;
         var left = HandBook.BookInLeftHand();
         CloseOnTrigger(left);
-        var guidebook = cfg.GuidebookAtHand.Value ? HandBook.OpenGuidebook() : null;
+        var open = HandBook.OpenGuidebook();
+        HandBook.DrawAsPage(open != null ? open.bookTransform : null);
+        var guidebook = cfg.GuidebookAtHand.Value ? open : null;
         if (guidebook != null)
             PoseGuidebook(guidebook, rig, left);
         else
@@ -672,7 +780,7 @@ internal sealed class HandBookRuntime : MonoBehaviour
         )
         {
             // Scaled first: the target already places the centre at this scale.
-            HandBook.ApplyGuidebookScale(book, scale);
+            HandBook.ApplyGuidebookScale(guidebook, scale);
             book.SetPositionAndRotation(position, rotation);
         }
         // No hand pose (no tracked hand this frame): the game's own reading pose takes the book, at its own size.

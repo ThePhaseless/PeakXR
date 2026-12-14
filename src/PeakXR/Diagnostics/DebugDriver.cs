@@ -138,7 +138,6 @@ internal sealed class DebugDriver : MonoBehaviour
         var toEye = t.position - rig.Head.position;
         if (toEye.sqrMagnitude > 1e-6f)
             t.rotation = Quaternion.LookRotation(toEye, rig.Head.up);
-        OnTop.CoverAt(t, t.position, StatsWidth * StatsScale * 0.5f);
 
         float dt = Time.unscaledDeltaTime;
         statsFrames++;

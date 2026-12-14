@@ -33,9 +33,11 @@ public partial class AvatarPoseDriver
 
     /// <summary>
     /// Replaces vanilla's two-hand weld (<c>CharacterItems.AttachItem</c>) with a weld to the holding hand only,
-    /// so the other hand stays free. Returns false to let vanilla attach.
+    /// so the other hand stays free. Returns false to let vanilla attach. <paramref name="rideOut"/>: how far (world
+    /// m) past the hand the weld may take the item as it lies, for an arm too short for it (<see cref="HeldShift"/>): the
+    /// hand put on its grip would spring back to its reach and take the item along.
     /// </summary>
-    internal bool AttachToHoldingHand(Item item)
+    internal bool AttachToHoldingHand(Item item, float rideOut = 0f)
     {
         // The weld snaps the hand body onto the tracked pose: never while the arms are (partly) released.
         if (
@@ -56,8 +58,9 @@ public partial class AvatarPoseDriver
         if (!HandBoneOnItem(item, left, out var bonePos, out var boneRot))
             return false;
         var handBody = HandBody(left);
-        float moved = Vector3.Distance(handBody.position, bonePos);
-        handBody.transform.SetPositionAndRotation(bonePos, boneRot);
+        var ride = Vector3.ClampMagnitude(bonePos - handBody.position, rideOut);
+        float moved = Vector3.Distance(handBody.position, bonePos - ride);
+        handBody.transform.SetPositionAndRotation(bonePos - ride, boneRot);
         // A hand that lagged its controller jumps here as the pose did in the equip's snaps: 0.41 m moved the mass centre
         // 0.012 m, and a walking view with it (vr.397).
         if (Owner.IsLocal && moved > 0.01f)
@@ -69,7 +72,7 @@ public partial class AvatarPoseDriver
         var joint = handBody.gameObject.AddComponent<ConfigurableJoint>();
         joint.autoConfigureConnectedAnchor = false;
         joint.connectedBody = item.rig;
-        joint.anchor = Vector3.zero;
+        joint.anchor = handBody.transform.InverseTransformVector(ride);
         // Every new weld rides its shift out one step a tick (#295).
         anchorRide.Begin();
         var connected = item.rig.transform.InverseTransformPoint(bonePos);
@@ -1225,6 +1228,10 @@ public partial class AvatarPoseDriver
             weldGate.Reset();
             remoteFree = false;
             warpLanded = false;
+            putShort = false;
+            // A peer's copy follows its holder's pose, whatever holds the holder's own item.
+            if (Owner.IsLocal)
+                taken.Taken();
             // A pass made at the attach (AttachToHoldingHand) stays.
             if (!ReferenceEquals(passItem, item))
                 EndPassBody();
@@ -1362,6 +1369,26 @@ public partial class AvatarPoseDriver
             && PlaceOpen(item, target, targetRot)
         )
             weldGate.LetGo();
+        // Just taken and caught on its way to the hand, in the case it lay in or between that and the next thing: the
+        // keep is for an item the player presses on a wall, and nobody has pressed this one anywhere (#383).
+        float back = -1f;
+        var exit = target;
+        if (
+            taken.Update(
+                EquipSettled && !Warped && !warpLanded,
+                itemBlocked,
+                heldByBody,
+                HeldItemGap,
+                dt
+            )
+            && Time.fixedTime - caughtTriedAt >= CaughtRetry
+        )
+        {
+            caughtTriedAt = Time.fixedTime;
+            back = OpenBack(item, left, target, targetRot, out exit);
+            if (back >= 0f)
+                weldGate.LetGo(TakenItem.HandComes);
+        }
         // A hand change stays free until its ease ends; the rejoin then judges the arrival (#230).
         // A free item inside a closed prop stays free until its place opens: a rejoin there welded the hand onto its
         // grip inside the box and dragged it out through a face (b32 d3, #295).
@@ -1412,7 +1439,13 @@ public partial class AvatarPoseDriver
             // vanilla's spring alone after a hand change (#230).
             if (wasFree)
             {
-                if (!AttachToHoldingHand(item))
+                // An item put short of its place is blocked there, so its anchor would not ride out again: on a short arm
+                // it went from 0.17 m back to 0.50 m off its place and took 1.3 s to return (#383).
+                float rideOut = putShort
+                    ? HandBody(left).transform.TransformVector(HeldShift(left, ctrlBone)).magnitude
+                    : 0f;
+                putShort = false;
+                if (!AttachToHoldingHand(item, rideOut))
                     handoffReweld = true;
                 // A clear rejoin at its place returns the item where the free carry held it, unlike a slab's false
                 // clear (#295).
@@ -1474,10 +1507,12 @@ public partial class AvatarPoseDriver
             gameRight = false;
         if (!wasFree || itemJoint != null || strapLetGo)
         {
-            DestroyItemJoint();
-            // The game's welds go at once, not at the end of the frame as Destroy leaves them: the snap below puts
-            // the pack up to half a metre off, and with both hands still jointed to its 50 kg for the physics steps
-            // left in the frame that threw the body at 2 m/s, 0.44 m (vr.594b: a lost hand's return, a get-up; #230).
+            // Both at once, not at the end of the frame as Destroy leaves them. Ours pulled a rope shooter put 0.2 m off
+            // its place back into the case it came from, 0.57 m off a tick later (#383).
+            DestroyItemJoint(now: true);
+            // The game's: the snap below puts the pack up to half a metre off, and with both hands still jointed to its
+            // 50 kg for the physics steps left in the frame that threw the body at 2 m/s, 0.44 m (vr.594b: a lost hand's
+            // return, a get-up; #230).
             gameLeft = GameWeld(BodypartType.Hand_L, body, true, true);
             gameRight = GameWeld(BodypartType.Hand_R, body, true, true);
         }
@@ -1528,12 +1563,30 @@ public partial class AvatarPoseDriver
             pastKeep
         );
         if (
-            probe == ItemFollow.SnapProbe.Unguarded
+            back >= 0f
+            || probe == ItemFollow.SnapProbe.Unguarded
             || (probe == ItemFollow.SnapProbe.Way && SnapClear(item, target, targetRot))
             || (probe == ItemFollow.SnapProbe.Place && PlaceOpen(item, target, targetRot))
         )
         {
-            if (probe == ItemFollow.SnapProbe.Place)
+            if (back >= 0f)
+            {
+                taken.Done();
+                putShort = back > 0f;
+                heldBlockedAt = float.NegativeInfinity;
+                string where =
+                    back > 0f
+                        ? System.FormattableString.Invariant(
+                            $"{back:0.00} m short of its place, the nearest open spot"
+                        )
+                        : "there, its place is clear";
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar.local] {item.name} was caught on its way to the hand {Owner.data.sinceItemAttach:0.00} s after its attach, {HeldItemGap:0.00} m from its place, by {ColliderPath(heldBackBy)}: put {where}"
+                    )
+                );
+            }
+            else if (probe == ItemFollow.SnapProbe.Place)
             {
                 // The hand follows at once: its limit would hold it at the old place for HeldBlockedFresh.
                 heldBlockedAt = float.NegativeInfinity;
@@ -1548,9 +1601,9 @@ public partial class AvatarPoseDriver
                     );
                 }
             }
-            // Too far to chase: put it in its place, moving with the hand.
+            // Too far to chase: put it in its place (a caught item as near as the world lets it), moving with the hand.
             SnapCount++;
-            body.position = target;
+            body.position = exit;
             body.rotation = targetRot;
             body.linearVelocity = handVelocity;
             body.angularVelocity = Vector3.zero;
@@ -1644,6 +1697,7 @@ public partial class AvatarPoseDriver
             followItem = item;
             remoteFree = false;
             warpLanded = false;
+            taken.Taken();
             if (!ReferenceEquals(passItem, item))
                 EndPassBody();
         }
@@ -1898,6 +1952,70 @@ public partial class AvatarPoseDriver
             );
         }
         return false;
+    }
+
+    /// <summary>Self-test (vr.509c): <paramref name="item"/> would sink into the map at its place now.</summary>
+    internal bool PlaceShut(Item item) =>
+        haveItemTarget && !PlaceClear(item, itemTargetPos, itemTargetRot);
+
+    /// <summary>The held item just taken and not yet at the hand (#383).</summary>
+    private readonly TakenItem taken = new();
+
+    /// <summary>It was put short of its place and its hand has not taken it there yet.</summary>
+    private bool putShort;
+
+    /// <summary>When <see cref="OpenBack"/> last looked (physics time), and how often (s) it may while none is open.</summary>
+    private float caughtTriedAt = float.NegativeInfinity;
+    private const float CaughtRetry = 0.1f;
+
+    /// <summary>Where a caught item goes, <paramref name="spot"/> its pivot: Core
+    /// <see cref="ItemFollow.OpenBack{TProbe}"/> on the line from its place to the <paramref name="left"/> shoulder.</summary>
+    private float OpenBack(
+        Item item,
+        bool left,
+        Vector3 target,
+        Quaternion targetRot,
+        out Vector3 spot
+    )
+    {
+        spot = target;
+        if (!PhysicsShoulder(left, out var shoulder, out _))
+            return -1f;
+        var place = PlaceCentre(item, target, targetRot);
+        var way = shoulder - place;
+        float dist = way.magnitude;
+        var probe = new BackAlong(
+            this,
+            item,
+            target,
+            targetRot,
+            shoulder,
+            place,
+            dist > 1e-3f ? way / dist : Vector3.zero
+        );
+        float back = ItemFollow.OpenBack(HeldItemGap, dist, ref probe);
+        if (back > 0f)
+            spot = probe.Spot(back);
+        return back;
+    }
+
+    /// <summary>The spots of <see cref="OpenBack"/>. A struct, so the call allocates nothing.</summary>
+    private readonly struct BackAlong(
+        AvatarPoseDriver driver,
+        Item item,
+        Vector3 target,
+        Quaternion targetRot,
+        Vector3 shoulder,
+        Vector3 place,
+        Vector3 dir
+    ) : ItemFollow.IBackProbe
+    {
+        public Vector3 Spot(float back) => target + dir * back;
+
+        public bool OpenAt(float back) =>
+            !MapOnLine(item, shoulder, place + dir * back, out _)
+            && !MapOnLine(item, place + dir * back, shoulder, out _)
+            && driver.PlaceClear(item, Spot(back), targetRot);
     }
 
     /// <summary>Any of the item's colliders is a concave mesh, where <see cref="RealShapeIn"/> cannot test and reads

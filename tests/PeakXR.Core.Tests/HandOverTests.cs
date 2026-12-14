@@ -1041,6 +1041,53 @@ public class HandOverTests
     }
 
     [Fact]
+    public void FrontPress_ATry_NeedsStillHandsAndPlayersThePlaceTheLookAndNoWheel()
+    {
+        Assert.Equal(0, FrontPress.Shut(true, true, HandOver.PlaceRadius, true, false));
+        Assert.Equal(1, FrontPress.Shut(false, false, 1f, false, true));
+        Assert.Equal(2, FrontPress.Shut(true, false, 1f, false, true));
+        Assert.Equal(3, FrontPress.Shut(true, true, HandOver.PlaceRadius + 0.01f, false, true));
+        Assert.Equal(4, FrontPress.Shut(true, true, 0f, false, true));
+        Assert.Equal(5, FrontPress.Shut(true, true, 0f, true, true));
+    }
+
+    [Fact]
+    public void FrontPress_AtTheirMouthWithTheHandOnYourBelt_IsStillATry()
+    {
+        // b66 f3, player uphill: the head 1.60 m up and looking 45 degrees down, the body 0.11 m ahead of its neck, the hand
+        // at (0.10, 1.11, 0.31) for 3 s. The front slot's reach holds it there, and the refusal stayed silent.
+        var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
+        var look = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 4f);
+        var neck = HeadNeck.Point(new Vector3(0f, 1.6f, 0f), look, BodySlotLayout.NeckFromHead, 1f);
+        var hips = neck + new Vector3(0f, 0f, 0.11f);
+        var anchors = new Vector3[slots.Length];
+        for (int i = 0; i < slots.Length; i++)
+            anchors[i] = BodySlotLayout.Anchor(hips, 0f, slots[i]);
+        int slot = BodySlotLayout.FindHeld(
+            new Vector3(0.1f, 1.11f, 0.31f),
+            anchors,
+            slots,
+            slots.Length,
+            -1,
+            neck,
+            0f
+        );
+        Assert.Equal(1, slot);
+        // A feed gives way to the slot; its refusal does not.
+        Assert.True(HandOver.YieldsToOwnSlot(usable: true, trigger: false, slotTakes: slot >= 0));
+        var p = new FrontPress();
+        bool told = false;
+        for (float t = 0f; t < 1f; t += 0.02f)
+            told |= p.Update(
+                true,
+                false,
+                FrontPress.Shut(true, true, 0.2f, true, false) == 0,
+                0.02f
+            );
+        Assert.True(told);
+    }
+
+    [Fact]
     public void FrontPress_Reset_ClearsEverything()
     {
         var p = new FrontPress();

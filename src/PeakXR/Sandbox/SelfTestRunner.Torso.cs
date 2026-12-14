@@ -496,6 +496,7 @@ internal sealed partial class SelfTestRunner
         yield return TcNearBody("vr.45c-hand-face", true, fails, notes);
         yield return TcCrossed(fails, notes);
         yield return TcReachSide(fails, notes);
+        yield return TcArmsOut(fails, notes);
         yield return TcSlots32(fails, notes);
         yield return TcPack(60f, fails, notes);
         yield return TcPack(120f, fails, notes);
@@ -885,6 +886,51 @@ internal sealed partial class SelfTestRunner
                 w
             );
             StanceJudges.I5(at, w, fails, notes);
+            yield return TcHandsTo(tcRest, 0.5f);
+            yield return Wait(0.5f);
+        }
+        yield return TcSettle();
+    }
+
+    /// <summary><c>vr.45c-arms-out</c> (#387): both arms held straight out, the hands 0.65 m to the sides and 0.05 m behind
+    /// the neck, the head level ahead, held 1.5 s. Their line is turned 3 degrees off the chest, once each way: the
+    /// chest ends within 10 degrees of it. Before the fix the hand the chest leant to pulled it on, about 55 degrees.
+    /// </summary>
+    IEnumerator TcArmsOut(List<string> fails, List<string> notes)
+    {
+        foreach (float turn in new[] { 3f, -3f })
+        {
+            string at = F($"arms straight out, {turn:0} deg off the chest");
+            Vector3 Out(float side)
+            {
+                var p =
+                    TcNeck
+                    + tcLevel
+                        * (Quaternion.Euler(0f, turn, 0f) * new Vector3(side * 0.65f, 0f, -0.05f));
+                p.y = tcHome.y - 0.2f;
+                return p;
+            }
+            tcWatch.Begin();
+            var w = StanceSampler.Open();
+            yield return TcHandsTo(
+                (Out(-1f), TcPointing(Out(-1f)), Out(1f), TcPointing(Out(1f))),
+                0.5f
+            );
+            yield return Wait(1.5f);
+            StanceSampler.Close(w);
+            TcLog(at);
+            float turned = tcWatch.Toward(false);
+            StanceJudges.Judge(
+                "vr.45c-arms-out",
+                Mathf.Abs(turned - turn) <= 10f,
+                F(
+                    $"{at}, held 1.5 s: the chest turned {turned:0.0} deg, at most {tcWatch.TMost:0.0}; {tcWatch.Slots()}"
+                ),
+                F($"{turn:0} ± 10 deg"),
+                fails,
+                notes,
+                w
+            );
             yield return TcHandsTo(tcRest, 0.5f);
             yield return Wait(0.5f);
         }

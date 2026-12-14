@@ -8,6 +8,7 @@ namespace PeakXR.Avatar;
 /// <summary>
 /// Draws the local VR player's hands smaller (<c>Avatar.HandScale</c>) about the controller grip, the forearms
 /// thinned to match and the upper arms halfway, so the scout's chunky hands stop making the world read as gigantic.
+/// The upper arm is also rolled after the forearm, so no elbow is drawn wrung (<see cref="UpperArmProxy"/>, #388).
 /// Only the drawing changes: the character's skinned meshes are pointed at proxy copies of the arm bones, posed here
 /// after everything else this frame, while the real bones (ragdoll rigidbodies on each Bodypart, Bodypart.cs:72-83, interpolated,
 /// RigCreator.cs:100; colliders, IK, animation, the item
@@ -35,6 +36,7 @@ internal sealed class DrawnHands : MonoBehaviour
         public Transform UpperProxy,
             ForeProxy,
             HandProxy;
+        public UpperArmProxy UpperArm;
 
         /// <summary>The skinned bones under the hand (fingers, thumb) and their proxies.</summary>
         public Transform[] Parts = System.Array.Empty<Transform>();
@@ -153,7 +155,14 @@ internal sealed class DrawnHands : MonoBehaviour
     private void LateUpdate()
     {
         // On in VR at every hand size: the stretch to the controller needs the proxies at the game's size too.
-        if (!VRSession.Active || character != Character.localCharacter || !Build())
+        if (
+            !VRSession.Active
+            || character != Character.localCharacter
+            || !Build()
+            // Both draw on the same meshes.
+            || driver.DrawnAsFriend
+            || driver.FriendUpper(true) != null
+        )
         {
             Swap(false);
             return;
@@ -226,7 +235,11 @@ internal sealed class DrawnHands : MonoBehaviour
         bool held = driver.HeldGripBone(side.Left, out var bone);
         if (!held && !AvatarConfig.Instance.ArmIK)
             return 1f;
-        if (!held)
+        // A page in the hand hangs at the controller: the boarding card, and the open book or passport, whose item is
+        // drawn nowhere else. That item trails a turning body: drawn onto its grip, the wrist slid up to 10 mm along the
+        // page as the view turned to it, and on its controller 1 mm at most (#377).
+        bool page = AvatarConfig.Instance.ArmIK && UI.Common.HeldPage.HeldIn(side.Left);
+        if (!held || page)
             side.Rig.BoneFromController(
                 side.Left ? pose.LeftHandPosition : pose.RightHandPosition,
                 side.Left ? pose.LeftHandRotation : pose.RightHandRotation,
@@ -245,9 +258,8 @@ internal sealed class DrawnHands : MonoBehaviour
         // The stretch keeps the ragdoll arm's direction, which a free carry can point away from the item. Only the
         // item hand: an empty one is short of its controller where the ragdoll hand is blocked (rock, a wall, a
         // friend's hand it grasps, a rope), and the nudge drew it into that; the ghost shows the rest instead. The
-        // boarding card's hand counts as holding: the card hangs at the controller, and a hand drawn centimetres off
-        // it lay over the card (#360).
-        if (held || UI.Lobby.PassCard.HeldIn(side.Left))
+        // hand of a page counts as holding: drawn centimetres off its controller it lay over the page (#360).
+        if (held || page)
         {
             side.Nudge = ArmReach
                 .DrawnNudge(
@@ -302,6 +314,7 @@ internal sealed class DrawnHands : MonoBehaviour
         );
         float along = was.sqrMagnitude > 1e-8f ? k * now.magnitude / was.magnitude : k;
         side.UpperProxy.localScale = Vector3.Scale(side.Upper.lossyScale, new Vector3(u, along, u));
+        side.UpperArm.Roll(driver, side.Left, side.ForeProxy, true);
     }
 
     /// <summary>
@@ -406,6 +419,13 @@ internal sealed class DrawnHands : MonoBehaviour
         side.Fore = f.transform;
         side.Hand = h.transform;
         side.UpperProxy = Proxy(side.Upper);
+        side.UpperArm = new UpperArmProxy(
+            side.UpperProxy,
+            side.Upper,
+            side.Fore,
+            original,
+            proxyOf
+        );
         side.ForeProxy = Proxy(side.Fore);
         side.HandProxy = Proxy(side.Hand);
         var under = new List<Transform>();
@@ -457,13 +477,7 @@ internal sealed class DrawnHands : MonoBehaviour
                 skins[i].localBounds = culling[i].Box;
                 continue;
             }
-            var bones = (Transform[])original[i].Clone();
-            for (int b = 0; b < bones.Length; b++)
-            {
-                if (bones[b] != null && proxyOf.TryGetValue(bones[b], out var p))
-                    bones[b] = p;
-            }
-            skins[i].bones = bones;
+            skins[i].bones = UpperArmProxy.Swapped(original[i], proxyOf);
             skins[i].updateWhenOffscreen = true;
         }
     }

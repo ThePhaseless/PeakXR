@@ -159,7 +159,7 @@ A refused gesture never fails silently. Each refusal calls `ParityFeedback.Denie
 
 - "Too far": interact pressed, nothing picked, and the full-length hand ray hits an interactible past the shortened range (`Interact/InteractPatches.cs:115`, called at `:187`).
 - "Wrong angle": an `overrideFeedAngle` item held at a friend's mouth for the dwell time outside its feed window (`Social/SocialPatches.cs:128`).
-- "Wrong angle": a trigger squeeze with an item a friend can take at their mouth from more than 60° off their front (#119; `SocialHands.UpdateFeed`, Core `FrontPress`), once per press. That squeeze is kept from the item's own use, so it never eats the food on the feeder.
+- "Wrong angle": a trigger squeeze with an item a friend can take at their mouth from more than 60° off their front (#119; `SocialHands.UpdateFeed`, Core `FrontPress`), once per press, and once a visit when the item rests there for 0.6 s, with your hand on your own belt too. That squeeze is kept from the item's own use, so it never eats the food on the feeder.
 - "Keep holding": every hammer strike landed before the capped cast time ran out (`Interact/Tools/SpikeHammer.cs:99-100`).
 
 The shared affordance service (`src/PeakXR/UI/Affordance/`) is meant to take over this hook and add the red outline and the reason label.
