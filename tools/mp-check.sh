@@ -272,8 +272,11 @@ def moddedb:
     end;
 # Every checkpoint MpScript writes (SelfTestRunner.MpTest.cs); one A never wrote means its script stopped early.
 # EXPECTED replaces the list (a fixture, a partial run).
-def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "vr.363-peer-arm-edge", "luggage", "grab",
-  "drop", "pickup", "throw", "vr.249b-mp-button-throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
+def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != ""))
+  # A filtered run names its steps in the join.
+  elif ($a | any(.name == "join" and .only != null)) then ($a | map(select(.name == "join")) | first | .only)
+  else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "vr.363-peer-arm-edge", "luggage", "grab",
+  "drop", "pickup", "throw", "vr.249b-mp-button-throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-bag-aside", "feed-side", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
@@ -481,7 +484,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        | if any($samples[]; .t > $p and .t <= $y.t + $lag and .climbing == true) then "PASS climb: B sampled A climbing"
          else "FAIL climb: no B sample shows A climbing in the step" end)
       ,(if ($x.note // "") | test("passed over|reached by a warp") then "INFO climb: \($x.note)" else empty end)
-    elif $x.name == "feed" or $x.name == "feed-held-ahead" then
+    elif $x.name == "feed" or $x.name == "feed-held-ahead" or $x.name == "feed-bag-aside" then
       (if any(seen($y)[]; .local and .name == "GetFedItemRPC")
           and any(seen($y)[]; (.local | not) and .name == "SendFeedDataRPC")
        then "PASS \($x.name): B was fed by A (SendFeedDataRPC, GetFedItemRPC on B)"
@@ -499,6 +502,11 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (if any(seen($y)[]; .name == "SendFeedDataRPC" and .on == $x.item)
        then "FAIL feed-fetch-front: B got a feed RPC for the \($x.item) A only carried past it"
        else "PASS feed-fetch-front: B got no feed RPC for the \($x.item) A only carried past it" end)
+    elif $x.name == "feed-side" then
+      # A lets go of the food before this checkpoint, so its item is null there: any feed RPC in the window is this food.
+      (if any(after($y)[]; .name == "SendFeedDataRPC")
+       then "FAIL feed-side: B got a feed RPC (\([after($y)[] | select(.name == "SendFeedDataRPC") | .on] | unique | join(", "))) while A held food to its mouth from behind its shoulder"
+       else "PASS feed-side: B got no feed RPC while A held food to its mouth from behind its shoulder" end)
     elif $x.name == "feed-refuse" then
       # A feed starts with SendFeedDataRPC on the item fed: count only those on the refused item. The window also
       # holds the end of the feed step before it (GetFedItemRPC and Consume arrive about 0.1 s after that checkpoint).

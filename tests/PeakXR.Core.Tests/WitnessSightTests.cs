@@ -105,14 +105,15 @@ public class WitnessSightTests
     [Fact]
     public void ASliver_StillCountsAsClear()
     {
-        // Two heads side by side at the same depth touch at twice the radius.
+        // Two heads side by side at the same depth touch at twice the radius. At a tenth of overlap the check, which reads the
+        // host from its own record, already flagged pictures this called clear (b66).
         var face = new Vector3(0f, 0f, 2.4f);
         float touch = 2f * WitnessSight.HeadRadius;
         Assert.False(
-            WitnessSight.HeadCovers(Vector3.Zero, face, new Vector3(touch * 0.95f, 0f, 2.399f))
+            WitnessSight.HeadCovers(Vector3.Zero, face, new Vector3(touch * 0.99f, 0f, 2.399f))
         );
         Assert.True(
-            WitnessSight.HeadCovers(Vector3.Zero, face, new Vector3(touch * 0.7f, 0f, 2.399f))
+            WitnessSight.HeadCovers(Vector3.Zero, face, new Vector3(touch * 0.9f, 0f, 2.399f))
         );
     }
 

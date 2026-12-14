@@ -65,6 +65,9 @@ internal sealed partial class SelfTestRunner
     int cpItemId = -1;
     Item mpItem;
 
+    /// <summary>The steps of a filtered run (<see cref="MpSteps.Chosen"/>); null runs them all.</summary>
+    string[] mpChosen;
+
     static double Unix => (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
 
     static bool MpReady =>
@@ -115,15 +118,22 @@ internal sealed partial class SelfTestRunner
             );
         }
         Plugin.Log.LogInfo(UserPath.Redact($"[mptest] started, results in {MpDirectory}"));
-        if (SelfTestFeature.OnlySpec != null)
+        if (SelfTestFeature.OnlySpec is { } spec)
         {
-            // Each MP step writes a checkpoint the vanilla peer answers, and mp-check pairs them in order; a filtered
-            // run would leave both sides out of step, so it is refused rather than half-honoured.
-            Plugin.Log.LogError(
-                $"[mptest] {SelfTestFeature.OnlyFlag} is not supported with the two-player test"
-            );
-            MpFinish($"{SelfTestFeature.OnlyFlag} is not supported with the two-player test");
-            return;
+            // A typo would run the way to the beach and nothing else, so it ends here.
+            string bad =
+                !StepFilter.TryParse(spec, out var wanted, out string error) ? error
+                : wanted.MatchingNothing(MpSteps.All, Array.Empty<string>()) is { Length: > 0 } none
+                    ? "matches no two-client step: " + string.Join(", ", none)
+                : null;
+            if (bad != null)
+            {
+                Plugin.Log.LogError($"[mptest] {SelfTestFeature.OnlyFlag}: {bad}");
+                MpFinish($"{SelfTestFeature.OnlyFlag}: {bad}");
+                return;
+            }
+            mpChosen = MpSteps.Chosen(wanted);
+            Plugin.Log.LogInfo("[mptest] only: " + string.Join(", ", mpChosen));
         }
         StartCoroutine(
             Guard(
@@ -208,6 +218,8 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("feed", 180f, true, Feed());
         yield return MpStep("feed-fetch-front", 90f, true, FeedFetchFront());
         yield return MpStep("feed-held-ahead", 120f, true, FeedHeldAhead());
+        yield return MpStep("feed-bag-aside", 120f, true, FeedBagAside());
+        yield return MpStep("feed-side", 120f, true, FeedFromSide());
         yield return MpSocialSteps();
         MpFinish("script done");
     }
@@ -536,7 +548,25 @@ internal sealed partial class SelfTestRunner
         yield return PeerShot("C32-snap-item");
         yield return Wait(0.5f);
         PeerClose();
+
+        // B's copy of the arms, for the eye (#199): the item at A's face, then both arms out to the sides.
+        if (HeldItem() != null)
+        {
+            var face = ArmPoseOf("face");
+            var low = ArmPoseOf("hips");
+            bool left = LocalHold.ItemInLeftHand;
+            yield return EaseHands(home, level, left ? face : low, left ? low : face, 0.8f);
+            yield return Wait(0.8f);
+            yield return PeerShot("C36-item-face");
+            yield return Wait(0.7f);
+            yield return MoveHead(home, level, hands, Vector3.zero, Vector3.zero, 0.3f);
+        }
         yield return MpDropHeld();
+        yield return EaseHands(home, level, ArmPoseOf("out-side"), 0.8f);
+        yield return Wait(0.8f);
+        yield return PeerShot("C37-arms-out");
+        yield return Wait(0.7f);
+        yield return MoveHead(home, level, hands, Vector3.zero, Vector3.zero, 0.3f);
         yield return StanceSettle();
 
         // A glance from a 0.1 m rest.
@@ -800,6 +830,9 @@ internal sealed partial class SelfTestRunner
     /// destroyed in a closed hand, and luggage's grip on the lid was then no new press).</summary>
     IEnumerator MpStep(string id, float timeout, bool vr, IEnumerator body, string after = null)
     {
+        // Left out, not skipped: no checkpoint, which mp-check knows from the join's list.
+        if (mpChosen != null && Array.IndexOf(mpChosen, id) < 0)
+            yield break;
         cpExtra.Clear();
         cpItemId = -1;
         string skip =
@@ -1184,6 +1217,8 @@ internal sealed partial class SelfTestRunner
             .Num("t", Unix)
             .Str("status", status)
             .Str("note", note);
+        if (mpChosen != null && id == "join")
+            j.Raw("only", "[\"" + string.Join("\",\"", mpChosen) + "\"]");
         if (c != null)
         {
             j.Vec("pos", c.Center.x, c.Center.y, c.Center.z)
@@ -2206,6 +2241,9 @@ internal sealed partial class SelfTestRunner
         stepNote = $"dropped {dropped.name}";
     }
 
+    /// <summary>How many times <see cref="PickUpAgain"/> reaches for an item that moves off.</summary>
+    const int MpPickupReaches = 3;
+
     /// <summary>Picks up the item the drop step left; another item would not test the pickup of a dropped one.</summary>
     IEnumerator PickUpAgain()
     {
@@ -2215,19 +2253,39 @@ internal sealed partial class SelfTestRunner
             Fail("the dropped item is no longer on the ground to pick up");
             yield break;
         }
-        yield return GrabWorld(item);
-        // A can rolls off under the reach (#100, vanilla B: 1.25 m down a 7 degree slope): a player reaches again.
-        if (!stepOk && OnGround(mpItem) is { } rolled)
+        // The kind, not the object: a pickup destroys the one on the ground and puts a new one in the hand.
+        ushort id = item.itemID;
+        bool InHand()
         {
-            string first = failNote;
+            var held = HeldItem();
+            return held != null && held.itemID == id;
+        }
+        yield return GrabWorld(item);
+        // It rolls off under the reach, or the own leg kicks it (#100, vanilla B: a can 1.25 m down a 7 degree slope; b66:
+        // bandages 7 m away): a player lets it come to rest, walks after it and reaches again.
+        string first = failNote;
+        int reaches = 1;
+        for (; !stepOk && reaches < MpPickupReaches; reaches++)
+        {
             stepOk = true;
             failNote = null;
             // A grip on air takes what the view aims at (#100).
             yield return MpDropHeld();
-            yield return GrabWorld(rolled);
+            yield return Settle(mpItem);
+            if (OnGround(mpItem) is not { } rolled)
+                break;
+            yield return GrabReachable(i => i == rolled, rolled, tries: 1);
+            if (stepOk && stepSkip == null && InHand())
+            {
+                stepNote = F($"reached {reaches + 1} times: the first reach said {first}");
+                break;
+            }
             if (stepOk)
-                stepNote = "reached twice: the first reach said " + first;
+                Fail(stepSkip ?? "the reach after it ended with nothing in hand");
+            stepSkip = null;
         }
+        if (!InHand() && stepOk)
+            Fail(first ?? "the dropped item did not come to hand");
         mpItem = HeldItem();
     }
 
@@ -2611,6 +2669,13 @@ internal sealed partial class SelfTestRunner
             Script(VRInput.LeftHanded).Grip = 0f;
             yield return WaitFor(() => !c.data.isClimbing, 2f);
             yield return Wait(1f);
+            // Down and still before the checkpoint: the body hung a second after the hand let go, dropped 1.1 m as the
+            // checkpoint was written, and B's copy read 1.02 m lower (b66).
+            yield return WaitFor(
+                () => c.data.isGrounded && c.data.avarageVelocity.magnitude < 0.3f,
+                4f
+            );
+            yield return Wait(0.5f);
             if (stepOk && warp)
                 stepNote += F(
                     $"; reached by a warp, since none of the {walks} nearest wall(s) was reachable on foot"
@@ -3030,14 +3095,15 @@ internal sealed partial class SelfTestRunner
                     ? shortFor + Time.unscaledDeltaTime
                     : 0f;
             // So near that the carry itself is inside the band: the hand can draw back no farther, A can (b66: 9 s with the
-            // food 0.28 m from their mouth).
+            // food 0.28 m from their mouth), and before the food has rested in the zone for its dwell (b66 f2: the host
+            // stood lower, the carry's place 0.20 m from their mouth, fed).
             closeFor =
                 bandMark < 0f
                 && steer < bandLow
                 && Vector3.Distance(Script(left).Position, LowAhead(left)) < 0.02f
                     ? closeFor + Time.unscaledDeltaTime
                     : 0f;
-            if (closeFor >= 1f && bandSteps < 3)
+            if (closeFor >= 0.15f && bandSteps < 3)
             {
                 bandSteps++;
                 closeFor = 0f;
@@ -4719,6 +4785,218 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The last <see cref="MpToHostFront"/> or <see cref="MpStepInFront"/> reading, for the feed steps' notes.</summary>
     string mpFrontNote = "";
+
+    /// <summary>
+    /// feed-bag-aside (#119): A stands in front of the host with the look on them, but the bag hangs on their shoulder. The
+    /// hand goes out beside their head first and then in to the mouth, so their body keeps the bag there, as chance did in
+    /// b66 (the bag 72 to 112 degrees round, A 5 to 23). It must feed: where the player offers it counts. SKIP when the bag
+    /// swung to their front before the feed, on either side.
+    /// </summary>
+    IEnumerator FeedBagAside()
+    {
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return FetchFood(i => IsFood(i) && i.canUseOnFriend);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var item = HeldItem();
+        cpItemId = item.itemID;
+        bool left = LocalHold.ItemInLeftHand;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        float consumedBefore = c.data.lastConsumedItem;
+        yield return CarryFoodBack(left);
+        yield return WalkTo(HostCenter, MpSqueezeEye + 0.3f, true);
+        if (!stepOk)
+            yield break;
+        var host = Host();
+        yield return MpToHostFront(host);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        yield return MpStepInFront(host);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var tried = new List<string>();
+        for (int way = 0; way < 2; way++)
+        {
+            float side = way == 0 ? 1f : -1f;
+            Face(HostPart(host, BodypartType.Head));
+            LookAtPoint(HostPart(host, BodypartType.Head));
+            yield return HoldingHandSettled();
+            var grip = HeldGrip.Of(rig, Script(left), item);
+            // Out beside their head, then in: from A's side of it, beside it, at it.
+            float most = 0f;
+            float rested = 0f;
+            float started = float.NaN;
+            float feeder = 0f;
+            for (float t0 = Now; Now - t0 < 5f; )
+            {
+                if (c.data.lastConsumedItem != consumedBefore || item == null || HeldItem() != item)
+                    break;
+                var mouth = HostPart(host, BodypartType.Head);
+                var look = Flat(host.data.lookDirection_Flat);
+                var beside = Vector3.Cross(Vector3.up, look) * side;
+                float t = Now - t0;
+                var goal =
+                    t < 0.8f ? mouth + beside * 0.6f + look * 0.25f
+                    : t < 1.4f ? mouth + beside * 0.55f
+                    : mouth;
+                SetHand(
+                    left,
+                    HandScript
+                        .Approach(
+                            Script(left).Position.N(),
+                            rig.Origin.InverseTransformPoint(
+                                    CapToReach(goal - grip.World(rig, Script(left)))
+                                )
+                                .N(),
+                            1.5f,
+                            Time.unscaledDeltaTime
+                        )
+                        .U()
+                );
+                float off = Social.SocialHands.OffFront(host, item.Center());
+                feeder = Social.SocialHands.OffFront(host, HostPart(c, BodypartType.Head));
+                if (float.IsNaN(started) && item.isUsingSecondary)
+                    started = off;
+                if (
+                    t >= 1.4f
+                    && Social.SocialHands.FeedPlaceGap(item, mouth) <= HandOver.PlaceRadius
+                )
+                {
+                    most = Mathf.Max(most, off);
+                    rested = off > FeedZone.FrontDegrees ? rested + Time.unscaledDeltaTime : 0f;
+                }
+                yield return null;
+            }
+            bool fed = c.data.lastConsumedItem != consumedBefore;
+            tried.Add(
+                F(
+                    $"from their {(side > 0f ? "right" : "left")}: the bag {(float.IsNaN(started) ? F($"up to {most:0}") : F($"{started:0}"))} deg off their front{(float.IsNaN(started) ? "" : " as the feed began")}, A {feeder:0}, {rested:0.0} s at rest with it aside"
+                )
+            );
+            string note = string.Join("; ", tried);
+            if (fed && started > FeedZone.FrontDegrees && feeder <= FeedZone.FrontDegrees)
+            {
+                stepNote = "fed with the bag aside, " + note;
+                yield break;
+            }
+            if (fed)
+            {
+                SetupSkip("the bag swung to their front before the feed: " + note);
+                yield break;
+            }
+            if (rested >= 1.5f && feeder <= FeedZone.FrontDegrees)
+            {
+                Fail("no feed with A in front and the hand at their mouth: " + note);
+                yield break;
+            }
+            yield return CarryFoodBack(left);
+        }
+        SetupSkip("the bag never stayed aside: " + string.Join("; ", tried));
+    }
+
+    /// <summary>How far round the host's front (degrees) feed-side stands: behind their shoulder, where nothing feeds
+    /// (<see cref="FeedZone.FeederDegrees"/>).</summary>
+    const float MpSideDegrees = 110f;
+
+    /// <summary>
+    /// feed-side (#119): food held to the host's mouth from behind their shoulder, at rest with the look on them, trigger up.
+    /// It never feeds, and WrongAngle comes once in 3 s there, never nothing and never over and over.
+    /// </summary>
+    IEnumerator FeedFromSide()
+    {
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return FetchFood(i => IsFood(i) && i.canUseOnFriend);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var item = HeldItem();
+        cpItemId = item.itemID;
+        bool left = LocalHold.ItemInLeftHand;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        float consumedBefore = c.data.lastConsumedItem;
+        yield return CarryFoodBack(left);
+        var host = Host();
+        float stands = 0f;
+        for (int tries = 0; tries < 3; tries++)
+        {
+            // The nearer shoulder, round them and not through.
+            var look = Flat(host.data.lookDirection_Flat);
+            var from = Flat(c.Center - host.Center);
+            float sign = Mathf.Sign(Vector3.SignedAngle(look, from, Vector3.up));
+            var spot = Quaternion.Euler(0f, sign * MpSideDegrees, 0f) * look;
+            yield return MpWalkAround(() => host.Center + spot * 1f, 0.2f, 5f, 2);
+            Face(HostPart(host, BodypartType.Head));
+            yield return Wait(0.3f);
+            yield return MpStepToMouth(host);
+            stands = Social.SocialHands.OffFront(host, HostPart(c, BodypartType.Head));
+            if (stands > FeedZone.FeederDegrees + 5f)
+                break;
+        }
+        if (stands <= FeedZone.FeederDegrees + 5f)
+        {
+            SetupSkip(F($"could not stand at their shoulder: A {stands:0} deg off their front"));
+            yield break;
+        }
+        Face(HostPart(host, BodypartType.Head));
+        LookAtPoint(HostPart(host, BodypartType.Head));
+        yield return HoldingHandSettled();
+        var grip = HeldGrip.Of(rig, Script(left), item);
+        Affordance.ResetGate();
+        var gates = Social.SocialHands.Instance.offFrontGates;
+        Array.Clear(gates, 0, gates.Length);
+        float mark = CueMark();
+        float said = mark;
+        int cues = 0;
+        float rested = 0f;
+        bool used = false;
+        for (float end = Now + 8f; Now < end && rested < 3f && HeldItem() == item; )
+        {
+            var mouth = HostPart(host, BodypartType.Head);
+            SetHand(
+                left,
+                HandScript
+                    .Approach(
+                        Script(left).Position.N(),
+                        rig.Origin.InverseTransformPoint(
+                                CapToReach(mouth - grip.World(rig, Script(left)))
+                            )
+                            .N(),
+                        1f,
+                        Time.unscaledDeltaTime
+                    )
+                    .U()
+            );
+            if (Social.SocialHands.FeedPlaceGap(item, mouth) <= HandOver.PlaceRadius)
+                rested += Time.unscaledDeltaTime;
+            used |= item.isUsingSecondary;
+            var cue = CueLog.Capture.Hand(left);
+            if (cue.Reason == DenyReason.WrongAngle && cue.ReasonAt > said)
+            {
+                said = cue.ReasonAt;
+                cues++;
+            }
+            yield return null;
+        }
+        string seen = F(
+            $"A {stands:0} deg off their front, the hand {rested:0.0} s at their mouth, WrongAngle {cues} time(s); a try for {gates[0]:0.0} s, else hand moving {gates[1]:0.0}, a player moving {gates[2]:0.0}, place off {gates[3]:0.0}, not looking {gates[4]:0.0}, own slot {gates[5]:0.0}, their wheel {gates[6]:0.0}"
+        );
+        if (used || c.data.lastConsumedItem != consumedBefore)
+            Fail("a use-on-friend from behind their shoulder: " + seen);
+        else if (rested < 1.5f)
+            SetupSkip("the hand never rested at their mouth: " + seen);
+        else if (cues == 1)
+            stepNote = "refused once, no feed: " + seen;
+        else
+            Fail("the rest must be refused once: " + seen);
+        yield return CarryFoodBack(left);
+        // Let go before the checkpoint: its hand check steps A back round to the host's front, where the food feeds (b66 f4).
+        yield return MpDropHeld();
+    }
 
     /// <summary>A held item's centre in the frame of the scripted controller holding it (clamped to 0.6 m).</summary>
     readonly struct HeldGrip

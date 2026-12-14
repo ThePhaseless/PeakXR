@@ -1476,6 +1476,15 @@ internal sealed partial class SelfTestRunner
         }
         yield return GripTo(other, 1f, 0.1f);
         yield return Wait(0.3f);
+        // Short of a thin trunk (b66 f2: a palm, the probe's "too far"): a player reaches on and grips again, once.
+        if (!PeakXR.Interact.PhysicalInteraction.GripHolds(other))
+        {
+            yield return GripTo(other, 0f, 0.1f);
+            hold += inward * 0.08f;
+            yield return MoveTo(other, () => hold, 0.2f);
+            yield return GripTo(other, 1f, 0.1f);
+            yield return Wait(0.3f);
+        }
         if (!PeakXR.Interact.PhysicalInteraction.GripHolds(other))
         {
             handOverFail = true;

@@ -1544,9 +1544,14 @@ internal sealed class SocialHands : IGripExtension
             else
             {
                 if (
+                    // Any side at all: the front rule, however wide, still wants the player within 90 degrees (b66 f1: the
+                    // player 101 round, 3 s at the mouth, no word). An ungated friend is the candidate already.
                     body != null
                     && part == BodypartType.Head
-                    && HeldOffAtSpot(c, body, item, box, part, point, grow, degrees: 180f)
+                    && HandOver.HeldOffAtSpot(
+                        true,
+                        PlaceGap(c, item, box, PartPosition(body, part, point)) - grow
+                    )
                 )
                     keptOff = body;
                 LogKeepMiss(driver, body, item, box, part, point, grow);
@@ -1566,15 +1571,22 @@ internal sealed class SocialHands : IGripExtension
             off = keptOff;
         bool handStill = feedHand.Update(Interact.Physical.HeldGestures.RestPoint(left));
         // Held to their mouth and left there, with the look on them: a try, not a hand on its way to their pack.
-        bool tries =
-            off != null
-            && handStill
-            && HandOver.Still(LevelSpeed(c), LevelSpeed(off))
-            && PlaceGap(c, item, box, PartPosition(off, part, point)) <= HandOver.PlaceRadius
-            && LooksAt(off, part, PartPosition(off, part, point))
-            && !Inventory.BodyInventory.Instance.TakesHeld(c, left)
-            // Either hand on their pack's wheel: the food is on its way there, whatever slice the laser is on.
-            && Inventory.PackPanel.Instance.PointHand < 0;
+        // Either hand on their pack's wheel: the food is on its way there, whatever slice the laser is on.
+        bool tries = false;
+        if (off != null)
+        {
+            var mouth = PartPosition(off, part, point);
+            int shut =
+                !handStill ? 1
+                : !HandOver.Still(LevelSpeed(c), LevelSpeed(off)) ? 2
+                : PlaceGap(c, item, box, mouth) > HandOver.PlaceRadius ? 3
+                : !LooksAt(off, part, mouth) ? 4
+                : Inventory.BodyInventory.Instance.TakesHeld(c, left) ? 5
+                : Inventory.PackPanel.Instance.PointHand >= 0 ? 6
+                : 0;
+            tries = shut == 0;
+            offFrontGates[shut] += Time.unscaledDeltaTime;
+        }
         if (offFrontPress.Update(off != null, trigger, tries, Time.unscaledDeltaTime))
         {
             Affordance.DenyAtHand(
@@ -1913,6 +1925,11 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>The off-front squeeze at a friend's mouth (#119) and whether this approach has logged it.</summary>
     private readonly FrontPress offFrontPress = new();
+
+    /// <summary>Seconds food was at a friend's mouth from off their front, by the first gate that kept it from being a try
+    /// (0 a try, 1 hand moving, 2 a player moving, 3 its place off, 4 not looking, 5 an own slot, 6 their pack's wheel), since
+    /// the self-test last cleared it.</summary>
+    internal readonly float[] offFrontGates = new float[7];
     private bool offFrontLogged;
 
     /// <summary>The near band's friend last frame: they keep the wider front cone (<see cref="FeedZone.FrontKeepDegrees"/>).</summary>

@@ -566,10 +566,19 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Both hands eased to the mirrored pose <paramref name="to"/> over <paramref name="seconds"/>.</summary>
-    IEnumerator EaseHands(Vector3 eye, Quaternion level, ArmPoseSpec to, float seconds)
+    IEnumerator EaseHands(Vector3 eye, Quaternion level, ArmPoseSpec to, float seconds) =>
+        EaseHands(eye, level, to, to, seconds);
+
+    IEnumerator EaseHands(
+        Vector3 eye,
+        Quaternion level,
+        ArmPoseSpec l,
+        ArmPoseSpec r,
+        float seconds
+    )
     {
         var from = HandsNow();
-        PoseHands(eye, level, to, to);
+        PoseHands(eye, level, l, r);
         var goal = HandsNow();
         for (float t = 0f; ; t += SweepFrame() / seconds)
         {
