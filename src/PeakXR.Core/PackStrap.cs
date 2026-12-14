@@ -229,6 +229,11 @@ public static class PackStrap
     /// that both rest never trade places on tracking jitter.</summary>
     public const float SideMargin = 0.02f;
 
+    /// <summary>A laid pack stands up again only once it would lie at least this much less than <see cref="RestDepth"/> deep
+    /// (m): between the two poses lie 50 degrees, and a few millimetres of hand or ground swung it there and back
+    /// (#317).</summary>
+    public const float StandMargin = 0.01f;
+
     const float Rad = MathF.PI / 180f;
 
     /// <summary>What <see cref="OutOfGround{TProbe}"/> keeps between solves of one pack: the side it was laid to and
@@ -242,6 +247,9 @@ public static class PackStrap
         internal bool HasTurn;
         internal Quaternion Turn;
         internal float At;
+
+        /// <summary>The last solve laid the pack over, past the strap's cap.</summary>
+        public readonly bool Laid => HasSide;
 
         /// <summary>The pose is held by something else now (the game's weld): the ground's next turn eases from
         /// <paramref name="current"/>, the pack's rotation, for a hand whose strap pose is <paramref name="hang"/>,
@@ -306,7 +314,8 @@ public static class PackStrap
         asked = solve.BestDepth;
         lift = CappedLift(asked, fistY, (pos + UnityQuat.Rotate(rot, top)).Y);
         pos.Y += lift;
-        if (asked - lift <= RestDepth)
+        float rest = memory.HasSide ? RestDepth - StandMargin : RestDepth;
+        if (asked - lift <= rest)
         {
             memory.HasSide = false;
             return;
@@ -316,7 +325,17 @@ public static class PackStrap
         float lean = ToPlumb(rot, out var toPlumb);
         var axisOver = lean > 1e-4f ? -toPlumb : LevelAxis(rot);
         float deep = asked - lift;
-        var away = Lay(ref probe, corners, top, pos, rot, axisOver, (MathF.PI * 0.5f) - lean, deep);
+        var away = Lay(
+            ref probe,
+            corners,
+            top,
+            pos,
+            rot,
+            axisOver,
+            (MathF.PI * 0.5f) - lean,
+            deep,
+            rest
+        );
         var back = Lay(
             ref probe,
             corners,
@@ -325,7 +344,8 @@ public static class PackStrap
             rot,
             -axisOver,
             (MathF.PI * 0.5f) + lean,
-            deep
+            deep,
+            rest
         );
         bool takeBack;
         if (memory.HasSide)
@@ -355,7 +375,7 @@ public static class PackStrap
     }
 
     /// <summary>The least lay about <paramref name="axis"/>, up to <paramref name="range"/> radians, that leaves no
-    /// corner deeper than <see cref="RestDepth"/>; the start, already <paramref name="deep"/>, is not probed.</summary>
+    /// corner deeper than <paramref name="rest"/>; the start, already <paramref name="deep"/>, is not probed.</summary>
     static SwingSolve Lay<TProbe>(
         ref TProbe probe,
         int corners,
@@ -364,11 +384,12 @@ public static class PackStrap
         Quaternion rot,
         Vector3 axis,
         float range,
-        float deep
+        float deep,
+        float rest
     )
         where TProbe : struct, IGroundProbe
     {
-        var over = new SwingSolve(range, corners, RestDepth);
+        var over = new SwingSolve(range, corners, rest);
         over.Known(deep);
         while (!over.Done)
         {

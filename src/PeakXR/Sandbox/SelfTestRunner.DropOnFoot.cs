@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Locomotion;
 using PeakXR.Rig;
@@ -16,6 +17,12 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>vr.321: drops made in one hand before one that never rolls under the feet fails as <c>no case</c>.</summary>
     const int FootDropTries = 3;
+
+    /// <summary>vr.321: times one fallen item is rolled across the feet before the drop is made again.</summary>
+    const int FootRolls = 5;
+
+    /// <summary>vr.321: how fast the fallen item is driven across the feet (m/s).</summary>
+    const float FootRollSpeed = 1.5f;
 
     /// <summary>
     /// <c>vr.321-drop-on-foot</c>, on a level stand (as vr.311), with each hand: the RopeShooter let go over the feet, as
@@ -71,6 +78,8 @@ internal sealed partial class SelfTestRunner
                 int under0 = LocomotionInput.LooseUnderfoot;
                 int let = 0;
                 string why = null;
+                float nearest = float.MaxValue;
+                string passed = "never rolled";
                 void Look()
                 {
                     if (LocomotionInput.SlideOrGround)
@@ -80,13 +89,38 @@ internal sealed partial class SelfTestRunner
                 }
                 var w = StanceSampler.Open();
                 yield return Sampled(DropHeld(), Look);
-                RollUnderFeet(c, shooter, level * Vector3.right * (left ? 1f : -1f));
-                yield return Sampled(Wait(1.5f), Look);
+                var way = level * Vector3.right * (left ? 1f : -1f);
+                yield return Sampled(OffTheBody(c, shooter, way), Look);
+                for (int roll = 0; roll < FootRolls; roll++)
+                {
+                    var rolled = RollUnderFeet(c, shooter, way);
+                    void Follow()
+                    {
+                        Look();
+                        if (rolled == null)
+                            return;
+                        // Driven, not thrown: its friction stopped a 2 m/s roll 0.14-0.17 m short of the spot.
+                        var v = Flat(rig.Origin.rotation * way) * FootRollSpeed;
+                        rolled.linearVelocity = new Vector3(v.x, rolled.linearVelocity.y, v.z);
+                        var at = rolled.worldCenterOfMass - c.data.groundPos;
+                        if (LevelOf(at) < nearest)
+                        {
+                            nearest = LevelOf(at);
+                            passed = F(
+                                $"{at.y:0.00} m up at {LevelOf(rolled.linearVelocity):0.0} m/s, {HeightOf(rolled.GetComponentsInChildren<Collider>()):0.00} m high"
+                            );
+                        }
+                    }
+                    yield return Sampled(Wait(0.4f), Follow);
+                    if (LocomotionInput.LooseUnderfoot > under0 || let > 0)
+                        break;
+                }
+                yield return Sampled(Wait(0.8f), Look);
                 StanceSampler.Close(w);
                 int under = LocomotionInput.LooseUnderfoot - under0;
                 made = under > 0 || let > 0;
                 string seen = F(
-                    $"{HandName(left)}, drop {drop}: the item was seen moving under the feet {under} times, the ground read as moving or steep on {let} frames, the view hold let go: {why ?? "never"}; the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames"
+                    $"{HandName(left)}, drop {drop}: the item was seen moving under the feet {under} times (its mass centre {nearest:0.00} m off the spot at the nearest, {passed}), the ground read as moving or steep on {let} frames, the view hold let go: {why ?? "never"}; the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames"
                 );
                 if (made)
                     StanceJudges.Judge(
@@ -117,17 +151,80 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>Sends the nearest dropped <paramref name="kind"/> across the ground point under the feet, from 0.3 m to
-    /// their side along <paramref name="way"/> (tracking space, level) at 2 m/s. It still passes its dropper's body
-    /// (<c>AvatarPoseDriver.BeginDropPass</c>), so it pushes no foot.</summary>
-    static void RollUnderFeet(Character c, Item kind, Vector3 way)
+    /// <summary>Puts the nearest dropped <paramref name="kind"/> 0.7 m to the feet's side and, once its drop's own pass is
+    /// over, keeps it off the body for good: rolled with the pass still running, it kicked the foot as that ended.</summary>
+    static IEnumerator OffTheBody(Character c, Item kind, Vector3 way)
     {
         var near = NearestGround(item => item.itemID == kind.itemID);
         if (near == null || near.rig == null)
-            return;
+            yield break;
         var along = Flat(VRRig.Instance.Origin.rotation * way);
-        near.rig.position = c.data.groundPos - along * 0.3f + Vector3.up * 0.1f;
-        near.rig.linearVelocity = along * 2f;
+        near.rig.position = c.data.groundPos - along * 0.7f + Vector3.up * 0.2f;
+        near.rig.linearVelocity = near.rig.angularVelocity = Vector3.zero;
+        yield return Wait(0.1f);
+        yield return WaitFor(() => near == null || !AvatarPoseDriver.DropPassing(near), 2f);
+        if (near == null)
+            yield break;
+        foreach (var mine in near.GetComponentsInChildren<Collider>())
+        foreach (var part in c.GetComponentsInChildren<Collider>())
+            Physics.IgnoreCollision(mine, part, true);
+    }
+
+    /// <summary>Sends the nearest dropped <paramref name="kind"/> across the ground point under the feet, from 0.3 m to
+    /// their side along <paramref name="way"/> (tracking space, level) at <see cref="FootRollSpeed"/>, by its mass centre (its
+    /// origin is the grip's end) and on its flattest side.</summary>
+    static Rigidbody RollUnderFeet(Character c, Item kind, Vector3 way)
+    {
+        var near = NearestGround(item => item.itemID == kind.itemID);
+        if (near == null || near.rig == null)
+            return null;
+        var body = near.rig.transform;
+        var colliders = near.GetComponentsInChildren<Collider>();
+        var flat = Quaternion.identity;
+        float least = float.MaxValue;
+        foreach (
+            var side in new[]
+            {
+                Quaternion.identity,
+                Quaternion.Euler(90f, 0f, 0f),
+                Quaternion.Euler(0f, 0f, 90f),
+            }
+        )
+        {
+            body.rotation = side;
+            Physics.SyncTransforms();
+            float height = HeightOf(colliders);
+            if (height >= least)
+                continue;
+            least = height;
+            flat = side;
+        }
+        body.rotation = flat;
+        Physics.SyncTransforms();
+        var along = Flat(VRRig.Instance.Origin.rotation * way);
+        body.position +=
+            c.data.groundPos
+            - along * 0.3f
+            + Vector3.up * (0.5f * least + 0.01f)
+            - near.rig.worldCenterOfMass;
+        Physics.SyncTransforms();
+        near.rig.linearVelocity = along * FootRollSpeed;
         near.rig.angularVelocity = Vector3.zero;
+        return near.rig;
+    }
+
+    /// <summary>How high solid <paramref name="colliders"/> stand together (m).</summary>
+    static float HeightOf(Collider[] colliders)
+    {
+        float low = float.MaxValue;
+        float high = float.MinValue;
+        foreach (var part in colliders)
+        {
+            if (part.isTrigger || !part.enabled)
+                continue;
+            low = Mathf.Min(low, part.bounds.min.y);
+            high = Mathf.Max(high, part.bounds.max.y);
+        }
+        return high - low;
     }
 }

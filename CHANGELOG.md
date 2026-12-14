@@ -56,6 +56,8 @@ Climbing, items and the world:
 - You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. Stand in front with your hand at their mouth and it feeds, even with the bag caught on their shoulder. When it can't feed from where you hold it, it buzzes "Wrong angle" where it used to do nothing. (#119)
 - Food or a drink in your hand no longer feeds a friend you stand close to while you look somewhere else. Pulling the trigger at their mouth still feeds them. (#372)
 - A dropped backpack stays where you drop it and no longer shoves you. It used to land up to 6 m away now and then. (#354)
+- Taking the jetpack off your back no longer throws you. It knocked you a little every time, and up to 2.5 m at a low frame rate. (#317)
+- The hand that carries a backpack while your other hand is full stays on its strap. (#317)
 - With two packs lying together, your hand takes the one it is on. (#353)
 - You can pick up an item lying at a friend's feet or beside their arm. The grip used to answer "Nobody needs help".
 - You can light your own worn rocket pack whatever your height, and walking in the room no longer steers the burn. (#352, #300)
@@ -71,8 +73,9 @@ View and comfort:
 
 - With `RenderScale` below 1, the picture fills the headset again. With SteamVR on Linux it sat in the top-left corner of each eye. (#316)
 - Turning your head on a slope no longer lifts or drops the view. (#107)
+- When you turn round quickly, your character's hips keep up, and a forearm no longer swings into your face. (#199)
 - The view no longer steps or drifts when you lean over a turned body, swing both arms, grab something or recenter. (#356, #299, #290)
-- Your character no longer stays bent forward after you reach behind your back or lean and stand up again. (#318, #368)
+- Your character no longer stays bent after you reach behind your back, or lean, look down or take a short step and stand straight again. Standing up after such a step could also black out the view for a moment. (#318, #368, #384)
 - Dropping an item on your own foot no longer slides the view a few centimetres. (#382)
 - With an arm against a wall, a tree or the boarding kiosk, your character stays under you. It used to slide up to a quarter of a metre aside. (#378)
 - Walking with the stick, your character no longer jerks its back several times a second, for you and for your friends. (#380)
