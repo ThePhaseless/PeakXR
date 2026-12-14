@@ -894,7 +894,9 @@ internal sealed partial class SelfTestRunner
         float from = FlatDistance(c.Center, host.Center);
         if (from <= MpBackFar)
             yield break;
-        yield return MpWalkAround(HostCenter, 1.5f, 15f, 3);
+        // With something in hand, out of reach of the host's mouth: a first-aid kit carried back chest to chest rested at it
+        // and was used on the host before the drop step could drop it (b66).
+        yield return MpWalkAround(HostCenter, HeldItem() != null ? 2.5f : 1.5f, 15f, 3);
         Plugin.Log.LogInfo(
             F(
                 $"[mptest] back to the host after {after}: from {from:0.0} m to {FlatDistance(c.Center, HostCenter()):0.0} m"
@@ -3047,8 +3049,7 @@ internal sealed partial class SelfTestRunner
                 shortFor = 0f;
                 var toward = mouthNow - c.Center;
                 toward.y = 0f;
-                var to =
-                    c.Center + toward.normalized * (steer - 0.5f * (bandLow + bandHigh) + 0.1f);
+                var to = StepToBand(c, toward, steer, bandLow, bandHigh);
                 // A cast can start and end inside these yields, where the loop does not look (b48).
                 yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
                 yield return Sampled(MpWalkBounded(() => to, 0.1f, 3f), () => NoteUse(d));
@@ -3790,6 +3791,18 @@ internal sealed partial class SelfTestRunner
         yield return MpDropHeld();
     }
 
+    /// <summary>Where a step in brings A's middle so the hand's full hold reaches the band, and never into the host
+    /// (<see cref="MpBodiesMeet"/>): aimed at a point inside them, the walk overran it, turned round and walked A back
+    /// out, three times over (b66: the Compass rested 0.84 m from their mouth).</summary>
+    static Vector3 StepToBand(Character c, Vector3 toward, float steer, float low, float high) =>
+        c.Center
+        + toward.normalized
+            * Mathf.Clamp(
+                steer - 0.5f * (low + high) + 0.1f,
+                0f,
+                Mathf.Max(0f, toward.magnitude - MpBodiesMeet)
+            );
+
     /// <summary>Brings the held item to rest just short of the host's mouth with the hand alone, speed from the measured
     /// gap, a short step in when the full hold falls short, until <paramref name="done"/>; the last gap in
     /// <see cref="bandGap"/>.</summary>
@@ -3816,12 +3829,15 @@ internal sealed partial class SelfTestRunner
             // hand goes on (b62: the Compass caught on their head 0.9 m from the mouth, the controller at it).
             float place = bandPlace = Social.SocialHands.FeedPlaceGap(item, mouth);
             float steer = float.IsInfinity(place) ? bandGap : HandScript.BandGap(bandGap, place);
-            // Its place in the band and the item still kept off it: lower, until it comes in under their head.
-            under = MouthTries.Lower(
-                under,
-                steer > MpBandHigh || bandGap <= MpBandHigh,
-                Time.unscaledDeltaTime
-            );
+            // Its place in the band and the item still kept off it: lower, until it comes in under their head, and on
+            // through the band. Lowered by the feed-fetch-front's 0.4 m the place itself stayed 0.41 m off, and the
+            // host's arm kept the Compass past the band's end (b66).
+            bool kept = steer <= MpBandHigh && bandGap > MpBandHigh;
+            if (kept)
+                under = Mathf.Min(
+                    MouthTries.Lower(under, false, Time.unscaledDeltaTime),
+                    MpBandUnder
+                );
             var fullHold =
                 VRInput.HeadPosition
                 + Vector3.ClampMagnitude(
@@ -3831,6 +3847,8 @@ internal sealed partial class SelfTestRunner
                     MpFeedHold
                 );
             float speed = HandScript.BandSpeed(steer, MpBandLow, MpBandHigh);
+            if (kept && steer > MpBandLow + 0.01f)
+                speed = 0.15f;
             SetHand(
                 left,
                 HandScript
@@ -3853,8 +3871,7 @@ internal sealed partial class SelfTestRunner
                 yield return CarryFoodBack(left);
                 var toward = mouth - c.Center;
                 toward.y = 0f;
-                var to =
-                    c.Center + toward.normalized * (steer - 0.5f * (MpBandLow + MpBandHigh) + 0.1f);
+                var to = StepToBand(c, toward, steer, MpBandLow, MpBandHigh);
                 yield return MpWalkBounded(() => to, 0.1f, 3f);
                 Face(HostPart(host, BodypartType.Head));
                 yield return MoveTrack(left, LowAhead(left), 0.3f);
@@ -3864,6 +3881,10 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
     }
+
+    /// <summary>The lowest (m) under the host's mouth <see cref="MpRestInBand"/> brings the item: less than the band's near
+    /// end, so its place can still go through the band.</summary>
+    const float MpBandUnder = 0.25f;
 
     /// <summary>The nearest point of the item from the mouth at the last frame of <see cref="MpRestInBand"/> (m), and the
     /// same at its place on the controller.</summary>
@@ -6787,8 +6808,10 @@ internal sealed partial class SelfTestRunner
                 }
                 if (!onTop)
                 {
-                    Fail("setup failed: the host never came to stand on A after two warps");
-                    yield break;
+                    // It slid off twice: a miss like a jump that boosted nobody, and the next round asks again (b66).
+                    missed +=
+                        $"; jump {jump + 1}: the host never came to stand on A after two warps";
+                    continue;
                 }
                 bool felt =
                     !Unfelt(true, CueFeel.Progress, mark) || !Unfelt(false, CueFeel.Progress, mark);

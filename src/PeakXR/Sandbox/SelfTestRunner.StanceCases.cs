@@ -1631,17 +1631,27 @@ internal sealed partial class SelfTestRunner
             if (swapped)
             {
                 // The scripted hands as they stand with the item in this hand.
+                var now = HandsNow();
                 yield return WalkTurnItem(
                     c,
                     other,
                     home,
                     level,
-                    HandsNow(),
+                    now,
                     -out0,
                     "outward",
                     fails,
                     notes
                 );
+                // The held twist again with the item in this hand: the side away from the item has to be the one that
+                // leaves more of the swing, in either hand.
+                for (float side = 1f; side >= -1f; side -= 2f)
+                {
+                    yield return TurnHead(home, level, now, 0f, side * 90f, 0f);
+                    yield return Wait(2f);
+                    JudgeTwistItem(c, side, fails, notes);
+                    yield return TurnHead(home, level, now, side * 90f, 0f, 0f);
+                }
             }
             StanceJudges.Judge(
                 "vr.311-walk-mirror",
