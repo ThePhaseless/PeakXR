@@ -20,9 +20,10 @@ public sealed class MouthTries
     /// <summary>How long (s) it draws back: out of the zone, so the next try is a new visit.</summary>
     public const float BackFor = 0.8f;
 
-    /// <summary>Where each try aims off the mouth's height (m): from a little below, on it, from a little above. Less than
-    /// the zone's radius, so the place on the controller still counts as at the mouth.</summary>
-    static readonly float[] Heights = { -0.12f, 0f, 0.12f };
+    /// <summary>Where each try aims off the mouth's height (m): all from below. On it or over it the head's ball keeps an
+    /// item as big as a Compass off, 0.28 and 0.36 m away, so the second and third try of b66 could not get in (#112). Less
+    /// than the zone's radius, so the place on the controller still counts as at the mouth.</summary>
+    static readonly float[] Heights = { -0.12f, -0.2f, -0.16f };
 
     /// <summary>How each try turns a blade laid across (<see cref="Across"/>) off the level line across the view (deg). The
     /// feed zone measures a box along the world's axes, which grows round a blade that lies askew to them: of two turns
@@ -113,11 +114,12 @@ public sealed class MouthTries
     /// Where an item longer than a head goes so that it rests nearest a friend's mouth (#224). The ritual dagger is 1.44 m
     /// long, and its collider keeps that size while it is drawn at 0.75. Held upright it stands against the ball of the
     /// head, its middle on the mouth or 0.12 m under it alike: 0.40 m off in two rounds. Pointed at the mouth, the tip
-    /// meets the chest 0.26 m before the drawn one is there. Laid across, its flat side up, it passes under the chin and
-    /// before the chest. Gives the nearest such place, seen from the side.
+    /// meets the chest 0.26 m before the drawn one is there. Laid across, its broad side upright, it passes under the
+    /// chin and before the chest, 0.12 m off at worst whichever way they face; flat side up it stays 0.19 m off. Gives the
+    /// nearest such place, seen from the side.
     /// </summary>
-    /// <param name="wide">Half the item's width, level and toward the friend (m).</param>
-    /// <param name="thin">Half its thickness, up and down (m).</param>
+    /// <param name="wide">Half the item's size level and toward the friend (m).</param>
+    /// <param name="thin">Half its size up and down (m).</param>
     /// <param name="drawn">How much smaller the item is drawn, and measured by the feed zone, than it collides.</param>
     /// <param name="ahead">How far before the mouth its middle goes (m).</param>
     /// <param name="under">How far under it (m).</param>

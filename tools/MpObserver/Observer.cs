@@ -609,6 +609,7 @@ internal sealed partial class Observer : MonoBehaviour
         if (local != null)
         {
             j.Raw("localPos", V(local.Center))
+                .Num("localSpeed", local.data.avarageVelocity.magnitude)
                 .Num("localLastConsumed", local.data.lastConsumedItem)
                 .Num(
                     "localHunger",
@@ -943,8 +944,6 @@ internal sealed partial class Observer : MonoBehaviour
                 );
                 c.refs.view.RPC("WarpPlayerRPC", RpcTarget.All, at, false);
                 return true;
-            case MpRequest.HangBelow:
-                return HangBelow(c, line, out note);
             case MpRequest.WarpRemote:
                 return WarpRemote(line, out note);
             case MpRequest.StartClimb:
@@ -1233,87 +1232,6 @@ internal sealed partial class Observer : MonoBehaviour
             $"warped {vr.characterName} {Vector3.Distance(vr.Center, to):0.0} m to {to}"
         );
         return true;
-    }
-
-    /// <summary>
-    /// The game's warp RPC on our view (Character.cs:1824) onto the face below the VR player's lip, found the way A's
-    /// lip search finds it (SelfTestRunner.MpReachOut.cs <c>Lip</c>): stepping out along A's look from A's ground, the
-    /// first spot whose down cast drops 1.5-5 m, then from 1.5 m under A's ground (at least 0.5 m above the lower
-    /// ground) a cast back toward A onto the face. Every cast starts in open air past the lip. The old cast started a fixed 2.5 m under A and 1 m out, which
-    /// is inside the rock whenever A stands back from the edge or the face leans out (MP run 13, #95). Along the
-    /// lip's outward direction when the request carries it (A measured it), else A's look: in MP run 14 the look
-    /// found no drop below a lip A had found. Out to 4 m: A may stop up to 0.6 m back from its lip spot, itself 0.7 m
-    /// short of the drop. From the lip's ground point when the request carries it (A measured it there), else from the
-    /// ground under A as seen here: in MP run 16 A stood 1.98 m from its lip and this search found no drop (#95).
-    /// </summary>
-    static bool HangBelow(Character c, string line, out string note)
-    {
-        var vr = FirstRemote();
-        if (vr == null)
-        {
-            note = "no remote player";
-            return false;
-        }
-        if (!MayWarp(out note))
-            return false;
-        bool given = MpRequest.TryReadDirection(line, out double dx, out double dz);
-        var look = given ? new Vector3((float)dx, 0f, (float)dz) : vr.data.lookDirection_Flat;
-        look.y = 0f;
-        if (look.sqrMagnitude < 1e-4f)
-        {
-            note = "the remote player has no flat look";
-            return false;
-        }
-        look.Normalize();
-        int mask = HelperFunctions.terrainMapMask;
-        const QueryTriggerInteraction ignore = QueryTriggerInteraction.Ignore;
-        bool fromLip = MpRequest.TryReadPoint(line, out double px, out double py, out double pz);
-        Vector3 ground;
-        if (fromLip)
-            ground = new Vector3((float)px, (float)py, (float)pz);
-        else if (Physics.Raycast(vr.Center, Vector3.down, out var feet, 3f, mask, ignore))
-            ground = feet.point;
-        else
-        {
-            note = "no ground under the remote player";
-            return false;
-        }
-        float deepest = 0f,
-            deepestAt = 0f;
-        int faceMissed = 0;
-        for (float outBy = 0.25f; outBy <= 4f; outBy += 0.25f)
-        {
-            var above = ground + look * outBy + Vector3.up * 0.5f;
-            if (!Physics.Raycast(above, Vector3.down, out var low, 6f, mask, ignore))
-                continue;
-            float drop = ground.y - low.point.y;
-            if (drop > deepest)
-            {
-                deepest = drop;
-                deepestAt = outBy;
-            }
-            if (drop > 5f)
-                break;
-            // About 2.5 m under A's centre as before (inside the game's 4 m reach), never under the lower ground.
-            var at = low.point;
-            at.y = Mathf.Max(low.point.y + 0.5f, ground.y - 1.5f);
-            if (drop < 1.5f)
-                continue;
-            if (!Physics.Raycast(at, -look, out var face, outBy + 0.5f, mask, ignore))
-            {
-                faceMissed++;
-                continue;
-            }
-            c.refs.view.RPC("WarpPlayerRPC", RpcTarget.All, face.point + face.normal * 0.3f, false);
-            note = FormattableString.Invariant(
-                $"warped below {vr.characterName}: {drop:0.0} m drop, face {outBy:0.00} m out"
-            );
-            return true;
-        }
-        note = FormattableString.Invariant(
-            $"no face below the remote player (no 1.5-5 m drop within 4 m out along {(given ? "the lip's outward" : "its look")} from {(fromLip ? "the lip point" : "its ground")} {V(ground)}; deepest drop {deepest:0.0} m at {deepestAt:0.00} m out, {faceMissed} face cast(s) missed, the remote player at {V(vr.Center)})"
-        );
-        return false;
     }
 
     /// <summary>The game's climb-start RPC on our view (CharacterClimbing.StartClimbRpc, :349), on the face between us
