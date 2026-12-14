@@ -777,15 +777,17 @@ def peers:
              | if $e == [] then verdict($word; false; "\($at): no bend sample inside the trace of A")
                else verdict($word; $for <= 0.1; "\($at): the copy bent at most \($e | max | r2) deg off A over \($e | length) samples, past 2 deg for at most \($for | r2) s on end (limit 0.1)") end
            else empty end),
+          # The torso limit: healthy copies read 0.027 to 0.034 m at the worst tenth in six b66 rounds, old and new build alike, so
+          # 0.03 was red by chance. 0.045 flags the same windows of the b60, b62 and b64 rounds, whose copies did not lean.
           (if $modded and $w.n != "push-response" then
              ([$S[] | select(.torso != null and (["lean-0.1", "lean-0.3"] | index($w.n)))
                | . as $s | recent($w.tr; $s.t) | map(lvl([.[4], .[5]]; $s.torso))
-               | if . == [] then empty else [$s.t, min] end]) as $ht | ($ht | map(.[1])) as $held | ($ht | over(0.03)) as $for
+               | if . == [] then empty else [$s.t, min] end]) as $ht | ($ht | map(.[1])) as $held | ($ht | over(0.045)) as $for
              | ($w.tr | last) as $ar
              | (if $end.torso == null or $ar == null then null else lvl([$ar[4], $ar[5]]; $end.torso) end) as $rest
              | if $rest == null and $held == [] then verdict("I8-torso"; false; "\($at): no torso sample")
-               else verdict("I8-torso"; $for <= 0.1 and ($rest // 0) <= 0.03;
-                 "\($at): the torso offset of the copy \($rest | r2) m off that of A at rest\(if $held == [] then "" else ", at most \($held | max | r2) m through the lean, past 0.03 m for at most \($for | r2) s on end (limit 0.1 s)" end) (limit 0.03)") end
+               else verdict("I8-torso"; $for <= 0.1 and ($rest // 0) <= 0.045;
+                 "\($at): the torso offset of the copy \($rest | r2) m off that of A at rest\(if $held == [] then "" else ", at most \($held | max | r2) m through the lean, past 0.045 m for at most \($for | r2) s on end (limit 0.1 s)" end) (limit 0.045)") end
            else empty end),
           # The flat modded observer watching A look down (F5): no back bend, a level chest, the head pitched 40 deg.
           (if $modded and $w.n == "look-down" and $w.hold != null then
