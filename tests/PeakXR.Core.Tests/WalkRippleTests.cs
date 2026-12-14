@@ -57,6 +57,25 @@ public class WalkRippleTests
     }
 
     [Fact]
+    public void ALurch_StandsOutOfTheNoiseBeforeIt()
+    {
+        var times = new List<float>();
+        var track = new List<Vector2>();
+        for (int i = 0; i < 200; i++)
+        {
+            float t = i / 72f;
+            times.Add(t);
+            var noise = new Vector2(0.002f * MathF.Sin(i * 1.7f), 0f);
+            track.Add(new Vector2(3f, 4f) + noise + (t < 1f ? default : new Vector2(0f, 0.05f)));
+        }
+        var (before, after) = WalkRipple.Lurch(times, track, 1f);
+        Assert.InRange(before, 0.0015f, 0.0025f);
+        Assert.InRange(after, 0.05f, 0.0505f);
+        Assert.True(float.IsNaN(WalkRipple.Lurch(times, track, 9f).After));
+        Assert.True(float.IsNaN(WalkRipple.Lurch(times, track, -1f).After));
+    }
+
+    [Fact]
     public void TooFewFrames_ReadNothing() =>
         Assert.True(float.IsNaN(WalkRipple.Read([0f], [Vector2.Zero], 1f).Along));
 }
