@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Labelled pictures and numbers of how the elbows move in a self-test run, for somebody to look at.
 
-  python3 tools/elbow-sheet.py SHOTS OUT [--poses LOG] [--only NAME,...]
+  python3 tools/elbow-sheet.py SHOTS OUT [--poses LOG] [--only NAME,...] [--swapped NAME,...]
   python3 tools/elbow-sheet.py --self-check
 
 SHOTS is the PeakXR-selftest folder of a run. Its elbows.csv (every watched frame) gives one table line per movement
 and arm; with the run's `-peakxr-selftest-elbow-shots` pictures each movement also becomes a contact sheet (eight
 moments of one cycle, side view over front view, with each arm's numbers) and, where a still cannot show it, a video
 in real time. --poses LOG adds sheets of vr.500's still poses from the same folder, numbered from the run's
-LogOutput.log. The labels are Polish: the sheets are for the maintainer.
+LogOutput.log. --swapped names the movements that began in the middle of a turn, so that the camera's "side" is the body's
+front and the other way round: look at the sheets once, then run again with it. The labels are Polish: the sheets are for the maintainer.
 
 Numbers under a picture, per arm (L, R): how the elbow hangs round the shoulder-hand line (0 straight under it, 90 out
 to its own side, 180 over it, negative in across the body) / how far it is bent (0 is straight).
@@ -179,7 +180,7 @@ def video(label, frames, path):
     print(path)
 
 
-def moves(folder, out, only):
+def moves(folder, out, only, swapped):
     data, pictures = rows(folder), shots(folder)
     table = []
     for name, (label, step, phase, cycle, pad, film) in MOVES.items():
@@ -209,6 +210,9 @@ def moves(folder, out, only):
         by_frame = {(r["frame"], r["arm"]): r for r in data}
         grid = [[], []]
         clear = [s for s in film_of if not s["hidden"]]
+        if name in swapped:
+            for s in film_of:
+                s["side"], s["front"] = s["front"], s["side"]
         for s in even(clear if len(clear) >= 6 else film_of, 8):
             l, r = by_frame.get((s["frame"], "L")), by_frame.get((s["frame"], "R"))
             said = "  ".join(f"{a} {number(q['swivel'])}°/{number(q['fold'])}°" for a, q in (("L", l), ("R", r)) if q)
@@ -288,9 +292,10 @@ if __name__ == "__main__":
     ap.add_argument("out")
     ap.add_argument("--poses", metavar="LOG")
     ap.add_argument("--only", default="")
+    ap.add_argument("--swapped", default="")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     if a.poses:
         poses(a.shots, a.poses, a.out)
     if os.path.exists(os.path.join(a.shots, "elbows.csv")):
-        moves(a.shots, a.out, set(filter(None, a.only.split(","))))
+        moves(a.shots, a.out, set(filter(None, a.only.split(","))), a.swapped.split(","))
