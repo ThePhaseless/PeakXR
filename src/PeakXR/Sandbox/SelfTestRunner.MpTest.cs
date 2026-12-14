@@ -4548,6 +4548,10 @@ internal sealed partial class SelfTestRunner
             if (i >= 3 && eyeNow > eyeBefore - 0.03f)
                 yield break;
             eyeBefore = eyeNow;
+            // Near enough, wherever the item hangs on the hand: the bodies meet here, and a step more only pushed A back out
+            // (b66: from 0.51 to 0.86 m, with the Compass 0.35 m off the controller).
+            if (eyeNow <= eyeStep)
+                yield break;
             float over = Mathf.Max(
                 eyeNow - eyeStep,
                 Vector3.Distance(rig.Head.position, handAt) - MpFeedHold

@@ -54,6 +54,7 @@ Climbing, items and the world:
 - A piton pressed while you fall is refused with "Not now" at your hand, where it used to blame a wall or a belt slot. (#129)
 - The soul pillar takes your palms on the statue, at a height you can reach. (#348)
 - The hand holding the boarding card no longer covers START, and the belt slots no longer show through the card. (#360, #371)
+- The glove that holds the open guidebook or passport no longer covers the end of the page. The page hangs a little further to the side, at the same size. (#377)
 - The stamina bar on your wrist no longer shows through the boarding card, the open passport or the open guidebook you hold in front of it. (#374, #375)
 - A grip just after the reach-out ring goes out no longer catches the friend. (#79)
 
@@ -63,6 +64,7 @@ View and comfort:
 - Turning your head on a slope no longer lifts or drops the view. (#107)
 - The view no longer steps or drifts when you lean over a turned body, swing both arms, grab something or recenter. (#356, #299, #290)
 - Your character no longer stays bent forward after you reach behind your back or lean and stand up again. (#318, #368)
+- With an arm against a wall, a tree or the boarding kiosk, your character stays under you. It used to slide up to a quarter of a metre aside. (#378)
 - A long walk around your room no longer fades the view as if something blocked you. (#344)
 - After a short step in the room your character finishes the step, and the warning tick stops. (#123)
 

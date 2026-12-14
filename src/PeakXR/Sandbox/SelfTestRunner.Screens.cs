@@ -1255,8 +1255,7 @@ internal sealed partial class SelfTestRunner
     /// outside and its fingers wrap it; the closed passport in that fist is not drawn while its page is open,
     /// HeldPassport.HideWhileOpen). At the natural hold also the page centre on the book pose (BookPose.ComputeHeld
     /// through HandBook.TryPose), the holding hand bone at the canvas's outer edge where the edge hold puts it (the right
-    /// hand at the right edge, the left at the left, <c>BookPose.OpenEdgeGap</c> outside it and
-    /// <c>BookPose.OpenEdgeDrop</c> of the half height below the centre), judged whatever the pose says, and the page at
+    /// hand at the right edge, the left at the left, its drawn wrist against it, <see cref="OffEdge"/>), judged whatever the pose says, and the page at
     /// least <see cref="MasterPassportPageAngle"/> of the view. The held passport's renderers are
     /// all drawn again after the close, the hide is let go once the item is put away with the page open, and the
     /// passport taken out again is drawn (<see cref="PassportItemDrawnAgain"/>).</summary>
@@ -1329,15 +1328,7 @@ internal sealed partial class SelfTestRunner
             var centre = CentreOf(canvas.transform);
             HandBook.TryPose(VRRig.Instance, left, true, out var pose, out _);
             ((RectTransform)canvas.transform).GetWorldCorners(corners);
-            // GetWorldCorners: bottom-left, top-left, top-right, bottom-right.
-            var across = (corners[3] - corners[0]).normalized;
-            var upward = corners[1] - corners[0];
-            var drop = upward * (0.5f * BookPose.OpenEdgeDrop);
-            float gap = BookPose.OpenEdgeGap * VRRig.Instance.Scale;
-            var outer = left
-                ? (corners[0] + corners[1]) * 0.5f - across * gap - drop
-                : (corners[2] + corners[3]) * 0.5f + across * gap - drop;
-            float edge = Vector3.Distance(BoneNow(left), outer);
+            float edge = OffEdge(BoneNow(left), corners, left);
             var moved = EdgeHoldMoved(VRRig.Instance, left, true);
             var why = PageViewJudge(
                 "Passport",
@@ -1350,9 +1341,18 @@ internal sealed partial class SelfTestRunner
                 out var view,
                 out var cover
             );
+            string textNote = "";
+            var textWhy = TextHidden(
+                "passport page",
+                corners,
+                0f,
+                1f,
+                "the natural hold (vr.70)",
+                ref textNote
+            );
             float off = Vector3.Distance(centre, pose);
             stepNote = F(
-                $"passport canvas {canvas.renderMode}, {(left ? "left" : "right")} book hand: page centre {Vector3.Distance(centre, hand.position):0.00} m from it, {off:0.000} m off the book pose, hand bone {edge:0.000} m from the outer edge's hand point{(moved != null ? " (" + moved + ")" : "")}{view}{startView}, closed passport item hidden while open {hiddenNote}"
+                $"passport canvas {canvas.renderMode}, {(left ? "left" : "right")} book hand: page centre {Vector3.Distance(centre, hand.position):0.00} m from it, {off:0.000} m off the book pose, hand bone {edge:0.000} m from the outer edge's hand point{(moved != null ? " (" + moved + ")" : "")}{view}{textNote}{startView}, closed passport item hidden while open {hiddenNote}"
             );
             if (off > 0.03f)
                 Fail("the passport page is not on the book pose: " + stepNote);
@@ -1363,6 +1363,8 @@ internal sealed partial class SelfTestRunner
                 Fail(startWhy);
             else if (why != null)
                 Fail(why);
+            else if (textWhy != null)
+                Fail(textWhy);
             else if (startCover.Covered > 0)
                 Fail(
                     "a drawn arm, hand or the held item covers the passport page past the rim strip at the step's start pose: "
@@ -1714,7 +1716,13 @@ internal sealed partial class SelfTestRunner
     /// Interaction.cs:120-129) until <c>Interact_CastFinished</c> (AirportCheckInKiosk.cs:112) opens the pass. Fails
     /// past arm's reach or when the pass stays shut.
     /// </summary>
-    IEnumerator OpenKioskByHand(AirportCheckInKiosk kiosk, BoardingPass pass)
+    /// <param name="fixedStart">Also steps back out to 0.5 m from the face: the stand-off is the body's, and the eye ends
+    /// 0.2 to 0.35 m from it, by how the arms met the kiosk at the landing.</param>
+    IEnumerator OpenKioskByHand(
+        AirportCheckInKiosk kiosk,
+        BoardingPass pass,
+        bool fixedStart = false
+    )
     {
         // The stand and the face ray are measured from the kiosk's solid colliders, which may still be off just
         // after the airport loads.
@@ -1794,7 +1802,7 @@ internal sealed partial class SelfTestRunner
             var gap = touch - rig.Head.position;
             gap.y = 0f;
             float step = gap.magnitude - 0.5f;
-            if (tries == 0 ? step <= 0.1f : Mathf.Abs(step) <= 0.1f)
+            if (tries == 0 && !fixedStart ? step <= 0.1f : Mathf.Abs(step) <= 0.1f)
                 break;
             // Not WarpTo: its ground ray starts 3 m up, which can be above the airport roof (as ToKiosk).
             var to = c.Center + gap.normalized * step;
@@ -1811,6 +1819,12 @@ internal sealed partial class SelfTestRunner
             rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), gap.normalized, Vector3.up));
             yield return Wait(0.6f);
             stepped += step;
+        }
+        float ended = FlatDistance(touch, rig.Head.position);
+        if (fixedStart && Mathf.Abs(ended - 0.5f) > 0.15f)
+        {
+            Fail(F($"staging: the eye stands {ended:0.00} m from the kiosk's face, not 0.5 m"));
+            yield break;
         }
         if (stepped != 0f)
         {
