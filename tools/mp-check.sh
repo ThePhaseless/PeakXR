@@ -503,9 +503,10 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        then "FAIL feed-fetch-front: B got a feed RPC for the \($x.item) A only carried past it"
        else "PASS feed-fetch-front: B got no feed RPC for the \($x.item) A only carried past it" end)
     elif $x.name == "feed-side" then
-      (if any(after($y)[]; .name == "SendFeedDataRPC" and .on == $x.item)
-       then "FAIL feed-side: B got a feed RPC for the \($x.item) held to its mouth from behind its shoulder"
-       else "PASS feed-side: B got no feed RPC for the \($x.item) held to its mouth from behind its shoulder" end)
+      # A lets go of the food before this checkpoint, so its item is null there: any feed RPC in the window is this food.
+      (if any(after($y)[]; .name == "SendFeedDataRPC")
+       then "FAIL feed-side: B got a feed RPC (\([after($y)[] | select(.name == "SendFeedDataRPC") | .on] | unique | join(", "))) while A held food to its mouth from behind its shoulder"
+       else "PASS feed-side: B got no feed RPC while A held food to its mouth from behind its shoulder" end)
     elif $x.name == "feed-refuse" then
       # A feed starts with SendFeedDataRPC on the item fed: count only those on the refused item. The window also
       # holds the end of the feed step before it (GetFedItemRPC and Consume arrive about 0.1 s after that checkpoint).
