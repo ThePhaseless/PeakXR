@@ -189,6 +189,30 @@ public sealed class FrontPress
         return true;
     }
 
+    /// <summary>The first thing that keeps food at a friend's mouth from off their front from being a try: 0 nothing, 1 the
+    /// hand moving, 2 a player moving, 3 its place off the mouth, 4 the look elsewhere, 5 a pack's wheel. Your own belt is
+    /// not one: standing uphill of a friend, their mouth is at your belt, and a refusal spends nothing
+    /// (<see cref="HandOver.YieldsToOwnSlot"/>; b66 f3: 3 s at the mouth inside the front slot's reach, no word).</summary>
+    /// <param name="placeGap">The item at its controller-held place from the mouth (m).</param>
+    /// <param name="onWheel">Either hand is on their pack's wheel, or a slice of it or your own would take the item: the
+    /// food is on its way there.</param>
+    public static int Shut(
+        bool handStill,
+        bool playersStill,
+        float placeGap,
+        bool looking,
+        bool onWheel
+    ) =>
+        !handStill ? 1
+        : !playersStill ? 2
+        : placeGap > HandOver.PlaceRadius ? 3
+        : !looking ? 4
+        : onWheel ? 5
+        : 0;
+
+    /// <summary>How many values <see cref="Shut"/> has.</summary>
+    public const int ShutKinds = 6;
+
     /// <summary>How long (s) food rests there before it is refused: longer than a feed takes to start, and than a hand takes
     /// to open their pack's wheel by pointing (<see cref="PackDrop.PointDwell"/>).</summary>
     public const float RestDwell = 0.6f;

@@ -43,6 +43,7 @@ Hands and arms:
 - The arm that holds an item in front of you keeps a natural bend at the elbow. You used to see it locked straight. (#199)
 - A held torch no longer stays behind in the air when you stoop. (#193)
 - A held item pushed against a wall or a thin prop no longer slips through, gets stuck or shoots off. (#295)
+- A long item taken out of a suitcase comes to your hand in about a second. It could hang between the suitcase and a tree for over ten. (#383)
 - A stutter during a teleport no longer leaves an arm folded behind your back. (#297)
 - A short stutter at the moment you let go no longer loses a throw or a climbing jump. (#298)
 
