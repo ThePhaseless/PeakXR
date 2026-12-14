@@ -123,6 +123,9 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator Hands(IEnumerator body)
     {
+        // The last step may have ended looking at something (EndHands lets go of the head, the next sample turns it back):
+        // a rest pose built off that look stood 63 degrees round the body, and the chest followed it (vr.623b).
+        yield return null;
         BeginHands();
         Affordance.ResetGate();
         yield return Wait(0.3f);

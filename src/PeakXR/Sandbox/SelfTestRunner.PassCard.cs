@@ -250,6 +250,9 @@ internal sealed partial class SelfTestRunner
             Fail("inserting the card: " + cardMiss);
             yield break;
         }
+        string bent = F(
+            $"bent {headLean.magnitude:0.00} m in and {headDrop:0.00} m down to the slot"
+        );
         yield return Until(
             () => SelfTestStartGamePatch.Calls >= 1,
             2f,
@@ -308,6 +311,8 @@ internal sealed partial class SelfTestRunner
             $"taken back {card.NearestDistance:0.00} m from the slot, the spent card stayed disarmed with no slot ring"
         );
 
+        // Up from the counter first: the card is read and lasered standing, as before the insert.
+        yield return StandUp(cardLeft);
         // The card's own Start, by the free hand's laser, still starts (Start's onClick, BoardingPass.cs:111).
         yield return CardReadPose(cardLeft);
         for (int i = 0; i < 2 && SelfTestStartGamePatch.Calls == 1 && stepOk; i++)
@@ -325,7 +330,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         stepNote =
-            $"{seen}; {ascentNote}; slot ring on the card hand; the card on the {(card.SlotValid ? "counter pad" : "top-centre fallback slot")} started ascent {expectAscent} once; {spentNote}; laser on Start started it again; {kioskNote}";
+            $"{seen}; {ascentNote}; slot ring on the card hand; the card on the {(card.SlotValid ? "counter pad" : "top-centre fallback slot")} started ascent {expectAscent} once; {spentNote}; laser on Start started it again; {kioskNote}; {bent}";
     }
 
     /// <summary>

@@ -2021,6 +2021,10 @@ internal sealed partial class SelfTestRunner
     float headDrop;
     float stoopFrom;
 
+    /// <summary>Level metres (tracking space) the tracked head leans in with a stoop, as a bend to a counter takes it
+    /// (<see cref="StoopWithCard"/>). Zero stands.</summary>
+    Vector3 headLean;
+
     /// <summary>Null when the <paramref name="left"/> hand sits within <see cref="MaxHandFromEye"/> of the tracked
     /// eye (both in tracking space), else what is wrong.</summary>
     string OverReach(bool left)
@@ -2167,15 +2171,18 @@ internal sealed partial class SelfTestRunner
         HeadFrame(out var head, out var forward, out var right);
         if (headDrop > 0f)
             head.y = stoopFrom;
+        head -= headLean;
         var rest = Rest(head, forward, left ? -right : right).Position;
         var from = Script(left).Position;
         float drop = headDrop;
+        var lean = headLean;
         float start = Now;
         while (true)
         {
             float t = (Now - start) / seconds;
             SetHand(left, HandScript.Along(from.N(), rest.N(), t).U());
             headDrop = Mathf.SmoothStep(drop, 0f, t);
+            headLean = lean * Mathf.SmoothStep(1f, 0f, t);
             if (t >= 1f)
                 yield break;
             yield return null;
@@ -2255,6 +2262,7 @@ internal sealed partial class SelfTestRunner
     void BeginHands()
     {
         headDrop = 0f;
+        headLean = Vector3.zero;
         flingHand = null;
         StopCircle();
         EndGlance();
@@ -2272,6 +2280,7 @@ internal sealed partial class SelfTestRunner
     void EndHands()
     {
         headDrop = 0f;
+        headLean = Vector3.zero;
         flingHand = null;
         StopCircle();
         EndGlance();
@@ -2349,6 +2358,7 @@ internal sealed partial class SelfTestRunner
             p.y = stoopFrom - headDrop;
             VRInput.HeadPosition = p;
         }
+        VRInput.HeadPosition += headLean;
         if (glanceHand is bool g && glanceHeading is { } heading)
         {
             ref var hand = ref Script(g);
@@ -2402,9 +2412,10 @@ internal sealed partial class SelfTestRunner
         if (VRInput.TestOverride != applyHands || VRRig.Instance == null)
             yield break;
         // A step that ended stooped stands first, so the rest poses are the standing ones.
-        if (headDrop > 0f)
+        if (headDrop > 0f || headLean != Vector3.zero)
         {
             headDrop = 0f;
+            headLean = Vector3.zero;
             yield return null;
         }
         Calm(ref scriptLeft);
