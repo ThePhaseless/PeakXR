@@ -695,6 +695,40 @@ public class PackStrapTests
         }
     }
 
+    [Fact]
+    public void JitterWhereThePackBeginsToLayOverDoesNotStandItUpAndDown()
+    {
+        // #317: a Jetpack held 41 degrees off plumb stood swung 30.9 degrees, and 5 mm lower lay at 81.
+        var ground = new Plane(0f, 0f);
+        static Vector3 Fist(float y) => new(0f, y, 0.3f);
+        bool Lays(float y)
+        {
+            var fresh = default(PackStrap.GroundMemory);
+            OutOfWith(ground, Fist(y), Tip(41f), ref fresh, 0f, out _, out _, out _, out _);
+            return fresh.Laid;
+        }
+        float edge = 1.5f;
+        while (!Lays(edge))
+            edge -= 0.001f;
+        Assert.True(edge > 0.3f, "no height lays it over: the case is not exercised");
+        var memory = default(PackStrap.GroundMemory);
+        OutOfWith(ground, Fist(edge), Tip(41f), ref memory, 0f, out _, out var laid, out _, out _);
+        for (int i = 1; i <= 6; i++)
+        {
+            float y = edge + (i % 2 == 0 ? -0.002f : 0.003f);
+            OutOfWith(ground, Fist(y), Tip(41f), ref memory, i, out var p, out var r, out _, out _);
+            Assert.True(memory.Laid, $"tick {i}: stood up");
+            Assert.True(
+                TurnBetween(laid, r) < 10f * Deg,
+                $"tick {i}: turned {TurnBetween(laid, r) / Deg:0}"
+            );
+            Assert.InRange(ground.Depth(p, r), 0f, PackStrap.RestDepth + 1e-4f);
+        }
+        // Raised clear of it, it stands.
+        OutOfWith(ground, Fist(edge + 0.02f), Tip(41f), ref memory, 9f, out _, out _, out _, out _);
+        Assert.False(memory.Laid);
+    }
+
     [Theory]
     [InlineData(1f)]
     [InlineData(-1f)]
