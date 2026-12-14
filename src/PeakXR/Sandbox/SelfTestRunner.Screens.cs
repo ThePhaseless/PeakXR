@@ -1394,6 +1394,33 @@ internal sealed partial class SelfTestRunner
                     : CentreOf(canvas.transform)
             )
             : Shot("vr-70-passport");
+        if (stepOk && canvas != null && PassportFeature.Settings.PassportAtHand.Value)
+        {
+            var sheet = (RectTransform)canvas.transform;
+            // The paper alone: the canvas is larger, and the dark plate round the paper is see-through.
+            bool Corners(Vector3[] c)
+            {
+                if (
+                    !WorldCanvases.TryBackplate(
+                        canvas,
+                        out _,
+                        out var min,
+                        out var max,
+                        out _,
+                        out _,
+                        out _
+                    )
+                )
+                    return false;
+                c[0] = sheet.TransformPoint(min);
+                c[1] = sheet.TransformPoint(new Vector3(min.x, max.y));
+                c[2] = sheet.TransformPoint(max);
+                c[3] = sheet.TransformPoint(new Vector3(max.x, min.y));
+                return true;
+            }
+            yield return PageOverSlot(HandBook.BookInLeftHand(), Corners, sheet, "vr-70-over-slot");
+            stepNote += faceNote;
+        }
         passport.ToggleOpen();
         yield return Until(() => !passport.isOpen, 2f, "passport did not close");
         // CloseRoutine ignores toggles for 0.5 s (PassportManager.cs:152).

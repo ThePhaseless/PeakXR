@@ -48,26 +48,16 @@ public class DrawOrderTests
     }
 
     [Fact]
-    public void HandUiAt_GoesUnderThePageOnlyFromBehindIt()
+    public void HeldPage_SortsOverAllHandUiAndUnderItsRefusals()
     {
-        // A page 0.4 m ahead of the eye (at the origin), facing it: canvas forward points away from the reader.
-        var page = new Vector3(0f, 0f, 0.4f);
-        Assert.Equal(
-            DrawOrder.BehindPage,
-            DrawOrder.HandUiAt(new Vector3(0.1f, 0f, 0.5f), page, Vector3.UnitZ)
-        );
-        Assert.Equal(
-            DrawOrder.HandUi,
-            DrawOrder.HandUiAt(new Vector3(0.1f, 0f, 0.3f), page, Vector3.UnitZ)
-        );
-    }
-
-    [Fact]
-    public void BehindPage_SortsUnderEveryConvertedCanvasAndOverTheWorld()
-    {
-        Assert.True(DrawOrder.BehindPage < DrawOrder.WorldCanvas(int.MinValue));
-        // Glass, water and particles sort at order 0: the wrist bar still reads through smoke.
-        Assert.True(DrawOrder.BehindPage > 1000);
+        foreach (int original in new[] { int.MinValue, 0, 5, int.MaxValue })
+        {
+            Assert.True(DrawOrder.HeldPage(original) > DrawOrder.HandUi);
+            Assert.True(DrawOrder.HeldPage(original) < DrawOrder.Refusal);
+        }
+        // Its own stacking holds, and the keyboard and the laser stay over it.
+        Assert.True(DrawOrder.HeldPage(2) > DrawOrder.HeldPage(1));
+        Assert.True(DrawOrder.Refusal < DrawOrder.Keyboard);
     }
 
     [Fact]

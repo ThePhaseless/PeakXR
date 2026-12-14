@@ -360,7 +360,6 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
                 OnTop.Set(box, true);
             }
             box.SetPositionAndRotation(position, Quaternion.LookRotation(toBox, Vector3.up));
-            OnTop.CoverAt(box, position, widthMeters * 0.5f);
         }
     }
 }

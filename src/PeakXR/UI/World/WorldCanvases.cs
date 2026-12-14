@@ -29,6 +29,9 @@ internal sealed class TrackedCanvas
     /// <summary>The root and its own-sorting sub-canvases with the orders they had before conversion.</summary>
     public readonly List<(Canvas Canvas, int Order)> OriginalOrders = new();
 
+    /// <summary>Sorted as a page in a hand (<see cref="DrawOrder.HeldPage"/>).</summary>
+    public bool Held;
+
     public bool IsOpen;
     public bool WasOpen;
 
@@ -465,6 +468,20 @@ internal static class WorldCanvases
             t.OriginalOrders.Add((c, c.sortingOrder));
             c.sortingOrder = DrawOrder.WorldCanvas(c.sortingOrder);
         }
+        t.Held = false;
+    }
+
+    /// <summary>A page in a hand sorts over the hand UI (<see cref="DrawOrder.HeldPage"/>), and back once it is put
+    /// down.</summary>
+    private static void SortHeld(TrackedCanvas t)
+    {
+        bool held = HeldPage.Is(t.Canvas);
+        if (t.Held == held)
+            return;
+        t.Held = held;
+        foreach (var (c, order) in t.OriginalOrders)
+            if (c != null)
+                c.sortingOrder = held ? DrawOrder.HeldPage(order) : DrawOrder.WorldCanvas(order);
     }
 
     /// <summary>PlayerNamePatch rotates and scales every tag; vanilla UpdateName writes only the position
@@ -576,6 +593,7 @@ internal static class WorldCanvases
                     interactive |= PlaceMenu(t, head, cfg, ref openMenus);
                     break;
             }
+            SortHeld(t);
             // Placed custom menus (title, boarding pass) are not measured by PlaceMenu.
             if (t.Strip && t.IsOpen)
                 MeasureIfDue(t);

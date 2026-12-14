@@ -7,24 +7,6 @@ namespace PeakXR.Core.Tests;
 /// </summary>
 public class PageCoverTests
 {
-    [Theory]
-    [InlineData(0f, 0.5f, true)] // straight behind the page
-    [InlineData(0f, 0.2f, false)] // nearer than the page
-    [InlineData(0.4f, 0.6f, true)] // its near end still reaches behind the edge
-    [InlineData(0.6f, 0.6f, false)] // clear of the page, seen past its edge
-    public void MayHide_OnlyWhatTheEyeSeesThroughThePage(float x, float z, bool hides) =>
-        Assert.Equal(
-            hides,
-            PageCover.MayHide(
-                Vector3.Zero,
-                new Vector3(x, 0f, z),
-                0.08f,
-                new Vector3(0f, 0f, 0.3f),
-                Quaternion.Identity,
-                new Vector2(0.2f, 0.13f)
-            )
-        );
-
     /// <summary><c>Avatar.WristBack</c>'s default, metres.</summary>
     const float WristBack = 0.07f;
 
