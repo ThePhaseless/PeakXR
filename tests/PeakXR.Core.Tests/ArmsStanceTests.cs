@@ -1,7 +1,7 @@
 namespace PeakXR.Core.Tests;
 
 /// <summary>The arms move the mass centre the view rides, not the body: neither the view nor the stance may follow them
-/// (#318, #368). Mirrors RigDriver's chain: the root less <see cref="ArmsShift"/>, the view hold, the absorb, and the debt
+/// (#318, #368), whether the trunk stays under a reach or gives way to it. Mirrors RigDriver's chain: the root less <see cref="ArmsShift"/>, the view hold, the absorb, and the debt
 /// against the trunk's eyes.</summary>
 public class ArmsStanceTests
 {
@@ -18,12 +18,13 @@ public class ArmsStanceTests
         public bool Own;
         public string Why;
 
-        /// <summary>What an item taken this frame moves the root by.</summary>
-        public Vector3 Welded;
+        /// <summary>The game put the pose on its animation this frame: the arms jump, the trunk stands.</summary>
+        public bool Snapped;
 
         readonly ViewHold _hold = new();
         readonly ArmsShift _arms = new();
         Vector3 _goal;
+        Vector3 _root;
         Vector3 _anchor;
         Vector3 _room;
 
@@ -58,20 +59,23 @@ public class ArmsStanceTests
 
         void Aim()
         {
+            var root = Trunk + Reach;
+            var travel = root - _root;
+            _root = root;
             var off = _arms.Step(
                 new Vector2(Reach.X, Reach.Z),
                 Heading,
-                Why is null or ViewHoldGate.LeanReason,
+                Why is null or ViewHoldGate.LeanReason ? new Vector2(travel.X, travel.Z) : null,
                 Dt,
-                new Vector2(Welded.X, Welded.Z)
+                Snapped ? _arms.Moved(new Vector2(Reach.X, Reach.Z), Heading) : Vector2.Zero
             );
-            Welded = Vector3.Zero;
+            Snapped = false;
             // RigDriver.RigidShift.
             var shift = new Vector3(-_arms.Rigid.X, 0f, -_arms.Rigid.Y);
             _anchor += shift;
             _room -= shift;
             _hold.Shift(shift);
-            _goal = Trunk + Reach - new Vector3(off.X, 0f, off.Y);
+            _goal = root - new Vector3(off.X, 0f, off.Y);
         }
 
         /// <summary>The debt as RigDriver reads it: against the eyes over the root less the reach it counts with.</summary>
@@ -124,6 +128,104 @@ public class ArmsStanceTests
         Assert.InRange(rig.Gap, 0f, 1e-3f);
     }
 
+    [Theory]
+    [InlineData(null, false, 0f)]
+    [InlineData(ViewHoldGate.LeanReason, true, 0f)]
+    [InlineData(null, false, 0.3f)]
+    [InlineData(ViewHoldGate.LeanReason, true, 0.3f)]
+    public void ArmsThatPushTheTrunkBack_MoveNoView_AndOweNothing(string why, bool own, float gone)
+    {
+        // The body hold pins the mass centre, and slippery feet let most of a reach out on the trunk: a view and belt on
+        // the trunk went 0.040-0.048 m with it (vr.45c-pack-60/-120), and a 180 left 0.133 m of debt (vr.310-far-180).
+        var rig = Standing();
+        rig.Why = why;
+        rig.Own = own;
+        var view = rig.View;
+        foreach (var to in new[] { Behind, Ahead, Behind })
+        {
+            var (trunk, from) = (rig.Trunk, rig.Reach);
+            rig.Run(
+                0.5f,
+                k =>
+                {
+                    rig.Reach = Vector3.Lerp(from, to, k);
+                    rig.Trunk = trunk - (1f - gone) * (rig.Reach - from);
+                    Assert.InRange(rig.Debt, 0f, 1e-3f);
+                }
+            );
+            Assert.InRange(Vector3.Distance(view, rig.View), 0f, 1e-3f);
+        }
+        Assert.InRange(rig.Debt, 0f, 1e-3f);
+    }
+
+    [Theory]
+    [InlineData(0.04f, 0f)]
+    [InlineData(0.07f, 0f)]
+    [InlineData(0.07f, 0.011f)]
+    public void AMassCentreThatArrivesLate_LeavesNoGap_HoweverOftenTheArmsGo(float by, float sway)
+    {
+        // Over gripping feet the trunk gives way at first, and the mass centre follows the hand within a second (a 0.04 m
+        // reach: 0.019 m as the hand stops, all of it 1 s later). Arms raised slowly and lowered fast must not add it up.
+        var rig = Standing();
+        rig.Own = true;
+        rig.Why = ViewHoldGate.LeanReason;
+        var start = rig.Trunk + rig.Reach;
+        var view = rig.View;
+        float gone = 0f,
+            t = 0f;
+        void Reach(float seconds, float from, float to) =>
+            rig.Run(
+                seconds,
+                k =>
+                {
+                    float at = from + (to - from) * MathF.Min(k * 2.5f, 1f);
+                    gone += (at - gone) * (1f - MathF.Exp(-Dt / 0.27f));
+                    t += Dt;
+                    rig.Reach = Ahead + new Vector3(0f, 0f, at);
+                    rig.Trunk =
+                        start
+                        + new Vector3(0f, 0f, gone + sway * MathF.Sin(0.5f * MathF.PI * t))
+                        - rig.Reach;
+                }
+            );
+        for (int round = 0; round < 12; round++)
+        {
+            Reach(2.5f, 0f, by);
+            Reach(0.6f, by, 0f);
+            rig.Run(2f, _ => { });
+            Reach(1.5f, 0f, 0f);
+        }
+        Assert.InRange(Vector3.Distance(view, rig.View), 0f, 1e-3f);
+        Assert.InRange(rig.Gap, 0f, 2e-3f + sway);
+        Assert.InRange(rig.Debt, 0f, 2e-3f + sway);
+    }
+
+    [Fact]
+    public void ATrunkPushedAwayPullAfterPull_IsOwedPastAStep()
+    {
+        // Out over slippery feet, back over gripping ones: the trunk goes 0.05 m each time, for real.
+        var rig = Standing();
+        rig.Own = true;
+        rig.Why = ViewHoldGate.LeanReason;
+        var view = rig.View;
+        for (int round = 0; round < 8; round++)
+        {
+            var trunk = rig.Trunk;
+            rig.Run(
+                0.5f,
+                k =>
+                {
+                    rig.Reach = Ahead + new Vector3(0f, 0f, 0.05f * k);
+                    rig.Trunk = trunk - new Vector3(0f, 0f, 0.05f * k);
+                }
+            );
+            Arms(rig, Ahead);
+        }
+        Assert.InRange(Vector3.Distance(view, rig.View), 0f, 1e-3f);
+        TestUtil.Near(0.4f, rig.Gap, 1e-3f);
+        TestUtil.Near(0.4f - ArmsShift.StandMost, rig.Debt, 1e-3f);
+    }
+
     [Fact]
     public void ArmsSwungInAWalk_HardlyRockTheView_AndOweNothing()
     {
@@ -153,99 +255,100 @@ public class ArmsStanceTests
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AWalkEndingWithTheArmsElsewhere_MovesNoView_AndOwesTheGapWithinSeconds(bool own)
+    /// <summary>Arms raised by <paramref name="by"/> over a standing body, lowered in a walk of
+    /// <paramref name="walk"/> s: the trunk stays under the first and swings back under the second.</summary>
+    static void Round(Rig rig, float by, float walk)
     {
-        var rig = Standing();
-        rig.Why = "moving";
-        rig.Own = own;
-        // The arms go back, the trunk forward, round a mass centre on its course.
-        var centre = rig.Trunk + rig.Reach;
+        var up = Ahead + new Vector3(0f, 0f, by);
+        rig.Why = null;
+        Arms(rig, up);
+        rig.Run(1f, _ => { });
+        rig.Why = "body";
+        var start = rig.Trunk + rig.Reach;
         rig.Run(
-            0.5f,
+            walk,
             k =>
             {
-                rig.Reach = Vector3.Lerp(Ahead, Behind, k);
-                rig.Trunk = centre - rig.Reach;
+                rig.Reach = Vector3.Lerp(up, Ahead, MathF.Min(k * walk / 0.3f, 1f));
+                rig.Trunk = start + new Vector3(2f * walk * k, 0f, 0f) - rig.Reach;
             }
         );
-        rig.Run(1f, _ => { });
-        var view = rig.View;
         rig.Why = null;
-        rig.Own = false;
-        float before = rig.Debt;
-        for (int i = 0; i < 360; i++)
+        rig.Run(1f, _ => { });
+    }
+
+    [Theory]
+    [InlineData(0.5f)]
+    [InlineData(1f)]
+    [InlineData(2.5f)]
+    [InlineData(5f)]
+    public void ArmsRaisedStandingAndLoweredWalking_NeverAddUp(float walk)
+    {
+        var rig = Standing();
+        float tenth = 0f;
+        for (int round = 1; round <= 20; round++)
         {
-            rig.Run(Dt, _ => { });
-            // Up to 0.08 m comes back, never faster than its glide.
-            Assert.InRange(MathF.Abs(rig.Debt - before), 0f, 0.0015f);
-            before = rig.Debt;
+            Round(rig, 0.036f, walk);
+            if (round == 10)
+                tenth = rig.Gap;
+            // What the view still owes is its own, for the next walk: the body never bends or steps for it.
+            Assert.InRange(rig.Debt, 0f, 1e-3f);
+            Assert.InRange(rig.Gap, 0f, 0.06f);
         }
+        TestUtil.Near(tenth, rig.Gap, 1e-3f);
+    }
+
+    [Fact]
+    public void AStop_MovesNoView_AndTheNextWalkPaysWhatIsLeft()
+    {
+        var rig = Standing();
+        Round(rig, 0.07f, 0.5f);
+        var view = rig.View;
+        float left = rig.Gap;
+        rig.Run(10f, _ => { });
         Assert.InRange(Vector3.Distance(view, rig.View), 0f, 1e-3f);
-        TestUtil.Near(rig.Gap, rig.Debt, 1e-3f);
-    }
-
-    [Fact]
-    public void ArmsRaisedStandingAndLoweredWalking_AddUpToNothing()
-    {
-        // The trunk stays under a standing reach and swings back under a walking one, so the two do not cancel: with the
-        // reach only kept, each round left the view another 0.036 m off the eyes. A 5 s walk leaves 0.002 m of it.
-        var rig = Standing();
-        for (int round = 0; round < 8; round++)
-        {
-            rig.Why = null;
-            Arms(rig, Ahead + new Vector3(0f, 0f, 0.036f));
-            rig.Run(1f, _ => { });
-            rig.Why = "body";
-            var start = rig.Trunk + rig.Reach;
-            rig.Run(
-                5f,
-                k =>
-                {
-                    rig.Reach = Vector3.Lerp(
-                        Ahead + new Vector3(0f, 0f, 0.036f),
-                        Ahead,
-                        MathF.Min(10f * k, 1f)
-                    );
-                    rig.Trunk = start + new Vector3(10f * k, 0f, 0f) - rig.Reach;
-                }
-            );
-            rig.Why = null;
-            rig.Run(3f, _ => { });
-            // Under the lean's dead band.
-            Assert.InRange(rig.Gap, 0f, BodyLean.WantDeadband);
-            TestUtil.Near(rig.Gap, rig.Debt, 2e-3f);
-        }
-    }
-
-    [Fact]
-    public void AReachTakenForAWalksSwing_IsPutRightOnceTheBodyStands()
-    {
-        // The gate closes on a standing body for a moment while the arms go back over a still trunk.
-        var rig = Standing();
-        rig.Own = true;
+        Assert.True(left > 0.02f, $"{left}");
         rig.Why = "body";
-        Arms(rig, Behind);
-        Assert.True(rig.Debt > 0.04f, $"{rig.Debt}");
-        rig.Why = null;
-        rig.Own = false;
-        rig.Run(5f, _ => { });
+        var last = rig.View - rig.Trunk;
+        for (int i = 0; i < 72 * 10; i++)
+        {
+            rig.Run(Dt, _ => rig.Trunk += new Vector3(2f * Dt, 0f, 0f));
+            // No faster than 0.1 m/s beside a 2 m/s walk.
+            Assert.InRange(MathF.Abs((rig.View - rig.Trunk - last).Z), 0f, 0.1f * Dt);
+            last = rig.View - rig.Trunk;
+        }
+        Assert.InRange(MathF.Abs(last.Z - Eyes), 0f, 3e-3f);
+    }
+
+    [Theory]
+    [InlineData(0.022f)]
+    [InlineData(0.083f)]
+    public void AnItemTakenInAWalk_JoltsNoView(float jump)
+    {
+        // The equip snaps the pose onto the animation: the arms and the item jump, the trunk keeps its course. Counted as a
+        // recoil, the view lurched 0.019-0.073 m (the give's jumps read by #299).
+        var rig = Standing();
+        rig.Why = "body";
+        rig.Run(1f, k => rig.Trunk = new Vector3(2f * k, 0f, 0f));
+        float beside = rig.View.Z;
+        rig.Reach += new Vector3(0f, 0f, jump);
+        rig.Snapped = true;
+        for (int i = 0; i < 144; i++)
+        {
+            rig.Run(Dt, _ => rig.Trunk += new Vector3(2f * Dt, 0f, 0f));
+            TestUtil.Near(beside, rig.View.Z, 1e-3f);
+        }
         Assert.InRange(rig.Debt, 0f, 1e-3f);
     }
 
     [Fact]
-    public void AnItemTakenInAWalk_JoltsNoView()
+    public void APausedWorld_MovesNoView()
     {
-        var rig = Standing();
-        rig.Why = "moving";
-        rig.Welded = new Vector3(0f, 0f, 0.08f);
-        rig.Reach += rig.Welded;
-        var view = rig.View;
-        rig.Run(1f, _ => { });
-        Assert.InRange(Vector3.Distance(view, rig.View), 0f, 1e-3f);
-        Assert.InRange(rig.Debt, 0f, 1e-3f);
+        var arms = new ArmsShift();
+        arms.Step(Vector2.Zero, 0f);
+        var off = arms.Step(new Vector2(0f, 0.07f), 0f, null, Dt);
+        for (int i = 0; i < 300; i++)
+            Assert.Equal(off, arms.Step(new Vector2(0f, 0.07f), 0f, null, 0f));
     }
 
     [Fact]
@@ -321,7 +424,11 @@ public class ArmsStanceTests
         arms.Step(YawMath.Rotate(reach, 30f), 30f);
         Assert.InRange(arms.Step(YawMath.Rotate(reach, 120f), 120f).Length(), 0f, 1e-5f);
         // Ahead of a body facing +X.
-        var off = arms.Step(YawMath.Rotate(reach + new Vector2(0f, 0.04f), 90f), 90f);
+        var off = arms.Step(
+            YawMath.Rotate(reach + new Vector2(0f, 0.04f), 90f),
+            90f,
+            new Vector2(0.04f, 0f)
+        );
         TestUtil.Near(0.04f, off.X, 1e-5f);
         TestUtil.Near(0f, off.Y, 1e-5f);
         arms.Drop();

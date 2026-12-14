@@ -456,7 +456,14 @@ public partial class AvatarPoseDriver
 
     /// <summary>The game snapped this body's pose onto its animation (<c>AvatarPatches.PivotKeepsPose</c>): the hold
     /// takes it as a teleport (<see cref="BodyHold.Snapped"/>, #299).</summary>
-    internal void PoseSnapped() => bodyHold.Snapped();
+    internal void PoseSnapped()
+    {
+        bodyHold.Snapped();
+        PoseSnappedAt = Time.time;
+    }
+
+    /// <summary><c>Time.time</c> the game last put the pose on its animation: the arms jumped, the trunk did not.</summary>
+    internal float PoseSnappedAt { get; private set; } = float.NegativeInfinity;
 
     /// <summary>The animator's water blend (<c>CharacterAnimations.AN_INWATER</c>, CharacterAnimations.cs:111).</summary>
     private static readonly int InWaterParam = Animator.StringToHash("InWater");

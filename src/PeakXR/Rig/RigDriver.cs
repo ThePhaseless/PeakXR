@@ -691,7 +691,7 @@ internal sealed class RigDriver : MonoBehaviour
         var seen = RenderersFromModel(c);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} pivot-drift {pivotDrift.Offset.Length():0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} reach f{Vector3.Dot(reach, f):0.000} r{Vector3.Dot(reach, r):0.000} arms-off f{Vector3.Dot(ArmsOff, f):0.000} r{Vector3.Dot(ArmsOff, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} band {viewHold.Band:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} pivot-drift {pivotDrift.Offset.Length():0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} reach f{Vector3.Dot(reach, f):0.000} r{Vector3.Dot(reach, r):0.000} arms-off f{Vector3.Dot(ArmsOff, f):0.000} r{Vector3.Dot(ArmsOff, r):0.000} arms-gap f{arms.Gap.X * f.x + arms.Gap.Y * f.z:0.000} r{arms.Gap.X * r.x + arms.Gap.Y * r.z:0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
             )
         );
     }
@@ -1519,7 +1519,7 @@ internal sealed class RigDriver : MonoBehaviour
             viewHoldWhy = ViewHoldGate.Why(ViewHoldNow(c, dt));
             ViewHoldWhy = viewHoldWhy;
             // After the jump test and the ledger, which read the root itself.
-            UpdateArms(c, yaw, warpPlace, dt);
+            UpdateArms(c, yaw, warpPlace, goal);
             goal -= ArmsOff;
             var body = (goal - extra).N();
             // UpdateArms took the arms' shift off the body point; the reach only widens the hold's band, for the trunk a fast
@@ -1740,10 +1740,15 @@ internal sealed class RigDriver : MonoBehaviour
 
     // shortcut: the swing after a turn left to the game is not measured, 0.5 s is a guess; read it off lean-view if a view slides.
     private const float ArmsTrailSeconds = 0.5f;
+
+    /// <summary>Seconds after the last snap whose jump the drawn pose may still show: two physics steps and the frame between
+    /// them.</summary>
+    private const float ArmsSnapSeconds = 0.06f;
     private float armsHeadedAt = float.NegativeInfinity;
     private bool armsHeaded;
     private Rigidbody armsItem;
     private Vector3 armsItemShift;
+    private Vector3 armsRoot;
 
     /// <summary>What of the arms' reach the view leaves out now (<see cref="ArmsShift"/>, level world m).</summary>
     internal static Vector3 ViewArmsOff => instance != null ? instance.ArmsOff : Vector3.zero;
@@ -1752,8 +1757,12 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>This frame's <see cref="ArmsOff"/>; none over the torso, which the arms do not move.</summary>
     /// <param name="placing">A settling warp re-places the room anchor this frame: the shift starts over with it.</param>
-    private void UpdateArms(Character c, float yaw, bool placing, float dt)
+    /// <param name="root">The view root this frame, the arms in it.</param>
+    private void UpdateArms(Character c, float yaw, bool placing, Vector3 root)
     {
+        // Less the pivot's pieces, which this frame's rigid shifts took out so far.
+        var travel = root - armsRoot - shiftedThisFrame;
+        armsRoot = root;
         if (rootLatch.OnTorso)
         {
             arms.Drop();
@@ -1770,15 +1779,18 @@ internal sealed class RigDriver : MonoBehaviour
         if (headed != armsHeaded)
             armsHeadedAt = Time.unscaledTime;
         armsHeaded = headed;
-        // The feet hold the body: the view hold's gate, but for its speed, which a quick reach passes on its own.
+        bool trails =
+            Time.unscaledTime - Mathf.Max(armsHeadedAt, AvatarPatches.BodyFacing.UnturnedAt)
+            < ArmsTrailSeconds;
+        // A standing body: the holds' gate, but for an outside force on it, since a reach toward a friend who touches the
+        // player is the reach it was.
+        var feet = AvatarPoseDriver.GateInputs(c);
+        feet.Outside = Locomotion.LocomotionInput.SlideOrGround;
         bool stands =
-            viewHoldIn.BodyFree
+            HoldGate.Free(feet)
             && !viewHoldIn.Jumping
             && !viewHoldIn.RoomWalking
-            && !viewHoldIn.Outside
-            && !Locomotion.LocomotionInput.StickCoasting
-            && Time.unscaledTime - Mathf.Max(armsHeadedAt, AvatarPatches.BodyFacing.UnturnedAt)
-                >= ArmsTrailSeconds;
+            && !Locomotion.LocomotionInput.StickCoasting;
         var reach = TurnedReach(c, yaw);
         // Identity, not Unity's ==, as DrawPivot: a destroyed item that leaves the weld is still a change.
         var welded = ReferenceEquals(rootItem, armsItem)
@@ -1787,12 +1799,23 @@ internal sealed class RigDriver : MonoBehaviour
         armsItem = rootItem;
         armsItemShift = rootItemShift;
         float twist = AvatarPatches.BodyFacing.Twist;
+        float hips = BodyHeading(c, yaw) - (float.IsNaN(twist) ? 0f : twist);
+        var at = new System.Numerics.Vector2(reach.x, reach.z);
+        // An equip puts the arms on their animation over three steps (CharacterItems.cs:599-623), and nothing pulls on the
+        // trunk for it.
+        bool snapped =
+            AvatarPoseDriver.Of(c) is { } driver
+            && Time.time - driver.PoseSnappedAt < ArmsSnapSeconds;
         arms.Step(
-            new System.Numerics.Vector2(reach.x, reach.z),
-            BodyHeading(c, yaw) - (float.IsNaN(twist) ? 0f : twist),
-            stands,
-            dt,
-            new System.Numerics.Vector2(welded.x, welded.z)
+            at,
+            hips,
+            stands && !trails ? new System.Numerics.Vector2(travel.x, travel.z) : null,
+            // A trailing pose pays nothing, so what it lends comes back whole; nor does a jump, which hides no slide, or a
+            // paused world.
+            stands || !c.data.isGrounded
+                ? 0f
+                : Time.deltaTime,
+            snapped ? arms.Moved(at, hips) : new System.Numerics.Vector2(welded.x, welded.z)
         );
         if (arms.Rigid != System.Numerics.Vector2.Zero)
             RigidShift(new Vector3(-arms.Rigid.X, 0f, -arms.Rigid.Y));
