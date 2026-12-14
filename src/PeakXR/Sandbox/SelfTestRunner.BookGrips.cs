@@ -1300,8 +1300,8 @@ internal sealed partial class SelfTestRunner
     /// &lt;hand&gt;</c>) at least master's own hand's share of the view (<see cref="MasterGuidebookCoverAngleRight"/>,
     /// <see cref="MasterGuidebookCoverAngleLeft"/>) and <see cref="MasterGuidebookCoverVisible"/> uncovered. Then opened by its trigger as vr.587 does (the use
     /// block lifted for it) and closed again the same way: the median over <see cref="GuidebookFrames"/> frame ends
-    /// (<see cref="GuidebookEdgeMedian"/>) of the hand bone within <see cref="BookOnOpenEdge"/> of the open book's
-    /// outer-edge hand point (<see cref="GuidebookEdgeWorld"/>), unless the hand sat too near the eyes for the edge on
+    /// (<see cref="GuidebookEdgeMedian"/>) of the hand bone within <see cref="BookOnOpenEdge"/> of its hold on
+    /// the open book's outer edge (<see cref="OffEdge"/>), unless the hand sat too near the eyes for the edge on
     /// most of those frames (<see cref="EdgeHoldMoved"/>, the count noted). Then at the natural hold
     /// (<see cref="HoldNaturally"/>, the page comparison pose on both builds, the free hand parked by
     /// <see cref="ParkFreeHand"/>): the hand at that edge point, the open centre no nearer the eyes
@@ -1374,7 +1374,7 @@ internal sealed partial class SelfTestRunner
         LookAtHand(left);
         yield return GlanceSettled(1f);
         yield return Wait(0.3f);
-        yield return GuidebookEdgeMedian(book, info, left);
+        yield return GuidebookEdgeMedian(book, left);
         float off = guidebookEdgeOff;
         string moved = guidebookMoved;
         var line = F(
@@ -1411,9 +1411,22 @@ internal sealed partial class SelfTestRunner
         yield return ParkFreeHand(left);
         yield return LookAtGuidebookPage(book);
         yield return Wait(0.3f);
-        yield return GuidebookEdgeMedian(book, info, left);
+        yield return GuidebookEdgeMedian(book, left);
         float natural = guidebookEdgeOff;
         float near = GuidebookCentreFromEyes(book, info);
+        // At a glance first, as master's share was read: logged, since part of it is where the page hangs. Then its size,
+        // judged with the head facing it.
+        GuidebookPageViewJudge(
+            book,
+            left,
+            float.NaN,
+            float.NaN,
+            "the natural hold, at a glance (vr.598)",
+            out var glance
+        );
+        note(glance);
+        yield return LookAtGuidebookPage(book, exact: true);
+        yield return Wait(0.3f);
         var why = GuidebookPageViewJudge(
             book,
             left,
@@ -1436,6 +1449,9 @@ internal sealed partial class SelfTestRunner
             );
         if (why != null)
             failures.Add(what + ": " + why);
+        if (PagesHidden(book, "the natural hold (vr.598)", out var pages) is { } hiddenWhy)
+            failures.Add(what + ": " + hiddenWhy);
+        note(pages);
         yield return ShotAt(
             $"vr-598-book-{SweepFileName(book.name)}-{(left ? "L" : "R")}-open-natural",
             book.bookTransform.position
@@ -2004,11 +2020,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The open Guidebook in the <paramref name="left"/> hand read for <see cref="GuidebookFrames"/> frames, each at
     /// its end, when HandBook's before-render pose (PoseGuidebook) and the controller it read stand as rendered: the
-    /// hand bone (<see cref="BoneNow"/>) off the open outer edge (<see cref="GuidebookEdgeWorld"/>) and
+    /// hand bone (<see cref="BoneNow"/>) off its hold on the open outer edge (<see cref="OffEdge"/>) and
     /// <c>bookTransform</c> off <c>HandBook.GuidebookTarget</c>, as medians, so one frame read in another phase
     /// decides nothing (vr.587, vr.598).
     /// </summary>
-    IEnumerator GuidebookEdgeMedian(Guidebook book, ItemHoldInfo info, bool left)
+    IEnumerator GuidebookEdgeMedian(Guidebook book, bool left)
     {
         var rig = VRRig.Instance;
         var edges = new float[GuidebookFrames];
@@ -2031,7 +2047,9 @@ internal sealed partial class SelfTestRunner
             if (posed)
                 wants[posedFrames++] = want;
             gaps[n] = posed ? Vector3.Distance(at, want) : float.PositiveInfinity;
-            edges[n] = Vector3.Distance(BoneNow(left), GuidebookEdgeWorld(book, info, left));
+            edges[n] = GuidebookPage(book, pageCorners)
+                ? OffEdge(BoneNow(left), pageCorners, left)
+                : float.PositiveInfinity;
             var why = EdgeHoldMoved(rig, left, false);
             if (why != null)
             {
@@ -2065,8 +2083,7 @@ internal sealed partial class SelfTestRunner
         return m;
     }
 
-    /// <summary>Where the edge hold puts the <paramref name="left"/> hand bone on the open Guidebook as drawn (Core
-    /// <c>BookPose.ComputeHeld</c>): <c>BookPose.OpenEdgeGap</c> past its outer edge and <c>BookPose.OpenEdgeDrop</c> of
+    /// <summary>Where the <paramref name="left"/> hand would take the open Guidebook's edge as drawn: <c>BookPose.OpenEdgeGap</c> past its outer edge and <c>BookPose.OpenEdgeDrop</c> of
     /// the half height below its live open centre (<c>ItemHoldInfo.BookCentreInBook</c>), in <c>bookTransform</c>'s
     /// frame as HandBook posed and scaled it.</summary>
     static Vector3 GuidebookEdgeWorld(Guidebook book, ItemHoldInfo info, bool left)
@@ -2081,6 +2098,18 @@ internal sealed partial class SelfTestRunner
         float v = BookPose.OpenEdgeDrop * half.y * scale.y;
         return t.TransformPoint(centre) + t.rotation * new Vector3(left ? -w : w, -v, 0f);
     }
+
+    /// <summary>How far the <paramref name="bone"/> of the holding hand is from where it holds a page
+    /// (<paramref name="corners"/> as <c>RectTransform.GetWorldCorners</c> gives them): its drawn wrist
+    /// (<c>BookPose.DrawnWrist</c> thick) against the page's outer edge, neither over it (#377) nor off it.</summary>
+    static float OffEdge(Vector3 bone, Vector3[] corners, bool left) =>
+        Mathf.Abs(
+            BodyZones.SegmentDistance(
+                bone.N(),
+                (left ? corners[0] : corners[3]).N(),
+                (left ? corners[1] : corners[2]).N()
+            ) - BookPose.DrawnWrist
+        );
 
     /// <summary>The open Guidebook's live centre's distance from the eyes (<c>VRRig.Head</c>), real metres (world over
     /// <c>VRRig.Scale</c>): no nearer than <c>BookPose.OpenNearest</c>, a reading distance (HandBook draws a smaller book
@@ -2099,10 +2128,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Why the <c>HandBook.TryPose</c> pose does not put the hand (<c>HandBook.HoldPoint</c>) on its outer edge (Core
-    /// <c>BookPose.ComputeHeld</c>: <c>BookPose.OpenEdgeGap</c> past it, <c>BookPose.OpenEdgeDrop</c> of the half height
-    /// below the centre), or null. Only a page posed at its smallest (<c>BookPose.MinOpenScale</c>) is excused: a hand
+    /// <c>BookPose.ComputeHeld</c>, <see cref="OffEdge"/>), or null. Only a page posed at its smallest (<c>BookPose.MinOpenScale</c>) is excused: a hand
     /// nearer the eyes than that page needs (about 0.3 m) leaves the edge (documented, accepted); at any larger scale
-    /// the pose puts the hand on the edge exactly, so a miss there is judged.
+    /// the pose puts the hand on the edge, so a miss there is judged.
     /// </summary>
     static string EdgeHoldMoved(VRRig rig, bool left, bool passport)
     {
@@ -2116,13 +2144,20 @@ internal sealed partial class SelfTestRunner
             ? HandBook.PassportScale
             : HandBook.GuidebookScale(HandBook.OpenGuidebook());
         var half = now > 1e-4f ? drawn / now : drawn;
-        float w = half.x * scale + BookPose.OpenEdgeGap * rig.Scale;
-        float v = BookPose.OpenEdgeDrop * half.y * scale;
-        float shift = Vector3.Distance(
-            pose + rot * new Vector3(left ? -w : w, -v, 0f),
-            HandBook.HoldPoint(rig, left)
+        var across = rot * new Vector3(half.x * scale, 0f, 0f);
+        var up = rot * new Vector3(0f, half.y * scale, 0f);
+        float shift = OffEdge(
+            HandBook.HoldPoint(rig, left),
+            new[]
+            {
+                pose - across - up,
+                pose - across + up,
+                pose + across + up,
+                pose + across - up,
+            },
+            left
         );
-        return shift > 0.01f
+        return shift > 0.02f
             ? F($"the hand too near the eyes for the edge: the pose's edge {shift:0.000} m off it")
             : null;
     }
