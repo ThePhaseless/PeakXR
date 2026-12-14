@@ -131,9 +131,11 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         var failures = new List<string>();
         SnapshotItems();
+        bool again = false;
         for (int h = 0; h < 2; h++)
         {
             bool left = h == 1;
+            int failed = failures.Count;
             // Held through the pickup and the join: vr.598's looks pushed the body and broke the join (#269).
             yield return StepHandsPass(book, left, notes, failures);
             LocomotionInput.BodyFollows = false;
@@ -147,6 +149,22 @@ internal sealed partial class SelfTestRunner
                 AbortNote(failures);
                 yield break;
             }
+            // A side that missed only its set-up (mostly a right hand's target inside its arm's shut fold, where no hand can
+            // follow, 2 sides of 48) is set up once more; anything else it failed on stands.
+            var missed = failures.GetRange(failed, failures.Count - failed);
+            if (
+                !again
+                && missed.Count > 0
+                && missed.TrueForAll(f => f.Contains("could not set up", StringComparison.Ordinal))
+            )
+            {
+                failures.RemoveRange(failed, missed.Count);
+                notes.Add("set up again after: " + string.Join("; ", missed));
+                again = true;
+                h--;
+            }
+            else
+                again = false;
         }
         if (failures.Count > 0)
             Fail(string.Join("; ", failures) + "; all: " + string.Join("; ", notes));
