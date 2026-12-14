@@ -495,6 +495,14 @@ public static class HoldGate
     public static bool OutsideActs(OutsideShare share, float now) =>
         share.ImpulseRule(now) || share.Steady(now);
 
+    /// <summary>Most mass (kg) of a loose body the game still stands no character on.</summary>
+    public const float LooseMass = 500f;
+
+    /// <summary>Whether a rigidbody under the feet can carry the body, so that its motion is the body's: the game's own
+    /// rule for what a character stands on (CharacterMovement.StandableRig, CharacterMovement.cs:1031-1046). An item
+    /// that rolls under the foot moves nothing (#382).</summary>
+    public static bool Carries(float mass, bool kinematic) => kinematic || mass > LooseMass;
+
     /// <summary>The first closed gate (traced by avatar.local), or null when the hold may act.</summary>
     public static string Why(in HoldInputs i)
     {

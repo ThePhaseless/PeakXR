@@ -93,6 +93,7 @@ internal static class StanceJudges
         "vr.318",
         // #299: the body hold holds through both arms swung forward into a grab.
         "vr.319",
+        "vr.321",
         // #293: the lean lands the drawn eyes where its bend solved for, a bend limit's share taken off (#356).
         "vr.45-reach",
         "vr.45-inside-band",
@@ -241,6 +242,7 @@ internal static class StanceJudges
         "vr.317-step-warning",
         "vr.318-view-hold-reach",
         "vr.319-two-arm-swing",
+        "vr.321-drop-on-foot",
     };
 
     /// <summary>Which steps run each per-step invariant judge; I1, I2 and I4 run on
