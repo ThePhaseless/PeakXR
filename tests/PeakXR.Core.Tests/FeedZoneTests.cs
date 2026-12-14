@@ -124,6 +124,19 @@ public class FeedZoneTests
         return new Vector3(MathF.Sin(r) * distance, y, MathF.Cos(r) * distance);
     }
 
+    [Theory]
+    [InlineData(0f, false)]
+    [InlineData(58f, false)]
+    [InlineData(90f, false)]
+    [InlineData(137f, true)]
+    [InlineData(180f, true)]
+    public void AFeederBehindThem_IsTold_WhereverTheFoodLies(float round, bool behind)
+    {
+        // b66: the player at the host's back, 137 degrees or more round, with the food at rest before the host's face.
+        var off = FeedZone.OffFront(Vector3.Zero, Look, Around(round, 0.8f));
+        Assert.Equal(behind, FeedZone.FeederBehind(off));
+    }
+
     /// <summary>A feeder in front of them unless <paramref name="feeder"/> (degrees off their front) says otherwise.</summary>
     private static bool Kept(
         Vector3 item,
