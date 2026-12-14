@@ -5480,6 +5480,14 @@ internal sealed partial class SelfTestRunner
             if (tries.Back != wasBack)
             {
                 wasBack = tries.Back;
+                // In again: the visit the item drew back from can still stand, refused and silent, with its refusal counted
+                // on the way out (b66: 3.0 s at the mouth, no second buzz). Out until it is over.
+                if (!wasBack && dwellMark < 0f && social.FeedState == HandOverState.Refused)
+                {
+                    yield return CarryFoodBack(left);
+                    yield return WaitFor(() => social.FeedState == HandOverState.None, 2f);
+                    end = Now + 15f;
+                }
                 // Drawn back or in again: the next refusal is a new visit's, and its buzz must not fall to the limit.
                 dwellMark = -1f;
                 dwellBefore = social.FeedRefusals(HandOverRefusal.Dwell);
