@@ -1401,8 +1401,10 @@ internal sealed partial class SelfTestRunner
         Script(hold).TriggerTouch = false;
         aiming = false;
         yield return TcHeadTo(0f, 0f, 0.4f);
-        yield return DropHeld();
+        // Off the feet before the drop: from the aim the shooter fell onto the scout's own foot, which let go of the body
+        // and the view hold, and the view slid the held 0.05 m back (I1 0.0031 m in a frame).
         yield return TcHandsTo(tcRest, 0.3f);
+        yield return DropHeld();
         yield return TcSettle();
     }
 
