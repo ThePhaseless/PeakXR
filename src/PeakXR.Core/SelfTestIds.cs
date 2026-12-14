@@ -374,6 +374,7 @@ public static class SelfTestIds
         "vr.390-walk-legs-flat",
         "vr.395-walk-forward-stick",
         "vr.396-walk-forward-room",
+        "vr.397-walk-arm-swing",
         "vr.274-own-head-hidden",
         "vr.255-climb-grip-no-pickup",
         "vr.25b-cook-danger",
