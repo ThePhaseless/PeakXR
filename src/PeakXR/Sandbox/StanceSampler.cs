@@ -66,6 +66,7 @@ internal static class StanceSampler
     internal static int HeightSettleFrame { get; private set; } = -1;
 
     static readonly StandingDrift standDrift = new();
+    static readonly HeldRelearn heldRelearn = new();
 
     /// <summary><c>I1-height</c>'s drift clause (vr.45-lean): how far the view's height over the standing body moved
     /// between the step's stands (m).</summary>
@@ -997,7 +998,8 @@ internal static class StanceSampler
     /// coast and every frame judged, the view's anchor sits within <see cref="StanceJudges.I1HeightSettle"/> of the body's eye height (the follow's
     /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal), less the held offset
     /// the pivot's drift intends (<see cref="RigDriver.GroundDrift"/>: the ground the view reads less the ground under
-    /// the feet, #107). A goal moving faster than <see cref="GoalStillSpeed"/> restarts the 2 s, and so does a lean past
+    /// the feet, #107) and what the learned eyes' height changed by under the hold (<see cref="HeldRelearn"/>: a stand that
+    /// came from a slope onto level ground, #318). A goal moving faster than <see cref="GoalStillSpeed"/> restarts the 2 s, and so does a lean past
     /// <see cref="StandingLean"/>: the body sinks under it (0.016 m at the median, 0.024 m at most over 124 launches) and
     /// the held view stays up by design, so the gap there is the body's own (#356).</summary>
     static void HeightSettle(bool judged, RigDriver.ViewStepTrace step, float dt)
@@ -1020,7 +1022,9 @@ internal static class StanceSampler
             || Level(RigDriver.LeanOffset) > StandingLean;
         settledFor = feetMoving ? 0f : settledFor + dt;
         bool settled = settledFor >= 2f && step.Frame == Time.frameCount;
-        float offBody = settled ? step.Held.y - step.LagOut.y - DriftHeight() : 0f;
+        // Less what the eyes' model learned anew under the held view: no slip, the view keeps its height by design.
+        float relearned = heldRelearn.Update(RigDriver.EyeModel.Y, RigDriver.ViewHeightHeld);
+        float offBody = settled ? step.Held.y - step.LagOut.y - DriftHeight() + relearned : 0f;
         standDrift.Add(offBody, settled, dt);
         if (!settled)
             return;
