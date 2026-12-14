@@ -47,6 +47,7 @@ Climbing, items and the world:
 - You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. (#119)
 - A dropped backpack stays where you drop it and no longer shoves you. It used to land up to 6 m away now and then. (#354)
 - With two packs lying together, your hand takes the one it is on. (#353)
+- You can pick up an item lying at a friend's feet or beside their arm. The grip used to answer "Nobody needs help".
 - You can light your own worn rocket pack whatever your height, and walking in the room no longer steers the burn. (#352, #300)
 - You can pull a thorn out of your own arm without your chest turning away from the hand. (#350)
 - A piton pressed while you fall is refused with "Not now" at your hand, where it used to blame a wall or a belt slot. (#129)

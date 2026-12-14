@@ -95,7 +95,9 @@ internal sealed class SocialHands : IGripExtension
         Ready(ctx.Character)
         && !ctx.ThisHandHolds
         && !Inventory.PackPanel.Instance.OnRow(ctx.Left)
-        && Find(ctx.Character, ctx.HandPosition, out _, out _, out _, out _, out _);
+        && Find(ctx.Character, ctx.HandPosition, out _, out _, out _, out var refusal, out _)
+        // A friend who needs nothing keeps no hand from an item: food at their feet could not be picked up (b66).
+        && !(ctx.TargetAtHand && refusal == DenyReason.NotInTrouble);
 
     public void BeginPress(in GripHookContext ctx)
     {
