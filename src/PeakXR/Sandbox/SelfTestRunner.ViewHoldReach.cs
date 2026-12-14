@@ -45,6 +45,10 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>The view's offset from the mass centre's anchor: the view hold's, and the arms' shift the view leaves
+    /// out.</summary>
+    static Vector3 OffTheRoot() => RigDriver.ViewHeld - RigDriver.ViewArmsOff;
+
     /// <summary>Feeds <paramref name="w"/> at the end of each frame, after the rig's LateUpdate has placed the view,
     /// while it records; skips the black frames (I2's).</summary>
     static IEnumerator WatchViewHold(ViewHoldWatch w)
@@ -73,7 +77,7 @@ internal sealed partial class SelfTestRunner
             w.RootMost = Mathf.Max(w.RootMost, FlatDistance(root, w.Root0));
             w.DebtMost = Mathf.Max(w.DebtMost, FlatDistance(RigDriver.StanceDebt, w.Debt0));
             if (RigDriver.ViewHoldWhy == null)
-                w.HeldMost = Mathf.Max(w.HeldMost, LevelOf(RigDriver.ViewHeld));
+                w.HeldMost = Mathf.Max(w.HeldMost, LevelOf(OffTheRoot()));
             float step = LevelOf(RigDriver.ArtificialViewStep);
             if (step > w.Worst)
             {
@@ -244,7 +248,7 @@ internal sealed partial class SelfTestRunner
         string whyBefore = RigDriver.ViewHoldWhy ?? "on";
         bool bodyHeld = poser != null && poser.BodyHeld;
         // The view hold's level offset from the root before the reach (ViewHeld less the height, which is up).
-        float heldBefore = LevelOf(RigDriver.ViewHeld);
+        float heldBefore = LevelOf(OffTheRoot());
         watch.Begin();
         var b = StanceSampler.Open();
         // The right hand to about vr.311's hold pose, some 0.64 m ahead of the hip, in one frame, as #285's folded arm

@@ -56,6 +56,8 @@ public static class BodyPivot
     /// for the hips' own change, <paramref name="hipsBeforeDeg"/> + <paramref name="rigTurnDeg"/> to
     /// <paramref name="hipsAfterDeg"/>. The pieces follow the hips the feet stand on: the chest turning alone moves
     /// no piece, its neck's chord is <see cref="HeldTwist"/>, so a glance leaves the feet in place. Zero with no hips.
+    /// The neck stands <paramref name="eyeLessNeck"/> ahead of the trunk's mass centre, but the body turns about the whole
+    /// one, <paramref name="reach"/> (level world, before the turn) off it by the arms and a held item.
     /// </summary>
     public static Vector2 StepShift(
         float rigTurnDeg,
@@ -65,14 +67,17 @@ public static class BodyPivot
         Vector2 head,
         Vector2 debt,
         float start,
-        float eyeLessNeck
+        float eyeLessNeck,
+        Vector2 reach = default
     )
     {
         if (!float.IsFinite(hipsBeforeDeg) || !float.IsFinite(hipsAfterDeg))
             return Vector2.Zero;
         float turned = hipsBeforeDeg + rigTurnDeg;
+        float own = BodySlotLayout.DeltaAngle(turned, hipsAfterDeg);
         return RigShift(rigTurnDeg, root, head, debt, start)
-            + BodyShift(BodySlotLayout.DeltaAngle(turned, hipsAfterDeg), turned, eyeLessNeck);
+            + BodyShift(own, turned, eyeLessNeck)
+            + TurnAbout(YawMath.Rotate(reach, rigTurnDeg), Vector2.Zero, own);
     }
 
     /// <summary>The held item's share of <see cref="StepShift"/>: its <see cref="RigShift"/> alone, and zero where
