@@ -26,7 +26,7 @@ public readonly record struct WalkRipple(
 )
 {
     /// <summary>How far a track left, from <paramref name="at"/> on, the middle of where it ran before: the largest distance
-    /// after it and the largest before it (m, level), so a lurch stands out of the track's own noise.</summary>
+    /// after it and the largest before it (m, level), so a lurch stands out of the track's own noise. The track may end before the times do.</summary>
     public static (float Before, float After) Lurch(
         IReadOnlyList<float> times,
         IReadOnlyList<Vector2> track,
@@ -35,14 +35,14 @@ public readonly record struct WalkRipple(
     {
         var middle = Vector2.Zero;
         int n = 0;
-        for (int i = 0; i < times.Count && times[i] < at; i++, n++)
+        for (int i = 0; i < track.Count && times[i] < at; i++, n++)
             middle += track[i];
-        if (n == 0 || n == times.Count)
+        if (n == 0 || n == track.Count)
             return (float.NaN, float.NaN);
         middle /= n;
         float before = 0f,
             after = 0f;
-        for (int i = 0; i < times.Count; i++)
+        for (int i = 0; i < track.Count; i++)
         {
             float off = Vector2.Distance(track[i], middle);
             if (i < n)

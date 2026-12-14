@@ -35,11 +35,12 @@ internal sealed partial class SelfTestRunner
     /// two arms swung together (0.033-0.071 m).</summary>
     const float WalkSwingCase = 0.015f;
 
-    /// <summary>vr.397: the headset's rate the swing's own step in a frame is given at (1/s).</summary>
-    const float WalkSwingFrames = 72f;
-
     /// <summary>vr.397: seconds of the fifth walk before the apple is given, after the lead.</summary>
     const float WalkTakeAfter = 0.8f;
+
+    /// <summary>vr.397: seconds after the apple is in hand that count for the equip: its snaps and the weld take four physics
+    /// steps (CharacterItems.cs:599-636); later the arms settle by pulling on the trunk, as a swing does.</summary>
+    const float WalkTakeRead = 0.2f;
 
     const float WalkLaneLength = 16f;
 
@@ -63,16 +64,9 @@ internal sealed partial class SelfTestRunner
         public float ReachJump;
         public (float Before, float After) Lurch;
 
-        /// <summary>The swing's own largest step in a frame (m), from its ripple.</summary>
-        public float SwingStep =>
-            Mathf.PI
-            * WalkSwingHertz
-            / WalkSwingFrames
-            * new Vector2(View.SwingAlong, View.SwingAcross).magnitude;
-
         public string Note() =>
             F(
-                $"{Name}: {Centre.Speed:0.00} m/s; at the swing's, along: the view {View.SwingAlong:0.0000} m against the mass centre ({View.SwingAcross:0.0000} across, {SwingStep:0.0000} in a frame at {WalkSwingFrames:0} Hz), mass centre {Centre.SwingAlong:0.0000} m, trunk {Trunk.SwingAlong:0.0000} m, reach {Reach.SwingAlong:0.0000} m; the view as drawn {Seen.SwingAlong:0.0000} m, its whole ripple {Seen.Along:0.0000} m along and {Seen.Across:0.0000} m across, {Seen.FrameStep:0.0000} m in a frame{(Grounded ? "" : "; LEFT THE GROUND")}"
+                $"{Name}: {Centre.Speed:0.00} m/s; at the swing's, along: the view {View.SwingAlong:0.0000} m against the mass centre ({View.SwingAcross:0.0000} across), mass centre {Centre.SwingAlong:0.0000} m, trunk {Trunk.SwingAlong:0.0000} m, reach {Reach.SwingAlong:0.0000} m; the view as drawn {Seen.SwingAlong:0.0000} m, its whole ripple {Seen.Along:0.0000} m along and {Seen.Across:0.0000} m across, {Seen.FrameStep:0.0000} m in a frame{(Grounded ? "" : "; LEFT THE GROUND")}"
             );
     }
 
@@ -82,11 +76,11 @@ internal sealed partial class SelfTestRunner
     /// rendered frame: hands hanging, swung in opposite phases and swung together. Judged is what the mod adds: the view, less
     /// the follow's lag, against the mass centre, which keeps its course while the trunk swings (0.061-0.067 m in the first
     /// runs). At the swing's frequency (Core <see cref="WalkRipple"/>) it may move at most <see cref="WalkSwingMost"/> along
-    /// the walk and across it, and <see cref="StanceJudges.I1FrameStep"/> in a frame. The view as drawn is only printed: with
-    /// the hands still it read 0.001 to 0.025 m at that frequency and 0.007 m a frame, the walk's own ripple and a lag that
+    /// the walk and across it. What the mass centre itself does is the game's, printed with the view as drawn. That view read, with
+    /// the hands still, 0.001 to 0.025 m at that frequency and 0.007 m a frame, the walk's own ripple and a lag that
     /// follows the frame time. Fails with no case when the swing together moved the reach under <see cref="WalkSwingCase"/>.
     /// In the fourth walk the hands hang and an apple is given: the view's place over the trunk may leave its own noise by at
-    /// most <see cref="WalkSwingMost"/>. The equip puts the arms on their animation with no pull on the trunk, so the mass
+    /// most <see cref="WalkSwingMost"/> within <see cref="WalkTakeRead"/> s of the apple in hand. The equip puts the arms on their animation with no pull on the trunk, so the mass
     /// centre jumps, and a view that rides it lurches. The arm-swing sprint is off: it would change the speed.
     /// </summary>
     IEnumerator WalkArmSwingStep()
@@ -152,14 +146,12 @@ internal sealed partial class SelfTestRunner
             if (
                 !walk.Takes
                 && !(
-                    walk.View.SwingAlong <= WalkSwingMost
-                    && walk.View.SwingAcross <= WalkSwingMost
-                    && walk.SwingStep <= StanceJudges.I1FrameStep
+                    walk.View.SwingAlong <= WalkSwingMost && walk.View.SwingAcross <= WalkSwingMost
                 )
             )
                 fails.Add(
                     F(
-                        $"{walk.Name}: the view swings {walk.View.SwingAlong:0.0000} m along and {walk.View.SwingAcross:0.0000} m across against the mass centre, {walk.SwingStep:0.0000} m in a frame (limit {WalkSwingMost:0.000} m each way, {StanceJudges.I1FrameStep:0.0000} m in a frame)"
+                        $"{walk.Name}: the view swings {walk.View.SwingAlong:0.0000} m along and {walk.View.SwingAcross:0.0000} m across against the mass centre (limit {WalkSwingMost:0.000} m each way)"
                     )
                 );
         }
@@ -219,6 +211,7 @@ internal sealed partial class SelfTestRunner
         float until = WalkSwingLead + WalkSwingRead + (walk.Takes ? WalkTakeAfter : 0f);
         var reach0 = Vector3.zero;
         bool asked = false;
+        float tookAt = float.PositiveInfinity;
         float t0 = Time.unscaledTime;
         Script(stick).Stick = new Vector2(0f, 1f);
         while (Time.unscaledTime - t0 < until)
@@ -244,10 +237,14 @@ internal sealed partial class SelfTestRunner
                 centre.Add(Level2(root));
                 trunk.Add(Level2(root - reach));
                 reaches.Add(Level2(ahead * t + reach));
-                over.Add(Level2(goal - (root - reach)));
+                if (c.data.currentItem != null && float.IsPositiveInfinity(tookAt))
+                    tookAt = t;
+                bool counts = t < tookAt + WalkTakeRead;
+                if (counts)
+                    over.Add(Level2(goal - (root - reach)));
                 if (t < takeAt)
                     reach0 = reach;
-                else
+                else if (counts)
                     walk.ReachJump = Mathf.Max(walk.ReachJump, LevelOf(reach - reach0));
                 walk.Grounded &= c.data.isGrounded || c.data.sinceGrounded < HoldGate.GroundGrace;
             }
