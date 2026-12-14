@@ -21,6 +21,9 @@ namespace PeakXR.Core;
 /// rigid-turn shift) jolts the body too: <see cref="Shift"/> gives it the same <see cref="BendSettleSeconds"/> as a
 /// fast bend, so the pivot's own step never reads as a kick. The game's own pose snap (<see cref="Snapped"/>) is a
 /// teleport too.
+/// An arm on a wall, a tree or a counter is the player's own as well (#378): its target stays on the controller, so it goes
+/// on pushing the slippery body off, 0.14-0.27 m with the hold away. What the still world pushes the arms with holds the
+/// body like a lean does, right after the player's own walk too, is no kick, and costs no budget.
 /// </summary>
 public sealed class BodyHold
 {
@@ -96,6 +99,10 @@ public sealed class BodyHold
 
     const float Never = float.MaxValue;
 
+    /// <summary>The share of its speed the game's drag takes off every part in a physics step (CharacterMovement.cs:331).
+    /// </summary>
+    const float GameDrag = 0.15f;
+
     float _quiet;
 
     /// <summary>Why the hold is off this tick ("gate", "kick", "cooldown", "no lean", "offset" after a
@@ -106,6 +113,10 @@ public sealed class BodyHold
     float _sinceLean = Never;
     float _sinceBlocked = Never;
     float _sinceBend = Never;
+    float _sinceArms = Never;
+
+    /// <summary>The gate last closed for the player's own walk alone.</summary>
+    bool _walked;
 
     /// <summary>Bend rate (deg/s) below which the bend counts as steady, and the seconds after a faster bend or a
     /// nonzero <see cref="Shift"/> (a landed piece, a welded item's rigid-turn shift) during which a jolt is not taken
@@ -209,6 +220,10 @@ public sealed class BodyHold
     /// <param name="bendRate">How fast the lean's bend is changing (deg/s): its contact jolt is not an outside force.</param>
     /// <param name="lookRate">How fast the body's heading is turning (deg/s): past <see cref="SwingSpeed"/> it counts as a
     /// lean, and its jolt as the lean's own.</param>
+    /// <param name="arms">What the still world pushed the body with through its arms since the last update (m/s^2 of the whole
+    /// mass).</param>
+    /// <param name="walking">The player's own walk alone closes the gate: an arm on the wall it ended at needs no
+    /// <see cref="Cooldown"/>, and a coasting body takes the anchor along.</param>
     /// <param name="twistOnly">The bend is only a held chest twist's (<see cref="BodyLean.TwistBack"/>), which lasts as
     /// long as the stand does: a lean that starts on top of it is a lean of its own.</param>
     public Vector2 Update(
@@ -219,7 +234,9 @@ public sealed class BodyHold
         float dt,
         float bendRate = 0f,
         float lookRate = 0f,
-        bool twistOnly = false
+        bool twistOnly = false,
+        Vector2 arms = default,
+        bool walking = false
     )
     {
         AnchorOffset = Holding ? Vector2.Distance(centre, Anchor) : 0f;
@@ -267,6 +284,10 @@ public sealed class BodyHold
         if (_haveVelocity && dt > 0f)
         {
             var outside = (velocity - _lastVelocity) / dt - _lastPush;
+            // At most what shows: feet that take the wall's push leave none, and the rest would read as a jolt back.
+            outside -= ArmsShift.Share(outside, arms);
+            // Nor is the game's drag on a coasting body a kick.
+            outside -= ArmsShift.Share(outside, -GameDrag / dt * _lastVelocity);
             float raw = outside.Length();
             float held = (outside + _lastIntegralPush).Length();
             jolt = MathF.Min(raw, held);
@@ -275,18 +296,29 @@ public sealed class BodyHold
         }
         _jolt = MathF.Max(_jolt, jolt);
         bool turning = _sinceSwing < MaxAfterLean;
+        // An arm that bounces off the wall leaves the bump's speed to the game's drag, 9 times it in m/s^2, and the contacts
+        // may tell less than the push: a real knockback is past the turn's limit too.
+        float pressed = arms.Length();
+        if (pressed > QuietAccel)
+            _sinceArms = 0f;
+        else if (_sinceArms < Never)
+            _sinceArms += dt;
         bool kicked =
-            _sinceBend >= BendSettleSeconds && jolt > (turning ? SwingKickAccel : ExternalAccel);
+            _sinceBend >= BendSettleSeconds
+            && jolt > (turning || _sinceArms < BendSettleSeconds ? SwingKickAccel : ExternalAccel);
         _lastVelocity = velocity;
         _haveVelocity = true;
         if (!free || kicked)
+        {
             _sinceBlocked = 0f;
+            _walked = walking && !kicked;
+        }
         else if (_sinceBlocked < Never)
             _sinceBlocked += dt;
 
-        if (_sinceBlocked < Cooldown)
+        if (_sinceBlocked < Cooldown && !(free && _walked && _sinceArms < BendSettleSeconds))
             _sinceLean = Never;
-        else if (leaning || swinging)
+        else if (leaning || swinging || pressed > QuietAccel)
         {
             if (_sinceLean == Never)
                 _spent = 0f;
@@ -366,7 +398,7 @@ public sealed class BodyHold
         _quiet = len < QuietAccel ? _quiet + dt : 0f;
         // The last FadeBudget of the budget fades the push out, so the body eases onto the creep's own rest point
         // (a few centimetres, run 28) instead of being let go at once (a lurch that read as rocking).
-        float cap = turning ? SwingMaxAccel : MaxAccel;
+        float cap = (turning ? SwingMaxAccel : MaxAccel) + pressed;
         float scale =
             (len > cap ? cap / len : 1f) * Math.Clamp((Budget - _spent) / FadeBudget, 0f, 1f);
         a *= scale;
@@ -380,7 +412,7 @@ public sealed class BodyHold
         // A turn's episode spends none: it is bounded by MaxAfterLean after its last swing (vr.300's
         // 3 s smooth 180 spent the budget mid-turn).
         if (!turning)
-            _spent += len * scale * dt;
+            _spent += MathF.Max(len * scale - pressed, 0f) * dt;
         _lastPush = a;
         return a;
     }
@@ -440,6 +472,9 @@ public static class HoldGate
     /// (CharacterMovement.cs:757), and that is no jump or fall (#169 F8). One grounded test for every hold.</summary>
     public const float GroundGrace = 0.1f;
 
+    /// <summary><see cref="Why"/> for the player's own walk, by stick or by stance.</summary>
+    public const string MoveInputReason = "move input";
+
     public static bool Free(in HoldInputs i) => Why(i) == null;
 
     /// <summary><see cref="Free"/> for the body turn only: a room-scale step under a two-hand hold writes the move input
@@ -468,7 +503,7 @@ public static class HoldGate
         if (!i.Upright)
             return "not upright";
         if (i.MoveInput)
-            return "move input";
+            return MoveInputReason;
         if (i.Carried)
             return "carried";
         if (!(i.WaterBlend >= DryBlend))

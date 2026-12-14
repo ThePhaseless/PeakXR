@@ -1714,7 +1714,13 @@ internal sealed partial class SelfTestRunner
     /// Interaction.cs:120-129) until <c>Interact_CastFinished</c> (AirportCheckInKiosk.cs:112) opens the pass. Fails
     /// past arm's reach or when the pass stays shut.
     /// </summary>
-    IEnumerator OpenKioskByHand(AirportCheckInKiosk kiosk, BoardingPass pass)
+    /// <param name="fixedStart">Also steps back out to 0.5 m from the face: the stand-off is the body's, and the eye ends
+    /// 0.2 to 0.35 m from it, by how the arms met the kiosk at the landing.</param>
+    IEnumerator OpenKioskByHand(
+        AirportCheckInKiosk kiosk,
+        BoardingPass pass,
+        bool fixedStart = false
+    )
     {
         // The stand and the face ray are measured from the kiosk's solid colliders, which may still be off just
         // after the airport loads.
@@ -1794,7 +1800,7 @@ internal sealed partial class SelfTestRunner
             var gap = touch - rig.Head.position;
             gap.y = 0f;
             float step = gap.magnitude - 0.5f;
-            if (tries == 0 ? step <= 0.1f : Mathf.Abs(step) <= 0.1f)
+            if (tries == 0 && !fixedStart ? step <= 0.1f : Mathf.Abs(step) <= 0.1f)
                 break;
             // Not WarpTo: its ground ray starts 3 m up, which can be above the airport roof (as ToKiosk).
             var to = c.Center + gap.normalized * step;
@@ -1811,6 +1817,12 @@ internal sealed partial class SelfTestRunner
             rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), gap.normalized, Vector3.up));
             yield return Wait(0.6f);
             stepped += step;
+        }
+        float ended = FlatDistance(touch, rig.Head.position);
+        if (fixedStart && Mathf.Abs(ended - 0.5f) > 0.15f)
+        {
+            Fail(F($"staging: the eye stands {ended:0.00} m from the kiosk's face, not 0.5 m"));
+            yield break;
         }
         if (stepped != 0f)
         {
