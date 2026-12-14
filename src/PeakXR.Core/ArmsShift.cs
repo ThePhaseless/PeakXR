@@ -8,8 +8,9 @@ namespace PeakXR.Core;
 /// view leaves it out, or it would ride the arms, and the stance would owe or hide the difference (#318, #368).
 /// A reach moves the trunk, the mass centre, or both: the game answers each pull on an arm on the trunk
 /// (Bodypart.cs:193-205), so in a walk, and under the body hold, the mass centre keeps its place and the trunk gives way;
-/// a trunk its feet grip stays, and the mass centre goes. So a standing body is measured: the shift takes what the mass
-/// centre travelled of the reach's change, and the view stands still under either. What the trunk gave way by is the view's
+/// over gripping feet the trunk comes back, and the mass centre follows the hand within a second. So a standing body is
+/// measured: the shift takes what the mass centre travelled of the reach, with it or after it, and the view stands still
+/// under either. What the trunk gave way by is the view's
 /// <see cref="Gap"/> off its eyes. A walk pays the gap back, too slowly for a swing to come through; a stop keeps what is
 /// left for the next walk, and the stance is never asked for it.
 /// </summary>
@@ -19,8 +20,8 @@ public sealed class ArmsShift
     /// through as 0.004 m.</summary>
     public const float PaySeconds = 2.5f;
 
-    /// <summary>A gap (m) past this is paid at <see cref="PayFastSeconds"/>: more than a swing makes, so only arms raised
-    /// standing and lowered walking, over and over in short walks, get there.</summary>
+    /// <summary>A gap (m) past this is paid at <see cref="PayFastSeconds"/>: more than a swing makes: a held item's reach,
+    /// or arms raised standing and lowered walking, over and over in short walks.</summary>
     public const float PayFastFrom = 0.04f;
 
     /// <summary>Time constant (s) for what is past <see cref="PayFastFrom"/>.</summary>
@@ -30,10 +31,15 @@ public sealed class ArmsShift
     /// off for real, and the stance owes the rest.</summary>
     public const float StandMost = 0.15f;
 
+    /// <summary>How much (m) of the mass centre's own travel away from the reach has to come back before more of it counts
+    /// for the reach: an idle body sways 0.022 m to and fro, which must not eat the gap sway by sway.</summary>
+    public const float Sway = 0.02f;
+
     // All in the body's frame.
     Vector2 _placed;
     Vector2 _now;
     Vector2 _gap;
+    Vector2 _spare;
     float _heading;
 
     /// <summary>A step was taken since the last <see cref="Drop"/>.</summary>
@@ -59,7 +65,7 @@ public sealed class ArmsShift
     public void Drop()
     {
         Have = false;
-        _gap = Off = Used = Gap = Rigid = Vector2.Zero;
+        _gap = _spare = Off = Used = Gap = Rigid = Vector2.Zero;
     }
 
     /// <summary>How far <paramref name="reach"/> is from the last step's (level world m).</summary>
@@ -71,7 +77,8 @@ public sealed class ArmsShift
     /// shift.</param>
     /// <param name="stood">How far the mass centre of a standing body travelled since the last step, the pivot's pieces left
     /// out (level world m); null while the body walks, is in the air, or its pose trails its heading.</param>
-    /// <param name="dt">Seconds of the game's time the body walked since the last step: 0 pays nothing.</param>
+    /// <param name="dt">Seconds of the game's time the body walked on the ground since the last step: 0 pays
+    /// nothing.</param>
     /// <param name="jumped">What of the reach's change came with no pull on the trunk (level world m), for a body that does
     /// not stand: an item's mass joining or leaving, or the arms put on their animation.</param>
     public Vector2 Step(
@@ -95,12 +102,20 @@ public sealed class ArmsShift
             var moved = now - _now;
             if (stood is { } travel)
             {
-                var gap = _gap + moved - Share(YawMath.Rotate(travel, -heading), moved);
+                travel = YawMath.Rotate(travel, -heading);
+                var along = Share(travel, moved);
+                var gap = _gap + moved - along;
+                // Late travel closes the gap, less what the body drifted the other way before.
+                _spare += travel - along;
+                var late = Share(_spare, gap);
+                gap -= late;
+                _spare = BodyPivot.ClampMagnitude(_spare - late, Sway);
                 _gap = BodyPivot.ClampMagnitude(gap, StandMost);
                 Rigid += YawMath.Rotate(gap - _gap, heading);
             }
             else
             {
+                _spare = Vector2.Zero;
                 _gap = Paid(_gap + moved - YawMath.Rotate(jumped, -heading), dt);
             }
         }
@@ -112,8 +127,8 @@ public sealed class ArmsShift
         return Off;
     }
 
-    /// <summary>The part of the reach's change <paramref name="moved"/> that the mass centre's <paramref name="travel"/> is:
-    /// none to all of it, so the body's own drift is no reach.</summary>
+    /// <summary>The part of the arms' <paramref name="moved"/> that the mass centre's <paramref name="travel"/> is: none to
+    /// all of it, so the body's own drift is no reach.</summary>
     static Vector2 Share(Vector2 travel, Vector2 moved)
     {
         float square = moved.LengthSquared();

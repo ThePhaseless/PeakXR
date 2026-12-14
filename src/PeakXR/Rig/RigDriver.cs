@@ -1810,8 +1810,11 @@ internal sealed class RigDriver : MonoBehaviour
             at,
             hips,
             stands && !trails ? new System.Numerics.Vector2(travel.x, travel.z) : null,
-            // A trailing pose pays nothing, so what it lends comes back whole; nor does a paused world.
-            stands ? 0f : Time.deltaTime,
+            // A trailing pose pays nothing, so what it lends comes back whole; nor does a jump, which hides no slide, or a
+            // paused world.
+            stands || !c.data.isGrounded
+                ? 0f
+                : Time.deltaTime,
             snapped ? arms.Moved(at, hips) : new System.Numerics.Vector2(welded.x, welded.z)
         );
         if (arms.Rigid != System.Numerics.Vector2.Zero)

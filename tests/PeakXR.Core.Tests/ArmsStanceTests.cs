@@ -158,6 +158,48 @@ public class ArmsStanceTests
         Assert.InRange(rig.Debt, 0f, 1e-3f);
     }
 
+    [Theory]
+    [InlineData(0.04f, 0f)]
+    [InlineData(0.07f, 0f)]
+    [InlineData(0.07f, 0.011f)]
+    public void AMassCentreThatArrivesLate_LeavesNoGap_HoweverOftenTheArmsGo(float by, float sway)
+    {
+        // Over gripping feet the trunk gives way at first, and the mass centre follows the hand within a second (a 0.04 m
+        // reach: 0.019 m as the hand stops, all of it 1 s later). Arms raised slowly and lowered fast must not add it up.
+        var rig = Standing();
+        rig.Own = true;
+        rig.Why = ViewHoldGate.LeanReason;
+        var start = rig.Trunk + rig.Reach;
+        var view = rig.View;
+        float gone = 0f,
+            t = 0f;
+        void Reach(float seconds, float from, float to) =>
+            rig.Run(
+                seconds,
+                k =>
+                {
+                    float at = from + (to - from) * MathF.Min(k * 2.5f, 1f);
+                    gone += (at - gone) * (1f - MathF.Exp(-Dt / 0.27f));
+                    t += Dt;
+                    rig.Reach = Ahead + new Vector3(0f, 0f, at);
+                    rig.Trunk =
+                        start
+                        + new Vector3(0f, 0f, gone + sway * MathF.Sin(0.5f * MathF.PI * t))
+                        - rig.Reach;
+                }
+            );
+        for (int round = 0; round < 12; round++)
+        {
+            Reach(2.5f, 0f, by);
+            Reach(0.6f, by, 0f);
+            rig.Run(2f, _ => { });
+            Reach(1.5f, 0f, 0f);
+        }
+        Assert.InRange(Vector3.Distance(view, rig.View), 0f, 1e-3f);
+        Assert.InRange(rig.Gap, 0f, 2e-3f + sway);
+        Assert.InRange(rig.Debt, 0f, 2e-3f + sway);
+    }
+
     [Fact]
     public void ATrunkPushedAwayPullAfterPull_IsOwedPastAStep()
     {
