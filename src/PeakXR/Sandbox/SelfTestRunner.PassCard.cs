@@ -346,7 +346,7 @@ internal sealed partial class SelfTestRunner
         SelfTestStartGamePatch.Stub = true;
         yield return ArmCard(cardLeft);
         if (cardMiss == null)
-            yield return CardOverSlot(cardLeft);
+            yield return Sampled(CardOverSlot(cardLeft), StoopWithCard);
         if (cardMiss != null)
         {
             Fail("bringing the card to the slot: " + cardMiss);
@@ -356,9 +356,14 @@ internal sealed partial class SelfTestRunner
         int refused = card.Refusals;
         LoadingFlag(true);
         float since = CueMark();
-        yield return PushCard(cardLeft);
+        // Bending to the counter, as vr.623: standing at world scale 1.10 the slot is 1.01 m from the eye (b66).
+        yield return Sampled(PushCard(cardLeft), StoopWithCard);
         // The insert fired during the push (PassCard reads the flag then).
         LoadingFlag(false);
+        if (cardMiss == null && headDrop > KioskStoopMost)
+            cardMiss = F(
+                $"the head {headDrop:0.00} m down, past a bend to a counter ({KioskStoopMost:0.00} m)"
+            );
         if (cardMiss != null)
         {
             Fail("pushing the card onto the pad: " + cardMiss);

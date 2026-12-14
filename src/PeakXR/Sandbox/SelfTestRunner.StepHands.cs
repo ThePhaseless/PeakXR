@@ -110,6 +110,16 @@ internal sealed partial class SelfTestRunner
         bool wasBlock = SelfTestInputPatch.BlockUse;
         OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
         SelfTestInputPatch.BlockUse = true;
+        // A book hand reaching into a body slot holds the chest still. The step takes the hand out of the slot, and the
+        // chest then went after the free hand: 34 and 37 degrees between the aim and the push (b66, scale 1.10).
+        if (!Plugin.Settings.TryGetEntry<bool>("Inventory", "BodySlots", out var bodySlots))
+        {
+            Fail("no Inventory.BodySlots setting");
+            yield break;
+        }
+        bool hadSlots = bodySlots.Value;
+        OnRestore(() => bodySlots.Value = hadSlots);
+        bodySlots.Value = false;
         HoldBodyStill();
         OnRestore(ReleaseHead);
         var book = FindItem(SandboxActions.Items, "BookOfBones");
