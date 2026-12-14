@@ -13,6 +13,7 @@ public class ArmSwivelSpeedTests
     public void Target_ReturnsTheSameBitsAsBeforeTheRewrite()
     {
         var rng = new Random(6);
+        int others = 0;
         for (int n = 0; n < 20000; n++)
         {
             var shoulder = In(rng, 0.3f) + new Vector3(0f, 1.4f, 0f);
@@ -34,6 +35,13 @@ public class ArmSwivelSpeedTests
             var current = n % 4 == 0 ? Vector3.Zero : Vector3.Normalize(In(rng, 1f));
             float margin = n % 2 == 0 ? ArmSwivel.ClearMargin : BodyClearance.MaxArmMargin;
             bool left = n % 3 == 0;
+            // An arm not out to its side keeps the bits it had before that arm got weights of its own (#199).
+            float outward =
+                (left ? -1f : 1f)
+                * Vector3.Dot(hand - shoulder, Vector3.UnitX)
+                / MathF.Max(1e-5f, Vector3.Distance(hand, shoulder));
+            bool aside = outward > ArmSwivel.AsideFrom;
+            others += aside ? 0 : 1;
 
             var want = ArmSwivelReference.Target(
                 shoulder,
@@ -49,7 +57,8 @@ public class ArmSwivelSpeedTests
                 shapes.Length,
                 margin,
                 current,
-                out float wantGap
+                out float wantGap,
+                sideWeights: aside
             );
             var got = ArmSwivel.Target(
                 shoulder,
@@ -82,5 +91,6 @@ public class ArmSwivelSpeedTests
                 )
             );
         }
+        Assert.InRange(others, 8000, 19000);
     }
 }
