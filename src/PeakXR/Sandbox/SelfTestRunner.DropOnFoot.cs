@@ -15,11 +15,12 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>vr.321: drops made in one hand before one that never rolls under the feet fails as <c>no case</c>.</summary>
-    const int FootDropTries = 5;
+    const int FootDropTries = 3;
 
     /// <summary>
-    /// <c>vr.321-drop-on-foot</c>, on a level stand (as vr.311), with each hand: the RopeShooter held 0.7 m over the
-    /// ground between the feet, swept 0.3 m aside and let go on the way, then 1.5 s. The ground under the feet never reads
+    /// <c>vr.321-drop-on-foot</c>, on a level stand (as vr.311), with each hand: the RopeShooter let go over the feet, as
+    /// vr.45c's aim did, and the fallen one rolled across them (<see cref="RollUnderFeet"/>; left to itself it came under
+    /// them in 1 drop of 5), then 1.5 s. The ground under the feet never reads
     /// as moving or steep (<see cref="LocomotionInput.SlideOrGround"/>, which lets go of the body and the view hold), and
     /// the view's largest judged step is at most <see cref="StanceJudges.I1FrameStep"/>. The step makes its case when the
     /// item moved under the feet (<see cref="LocomotionInput.LooseUnderfoot"/>); a drop that rolled away is made again.
@@ -60,13 +61,13 @@ internal sealed partial class SelfTestRunner
                     ReleaseHead();
                     yield break;
                 }
-                // Tracking space; the slab or the beach under it, not the item the last try left.
                 var over =
                     rig.Origin.InverseTransformPoint(c.data.groundPos)
-                    + Vector3.up * RealScale.Real(0.7f);
-                var aside = level * Vector3.right * (left ? 0.15f : -0.15f);
-                yield return MoveTrack(left, over + aside, 0.4f);
-                yield return Wait(0.6f);
+                    + Vector3.up * RealScale.Real(1f)
+                    + level * new Vector3(left ? -0.1f : 0.1f, 0f, 0.3f);
+                void Aim() => AimHand(rig, left, c.data.groundPos);
+                yield return Sampled(MoveTrack(left, over, 0.4f), Aim);
+                yield return Sampled(Wait(0.6f), Aim);
                 int under0 = LocomotionInput.LooseUnderfoot;
                 int let = 0;
                 string why = null;
@@ -78,14 +79,14 @@ internal sealed partial class SelfTestRunner
                         why ??= now;
                 }
                 var w = StanceSampler.Open();
-                StartCoroutine(MoveTrack(left, over - aside, 0.3f));
                 yield return Sampled(DropHeld(), Look);
+                RollUnderFeet(c, shooter, level * Vector3.right * (left ? 1f : -1f));
                 yield return Sampled(Wait(1.5f), Look);
                 StanceSampler.Close(w);
                 int under = LocomotionInput.LooseUnderfoot - under0;
                 made = under > 0 || let > 0;
                 string seen = F(
-                    $"{HandName(left)}, drop {drop}: the item moved under the feet on {under} updates, the ground read as moving or steep on {let} frames, the view hold let go: {why ?? "never"}; the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames"
+                    $"{HandName(left)}, drop {drop}: the item was seen moving under the feet {under} times, the ground read as moving or steep on {let} frames, the view hold let go: {why ?? "never"}; the view's largest judged step {w.ViewStepMost:0.0000} m over {w.FloorFrames} frames"
                 );
                 if (made)
                     StanceJudges.Judge(
@@ -100,7 +101,9 @@ internal sealed partial class SelfTestRunner
                 else
                     notes.Add(seen + ", made again");
                 yield return TcHandsTo(rest, 0.4f);
+                // The drop is a new item (CharacterItems.cs:400-415), so the sweep takes it, not Despawn.
                 Despawn();
+                SweepNewItems();
                 yield return StanceSettle();
             }
             if (!made)
@@ -112,5 +115,19 @@ internal sealed partial class SelfTestRunner
         }
         ReleaseHead();
         Conclude(fails, notes);
+    }
+
+    /// <summary>Sends the nearest dropped <paramref name="kind"/> across the ground point under the feet, from 0.3 m to
+    /// their side along <paramref name="way"/> (tracking space, level) at 2 m/s. It still passes its dropper's body
+    /// (<c>AvatarPoseDriver.BeginDropPass</c>), so it pushes no foot.</summary>
+    static void RollUnderFeet(Character c, Item kind, Vector3 way)
+    {
+        var near = NearestGround(item => item.itemID == kind.itemID);
+        if (near == null || near.rig == null)
+            return;
+        var along = Flat(VRRig.Instance.Origin.rotation * way);
+        near.rig.position = c.data.groundPos - along * 0.3f + Vector3.up * 0.1f;
+        near.rig.linearVelocity = along * 2f;
+        near.rig.angularVelocity = Vector3.zero;
     }
 }

@@ -1071,7 +1071,7 @@ internal static class LocomotionInput
 
     private static readonly RaycastHit[] groundHits = new RaycastHit[4];
 
-    /// <summary>Updates with a loose body moving under the feet that cannot carry them (<see cref="HoldGate.Carries"/>):
+    /// <summary>Times a loose body that cannot carry the feet was seen moving under them (<see cref="HoldGate.Carries"/>):
     /// the self-test's proof that a dropped item came under the foot.</summary>
     internal static int LooseUnderfoot { get; private set; }
 
