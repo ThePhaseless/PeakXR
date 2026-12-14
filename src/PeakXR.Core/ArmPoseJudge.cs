@@ -233,6 +233,70 @@ public static class ArmPoseJudge
         return Angle(b0, b1) - FlipPerArmTurn * Angle(hand0 - shoulder0, hand1 - shoulder1);
     }
 
+    /// <summary>Sine of the angle between the arm and the vertical below which an elbow has no side to be under, beside
+    /// or over (20 degrees): <see cref="SwivelDegrees"/> has no reference there.</summary>
+    public const float MinLevelSin = 0.35f;
+
+    /// <summary>
+    /// Where the elbow hangs round the shoulder-hand line, degrees: 0 straight under it, 90 out to the arm's own side,
+    /// -90 in across the body, 180 over it. NaN for a straight arm (<see cref="MinBend"/>) or one nearly upright
+    /// (<see cref="MinLevelSin"/>). <paramref name="up"/> and <paramref name="right"/> are the body's axes.
+    /// </summary>
+    public static float SwivelDegrees(
+        Vector3 shoulder,
+        Vector3 elbow,
+        Vector3 hand,
+        Vector3 right,
+        Vector3 up,
+        bool left
+    )
+    {
+        var off = ArmMath.BendOffset(shoulder, elbow, hand);
+        var axis = hand - shoulder;
+        if (off.Length() < MinBend || axis.LengthSquared() < 1e-8f)
+            return float.NaN;
+        var u = Vector3.Normalize(axis);
+        var under = -up + u * Vector3.Dot(up, u);
+        if (under.Length() < MinLevelSin)
+            return float.NaN;
+        under = Vector3.Normalize(under);
+        // Square to the line and to "under"; the side it points to is the arm's own out, whichever way the arm runs.
+        var side = Vector3.Cross(u, under);
+        var outward = left ? -right : right;
+        // An arm along the shoulders has no "out" of its own: forward counts as out, as a raised elbow swings there.
+        float sign = Vector3.Dot(side, outward);
+        if (MathF.Abs(sign) < 0.1f)
+            sign = Vector3.Dot(side, Vector3.Cross(right, up));
+        if (sign < 0f)
+            side = -side;
+        return MathF.Atan2(Vector3.Dot(off, side), Vector3.Dot(off, under)) * (180f / MathF.PI);
+    }
+
+    /// <summary>
+    /// Degrees the elbow turned round the shoulder-hand line between two samples of one arm, in the body's frame: the
+    /// first bend direction is carried along by the shortest turn of the line, so a hand swinging about the shoulder
+    /// with its elbow still reads 0. Unlike <see cref="FlipExcess"/> it excuses nothing, so it is the rate
+    /// <see cref="ArmSwivel.MaxSwivelRate"/> limits. 0 when the arm is straight in either sample.
+    /// </summary>
+    public static float SwivelStep(
+        Vector3 shoulder0,
+        Vector3 elbow0,
+        Vector3 hand0,
+        Vector3 shoulder1,
+        Vector3 elbow1,
+        Vector3 hand1
+    )
+    {
+        var b0 = ArmMath.BendOffset(shoulder0, elbow0, hand0);
+        var b1 = ArmMath.BendOffset(shoulder1, elbow1, hand1);
+        return b0.Length() < MinBend || b1.Length() < MinBend
+            ? 0f
+            : Angle(
+                Vector3.Transform(b0, GripMath.FromTo(hand0 - shoulder0, hand1 - shoulder1)),
+                b1
+            );
+    }
+
     /// <summary>Degrees of the swing part of <paramref name="relative"/> about unit <paramref name="axis"/>
     /// (<see cref="ArmTwist.Decompose"/>): how far a joint bends its bone off the parent's line, the roll left out.</summary>
     public static float SwingDegrees(Quaternion relative, Vector3 axis)

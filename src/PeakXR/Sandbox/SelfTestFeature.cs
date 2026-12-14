@@ -66,6 +66,14 @@ public sealed class SelfTestFeature : Feature
     internal static bool MeasuredScale =>
         Array.IndexOf(Environment.GetCommandLineArgs(), MeasuredScaleFlag) >= 0;
 
+    /// <summary>Film the movements of the watched steps with the witness camera, 15 side and front pairs a second
+    /// (<see cref="SelfTestRunner.WatchElbows"/>). Pictures for somebody to look at: they cost frames, so a run's
+    /// verdicts come from one without it.</summary>
+    public const string ElbowShotsFlag = "-peakxr-selftest-elbow-shots";
+
+    internal static bool ElbowShots { get; } =
+        Array.IndexOf(Environment.GetCommandLineArgs(), ElbowShotsFlag) >= 0;
+
     /// <summary>Seeds the fault the UI steps' pixel proofs are there for: each proved element keeps its place, alpha and
     /// text but never reaches the eye (<see cref="SelfTestRunner.DrawnOrRecordOnly"/>), so every step with a proof must
     /// fail.</summary>
