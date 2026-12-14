@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Locomotion;
 using PeakXR.Rig;
@@ -16,6 +17,9 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>vr.321: drops made in one hand before one that never rolls under the feet fails as <c>no case</c>.</summary>
     const int FootDropTries = 3;
+
+    /// <summary>vr.321: times one fallen item is rolled across the feet before the drop is made again.</summary>
+    const int FootRolls = 5;
 
     /// <summary>
     /// <c>vr.321-drop-on-foot</c>, on a level stand (as vr.311), with each hand: the RopeShooter let go over the feet, as
@@ -80,8 +84,14 @@ internal sealed partial class SelfTestRunner
                 }
                 var w = StanceSampler.Open();
                 yield return Sampled(DropHeld(), Look);
-                RollUnderFeet(c, shooter, level * Vector3.right * (left ? 1f : -1f));
-                yield return Sampled(Wait(1.5f), Look);
+                for (int roll = 0; roll < FootRolls; roll++)
+                {
+                    RollUnderFeet(c, shooter, level * Vector3.right * (left ? 1f : -1f));
+                    yield return Sampled(Wait(0.3f), Look);
+                    if (LocomotionInput.LooseUnderfoot > under0 || let > 0)
+                        break;
+                }
+                yield return Sampled(Wait(1.2f), Look);
                 StanceSampler.Close(w);
                 int under = LocomotionInput.LooseUnderfoot - under0;
                 made = under > 0 || let > 0;
@@ -118,16 +128,19 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Sends the nearest dropped <paramref name="kind"/> across the ground point under the feet, from 0.3 m to
-    /// their side along <paramref name="way"/> (tracking space, level) at 2 m/s. It still passes its dropper's body
-    /// (<c>AvatarPoseDriver.BeginDropPass</c>), so it pushes no foot.</summary>
+    /// their side along <paramref name="way"/> (tracking space, level) at 2 m/s. It passes its dropper's body from here as
+    /// from the drop (<see cref="AvatarPoseDriver.BeginDropPass"/>), so it pushes no foot.</summary>
     static void RollUnderFeet(Character c, Item kind, Vector3 way)
     {
         var near = NearestGround(item => item.itemID == kind.itemID);
         if (near == null || near.rig == null)
             return;
         var along = Flat(VRRig.Instance.Origin.rotation * way);
-        near.rig.position = c.data.groundPos - along * 0.3f + Vector3.up * 0.1f;
+        // By its mass centre: the grip end, its origin, rolled past beside the feet in half the launches.
+        near.rig.position +=
+            c.data.groundPos - along * 0.3f + Vector3.up * 0.1f - near.rig.worldCenterOfMass;
         near.rig.linearVelocity = along * 2f;
         near.rig.angularVelocity = Vector3.zero;
+        AvatarPoseDriver.BeginDropPass(near, c);
     }
 }
