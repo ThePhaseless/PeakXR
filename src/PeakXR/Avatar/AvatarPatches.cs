@@ -2550,10 +2550,37 @@ internal static class AvatarPatches
     /// (fullyConscious, currentRagdollControll, as Gate). Collide, the rocket RPC and the hip raycast (:929) stay
     /// vanilla. OnCollision, not the one-line AddGroundSample(_All) (:877, :882), which are likely inlined (see
     /// EnvironmentCues.Bounce).
+    /// #378: the same contacts push the standing body off (<see cref="Push"/>).
     /// </summary>
     [HarmonyPatch]
     internal static class ArmGround
     {
+        /// <summary>What the still world pushed the local arms with in one physics step (N s, level), and that step's
+        /// <c>Time.fixedTime</c>: the contacts come after the step's forces.</summary>
+        private static Vector3 push;
+        private static float pushedAt = float.NegativeInfinity;
+
+        /// <summary>The level impulse the still world gave the local arms in the last physics step, for
+        /// <see cref="BodyHold"/>; none from a part that holds the world, as with the ground samples, or from a collider with a
+        /// rigidbody, which moves or is pushed.</summary>
+        internal static Vector3 Push =>
+            Time.fixedTime - pushedAt < 1.5f * Time.fixedDeltaTime ? push : Vector3.zero;
+
+        private static void AddPush(Collision collision)
+        {
+            if (collision.rigidbody != null || collision.contactCount == 0)
+                return;
+            if (pushedAt != Time.fixedTime)
+                push = Vector3.zero;
+            pushedAt = Time.fixedTime;
+            var impulse = collision.impulse;
+            // Unity gives the pair's impulse either way round; the normal points at this body (the ground's is up).
+            if (Vector3.Dot(impulse, collision.GetContact(0).normal) < 0f)
+                impulse = -impulse;
+            impulse.y = 0f;
+            push += impulse;
+        }
+
         /// <summary>Game metres over the lower foot above which an arm sample is neither ground nor lodged; nearer, a
         /// lying or getting-up body still grounds on its arms.</summary>
         internal const float AboveFeet = 0.5f;
@@ -2593,6 +2620,7 @@ internal static class AvatarPatches
 
         private static void Postfix(
             CharacterMovement __instance,
+            Collision collision,
             Bodypart bodypart,
             (int Ground, int All) __state
         )
@@ -2603,10 +2631,6 @@ internal static class AvatarPatches
                 return;
             try
             {
-                var all = groundSamplesAll(__instance);
-                // The walkable list grows only together with the lodged one (:970-975): no lodged entry, nothing added.
-                if (all.Count <= allBefore)
-                    return;
                 IsArm(bodypart.partType, out bool left);
                 var c = Character.localCharacter;
                 var d = c.data;
@@ -2621,6 +2645,11 @@ internal static class AvatarPatches
                     || !d.fullyConscious
                     || d.currentRagdollControll < 0.9f
                 )
+                    return;
+                AddPush(collision);
+                var all = groundSamplesAll(__instance);
+                // The walkable list grows only together with the lodged one (:970-975): no lodged entry, nothing added.
+                if (all.Count <= allBefore)
                     return;
                 var parts = c.refs.ragdoll.partDict;
                 if (

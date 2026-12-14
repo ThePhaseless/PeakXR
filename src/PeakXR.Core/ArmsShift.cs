@@ -129,7 +129,7 @@ public sealed class ArmsShift
 
     /// <summary>The part of the arms' <paramref name="moved"/> that the mass centre's <paramref name="travel"/> is: none to
     /// all of it, so the body's own drift is no reach.</summary>
-    static Vector2 Share(Vector2 travel, Vector2 moved)
+    internal static Vector2 Share(Vector2 travel, Vector2 moved)
     {
         float square = moved.LengthSquared();
         return square > 0f

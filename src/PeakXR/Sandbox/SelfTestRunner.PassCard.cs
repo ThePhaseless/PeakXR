@@ -425,7 +425,8 @@ internal sealed partial class SelfTestRunner
         }
         // Before the open: the hand is picked on the pass's open edge.
         PinPassInHand(true);
-        yield return OpenKioskByHand(kiosk, pass);
+        // From a fixed distance: nearer, an elbow stands in the kiosk and a turn pushed the body aside, or not (#378).
+        yield return OpenKioskByHand(kiosk, pass, fixedStart: true);
         if (!stepOk)
             yield break;
         // BoardingPass.OnOpen fades it in over 0.5 s (BoardingPass.cs:147).

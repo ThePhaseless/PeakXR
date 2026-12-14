@@ -462,7 +462,8 @@ public partial class AvatarPoseDriver
         PoseSnappedAt = Time.time;
     }
 
-    /// <summary><c>Time.time</c> the game last put the pose on its animation: the arms jumped, the trunk did not.</summary>
+    /// <summary><c>Time.time</c> the game last put the pose on its animation, or a weld the hand onto its grip: the arms
+    /// jumped, the trunk did not.</summary>
     internal float PoseSnappedAt { get; private set; } = float.NegativeInfinity;
 
     /// <summary>The animator's water blend (<c>CharacterAnimations.AN_INWATER</c>, CharacterAnimations.cs:111).</summary>
@@ -482,6 +483,10 @@ public partial class AvatarPoseDriver
     /// before the hold in a step: its hold fields are the step before's.</summary>
     private Vector3 holdCentre;
     private Vector3 holdVelocity;
+
+    /// <summary>What the still world pushed the body with through its arms in the last physics step (m/s^2, level), for the
+    /// hold and the trace.</summary>
+    internal Vector3 ArmsPush { get; private set; }
 
     /// <summary>The body heading's smoothed rate (deg/s) as <see cref="HoldBody"/> reads it (<see cref="BodyLean.SwingRate"/>):
     /// a body turning past <see cref="BodyHold.SwingSpeed"/> arms the hold.</summary>
@@ -581,6 +586,7 @@ public partial class AvatarPoseDriver
         // A snap arms the hold on its own step, though it leaves no swing for the eye to trail.
         bool snap = BodyLean.IsSnap(step, SwingRate);
         SwingRate = BodyLean.SwingRate(SwingRate, step, dt);
+        ArmsPush = dt > 0f ? AvatarPatches.ArmGround.Push / (mass * dt) : Vector3.zero;
         float lookRate = snap && dt > 0f ? step / dt : SwingRate;
         peakLookRate = Mathf.Max(peakLookRate, Mathf.Abs(lookRate));
         var a = bodyHold.Update(
@@ -594,7 +600,9 @@ public partial class AvatarPoseDriver
             twistOnly: BodyLean.StandsBent(
                 new System.Numerics.Vector2(headOffBody.x, headOffBody.z),
                 twistBack != Vector3.zero
-            )
+            ),
+            arms: new System.Numerics.Vector2(ArmsPush.x, ArmsPush.z),
+            walking: holdGateWhy == HoldGate.MoveInputReason
         );
         if (a == System.Numerics.Vector2.Zero)
             return;
@@ -1125,7 +1133,7 @@ public partial class AvatarPoseDriver
         var landed = AvatarPatches.BodyFacing.Landed;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0} fixed {Time.fixedTime:0.000} pending {AvatarPatches.BodyFacing.Pending.magnitude:0.000} L f{Vector3.Dot(drawnLag, f):0.000} r{Vector3.Dot(drawnLag, r):0.000} lean-offset f{Vector3.Dot(leanOffset, f):0.000} r{Vector3.Dot(leanOffset, r):0.000} old-want f{Vector3.Dot(oldWant, f):0.000} r{Vector3.Dot(oldWant, r):0.000} item-gap {HeldItemGap:0.000} feet-y {footLY:0.000} {footRY:0.000} centre ({allCentre.x:0.000},{allCentre.z:0.000}) parts-centre ({partsCentre.x:0.000},{partsCentre.z:0.000}) applied ({applied.x:0.000},{applied.z:0.000}) turn-shift ({turnShift.X:0.000},{turnShift.Y:0.000}) landed ({landed.X:0.000},{landed.Y:0.000}) hold-anchor ({bodyHold.Anchor.X:0.000},{bodyHold.Anchor.Y:0.000}) hold-centre ({holdCentre.x:0.000},{holdCentre.z:0.000}) hold-v ({holdVelocity.x:0.000},{holdVelocity.z:0.000})"
+                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} arms-push ({ArmsPush.x:0.0},{ArmsPush.z:0.0}) spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0} fixed {Time.fixedTime:0.000} pending {AvatarPatches.BodyFacing.Pending.magnitude:0.000} L f{Vector3.Dot(drawnLag, f):0.000} r{Vector3.Dot(drawnLag, r):0.000} lean-offset f{Vector3.Dot(leanOffset, f):0.000} r{Vector3.Dot(leanOffset, r):0.000} old-want f{Vector3.Dot(oldWant, f):0.000} r{Vector3.Dot(oldWant, r):0.000} item-gap {HeldItemGap:0.000} feet-y {footLY:0.000} {footRY:0.000} centre ({allCentre.x:0.000},{allCentre.z:0.000}) parts-centre ({partsCentre.x:0.000},{partsCentre.z:0.000}) applied ({applied.x:0.000},{applied.z:0.000}) turn-shift ({turnShift.X:0.000},{turnShift.Y:0.000}) landed ({landed.X:0.000},{landed.Y:0.000}) hold-anchor ({bodyHold.Anchor.X:0.000},{bodyHold.Anchor.Y:0.000}) hold-centre ({holdCentre.x:0.000},{holdCentre.z:0.000}) hold-v ({holdVelocity.x:0.000},{holdVelocity.z:0.000})"
             )
         );
         peakLookRate = 0f;

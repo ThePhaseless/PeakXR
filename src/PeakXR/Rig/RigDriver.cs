@@ -1741,9 +1741,6 @@ internal sealed class RigDriver : MonoBehaviour
     // shortcut: the swing after a turn left to the game is not measured, 0.5 s is a guess; read it off lean-view if a view slides.
     private const float ArmsTrailSeconds = 0.5f;
 
-    /// <summary>Seconds after the last snap whose jump the drawn pose may still show: two physics steps and the frame between
-    /// them.</summary>
-    private const float ArmsSnapSeconds = 0.06f;
     private float armsHeadedAt = float.NegativeInfinity;
     private bool armsHeaded;
     private Rigidbody armsItem;
@@ -1802,10 +1799,10 @@ internal sealed class RigDriver : MonoBehaviour
         float hips = BodyHeading(c, yaw) - (float.IsNaN(twist) ? 0f : twist);
         var at = new System.Numerics.Vector2(reach.x, reach.z);
         // An equip puts the arms on their animation over three steps (CharacterItems.cs:599-623), and nothing pulls on the
-        // trunk for it.
+        // trunk for it. The drawn pose shows a step's jump up to a step late, on the frame after that.
         bool snapped =
             AvatarPoseDriver.Of(c) is { } driver
-            && Time.time - driver.PoseSnappedAt < ArmsSnapSeconds;
+            && Time.time - driver.PoseSnappedAt < 2f * Time.fixedDeltaTime + Time.deltaTime;
         arms.Step(
             at,
             hips,
