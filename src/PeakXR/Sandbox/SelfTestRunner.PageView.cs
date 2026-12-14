@@ -493,13 +493,108 @@ internal sealed partial class SelfTestRunner
     /// <summary>The head turned to the open Guidebook's page centre and settled, twice (the page at the hand is posed
     /// from the eyes, so it moves a little as they turn): a reader looks at the page, not at the hand holding it. Used
     /// before every judged page-view on both builds.</summary>
-    IEnumerator LookAtGuidebookPage(Guidebook book)
+    /// <param name="exact">Straight at it, as a reader faces a page: with part of the turn left to the eyes, the page's share
+    /// of the view follows where it hangs, not how large it is.</param>
+    IEnumerator LookAtGuidebookPage(Guidebook book, bool exact = false)
     {
         for (int i = 0; i < 2 && GuidebookPage(book, pageCorners); i++)
         {
-            LookAtPoint((pageCorners[0] + pageCorners[2]) * 0.5f);
+            LookAtPoint((pageCorners[0] + pageCorners[2]) * 0.5f, exact);
             yield return GlanceSettled(1f);
         }
+    }
+
+    /// <summary>Master's open Guidebook at <c>HoldNaturally</c>, steradians (book-grips.md, "The open book at the hand"):
+    /// the page's own size to the eye, whatever the head faces.</summary>
+    const float MasterGuidebookPageSolid = 1.49f;
+
+    /// <summary>A page's blank border, a share of its width and height: the Guidebook's printed frame sits 5 % in, the
+    /// text inside that.</summary>
+    const float PageBorder = 0.05f;
+
+    /// <summary><see cref="TextHidden"/> for each page of the open Guidebook on its own.</summary>
+    static string PagesHidden(Guidebook book, string where, out string note)
+    {
+        note = "";
+        if (!GuidebookPage(book, pageCorners))
+            return "the book is gone";
+        var why = TextHidden("left page", pageCorners, 0f, 0.5f, where, ref note);
+        return TextHidden("right page", pageCorners, 0.5f, 1f, where, ref note) ?? why;
+    }
+
+    /// <summary>Why the arms as drawn hide part of a page's text from an eye (the worse of the two), or null: at most the
+    /// 0.01 <see cref="MasterGuidebookPageVisible"/> leaves of the part of <paramref name="corners"/> from
+    /// <paramref name="from"/> to <paramref name="to"/> of its width, less its border. <see cref="PageView"/>'s capsules
+    /// are half as thick as the drawn glove and passed one over the end of the right page's lines (#377). Read it with
+    /// the eyes on the page.</summary>
+    static string TextHidden(
+        string page,
+        Vector3[] corners,
+        float from,
+        float to,
+        string where,
+        ref string note
+    )
+    {
+        var cam = VRRig.Instance != null ? VRRig.Instance.HeadCamera : null;
+        var c = Character.localCharacter;
+        if (cam == null || c == null)
+            return "the head camera or the character is gone";
+        var arms = DrawnArms(c);
+        if (arms.Length == 0)
+            return "no drawn arm was found: the page's cover was not measured";
+        float inset = PageBorder * (to - from);
+        var text = new[]
+        {
+            At(from + inset, PageBorder),
+            At(from + inset, 1f - PageBorder),
+            At(to - inset, 1f - PageBorder),
+            At(to - inset, PageBorder),
+        };
+        int hidden = HiddenByArms(cam, text, arms, out int samples);
+        string read = F(
+            $"; as drawn, the arms hide {hidden} of {samples} text samples of the {page} at {where}"
+        );
+        Plugin.Log.LogInfo("[selftest] text-view" + read);
+        note += read;
+        return 1f - (float)hidden / samples >= MasterGuidebookPageVisible
+            ? null
+            : $"the drawn glove or sleeve hides text of the {page}" + read;
+
+        Vector3 At(float u, float v) =>
+            Vector3.Lerp(
+                Vector3.Lerp(corners[0], corners[3], u),
+                Vector3.Lerp(corners[1], corners[2], u),
+                v
+            );
+    }
+
+    /// <summary>How many of a page's samples the <paramref name="arms"/> (<see cref="DrawnArms"/>) hide from the worse
+    /// eye.</summary>
+    static int HiddenByArms(
+        Camera cam,
+        Vector3[] corners,
+        System.Numerics.Vector3[] arms,
+        out int samples
+    )
+    {
+        int worst = 0;
+        samples = 1;
+        foreach (var which in new[] { Camera.StereoscopicEye.Left, Camera.StereoscopicEye.Right })
+        {
+            var view = cam.stereoEnabled ? cam.GetStereoViewMatrix(which) : cam.worldToCameraMatrix;
+            int hidden = PageCover.MeshHides(
+                view.inverse.MultiplyPoint(Vector3.zero).N(),
+                corners[0].N(),
+                corners[1].N(),
+                corners[2].N(),
+                corners[3].N(),
+                arms,
+                out samples
+            );
+            worst = Mathf.Max(worst, hidden);
+        }
+        return worst;
     }
 
     /// <summary>The head turned to the passport page's centre and settled, twice (the pose follows the eyes). Used
@@ -524,18 +619,30 @@ internal sealed partial class SelfTestRunner
     )
     {
         note = "; page-view not measured (no bookTransform)";
-        return GuidebookPage(book, pageCorners)
-            ? PageViewJudge(
-                "Guidebook",
-                left,
-                pageCorners,
-                book.bookTransform,
-                masterAngle,
-                masterVisible,
-                where,
-                out note,
-                out _
-            )
-            : "Guidebook: the page was not measured" + note;
+        if (!GuidebookPage(book, pageCorners))
+            return "Guidebook: the page was not measured" + note;
+        var why = PageViewJudge(
+            "Guidebook",
+            left,
+            pageCorners,
+            book.bookTransform,
+            masterAngle,
+            masterVisible,
+            where,
+            out note,
+            out _
+        );
+        // The share of the view follows the head; the solid angle is the page's own size to the eye.
+        if (
+            why == null
+            && !float.IsNaN(masterAngle)
+            && PageView(pageCorners, book.bookTransform, left, out _, out _, out float solid, out _)
+            && solid < MasterGuidebookPageSolid
+        )
+            why =
+                F(
+                    $"Guidebook: the page is drawn smaller to the eye than master's {MasterGuidebookPageSolid:0.00} sr"
+                ) + note;
+        return why;
     }
 }

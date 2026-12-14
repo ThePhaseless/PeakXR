@@ -489,22 +489,7 @@ internal sealed partial class SelfTestRunner
         var arms = DrawnArms(c);
         if (arms.Length == 0)
             return "no drawn arm was found: the card's cover was not measured";
-        int worst = 0,
-            samples = 1;
-        foreach (var which in new[] { Camera.StereoscopicEye.Left, Camera.StereoscopicEye.Right })
-        {
-            var view = cam.stereoEnabled ? cam.GetStereoViewMatrix(which) : cam.worldToCameraMatrix;
-            int hidden = PageCover.MeshHides(
-                view.inverse.MultiplyPoint(Vector3.zero).N(),
-                cardCorners[0].N(),
-                cardCorners[1].N(),
-                cardCorners[2].N(),
-                cardCorners[3].N(),
-                arms,
-                out samples
-            );
-            worst = Mathf.Max(worst, hidden);
-        }
+        int worst = HiddenByArms(cam, cardCorners, arms, out int samples);
         float visible = 1f - (float)worst / samples;
         note = F(
             $"; as drawn, the arms ({arms.Length / 3} triangles) hide {worst} of {samples} card samples from the worse eye at {where}"

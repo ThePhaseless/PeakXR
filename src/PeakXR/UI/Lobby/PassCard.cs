@@ -302,7 +302,8 @@ internal sealed class PassCard : MonoBehaviour
             out var rot,
             out scale,
             rig.Scale,
-            RealScale.Real(BoardingCard.EdgeGap)
+            RealScale.Real(BoardingCard.EdgeGap),
+            wrist: 0f
         );
         rotation = rot.U();
         widthMeters = cfg.CardWidth.Value * scale * canvasWidth / r.width;

@@ -215,7 +215,8 @@ public class BookPoseHeldTests
         bool leftHand,
         BookHold hold,
         out Quaternion rot,
-        out float scale
+        out float scale,
+        float wrist = BookPose.DrawnWrist
     )
     {
         BookPose.ComputeHeld(
@@ -228,7 +229,8 @@ public class BookPoseHeldTests
             0.15f,
             out var pos,
             out rot,
-            out scale
+            out scale,
+            wrist: wrist
         );
         return pos;
     }
@@ -277,7 +279,7 @@ public class BookPoseHeldTests
     )
     {
         var hand = new Vector3(x, y, z);
-        var pos = Held(hand, leftHand, BookHold.Edge, out var rot, out float scale);
+        var pos = Held(hand, leftHand, BookHold.Edge, out var rot, out float scale, wrist: 0f);
         TestUtil.Near(hand, EdgeHand(pos, rot, scale, leftHand, Half), 1e-4f);
     }
 
@@ -466,9 +468,10 @@ public class BookPoseHeldTests
             out float scaled,
             worldPerReal
         );
-        TestUtil.Near(pos, scaledPos / worldPerReal, 1e-4f);
-        // One float step under a dot of 1 already reads as 0.04 degrees.
-        TestUtil.SameRotation(rot, scaledRot, 0.1f);
+        Assert.Equal(pos.Length(), scaledPos.Length() / worldPerReal, 4);
+        // The glove is drawn in world units, so it is thicker to a reader at a small rig scale and the page turns a few
+        // degrees further off it; its size and distance are the same.
+        TestUtil.SameRotation(rot, scaledRot, 5f);
         Assert.Equal(scale, scaled / worldPerReal, 3);
     }
 
@@ -500,20 +503,134 @@ public class BookPoseHeldTests
         );
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Edge_AtTheNaturalHold_TheFistLiesBehindThePage(bool left)
+    /// <summary>The hand poses a page is read at, the controller from the eyes in real metres: the natural hold, close
+    /// under the chin (vr.587), and arm's length; each in both hands at the world scales Auto gives.</summary>
+    public static TheoryData<bool, float, float, float, float> ReadPoses()
     {
-        // The fingers wrap the rim, the fist beside it: seen from the eyes the fist lies behind the page's plane, so
-        // no page sample lies behind the fist (#221). Half a fist's thickness (0.06 m at the game's hand) is no
-        // nearer: its front face, the back of the bone's own wrist, sits in the plane.
-        NaturalHold(left, out var fist, out var bone, out _);
-        var pos = Held(bone, left, BookHold.Edge, out var rot, out _);
-        var facing = UnityQuat.Rotate(rot, Vector3.UnitZ);
-        float behind = Vector3.Dot(fist - pos, facing);
-        Assert.True(behind > 0.04f, $"the fist {behind} m behind the page's plane");
-        TestUtil.Near(0f, Vector3.Dot(bone - pos, facing), 1e-4f);
+        var data = new TheoryData<bool, float, float, float, float>();
+        foreach (bool left in new[] { false, true })
+        foreach (float worldScale in new[] { 0.97f, 1.10f })
+        {
+            float side = left ? -1f : 1f;
+            data.Add(left, worldScale, side * 0.092f, -0.152f, 0.414f);
+            data.Add(left, worldScale, 0f, -0.2f, 0.3f);
+            data.Add(left, worldScale, side * 0.15f, -0.2f, 0.35f);
+            data.Add(left, worldScale, side * 0.2f, -0.15f, 0.55f);
+        }
+        return data;
+    }
+
+    /// <summary>The scout's wrist and forearm are drawn as a tube 0.2 across (<see cref="BookPose.DrawnWrist"/>). It hid
+    /// the end of the page by the hand, 5 % of the open Guidebook at the natural hold and 18 % under the chin (#377).
+    /// Turned clear of it the page shows whole, as large and as far as before, with its edge on the glove.</summary>
+    [Theory]
+    [MemberData(nameof(ReadPoses))]
+    public void Edge_TheDrawnWristHidesNoneOfThePage_WhichKeepsItsSize(
+        bool left,
+        float worldScale,
+        float x,
+        float y,
+        float z
+    )
+    {
+        float rig = WorldScale.RigScale(worldScale);
+        var controller = new Vector3(x, y, z) * rig;
+        var bone = controller - Vector3.Normalize(controller) * WristBack;
+        // The forearm runs back to an elbow out at the side, below and behind the wrist.
+        var elbow = bone + new Vector3(left ? -0.2f : 0.2f, -0.13f, -0.21f);
+        foreach (var half in new[] { Half, new Vector2(0.225f, 0.225f * 9f / 16f) })
+        {
+            var now = Posed(half, BookPose.DrawnWrist, out float size, out float distance);
+            var before = Posed(half, 0f, out float sizeThen, out float distanceThen);
+            Assert.Equal(0, Hidden(now, 0f, 0f));
+            Assert.True(Hidden(before, 0f, 0f) > 10, $"{Hidden(before, 0f, 0f)}");
+            // Nor any of the text, inside the 5 % border of each Guidebook page, from either eye.
+            foreach (float eye in new[] { -SlotCover.HalfEyeSpan, SlotCover.HalfEyeSpan })
+                Assert.Equal(0, Hidden(now, eye * rig, 0.025f));
+            Assert.Equal(sizeThen, size, 5);
+            Assert.Equal(distanceThen, distance, 5);
+            // The hand still holds it: the glove's surface within 2 cm of the page's edge.
+            float off = BodyZones.SegmentDistance(
+                bone,
+                left ? now[0] : now[3],
+                left ? now[1] : now[2]
+            );
+            Assert.InRange(off, BookPose.DrawnWrist - 0.02f, BookPose.DrawnWrist + 0.02f);
+        }
+
+        Vector3[] Posed(Vector2 half, float wrist, out float size, out float distance)
+        {
+            BookPose.ComputeHeld(
+                BookPose.HoldPoint(controller, bone, rig),
+                Head,
+                HeadForward,
+                left,
+                BookHold.Edge,
+                half,
+                0f,
+                out var pos,
+                out var rot,
+                out size,
+                rig,
+                wrist: wrist
+            );
+            distance = Vector3.Distance(pos, Head);
+            float s = size;
+            Vector3 Corner(float u, float v) =>
+                pos + UnityQuat.Rotate(rot, new Vector3(u * half.X, v * half.Y, 0f) * s);
+            return [Corner(-1f, -1f), Corner(-1f, 1f), Corner(1f, 1f), Corner(1f, -1f)];
+        }
+
+        int Hidden(Vector3[] page, float eye, float border)
+        {
+            var across = page[3] - page[0];
+            var up = page[1] - page[0];
+            Vector3 At(float u, float v) => page[0] + across * u + up * v;
+            return PageCover
+                .Measure(
+                    Head + Vector3.Normalize(across) * eye,
+                    At(border, 2f * border),
+                    At(border, 1f - 2f * border),
+                    At(1f - border, 1f - 2f * border),
+                    At(1f - border, 2f * border),
+                    left,
+                    [new PageCapsule(bone, elbow, BookPose.DrawnWrist, Rim: false)],
+                    1,
+                    [],
+                    0
+                )
+                .Covered;
+        }
+    }
+
+    [Fact]
+    public void Edge_TheTurnOffTheWrist_StaysSmoothAndOffTheHand_AtAnyHeight()
+    {
+        // A hand swept from the waist to above the eyes, close in: the turn adds no jump to the page's own way between
+        // neighbouring hands, and the glove is never farther off the page's edge than it is thick.
+        for (float x = 0.05f; x <= 0.31f; x += 0.05f)
+        {
+            Vector3? last = null,
+                lastPlain = null;
+            for (float y = -0.5f; y <= 0.301f; y += 0.005f)
+            {
+                var hand = new Vector3(x, y, 0.3f);
+                var pos = Held(hand, false, BookHold.Edge, out var rot, out float scale);
+                var plain = Held(hand, false, BookHold.Edge, out _, out _, wrist: 0f);
+                if (last is { } was && lastPlain is { } wasPlain)
+                    Assert.True(
+                        Vector3.Distance(pos, was) < Vector3.Distance(plain, wasPlain) + 0.01f,
+                        $"{was} to {pos} at {hand}"
+                    );
+                last = pos;
+                lastPlain = plain;
+                var right = UnityQuat.Rotate(rot, new Vector3(Half.X, 0f, 0f)) * scale;
+                var up = UnityQuat.Rotate(rot, new Vector3(0f, Half.Y, 0f)) * scale;
+                float off = BodyZones.SegmentDistance(hand, pos + right - up, pos + right + up);
+                if (scale > BookPose.MinOpenScale + 1e-4f)
+                    Assert.True(off <= BookPose.DrawnWrist + 0.02f, $"{off} at {hand}");
+            }
+        }
     }
 
     [Theory]
@@ -576,7 +693,7 @@ public class BookPoseHeldTests
                 if (reach < 0.35f || reach > 0.75f)
                     continue;
                 hands++;
-                var pos = Held(hand, left, BookHold.Edge, out var rot, out float scale);
+                var pos = Held(hand, left, BookHold.Edge, out var rot, out float scale, wrist: 0f);
                 var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
                 if (
                     !Upright(hand, pos, rot, left)
@@ -609,7 +726,7 @@ public class BookPoseHeldTests
         for (float z = 0.02f; z <= 0.9f; z += 0.005f)
         {
             var hand = new Vector3(0.05f, -0.1f, z);
-            var pos = Held(hand, false, BookHold.Edge, out var rot, out float scale);
+            var pos = Held(hand, false, BookHold.Edge, out var rot, out float scale, wrist: 0f);
             Assert.True(
                 Vector3.Distance(pos, Head) >= BookPose.OpenNearest - 1e-4f,
                 $"centre {Vector3.Distance(pos, Head)} m out at reach {hand.Length()}"
