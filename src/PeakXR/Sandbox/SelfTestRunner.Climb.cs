@@ -63,6 +63,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.315-pivot-probe", 180f, PivotProbeStep());
         yield return Restoring("vr.395-walk-forward-stick", 55f, WalkForwardStep(room: false));
         yield return Restoring("vr.396-walk-forward-room", 55f, WalkForwardStep(room: true));
+        yield return Restoring("vr.397-walk-arm-swing", 90f, WalkArmSwingStep());
         yield return HandStep("vr.42-rope-hand-over-hand", 50f, RopeStep());
         yield return WarpBack();
         yield return HandStep("vr.43d-rope-to-vine", 90f, RopeToVineStep());
