@@ -548,7 +548,25 @@ internal sealed partial class SelfTestRunner
         yield return PeerShot("C32-snap-item");
         yield return Wait(0.5f);
         PeerClose();
+
+        // B's copy of the arms, for the eye (#199): the item at A's face, then both arms out to the sides.
+        if (HeldItem() != null)
+        {
+            var face = ArmPoseOf("face");
+            var low = ArmPoseOf("hips");
+            bool left = LocalHold.ItemInLeftHand;
+            yield return EaseHands(home, level, left ? face : low, left ? low : face, 0.8f);
+            yield return Wait(0.8f);
+            yield return PeerShot("C36-item-face");
+            yield return Wait(0.7f);
+            yield return MoveHead(home, level, hands, Vector3.zero, Vector3.zero, 0.3f);
+        }
         yield return MpDropHeld();
+        yield return EaseHands(home, level, ArmPoseOf("out-side"), 0.8f);
+        yield return Wait(0.8f);
+        yield return PeerShot("C37-arms-out");
+        yield return Wait(0.7f);
+        yield return MoveHead(home, level, hands, Vector3.zero, Vector3.zero, 0.3f);
         yield return StanceSettle();
 
         // A glance from a 0.1 m rest.
@@ -2235,6 +2253,13 @@ internal sealed partial class SelfTestRunner
             Fail("the dropped item is no longer on the ground to pick up");
             yield break;
         }
+        // The kind, not the object: a pickup destroys the one on the ground and puts a new one in the hand.
+        ushort id = item.itemID;
+        bool InHand()
+        {
+            var held = HeldItem();
+            return held != null && held.itemID == id;
+        }
         yield return GrabWorld(item);
         // It rolls off under the reach, or the own leg kicks it (#100, vanilla B: a can 1.25 m down a 7 degree slope; b66:
         // bandages 7 m away): a player lets it come to rest, walks after it and reaches again.
@@ -2250,7 +2275,7 @@ internal sealed partial class SelfTestRunner
             if (OnGround(mpItem) is not { } rolled)
                 break;
             yield return GrabReachable(i => i == rolled, rolled, tries: 1);
-            if (stepOk && stepSkip == null && HeldItem() == rolled)
+            if (stepOk && stepSkip == null && InHand())
             {
                 stepNote = F($"reached {reaches + 1} times: the first reach said {first}");
                 break;
@@ -2259,7 +2284,7 @@ internal sealed partial class SelfTestRunner
                 Fail(stepSkip ?? "the reach after it ended with nothing in hand");
             stepSkip = null;
         }
-        if (HeldItem() != item && stepOk)
+        if (!InHand() && stepOk)
             Fail(first ?? "the dropped item did not come to hand");
         mpItem = HeldItem();
     }
@@ -3070,14 +3095,15 @@ internal sealed partial class SelfTestRunner
                     ? shortFor + Time.unscaledDeltaTime
                     : 0f;
             // So near that the carry itself is inside the band: the hand can draw back no farther, A can (b66: 9 s with the
-            // food 0.28 m from their mouth).
+            // food 0.28 m from their mouth), and before the food has rested in the zone for its dwell (b66 f2: the host
+            // stood lower, the carry's place 0.20 m from their mouth, fed).
             closeFor =
                 bandMark < 0f
                 && steer < bandLow
                 && Vector3.Distance(Script(left).Position, LowAhead(left)) < 0.02f
                     ? closeFor + Time.unscaledDeltaTime
                     : 0f;
-            if (closeFor >= 1f && bandSteps < 3)
+            if (closeFor >= 0.15f && bandSteps < 3)
             {
                 bandSteps++;
                 closeFor = 0f;
@@ -4873,7 +4899,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>How far round the host's front (degrees) feed-side stands: behind their shoulder, where nothing feeds
     /// (<see cref="FeedZone.FeederDegrees"/>).</summary>
-    const float MpSideDegrees = 115f;
+    const float MpSideDegrees = 110f;
 
     /// <summary>
     /// feed-side (#119): food held to the host's mouth from behind their shoulder, at rest with the look on them, trigger up.
@@ -4908,10 +4934,10 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.3f);
             yield return MpStepToMouth(host);
             stands = Social.SocialHands.OffFront(host, HostPart(c, BodypartType.Head));
-            if (stands is > FeedZone.FeederDegrees + 5f and < 150f)
+            if (stands > FeedZone.FeederDegrees + 5f)
                 break;
         }
-        if (stands is <= FeedZone.FeederDegrees + 5f or >= 150f)
+        if (stands <= FeedZone.FeederDegrees + 5f)
         {
             SetupSkip(F($"could not stand at their shoulder: A {stands:0} deg off their front"));
             yield break;
