@@ -1885,14 +1885,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The free hand of a book held in the <paramref name="left"/> hand brought open onto <paramref name="aim"/> while
-    /// looking at the middle between the main bone and it (round 8: a look at the free point turned the body away from
-    /// the main hand), the head and body settled, then both tracked bones judged from their shoulders as the ghost judges
+    /// looking down straight ahead (round 8: a look at the free point turned the body away from the main hand), the head and body settled, then both tracked bones judged from their shoulders as the ghost judges
     /// reach (<see cref="ReachShoulder"/>), the free one also where a Book of Bones' open carries it
     /// (<see cref="BookOpenGrowth"/>): each within <see cref="BookChestReach"/>, a failure past it. The body follows a
     /// turned head, so a book posed within reach before the chest sat 0.71-0.84 m from a shoulder once the free hand
     /// reached for its point (run 5): while over, the book is carried again so both bones and the opened point sit
-    /// about the chest (<see cref="BookChestAhead"/> along the view), <see cref="BookCarryGain"/> of the way each time, up to <see cref="BookReachCarries"/> times, the free hand following its point. Each carry first turns the book
-    /// along the shoulders again: where the body had turned a quarter round since the book was laid along them, one
+    /// about the chest (<see cref="BookChestAhead"/> along the look), <see cref="BookCarryGain"/> of the way each time, up to <see cref="BookReachCarries"/> times, the free hand following its point. Each carry first turns the book
+    /// square to the look again: where the body had turned a quarter round since the book was laid along them, one
     /// hand's point stayed 0.23 m or more farther out than the other's and the carries settled at 0.53-0.62 m (5 of 100
     /// joins at rig x0.911, none of 62 at x1.031; why the body turns so at that scale is open, #288). Only a
     /// step that <paramref name="opens"/> the book in both hands adds the open's growth: the tray hand change never
@@ -1928,12 +1927,21 @@ internal sealed partial class SelfTestRunner
         var bestTurn = Script(left).Rotation;
         int bestPass = 0;
         int passes = 0;
+        // The way the step faces, the same on every pass.
+        var ahead =
+            VRRig.Instance.Origin.rotation
+            * (glanceHeading ?? Flat(VRInput.HeadRotation * Vector3.forward));
         IEnumerator Reach()
         {
-            // Looking at the two hands' middle, not at the free hand's point: a look off to one side turned the body
-            // after it, and each carry then went where the shoulders had been (run 7: a bone 0.24 m, then 1.13 m from
-            // its shoulder over the passes). The torso then settles on both hands before the read.
-            LookAtPoint((BoneNow(left) + aim()) * 0.5f);
+            // Looking down straight ahead, at the hands' height: a look off to one side turned the body after it, and
+            // each carry then went where the shoulders had been (run 7: a bone 0.24 m, then 1.13 m from its shoulder over
+            // the passes). The hands' middle is no such side either: the scout's shoulders sit 0.37 m behind its eyes, so
+            // a book before them is under or behind the head, and the look at it went from 70 degrees on one side to 70
+            // on the other between passes, the chest after it (#269). The torso then settles on both hands.
+            var eye = VRRig.Instance.Head.position;
+            var below = eye + ahead * 0.5f;
+            below.y = Mathf.Min(eye.y, (BoneNow(left).y + aim().y) * 0.5f);
+            LookAtPoint(below);
             yield return GlanceSettled(1f);
             yield return MoveTo(free, () => ControllerFor(free, aim()), CloseApproach);
             yield return Wait(0.3f);
@@ -1968,11 +1976,10 @@ internal sealed partial class SelfTestRunner
             yield return TurnBookAlong(
                 left,
                 BoneNow(free) - BoneNow(left),
-                Shoulder(free) - Shoulder(left)
+                // Square to the look, not along the shoulders: the chest follows the hands, so a book laid along a
+                // turned chest kept it turned.
+                Vector3.Cross(Vector3.up, ahead) * (left ? 1f : -1f)
             );
-            // Ahead of the shoulders along the view, which looks at the hands' middle: the carried pair then lies
-            // where the next look goes, so the body does not turn away under it.
-            var ahead = Flat(VRRig.Instance.Head.forward);
             var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead;
             // The free hand still waits where the book was before the turn: its point is read off the book.
             var lift = (aim() + Opened() - BoneNow(free) - BoneNow(left)) * 0.5f;
