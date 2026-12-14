@@ -183,6 +183,9 @@ internal static class PhysicalInteraction
     private const float LungeGrace = 0.6f;
 
     private static Item lastItem;
+
+    /// <summary>The frame <see cref="Tick"/> last ran in.</summary>
+    private static int tickFrame = -1;
     private static bool pendingLeft;
     private static float pendingTime = -10f;
 
@@ -424,6 +427,7 @@ internal static class PhysicalInteraction
         float dt = Time.deltaTime;
         float now = Time.time;
 
+        tickFrame = Time.frameCount;
         bool wheelAtStart = c.data.usingBackpackWheel;
         TrackHeldItem(c, now);
         DropPosedBookJoin(c);
@@ -482,6 +486,28 @@ internal static class PhysicalInteraction
         MouthUse.Arrive(Physical.HeldGestures.RestPoint(left));
     }
 
+    /// <summary>
+    /// Picks the holding hand of an item that came since <see cref="Tick"/> last ran, for the physics ticks that run before
+    /// this frame's. The equip attaches the item on its fourth tick (CharacterItems.cs:610-637): in a frame past
+    /// 50 ms all four came first, with the arms posed for the last item's hand, and the new item was welded to that one and
+    /// flew across (#351). True when it was picked here.
+    /// </summary>
+    internal static bool PickArrived(Character c)
+    {
+        // Only between two Ticks: the one that asked for the item has finished with its hands, and nobody picks while
+        // Tick does not run (the feature off, or VR).
+        if (
+            !Time.inFixedTimeStep
+            || Time.frameCount - tickFrame != 1
+            || c != Character.localCharacter
+            || c.data.currentItem == null
+            || ReferenceEquals(c.data.currentItem, lastItem)
+        )
+            return false;
+        TrackHeldItem(c, Time.time);
+        return true;
+    }
+
     private static void TrackHeldItem(Character c, float now)
     {
         // By reference: a held item PhotonNetwork.Destroy'd (eaten, used up) is Unity-equal to null, so `==` never
@@ -517,7 +543,7 @@ internal static class PhysicalInteraction
             // grabbed: a pack carry sends anything but the pack to the free hand.
             if ((object)grabItem != null && SameInstance(grabItem, item))
                 grabLeft = arrive;
-            // Here, not in HeldGestures.Tick: that ran earlier this frame, with the hand the last item was in (#147).
+            // Here, not in HeldGestures.Tick: that may have run already, with the hand the last item was in (#147).
             ItemArrived(LocalHold.ItemInLeftHand);
             var into = LocalHold.ItemInLeftHand ? LeftHand : RightHand;
             bool grabbed = into.Target is Item wanted && SameInstance(wanted, item);
