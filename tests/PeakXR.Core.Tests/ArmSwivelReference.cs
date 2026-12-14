@@ -1,7 +1,8 @@
 namespace PeakXR.Core.Tests;
 
 /// <summary><see cref="ArmSwivel.Target"/> as it stood before its inner loop was rewritten for speed (#6), kept word
-/// for word: the rewrite must return the same bits.</summary>
+/// for word but for the weights of an arm out to the side (#199), which <c>sideWeights</c> leaves out: the rewrite must
+/// return the same bits, and any other arm the bits it had before those weights.</summary>
 static class ArmSwivelReference
 {
     const int Candidates = ArmSwivel.Candidates;
@@ -30,7 +31,8 @@ static class ArmSwivelReference
         int count,
         float margin,
         Vector3 current,
-        out float sideGap
+        out float sideGap,
+        bool sideWeights = true
     )
     {
         sideGap = 0f;
@@ -54,6 +56,8 @@ static class ArmSwivelReference
             e1 = Square(forward, u);
         e1 = Vector3.Normalize(e1);
         var e2 = Vector3.Cross(u, e1);
+        float aside = sideWeights ? ArmSwivel.Aside(side * Vector3.Dot(u, right)) : 0f;
+        float wHold = WHold + (ArmSwivel.WHoldAside - WHold) * aside;
 
         ElbowAt(shoulder, hand, upper, fore, Vector3.Zero, out float h);
         bool wrist = wristLine.LengthSquared() > 1e-8f;
@@ -65,8 +69,10 @@ static class ArmSwivelReference
             float theta = k * (2f * MathF.PI / Candidates);
             var dir = MathF.Cos(theta) * e1 + MathF.Sin(theta) * e2;
             float c = WBody * pl * (1f - Vector3.Dot(dir, pHat));
+            float past = MathF.Max(0f, ArmSwivel.AsideFree - Vector3.Dot(dir, pHat));
+            c += ArmSwivel.WAside * pl * aside * past * past;
             if (hold)
-                c += WHold * (1f - Vector3.Dot(dir, current));
+                c += wHold * (1f - Vector3.Dot(dir, current));
             if (h >= MinCircle)
             {
                 var elbow = ElbowAt(shoulder, hand, upper, fore, dir, out _);

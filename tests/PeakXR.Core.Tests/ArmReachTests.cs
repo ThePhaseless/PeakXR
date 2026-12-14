@@ -302,6 +302,56 @@ public class ArmReachTests
         Assert.Equal(1f, ArmReach.DrawnStretch(0.5f, float.NaN, Avatar, 1f));
     }
 
+    /// <summary>The elbow's bend on the scout's bones drawn <paramref name="longer"/>, degrees (0 straight).</summary>
+    static float Bend(float chord, float longer)
+    {
+        const float Upper = 0.394f;
+        const float Fore = Avatar - Upper;
+        float d = chord / longer * Avatar;
+        float cos = (d * d - Upper * Upper - Fore * Fore) / (2f * Upper * Fore);
+        return MathF.Acos(Math.Clamp(cos, -1f, 1f)) * 180f / MathF.PI;
+    }
+
+    [Fact]
+    public void HeldBones_KeepAnEmptyHandsBend_OnAnArmTooShortForItsItem()
+    {
+        // vr.501 at the self-test's home scale: the item 0.621-0.655 m off the shoulder, the arm 0.605 m.
+        foreach (float stretch in new[] { 1f, 0.621f / Avatar, 0.655f / Avatar })
+        {
+            Assert.InRange(Bend(1f, ArmReach.HeldBones(1f, stretch)), 25f, 35f);
+            // The longer bones are 3 percent: 1.2 cm on the upper arm, 0.6 cm on the forearm.
+            Assert.InRange(ArmReach.HeldBones(1f, stretch), 1f, 1.032f);
+        }
+    }
+
+    [Fact]
+    public void HeldBones_AreTheGamesOwn_OnABentArmAndAtFullStretch()
+    {
+        foreach (float chord in new[] { 0f, 0.5f, ArmReach.HeldKnee, float.NaN })
+            TestUtil.Near(1f, ArmReach.HeldBones(chord, 1f));
+        TestUtil.Near(1f, ArmReach.HeldBones(1f, ArmReach.MaxDrawnStretch));
+    }
+
+    /// <summary>No jump of the elbow: the bend opens steadily as the hand goes out, and over the far reach too.</summary>
+    [Fact]
+    public void HeldBones_OpenTheElbowSteadily()
+    {
+        float last = Bend(0.9f, 1f);
+        for (float chord = 0.9f; chord <= 1f; chord += 0.001f)
+        {
+            float bend = Bend(chord, ArmReach.HeldBones(chord, 1f));
+            Assert.InRange(bend, last - 1f, last + 0.01f);
+            last = bend;
+        }
+        float bones = ArmReach.HeldBones(1f, 1f);
+        for (float stretch = 1f; stretch <= ArmReach.MaxDrawnStretch; stretch += 0.005f)
+        {
+            float next = ArmReach.HeldBones(1f, stretch);
+            Assert.InRange(next, bones - 0.001f, bones);
+            bones = next;
+        }
+    }
+
     [Fact]
     public void GhostReach_NeverInsideTheDrawnReach()
     {

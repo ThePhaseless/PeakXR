@@ -342,7 +342,6 @@ internal sealed partial class SelfTestRunner
             quietAt = float.NaN;
 
         // Readouts, not judged (#289): which arm stage holds a hand off through the step and after it.
-        var frame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
         bool armL = DrawnArm(c, true, out var upperL, out var foreL, out var wristL);
         bool armR = DrawnArm(c, false, out var upperR, out var foreR, out var wristR);
         c.refs.ragdoll.partDict.TryGetValue(BodypartType.Hip, out var hip);
@@ -387,7 +386,7 @@ internal sealed partial class SelfTestRunner
             );
         // A hand's slide from the first push's frame, out of its controller's frame into the body's axes.
         Vector3 SlideAxes(Transform hand, bool h, Vector3 start) =>
-            frame.InverseTransformDirection(hand.rotation * (InHand(hand, h) - start));
+            Quaternion.Inverse(TickFacing(c)) * (hand.rotation * (InHand(hand, h) - start));
         void Trace(string phase)
         {
             var main = left ? SlideAxes(handL, true, startL) : SlideAxes(handR, false, startR);
@@ -404,10 +403,11 @@ internal sealed partial class SelfTestRunner
             float hipY = hip != null ? hip.transform.position.y : float.NaN;
             var shoulders =
                 upperL != null && upperR != null && hip != null
-                    ? frame.InverseTransformDirection(
-                        0.5f * (upperL.transform.position + upperR.transform.position)
+                    ? Quaternion.Inverse(TickFacing(c))
+                        * (
+                            0.5f * (upperL.transform.position + upperR.transform.position)
                             - hip.transform.position
-                    )
+                        )
                     : Vector3.zero;
             Plugin.Log.LogInfo(
                 F(

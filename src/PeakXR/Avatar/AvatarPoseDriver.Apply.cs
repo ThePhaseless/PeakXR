@@ -1254,6 +1254,7 @@ public partial class AvatarPoseDriver
             ArmSwivel.Step(ref current, target, h - s, ArmSwivel.MaxSwivelRate * tickDt);
             data.hint.position = ((s + h) * 0.5f + current * ArmMath.HintDistance).U();
             swivel = bodyFrame.InverseTransformDirection(current.U()).N();
+            swivelFrame = bodyFrame.rotation;
             data.hintWeight = Mathf.Lerp(left ? hintWeightL : hintWeightR, 1f, w);
         }
         else
@@ -1276,17 +1277,24 @@ public partial class AvatarPoseDriver
     /// <summary><see cref="Deflection"/> as the world offset it moved the hand's IK target by.</summary>
     internal Vector3 DeflectionShift(bool left) => left ? deflectL : deflectR;
 
-    /// <summary>The world direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the
-    /// driver's swivel); false while the hint is off or not yet set.</summary>
-    internal bool SwivelDirection(bool left, out Vector3 dir)
+    /// <summary>The direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the driver's
+    /// swivel), in the axes the body has inside the physics tick; false while the hint is off or not yet set.</summary>
+    internal bool SwivelInBody(bool left, out Vector3 dir)
     {
         var swivel = left ? swivelL : swivelR;
-        dir = default;
-        if (bodyFrame == null || swivel.LengthSquared() < 1e-8f)
-            return false;
-        dir = bodyFrame.TransformDirection(swivel.U());
-        return true;
+        dir = swivel.U();
+        return swivel.LengthSquared() >= 1e-8f;
     }
+
+    /// <summary>Where the <paramref name="left"/> elbow's hint points in the world, between ticks too: as the last tick
+    /// had it, which is how the ragdoll is drawn. Zero without one. For the local player's drawn arm
+    /// (<see cref="DrawnHands"/>).</summary>
+    internal Vector3 SwivelInWorld(bool left) =>
+        SwivelInBody(left, out var dir) ? swivelFrame * dir : Vector3.zero;
+
+    /// <summary><see cref="bodyFrame"/>'s turn at the last tick that set a swivel: it faces the world between ticks
+    /// (#376).</summary>
+    private Quaternion swivelFrame = Quaternion.identity;
 
     /// <summary>The wrist bone pose a tracked hand asks for, in physics (world) space; false when the hand is not
     /// tracked. The self-test compares it with where the ragdoll hand really is.</summary>

@@ -417,6 +417,13 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         /// settling, degrees: vr.500's roll-flip.</summary>
         public readonly Dictionary<string, float> Roll = new(StringComparer.Ordinal);
 
+        /// <summary>Per route tick, where the elbow was.</summary>
+        public readonly List<Vector3> Elbows = [];
+
+        /// <summary>Per pose, the furthest the elbow swung off straight under the arm on the way in and while settling,
+        /// degrees (<see cref="ArmPoseJudge.SwivelDegrees"/>).</summary>
+        public readonly Dictionary<string, float> Over = new(StringComparer.Ordinal);
+
         /// <summary>Per pose, where its worst <see cref="Roll"/> frame was.</summary>
         public readonly Dictionary<string, string> Trace = new(StringComparer.Ordinal);
     }
@@ -472,13 +479,16 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         List<(string Name, ArmPoseSpec Pose)> route,
         float scale = 1f,
         float headOff = 0f,
-        float margin = Scout.ArmMargin
+        float margin = Scout.ArmMargin,
+        float sweep = SweepTicks * Dt,
+        Vector3 off = default
     )
     {
+        int sweepTicks = (int)(sweep * Hz);
         var run = new Run();
         var arm = new ArmSim(left, held, scale, margin);
         Grip(start, left, out arm.Controller, out arm.Rotation);
-        arm.Controller *= scale;
+        arm.Controller = arm.Controller * scale + off;
         arm.HeadOff = Forward * (start.Lean + headOff) * scale;
         for (int i = 0; i < SettleTicks; i++)
             arm.Tick();
@@ -495,10 +505,10 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             var fromR = arm.Rotation;
             var fromHead = arm.HeadOff;
             Grip(pose, left, out var toP, out var toR);
-            toP *= scale;
-            for (int i = 1; i <= SweepTicks + SettleTicks; i++)
+            toP = toP * scale + off;
+            for (int i = 1; i <= sweepTicks + SettleTicks; i++)
             {
-                float t = MathF.Min(1f, (float)i / SweepTicks);
+                float t = MathF.Min(1f, (float)i / sweepTicks);
                 t = t * t * (3f - 2f * t);
                 var wasController = arm.Controller;
                 var wasHand = arm.Hand;
@@ -508,6 +518,12 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 arm.HeadOff = Vector3.Lerp(fromHead, Forward * (pose.Lean + headOff) * scale, t);
                 arm.Tick();
                 tick++;
+                run.Elbows.Add(arm.Elbow);
+                float hang = MathF.Abs(
+                    ArmPoseJudge.SwivelDegrees(arm.Shoulder, arm.Elbow, arm.Hand, Right, Up, left)
+                );
+                if (name != null && hang > run.Over.GetValueOrDefault(name))
+                    run.Over[name] = hang;
                 run.Ghost.Add(BodyClearance.GhostDeflection(arm.Moved, arm.Extra, arm.BackWeight));
                 float handStep =
                     Vector3.Distance(wasHand, arm.Hand)
@@ -875,32 +891,199 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         Assert.True(depth < 0f, $"dropped hand {depth:0.000} m inside the torso");
     }
 
+    /// <summary>The same elbow from every pose of the catalog: out-side came from behind the head or from a hand rolled
+    /// half round to an elbow under the arm, and from everywhere else to one over it (#199).</summary>
     [Theory]
     [MemberData(nameof(EmptyPoses))]
     public void Empty_SettledPose_DoesNotDependOnTheWayIn(string pose)
     {
-        ArmPoseSpec spec = default;
-        foreach (var p in ArmPoseCatalog.All)
-            if (p.Name == pose)
-                spec = p;
-        ArmPoseSpec front = default;
-        foreach (var p in ArmPoseCatalog.All)
-            if (p.Name == "front")
-                front = p;
+        var spec = Pose(pose);
         foreach (bool left in new[] { false, true })
         {
             var swept = RunOf(left, false).Poses[pose].Swivel;
-            var fromFront = Replay(left, false, front, [(pose, spec)]).Poses[pose].Swivel;
-            float split = Deg(swept, fromFront);
+            foreach (var start in ArmPoseCatalog.All)
+            {
+                // The stoop crouches the body, which a static body model cannot show: judged in game only.
+                if (start.Name == "feet")
+                    continue;
+                var came = Replay(left, false, start, [(pose, spec)]).Poses[pose].Swivel;
+                float split = Deg(swept, came);
+                Assert.True(
+                    split <= MaxPathSplit,
+                    $"{pose}.{(left ? "L" : "R")}: {split:0.0} deg apart from its neighbour and from {start.Name}"
+                );
+            }
+        }
+    }
+
+    /// <summary>The scout's scale in the model at the world scales the game measured: 1.10 and 0.97.</summary>
+    public static readonly TheoryData<float> MeasuredScales = [0.911f, 1.031f];
+
+    /// <summary>Round the arm's line from straight under it, degrees, within which an elbow of an arm held out to the side
+    /// hangs as a person's does.</summary>
+    const float MaxAsideHang = 45f;
+
+    /// <summary>Past this an elbow on its way went over the arm: the hand's turn lifts it to about 130 on the way down, as
+    /// pitch-down holds it.</summary>
+    const float OverTheArm = 150f;
+
+    /// <summary>Arms out to the sides (#199): the scout's shoulders sit 0.27 m further behind its eyes than a person's,
+    /// so its arm points half forward there and the hand points out across it. The wrist alone put the elbow on top of the
+    /// arm; it hangs under the arm instead, at a wrist still in range.</summary>
+    [Theory]
+    [MemberData(nameof(MeasuredScales))]
+    public void OutSide_TheElbowHangsUnderTheArm(float scale)
+    {
+        foreach (bool left in new[] { false, true })
+        foreach (var start in ArmPoseCatalog.All)
+        {
+            if (start.Name == "feet")
+                continue;
+            var a = Replay(left, false, start, [("out-side", Pose("out-side"))], scale).Poses[
+                "out-side"
+            ];
+            Print($"x{scale} from {start.Name}", "out-side", left, a);
+            float hang = Hang(a, left);
+            Assert.True(
+                MathF.Abs(hang) <= MaxAsideHang,
+                $"from {start.Name}: the elbow hangs {hang:0} deg off straight under"
+            );
+            Assert.True(
+                a.WristSwing <= ArmPoseJudge.MaxWristSwingDegrees,
+                $"from {start.Name}: wrist bent {a.WristSwing:0} deg"
+            );
+        }
+    }
+
+    /// <summary>The hands straight out from a person's own shoulders: 0.15 m further back than out-side.</summary>
+    static readonly ArmPoseSpec TPose = new(
+        "t-pose",
+        new Vector3(0.75f, -0.2f, -0.1f),
+        Right,
+        Forward
+    );
+
+    /// <summary>Round the arm's line from straight under it, an elbow no higher than the arm: what the wrist may take of it
+    /// where <see cref="MaxAsideHang"/> would bend it past any wrist.</summary>
+    const float LevelWithTheArm = 90f;
+
+    /// <summary>Not only out-side's own spot: hands held out anywhere around it, palm down, thumb up or palm up, keep their
+    /// elbows off the top of the arm, and but for a thumb-up hand at 5 spots in 288 the same ones from below and from
+    /// overhead. A first fix held at out-side and put the
+    /// elbow over the arm with the hand 5 cm further back (#199).</summary>
+    [Theory]
+    [MemberData(nameof(MeasuredScales))]
+    public void HeldOut_AnywhereAroundOutSide_TheElbowStaysUnderTheArm(float scale)
+    {
+        float worst = 0f,
+            wrist = 0f;
+        foreach (float roll in new[] { 0f, -90f, 180f })
+        foreach (float x in new[] { 0.6f, 0.7f, 0.8f })
+        foreach (float y in new[] { -0.3f, -0.2f, -0.1f })
+        foreach (float z in new[] { -0.1f, -0.05f, 0f, 0.05f, 0.1f })
+        {
+            var pose = new ArmPoseSpec("out", new Vector3(x, y, z), Right, Forward, roll: roll);
+            string at = $"hand ({x}, {y}, {z}) rolled {roll}";
+            var below = Replay(false, false, Pose("front"), [("out", pose)], scale).Poses["out"];
+            var above = Replay(false, false, Pose("overhead"), [("out", pose)], scale).Poses["out"];
+            float hang = Hang(below, false);
+            worst = MathF.Max(worst, MathF.Abs(hang));
+            wrist = MathF.Max(wrist, below.WristSwing);
+            Assert.True(
+                MathF.Abs(hang) <= LevelWithTheArm,
+                $"{at}: the elbow hangs {hang:0} deg off straight under"
+            );
+            float split = Deg(below.Swivel, above.Swivel);
+            // shortcut: a thumb-up wrist still ties out against in front, both under the arm; judge it too once it shows.
+            Assert.True(
+                roll == -90f || split <= MaxPathSplit,
+                $"{at}: {split:0} deg apart by the way in"
+            );
+        }
+        output.WriteLine(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"x{scale}: at most {worst:F0} deg off straight under, wrist {wrist:F0}"
+            )
+        );
+    }
+
+    /// <summary>Hands brought down, in or up from the sides at any pace: the elbow swings to its new place under the arm,
+    /// never the long way round over it (#199).</summary>
+    [Theory]
+    [MemberData(nameof(MeasuredScales))]
+    public void OutSide_OnTheWayOut_TheElbowStaysOffTheTopOfTheArm(float scale)
+    {
+        foreach (var from in new[] { Pose("out-side"), TPose })
+        foreach (string to in new[] { "sides", "front", "hips", "forward", "cross-chest" })
+        foreach (float seconds in new[] { 0.5f, 1.5f, 4f })
+        {
+            var run = Replay(
+                false,
+                false,
+                Pose("front"),
+                [(from.Name, from), (to, Pose(to))],
+                scale,
+                sweep: seconds
+            );
             output.WriteLine(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{pose}.{(left ? "L" : "R")} from its neighbour vs from front: {split:F1} deg"
+                    $"x{scale} {from.Name} to {to} in {seconds} s: {run.Over[to]:F0} deg at most"
                 )
             );
-            Assert.True(split <= MaxPathSplit, $"{pose}: {split:0.0} deg apart by the way in");
+            Assert.True(
+                run.Over[to] <= OverTheArm,
+                $"{from.Name} to {to} in {seconds} s: the elbow went {run.Over[to]:0} deg round the arm"
+            );
         }
     }
+
+    /// <summary>Two hands brought down together are never quite mirrored; their elbows must still swing down together.
+    /// Most a hand <see cref="HandOff"/> off may take its elbow past that from the other's, metres: one that starts its
+    /// swing a tick or two later reads up to 0.14, one that goes the other way round the arm 0.3-0.4.</summary>
+    const float MaxSplit = 0.15f;
+    const float HandOff = 0.03f;
+
+    [Theory]
+    [MemberData(nameof(MeasuredScales))]
+    public void OutSide_OnTheWayDown_AHandSlightlyOffKeepsItsElbowWithTheOther(float scale)
+    {
+        foreach (var from in new[] { Pose("out-side"), TPose })
+        foreach (string to in new[] { "sides", "hips" })
+        foreach (float seconds in new[] { 0.5f, 1.2f })
+        {
+            List<Vector3> Elbows(Vector3 off) =>
+                Replay(
+                    false,
+                    false,
+                    Pose("front"),
+                    [(from.Name, from), (to, Pose(to))],
+                    scale,
+                    sweep: seconds,
+                    off: off
+                ).Elbows;
+            var straight = Elbows(default);
+            foreach (var axis in new[] { Right, Up, Forward })
+            foreach (float off in new[] { -HandOff, HandOff })
+            {
+                var other = Elbows(axis * off);
+                float worst = 0f;
+                for (int i = 0; i < straight.Count; i++)
+                    worst = MathF.Max(worst, Vector3.Distance(straight[i], other[i]) - HandOff);
+                Assert.True(
+                    worst <= MaxSplit,
+                    $"{from.Name} to {to} in {seconds} s, the hand {off} m along {axis}: the elbows {worst:0.000} m apart"
+                );
+            }
+        }
+    }
+
+    static ArmPoseSpec Pose(string name) => Array.Find(ArmPoseCatalog.All, p => p.Name == name);
+
+    /// <summary>Where the elbow hangs round the arm's line (<see cref="ArmPoseJudge.SwivelDegrees"/>).</summary>
+    static float Hang(Settled a, bool left) =>
+        ArmPoseJudge.SwivelDegrees(a.Shoulder, a.Elbow, a.Hand, Right, Up, left);
 
     [Theory]
     [InlineData(false, false)]

@@ -967,10 +967,8 @@ internal sealed partial class SelfTestRunner
         float handTurn =
             ctrl != null ? Quaternion.Angle(tip.rotation, ctrl.rotation * lr) : float.NaN;
         var shoulder = DrawnHands.DrawnBone(upper.transform).position;
-        var bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
-        var elbowOff = bodyFrame.InverseTransformDirection(
-            elbow.position - (shoulder + tip.position) * 0.5f
-        );
+        var elbowOff =
+            Quaternion.Inverse(TickFacing(c)) * (elbow.position - (shoulder + tip.position) * 0.5f);
 
         // Levitation: the drawn fist off the drawn item, against the game's own fist: where the controller's origin
         // sits in the game's right hold, Hand_R on the hand bone, before any front or barrel turn. The game's preview
@@ -987,19 +985,22 @@ internal sealed partial class SelfTestRunner
         r.HandOff = Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left));
 
         // The forearm's centre line, elbow toward the wrist, against the item; for the right hand also with that arm,
-        // as it lies against its hand bone now, in the game's own hold (the bone on Hand_R, unturned).
+        // as it lies against its hand bone now but without the bend PeakXR draws it with (DrawnHands.Bend), in the game's
+        // own hold (the bone on Hand_R, unturned).
         float radius = ForearmRadius(fore);
         var gripR = info.GripRight;
         var gripRot =
             gripR != null ? Quaternion.Inverse(t.rotation) * gripR.rotation : Quaternion.identity;
         var boneInv = Quaternion.Inverse(tip.rotation);
+        var unbentArm = DrawnHands.UnbentElbow(left, elbow.position) - tip.position;
         float clear = float.PositiveInfinity,
             gameClear = float.PositiveInfinity,
             colliderClear = float.PositiveInfinity;
         for (int i = 0; i <= 8; i++)
         {
             // The game hold's offset is the drawn one (v): DrawnGap maps it to game size itself.
-            var v = Vector3.Lerp(elbow.position, tip.position, SweepForearmShare * i / 8f);
+            float along = SweepForearmShare * i / 8f;
+            var v = Vector3.Lerp(elbow.position, tip.position, along);
             var p = HeldItemScale.FromVisual(item, v);
             clear = Mathf.Min(clear, SurfaceGap(p, out _) * s);
             colliderClear = Mathf.Min(colliderClear, ItemSolidGap(item, p, out _) * s);
@@ -1007,7 +1008,7 @@ internal sealed partial class SelfTestRunner
                 gameClear = Mathf.Min(
                     gameClear,
                     DrawnGap(
-                        gripR.localPosition + gripRot * (boneInv * (v - tip.position)),
+                        gripR.localPosition + gripRot * (boneInv * (unbentArm * (1f - along))),
                         pivotR,
                         s
                     )

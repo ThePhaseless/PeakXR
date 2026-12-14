@@ -95,6 +95,32 @@ public static class ArmReach
         return 1f + (k - 1f) * MathF.Min(weight, 1f);
     }
 
+    /// <summary>Share of its two bones a holding arm is drawn at before they are drawn longer (<see cref="HeldBones"/>):
+    /// as far under <see cref="BentReach"/> as that is under the straight arm, which eases one into the other.</summary>
+    public const float HeldKnee = 2f * BentReach - 1f;
+
+    /// <summary>Stretch (<see cref="DrawnStretch"/>) from which a holding arm's longer bones fade out, back to a straight
+    /// arm at <see cref="MaxDrawnStretch"/>: a hand that far out is a person's straight arm too.</summary>
+    public const float HeldFar = 1.2f;
+
+    /// <summary>
+    /// Factor the drawn bones of an arm that holds an item are lengthened by, the hand staying where it is, so the elbow
+    /// keeps the bend an empty hand's has. The item sits on its controller, which the scout's arm is mostly a few
+    /// centimetres too short for (0.62-0.66 m against 0.605, #199), so that arm was drawn straight from any hold in front
+    /// of the body. <paramref name="chord"/> is the shoulder to hand distance over the two bones (1 straight): nothing up
+    /// to <see cref="HeldKnee"/>, then easing to 1 / <see cref="BentReach"/>, 3 percent, on a straight arm;
+    /// <paramref name="stretch"/> is the arm's <see cref="DrawnStretch"/>.
+    /// </summary>
+    public static float HeldBones(float chord, float stretch)
+    {
+        float t = (MathF.Min(chord, 1f) - HeldKnee) / (1f - HeldKnee);
+        if (!(t > 0f))
+            return 1f;
+        float bent = HeldKnee + (1f - HeldKnee) * (t - 0.5f * t * t);
+        float far = Math.Clamp((stretch - HeldFar) / (MaxDrawnStretch - HeldFar), 0f, 1f);
+        return 1f + (MathF.Min(chord, 1f) / bent - 1f) * (1f - far);
+    }
+
     /// <summary>Most the drawn hand moves off its stretched arm's line onto its target, metres: the stretch keeps the
     /// ragdoll arm's direction, which a free carry can point away from the item it holds (#23).</summary>
     public const float MaxDrawnNudge = 0.08f;

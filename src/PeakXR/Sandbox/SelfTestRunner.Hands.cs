@@ -56,6 +56,8 @@ internal sealed partial class SelfTestRunner
             60f + SweepPerItem * SandboxActions.Items.Count,
             HoldSweepStep()
         );
+        // Restoring: it holds the head, and turns the arm-swing sprint on and the gesture emotes off.
+        yield return Restoring("vr.655-elbow-moves", 90f, ElbowMovesStep());
         // Restoring: the step builds a test prop, which must go after it.
         yield return Restoring("vr.509-free-item-prop", 120f, FreeItemPropStep());
         // Restoring: vr.610 fills the pockets and vr.613 starts a friend feed, which go after each step.

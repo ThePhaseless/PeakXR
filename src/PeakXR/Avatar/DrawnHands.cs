@@ -52,6 +52,16 @@ internal sealed class DrawnHands : MonoBehaviour
         /// <summary>How far the drawn hand is still left off that target (0 for an empty hand).</summary>
         public float Miss;
 
+        /// <summary>This frame's arm reaches for an item it holds alone (<see cref="Stretch"/>).</summary>
+        public bool Holding;
+
+        /// <summary>How much of a holding arm's bend (Core <see cref="ArmReach.HeldBones"/>) is drawn, 0 to 1, eased over
+        /// a grab, a release and the second hand's grip.</summary>
+        public float Bent;
+
+        /// <summary>The drawn elbow before that bend, world.</summary>
+        public Vector3 Unbent;
+
         public Side(bool left) => Left = left;
     }
 
@@ -165,6 +175,11 @@ internal sealed class DrawnHands : MonoBehaviour
     /// silently.</summary>
     public static float Miss(Character owner, bool isLeft) => SideOf(owner, isLeft)?.Miss ?? 0f;
 
+    /// <summary>Self-test (vr.504): where the local <paramref name="isLeft"/> elbow would be drawn without a holding
+    /// arm's bend, <paramref name="drawn"/> while the hands are not drawn.</summary>
+    internal static Vector3 UnbentElbow(bool isLeft, Vector3 drawn) =>
+        local != null && local.swapped ? (isLeft ? local.left : local.right).Unbent : drawn;
+
     private static Side SideOf(Character owner, bool isLeft) =>
         local != null && local.swapped && ReferenceEquals(owner, local.character)
             ? (isLeft ? local.left : local.right)
@@ -197,7 +212,7 @@ internal sealed class DrawnHands : MonoBehaviour
     /// ragdoll has it), and the rest of the way onto it (<see cref="Side.Nudge"/>).</summary>
     private float Stretch(Side side)
     {
-        side.Aims = false;
+        side.Aims = side.Holding = false;
         side.Nudge = Vector3.zero;
         side.Miss = 0f;
         if (driver == null || !driver.HasFreshPose || driver.ArmsSuspended)
@@ -245,12 +260,14 @@ internal sealed class DrawnHands : MonoBehaviour
             side.Miss = miss;
         }
         side.Aims = true;
+        side.Holding = held;
         return k;
     }
 
     /// <summary>Poses one arm's proxies: the hand <paramref name="s"/> times smaller about its grip, the arm
-    /// <paramref name="k"/> times longer about its shoulder.</summary>
-    private static void Pose(Side side, float s, float k)
+    /// <paramref name="k"/> times longer about its shoulder, and bent at the elbow while it holds an item alone
+    /// (<see cref="Bend"/>).</summary>
+    private void Pose(Side side, float s, float k)
     {
         side.Rig.ControllerToBone(out var lp, out var lr);
         var hand = side.Hand;
@@ -266,17 +283,66 @@ internal sealed class DrawnHands : MonoBehaviour
         // The forearm runs from its (stretched) elbow to the drawn wrist, as thin as the hand is scaled.
         var elbow = shoulder + (side.Fore.position - shoulder) * k;
         var from = hand.position - side.Fore.position;
-        var to = side.HandProxy.position - elbow;
+        side.Unbent = elbow;
+        var bent = Bend(side, shoulder, elbow, side.HandProxy.position, k);
+        var to = side.HandProxy.position - bent;
         float length = from.sqrMagnitude > 1e-8f ? to.magnitude / from.magnitude : 1f;
         side.ForeProxy.SetPositionAndRotation(
-            elbow,
+            bent,
             Quaternion.FromToRotation(from, to) * side.Fore.rotation
         );
         // Scout arm bones run along their +Y (Hand_R sits at (0, 0.637, 0) under Elbow_R in the prefab).
         side.ForeProxy.localScale = Vector3.Scale(side.Fore.lossyScale, new Vector3(s, length, s));
         float u = HandScale.UpperArm(s);
-        side.UpperProxy.SetPositionAndRotation(shoulder, side.Upper.rotation);
-        side.UpperProxy.localScale = Vector3.Scale(side.Upper.lossyScale, new Vector3(u, k, u));
+        var was = elbow - shoulder;
+        var now = bent - shoulder;
+        side.UpperProxy.SetPositionAndRotation(
+            shoulder,
+            Quaternion.FromToRotation(was, now) * side.Upper.rotation
+        );
+        float along = was.sqrMagnitude > 1e-8f ? k * now.magnitude / was.magnitude : k;
+        side.UpperProxy.localScale = Vector3.Scale(side.Upper.lossyScale, new Vector3(u, along, u));
+    }
+
+    /// <summary>
+    /// Where the elbow is drawn on an arm that holds an item alone: bent as an empty hand's, on bones up to 3 percent
+    /// longer (Core <see cref="ArmReach.HeldBones"/>), with the shoulder and the hand where they were (#199). To the side
+    /// the ragdoll's elbow still points to, and to the driver's choice (<see cref="AvatarPoseDriver.SwivelInWorld"/>) as the
+    /// arm straightens and has none. A friend's copy draws its ragdoll arm, straight.
+    /// </summary>
+    private Vector3 Bend(Side side, Vector3 shoulder, Vector3 elbow, Vector3 wrist, float k)
+    {
+        side.Bent = Mathf.MoveTowards(
+            side.Bent,
+            side.Holding ? 1f : 0f,
+            Time.deltaTime / ArmReach.FadeSeconds
+        );
+        // No bend without the driver's side for it (ArmIK off): a straight arm's own is millimetres of noise.
+        var swivel = driver.SwivelInWorld(side.Left);
+        if (side.Bent <= 0f || swivel == Vector3.zero)
+            return elbow;
+        float upper = Vector3.Distance(shoulder, elbow);
+        float fore = Vector3.Distance(elbow, wrist);
+        float longer =
+            (ArmReach.HeldBones(Vector3.Distance(shoulder, wrist) / (upper + fore), k) - 1f)
+            * side.Bent;
+        if (!(longer > 0f))
+            return elbow;
+        var line = wrist - shoulder;
+        // Metres off the line against the share of the longer bones: the ragdoll's elbow decides until it nears the line.
+        var dir = Vector3.ProjectOnPlane(elbow - shoulder + swivel * longer, line);
+        if (dir.sqrMagnitude < 1e-10f)
+            return elbow;
+        return ArmSwivel
+            .ElbowAt(
+                shoulder.N(),
+                wrist.N(),
+                upper * (1f + longer),
+                fore * (1f + longer),
+                dir.normalized.N(),
+                out _
+            )
+            .U();
     }
 
     private static void Place(Transform proxy, Transform real, Vector3 grip, Vector3 shift, float s)

@@ -35,6 +35,8 @@ Hands and arms:
 - A friend's outstretched arm no longer disappears at the edge of your view. (#363)
 - Reaching behind your back or hip, your hand no longer gets stuck on your own chest or legs, and friends no longer see your wrist wind a full turn. (#362, #289, #351)
 - Your arm no longer stays folded the wrong way when you move a hand quickly past your shoulder. (#289)
+- With your arms held out to the sides, your elbows hang under your arms. They used to end up on top. (#199)
+- The arm that holds an item in front of you keeps a natural bend at the elbow. You used to see it locked straight. (#199)
 - A held torch no longer stays behind in the air when you stoop. (#193)
 - A held item pushed against a wall or a thin prop no longer slips through, gets stuck or shoots off. (#295)
 - A stutter during a teleport no longer leaves an arm folded behind your back. (#297)

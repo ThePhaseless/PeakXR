@@ -8,7 +8,8 @@ namespace PeakXR.Core;
 /// in the body (<see cref="ArmMath.ElbowHint"/>) is right in front and at the sides but lies along the arm behind the
 /// back and overhead, where it put the forearm through the belly and along the face (#199). Here 24 swivels are
 /// scored on the body's preference, the wrist's strain against the hand's straight-wrist line, clearance of the body's
-/// shapes and a small bonus for staying put; the best is refined and followed at <see cref="MaxSwivelRate"/>
+/// shapes and a small bonus for staying put, an arm out to the side kept nearer the body's preference
+/// (<see cref="WAside"/>); the best is refined and followed at <see cref="MaxSwivelRate"/>
 /// (<see cref="Step"/>), so a near-tie between two sides turns the elbow round instead of flipping it.
 /// </summary>
 public static class ArmSwivel
@@ -47,6 +48,29 @@ public static class ArmSwivel
     /// <summary>Bonus for the last tick's swivel (cost for turning it a half turn away is twice this): a near-tie
     /// does not dither between two sides.</summary>
     public const float WHold = 0.3f;
+
+    /// <summary>How far the arm points to its own side (the sine of its angle off the body's fore-and-aft plane) where an
+    /// arm starts to count as held out to the side, and where it does (<see cref="Aside"/>). In game out-side reads
+    /// 0.57-0.69 and no other pose of the sweep over 0.31 (behind-head), so only that arm is changed.</summary>
+    public const float AsideFrom = 0.34f;
+
+    /// <inheritdoc cref="AsideFrom"/>
+    public const float AsideFull = 0.38f;
+
+    /// <summary>Weight that keeps the elbow of an arm out to the side by the body's preference (under the arm, a little
+    /// out and back), per square of the cosine past <see cref="AsideFree"/>. The scout's shoulders sit 0.27 m further
+    /// behind its eyes than a person's, so its arm comes to a hand straight out from half behind it and the wrist bends
+    /// most just where the elbow belongs: the strain alone left one elbow over the arm and one in front of it in a near
+    /// tie, and the way in picked (#199).</summary>
+    public const float WAside = 8f;
+
+    /// <summary>Cosine of the swivel off the body's preference that costs nothing more (41 degrees): within it the wrist
+    /// still has its say.</summary>
+    public const float AsideFree = 0.75f;
+
+    /// <summary><see cref="WHold"/> for an arm out to the side: enough for a trembling hand not to turn the elbow, not to
+    /// hold it on the wrong side of the arm as the hand comes down.</summary>
+    public const float WHoldAside = 0.02f;
 
     /// <summary>Fastest the elbow swivels about the arm, radians per second (360 degrees/s): 7.2 degrees per 50 Hz
     /// tick, about 28 per frame at the virtual headset's 13 fps, under <see cref="ArmPoseJudge.MaxFlipDegrees"/>.</summary>
@@ -128,6 +152,9 @@ public static class ArmSwivel
             e1 = Square(forward, u);
         e1 = Vector3.Normalize(e1);
         var e2 = Vector3.Cross(u, e1);
+        float aside = Aside(side * Vector3.Dot(u, right));
+        float wHold = WHold + (WHoldAside - WHold) * aside;
+        float wAside = WAside * pl * aside;
 
         // Everything below is the same arithmetic in the same order as the plain Vector3 form it replaced (the tests
         // hold it to the same bits), spelled out in floats with what does not change per candidate taken out of the
@@ -167,9 +194,15 @@ public static class ArmSwivel
             dirs[k * 3] = dx;
             dirs[k * 3 + 1] = dy;
             dirs[k * 3 + 2] = dz;
-            float c = WBody * pl * (1f - (dx * pHat.X + dy * pHat.Y + dz * pHat.Z));
+            float toBody = dx * pHat.X + dy * pHat.Y + dz * pHat.Z;
+            float c = WBody * pl * (1f - toBody);
+            if (wAside > 0f)
+            {
+                float past = MathF.Max(0f, AsideFree - toBody);
+                c += wAside * past * past;
+            }
             if (hold)
-                c += WHold * (1f - (dx * current.X + dy * current.Y + dz * current.Z));
+                c += wHold * (1f - (dx * current.X + dy * current.Y + dz * current.Z));
             if (circle)
             {
                 float ex = onLine.X + dx * h;
@@ -230,6 +263,14 @@ public static class ArmSwivel
                 other = MathF.Min(other, cost[k]);
         sideGap = MathF.Max(0f, other - cost[best]);
         return chosen;
+    }
+
+    /// <summary>How much an arm pointing <paramref name="outward"/> to its own side (-1 to 1) counts as held out to the
+    /// side: 0 up to <see cref="AsideFrom"/>, 1 from <see cref="AsideFull"/>, smooth between.</summary>
+    public static float Aside(float outward)
+    {
+        float t = Math.Clamp((outward - AsideFrom) / (AsideFull - AsideFrom), 0f, 1f);
+        return t * t * (3f - 2f * t);
     }
 
     /// <summary>Floats a shape takes in <see cref="Target"/>'s table: A, B - A, its squared length, the radius.</summary>

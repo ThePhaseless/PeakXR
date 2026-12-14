@@ -140,7 +140,16 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         try
         {
             Directory.CreateDirectory(shotDir);
-            foreach (var pattern in new[] { "*.png", "*.jpg", PulseLog, ShotManifest.SinglePlayer })
+            foreach (
+                var pattern in new[]
+                {
+                    "*.png",
+                    "*.jpg",
+                    PulseLog,
+                    ElbowCsv,
+                    ShotManifest.SinglePlayer,
+                }
+            )
             foreach (var old in Directory.GetFiles(shotDir, pattern))
                 File.Delete(old);
             File.WriteAllText(logPath, Header() + "\n");
@@ -1472,7 +1481,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         float pulseFrom = Time.unscaledTime;
         int pulseMark = Interact.PulseTrace.Mark;
         int resizeMark = Render.RenderDriver.UnplannedEyeResizes;
+        BeginElbows(id);
         yield return Guard(body, Now + timeout, OnStepFailure);
+        EndElbows();
         // A VR session keeps its eye size (#316); only the perf sweep's live render scale may change it.
         if (Render.RenderDriver.UnplannedEyeResizes != resizeMark)
             Fail(

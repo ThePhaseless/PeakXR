@@ -102,7 +102,7 @@ internal sealed partial class SelfTestRunner
         public bool NoTorso;
         public bool NoHead;
 
-        /// <summary>Frames the driver's elbow hint was on (<see cref="AvatarPoseDriver.SwivelDirection"/>).</summary>
+        /// <summary>Frames the driver's elbow hint was on (<see cref="AvatarPoseDriver.SwivelInBody"/>).</summary>
         public int HintCount;
 
         /// <summary>The last frame's stateless elbow choice and the driver's swivel (world), the angle between them
@@ -689,7 +689,8 @@ internal sealed partial class SelfTestRunner
         Vector3 shoulder = up.position,
             elbow = mid.position,
             wrist = tip.position;
-        var frame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+        var frame = TickFacing(c);
+        var toBody = Quaternion.Inverse(frame);
         bool first = s.Count == 0;
         var between = 0.5f * (armL.transform.position + armR.transform.position);
         float upperLength = Vector3.Distance(shoulder, elbow);
@@ -714,9 +715,9 @@ internal sealed partial class SelfTestRunner
                 upperLength,
                 foreLength,
                 fingers.N(),
-                frame.right.N(),
-                frame.up.N(),
-                frame.forward.N(),
+                (frame * Vector3.right).N(),
+                (frame * Vector3.up).N(),
+                (frame * Vector3.forward).N(),
                 left,
                 armShapeBuf,
                 armShapeCount,
@@ -727,8 +728,9 @@ internal sealed partial class SelfTestRunner
             .U();
         s.Stateless = stateless;
         s.SideGap = sideGap;
-        if (driver.SwivelDirection(left, out var swivel))
+        if (driver.SwivelInBody(left, out var swivelLocal))
         {
+            var swivel = frame * swivelLocal;
             float side = ArmPoseJudge.BendSide(
                 shoulder.N(),
                 elbow.N(),
@@ -921,7 +923,7 @@ internal sealed partial class SelfTestRunner
         s.NoTorso |= torsoShapes == 0;
         // The drawn fist (the grip point; the wrist bone sits 0.07 m up its forearm, ahead with the fingers down and
         // back) against the torso shapes' back surface along the body: behind it (negative) for own-back.
-        var level = Vector3.ProjectOnPlane(frame.forward, Vector3.up).normalized;
+        var level = Vector3.ProjectOnPlane(frame * Vector3.forward, Vector3.up).normalized;
         float backPlane = float.PositiveInfinity;
         for (int k = 0; k < armShapeCount; k++)
         {
@@ -945,12 +947,12 @@ internal sealed partial class SelfTestRunner
         s.HeadWrist = Mathf.Max(first ? float.NegativeInfinity : s.HeadWrist, headWrist);
 
         // arm-geom: the last frame in the body's axes from the shoulders' middle.
-        s.GeomShoulder = frame.InverseTransformDirection(shoulder - between);
-        s.GeomElbow = frame.InverseTransformDirection(elbow - between);
-        s.GeomHand = frame.InverseTransformDirection(wrist - between);
-        s.GeomStateless = frame.InverseTransformDirection(stateless);
-        s.GeomSwivel = frame.InverseTransformDirection(s.Swivel);
-        s.GeomInverse = Quaternion.Inverse(frame.rotation);
+        s.GeomShoulder = toBody * (shoulder - between);
+        s.GeomElbow = toBody * (elbow - between);
+        s.GeomHand = toBody * (wrist - between);
+        s.GeomStateless = toBody * stateless;
+        s.GeomSwivel = toBody * s.Swivel;
+        s.GeomInverse = toBody;
         s.GeomOrigin = between;
         s.Deflect = driver.Deflection(left);
         s.Margin = Mathf.Max(s.Margin, driver.ArmMarginOf(left));
