@@ -201,6 +201,100 @@ public class TorsoAxisTests
         Assert.Equal(TorsoAxis.ReachShare, c, 3);
     }
 
+    public static TheoryData<float, float> ArmsOut()
+    {
+        // The hands from 0.10 m ahead of the neck to 0.15 behind it, the chest up to 10 degrees off either way, and where
+        // the old pull left it (#387).
+        var cases = new TheoryData<float, float>();
+        foreach (float z in new[] { 0.10f, 0.05f, 0f, -0.03f, -0.05f, -0.08f, -0.10f, -0.15f })
+        foreach (float off in new[] { 0f, 1f, 3f, 5f, 8f, 10f, 30f, 55f })
+        {
+            cases.Add(z, off);
+            cases.Add(z, -off);
+        }
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(ArmsOut))]
+    public void ArmsStraightOut_BringTheChestBackToTheMiddle(float z, float off)
+    {
+        // Each step's target is the middle, so nothing between here and there can hold the chest.
+        float target = TorsoAxis.Target(
+            Hand(0f, -0.7f, z, -0.2f),
+            Hand(0f, 0.7f, z, -0.2f),
+            off,
+            0f,
+            out float confidence
+        );
+        Assert.Equal(0f, Delta(0f, target), 1);
+        Assert.True(confidence > 0.9f, $"confidence {confidence}");
+    }
+
+    [Fact]
+    public void NoOtherPoseOfTheSweep_IsApartOrAcross()
+    {
+        // With the chest up to 30 degrees off either way: the rules for arms out to both sides say nothing about any other
+        // pose, so its chest is the one it was.
+        foreach (var pose in ArmPoseCatalog.All)
+        {
+            static TorsoHand At(ArmPoseSpec p, float side) =>
+                Hand(
+                    0f,
+                    side * p.At.X,
+                    p.At.Z - p.Lean - BodySlotLayout.NeckFromHead.Z,
+                    p.At.Y + p.Stoop
+                );
+            var right = At(pose, 1f);
+            var left = At(pose.Alone ? ArmPoseCatalog.Sides : pose, -1f);
+            foreach (float torso in new[] { -30f, 0f, 30f })
+            {
+                float across = TorsoAxis.Across(left, right, 0f, torso, 0f);
+                float apart = TorsoAxis.Apart(left, right, 0f);
+                bool outside = string.Equals(pose.Name, "out-side", StringComparison.Ordinal);
+                Assert.True(
+                    outside ? across > 0.99f && apart > 0.99f : across == 0f && apart == 0f,
+                    $"{pose.Name} at {torso}: across {across}, apart {apart}"
+                );
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0.55f, 0.1f, -0.2f, 0.03f)] // one hand out to the side, the other hanging
+    [InlineData(0.7f, 0f, -0.2f, -0.2f)] // one out, the other resting behind the back (#362)
+    [InlineData(0.15f, 0.65f, -0.05f, 0.35f)] // aiming: the fore hand ahead, the main hand before the face
+    [InlineData(0.25f, 0.5f, -0.25f, 0.5f)] // an item in two hands
+    [InlineData(0.3f, -0.4f, -0.25f, 0.55f)] // a throw's wind-up, the other hand ahead
+    [InlineData(0.4f, 0.2f, -0.4f, 0.2f)] // elbows out, the hands before the shoulders
+    public void AnyOtherPairOfHands_IsNotAcross(float rx, float rz, float lx, float lz)
+    {
+        var r = Hand(0f, rx, rz);
+        var l = Hand(0f, lx, lz);
+        float facing = MathF.Atan2(-(r.Level - l.Level).Y, (r.Level - l.Level).X) * 180f / MathF.PI;
+        Assert.Equal(0f, TorsoAxis.Across(l, r, facing, 0f, 0f));
+    }
+
+    [Fact]
+    public void ArmsOut_HaveNoSwitch_WhereTheHeadPicksTheOtherFacing()
+    {
+        var a = Hand(0f, -0.7f, 0.05f, -0.2f);
+        var b = Hand(0f, 0.7f, 0.05f, -0.2f);
+        TorsoAxis.Target(a, b, 15f, 89.9f, out float before);
+        TorsoAxis.Target(a, b, 15f, 90.1f, out float after);
+        Assert.Equal(before, after, 0.02f);
+    }
+
+    [Fact]
+    public void AGripOnTheWorld_IsNotAcross()
+    {
+        var r = Hand(0f, 0.7f, 0f);
+        var l = Hand(0f, -0.7f, 0f);
+        Assert.Equal(1f, TorsoAxis.Across(l, r, 0f, 0f, 0f), 3);
+        l.Busy = true;
+        Assert.Equal(0f, TorsoAxis.Across(l, r, 0f, 0f, 0f));
+    }
+
     [Fact]
     public void NoHandCounting_GivesNoConfidence()
     {

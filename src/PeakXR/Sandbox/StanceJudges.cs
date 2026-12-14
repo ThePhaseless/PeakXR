@@ -137,6 +137,7 @@ internal static class StanceJudges
         "vr.45c-hand-face",
         "vr.45c-hands-down-60",
         "vr.45c-reach-side",
+        "vr.45c-arms-out",
         "vr.45c-slots-32",
         "vr.45c-pack-60",
         "vr.45c-pack-120",
