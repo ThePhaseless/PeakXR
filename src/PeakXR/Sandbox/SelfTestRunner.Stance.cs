@@ -1245,6 +1245,10 @@ internal sealed partial class SelfTestRunner
     /// out (<see cref="BodyStance.WalkFadeSeconds"/>) and the ragdoll followed (#293).</summary>
     const float WalkTorsoFrom = BodyStance.WalkFadeSeconds + 0.1f;
 
+    /// <summary>vr.395: most the lean may bend a walk once the fade has taken the held lean out (deg). It owes nothing
+    /// then; 10 to 12 were the gait's own head travel read as a lean (#380).</summary>
+    const float MaxWalkBend = 3f;
+
     /// <summary>Most the drawn eyes may trail the view walking in the room (I11, m): where a look 45 degrees down shows
     /// the ground in place of the own feet.</summary>
     const float MaxWalkLag = 0.5f;
@@ -1442,8 +1446,8 @@ internal sealed partial class SelfTestRunner
     /// turned to a heading clear and level to 3 m when one exists (a note when not); first an
     /// unjudged reference walk, the same stick input from the head at home, then a warp back to the start. Stick: then from the
     /// head held 0.12 m forward (inside the band, along the walk), the move stick held forward 1.2 s
-    /// (<c>vr.395-walk</c>: drawn eyes leading the view by at most 0.15 m, the physical torso within 0.05 m forward of
-    /// the reference walk's peak, since the torso clause (#169) catches PeakXR's bend,
+    /// (<c>vr.395-walk-bend</c>: the lean at most <see cref="MaxWalkBend"/> after its fade; <c>vr.395-walk</c>:
+    /// drawn eyes leading the view by at most 0.15 m, the physical torso within 0.05 m forward of the reference walk's peak, since the torso clause (#169) catches PeakXR's bend,
     /// not the game's own run pose that a standing baseline counts; the torso read from
     /// <see cref="WalkTorsoFrom"/> into the walk, once it has faded the held lean, a standing lean vr.45 judges (#293),
     /// the line printing both torsos; the legs' ratio 0.5-1.6; I18: the offset within
@@ -1533,6 +1537,7 @@ internal sealed partial class SelfTestRunner
         walkSampling = true;
         StartCoroutine(SampleWalkLead(c, rig, along));
         float bend = 0f;
+        float walkBend = 0f;
         var meter = LegMeter.For(c, along);
         var tick = new WaitForFixedUpdate();
         float seconds = room ? 2f : 1.2f;
@@ -1555,6 +1560,8 @@ internal sealed partial class SelfTestRunner
             }
             yield return tick;
             bend = Mathf.Max(bend, driver.LeanDegrees);
+            if (walking != null)
+                walkBend = Mathf.Max(walkBend, driver.LeanDegrees);
             meter.Tick();
         }
         Script(hand).Stick = Vector2.zero;
@@ -1629,6 +1636,15 @@ internal sealed partial class SelfTestRunner
                 F(
                     $"lead {MaxWalkLead:0.00} m, torso {StanceJudges.I11Torso:0.000} m past the reference walk, legs {MinLegRatio:0.0}-{MaxLegRatio:0.0}"
                 ),
+                fails,
+                notes,
+                w
+            );
+            StanceJudges.Judge(
+                "vr.395-walk-bend",
+                walkBend <= MaxWalkBend,
+                F($"stick walk: the lean bent the body {walkBend:0.0} deg at most after its fade"),
+                F($"{MaxWalkBend:0} deg"),
                 fails,
                 notes,
                 w

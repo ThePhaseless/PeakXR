@@ -910,7 +910,12 @@ public partial class AvatarPoseDriver
         var eye = head.transform.TransformPoint(eyeInHead);
         UnleanedEye = eye - hip.transform.position;
         UnleanedYaw = Rig.RigDriver.BodyHeading(c, 0f);
-        var target = Pose.HeadPosition + AnimatedOffset();
+        // The player's own lean is what rig.camera owes, over this step's eye. Taken back out of the pose's head, which
+        // stands on the eye of the step before the frame, it also carried how far the gait had moved the eye since: the
+        // bend flipped between 0 and 12 degrees through every stick walk, here and on the friends' copies (#380).
+        var target = c.IsLocal
+            ? eye + Rig.RigDriver.LeanOffset + Vector3.up * Rig.RigDriver.LeanRise
+            : Pose.HeadPosition + AnimatedOffset();
         headOffBody = target - eye;
         // Back by the twist's swing of the neck point, so a chest turned over still hips keeps under the view, as far
         // as the whole bend stays within BodyLean.TwistTiltMost.
