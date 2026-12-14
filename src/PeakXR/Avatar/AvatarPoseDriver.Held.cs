@@ -1171,6 +1171,7 @@ public partial class AvatarPoseDriver
         HeldHandToController = -1f;
         HeldHandToItem = -1f;
         OnGameHold = false;
+        KeepPass();
         if (
             item == null
             || item.rig == null
@@ -1518,7 +1519,7 @@ public partial class AvatarPoseDriver
         }
         if (
             !ReferenceEquals(passItem, item)
-            && ItemFollow.PassesBodyFree(EquipSettled, gameLeft || gameRight)
+            && ItemFollow.PassesBodyFree(EquipSettled, gameLeft || gameRight, hold.Strap)
         )
             PassBody(item);
         var handVelocity = haveLastTarget && dt > 0f ? (target - lastTarget) / dt : Vector3.zero;
@@ -1704,12 +1705,9 @@ public partial class AvatarPoseDriver
         if (!weldGate.Released)
             weldGate.LetGo();
         DestroyItemJoint();
-        bool gameLeft = GameWeld(BodypartType.Hand_L, body, true, true);
-        bool gameRight = GameWeld(BodypartType.Hand_R, body, true, true);
-        if (
-            !ReferenceEquals(passItem, item)
-            && ItemFollow.PassesBodyFree(EquipSettled, gameLeft || gameRight)
-        )
+        GameWeld(BodypartType.Hand_L, body, true, true);
+        GameWeld(BodypartType.Hand_R, body, true, true);
+        if (!ReferenceEquals(passItem, item))
             PassBody(item);
         body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
         // The body's own motion stands in for the hand's: the hold moves with the hip.
@@ -2072,9 +2070,38 @@ public partial class AvatarPoseDriver
             passLocalBody = localBody;
         }
         passItem = item;
-        passItemColliders = item.GetComponentsInChildren<Collider>();
-        SetPass(true);
+        // The inactive ones too: a pack's held mesh comes on an Update after the equip, its collider with it (KeepPass).
+        passItemColliders = item.GetComponentsInChildren<Collider>(true);
+        KeepPass();
     }
+
+    /// <summary>Each physics tick, before its step: an item collider that meets the body is ignored again. One can come on
+    /// after the pass (the Jetpack's was solid in its holder for the whole hold and threw the body 2.5 m at 15 fps, #317),
+    /// the equip turns the item's off and on, and a warp the body's too (Character.cs:1933, :1992).</summary>
+    private void KeepPass()
+    {
+        if (passItemColliders == null)
+            return;
+        foreach (var col in passItemColliders)
+        {
+            if (
+                col != null
+                && col.enabled
+                && !col.isTrigger
+                && col.gameObject.activeInHierarchy
+                && (Meets(col, bodyColliders) || Meets(col, passLocalBody))
+            )
+                SetPass(col, true);
+        }
+    }
+
+    /// <summary><paramref name="item"/> collides with <paramref name="body"/>, read off its first collider: they are ignored
+    /// and turned on together.</summary>
+    private static bool Meets(Collider item, Collider[] body) =>
+        body != null
+        && body.Length > 0
+        && body[0] != null
+        && !Physics.GetIgnoreCollision(item, body[0]);
 
     /// <summary>The solid colliders of <paramref name="c"/>'s ragdoll.</summary>
     private static Collider[] BodyColliders(Character c)
@@ -2105,32 +2132,30 @@ public partial class AvatarPoseDriver
     internal void EndPassBody()
     {
         if (passItem != null)
-            SetPass(false);
+        {
+            foreach (var col in passItemColliders)
+                SetPass(col, false);
+        }
         passItem = null;
         passItemColliders = null;
         passLocalBody = null;
     }
 
-    private void SetPass(bool ignore)
+    private void SetPass(Collider item, bool ignore)
     {
-        if (passItemColliders == null || bodyColliders == null)
+        if (item == null || item.isTrigger)
             return;
-        foreach (var a in passItemColliders)
+        foreach (var b in bodyColliders)
         {
-            if (a == null || a.isTrigger)
-                continue;
-            foreach (var b in bodyColliders)
-            {
-                if (b != null)
-                    Physics.IgnoreCollision(a, b, ignore);
-            }
-            if (passLocalBody == null)
-                continue;
-            foreach (var b in passLocalBody)
-            {
-                if (b != null)
-                    Physics.IgnoreCollision(a, b, ignore);
-            }
+            if (b != null)
+                Physics.IgnoreCollision(item, b, ignore);
+        }
+        if (passLocalBody == null)
+            return;
+        foreach (var b in passLocalBody)
+        {
+            if (b != null)
+                Physics.IgnoreCollision(item, b, ignore);
         }
     }
 
