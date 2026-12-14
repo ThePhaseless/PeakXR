@@ -95,7 +95,9 @@ internal sealed class SocialHands : IGripExtension
         Ready(ctx.Character)
         && !ctx.ThisHandHolds
         && !Inventory.PackPanel.Instance.OnRow(ctx.Left)
-        && Find(ctx.Character, ctx.HandPosition, out _, out _, out _, out _, out _);
+        && Find(ctx.Character, ctx.HandPosition, out _, out _, out _, out var refusal, out _)
+        // A friend who needs nothing keeps no hand from an item: food at their feet could not be picked up (b66).
+        && !(ctx.TargetAtHand && refusal == DenyReason.NotInTrouble);
 
     public void BeginPress(in GripHookContext ctx)
     {
@@ -1606,6 +1608,12 @@ internal sealed class SocialHands : IGripExtension
         bool looking =
             eye != null
             && Vector3.Angle(eye.forward, spot - eye.position) <= HandOver.NearLookDegrees;
+        // Over their shoulder food comes to rest before their face as you walk into their back (b66, reaching for a pack):
+        // from behind only the squeeze feeds (#119).
+        bool behind =
+            part == BodypartType.Head
+            && Gated(item, who)
+            && FeedZone.FeederBehind(OffFront(who, PartPosition(c, BodypartType.Head, c.Center)));
         // Your own slot ends a use on a friend now, not after the grace: the release there must not be refused as mid-use.
         if (putAway)
             handOver.EndZone();
@@ -1617,7 +1625,7 @@ internal sealed class SocialHands : IGripExtension
             Time.unscaledDeltaTime, // the hand-over's dwells are the player's, in real seconds
             // Never on the walk up, as a friend walks into it, or with the hand on its way somewhere (#93, #119, #147). A
             // real nearGap, not an infinite one: that would end the near band's visit and repeat its refusal.
-            handStill && !putAway && HandOver.Still(feederSpeed, friendSpeed),
+            handStill && !putAway && !behind && HandOver.Still(feederSpeed, friendSpeed),
             placeGap - grow,
             nearGap,
             looking
