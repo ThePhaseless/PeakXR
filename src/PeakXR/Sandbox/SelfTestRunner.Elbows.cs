@@ -541,7 +541,7 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.655
 
     /// <summary>Hand swings a second: a walk's stride, and the sprint swing the other steps play.</summary>
-    const float WalkSwingHertz = 1f;
+    const float ElbowWalkHertz = 1f;
     const float RunSwingHertz = 1.6f;
 
     /// <summary>One hand of a walker whose arms hang and swing, <paramref name="s"/> from -1 (back) to 1 (ahead): the
@@ -592,7 +592,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The player walks by stick, <paramref name="hand"/> swinging each arm opposite the other.</summary>
-    IEnumerator SwingWalk(
+    IEnumerator StickWithArms(
         Vector3 eye,
         Quaternion level,
         Func<float, ArmPoseSpec> hand,
@@ -646,13 +646,13 @@ internal sealed partial class SelfTestRunner
         ScriptHead(eye, level);
 
         elbowPhase = "walk-swing";
-        yield return SwingWalk(eye, level, WalkHand, WalkSwingHertz, 3f);
+        yield return StickWithArms(eye, level, WalkHand, ElbowWalkHertz, 3f);
         elbowPhase = "warp";
         yield return WarpStand(c, start);
         yield return Wait(1f);
         elbowPhase = "sprint-swing";
         SandboxActions.SetStamina(1f, 0f);
-        yield return SwingWalk(eye, level, RunHand, RunSwingHertz, 2.5f);
+        yield return StickWithArms(eye, level, RunHand, RunSwingHertz, 2.5f);
         elbowPhase = "warp";
         yield return WarpStand(c, start);
         yield return Wait(1f);
