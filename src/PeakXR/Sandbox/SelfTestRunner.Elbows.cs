@@ -86,6 +86,7 @@ internal sealed partial class SelfTestRunner
 
         /// <summary>The most the two elbows missed each other's mirror image by, past the hands' own miss (m).</summary>
         public float Mirror = float.NegativeInfinity;
+        public float MirrorEnd;
     }
 
     /// <summary>The step watched now, null outside one.</summary>
@@ -407,14 +408,16 @@ internal sealed partial class SelfTestRunner
             return;
         static float Miss(Vector3 left, Vector3 right) =>
             ArmPoseJudge.MirrorError(left.N(), right.N(), default, System.Numerics.Vector3.UnitX);
-        w.Mirror = Mathf.Max(w.Mirror, Miss(l.Elbow, r.Elbow) - Miss(l.Hand, r.Hand));
+        w.MirrorEnd = Miss(l.Elbow, r.Elbow) - Miss(l.Hand, r.Hand);
+        w.Mirror = Mathf.Max(w.Mirror, w.MirrorEnd);
     }
 
     /// <summary>
     /// vr.655's clauses, each phase on its worst frame, with vr.500's limits (Core <see cref="ArmPoseJudge"/>): the elbow
     /// never flips (<see cref="ArmPoseJudge.MaxFlipDegrees"/> over the follower's own rate; 5 was the most two runs at
     /// world scales 0.97 and 1.10 read), no forearm in the head (<see cref="ArmPoseJudge.MaxDepth"/>; -0.06 m read), and
-    /// where both hands mirror so do the elbows (<see cref="ArmPoseJudge.MaxMirror"/>). With both
+    /// where both hands mirror so do the elbows: by the end of a held pose (<see cref="ArmPoseJudge.MaxMirror"/>), and on
+    /// the way neither goes the other way round (<see cref="MaxMirrorOnTheWay"/>). With both
     /// hands held out to the sides no elbow may stay over the arm (<see cref="ElbowOver"/>): the two arms can lock on
     /// different sides or on the same wrong one, and the mirror clause alone sees only the first. An arm that trails into
     /// the trunk at the back of a walking swing, and an elbow over the arm on the way, are recorded.
@@ -453,14 +456,25 @@ internal sealed partial class SelfTestRunner
                     || phase.StartsWith("down", StringComparison.Ordinal)
                 )
             )
+            {
                 ArmClause(
                     ElbowMovesId,
                     phase + ".mirror",
-                    w.Mirror <= ArmPoseJudge.MaxMirror,
-                    F($"{w.Mirror:0.000} m past the hands' own miss"),
-                    F($"{ArmPoseJudge.MaxMirror:0.00} m"),
+                    w.Mirror <= MaxMirrorOnTheWay,
+                    F($"{w.Mirror:0.000} m past the hands' own miss at worst"),
+                    F($"{MaxMirrorOnTheWay:0.00} m"),
                     fails
                 );
+                if (phase.Contains("-at-", StringComparison.Ordinal))
+                    ArmClause(
+                        ElbowMovesId,
+                        phase + ".mirror-end",
+                        w.MirrorEnd <= ArmPoseJudge.MaxMirror,
+                        F($"{w.MirrorEnd:0.000} m past the hands' own miss at the pose's end"),
+                        F($"{ArmPoseJudge.MaxMirror:0.00} m"),
+                        fails
+                    );
+            }
             if (w.Trunk > ArmPoseJudge.MaxDepth)
                 Plugin.Log.LogInfo(
                     F(
@@ -504,6 +518,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>Round the arm's line from straight under it, degrees, past which the elbow counts as over the line: 30
     /// past straight out, where an elbow lifted for a hand bent down (vr.500 pitch-down) still is not.</summary>
     const float ElbowOver = 120f;
+
+    /// <summary>Most an elbow may be off the other's mirror image while both arms move, metres past the hands' own miss.
+    /// Both swing the same way, but a swing starts at a threshold: with the body 3 cm beside the head the hands are 7 cm off
+    /// each other's mirror image, and one elbow starts 2-3 ticks late, 0.08-0.14 m. Elbows that go opposite ways round
+    /// their arms read 0.27-0.35 and stay so (five runs of 14 December).</summary>
+    const float MaxMirrorOnTheWay = 0.2f;
 
     /// <summary>The witness pair of this frame. On a wall the front is rock, so the second view is the back.</summary>
     void ShootElbows(Character c, string state)
