@@ -39,18 +39,19 @@ MOVES = {
     "rzut": ("Rzut przedmiotem", r"vr\.13", r"stand|walk", -1.6, 0, True),
     "rece-w-gore-bokiem": ("Ręce bokiem w górę i przodem w dół", r"vr\.655", r"up-(to|at)-.*", None, 0, True),
     "rece-w-gore-przodem": ("Ręce przodem w górę i bokiem w dół", r"vr\.655", r"down-(to|at)-.*", None, 0, True),
-    "rece-szybko-bokiem": ("To samo szybko: bokiem w górę", r"vr\.655", r"up-fast-(to|at)-.*", None, 0, False),
-    "rece-szybko-przodem": ("To samo szybko: przodem w górę", r"vr\.655", r"down-fast-(to|at)-.*", None, 0, False),
+    "rece-szybko-bokiem": ("To samo szybko: bokiem w górę", r"vr\.655", r"up-fast-(to|at)-.*", None, 0, True),
+    "rece-szybko-przodem": ("To samo szybko: przodem w górę", r"vr\.655", r"down-fast-(to|at)-.*", None, 0, True),
     "rece-skrzyzowane": ("Ręce skrzyżowane przed sobą", r"vr\.655", r"arms-crossed", None, 0, False),
     "szybki-obrot": ("Szybki obrót o pół koła", r"vr\.655", r"half-turn", None, 0, True),
     "ksiazka-oburacz": ("Książka w obu rękach, krok po pokoju", r"vr\.628", r"walk", None, 0.6, False),
 }
 
 POSES = [
-    ("rece-z-przodu", [("forward", "Wyciągnięte przed siebie"), ("front", "Przed klatką"), ("face", "Przy twarzy"), ("cross-chest-R", "Prawa w poprzek klatki")]),
-    ("rece-na-dole", [("sides", "Opuszczone wzdłuż ciała"), ("sides-lean", "Opuszczone, skłon w przód"), ("hips", "Przy biodrach"), ("feet", "Przy stopach")]),
-    ("rece-bok-gora-tyl", [("out-side", "Rozłożone na boki"), ("overhead", "Nad głową"), ("behind-head", "Za głową"), ("own-back", "Za plecami")]),
-    ("rece-nadgarstek", [("roll_90", "Obrót dłoni 90° do środka"), ("roll-90", "Obrót dłoni 90° na zewnątrz"), ("pitch-up", "Dłoń zgięta w górę"), ("pitch-down", "Dłoń zgięta w dół")]),
+    ("rece-z-przodu", "Ręce z przodu", "vr.500-arm-poses", [("forward", "Wyciągnięte przed siebie"), ("front", "Przed klatką"), ("face", "Przy twarzy"), ("cross-chest-R", "Prawa w poprzek klatki")]),
+    ("rece-na-dole", "Ręce na dole", "vr.500-arm-poses", [("sides", "Opuszczone wzdłuż ciała"), ("sides-lean", "Opuszczone, skłon w przód"), ("hips", "Przy biodrach"), ("feet", "Przy stopach")]),
+    ("rece-bok-gora-tyl", "Ręce na boki, w górę i z tyłu", "vr.500-arm-poses", [("out-side", "Rozłożone na boki"), ("overhead", "Nad głową"), ("behind-head", "Za głową"), ("own-back", "Za plecami")]),
+    ("rece-nadgarstek", "Obrót i zgięcie dłoni", "vr.500-arm-poses", [("roll_90", "Obrót dłoni 90° do środka"), ("roll-90", "Obrót dłoni 90° na zewnątrz"), ("pitch-up", "Dłoń zgięta w górę"), ("pitch-down", "Dłoń zgięta w dół")]),
+    ("kompas-w-rece", "Kompas w prawej ręce", "vr.501-arm-poses-held", [("front-R", "Kompas przed klatką"), ("face-R", "Kompas przy twarzy"), ("cross-chest-R", "Kompas w poprzek klatki"), ("hips-R", "Kompas przy biodrze")]),
 ]
 
 
@@ -215,23 +216,26 @@ def moves(folder, out, only):
 
 
 def poses(folder, log, out):
-    """vr.500's still poses, side and front, with the elbow's place from the arm-geom lines."""
+    """vr.500's and vr.501's still poses, side and front, with the elbow's place from the arm-geom lines."""
     said = collections.defaultdict(dict)
     vec = r"\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)"
     with open(log, encoding="utf-8", errors="replace") as f:
         for x in f:
-            if m := re.search(rf"arm-geom vr\.500-arm-poses (\S+)\.([LR]) shoulder {vec} elbow {vec} hand {vec}.* fold (\d+) deg", x):
-                v = list(map(float, m.groups()[2:11]))
-                said[m[1]][m[2]] = (hang(v[:3], v[3:6], v[6:], m[2] == "L"), int(m[12]))
+            if m := re.search(rf"arm-geom (vr\.50[01]\S+) (\S+)\.([LR]) shoulder {vec} elbow {vec} hand {vec}.* fold (\d+) deg", x):
+                v = list(map(float, m.groups()[3:12]))
+                said[m[1], m[2]][m[3]] = (hang(v[:3], v[3:6], v[6:], m[3] == "L"), int(m[13]))
     files = os.listdir(folder)
-    for name, some in POSES:
+    seen = list(said)
+    for name, title, step, some in POSES:
+        if not any(step == k[0] for k in seen):
+            continue
         grid = [[], []]
         for pose, label in some:
-            nums = "  ".join(f"{a} {number(h)}°/{d}°" for a, (h, d) in sorted(said[pose.replace("_", "+")].items()))
+            nums = "  ".join(f"{a} {number(h)}°/{d}°" for a, (h, d) in sorted(said[step, pose.replace("_", "+")].items()))
             for k, view in enumerate(("side", "front")):
-                file = next((x for x in files if re.fullmatch(rf"\d+-vr_500-arm-poses-{re.escape(pose)}-{view}\.jpg", x)), None)
+                file = next((x for x in files if re.fullmatch(rf"\d+-{step.replace('.', '_')}-{re.escape(pose)}-{view}\.jpg", x)), None)
                 grid[k].append(cell(file and os.path.join(folder, file), label if k == 0 else nums))
-        sheet("Pozy: " + name.replace("-", " "), grid, os.path.join(out, f"pozy-{name}.jpg"))
+        sheet("Pozy: " + title, grid, os.path.join(out, f"pozy-{name}.jpg"))
 
 
 def hang(s, e, h, left):
