@@ -137,13 +137,72 @@ public class FeedZoneTests
         Assert.Equal(behind, FeedZone.FeederBehind(off));
     }
 
-    /// <summary>A feeder in front of them unless <paramref name="feeder"/> (degrees off their front) says otherwise.</summary>
+    /// <summary>A feeder in front of them unless <paramref name="feeder"/> (degrees off their front) says otherwise, the
+    /// hand where the food's place is unless <paramref name="hand"/> does.</summary>
     private static bool Kept(
         Vector3 item,
         Vector3 place,
         float degrees = FeedZone.FrontDegrees,
-        float feeder = 20f
-    ) => FeedZone.KeptFromFront(Vector3.Zero, Look, item, place, Around(feeder, 0.7f), degrees);
+        float feeder = 20f,
+        Vector3? hand = null
+    ) =>
+        FeedZone.KeptFromFront(
+            Vector3.Zero,
+            Look,
+            item,
+            place,
+            hand ?? place,
+            Around(feeder, 0.7f),
+            degrees
+        );
+
+    [Theory]
+    [InlineData(5f, 112f, 106f)]
+    [InlineData(23f, 72f, 0f)]
+    [InlineData(-14f, -112f, -106f)]
+    [InlineData(-23f, 88f, 175f)]
+    public void InFrontWithTheHandAtTheirMouth_Feeds_WhereverTheFoodHangs(
+        float feeder,
+        float food,
+        float place
+    )
+    {
+        // #119, b66 r1e: the bag on the host's shoulder, its place at the mouth, for 10 s and not a word.
+        Assert.True(Kept(Around(food, 0.35f), Around(place, 0.1f), feeder: feeder));
+        // The fist before their face, the bag and its place off to either side.
+        Assert.True(
+            Kept(
+                Around(food, 0.35f),
+                Around(food, 0.3f),
+                feeder: feeder,
+                hand: Around(feeder, 0.25f)
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(61f, FeedZone.FrontDegrees, false)]
+    [InlineData(70f, FeedZone.FrontKeepDegrees, true)]
+    [InlineData(76f, FeedZone.FrontKeepDegrees, false)]
+    [InlineData(59f, FeedZone.FrontDegrees, true)]
+    public void AnOffer_EndsWhereTheirFrontDoes(float feeder, float degrees, bool feeds)
+    {
+        Assert.Equal(feeds, Kept(Around(100f, 0.35f), Around(0f, 0.1f), degrees, feeder));
+        Assert.Equal(feeds, Kept(Around(100f, 0.35f), Around(0f, 0.1f), degrees, -feeder));
+    }
+
+    [Fact]
+    public void FoodPassingTheirFace_WithTheHandPastThem_IsNoOffer()
+    {
+        // Wherever the food trails, its place in the head included.
+        for (float off = 90f; off <= 270f; off += 15f)
+        for (float d = 0f; d < 0.4f; d += 0.05f)
+        for (float food = 75f; food <= 285f; food += 15f)
+            Assert.False(
+                Kept(Around(food, 0.35f), Around(off, d), hand: Around(off, d + 0.25f)),
+                $"hand {off} deg, place {d} m, food {food} deg"
+            );
+    }
 
     [Fact]
     public void FoodKeptOffTheFace_FeedsWhereverItsPlaceSitsInTheHead()
@@ -161,13 +220,14 @@ public class FeedZoneTests
     [InlineData(180f)]
     public void FoodBroughtFromBehindOrBeside_NeverFeeds_WhereverItsPlaceIs(float side)
     {
-        // The same places as a feed from the front: only the food tells the two apart.
-        for (float off = -180f; off < 180f; off += 15f)
-        for (float d = 0f; d < 0.4f; d += 0.02f)
-            Assert.False(
-                Kept(Around(side, 0.4f), Around(off, d), FeedZone.FrontKeepDegrees),
-                $"{off} deg, {d} m"
-            );
+        // The same places as a feed from the front: only where the player stands tells the two apart.
+        foreach (float feeder in new[] { 80f, 90f, 135f, 180f, -80f, -135f })
+            for (float off = -180f; off < 180f; off += 15f)
+            for (float d = 0f; d < 0.4f; d += 0.02f)
+                Assert.False(
+                    Kept(Around(side, 0.4f), Around(off, d), FeedZone.FrontKeepDegrees, feeder),
+                    $"{off} deg, {d} m, the player {feeder} deg"
+                );
     }
 
     [Fact]
@@ -213,8 +273,13 @@ public class FeedZoneTests
     [Fact]
     public void AKeptFeedUnderWay_KeepsToTheWiderCone()
     {
-        Assert.False(Kept(Around(70f, 0.4f), Around(0f, 0.1f)));
-        Assert.True(Kept(Around(70f, 0.4f), Around(0f, 0.1f), FeedZone.FrontKeepDegrees));
-        Assert.True(Kept(Around(0f, 0.4f), Around(70f, 0.25f), FeedZone.FrontKeepDegrees));
+        // For a player beside them, who feeds only with the food itself at their face.
+        Assert.False(Kept(Around(70f, 0.4f), Around(0f, 0.1f), feeder: 80f));
+        Assert.True(
+            Kept(Around(70f, 0.4f), Around(0f, 0.1f), FeedZone.FrontKeepDegrees, feeder: 80f)
+        );
+        Assert.True(
+            Kept(Around(0f, 0.4f), Around(70f, 0.25f), FeedZone.FrontKeepDegrees, feeder: 80f)
+        );
     }
 }

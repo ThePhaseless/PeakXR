@@ -34,7 +34,8 @@ public static class FeedZone
     ) => Gap(center + (place - rig), extents, target);
 
     /// <summary>Food feeds a friend only from this cone ahead of their face, degrees on the level (decision 2026-12-02,
-    /// #119): a hand passing behind or beside them, on its way to their pack, never feeds.</summary>
+    /// #119): a hand passing behind or beside them, on its way to their pack, never feeds. Either the food is in it, or the
+    /// player who holds it out is (<see cref="Offered"/>).</summary>
     public const float FrontDegrees = 60f;
 
     /// <summary>A friend already being fed, or already near, stays so out to this angle: a glance aside ends nothing.</summary>
@@ -84,8 +85,29 @@ public static class FeedZone
     /// wherever it lies.</summary>
     public static bool FeederBehind(float offFront) => offFront > FeederDegrees;
 
-    /// <summary>A friend's body keeps the item off their mouth with its controller there: it came from their front.
-    /// The <paramref name="item"/> itself must be on their face side, since their body never lets it through the head.
+    /// <summary>The player offers it: they stand within <paramref name="degrees"/> of the friend's front, and their
+    /// <paramref name="hand"/> is at the face, not past the head. Where the item itself hangs does not matter then (#119, b66
+    /// r1e: the player 5 to 23 degrees off, the bag on the host's shoulder 72 to 112 degrees round, nothing fed for 10 s).
+    /// The caller asks first that the item's place on the hand is at the mouth (<see cref="HandOver.PlaceRadius"/>).</summary>
+    public static bool Offered(
+        System.Numerics.Vector3 head,
+        System.Numerics.Vector3 lookFlat,
+        System.Numerics.Vector3 hand,
+        System.Numerics.Vector3 feeder,
+        float degrees
+    ) =>
+        FromFront(head, lookFlat, feeder, degrees)
+        && (InHead(head, hand) || FromFront(head, lookFlat, hand, FrontKeepDegrees));
+
+    private static bool InHead(System.Numerics.Vector3 head, System.Numerics.Vector3 point)
+    {
+        float x = point.X - head.X,
+            z = point.Z - head.Z;
+        return x * x + z * z < HeadLevelRadius * HeadLevelRadius;
+    }
+
+    /// <summary>A friend's body keeps the item off their mouth with its controller there: it came from their front. The
+    /// player offers it (<see cref="Offered"/>), or, from farther round, the <paramref name="item"/> itself must be on their face side, since their body never lets it through the head.
     /// Its controller-held <paramref name="place"/> does go through, so its angle only counts past
     /// <see cref="HeadLevelRadius"/>, where a hand reaches past them; nearer, where the <paramref name="feeder"/> stands
     /// tells the side instead. b60, the place in the host's head both times (#119): in front of them (37 degrees) it
@@ -96,58 +118,89 @@ public static class FeedZone
         System.Numerics.Vector3 lookFlat,
         System.Numerics.Vector3 item,
         System.Numerics.Vector3 place,
+        System.Numerics.Vector3 hand,
         System.Numerics.Vector3 feeder,
         float degrees
-    )
-    {
-        if (!FromFront(head, lookFlat, item, degrees))
-            return false;
-        float x = place.X - head.X,
-            z = place.Z - head.Z;
-        return x * x + z * z < HeadLevelRadius * HeadLevelRadius
-            ? FromFront(head, lookFlat, feeder, FeederDegrees)
-            : FromFront(head, lookFlat, place, degrees);
-    }
+    ) =>
+        Offered(head, lookFlat, hand, feeder, degrees)
+        || (
+            FromFront(head, lookFlat, item, degrees)
+            && (
+                InHead(head, place)
+                    ? FromFront(head, lookFlat, feeder, FeederDegrees)
+                    : FromFront(head, lookFlat, place, degrees)
+            )
+        );
 }
 
 /// <summary>
 /// A squeeze at a friend's mouth from off their front (#119): claims the trigger the way <see cref="HandOver"/> does in
 /// the zone (armed once the trigger is seen up there, so a use already under way is left alone) and says WrongAngle
-/// once per press, never nothing; with TriggerEats on the squeeze must not eat the food yourself.
+/// once per press, never nothing; with TriggerEats on the squeeze must not eat the food yourself. Food held to their mouth
+/// and left there is a try too, and is told the same once a visit.
 /// </summary>
 public sealed class FrontPress
 {
     private bool armed;
     private bool held;
 
+    /// <summary>Seconds at rest there, whether this visit has had its answer, and seconds since it was there.</summary>
+    private float restFor;
+    private bool said;
+    private float away;
+
     /// <summary>The trigger is this press's: the caller keeps it from the item's own use.</summary>
     public bool OwnsTrigger => armed || held;
 
     /// <param name="offFront">The held item is at a friend's mouth from off their front this frame.</param>
     /// <param name="trigger">The holding hand's trigger is down.</param>
-    /// <returns>True on the press to cue.</returns>
-    public bool Update(bool offFront, bool trigger)
+    /// <param name="resting">The player holds it to their mouth and means it: the hand still and its item's place there,
+    /// both players still, the look on them. A hand on its way to their pack does not.</param>
+    /// <param name="dt">Seconds since the last update.</param>
+    /// <returns>True on the press, or the rest of <see cref="RestDwell"/>, to cue.</returns>
+    public bool Update(bool offFront, bool trigger, bool resting = false, float dt = 0f)
     {
         if (!trigger)
             held = false;
         if (!offFront)
         {
             armed = false;
+            restFor = 0f;
+            away += dt;
+            if (away >= VisitGap)
+                said = false;
             return false;
         }
+        away = 0f;
         if (!trigger)
         {
             armed = true;
-            return false;
+            restFor = resting ? restFor + dt : 0f;
+            if (said || restFor < RestDwell)
+                return false;
+            said = true;
+            return true;
         }
         if (!armed)
             return false;
         armed = false;
         held = true;
+        said = true;
         return true;
     }
 
-    public void Reset() => armed = held = false;
+    /// <summary>How long (s) food rests there before it is refused: longer than a feed takes to start, and than a hand takes
+    /// to open their pack's wheel by pointing (<see cref="PackDrop.PointDwell"/>).</summary>
+    public const float RestDwell = 0.6f;
+
+    /// <summary>Away this long (s), the next time there is a new visit: a wobble over the zone's edge is not.</summary>
+    private const float VisitGap = 0.5f;
+
+    public void Reset()
+    {
+        armed = held = said = false;
+        restFor = away = 0f;
+    }
 }
 
 /// <summary>What a held item at a friend's mouth or chest does this frame (<see cref="HandOver"/>).</summary>

@@ -3634,7 +3634,7 @@ internal sealed partial class SelfTestRunner
         if (c.data.lastConsumedItem != consumedBefore)
             yield return WaitFor(() => HeldItem() != item, 2f);
         var note = F(
-            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}; in the raise ({raiseFor:0.0} s): item closest {GapNote(raiseBest)}, its place {GapNote(raisePlaceBest)}, kept {raiseKept:0.0} s, off the host's front at the end: the food {foodOff:0} deg, its place {placeOff:0} (the feed's limit {FeedZone.FrontDegrees:0}), A {feederOff:0} (counts with the place inside their head, limit {FeedZone.FeederDegrees:0}), the hand last held {raiseShort:0.00} m short of the place's aim, hand-over said {SaidNote(raiseSaid)}"
+            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}; in the raise ({raiseFor:0.0} s): item closest {GapNote(raiseBest)}, its place {GapNote(raisePlaceBest)}, kept {raiseKept:0.0} s, off the host's front at the end: the food {foodOff:0} deg, its place {placeOff:0} (the feed's limit {FeedZone.FrontDegrees:0}), A {feederOff:0} (within {FeedZone.FrontDegrees:0} with the hand at their face it feeds wherever the food hangs; else counts with the place inside their head, limit {FeedZone.FeederDegrees:0}), the hand last held {raiseShort:0.00} m short of the place's aim, hand-over said {SaidNote(raiseSaid)}"
         );
         if (c.data.lastConsumedItem == consumedBefore)
             Fail("raised to the host's mouth after the walk in, the food did not feed: " + note);

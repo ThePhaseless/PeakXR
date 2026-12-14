@@ -45,7 +45,7 @@ Climbing, items and the world:
 
 - A gentle pull along a rope or vine moves you at any frame rate. At 72 fps and up it could do nothing at all. (#357)
 - Food no longer starts a bite when it passes your face on the way to a backpack or a friend. (#359)
-- You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. (#119)
+- You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. Stand in front with your hand at their mouth and it feeds, even with the bag caught on their shoulder. When it can't feed from where you hold it, it buzzes "Wrong angle" where it used to do nothing. (#119)
 - Food or a drink in your hand no longer feeds a friend you stand close to while you look somewhere else. Pulling the trigger at their mouth still feeds them. (#372)
 - A dropped backpack stays where you drop it and no longer shoves you. It used to land up to 6 m away now and then. (#354)
 - With two packs lying together, your hand takes the one it is on. (#353)
