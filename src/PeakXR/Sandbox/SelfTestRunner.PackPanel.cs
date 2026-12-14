@@ -34,10 +34,6 @@ internal sealed partial class SelfTestRunner
     const float StrapPoseGap = 0.02f;
     const float StrapPoseTurn = 5f;
 
-    /// <summary>vr.594: fastest the hip may go while a pack is taken off the back (m/s). The Backpack and the Fannypack
-    /// move it at up to 0.16, the Jetpack did at 0.85 to 6.3 (#317).</summary>
-    const float TakeOffShove = 0.5f;
-
     /// <summary>vr.594: the held pack's place may read this far in the ground (m) and still count as clear of it: the
     /// lift and the check probe the same collider boxes, a few frames apart.</summary>
     const float StrapInGround = 0.02f;
@@ -3648,8 +3644,8 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.594
 
     /// <summary>
-    /// vr.594: for the Backpack, Fannypack and Jetpack, in each hand, Held then Worn: the take-off does not throw the
-    /// body (<see cref="TakeOffShove"/>), the drawn fist lies within <see cref="FistOnStrap"/> of the pack's top
+    /// vr.594: for the Backpack, Fannypack and Jetpack, in each hand, Held then Worn: the pack taken off
+    /// meets no body part (#317), the drawn fist lies within <see cref="FistOnStrap"/> of the pack's top
     /// (<see cref="ItemHoldInfo.PackTop"/>), the drawn pack's centre below the fist; the Held pack and the Worn stand-in take the same pose for the same controller pose over the same ground (0.02 m,
     /// 5 degrees; the rig moves between the two reads, so the Held input is solved again where it stands now), and it
     /// turns at most one step of the strap's search off the Held pack itself; the free
@@ -3711,9 +3707,19 @@ internal sealed partial class SelfTestRunner
             {
                 bool b = !a;
                 yield return WearNew(prefab);
-                // The pack comes out of the body it was worn on: it must not throw it (#317).
+                // The pack comes out of the body it was worn on, and passes it (#317): what it meets, from the frame it is
+                // held on, and how fast the hip went.
                 float shove = 0f;
-                void Body() => shove = Mathf.Max(shove, c.refs.hip.Rig.linearVelocity.magnitude);
+                PackFirstContact contact = null;
+                void Body()
+                {
+                    shove = Mathf.Max(shove, c.refs.hip.Rig.linearVelocity.magnitude);
+                    if (contact == null && HeldItem() is Backpack taken)
+                    {
+                        contact = taken.gameObject.AddComponent<PackFirstContact>();
+                        contact.Born = Time.fixedTime;
+                    }
+                }
                 yield return Sampled(ShoulderGrip(a), Body);
                 yield return Sampled(
                     UntilPack(() => HeldCarry(c, a), 2f, $"the {type} take-off is not Held"),
@@ -3729,11 +3735,11 @@ internal sealed partial class SelfTestRunner
                 int frames = Time.frameCount;
                 float tick = Time.fixedTime;
                 yield return Sampled(Wait(0.8f), Body);
-                if (shove > TakeOffShove)
+                if (contact == null || contact.FirstMoving.Length > 0)
                 {
                     Fail(
                         F(
-                            $"{type} taken off with the {Side(a)} hand: it threw the body, the hip at {shove:0.00} m/s (limit {TakeOffShove:0.0})"
+                            $"{type} taken off with the {Side(a)} hand: {(contact == null ? "no pack seen in the hand" : "it met a body, " + contact.FirstMoving)}, the hip at up to {shove:0.00} m/s"
                         )
                     );
                     yield break;
@@ -3941,6 +3947,10 @@ internal sealed partial class SelfTestRunner
                             * Mathf.Rad2Deg
                             / PackStrap.SwingSolve.Steps
                     );
+                // The rig sank or rose past the height where the pack begins to lie over, 50 degrees in one go (30.9 to 81.0
+                // over 5 mm): the two reads are right to differ, and the pose solved again there is the judge alone.
+                if (heldPose && driver != null && heldMemory.Laid != driver.StrapMemory.Laid)
+                    turnLimit = 180f;
                 float sOnFist = Vector3.Distance(sFist, sTop);
                 // Capped, judged by what the player sees: the strap no higher than the fist, and resting on the ground
                 // (its held colliders' corners, what the strap solve probes, neither deeper than StrapInGround nor
