@@ -1467,10 +1467,12 @@ internal sealed class SocialHands : IGripExtension
     /// At the mouth it feeds only from the friend's front (#119, decision 2026-12-02): the food's drawn middle within
     /// <see cref="FeedZone.FrontDegrees"/> of their own look to enter the zone or the near band, within
     /// <see cref="FeedZone.FrontKeepDegrees"/> to stay, and in the body keep its controller-held place too or, with that
-    /// inside their head, the feeder not behind them (<see cref="FeedZone.KeptFromFront"/>). Exempt, as the game is (<see cref="Gated"/>): an item they
+    /// inside their head, the feeder not behind them (<see cref="FeedZone.KeptFromFront"/>). A player who stands in that
+    /// cone with the hand at their mouth feeds wherever the food hangs (<see cref="FeedZone.Offered"/>). Exempt, as the game is (<see cref="Gated"/>): an item they
     /// cannot take, a bot, the game's own feed window (overrideFeedAngle) and a friend fully passed out. Off their front
     /// at the mouth, a squeeze says WrongAngle at their mouth once per press and keeps the trigger from the item's own
-    /// use (<see cref="FrontPress"/>); a hand resting there on its way to their pack says nothing.
+    /// use (<see cref="FrontPress"/>), and so does food held to their mouth at rest with the look on them, once a visit; a
+    /// hand there on its way to their pack says nothing.
     /// </summary>
     private bool UpdateFeed(Character c)
     {
@@ -1527,6 +1529,8 @@ internal sealed class SocialHands : IGripExtension
             feedCandidate = null;
         if (feedCandidate == null)
             feedCandidate = NearestPart(c, part, box, FeedRadius + grow, item, keep: null);
+        // A friend whose body keeps it, the hand at their mouth, refused only for the side it comes from.
+        Character keptOff = null;
         if (feedCandidate == null)
         {
             // The body keep does not let go here: it would snap the item inside them (#116, #119). It counts instead.
@@ -1538,7 +1542,15 @@ internal sealed class SocialHands : IGripExtension
             )
                 feedCandidate = body;
             else
+            {
+                if (
+                    body != null
+                    && part == BodypartType.Head
+                    && HeldOffAtSpot(c, body, item, box, part, point, grow, degrees: 180f)
+                )
+                    keptOff = body;
                 LogKeepMiss(driver, body, item, box, part, point, grow);
+            }
         }
         else
             keepMissWhy = -1;
@@ -1550,13 +1562,33 @@ internal sealed class SocialHands : IGripExtension
             part == BodypartType.Head && feedCandidate == null
                 ? NearestPart(c, part, box, FeedRadius + grow, item, null, anyAngle: true)
                 : null;
-        if (offFrontPress.Update(off != null, trigger))
+        if (off == null)
+            off = keptOff;
+        bool handStill = feedHand.Update(Interact.Physical.HeldGestures.RestPoint(left));
+        // Held to their mouth and left there, with the look on them: a try, not a hand on its way to their pack.
+        bool tries =
+            off != null
+            && handStill
+            && HandOver.Still(LevelSpeed(c), LevelSpeed(off))
+            && PlaceGap(c, item, box, PartPosition(off, part, point)) <= HandOver.PlaceRadius
+            && LooksAt(off, part, PartPosition(off, part, point))
+            && !Inventory.BodyInventory.Instance.TakesHeld(c, left)
+            // Either hand on their pack's wheel: the food is on its way there, whatever slice the laser is on.
+            && Inventory.PackPanel.Instance.PointHand < 0;
+        if (offFrontPress.Update(off != null, trigger, tries, Time.unscaledDeltaTime))
+        {
             Affordance.DenyAtHand(
                 left,
                 DenyReason.WrongAngle,
                 DenyHint.At(PartPosition(off, part, point)),
                 item
             );
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[interact.social] {item.name} refused at a friend's mouth, WrongAngle on the {(trigger ? "squeeze" : "rest")}: off their front the item {OffFront(off, box.center):0} deg, the hand {OffFront(off, HoldingHand(point)):0}, the player {OffFront(off, PartPosition(c, BodypartType.Head, c.Center)):0} (#119)"
+                )
+            );
+        }
         // The latch lets go only past the zone's exit radius, so jitter at the 0.22 m edge does not log every frame.
         if (off == null)
             offFrontLogged =
@@ -1606,16 +1638,7 @@ internal sealed class SocialHands : IGripExtension
         float placeGap = PlaceGap(c, item, box, spot);
         bool onOwnSlot = Inventory.BodyInventory.Instance.TakesHeld(c, left);
         bool putAway = HandOver.YieldsToOwnSlot(usable, trigger, onOwnSlot);
-        bool handStill = feedHand.Update(Interact.Physical.HeldGestures.RestPoint(left));
-        var eye = VRRig.Instance != null ? VRRig.Instance.Head : null;
-        bool looking =
-            eye != null
-            && HandOver.Watches(
-                eye.position.N(),
-                eye.forward.N(),
-                spot.N(),
-                (part == BodypartType.Head ? Face(who, spot) : spot).N()
-            );
+        bool looking = LooksAt(who, part, spot);
         // Over their shoulder food comes to rest before their face as you walk into their back (b66, reaching for a pack):
         // from behind only the squeeze feeds (#119).
         bool behind =
@@ -1693,7 +1716,7 @@ internal sealed class SocialHands : IGripExtension
             case HandOverState.Apply:
                 // The friend stays marked while the game's feed cast fills its ring at the hand.
                 Affordance.Mark(left, spot, DenyHint.At(spot));
-                LogApplied(c, item, spot, left, placeGap, feederSpeed, friendSpeed);
+                LogApplied(c, who, item, spot, left, placeGap, feederSpeed, friendSpeed);
                 return FeedTarget != null;
             default:
                 feedLogged = false;
@@ -1771,6 +1794,7 @@ internal sealed class SocialHands : IGripExtension
             friend.data.lookDirection_Flat.N(),
             box.center.N(),
             place.N(),
+            HoldingHand(place).N(),
             PartPosition(c, BodypartType.Head, c.Center).N(),
             degrees
         );
@@ -1814,7 +1838,7 @@ internal sealed class SocialHands : IGripExtension
         string frontNote =
             part == BodypartType.Head && Gated(item, body)
                 ? System.FormattableString.Invariant(
-                    $"off their front: the food {OffFront(body, box.center):0} deg, its place {OffFront(body, place):0} (limit {FeedZone.FrontDegrees:0}; inside their head the player's counts), the player {OffFront(body, PartPosition(c, BodypartType.Head, c.Center)):0} (limit {FeedZone.FeederDegrees:0})"
+                    $"off their front: the food {OffFront(body, box.center):0} deg, its place {OffFront(body, place):0} (limit {FeedZone.FrontDegrees:0}; inside their head the player's counts), the hand {OffFront(body, HoldingHand(place)):0}, the player {OffFront(body, PartPosition(c, BodypartType.Head, c.Center)):0} (limit {FeedZone.FrontDegrees:0} with the hand at their face, else {FeedZone.FeederDegrees:0})"
                 )
                 : "front rule n/a";
         Plugin.Log.LogInfo(
@@ -1854,6 +1878,7 @@ internal sealed class SocialHands : IGripExtension
     /// dwell read, which tells food held to the mouth from food a friend's body held there (#119).</summary>
     private void LogApplied(
         Character c,
+        Character friend,
         Item item,
         Vector3 spot,
         bool left,
@@ -1866,9 +1891,12 @@ internal sealed class SocialHands : IGripExtension
             return;
         feedLogged = true;
         var driver = Avatar.AvatarPoseDriver.Of(c);
+        string sides = System.FormattableString.Invariant(
+            $", off the friend's front: the item {OffFront(friend, item.Center()):0} deg, the hand {OffFront(friend, HoldingHand(spot)):0}, the player {OffFront(friend, PartPosition(c, BodypartType.Head, c.Center)):0}"
+        );
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[interact.social] hand-over applies: {item.name} {FeedGap(item, spot):0.00} m from the spot, {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place on the controller, drawn at that place {placeGap:0.00} m from the spot, trigger {VRInput.Hand(left).Trigger:0.00}, feeder {feederSpeed:0.00} m/s, friend {friendSpeed:0.00} m/s"
+                $"[interact.social] hand-over applies: {item.name} {FeedGap(item, spot):0.00} m from the spot, {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place on the controller, drawn at that place {placeGap:0.00} m from the spot, trigger {VRInput.Hand(left).Trigger:0.00}, feeder {feederSpeed:0.00} m/s, friend {friendSpeed:0.00} m/s{sides}"
             )
         );
     }
@@ -1909,16 +1937,58 @@ internal sealed class SocialHands : IGripExtension
         && !item.overrideFeedAngle
         && !ch.data.fullyPassedOut;
 
-    /// <summary><paramref name="point"/> may feed <paramref name="ch"/> at <paramref name="part"/>: anywhere but the
-    /// mouth, an item exempt from the front rule (<see cref="Gated"/>), or within <paramref name="degrees"/> of their
-    /// front.</summary>
+    /// <summary>The item in <paramref name="box"/> may feed <paramref name="ch"/> at <paramref name="part"/>: anywhere but the
+    /// mouth, an item exempt from the front rule (<see cref="Gated"/>), within <paramref name="degrees"/> of their
+    /// front, or held out by a player who is (<see cref="Offered"/>).</summary>
     private static bool Fronts(
         Character ch,
         BodypartType part,
         Item item,
-        Vector3 point,
+        Bounds box,
         float degrees
-    ) => part != BodypartType.Head || !Gated(item, ch) || OffFront(ch, point) <= degrees;
+    ) =>
+        part != BodypartType.Head
+        || !Gated(item, ch)
+        || OffFront(ch, box.center) <= degrees
+        || Offered(ch, item, box, degrees);
+
+    /// <summary>The local player stands within <paramref name="degrees"/> of <paramref name="ch"/>'s front and holds the
+    /// item to their mouth, wherever it hangs (<see cref="FeedZone.Offered"/>).</summary>
+    private static bool Offered(Character ch, Item item, Bounds box, float degrees)
+    {
+        var c = Character.localCharacter;
+        var driver = Avatar.AvatarPoseDriver.Of(c);
+        var head = PartPosition(ch, BodypartType.Head, ch.Center);
+        // No hand-carried pose reads as infinite: nothing is offered then. One under way keeps to the zone's exit radius.
+        float reach = degrees > FeedZone.FrontDegrees ? FeedExitRadius : HandOver.PlaceRadius;
+        if (PlaceGap(c, item, box, head) > reach)
+            return false;
+        return FeedZone.Offered(
+            head.N(),
+            ch.data.lookDirection_Flat.N(),
+            HoldingHand(HeldPlace(driver, item, box)).N(),
+            PartPosition(c, BodypartType.Head, c.Center).N(),
+            degrees
+        );
+    }
+
+    /// <summary>The controller in the hand that holds the item.</summary>
+    private static Vector3 HoldingHand(Vector3 fallback) =>
+        VRRig.Instance != null ? VRRig.Instance.Hand(LocalHold.ItemInLeftHand).position : fallback;
+
+    /// <summary>The view is on <paramref name="ch"/> (<see cref="HandOver.Watches"/>): on the spot the item goes to or, at
+    /// the mouth, on their face.</summary>
+    private static bool LooksAt(Character ch, BodypartType part, Vector3 spot)
+    {
+        var eye = VRRig.Instance != null ? VRRig.Instance.Head : null;
+        return eye != null
+            && HandOver.Watches(
+                eye.position.N(),
+                eye.forward.N(),
+                spot.N(),
+                (part == BodypartType.Head ? Face(ch, spot) : spot).N()
+            );
+    }
 
     private static Vector3 PartPosition(Character ch, BodypartType part, Vector3 fallback) =>
         ch.refs.ragdoll != null && ch.refs.ragdoll.partDict.TryGetValue(part, out var body)
@@ -1999,7 +2069,7 @@ internal sealed class SocialHands : IGripExtension
         if (ch.refs.ragdoll == null || !ch.refs.ragdoll.partDict.TryGetValue(part, out var body))
             return false;
         return Gap(box, body.transform.position) <= radius
-            && Fronts(ch, part, item, box.center, FeedZone.FrontKeepDegrees);
+            && Fronts(ch, part, item, box, FeedZone.FrontKeepDegrees);
     }
 
     private static float Gap(Bounds box, Vector3 target) =>
@@ -2079,7 +2149,7 @@ internal sealed class SocialHands : IGripExtension
                         ch,
                         part,
                         item,
-                        box.center,
+                        box,
                         ReferenceEquals(ch, keep)
                             ? FeedZone.FrontKeepDegrees
                             : FeedZone.FrontDegrees

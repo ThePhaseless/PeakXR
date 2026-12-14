@@ -996,6 +996,50 @@ public class HandOverTests
         Assert.False(p.Update(true, true));
     }
 
+    private static bool Rests(FrontPress p, float dt, bool resting = true) =>
+        p.Update(offFront: true, trigger: false, resting, dt);
+
+    [Fact]
+    public void FrontPress_HeldToTheirMouth_IsRefusedOnceAVisit()
+    {
+        // #119: 10 s with the hand at the host's mouth, no feed and no cue.
+        var p = new FrontPress();
+        Assert.False(Rests(p, 0.4f));
+        Assert.True(Rests(p, 0.3f));
+        for (int i = 0; i < 50; i++)
+            Assert.False(Rests(p, 0.2f));
+        // A wobble over the zone's edge is the same visit.
+        Assert.False(p.Update(offFront: false, trigger: false, dt: 0.1f));
+        Assert.False(Rests(p, 0.7f));
+        Assert.False(p.Update(offFront: false, trigger: false, dt: 0.6f));
+        Assert.True(Rests(p, 0.7f));
+    }
+
+    [Fact]
+    public void FrontPress_AHandOnItsWay_SaysNothing()
+    {
+        var p = new FrontPress();
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.False(Rests(p, 0.5f));
+            Assert.False(Rests(p, 0.1f, resting: false));
+        }
+    }
+
+    [Fact]
+    public void FrontPress_ASqueezeCuesAfterTheRestDid()
+    {
+        var p = new FrontPress();
+        Assert.True(Rests(p, 0.7f));
+        Assert.True(p.Update(offFront: true, trigger: true, resting: true, dt: 0.02f));
+        Assert.True(p.OwnsTrigger);
+        // And a visit a squeeze has answered needs no second word.
+        var q = new FrontPress();
+        Rests(q, 0.1f);
+        Assert.True(q.Update(offFront: true, trigger: true, resting: true, dt: 0.02f));
+        Assert.False(Rests(q, 0.7f));
+    }
+
     [Fact]
     public void FrontPress_Reset_ClearsEverything()
     {
