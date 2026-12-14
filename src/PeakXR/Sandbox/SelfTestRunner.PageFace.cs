@@ -1,0 +1,300 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using PeakXR.Core;
+using PeakXR.Inventory;
+using PeakXR.VR;
+using UnityEngine;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>Nothing of our own UI may lie over the face of a page a hand holds up (#371, #374, #375): read from the
+/// pixels, so it holds whatever the mechanism that hides the UI.</summary>
+internal sealed partial class SelfTestRunner
+{
+    const int FaceProbeSize = 1024;
+    const int FaceAcross = 120;
+    const int FaceUp = 50;
+
+    /// <summary>The page's outermost share left out: the card's rounded rim is see-through in its last 1 %.</summary>
+    const float FaceRim = 0.02f;
+
+    /// <summary>Why <see cref="PageFace"/> is red, or null, and what it read.</summary>
+    string faceWhy;
+    string faceNote = "";
+
+    /// <summary>
+    /// The page at <paramref name="corners"/> drawn from each eye with our UI and without it, in one frame: a sample of
+    /// its face that changes has UI over it. A third render, without the page, leaves out the samples where a glove hides
+    /// the page anyway: the UI on that glove is in its place. The UI is everything that sorts over the world (the belt slots, rings,
+    /// labels and wrist display are meshes and canvases at <see cref="DrawOrder.HandUi"/>), less the page itself
+    /// (<paramref name="page"/>) and the laser and comfort overlays over <see cref="DrawOrder.Keyboard"/>. Sets
+    /// <see cref="faceWhy"/> and <see cref="faceNote"/>, naming what lies there.
+    /// </summary>
+    IEnumerator PageFace(string where, Func<Vector3[], bool> corners, Transform page)
+    {
+        faceWhy = null;
+        faceNote = "";
+        yield return new WaitForEndOfFrame();
+        var cam = VRRig.Instance != null ? VRRig.Instance.HeadCamera : null;
+        var at = new Vector3[4];
+        if (cam == null || page == null || !corners(at))
+        {
+            faceWhy = $"the page or the head camera is gone at {where}";
+            yield break;
+        }
+        var ui = UiOffPage(page);
+        var paper = PaperOf(page);
+        var go = new GameObject("PeakXR.SelfTest.PageFaceProbe");
+        var probe = go.AddComponent<Camera>();
+        probe.enabled = false;
+        probe.stereoTargetEye = StereoTargetEyeMask.None;
+        probe.cullingMask = cam.cullingMask;
+        probe.nearClipPlane = cam.nearClipPlane;
+        var texture = new RenderTexture(FaceProbeSize, FaceProbeSize, 24);
+        probe.targetTexture = texture;
+        var all = new RectInt(0, 0, FaceProbeSize, FaceProbeSize);
+        try
+        {
+            int worst = 0;
+            int noise = 0;
+            int least = FaceAcross * FaceUp;
+            var over = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (
+                var which in new[] { Camera.StereoscopicEye.Left, Camera.StereoscopicEye.Right }
+            )
+            {
+                var centre = (at[0] + at[2]) * 0.5f;
+                go.transform.position = cam.GetStereoViewMatrix(which)
+                    .inverse.MultiplyPoint(Vector3.zero);
+                go.transform.LookAt(centre, cam.transform.up);
+                probe.fieldOfView =
+                    2.2f
+                    * Mathf.Rad2Deg
+                    * Mathf.Atan(
+                        Vector3.Distance(at[0], at[2])
+                            * 0.5f
+                            / Vector3.Distance(go.transform.position, centre)
+                    );
+                probe.Render();
+                var first = ReadRect(texture, all);
+                probe.Render();
+                var shown = ReadRect(texture, all);
+                foreach (var one in ui)
+                    Enable(one, false);
+                probe.Render();
+                var bare = ReadRect(texture, all);
+                foreach (var one in paper)
+                    Enable(one, false);
+                probe.Render();
+                var gone = ReadRect(texture, all);
+                foreach (var one in paper)
+                    Enable(one, true);
+                foreach (var one in ui)
+                    Enable(one, true);
+                var face = FaceSeen(probe, at, bare, gone);
+                least = Mathf.Min(least, face.Count);
+                noise = Mathf.Max(noise, FaceChanged(face, first, shown, out _));
+                int changed = FaceChanged(face, shown, bare, out _);
+                worst = Mathf.Max(worst, changed);
+                if (changed == 0)
+                    continue;
+                foreach (var one in ui)
+                {
+                    Enable(one, false);
+                    probe.Render();
+                    Enable(one, true);
+                    int its = FaceChanged(face, shown, ReadRect(texture, all), out var middle);
+                    if (its > 0)
+                        over.Add(
+                            F(
+                                $"{one.transform.root.name}/{one.name} ({its} at {middle.x:0.00},{middle.y:0.00})"
+                            )
+                        );
+                }
+            }
+            faceNote = F(
+                $"; our own UI ({ui.Count} parts) lies over {worst} of the page's {least} visible samples at {where}{(noise > 0 ? F($" ({noise} change by themselves)") : "")}"
+            );
+            Plugin.Log.LogInfo("[selftest] page-face" + faceNote + " " + string.Join(", ", over));
+            if (least < FaceAcross * FaceUp / 4)
+                faceWhy = "staging: most of the page is hidden" + faceNote;
+            else if (worst > noise)
+                faceWhy =
+                    "our own UI is drawn over the page: " + string.Join(", ", over) + faceNote;
+        }
+        finally
+        {
+            foreach (var one in ui)
+                Enable(one, true);
+            foreach (var one in paper)
+                Enable(one, true);
+            Destroy(go);
+            texture.Release();
+            Destroy(texture);
+        }
+    }
+
+    static List<Component> UiOffPage(Transform page)
+    {
+        var ui = new List<Component>();
+        foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            if (r.enabled && r.sortingOrder is > 0 and < DrawOrder.Keyboard && Off(r))
+                ui.Add(r);
+        foreach (var c in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            if (
+                c.enabled
+                && (c.isRootCanvas || c.overrideSorting)
+                && c.rootCanvas.renderMode == RenderMode.WorldSpace
+                && Off(c)
+            )
+                ui.Add(c);
+        return ui;
+
+        bool Off(Component one) => !one.transform.IsChildOf(page) && !page.IsChildOf(one.transform);
+    }
+
+    static void Enable(Component one, bool on)
+    {
+        if (one is Renderer r)
+            r.enabled = on;
+        else if (one is Canvas c)
+            c.enabled = on;
+    }
+
+    /// <summary>What draws the page: its canvases, or the book's meshes.</summary>
+    static List<Component> PaperOf(Transform page)
+    {
+        var paper = new List<Component>();
+        var canvas = page.GetComponentInParent<Canvas>();
+        if (canvas != null)
+        {
+            foreach (var c in canvas.rootCanvas.GetComponentsInChildren<Canvas>())
+                if (c.enabled)
+                    paper.Add(c);
+            return paper;
+        }
+        foreach (var r in page.GetComponentsInChildren<Renderer>())
+            if (r.enabled)
+                paper.Add(r);
+        return paper;
+    }
+
+    /// <summary>The samples of the page the eye sees, where it is drawn without our UI (<paramref name="bare"/>) and not
+    /// once the page is <paramref name="gone"/>: each one's place on the page (0 to 1) and its pixel.</summary>
+    static List<(Vector2 On, int Pixel)> FaceSeen(
+        Camera probe,
+        Vector3[] at,
+        byte[] bare,
+        byte[] gone
+    )
+    {
+        var face = new List<(Vector2, int)>(FaceAcross * FaceUp);
+        for (int i = 0; i < FaceAcross; i++)
+        {
+            for (int j = 0; j < FaceUp; j++)
+            {
+                var on = new Vector2(
+                    Mathf.Lerp(FaceRim, 1f - FaceRim, (i + 0.5f) / FaceAcross),
+                    Mathf.Lerp(FaceRim, 1f - FaceRim, (j + 0.5f) / FaceUp)
+                );
+                Vector2 v = probe.WorldToViewportPoint(
+                    at[0] + (at[3] - at[0]) * on.x + (at[1] - at[0]) * on.y
+                );
+                int x = (int)(v.x * FaceProbeSize);
+                int y = (int)(v.y * FaceProbeSize);
+                if (x < 0 || y < 0 || x >= FaceProbeSize || y >= FaceProbeSize)
+                    continue;
+                int pixel = 4 * (y * FaceProbeSize + x);
+                if (Differs(bare, gone, pixel))
+                    face.Add((on, pixel));
+            }
+        }
+        return face;
+    }
+
+    static bool Differs(byte[] a, byte[] b, int pixel) =>
+        Math.Abs(a[pixel] - b[pixel])
+            + Math.Abs(a[pixel + 1] - b[pixel + 1])
+            + Math.Abs(a[pixel + 2] - b[pixel + 2])
+        > 12;
+
+    /// <summary>How many of the page's samples differ between two renders, and their middle on it.</summary>
+    static int FaceChanged(
+        List<(Vector2 On, int Pixel)> face,
+        byte[] was,
+        byte[] now,
+        out Vector2 middle
+    )
+    {
+        int changed = 0;
+        middle = default;
+        foreach (var (on, pixel) in face)
+        {
+            if (!Differs(was, now, pixel))
+                continue;
+            changed++;
+            middle += on;
+        }
+        if (changed > 0)
+            middle /= changed;
+        return changed;
+    }
+
+    /// <summary>The hand that holds the page brings it between the eyes and the nearest belt slot, then
+    /// <see cref="PageFace"/> judges it there: where the page hangs over the belt by itself depends on the body's bend
+    /// and the world scale, so a pose that misses the belt proves nothing.</summary>
+    IEnumerator PageOverSlot(bool left, Func<Vector3[], bool> corners, Transform page, string shot)
+    {
+        var rig = VRRig.Instance;
+        var inv = BodyInventory.Instance;
+        var at = new Vector3[4];
+        int slot = -1;
+        faceNote = "";
+        for (int leg = 0; leg < 4 && corners(at); leg++)
+        {
+            var eye = rig.Head.position;
+            var centre = (at[0] + at[2]) * 0.5f;
+            float nearest = 180f;
+            for (int i = 0; slot < 0 || leg == 0; i++)
+            {
+                if (i >= inv.Count)
+                    break;
+                var drawn = SlotGhosts.Drawn(i);
+                if (drawn == null || Vector3.Angle(drawn.position - eye, centre - eye) >= nearest)
+                    continue;
+                nearest = Vector3.Angle(drawn.position - eye, centre - eye);
+                slot = i;
+            }
+            var ghost = slot >= 0 ? SlotGhosts.Drawn(slot) : null;
+            if (ghost == null)
+                break;
+            var to = ghost.position - eye;
+            float far = Mathf.Min(Vector3.Distance(centre, eye), to.magnitude - 0.05f);
+            var goal =
+                rig.Origin.TransformPoint(Script(left).Position)
+                + eye
+                + to.normalized * far
+                - centre;
+            LookAtPoint(ghost.position);
+            yield return MoveTo(left, () => goal, 0.4f);
+            yield return GlanceSettled(1f);
+            yield return Wait(0.2f);
+        }
+        var shown = slot >= 0 ? SlotGhosts.Drawn(slot) : null;
+        if (shown == null || !corners(cardCorners))
+        {
+            Fail("staging: no belt slot is drawn to hold the page in front of");
+            yield break;
+        }
+        bool behind = BehindCard(rig.Head.position, shown.position, 0f, out var on);
+        // Before the shot, as in WristBehindPage.
+        yield return PageFace($"belt slot {slot}", corners, page);
+        yield return ShotAt(shot, (cardCorners[0] + cardCorners[2]) * 0.5f);
+        faceNote += F($" (the slot behind it at {on.x:0.00},{on.y:0.00})");
+        if (faceWhy != null)
+            Fail(faceWhy);
+        else if (!behind)
+            Fail(F($"staging: belt slot {slot} at {shown.position} is not behind the page"));
+    }
+}

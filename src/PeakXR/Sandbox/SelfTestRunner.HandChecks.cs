@@ -599,9 +599,16 @@ internal sealed partial class SelfTestRunner
             Fail(hiddenWhy + pagesNote);
             yield break;
         }
-        yield return WristBehindBook(guidebook, !left);
+        bool Pages(Vector3[] c) => GuidebookPage(guidebook, c);
+        yield return WristBehindPage(!left, Pages, guidebook.bookTransform, "vr-587-wrist-behind");
         if (!stepOk)
             yield break;
+        var heldAt = Script(left).Position;
+        yield return PageOverSlot(left, Pages, guidebook.bookTransform, "vr-587-over-slot");
+        if (!stepOk)
+            yield break;
+        pagesNote += wristNote + faceNote;
+        yield return MoveTrack(left, heldAt, 0.3f);
         // The look went to the page for the shot: back to the hand, as the first read had it.
         LookAtHand(left);
         yield return GlanceSettled(1f);
@@ -652,10 +659,11 @@ internal sealed partial class SelfTestRunner
         else
         {
             yield return Frames(2);
-            if (WristBarOn(!left) && !UI.Common.OnTop.AllOnTop(UI.World.HudSplit.WristRoot))
-                Fail("the wrist bar is still depth tested with the book closed");
+            var cover = guidebook.bookTransform.GetComponentInChildren<Renderer>();
+            if (cover.sortingOrder != 0 || cover.sharedMaterial.renderQueue > 2500)
+                Fail("the closed guidebook still draws over the hand UI");
             else
-                stepNote = F($"{note}{wristNote}; closed by a {Now - squeeze:0.00} s squeeze");
+                stepNote = F($"{note}; closed by a {Now - squeeze:0.00} s squeeze");
         }
     }
 }
