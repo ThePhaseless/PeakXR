@@ -520,7 +520,7 @@ internal sealed partial class SelfTestRunner
         var at = guidebookAt;
         var wantAt = guidebookWant;
         // Under the chin the book is drawn smaller rather than nearer: its centre stays BookPose.OpenNearest away.
-        float near = grips ? GuidebookCentreFromEyes(guidebook, info) : float.NaN;
+        float near = grips ? GuidebookCentreFromEyes(guidebook) : float.NaN;
         // Not judged against master here (NaN), so any reason it returns is that the page was not measured.
         var viewWhy = GuidebookPageViewJudge(
             guidebook,
@@ -556,18 +556,47 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        // A page turned and back must be the page it was: its canvas once shrank with the book in the hand, and the text
+        // with it (#377).
+        var pages = guidebook.renderCamera.targetTexture;
+        var asOpened = Pixels(pages);
+        bool turned = HandBook.FlipPage(1);
+        yield return Wait(1.2f);
+        bool back = HandBook.FlipPage(-1);
+        yield return Wait(1.2f);
+        int changed = PixelsChanged(asOpened, Pixels(pages));
+        string turnNote = F(
+            $"; a page turned and back changed {100f * changed / asOpened.Length:0.00} % of its pixels"
+        );
+        Plugin.Log.LogInfo("[selftest] page-turn" + turnNote);
+        if (!turned || !back || changed > asOpened.Length / 500)
+        {
+            Fail(
+                $"the guidebook's pages are not what they were (turned {turned}, back {back})"
+                    + turnNote
+            );
+            yield break;
+        }
         // Again with the eyes on the page, as it is read: looking at the hand, the step missed the glove over it (#377).
+        yield return GloveSweep(guidebook, left);
         yield return LookAtGuidebookPage(guidebook, exact: true);
-        yield return Wait(0.3f);
+        yield return new WaitForEndOfFrame();
         var hiddenWhy = PagesHidden(
             guidebook,
             "the chin, looking at the page (vr.587)",
-            out var pages
+            out var pagesNote
         );
+        pagesNote += F(
+            $"; the glove {GloveGap(guidebook, left) * 1000f:0} mm off the page's edge, at least {gloveSwept * 1000f:0} mm while the body turned to it"
+        );
+        // Into the text past the border of its page (half the spread).
+        float border = 0.5f * PageBorder * Vector3.Distance(pageCorners[0], pageCorners[3]);
+        if (hiddenWhy == null && !(gloveSwept > -border))
+            hiddenWhy = "the glove swept over the page's text as the body turned to it";
         yield return ShotAt("vr-587-page", guidebook.bookTransform.position);
         if (hiddenWhy != null)
         {
-            Fail(hiddenWhy);
+            Fail(hiddenWhy + pagesNote);
             yield break;
         }
         yield return WristBehindBook(guidebook, !left);
@@ -588,7 +617,7 @@ internal sealed partial class SelfTestRunner
         float shifted = Vector3.Distance(guidebookAt, at);
         float poseTravel = Vector3.Distance(guidebookWant, wantAt);
         var note = F(
-            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} real m from the eyes (rig x{VRRig.Instance.Scale:0.000}) at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}{pages}; after a 0.3 m hand move {after:0.000} m from the new pose (median of {GuidebookFrames} frames), moved {shifted:0.000} m against the pose's own {poseTravel:0.000} m (PoseGuidebook, HandBook.GuidebookTarget)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} real m from the eyes (rig x{VRRig.Instance.Scale:0.000}) at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}{turnNote}{pagesNote}; after a 0.3 m hand move {after:0.000} m from the new pose (median of {GuidebookFrames} frames), moved {shifted:0.000} m against the pose's own {poseTravel:0.000} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
         if (
             !(after <= GuidebookOnPose)
