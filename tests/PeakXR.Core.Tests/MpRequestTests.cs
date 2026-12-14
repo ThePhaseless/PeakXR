@@ -15,14 +15,14 @@ public class MpRequestTests
     [Fact]
     public void RequestLine_CarriesALevelDirection()
     {
-        var line = MpRequest.Line(5, MpRequest.HangBelow, 9.0, 0.6, -0.8);
+        var line = MpRequest.Line(5, MpRequest.StandAt, 9.0, 0.6, -0.8);
         Assert.True(MpRequest.TryRead(line, out _, out string what, out _));
-        Assert.Equal(MpRequest.HangBelow, what);
+        Assert.Equal(MpRequest.StandAt, what);
         Assert.True(MpRequest.TryReadDirection(line, out double x, out double z));
         Assert.Equal(0.6, x, 6);
         Assert.Equal(-0.8, z, 6);
         Assert.False(
-            MpRequest.TryReadDirection(MpRequest.Line(6, MpRequest.HangBelow, 9.0), out _, out _)
+            MpRequest.TryReadDirection(MpRequest.Line(6, MpRequest.StandAt, 9.0), out _, out _)
         );
     }
 
@@ -58,7 +58,7 @@ public class MpRequestTests
     [Fact]
     public void RequestLine_CarriesALipPoint()
     {
-        var line = MpRequest.Line(5, MpRequest.HangBelow, 9.0, 0.0, -1.0, 12.5, 3.25, -370.75);
+        var line = MpRequest.Line(5, MpRequest.StandAt, 9.0, 0.0, -1.0, 12.5, 3.25, -370.75);
         Assert.True(MpRequest.TryReadDirection(line, out double x, out double z));
         Assert.Equal(0.0, x, 6);
         Assert.Equal(-1.0, z, 6);
@@ -68,7 +68,7 @@ public class MpRequestTests
         Assert.Equal(-370.75, pz, 6);
         Assert.False(
             MpRequest.TryReadPoint(
-                MpRequest.Line(6, MpRequest.HangBelow, 9.0, 0.6, -0.8),
+                MpRequest.Line(6, MpRequest.StandAt, 9.0, 0.6, -0.8),
                 out _,
                 out _,
                 out _
@@ -99,7 +99,7 @@ public class MpRequestTests
         Assert.True(MpRequest.TryRead(MpRequest.Line(1, "dance", 1), out _, out var what, out _));
         Assert.False(MpRequest.Known(what));
         Assert.True(MpRequest.Known(MpRequest.Wake));
-        Assert.True(MpRequest.Known(MpRequest.HangBelow));
+        Assert.True(MpRequest.Known(MpRequest.StandAt));
         Assert.True(MpRequest.Known(MpRequest.StartClimb));
         Assert.True(MpRequest.Known(MpRequest.WearPack));
         Assert.True(MpRequest.Known(MpRequest.SpawnItem));

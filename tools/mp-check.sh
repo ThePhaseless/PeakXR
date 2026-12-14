@@ -651,6 +651,8 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
     elif $x.name == "pal-jump" then
       (if any(seen($y)[]; .name == "JumpRpc" and .local and .args[0] == true) then "PASS pal-jump: B was boosted (JumpRpc isPalJump)"
        else "FAIL pal-jump: B logged no pal-jump JumpRpc" end),
+      # A boost that comes back only now and then must not hide behind the retry.
+      (if ($x.note // "" | contains("; jump 1:")) then "INFO pal-jump: the first jump boosted nobody: \($x.note)" else empty end),
       (need($y; "pal-jump"; "localPalJumped")
        // if $y.localPalJumped then "PASS pal-jump: the own character of B was pal-jumped" else "FAIL pal-jump: the own character of B was never pal-jumped" end)
     elif $x.name == "campfire-far" then
@@ -887,7 +889,9 @@ def peers:
       | ($a | map(select(.name == $l.step)) | first) as $x | $bcp[$l.step] as $y
       # A lying down holds its face elsewhere than over its head bone.
       # A skipped step may have had B on its way elsewhere (b66: its warp in vr.420).
-      | select($x.head != null and $y.localPos != null and $l.cam.pos != null and ($y.fullyPassedOut | not) and $x.status != "skip")
+      | select($x.head != null and $y.localPos != null and $l.cam.pos != null and ($y.fullyPassedOut | not) and $x.status != "skip"
+          # B on the move was elsewhere 0.15 s before, when A took the picture (b66, vr.420: sliding off the head of A).
+          and ($y.localSpeed // 0) <= 0.5)
       | [$x.head[0], $x.head[1] + 0.317, $x.head[2]] as $face
       # From more than 110 degrees round, the picture shows no face to cover (b66: carry, with B on the back of A).
       | select($x.look == null or (($x.look[0] * 3.14159265 / 180) as $yaw
@@ -921,6 +925,11 @@ def peers:
      end),
     (if $modded or $sum.peakxrLoaded != true then empty
      else "FAIL B has PeakXR loaded: switch it back to vanilla (docs/testing.md, Modded B) or pass --modded-b" end),
+    # A silent network, for whoever reads a red step beside it: Photon logs the loss up to 10 s after the last packet (b66:
+    # the pickup of two-hand answered 5.4 s late; a whole round void from feed on).
+    ($b[] | select(.type == "log" and ((.text // "") | test("^(Connection lost|Disconnected from)"))) | .t as $t
+     | ([$bcps[] | select(.t > $t - 12 and .t < $t)] + [[$bcps[] | select(.t >= $t)] | first | values] | map(.name)) as $near
+     | "INFO B lost a connection, its network silent some seconds before: \(.text[0:90]); around \($near | join(", "))"),
     "INFO B ended: \($sum.endReason); \($sum.checkpoints) checkpoints, \($sum.samples) samples, \($sum.errors) logged errors",
     peers
   ]
