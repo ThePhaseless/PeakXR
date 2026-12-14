@@ -569,6 +569,93 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>How far past the page's outer edge the drawn arm's outline stops, metres on the page as the worse eye sees
+    /// it, beside the page's text height; below 0 it lies over the page.</summary>
+    static float GloveGap(Guidebook book, bool left)
+    {
+        var cam = VRRig.Instance.HeadCamera;
+        if (!GuidebookPage(book, pageCorners))
+            return float.NaN;
+        var arms = DrawnArms(Character.localCharacter);
+        var edge = left ? pageCorners[0] : pageCorners[3];
+        var across = (
+            left ? pageCorners[0] - pageCorners[3] : pageCorners[3] - pageCorners[0]
+        ).normalized;
+        var up = pageCorners[1] - pageCorners[0];
+        var plane = new Plane(pageCorners[0], pageCorners[1], pageCorners[2]);
+        float least = float.PositiveInfinity;
+        foreach (var which in new[] { Camera.StereoscopicEye.Left, Camera.StereoscopicEye.Right })
+        {
+            var eye = cam.GetStereoViewMatrix(which).inverse.MultiplyPoint(Vector3.zero);
+            foreach (var corner in arms)
+            {
+                var ray = new Ray(eye, corner.U() - eye);
+                if (!plane.Raycast(ray, out float at) || at < Vector3.Distance(eye, corner.U()))
+                    continue;
+                var on = ray.GetPoint(at) - edge;
+                float v = Vector3.Dot(on, up) / up.sqrMagnitude;
+                float gap = Vector3.Dot(on, across);
+                // The other arm, on the page's far side.
+                if (
+                    v < PageBorder
+                    || v > 1f - PageBorder
+                    || gap < -0.5f * Vector3.Distance(pageCorners[0], pageCorners[3])
+                )
+                    continue;
+                least = Mathf.Min(least, gap);
+            }
+        }
+        return least;
+    }
+
+    /// <summary>A texture's pixels, read back at once: for a step's single look, never per frame.</summary>
+    static Color32[] Pixels(RenderTexture from)
+    {
+        var was = RenderTexture.active;
+        var read = new Texture2D(from.width, from.height, TextureFormat.RGBA32, false);
+        RenderTexture.active = from;
+        read.ReadPixels(new Rect(0f, 0f, from.width, from.height), 0, 0, false);
+        RenderTexture.active = was;
+        var pixels = read.GetPixels32();
+        Destroy(read);
+        return pixels;
+    }
+
+    static int PixelsChanged(Color32[] was, Color32[] now)
+    {
+        int changed = 0;
+        for (int i = 0; i < was.Length; i++)
+        {
+            int off =
+                Mathf.Abs(was[i].r - now[i].r)
+                + Mathf.Abs(was[i].g - now[i].g)
+                + Mathf.Abs(was[i].b - now[i].b);
+            if (off > 24)
+                changed++;
+        }
+        return changed;
+    }
+
+    /// <summary>The least <see cref="GloveGap"/> <see cref="GloveSweep"/> saw, metres.</summary>
+    float gloveSwept;
+
+    /// <summary>The eyes go to the open guidebook's page, and for 1.5 s the glove's gap to it is read at each frame's end,
+    /// as rendered: the body turns after the head and takes the arm along. A frame read earlier pairs the new head with
+    /// the last frame's page and shows a glove over it that nobody saw.</summary>
+    IEnumerator GloveSweep(Guidebook book, bool left)
+    {
+        gloveSwept = float.PositiveInfinity;
+        if (!GuidebookPage(book, pageCorners))
+            yield break;
+        LookAtPoint((pageCorners[0] + pageCorners[2]) * 0.5f, exact: true);
+        var rendered = new WaitForEndOfFrame();
+        for (float until = Now + 1.5f; Now < until; )
+        {
+            yield return rendered;
+            gloveSwept = Mathf.Min(gloveSwept, GloveGap(book, left));
+        }
+    }
+
     /// <summary>How many of a page's samples the <paramref name="arms"/> (<see cref="DrawnArms"/>) hide from the worse
     /// eye.</summary>
     static int HiddenByArms(

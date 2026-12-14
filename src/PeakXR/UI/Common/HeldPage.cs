@@ -11,6 +11,20 @@ namespace PeakXR.UI.Common;
 /// whose pages are meshes. Hand UI behind it must not draw over it (#371, #374, #375).</summary>
 internal static class HeldPage
 {
+    /// <summary>The <paramref name="left"/> hand holds a page up: the boarding card, or the passport or guidebook open at
+    /// the hand. All three hang at the controller, whatever the held item does meanwhile.</summary>
+    public static bool HeldIn(bool left)
+    {
+        if (PassCard.HeldIn(left))
+            return true;
+        return PassportFeature.Settings is { } cfg
+            && HandBook.BookInLeftHand() == left
+            && (
+                (cfg.PassportAtHand.Value && HandBook.PassportOpen)
+                || (cfg.GuidebookAtHand.Value && HandBook.OpenGuidebook() != null)
+            );
+    }
+
     /// <summary>The canvas page's rect, or null while no hand holds one.</summary>
     public static RectTransform Rect
     {

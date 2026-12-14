@@ -660,5 +660,7 @@ internal sealed class HudSplit
             point,
             Quaternion.LookRotation(point - eye, head.up)
         );
+        // The mark is at least MarkSize.ReticleRectDegrees across, some variants wider: about 3.5 degrees.
+        OnTop.CoverAt(reticleBox.Rect, point, 0.03f * distance);
     }
 }

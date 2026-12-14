@@ -183,15 +183,20 @@ internal static class HandBook
             ? scaledBook.localScale.x / scaledRest.x
             : 1f;
 
-    /// <summary>Draws <paramref name="book"/> at <paramref name="scale"/> of its own size, keeping its own scale to
+    /// <summary>Draws <paramref name="guidebook"/> at <paramref name="scale"/> of its own size, keeping its own scale to
     /// put back (<see cref="RestoreGuidebookScale"/>).</summary>
-    internal static void ApplyGuidebookScale(Transform book, float scale)
+    internal static void ApplyGuidebookScale(Guidebook guidebook, float scale)
     {
+        var book = guidebook.bookTransform;
         if (book != scaledBook)
         {
             RestoreGuidebookScale();
             scaledBook = book;
             scaledRest = book.localScale;
+            // The pages' canvas sits under the book and shrank with it, but not in the eye of the camera that draws it
+            // into the page texture: from the first page turn the text came out as small as the book is drawn. On the
+            // item it keeps its size; the camera places it, so only the parent's scale reaches it.
+            guidebook.canvasScaler.transform.SetParent(guidebook.transform, false);
         }
         easeStart = -1f;
         SetScale(book, scaledRest * scale);
@@ -672,7 +677,7 @@ internal sealed class HandBookRuntime : MonoBehaviour
         )
         {
             // Scaled first: the target already places the centre at this scale.
-            HandBook.ApplyGuidebookScale(book, scale);
+            HandBook.ApplyGuidebookScale(guidebook, scale);
             book.SetPositionAndRotation(position, rotation);
         }
         // No hand pose (no tracked hand this frame): the game's own reading pose takes the book, at its own size.

@@ -1414,11 +1414,11 @@ internal sealed partial class SelfTestRunner
         yield return GuidebookEdgeMedian(book, left);
         float natural = guidebookEdgeOff;
         // The spread is still opening up to 2.6 s after its trigger, its centre 0.005-0.011 m nearer (b66): read it at rest.
-        float near = GuidebookCentreFromEyes(book, info);
+        float near = GuidebookCentreFromEyes(book);
         for (float still = 0f, end = Now + 3f; still < 0.3f && Now < end; )
         {
             yield return null;
-            float now = GuidebookCentreFromEyes(book, info);
+            float now = GuidebookCentreFromEyes(book);
             bool rests = Mathf.Abs(now - near) < 0.001f;
             still = rests ? still + Time.unscaledDeltaTime : 0f;
             if (!rests)
@@ -2128,16 +2128,17 @@ internal sealed partial class SelfTestRunner
             ) - BookPose.DrawnWrist
         );
 
-    /// <summary>The open Guidebook's live centre's distance from the eyes (<c>VRRig.Head</c>), real metres (world over
+    /// <summary>The open Guidebook's page centre's distance from the eyes (<c>VRRig.Head</c>), real metres (world over
     /// <c>VRRig.Scale</c>): no nearer than <c>BookPose.OpenNearest</c>, a reading distance (HandBook draws a smaller book
-    /// for a hand held in, #288).</summary>
-    static float GuidebookCentreFromEyes(Guidebook book, ItemHoldInfo info) =>
-        Vector3.Distance(
-            book.bookTransform.TransformPoint(
-                info.BookCentreInBook(out var c) ? c : GuidebookPageCentre
-            ),
-            VRRig.Instance.Head.position
-        ) / VRRig.Instance.Scale;
+    /// for a hand held in, #288). Of the page as the other reads take it (<see cref="GuidebookPage"/>): a centre from this
+    /// step's own book anchors could be left over from the opening, and read 0.239 of a page 0.250 out.</summary>
+    static float GuidebookCentreFromEyes(Guidebook book) =>
+        GuidebookPage(book, pageCorners)
+            ? Vector3.Distance(
+                (pageCorners[0] + pageCorners[2]) * 0.5f,
+                VRRig.Instance.Head.position
+            ) / VRRig.Instance.Scale
+            : float.NaN;
 
     /// <summary>Most the open page's centre may come nearer the eyes than <c>BookPose.OpenNearest</c>, metres: the
     /// head and the hand move between the pose and the read.</summary>
