@@ -18,6 +18,9 @@ internal sealed class UpperArmProxy
     private readonly List<Transform> sleeve = new();
     private readonly List<Transform> copies = new();
 
+    /// <summary>The roll drawn last frame, radians.</summary>
+    private float rolled;
+
     /// <param name="root">The upper arm's proxy, posed by the caller.</param>
     /// <param name="upper">The upper arm bone.</param>
     /// <param name="fore">The forearm bone: it and what is under it are not the sleeve's.</param>
@@ -73,9 +76,14 @@ internal sealed class UpperArmProxy
         }
         if (!driver.JointAngles(left, true, Root, fore, out float twist, out float bend))
             return;
-        float roll = ArmTwist.UpperRoll(twist * Mathf.Deg2Rad, bend * Mathf.Deg2Rad);
+        rolled = ArmTwist.FollowUpper(
+            rolled,
+            twist * Mathf.Deg2Rad,
+            bend * Mathf.Deg2Rad,
+            Time.deltaTime
+        );
         Root.rotation =
-            Quaternion.AngleAxis(roll * Mathf.Rad2Deg, fore.position - Root.position)
+            Quaternion.AngleAxis(rolled * Mathf.Rad2Deg, fore.position - Root.position)
             * Root.rotation;
     }
 

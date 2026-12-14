@@ -118,9 +118,9 @@ public static class ArmTwist
     /// <summary>
     /// How far (radians) the drawn upper arm rolls about its own axis after the forearm, so that an elbow rolled
     /// <paramref name="elbow"/> off its bind pose is drawn with at most <see cref="MaxDrawnElbow"/>: the rest shows at the
-    /// shoulder, under the sleeve, and neither the elbow nor the hand moves (#388). It carries no state: it is back to
-    /// nothing at a half turn, where the reading changes side, and never moves faster than the elbow's. An elbow
-    /// whose <paramref name="bend"/> is past <see cref="FoldTo"/> is drawn as it is.
+    /// shoulder, under the sleeve, and neither the elbow nor the hand moves (#388). It is back to nothing at a
+    /// half turn, where the reading changes side, so it has no jump. An elbow whose <paramref name="bend"/> is past
+    /// <see cref="FoldTo"/> is drawn as it is.
     /// </summary>
     public static float UpperRoll(float elbow, float bend)
     {
@@ -128,6 +128,15 @@ public static class ArmTwist
         float over = MathF.Max(0f, MathF.Min(off - MaxDrawnElbow, MathF.PI - off));
         float steady = Math.Clamp((FoldTo - bend) / (FoldTo - FoldFrom), 0f, 1f);
         return elbow < 0f ? -over * steady : over * steady;
+    }
+
+    /// <summary>The roll the upper arm is drawn with a frame of <paramref name="dt"/> seconds after it was drawn with
+    /// <paramref name="shown"/>: on its way to <see cref="UpperRoll"/> at <see cref="MaxRollRate"/> at most. An arm
+    /// folding from own-back to the hips let go of its roll at twice that rate.</summary>
+    public static float FollowUpper(float shown, float elbow, float bend, float dt)
+    {
+        float step = MaxRollRate * MathF.Max(dt, 0f);
+        return shown + Math.Clamp(UpperRoll(elbow, bend) - shown, -step, step);
     }
 
     /// <summary>

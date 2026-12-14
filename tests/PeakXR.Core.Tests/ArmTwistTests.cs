@@ -425,6 +425,26 @@ public class ArmTwistTests
         TestUtil.Near(0f, last, 1e-5f);
     }
 
+    /// <summary>An arm folded shut within a frame, and opened again: the drawn roll goes there and back at the capped
+    /// rate and arrives.</summary>
+    [Fact]
+    public void FollowUpper_AnArmFoldedInAFrame_IsFollowedAtTheCappedRate()
+    {
+        const float dt = 1f / 72f;
+        float elbow = 110f * Deg,
+            shown = ArmTwist.UpperRoll(elbow, 0f);
+        foreach (float bend in new[] { MathF.PI, 0f })
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                float next = ArmTwist.FollowUpper(shown, elbow, bend, dt);
+                Assert.InRange(MathF.Abs(next - shown), 0f, ArmTwist.MaxRollRate * dt + 1e-5f);
+                shown = next;
+            }
+            TestUtil.Near(ArmTwist.UpperRoll(elbow, bend), shown, 1e-5f);
+        }
+    }
+
     /// <summary>A hand rolled a half turn and back at twice the forearm's rate: the drawn elbow and the drawn upper arm
     /// each move no faster than <see cref="ArmTwist.MaxRollRate"/>, and the elbow stays under its drawn limit.</summary>
     [Fact]
