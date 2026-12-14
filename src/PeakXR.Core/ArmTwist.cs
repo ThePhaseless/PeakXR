@@ -117,7 +117,8 @@ public static class ArmTwist
 
     /// <summary>
     /// How far (radians) the drawn upper arm rolls about its own axis after the forearm, so that an elbow rolled
-    /// <paramref name="elbow"/> off its bind pose is drawn with at most <see cref="MaxDrawnElbow"/>: the rest shows at the
+    /// <paramref name="elbow"/> off its bind pose, up to the <see cref="MaxElbow"/> the forearm takes it to, is drawn with at
+    /// most <see cref="MaxDrawnElbow"/>: the rest shows at the
     /// shoulder, under the sleeve, and neither the elbow nor the hand moves (#388). It is back to nothing at a
     /// half turn, where the reading changes side, so it has no jump. An elbow whose <paramref name="bend"/> is past
     /// <see cref="FoldTo"/> is drawn as it is.

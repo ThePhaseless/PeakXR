@@ -19,7 +19,7 @@ internal sealed class UpperArmProxy
     private readonly List<Transform> copies = new();
 
     /// <summary>The roll drawn last frame, radians.</summary>
-    private float rolled;
+    public float Rolled { get; private set; }
 
     /// <param name="root">The upper arm's proxy, posed by the caller.</param>
     /// <param name="upper">The upper arm bone.</param>
@@ -66,8 +66,9 @@ internal sealed class UpperArmProxy
     }
 
     /// <summary>Rolls <see cref="Root"/>, which lies as the real upper arm does, after the drawn
-    /// <paramref name="fore"/>arm, and lays the sleeve bones on it as the game has them on the arm.</summary>
-    public void Roll(AvatarPoseDriver driver, bool left, Transform fore)
+    /// <paramref name="fore"/>arm, and lays the sleeve bones on it as the game has them on the arm.
+    /// <paramref name="on"/> false lets go of the roll.</summary>
+    public void Roll(AvatarPoseDriver driver, bool left, Transform fore, bool on)
     {
         for (int i = 0; i < copies.Count; i++)
         {
@@ -76,14 +77,14 @@ internal sealed class UpperArmProxy
         }
         if (!driver.JointAngles(left, true, Root, fore, out float twist, out float bend))
             return;
-        rolled = ArmTwist.FollowUpper(
-            rolled,
-            twist * Mathf.Deg2Rad,
+        Rolled = ArmTwist.FollowUpper(
+            Rolled,
+            on ? twist * Mathf.Deg2Rad : 0f,
             bend * Mathf.Deg2Rad,
             Time.deltaTime
         );
         Root.rotation =
-            Quaternion.AngleAxis(rolled * Mathf.Rad2Deg, fore.position - Root.position)
+            Quaternion.AngleAxis(Rolled * Mathf.Rad2Deg, fore.position - Root.position)
             * Root.rotation;
     }
 

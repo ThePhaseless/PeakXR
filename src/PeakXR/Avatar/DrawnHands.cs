@@ -96,10 +96,6 @@ internal sealed class DrawnHands : MonoBehaviour
     /// <summary>The drawn hands are on: the meshes draw the proxies.</summary>
     public static bool Drawn => local != null && local.swapped;
 
-    /// <summary>The self-test (vr.503) gives the meshes their real bones back, to draw the player as a friend's copy
-    /// (<see cref="AvatarPoseDriver.DrawnAsFriend"/>).</summary>
-    internal static bool HeldOff { get; set; }
-
     /// <summary>The drawn proxy of a real bone, or the bone itself when it has none or the proxies are off (outside
     /// VR): they then stop being posed and keep their last pose (run 23's vr.08b read stale 0.50 proxies at 1.00 and
     /// got a span ratio of 1.00).</summary>
@@ -159,7 +155,14 @@ internal sealed class DrawnHands : MonoBehaviour
     private void LateUpdate()
     {
         // On in VR at every hand size: the stretch to the controller needs the proxies at the game's size too.
-        if (HeldOff || !VRSession.Active || character != Character.localCharacter || !Build())
+        if (
+            !VRSession.Active
+            || character != Character.localCharacter
+            || !Build()
+            // Both draw on the same meshes.
+            || driver.DrawnAsFriend
+            || driver.FriendUpper(true) != null
+        )
         {
             Swap(false);
             return;
@@ -308,7 +311,7 @@ internal sealed class DrawnHands : MonoBehaviour
         );
         float along = was.sqrMagnitude > 1e-8f ? k * now.magnitude / was.magnitude : k;
         side.UpperProxy.localScale = Vector3.Scale(side.Upper.lossyScale, new Vector3(u, along, u));
-        side.UpperArm.Roll(driver, side.Left, side.ForeProxy);
+        side.UpperArm.Roll(driver, side.Left, side.ForeProxy, true);
     }
 
     /// <summary>

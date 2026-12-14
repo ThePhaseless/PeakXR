@@ -86,6 +86,9 @@ internal sealed partial class SelfTestRunner
         public int Count;
         public float Side;
         public bool SideJudged;
+
+        /// <summary>The real elbow's roll, degrees: the mirror clause compares it, since the drawn one is
+        /// capped.</summary>
         public float ElbowTwist;
 
         /// <summary>The drawn elbow's roll over its limit (<see cref="ArmPoseJudge.ElbowTwistLimit"/>) in the worst
@@ -760,7 +763,6 @@ internal sealed partial class SelfTestRunner
 
         if (driver.JointAngles(left, true, up, mid, out float elbowTwist, out float elbowBend))
         {
-            s.ElbowTwist = Mathf.Max(s.ElbowTwist, Mathf.Abs(elbowTwist));
             float over = Mathf.Abs(elbowTwist) - ArmPoseJudge.ElbowTwistLimit(elbowBend);
             if (first || over > s.ElbowOver)
             {
@@ -769,6 +771,10 @@ internal sealed partial class SelfTestRunner
                 s.ElbowOverBend = elbowBend;
             }
         }
+        else
+            s.ElbowOver = float.PositiveInfinity;
+        if (driver.JointAngles(left, true, upper.transform, fore.transform, out float real, out _))
+            s.ElbowTwist = Mathf.Max(s.ElbowTwist, Mathf.Abs(real));
         if (driver.JointAngles(left, false, mid, tip, out float wristTwist, out float wristSwing))
         {
             s.WristTwist = Mathf.Max(s.WristTwist, Mathf.Abs(wristTwist));

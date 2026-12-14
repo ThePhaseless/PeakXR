@@ -84,9 +84,6 @@ internal sealed partial class SelfTestRunner
                     LogWristSkin(id, poseName, c, driver, i == 0, true, fails);
                 yield return WristShots(poseName, c);
             }
-            // The proxies of the own arms go first: both draw on the same meshes.
-            DrawnHands.HeldOff = true;
-            yield return endOfFrame;
             driver.DrawnAsFriend = true;
             foreach (string poseName in FriendSkinPoses)
             {
@@ -99,14 +96,11 @@ internal sealed partial class SelfTestRunner
                 yield return Witness("friend-" + poseName);
             }
             driver.DrawnAsFriend = false;
-            yield return endOfFrame;
-            DrawnHands.HeldOff = false;
             yield return ArmSweepTo(c, driver, eye, forward, right, sides, sides, 0f, 0f);
         }
         finally
         {
             driver.DrawnAsFriend = false;
-            DrawnHands.HeldOff = false;
             driver.ArmsSuspended = false;
             Emotes.EmotesFeature.Gestures.Value = gestures;
             walk.Delay = savedWalkDelay;
@@ -167,6 +161,8 @@ internal sealed partial class SelfTestRunner
         );
         if (!judge)
             return;
+        if (up == upper.transform)
+            fails.Add(key + ": the arms are not drawn by their proxies");
         JudgeElbowSkin(id, key, elbowTwist, elbowBend, fails);
         if (pose != ArmsOut)
             ArmClause(
@@ -209,12 +205,23 @@ internal sealed partial class SelfTestRunner
     {
         string key = pose + (left ? ".L" : ".R");
         var upper = driver.FriendUpper(left);
-        if (!DrawnArm(c, left, out _, out var fore, out _) || upper == null)
+        if (
+            upper == null
+            || !DrawnArm(c, left, out _, out var fore, out _)
+            || System.Array.IndexOf(c.refs.customization.refs.mainRenderer.bones, upper) < 0
+            || !driver.JointAngles(
+                left,
+                true,
+                upper,
+                fore.transform,
+                out float twist,
+                out float bend
+            )
+        )
         {
-            fails.Add(key + ": no drawn upper arm");
+            fails.Add(key + ": the body mesh draws no rolled upper arm");
             return;
         }
-        driver.JointAngles(left, true, upper, fore.transform, out float twist, out float bend);
         JudgeElbowSkin(id, key, twist, bend, fails);
     }
 }

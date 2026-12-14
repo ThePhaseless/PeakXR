@@ -15,8 +15,8 @@ public partial class AvatarPoseDriver
     private UpperArmProxy friendUpperR;
     private bool friendArmsOn;
 
-    /// <summary>The self-test (vr.503) draws the local player as a friend's copy, with <see cref="DrawnHands.HeldOff"/>
-    /// on.</summary>
+    /// <summary>The self-test (vr.503) draws the local player as a friend's copy; <see cref="DrawnHands"/> lets go of
+    /// the meshes first and takes them back after.</summary>
     internal bool DrawnAsFriend { get; set; }
 
     /// <summary>The drawn <paramref name="left"/> upper arm of a friend's copy, null while it draws the game's bones.
@@ -26,15 +26,23 @@ public partial class AvatarPoseDriver
 
     private void DrawFriendArms(Character c)
     {
-        bool on =
+        bool arms =
             rigReady
-            && HasFreshPose
             && c != null
-            && (!c.IsLocal || DrawnAsFriend)
             && upperL != null
             && upperR != null
             && forearmL != null
             && forearmR != null;
+        bool live = arms && HasFreshPose && (!c.IsLocal || (DrawnAsFriend && !DrawnHands.Drawn));
+        // A pose that stops (a friend passed out) eases the roll off before the game's bones are back.
+        bool on =
+            live
+            || (
+                arms
+                && friendArmsOn
+                && !c.IsLocal
+                && (friendUpperL.Rolled != 0f || friendUpperR.Rolled != 0f)
+            );
         if (on != friendArmsOn)
         {
             if (on && friendSkins == null)
@@ -54,7 +62,7 @@ public partial class AvatarPoseDriver
         void Roll(UpperArmProxy upper, bool left, Transform fore)
         {
             upper.Root.localRotation = Quaternion.identity;
-            upper.Roll(this, left, fore);
+            upper.Roll(this, left, fore, live);
         }
     }
 
