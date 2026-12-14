@@ -508,12 +508,17 @@ public static class ItemFollow
     public static bool PassesBodyAtAttach(bool localPack, bool handCarries, bool handBack) =>
         localPack && handCarries && !handBack;
 
-    /// <summary>A free item starts passing its holder's body once its equip has settled (the equip turns the item's
-    /// colliders off and a pass set meanwhile is lost), or at once when it comes <paramref name="fromGameWeld"/>: that
-    /// weld is made after the colliders are back on (CharacterItems.cs:626-637), and a pack whose hand came back
-    /// inside the settle rode free in its holder's legs until it ended (#257).</summary>
-    public static bool PassesBodyFree(bool equipSettled, bool fromGameWeld) =>
-        equipSettled || fromGameWeld;
+    /// <summary>A free item starts passing its holder's body once its equip has settled, or at once when it comes
+    /// <paramref name="fromGameWeld"/>: that weld is made after the colliders are back on (CharacterItems.cs:626-637), and
+    /// a pack whose hand came back inside the settle rode free in its holder's legs until it ended (#257).</summary>
+    /// <param name="strapPack">A pack on its strap passes it from the equip's first tick: the Jetpack's held collider sits
+    /// under a mesh the game turns on an Update later (Backpack.cs:42), out of the equip's own list, so it was solid in its
+    /// holder's head and torso while the equip still ran, and threw the body (#317).</param>
+    public static bool PassesBodyFree(
+        bool equipSettled,
+        bool fromGameWeld,
+        bool strapPack = false
+    ) => equipSettled || fromGameWeld || strapPack;
 
     /// <summary>The local pack on its strap (<paramref name="localStrap"/>) rides free on the game's own hold: its
     /// holding hand is out of tracking while the arms are still driven (<paramref name="armsCarry"/>). The game's

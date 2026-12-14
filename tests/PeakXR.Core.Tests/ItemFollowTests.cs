@@ -1253,6 +1253,15 @@ public class ItemFollowTests
     }
 
     [Fact]
+    public void AStrapPackPassesTheBodyFromItsEquipOn()
+    {
+        // #317: the Jetpack's held collider came on mid-equip, in its holder's torso.
+        Assert.True(
+            ItemFollow.PassesBodyFree(equipSettled: false, fromGameWeld: false, strapPack: true)
+        );
+    }
+
+    [Fact]
     public void AStrapPackWhoseHoldingHandIsLostRidesTheGamesHoldFree()
     {
         // The other arm is still tracked: the game's two-hand weld would tie it to 50 kg held where the game holds it,

@@ -55,6 +55,8 @@ Climbing, items and the world:
 - You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. Stand in front with your hand at their mouth and it feeds, even with the bag caught on their shoulder. When it can't feed from where you hold it, it buzzes "Wrong angle" where it used to do nothing. (#119)
 - Food or a drink in your hand no longer feeds a friend you stand close to while you look somewhere else. Pulling the trigger at their mouth still feeds them. (#372)
 - A dropped backpack stays where you drop it and no longer shoves you. It used to land up to 6 m away now and then. (#354)
+- Taking the jetpack off your back no longer throws you. It knocked you a little every time, and up to 2.5 m at a low frame rate. (#317)
+- The hand that carries a backpack while your other hand is full stays on its strap. (#317)
 - With two packs lying together, your hand takes the one it is on. (#353)
 - You can pick up an item lying at a friend's feet or beside their arm. The grip used to answer "Nobody needs help".
 - You can light your own worn rocket pack whatever your height, and walking in the room no longer steers the burn. (#352, #300)

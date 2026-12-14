@@ -47,8 +47,8 @@ internal sealed class DrawnHands : MonoBehaviour
         public bool Aims;
 
         /// <summary>The rest of the way onto the held item's grip past the stretch, world (Core
-        /// <see cref="ArmReach.DrawnNudge"/>); zero for an empty hand but the boarding card's, which
-        /// goes to its controller.</summary>
+        /// <see cref="ArmReach.DrawnNudge"/>); zero for an empty hand but a page's or a Worn
+        /// pack's, which goes to its controller.</summary>
         public Vector3 Nudge;
 
         /// <summary>How far the drawn hand is still left off that target (0 for an empty hand).</summary>
@@ -237,9 +237,15 @@ internal sealed class DrawnHands : MonoBehaviour
             return 1f;
         // A page in the hand hangs at the controller: the boarding card, and the open book or passport, whose item is
         // drawn nowhere else. That item trails a turning body: drawn onto its grip, the wrist slid up to 10 mm along the
-        // page as the view turned to it, and on its controller 1 mm at most (#377).
-        bool page = AvatarConfig.Instance.ArmIK && UI.Common.HeldPage.HeldIn(side.Left);
-        if (!held || page)
+        // page as the view turned to it, and on its controller 1 mm at most (#377). So does a Worn pack's stand-in, its
+        // strap in this hand: the fist hung up to 2 cm off it (#317).
+        bool atController =
+            AvatarConfig.Instance.ArmIK
+            && (
+                UI.Common.HeldPage.HeldIn(side.Left)
+                || (!held && Inventory.PackHold.Instance.Carrying(side.Left))
+            );
+        if (!held || atController)
             side.Rig.BoneFromController(
                 side.Left ? pose.LeftHandPosition : pose.RightHandPosition,
                 side.Left ? pose.LeftHandRotation : pose.RightHandRotation,
@@ -258,8 +264,9 @@ internal sealed class DrawnHands : MonoBehaviour
         // The stretch keeps the ragdoll arm's direction, which a free carry can point away from the item. Only the
         // item hand: an empty one is short of its controller where the ragdoll hand is blocked (rock, a wall, a
         // friend's hand it grasps, a rope), and the nudge drew it into that; the ghost shows the rest instead. The
-        // hand of a page counts as holding: drawn centimetres off its controller it lay over the page (#360).
-        if (held || page)
+        // hand of a page or a Worn pack counts as holding: drawn centimetres off its controller it lay over the page (#360),
+        // and what it carries is drawn at the controller whatever the hand meets.
+        if (held || atController)
         {
             side.Nudge = ArmReach
                 .DrawnNudge(
