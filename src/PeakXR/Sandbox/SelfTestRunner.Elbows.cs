@@ -522,7 +522,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>Most an elbow may be off the other's mirror image while both arms move, metres past the hands' own miss.
     /// Both swing the same way, but a swing starts at a threshold: with the body 3 cm beside the head the hands are 7 cm off
     /// each other's mirror image, and one elbow starts 2-3 ticks late, 0.08-0.14 m. Elbows that go opposite ways round
-    /// their arms read 0.27-0.35 and stay so (five runs of 14 December).</summary>
+    /// their arms read 0.26-0.35, and still 0.24-0.31 at the pose's end (five runs of 14 December).</summary>
     const float MaxMirrorOnTheWay = 0.2f;
 
     /// <summary>The witness pair of this frame. On a wall the front is rock, so the second view is the back.</summary>

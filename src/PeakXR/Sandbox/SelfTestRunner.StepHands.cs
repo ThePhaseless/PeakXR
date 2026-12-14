@@ -17,6 +17,9 @@ namespace PeakXR.Sandbox;
 /// leaving their controllers.</summary>
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>In the text of a side whose miss is the set-up's: the one miss that is tried again.</summary>
+    const string InShutFold = "inside its arm's shut fold";
+
     /// <summary>How far the head turns on its neck toward the free hand's side before the step, degrees: under
     /// <c>BodyTurn.NeckLimit</c> (75), so a standing chest stays on the hands.</summary>
     const float StepHandsYaw = 60f;
@@ -93,7 +96,8 @@ internal sealed partial class SelfTestRunner
     /// The walk must rest (<c>LocomotionInput.StanceRests</c> rises, not blocked). Setup failures: no pickup, no
     /// two-hand hold, the walk the join or the head's turn owed still running (or the hold let go after the turn), the
     /// chest following the head before the step, no push, a tracked bone past the ghost reach
-    /// (<see cref="BookTwoHandReach"/>). A slide whose hand's target came inside its arm's shut fold fails as a setup failure too. Then the head stays still <see cref="StepHandsTail"/> more, logged and not
+    /// (<see cref="BookTwoHandReach"/>). A slide whose hand's target came inside its arm's shut fold fails as a setup failure too, once the side was set up a second time, unless the
+    /// other hand slid as well. Then the head stays still <see cref="StepHandsTail"/> more, logged and not
     /// judged. Each side logs <c>[selftest] vr.628 &lt;side&gt;</c>.
     /// </summary>
     IEnumerator StepHandsStep()
@@ -149,13 +153,13 @@ internal sealed partial class SelfTestRunner
                 AbortNote(failures);
                 yield break;
             }
-            // A side that missed only its set-up (mostly a right hand's target inside its arm's shut fold, where no hand can
-            // follow, 2 sides of 48) is set up once more; anything else it failed on stands.
+            // A side that failed only because the step took a hand's target inside its arm's shut fold, where no hand can
+            // follow (2 right hands in 48 sides), is set up once more. Any other failure stands: a book let go above all.
             var missed = failures.GetRange(failed, failures.Count - failed);
             if (
                 !again
                 && missed.Count > 0
-                && missed.TrueForAll(f => f.Contains("could not set up", StringComparison.Ordinal))
+                && missed.TrueForAll(f => f.Contains(InShutFold, StringComparison.Ordinal))
             )
             {
                 failures.RemoveRange(failed, missed.Count);
@@ -649,8 +653,10 @@ internal sealed partial class SelfTestRunner
         else
         {
             string Miss(float l, float r, float limit) =>
-                (foldedL && !(l <= limit)) || (foldedR && !(r <= limit))
-                    ? ": could not set up: the step took a hand's target inside its arm's shut fold, and it "
+                (foldedL || l <= limit) && (foldedR || r <= limit)
+                    ? ": could not set up: the step took a hand's target "
+                        + InShutFold
+                        + ", and it "
                     : ": a hand ";
             if (!(Mathf.Max(slideL, slideR) <= StepHandsSlide))
                 failures.Add(
