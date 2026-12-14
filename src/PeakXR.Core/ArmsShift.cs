@@ -32,7 +32,7 @@ public sealed class ArmsShift
     public const float StandMost = 0.15f;
 
     /// <summary>How much (m) of the mass centre's own travel away from the reach has to come back before more of it counts
-    /// for the reach: an idle body sways 0.022 m to and fro, which must not eat the gap sway by sway.</summary>
+    /// for the reach, so an idle body's small sway does not eat the gap sway by sway. A wider one closes what is past it.</summary>
     public const float Sway = 0.02f;
 
     // All in the body's frame.
