@@ -319,6 +319,7 @@ public static class SelfTestIds
         "vr.450-throw-over-slot",
         "vr.601-stow-ghost",
         "vr.451-slot-yields-to-item",
+        "vr.451b-slot-yields-stooped",
         "vr.269-end-screen-head",
         "vr.270-banner-head-card",
         "vr.271-pause-head",

@@ -342,7 +342,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.451 (issue #49, after vr.321 proved the opposite): a hotbar pocket holds Bandages and an Apple is
     /// held still at that pocket's belt slot, as on a waist-high table's edge. The free right hand right on the Apple
     /// takes it: the Apple glows, the grip grabs it, and the Bandages stay in their pocket.</summary>
-    IEnumerator SlotYieldsToItemStep()
+    IEnumerator SlotYieldsToItemStep(bool stooped)
     {
         var c = Character.localCharacter;
         var inv = BodyInventory.Instance;
@@ -374,6 +374,12 @@ internal sealed partial class SelfTestRunner
         }
         const bool left = false;
         var rig = VRRig.Instance;
+        if (stooped)
+        {
+            // The belt comes down to what lies on the ground.
+            yield return StoopOver(rig.Origin.position, 0.6f);
+            yield return Wait(0.5f);
+        }
         var at = rig.Origin.TransformPoint(inv.Anchor(slot));
         var apple = SpawnTestItem(AppleFragment, at);
         if (apple == null)
@@ -408,9 +414,11 @@ internal sealed partial class SelfTestRunner
         bool drew = Holding(bandages);
         Script(left).Grip = 0f;
         var note = F(
-            $"Apple {toApple:0.00} m from the hand on slot {slot}, glow on {Label(glow)}, grip {action}, in hand {Label(held)}, drew the Bandages {drew}"
+            $"Apple {toApple:0.00} m from the hand on slot {slot}, glow on {Label(glow)}, grip {action}, in hand {Label(held)}, drew the Bandages {drew}, stooped {headDrop:0.00} m, slot {at.y - rig.Origin.position.y:0.00} m up"
         );
-        if (toApple > InteractConfig.Instance.GrabRadius)
+        if (stooped && headDrop < 0.3f)
+            Fail("the head hardly came down, the step proves nothing: " + note);
+        else if (toApple > InteractConfig.Instance.GrabRadius)
             Fail("the Apple is out of the hand's grab reach, the step proves nothing: " + note);
         else if (!ReferenceEquals(glow, apple))
             Fail("the Apple right at the hand did not glow over a filled belt slot: " + note);
