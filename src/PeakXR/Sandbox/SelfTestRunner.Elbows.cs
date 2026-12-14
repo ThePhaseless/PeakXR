@@ -103,6 +103,10 @@ internal sealed partial class SelfTestRunner
     float elbowShotAt;
     float elbowMoveAt;
     int elbowShots;
+    int elbowFrames;
+
+    /// <summary>What the watch itself took, pictures left out: it runs inside other steps' timings.</summary>
+    readonly System.Diagnostics.Stopwatch elbowCost = new();
     Vector3 elbowForward;
 
     void BeginElbows(string id)
@@ -117,7 +121,11 @@ internal sealed partial class SelfTestRunner
         elbowOf = null;
         elbowMoveAt = float.NegativeInfinity;
         elbowShotAt = 0f;
-        elbowShots = 0;
+        elbowShots = elbowFrames = 0;
+        elbowCost.Reset();
+        // Pictures by daylight: the clock runs on through the steps, and half a run's were at night.
+        if (SelfTestFeature.ElbowShots && DayNightManager.instance != null)
+            DayNightManager.instance.setTimeOfDay(PerfHour);
         StartCoroutine(WatchElbows(id));
     }
 
@@ -126,6 +134,12 @@ internal sealed partial class SelfTestRunner
     {
         if (elbowWatch == null)
             return;
+        if (elbowFrames > 0)
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] elbow {elbowWatch} watched {elbowFrames} frames at {elbowCost.Elapsed.TotalMilliseconds / elbowFrames:0.00} ms each"
+                )
+            );
         foreach (var pair in elbowWorst)
         {
             var w = pair.Value;
@@ -180,6 +194,8 @@ internal sealed partial class SelfTestRunner
                 elbowReads[0] = elbowReads[1] = default;
                 continue;
             }
+            elbowCost.Start();
+            elbowFrames++;
             if (elbowOf != c)
             {
                 elbowOf = c;
@@ -204,6 +220,7 @@ internal sealed partial class SelfTestRunner
                     elbowForward = Flat(VRRig.Instance.Head.forward);
                 elbowMoveAt = Now;
             }
+            elbowCost.Stop();
             // vr.500 takes its own pictures of every pose.
             if (
                 SelfTestFeature.ElbowShots
@@ -394,9 +411,10 @@ internal sealed partial class SelfTestRunner
     /// vr.655's clauses, each phase on its worst frame, with vr.500's limits (Core <see cref="ArmPoseJudge"/>): the elbow
     /// never flips (<see cref="ArmPoseJudge.MaxFlipDegrees"/> over the follower's own rate; 5 was the most two runs at
     /// world scales 0.97 and 1.10 read), no forearm in the head (<see cref="ArmPoseJudge.MaxDepth"/>; -0.06 m read), and
-    /// where both hands mirror so do the elbows (<see cref="ArmPoseJudge.MaxMirror"/>). Two known faults are recorded and do
-    /// not fail the step: an elbow held over the arm with the hands out to the sides, and an arm that trails into the trunk
-    /// at the back of a walking swing.
+    /// where both hands mirror so do the elbows (<see cref="ArmPoseJudge.MaxMirror"/>). With both
+    /// hands held out to the sides no elbow may stay over the arm (<see cref="ElbowOver"/>): the two arms can lock on
+    /// different sides or on the same wrong one, and the mirror clause alone sees only the first. An arm that trails into
+    /// the trunk at the back of a walking swing, and an elbow over the arm on the way, are recorded.
     /// </summary>
     void JudgeElbows(List<string> fails)
     {
@@ -446,7 +464,16 @@ internal sealed partial class SelfTestRunner
                         $"[selftest] judge {ElbowMovesId} {phase}.in-trunk RECORD {w.Trunk:0.000} m limit {ArmPoseJudge.MaxDepth:0.00} m"
                     )
                 );
-            if (w.Over > 0)
+            if (phase.Contains("-at-out-side", StringComparison.Ordinal))
+                ArmClause(
+                    ElbowMovesId,
+                    phase + ".over",
+                    2 * w.Over <= w.Sided,
+                    F($"over the arm in {w.Over} of {w.Sided} frames"),
+                    "half of them",
+                    fails
+                );
+            else if (w.Over > 0)
                 Plugin.Log.LogInfo(
                     F(
                         $"[selftest] judge {ElbowMovesId} {phase}.over RECORD over the arm in {w.Over} of {w.Sided} frames"

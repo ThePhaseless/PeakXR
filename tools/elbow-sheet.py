@@ -84,8 +84,10 @@ def shots(folder):
         return {}
     for x in lines:
         if x.get("file") and x["tag"].startswith("elbow-"):
-            s = out[x["step"]].setdefault(x["tag"], {"t": x["t"], "frame": x["frame"], "hidden": []})
+            s = out[x["step"]].setdefault(x["tag"], {"t": x["t"], "frame": x["frame"], "hidden": [], "turned": {}})
             s["back" if x["view"] == "back" else x["view"]] = os.path.join(folder, x["file"])
+            # The camera takes another heading where something stands in the asked one's way.
+            s["turned"][x["view"]] = abs(x.get("heading", 0))
             if x.get("occluded"):
                 s["hidden"].append(x["view"])
     return {k: sorted(v.values(), key=lambda s: s["t"]) for k, v in out.items()}
@@ -114,6 +116,12 @@ def even(items, n):
     if len(items) <= n:
         return items
     return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)]
+
+
+def from_where(s):
+    """The second view as it was really taken, from its heading off the body's front."""
+    turned = s["turned"].get("back", s["turned"].get("front", 0))
+    return "z przodu" if turned < 60 else "z boku (przód zasłonięty)" if turned < 120 else "z tyłu"
 
 
 def number(v):
@@ -200,11 +208,12 @@ def moves(folder, out, only):
             continue
         by_frame = {(r["frame"], r["arm"]): r for r in data}
         grid = [[], []]
-        for s in even(film_of, 8):
+        clear = [s for s in film_of if not s["hidden"]]
+        for s in even(clear if len(clear) >= 6 else film_of, 8):
             l, r = by_frame.get((s["frame"], "L")), by_frame.get((s["frame"], "R"))
             said = "  ".join(f"{a} {number(q['swivel'])}°/{number(q['fold'])}°" for a, q in (("L", l), ("R", r)) if q)
             grid[0].append(cell(s.get("side"), f"{s['t'] - film_of[0]['t']:.2f} s  {said}", "side" in s["hidden"]))
-            grid[1].append(cell(s.get("front") or s.get("back"), "z tyłu" if "back" in s else "z przodu", bool(s["hidden"])))
+            grid[1].append(cell(s.get("front") or s.get("back"), from_where(s), bool(s["hidden"])))
         sheet(label, grid, os.path.join(out, f"ruch-{name}.jpg"))
         if film:
             video(label, film_of, os.path.join(out, f"film-{name}.mp4"))
@@ -266,6 +275,7 @@ def self_check():
     line = [{"t": t / 10} for t in (*range(5), *range(20, 41))]
     assert window(line, None, 0) == (2.0, 4.0) and window(line, 1.0, 0) == (2.5, 3.5) and window([], 1, 0) is None and window(line, -1.5, 0) == (2.5, 4.0)
     assert even(list(range(15)), 8) == [0, 2, 4, 6, 8, 10, 12, 14] and even([1, 2], 8) == [1, 2]
+    assert [from_where({"turned": t}) for t in ({"front": 45}, {"front": 90}, {"back": 180})] == ["z przodu", "z boku (przód zasłonięty)", "z tyłu"]
     print("self-check ok")
 
 
