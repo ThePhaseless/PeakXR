@@ -321,7 +321,7 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         {
             if (item != null && parent != null && item.parent == box)
             {
-                OnTop.Set(item, false);
+                OnTop.Set(box, false);
                 item.SetParent(parent, false);
                 item.SetSiblingIndex(sibling);
                 item.anchorMin = anchorMin;
@@ -357,10 +357,10 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
             if (item.childCount != rows)
             {
                 rows = item.childCount;
-                OnTop.Set(item, true);
+                OnTop.Set(box, true);
             }
             box.SetPositionAndRotation(position, Quaternion.LookRotation(toBox, Vector3.up));
-            OnTop.SortAt(box, position);
+            OnTop.CoverAt(box, position, widthMeters * 0.5f);
         }
     }
 }

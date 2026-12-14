@@ -40,6 +40,27 @@ public readonly record struct PageCoverResult(
 /// </summary>
 public static class PageCover
 {
+    /// <summary>Whether a page (its <paramref name="centre"/>, half size <paramref name="half"/>, +Z of
+    /// <paramref name="rotation"/> away from the reader) lies between the eye and something
+    /// <paramref name="halfWidth"/> metres to either side of <paramref name="at"/>, so it may hide part of it.</summary>
+    public static bool MayHide(
+        Vector3 eye,
+        Vector3 at,
+        float halfWidth,
+        Vector3 centre,
+        Quaternion rotation,
+        Vector2 half
+    )
+    {
+        var toPage = Quaternion.Inverse(rotation);
+        var e = UnityQuat.Rotate(toPage, eye - centre);
+        var a = UnityQuat.Rotate(toPage, at - centre);
+        if (e.Z >= 0f || a.Z <= 0f)
+            return false;
+        var on = e + (a - e) * (e.Z / (e.Z - a.Z));
+        return MathF.Abs(on.X) <= half.X + halfWidth && MathF.Abs(on.Y) <= half.Y + halfWidth;
+    }
+
     /// <summary>The drawn upper arm's radius, metres (the scout's arm meshes are 0.08-0.10 thick).</summary>
     public const float UpperArmRadius = 0.05f;
 

@@ -19,11 +19,16 @@ internal sealed class WristExtras
     private const float Spacing = 4f;
     private const float Below = 0.035f;
 
+    /// <summary>About half an icon or the toast, metres.</summary>
+    private const float HalfWidth = 0.05f;
+
     private readonly SpatialBox box = new("PeakXR_WristExtras");
     private int shownMask = -1;
 
     public void Release()
     {
+        if (box.Holding)
+            OnTop.Set(box.Rect, false);
         box.Restore();
         shownMask = -1;
     }
@@ -77,6 +82,6 @@ internal sealed class WristExtras
             SpatialRuntime.DegreesPerPixel * 0.8f
         );
         box.Pose(p, rotation, mpp);
-        OnTop.SortAt(box.Rect, p);
+        OnTop.CoverAt(box.Rect, p, HalfWidth);
     }
 }
