@@ -58,6 +58,23 @@ public static class ArmPoseJudge
     /// the 146 of a roll held just before the 225 degree wrap still fails.</summary>
     public const float MaxTwistDegrees = 120f;
 
+    /// <summary>Most roll the elbow may be drawn with, degrees, up to a bend of <see cref="PinchBendDegrees"/>. From the
+    /// pictures of #388: round at 10-18, round on the game's own idle arm (31), slightly narrow at 57, a waist from
+    /// about 90. Half the roll is what the skin loses, so 50 draws it 0.91 as wide as it is; the arm is drawn at 45
+    /// (<see cref="ArmTwist.MaxDrawnElbow"/>), and 5 is the reading's noise.</summary>
+    public const float MaxElbowPinchDegrees = 50f;
+
+    /// <summary>Over this bend the roll is no steady reading and the elbow hides its strap in its own crease: the limit
+    /// goes to <see cref="MaxTwistDegrees"/> over the next 30 degrees, as <see cref="ArmTwist.UpperRoll"/> lets
+    /// go.</summary>
+    private const float PinchBendDegrees = 130f;
+
+    /// <summary>Most roll an elbow bent <paramref name="bend"/> degrees may be drawn with, degrees (#388).</summary>
+    public static float ElbowTwistLimit(float bend) =>
+        MaxElbowPinchDegrees
+        + (MaxTwistDegrees - MaxElbowPinchDegrees)
+            * Math.Clamp((bend - PinchBendDegrees) / 30f, 0f, 1f);
+
     /// <summary>Most the hand may bend off the forearm's line, degrees: a wrist flexes about 80 and extends about
     /// 70, plus the lag. <see cref="ArmTwist.Spread"/> limits the roll only; the elbow choice
     /// (<see cref="ArmSwivel"/>) keeps it through the forearm's place. sides, out-side and pitch-down read 93-96 with

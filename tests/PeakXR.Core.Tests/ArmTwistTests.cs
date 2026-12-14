@@ -378,4 +378,75 @@ public class ArmTwistTests
         TestUtil.Near(-1.5f, ArmTwist.FollowRoll(ref state, 1.7f, 0f), 1e-5f);
         TestUtil.Near(-1.5f, ArmTwist.FollowRoll(ref state, 1.7f, 0f), 1e-5f);
     }
+
+    /// <summary>The elbow rolls read in the poses hands rest in (#388): what is left on the drawn elbow is the limit,
+    /// and an elbow under it is drawn as it is.</summary>
+    [Theory]
+    [InlineData(110f, 36f, 65f)] // palm down
+    [InlineData(-111f, 112f, -66f)] // hands at the sides
+    [InlineData(-92f, 43f, -47f)] // rolled a quarter turn
+    [InlineData(31f, 54f, 0f)] // the game's idle
+    [InlineData(-45f, 30f, 0f)]
+    [InlineData(0f, 0f, 0f)]
+    public void UpperRoll_TakesWhatTheDrawnElbowCannotShow(float elbow, float bend, float upper) =>
+        TestUtil.Near(upper, Degrees(ArmTwist.UpperRoll(elbow * Deg, bend * Deg)), 0.01f);
+
+    /// <summary>All the way round and through the elbow's own wrap at a half turn, the upper arm never turns faster
+    /// than the elbow's reading, at any bend.</summary>
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(112f)]
+    [InlineData(145f)]
+    [InlineData(180f)]
+    public void UpperRoll_OverAWholeTurn_NeverOutrunsTheElbow(float bend)
+    {
+        float last = ArmTwist.UpperRoll(-MathF.PI, bend * Deg);
+        for (int d = -179; d <= 540; d++)
+        {
+            float elbow = MathF.IEEERemainder(d * Deg, 2f * MathF.PI);
+            float roll = ArmTwist.UpperRoll(elbow, bend * Deg);
+            Assert.True(MathF.Abs(roll - last) <= Deg + 1e-4f, $"{d} deg: {Degrees(roll - last)}");
+            last = roll;
+        }
+    }
+
+    /// <summary>A folded elbow's roll is noise multiplied by the bend, so the upper arm lets go of it on the way there,
+    /// with no step.</summary>
+    [Fact]
+    public void UpperRoll_FoldingElbow_LetsGoSmoothly()
+    {
+        float last = ArmTwist.UpperRoll(110f * Deg, 0f);
+        for (int bend = 1; bend <= 180; bend++)
+        {
+            float roll = ArmTwist.UpperRoll(110f * Deg, bend * Deg);
+            Assert.InRange(last - roll, -1e-4f, 2.5f * Deg);
+            last = roll;
+        }
+        TestUtil.Near(0f, last, 1e-5f);
+    }
+
+    /// <summary>A hand rolled a half turn and back at twice the forearm's rate: the drawn elbow and the drawn upper arm
+    /// each move no faster than <see cref="ArmTwist.MaxRollRate"/>, and the elbow stays under its drawn limit.</summary>
+    [Fact]
+    public void UpperRoll_BehindSpread_KeepsTheRollRate()
+    {
+        const float start = -31f; // the scout's idle
+        var state = default(ArmTwist.TwistState);
+        ArmTwist.Spread(Quaternion.Identity, Axis, start * Deg, ref state, Tick, out _);
+        float lastUpper = 0f,
+            lastDrawn = start * Deg,
+            step = ArmTwist.MaxRollRate * Tick + 1e-4f;
+        for (int i = 0; i < 200; i++)
+        {
+            float hand = 180f * MathF.Sin(i * 0.08f);
+            ArmTwist.Spread(About(Axis, hand), Axis, start * Deg, ref state, Tick, out _);
+            float elbow = start * Deg + state.Forearm;
+            float upper = ArmTwist.UpperRoll(elbow, 40f * Deg);
+            Assert.InRange(MathF.Abs(upper - lastUpper), 0f, step);
+            Assert.InRange(MathF.Abs(elbow - upper - lastDrawn), 0f, step);
+            Assert.InRange(MathF.Abs(elbow - upper), 0f, ArmTwist.MaxDrawnElbow + 1e-4f);
+            lastUpper = upper;
+            lastDrawn = elbow - upper;
+        }
+    }
 }

@@ -87,6 +87,12 @@ internal sealed partial class SelfTestRunner
         public float Side;
         public bool SideJudged;
         public float ElbowTwist;
+
+        /// <summary>The drawn elbow's roll over its limit (<see cref="ArmPoseJudge.ElbowTwistLimit"/>) in the worst
+        /// frame, with that frame's roll and bend, degrees.</summary>
+        public float ElbowOver;
+        public float ElbowOverTwist;
+        public float ElbowOverBend;
         public float WristTwist;
         public float WristSwing;
         public float Gap;
@@ -752,8 +758,17 @@ internal sealed partial class SelfTestRunner
         else
             s.Swivel = Vector3.zero;
 
-        if (driver.JointAngles(left, true, up, mid, out float elbowTwist, out _))
+        if (driver.JointAngles(left, true, up, mid, out float elbowTwist, out float elbowBend))
+        {
             s.ElbowTwist = Mathf.Max(s.ElbowTwist, Mathf.Abs(elbowTwist));
+            float over = Mathf.Abs(elbowTwist) - ArmPoseJudge.ElbowTwistLimit(elbowBend);
+            if (first || over > s.ElbowOver)
+            {
+                s.ElbowOver = over;
+                s.ElbowOverTwist = Mathf.Abs(elbowTwist);
+                s.ElbowOverBend = elbowBend;
+            }
+        }
         if (driver.JointAngles(left, false, mid, tip, out float wristTwist, out float wristSwing))
         {
             s.WristTwist = Mathf.Max(s.WristTwist, Mathf.Abs(wristTwist));
@@ -1086,9 +1101,9 @@ internal sealed partial class SelfTestRunner
         ArmClause(
             id,
             name + ".elbow-twist",
-            s.ElbowTwist <= ArmPoseJudge.MaxTwistDegrees,
-            F($"{s.ElbowTwist:0} deg"),
-            F($"{ArmPoseJudge.MaxTwistDegrees:0} deg"),
+            s.ElbowOver <= 0f,
+            F($"{s.ElbowOverTwist:0} deg at a bend of {s.ElbowOverBend:0}"),
+            F($"{ArmPoseJudge.ElbowTwistLimit(s.ElbowOverBend):0} deg"),
             fails
         );
         ArmClause(

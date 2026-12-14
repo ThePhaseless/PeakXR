@@ -11,8 +11,9 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// <c>vr.503-wrist-skin</c>: the wrist as drawn in the poses a player's hands rest in. The scout has no twist bones,
 /// so a roll between the forearm and the hand wrings the glove's cuff like a sweet wrapper. Each pose logs how the
-/// hand's twist is split between forearm and wrist, judges what is left on the wrist, and takes a first-person shot
-/// aimed at each wrist and elbow; the arms on the game's own animation come first, as the reference picture.
+/// hand's twist is split between forearm and wrist, judges what is left on the wrist and what the elbow is drawn with
+/// (#388), and takes a first-person shot aimed at each wrist and elbow; the arms on the game's own animation come
+/// first, as the reference picture. Last, the player is drawn as a friend sees them, from outside.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -31,7 +32,14 @@ internal sealed partial class SelfTestRunner
         "roll+90",
         "roll-90",
         "pitch-down",
+        ArmsOut,
     };
+
+    /// <summary>Arms out to the sides: judged on the elbow alone. Its wrist carries 51-55 degrees (#388).</summary>
+    const string ArmsOut = "out-side";
+
+    /// <summary>The poses the friend's copy is read in: those whose elbow rolls furthest.</summary>
+    static readonly string[] FriendSkinPoses = { ArmsOut, "pitch-down", "roll-90", "sides" };
 
     IEnumerator WristSkinStep()
     {
@@ -76,10 +84,29 @@ internal sealed partial class SelfTestRunner
                     LogWristSkin(id, poseName, c, driver, i == 0, true, fails);
                 yield return WristShots(poseName, c);
             }
+            // The proxies of the own arms go first: both draw on the same meshes.
+            DrawnHands.HeldOff = true;
+            yield return endOfFrame;
+            driver.DrawnAsFriend = true;
+            foreach (string poseName in FriendSkinPoses)
+            {
+                var pose = ArmPoseNamed(poseName);
+                yield return ArmSweepTo(c, driver, eye, forward, right, pose, pose, 0f, 0f);
+                yield return Wait(ArmPoseSettle);
+                yield return endOfFrame;
+                for (int i = 0; i < 2; i++)
+                    JudgeFriendElbow(id, "friend-" + poseName, c, driver, i == 0, fails);
+                yield return Witness("friend-" + poseName);
+            }
+            driver.DrawnAsFriend = false;
+            yield return endOfFrame;
+            DrawnHands.HeldOff = false;
             yield return ArmSweepTo(c, driver, eye, forward, right, sides, sides, 0f, 0f);
         }
         finally
         {
+            driver.DrawnAsFriend = false;
+            DrawnHands.HeldOff = false;
             driver.ArmsSuspended = false;
             Emotes.EmotesFeature.Gestures.Value = gestures;
             walk.Delay = savedWalkDelay;
@@ -109,7 +136,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Logs one arm's twist, split and joint angles as drawn, and with <paramref name="judge"/> holds the
-    /// wrist's twist to <see cref="MaxRestWristTwist"/>.</summary>
+    /// wrist's twist to <see cref="MaxRestWristTwist"/> and the elbow's to
+    /// <see cref="ArmPoseJudge.ElbowTwistLimit"/>.</summary>
     static void LogWristSkin(
         string id,
         string pose,
@@ -137,7 +165,10 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] wrist-skin {id} {key} suspended {driver.ArmsSuspended} hand twist {state.Total * Mathf.Rad2Deg:0} deg off the forearm's animated roll, forearm takes {state.Forearm * Mathf.Rad2Deg:0}; drawn wrist twist {wristTwist:0} bend {wristBend:0}, elbow twist {elbowTwist:0} bend {elbowBend:0} deg; drawn arm x{up.localScale.y / upper.transform.lossyScale.y:0.00}, hand x{DrawnHands.Factor:0.00}"
             )
         );
-        if (judge)
+        if (!judge)
+            return;
+        JudgeElbowSkin(id, key, elbowTwist, elbowBend, fails);
+        if (pose != ArmsOut)
             ArmClause(
                 id,
                 key + ".wrist-twist",
@@ -148,5 +179,42 @@ internal sealed partial class SelfTestRunner
                 F($"{MaxRestWristTwist:0} deg"),
                 fails
             );
+    }
+
+    static void JudgeElbowSkin(
+        string id,
+        string key,
+        float twist,
+        float bend,
+        List<string> fails
+    ) =>
+        ArmClause(
+            id,
+            key + ".elbow-twist",
+            Mathf.Abs(twist) <= ArmPoseJudge.ElbowTwistLimit(bend),
+            F($"{twist:0} deg at a bend of {bend:0}"),
+            F($"{ArmPoseJudge.ElbowTwistLimit(bend):0} deg"),
+            fails
+        );
+
+    /// <summary>The elbow a friend's client draws: its rolled upper arm against the ragdoll's own forearm.</summary>
+    static void JudgeFriendElbow(
+        string id,
+        string pose,
+        Character c,
+        AvatarPoseDriver driver,
+        bool left,
+        List<string> fails
+    )
+    {
+        string key = pose + (left ? ".L" : ".R");
+        var upper = driver.FriendUpper(left);
+        if (!DrawnArm(c, left, out _, out var fore, out _) || upper == null)
+        {
+            fails.Add(key + ": no drawn upper arm");
+            return;
+        }
+        driver.JointAngles(left, true, upper, fore.transform, out float twist, out float bend);
+        JudgeElbowSkin(id, key, twist, bend, fails);
     }
 }
