@@ -825,6 +825,41 @@ internal sealed partial class SelfTestRunner
         cpExtra["idle"] = idleIndex(c.refs.animations).ToString(CultureInfo.InvariantCulture);
     }
 
+    /// <summary>The feed step <see cref="FeedTrace"/> follows; null between them.</summary>
+    string feedTraceStep;
+
+    /// <summary>
+    /// #112: ten times a second through a feed step, its staging and every step-in, one <c>[mptest] feed-trace</c> line:
+    /// the host's centre and mouth, A's body, eye and view-body offset, whether A's stance walks, and the held food's
+    /// gap to the host's mouth, by its nearest point and at its place on the controller. The b66 c1 log could not tell
+    /// whether the host or A's view moved away while three step-ins left A's eye 1.19 m from the mouth.
+    /// </summary>
+    IEnumerator FeedTrace(string id)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        while (feedTraceStep == id && c != null && rig != null)
+        {
+            var host = Host();
+            var item = HeldItem();
+            string food = "none";
+            if (host != null && item != null)
+            {
+                var mouth = HostPart(host, BodypartType.Head);
+                food = F(
+                    $"{item.name} {Social.SocialHands.FeedGap(item, mouth):0.00} m, place {Social.SocialHands.FeedPlaceGap(item, mouth):0.00} m"
+                );
+            }
+            var off = RigDriver.HeadOffBody;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[mptest] feed-trace {id} {Now:0.00}: host {(host != null ? host.Center : Vector3.zero)} mouth {(host != null ? HostPart(host, BodypartType.Head) : Vector3.zero)}, A body {c.Center} eye {rig.Head.position} view-body ({off.x:0.00}, {off.z:0.00}), walking {RigDriver.StanceWalking}, food {food}"
+                )
+            );
+            yield return Wait(0.1f);
+        }
+    }
+
     /// <summary>One checkpoint: the step, then its line in a-checkpoints.jsonl, a screenshot, a short still hold and
     /// the hands back at rest. A passed step keeps its grips while an item is held; with the hands empty, and after a failed
     /// or skipped step, both open, so no step starts with a grip the one before left closed (#332: vr.314's apple was
@@ -850,8 +885,17 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         if (vr && MpReady && id.StartsWith("feed", StringComparison.Ordinal))
+        {
+            feedTraceStep = id;
+            StartCoroutine(FeedTrace(id));
             yield return Guard(HostOnOpenGround(id), Now + 30f, _ => { });
+        }
+        // #145: B traces its copy's hand targets every frame through these steps and their checkpoint (the window ends
+        // at B's next checkpoint). No window of A's: mp-check judges nothing new.
+        if (id is "walk-to-host" or "two-hand" && MpDirectory != null)
+            SendRequest(MpRequest.WindowLine(++mpRequestId, Unix, id, "hands"), out _);
         yield return Run(id, timeout, vr && MpReady ? MpSettled(body) : body);
+        feedTraceStep = null;
         // What the step pinned (a setting, the scripted head) goes back on a pass, a failure or a timeout, as the
         // single-player steps' Restoring does.
         var restore = bodyRestore;
@@ -6889,8 +6933,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         ushort id = held.itemID;
+        // Read before the drop: the held item is destroyed and a new one spawned (CharacterItems.cs:400-415).
+        string itemName = held.name;
         cpItemId = id;
-        yield return WalkTo(HostCenter, 0.9f, true);
+        yield return WalkTo(HostCenter, MpBodiesMeet, true);
         if (!stepOk)
             yield break;
         var host = Host();
@@ -6902,14 +6948,27 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         bool left = LocalHold.ItemInLeftHand;
         Face(host.Center);
+        yield return HoldingHandSettled();
+        // The item itself straight over the foot, as low as the arm gets there: aimed 0.45 m over it from 0.9 m away, the
+        // hand stopped at its reach on the line from the eye and the Compass fell 0.56 m short (b66 c2b).
         var foot = HostPart(host, BodypartType.Foot_R);
+        var eye = rig.Head.position;
+        float level = LevelOf(foot - eye);
+        float arm = MaxHandFromEye * 0.9f;
+        var over = new Vector3(
+            foot.x,
+            Mathf.Max(foot.y + 0.3f, eye.y - Mathf.Sqrt(Mathf.Max(0f, arm * arm - level * level))),
+            foot.z
+        );
+        var grip = HeldGrip.Of(rig, Script(left), held);
         yield return MoveTrack(
             left,
-            rig.Origin.InverseTransformPoint(CapToReach(foot + Vector3.up * 0.45f)),
+            rig.Origin.InverseTransformPoint(CapToReach(over - grip.World(rig, Script(left)))),
             0.5f
         );
         yield return Wait(0.4f);
         foot = HostPart(host, BodypartType.Foot_R);
+        float aimed = held != null ? LevelOf(held.Center() - foot) : float.PositiveInfinity;
         var host0 = host.Center;
         float pushed = 0f;
         int let = 0;
@@ -6930,7 +6989,7 @@ internal sealed partial class SelfTestRunner
         if (dropped != null)
             Extra("landing", dropped.Center());
         string seen = F(
-            $"{held.name} landed {gap:0.00} m (level) from the host's right foot; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
+            $"{itemName} let go {aimed:0.00} m (level) from the host's right foot, {over.y - foot.y:0.00} m over it, landed {gap:0.00} m from it; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
         );
         if (pushed > MpFootPush)
             Fail(F($"the item on their foot moved the host (limit {MpFootPush:0.00} m): {seen}"));

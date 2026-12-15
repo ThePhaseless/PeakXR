@@ -37,6 +37,8 @@ internal sealed partial class Observer
     PropertyInfo driverPose;
     FieldInfo posePackHand;
     PropertyInfo driverLean;
+    PropertyInfo traceHands;
+    MethodInfo handTraceJson;
     bool vrEverActive;
     bool xrEverActive;
     bool stereoEver;
@@ -274,6 +276,40 @@ internal sealed partial class Observer
         }
         if (remote.refs.head != null)
             j.Num("headPitch", Pitch(remote.refs.head.transform.forward));
+        if (copyWindow == HandsWindow && driver != null)
+            CopyHands(j, remote, driver);
+    }
+
+    /// <summary>The copy window A opens round a hands checkpoint (#145): every frame, each stage of the copy's hand
+    /// targets (<c>AvatarPoseDriver.HandTraceJson</c>), its hand bones, all in world metres.</summary>
+    const string HandsWindow = "hands";
+
+    void CopyHands(JsonLine j, Character remote, Component driver)
+    {
+        traceHands ??= driver
+            .GetType()
+            .GetProperty("TraceHands", BindingFlags.Static | BindingFlags.NonPublic);
+        handTraceJson ??= driver
+            .GetType()
+            .GetMethod("HandTraceJson", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (traceHands == null || handTraceJson == null)
+            return;
+        traceHands.SetValue(null, true);
+        if (handTraceJson.Invoke(driver, null) is string trace)
+            j.Raw("hands", trace);
+        var parts = remote.refs.ragdoll != null ? remote.refs.ragdoll.partDict : null;
+        if (
+            parts != null
+            && parts.TryGetValue(BodypartType.Hand_L, out var l)
+            && parts.TryGetValue(BodypartType.Hand_R, out var r)
+        )
+            j.Vec("handL", l.transform.position.x, l.transform.position.y, l.transform.position.z)
+                .Vec(
+                    "handR",
+                    r.transform.position.x,
+                    r.transform.position.y,
+                    r.transform.position.z
+                );
     }
 
     void EndRun(Vector3 hip)
@@ -316,6 +352,8 @@ internal sealed partial class Observer
             j.Num("propInMax", propMax);
         Write(j);
         copyWindow = null;
+        // The trace is turned on per frame by CopyHands: off again with every window's end.
+        traceHands?.SetValue(null, false);
     }
 
     static float Level(Vector3 v) => new Vector2(v.x, v.z).magnitude;

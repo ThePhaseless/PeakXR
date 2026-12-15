@@ -715,38 +715,57 @@ internal sealed partial class SelfTestRunner
         if (!stepOk || stepSkip != null)
             yield break;
         var host = Host();
-        // Onto the face the lip search itself met. B used to look for it again, 1.5 m down, and met none under a lip that
-        // overhangs (b66: 14 casts), and as a guest the game refused its warp (#347).
-        // Twice: B finds no face while the warp A sent is still on its way to it, or once it has slid down past it.
-        for (int go = 0; go < 2; go++)
+        // The host can leave the face between the setup and the grip, and the reach-out then refuses a host who is not in
+        // trouble (b66 c1, c2b, r2f: the same lip, no BeginReachOut, an Alert buzz at the grip): staged once more.
+        for (int stage = 0; stage < 2; stage++)
         {
-            yield return HostTo(ledgeHang, optional: false);
+            // Onto the face the lip search itself met. B used to look for it again, 1.5 m down, and met none under a lip that
+            // overhangs (b66: 14 casts), and as a guest the game refused its warp (#347).
+            // Twice: B finds no face while the warp A sent is still on its way to it, or once it has slid down past it.
+            for (int go = 0; go < 2; go++)
+            {
+                yield return HostTo(ledgeHang, optional: false);
+                if (AskFailed)
+                    yield break;
+                yield return Wait(0.3f + 0.3f * go);
+                yield return Ask(MpRequest.StartClimb, refusalSkips: go == 1, optional: go == 0);
+                if (!AskFailed)
+                    break;
+            }
             if (AskFailed)
+            {
+                yield return BringHostBack(c, host);
                 yield break;
-            yield return Wait(0.3f + 0.3f * go);
-            yield return Ask(MpRequest.StartClimb, refusalSkips: go == 1, optional: go == 0);
-            if (!AskFailed)
+            }
+            yield return WaitFor(() => host.data.isClimbing, 2f);
+            if (!host.data.isClimbing || !CharacterGrabbing.TargetCanBeHelped(host, c))
+            {
+                SetupSkip(
+                    F(
+                        $"the host is not climbing below (climbing {host.data.isClimbing}, {c.Center.y - host.Center.y:0.0} m below)"
+                    )
+                );
+                yield return BringHostBack(c, host);
+                yield break;
+            }
+            ledgeHostLeft = null;
+            yield return LedgeReach(c, host);
+            if (ledgeHostLeft == null)
                 break;
         }
-        if (AskFailed)
-        {
-            yield return BringHostBack(c, host);
-            yield break;
-        }
-        yield return WaitFor(() => host.data.isClimbing, 2f);
-        if (!host.data.isClimbing || !CharacterGrabbing.TargetCanBeHelped(host, c))
-        {
-            SetupSkip(
-                F(
-                    $"the host is not climbing below (climbing {host.data.isClimbing}, {c.Center.y - host.Center.y:0.0} m below)"
-                )
-            );
-            yield return BringHostBack(c, host);
-            yield break;
-        }
-        yield return LedgeReach(c, host);
+        if (ledgeHostLeft != null)
+            SetupSkip("the host left the face before the grip twice: " + ledgeHostLeft);
         yield return BringHostBack(c, host);
     }
+
+    /// <summary>Set by <see cref="LedgeReach"/> when the host no longer climbs below at the grip: how they stood.</summary>
+    string ledgeHostLeft;
+
+    /// <summary>The host below the lip as the reach-out reads them: climbing, helpable and how far down.</summary>
+    static string LedgeHostState(Character c, Character host) =>
+        F(
+            $"the host climbing {host.data.isClimbing}, helpable {CharacterGrabbing.TargetCanBeHelped(host, c)}, {c.Center.y - host.Center.y:0.0} m below"
+        );
 
     /// <summary>
     /// The lip <see cref="MpReachOutLedge"/> reaches over, A warped onto the level ground <see cref="LedgeBack"/> m behind
@@ -889,13 +908,18 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return ReachOutArmed(false, () => NearestPart(host, false));
+            if (!host.data.isClimbing || !CharacterGrabbing.TargetCanBeHelped(host, c))
+            {
+                ledgeHostLeft = LedgeHostState(c, host);
+                yield break;
+            }
             float y = host.Center.y;
             yield return GripTo(false, 1f, 0.1f);
             yield return WaitFor(() => c.data.isReaching, 0.5f);
             if (!c.data.isReaching)
             {
                 Fail(
-                    $"no reach 0.5 s after the grip ({PhysicalInteraction.HandAction(false)}): {ReachOutState(false)}"
+                    $"no reach 0.5 s after the grip ({PhysicalInteraction.HandAction(false)}): {ReachOutState(false)}; {LedgeHostState(c, host)}"
                 );
                 yield break;
             }
