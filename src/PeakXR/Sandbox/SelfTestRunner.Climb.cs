@@ -124,6 +124,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.44d-hammer-spike", 40f, HammerSpikeStep());
         yield return Restoring("vr.267-piton-close-wall", 40f, PitonCloseWallStep());
         yield return Restoring("vr.393-hand-change-at-wall", 40f, HandChangeAtWallStep());
+        yield return Restoring("vr.393b-tracking-loss-weld", 30f, TrackingLossWeldStep());
         yield return Restoring("vr.44f-spike-second-slot", 40f, SpikeSecondSlotStep());
         yield return Restoring("vr.44e-item-hand-no-hang", 35f, ItemHandNoHangStep());
         yield return Restoring("vr.55-handle-occupied", 30f, HandleOccupiedStep());
@@ -3398,8 +3399,9 @@ internal sealed partial class SelfTestRunner
                         $"{item.name}: the owed turn to the hand never ran in {OwedTurnWait} s off the wall"
                     )
                 );
-            else if (off < 0f)
-                Fail(F($"{item.name}: not on our weld 0.6 s after its attach"));
+            // Off our weld is right while the wall keeps the item in the free carry: judged only when a weld is due.
+            else if (off < 0f && !driver.CarriedFree)
+                Fail(F($"{item.name}: not on our weld 0.6 s after its attach, nor carried free"));
             else if (off > HeldGripOffMax)
                 Fail(
                     F(
@@ -3431,6 +3433,81 @@ internal sealed partial class SelfTestRunner
                     )
                 );
         }
+    }
+
+    /// <summary>
+    /// <c>vr.393b-tracking-loss-weld</c>: the holding hand out of tracking. An Apple given to the right hand while it is
+    /// untracked for 1 s, then the same Apple carried free at a 1.3 m reach when the hand's tracking goes for 1 s. Our
+    /// weld waits for a tracked hand (AvatarPoseDriver.WeldAllowed), so the game's two-hand weld holds the item meanwhile;
+    /// once the hand is tracked again our single-hand weld must be back and no game joint left on either hand. With the
+    /// swap latched before it was made, a declined swap was never tried again and both hands stayed on the game's
+    /// joints for the hold (#393 review).
+    /// </summary>
+    IEnumerator TrackingLossWeldStep()
+    {
+        var c = Character.localCharacter;
+        var apple = FindItem(SandboxActions.Items, ThrowItemName);
+        var driver = AvatarPoseDriver.Of(c);
+        if (apple == null || driver == null)
+        {
+            stepSkip = "no Apple item or no pose driver";
+            yield break;
+        }
+        OnRestore(() => Script(false).Tracked = true);
+        EmptyHotbar(c);
+        yield return SlotSettled();
+        Script(false).Tracked = false;
+        if (!SandboxActions.GiveItem(apple, false))
+        {
+            SetupFailed(SandboxActions.LastMessage);
+            yield break;
+        }
+        yield return WaitFor(() => Holding(apple), 5f);
+        yield return Wait(TrackingLost);
+        bool gameAtEquip = driver.GameWeldHolds();
+        Script(false).Tracked = true;
+        yield return Wait(TrackingBack);
+        JudgeWeldBack("an equip with the hand untracked", gameAtEquip, driver);
+        if (!stepOk)
+            yield break;
+
+        HeadFrame(out var head, out var forward, out var right);
+        SetHand(false, head + forward * 1.3f + Vector3.down * 0.2f);
+        yield return WaitFor(() => driver.CarriedFree, 3f);
+        if (!driver.CarriedFree)
+        {
+            Fail("harness: the Apple never went into the free carry at a 1.3 m reach");
+            yield break;
+        }
+        Script(false).Tracked = false;
+        yield return Wait(TrackingLost);
+        bool gameInCarry = driver.GameWeldHolds();
+        Script(false).Tracked = true;
+        yield return MoveTrack(false, Rest(head, forward, right).Position, 0.3f);
+        yield return Wait(TrackingBack);
+        JudgeWeldBack("the free carry with the hand untracked", gameInCarry, driver);
+    }
+
+    /// <summary>Seconds vr.393b keeps the hand untracked (past the 0.5 s equip settle the swap waits for), and lets it
+    /// be tracked again before judging.</summary>
+    const float TrackingLost = 1f;
+    const float TrackingBack = 1.5f;
+
+    void JudgeWeldBack(string what, bool gameWhileLost, AvatarPoseDriver driver)
+    {
+        bool ours = driver.OurWeldHolds;
+        bool game = driver.GameWeldHolds();
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.393b {what}: the game's weld while untracked {gameWhileLost}; tracked again, ours {ours}, the game's {game}"
+            )
+        );
+        if (!ours || game)
+            Fail(
+                F(
+                    $"{what}: tracked again for {TrackingBack} s, our weld {ours} and the game's {game}: the hold stayed on the game's two-hand weld"
+                )
+            );
     }
 
     /// <summary>How long vr.393 waits for an owed turn once the hand is back off the wall, seconds.</summary>

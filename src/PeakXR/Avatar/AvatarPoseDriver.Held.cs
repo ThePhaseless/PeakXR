@@ -657,8 +657,27 @@ public partial class AvatarPoseDriver
     internal void ResetWeldMax()
     {
         WeldMaxGap = WeldMaxTurn = OtherWeldPeakSlip = 0f;
-        WeldMaxCaller = OtherWeldSlipCaller = "";
+        WeldMaxCaller = OtherWeldSlipCaller = otherWatchCaller = "";
+        otherWatchAt = float.NegativeInfinity;
     }
+
+    /// <summary>Self-test (#393 review): our single-hand weld holds the held item.</summary>
+    internal bool OurWeldHolds => itemJoint != null;
+
+    /// <summary>Self-test (#393 review): the game's own FixedJoint on either hand holds the held item.</summary>
+    internal bool GameWeldHolds()
+    {
+        var item = Owner.data.currentItem;
+        return item != null
+            && item.rig != null
+            && (
+                GameWeld(BodypartType.Hand_R, item.rig, false)
+                || GameWeld(BodypartType.Hand_L, item.rig, false)
+            );
+    }
+
+    /// <summary>Self-test (#393 review): the weld gate has let the held item go into the free carry.</summary>
+    internal bool CarriedFree => weldGate.Released;
 
     /// <summary>
     /// A weld other than the equip's, made as the equip's is (#393): nothing moves unless the weld will take it, the gap
@@ -2758,15 +2777,15 @@ public partial class AvatarPoseDriver
         // (:594) and sinceItemAttach still the last item's (reset at :617): without the joint test this welded the hand
         // the last item was in to a just-given item 0.4-1.2 m away, on every equip, and the pick of its hand then read
         // as a hand-over (#230).
+        // Latched only once ours is on: a swap declined while the holding hand is out of tracking (WeldAllowed) is
+        // tried again each tick, or both hands stayed on the game's joints for the rest of the hold (#393 review).
         if (
             vanillaWeldChecked != item
             && Owner.data.sinceItemAttach > 0.5f
             && GameWeld(BodypartType.Hand_R, item.rig, false)
+            && WeldEased(item, "over the game's weld", true)
         )
-        {
             vanillaWeldChecked = item;
-            WeldEased(item, "over the game's weld", true);
-        }
     }
 
     /// <summary>The chosen grip (<see cref="ItemHoldInfo.Choice"/>) the weld was made on.</summary>
@@ -2862,6 +2881,8 @@ public partial class AvatarPoseDriver
         {
             // Another item: no ease, weld, two-hand hold or kept front-turn share left over from the last one.
             hold.ForgetGuards();
+            otherWatchAt = float.NegativeInfinity;
+            otherWatchCaller = "";
             equipPick = false;
             handoffAt = -10f;
             handoffReweld = false;
