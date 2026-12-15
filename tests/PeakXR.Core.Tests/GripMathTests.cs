@@ -96,6 +96,17 @@ public class GripMathTests
     }
 
     [Fact]
+    public void WeldWatch_AWeldMadeBeforeItsStepCountsTheNextTick()
+    {
+        // #393 review: an owed turn's weld is made in a tick before that tick's physics step, so the next tick already
+        // reads the solved joint; skipping 1.5 ticks lost it.
+        const float dt = 1f / 60f;
+        const float at = 10f;
+        Assert.False(GripMath.InWeldWatch(at, at, dt, 0.25f, 0.5f));
+        Assert.True(GripMath.InWeldWatch(at + dt, at, dt, 0.25f, 0.5f));
+    }
+
+    [Fact]
     public void WeldSlip_IsZeroForAnItemCarriedRigidlyByItsHand()
     {
         // A hand swinging round at 10 m/s with its item (#393 review: a catch-up after a hand change reads fast but

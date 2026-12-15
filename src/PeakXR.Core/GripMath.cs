@@ -72,10 +72,16 @@ public static class GripMath
     }
 
     /// <summary>A physics tick at <paramref name="now"/> reads a weld made at <paramref name="weldAt"/>: after the solver's
-    /// first step (the weld zeroes the item's velocity and leaves the hand's, so the tick before it reads the hand as
-    /// slip, #393 review) and within <paramref name="watch"/> seconds.</summary>
-    public static bool InWeldWatch(float now, float weldAt, float dt, float watch) =>
-        now >= weldAt + 1.5f * dt && now <= weldAt + watch + 1e-4f;
+    /// first step on it (the weld zeroes the item's velocity and leaves the hand's, so a tick before it reads the hand
+    /// as slip, #393 review) and within <paramref name="watch"/> seconds. <paramref name="skipTicks"/>: 1.5 for a weld
+    /// made after its tick's step (the equip's, from WaitForFixedUpdate), 0.5 for one made before it.</summary>
+    public static bool InWeldWatch(
+        float now,
+        float weldAt,
+        float dt,
+        float watch,
+        float skipTicks = 1.5f
+    ) => now >= weldAt + skipTicks * dt && now <= weldAt + watch + 1e-4f;
 
     /// <summary>How fast a welded item moves against its hand (m/s): its velocity less the velocity the hand's rigid motion
     /// gives the item's centre (v + ω × r). A joint closing a gap shows here (the RopeShooter at 145 m/s about a still

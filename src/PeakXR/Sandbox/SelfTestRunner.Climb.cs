@@ -3374,51 +3374,60 @@ internal sealed partial class SelfTestRunner
             // An owed turn (the item welded as it lay about the hand, its turn meeting the wall) must run once the hand
             // is off the wall: kept owed, the game's hold torque fought the locked weld for the hold (#393 review).
             bool owedAtSettle = driver != null && driver.TurnStillOwed;
+            float turnedBefore = driver != null ? driver.TurnOwedDone : -1f;
             if (owedAtSettle)
             {
                 yield return WaitFor(() => driver == null || !driver.TurnStillOwed, OwedTurnWait);
-                // The owed turn's weld is watched afresh (AvatarPoseDriver.WatchWeld).
+                // The owed turn's weld is watched as the others are (AvatarPoseDriver.WatchOtherWeld).
                 yield return Wait(EquipWeldWatch);
             }
             bool owed = driver != null && driver.TurnStillOwed;
+            // The turn ran only if its weld was made: an owed turn also ends when our joint goes, and with no joint of
+            // ours the grip reads -1 (#393 review).
+            bool turnRan =
+                driver != null && !owed && (!owedAtSettle || driver.TurnOwedDone != turnedBefore);
             float off = driver != null ? driver.HeldGripOff() : -1f;
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.393 {item.name}: a turn owed at the settle {owedAtSettle}, still {owed}{(owedAtSettle && !owed ? F($" (turned {driver.TurnOwedDone:0} deg, then slipping at most {driver.EquipWeldPeakSlip:0.00} m/s)") : "")}; its grip {off:0.0} deg off the hand's turn"
+                    $"[selftest] vr.393 {item.name}: a turn owed at the settle {owedAtSettle}, still {owed}{(owedAtSettle && turnRan ? F($" (turned {driver.TurnOwedDone:0} deg)") : "")}; its grip {off:0.0} deg off the hand's turn"
                 )
             );
-            if (owed)
+            if (owedAtSettle && !turnRan)
                 Fail(
                     F(
                         $"{item.name}: the owed turn to the hand never ran in {OwedTurnWait} s off the wall"
                     )
                 );
+            else if (off < 0f)
+                Fail(F($"{item.name}: not on our weld 0.6 s after its attach"));
             else if (off > HeldGripOffMax)
                 Fail(
                     F(
                         $"{item.name}: its grip {off:0.0} deg off the welded hand's turn (limit {HeldGripOffMax} deg)"
                     )
                 );
-            else if (owedAtSettle && driver.EquipWeldPeakSlip > EquipWeldSlipMax)
-                Fail(
-                    F(
-                        $"{item.name}: after its owed turn the item slipped against the hand at {driver.EquipWeldPeakSlip:0.00} m/s (limit {EquipWeldSlipMax} m/s)"
-                    )
-                );
         }
-        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change): none may move or turn the hand
-        // by more than float error in one write. The old rejoin moved it 0.41 m and turned it 79 degrees (#393).
+        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn). The one-write move
+        // and turn guard only against a revert: every path now rides its gap and turns the item, not the hand, so they
+        // read 0 by construction; the old rejoin moved the hand 0.41 m and turned it 79 degrees (#393). The slip of the
+        // welds other than the equip's, each read after the solver's first step on it, is the real measure.
         if (driver != null)
         {
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.393 welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'"
+                    $"[selftest] vr.393 welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'; the other welds' slip at most {driver.OtherWeldPeakSlip:0.00} m/s ('{driver.OtherWeldSlipCaller}')"
                 )
             );
             if (driver.WeldMaxGap > EquipWeldGapMax || driver.WeldMaxTurn > EquipWeldTurnMax)
                 Fail(
                     F(
                         $"a weld ('{driver.WeldMaxCaller}') moved the hand {driver.WeldMaxGap:0.000} m or turned it {driver.WeldMaxTurn:0.0} deg in one write (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
+                    )
+                );
+            else if (driver.OtherWeldPeakSlip > EquipWeldSlipMax)
+                Fail(
+                    F(
+                        $"a weld ('{driver.OtherWeldSlipCaller}') let the item slip against the hand at {driver.OtherWeldPeakSlip:0.00} m/s (limit {EquipWeldSlipMax} m/s)"
                     )
                 );
         }

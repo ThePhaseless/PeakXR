@@ -123,6 +123,9 @@ public partial class AvatarPoseDriver
     /// pose, never while the arms are (partly) released.</summary>
     private bool WeldAllowed(Item item) =>
         HasFreshPose
+        // The holding hand tracked: welded to an untracked hand's last pose, the item stayed at its gap rigidly, since
+        // the anchor eases only on ticks with a hand-carried pose (FollowHeld, #393 review).
+        && (Pose.ItemInLeftHand ? Pose.HasLeftHand : Pose.HasRightHand)
         && !ArmsSuspended
         && armBlend.Weight >= 1f
         && AvatarConfig.Instance.RetargetItems
@@ -258,7 +261,7 @@ public partial class AvatarPoseDriver
             EquipWeldPicked = picked;
             EquipWelds++;
             // Self-test: the hand's and item's fastest over the next ticks, which a joint closing a gap shows (#393).
-            WatchWeld();
+            WatchEquipWeld();
             // Welded as it lay about the hand (its turn met the map): turned once it can be (TurnOwed).
             turnOwed = !turnedToHand;
             return true;
@@ -552,7 +555,7 @@ public partial class AvatarPoseDriver
             return;
         turnOwed = false;
         TurnOwedDone = off;
-        WatchWeld();
+        WatchOtherWeld("turned once clear of the map");
         if (Owner.IsLocal)
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
@@ -569,14 +572,32 @@ public partial class AvatarPoseDriver
     internal float EquipWeldPeakSlip { get; private set; }
 
     private const float EquipWatch = 0.25f;
-    private float weldWatchAt = float.NegativeInfinity;
+    private float equipWatchAt = float.NegativeInfinity;
+    private float otherWatchAt = float.NegativeInfinity;
 
-    /// <summary>Starts reading <see cref="EquipWeldPeakHand"/> and <see cref="EquipWeldPeakSlip"/> afresh for a weld made
-    /// now (an equip's, or an owed turn's).</summary>
-    private void WatchWeld()
+    /// <summary>Self-test (#393 review): the fastest slip of the welds other than the equip's (an owed turn, a rejoin, a
+    /// retry, a grip change, a hand-back) since <see cref="ResetWeldMax"/>, each watched as the equip's is, and its caller.
+    /// </summary>
+    internal float OtherWeldPeakSlip { get; private set; }
+
+    internal string OtherWeldSlipCaller { get; private set; } = "";
+
+    private string otherWatchCaller = "";
+
+    /// <summary>Starts reading <see cref="EquipWeldPeakHand"/> and <see cref="EquipWeldPeakSlip"/> afresh for the equip's
+    /// weld, made after its tick's physics step.</summary>
+    private void WatchEquipWeld()
     {
-        weldWatchAt = Time.fixedTime;
+        equipWatchAt = Time.fixedTime;
         EquipWeldPeakHand = EquipWeldPeakSlip = 0f;
+    }
+
+    /// <summary>Watches a weld other than the equip's, made before its tick's step, into <see cref="OtherWeldPeakSlip"/>;
+    /// apart from the equip's watch, which an owed turn the tick after it must not reset.</summary>
+    private void WatchOtherWeld(string caller)
+    {
+        otherWatchAt = Time.fixedTime;
+        otherWatchCaller = caller;
     }
 
     /// <summary>Nothing of the map in the item's box on (<paramref name="pos"/>, <paramref name="rot"/>)
@@ -635,8 +656,8 @@ public partial class AvatarPoseDriver
 
     internal void ResetWeldMax()
     {
-        WeldMaxGap = WeldMaxTurn = 0f;
-        WeldMaxCaller = "";
+        WeldMaxGap = WeldMaxTurn = OtherWeldPeakSlip = 0f;
+        WeldMaxCaller = OtherWeldSlipCaller = "";
     }
 
     /// <summary>
@@ -656,6 +677,7 @@ public partial class AvatarPoseDriver
         if (!AttachToHoldingHand(item, float.PositiveInfinity, caller, turned))
             return false;
         turnOwed = !turned;
+        WatchOtherWeld(caller);
         // The item's own turn is one write (no jolt: the weld comes after it); said, so a run shows how far.
         if (Owner.IsLocal && off >= 0.5f)
             Plugin.Log.LogInfo(
@@ -1654,25 +1676,39 @@ public partial class AvatarPoseDriver
         OnGameHold = false;
         KeepPass();
         KeepMapPass(item);
-        if (
-            GripMath.InWeldWatch(Time.fixedTime, weldWatchAt, Time.fixedDeltaTime, EquipWatch)
-            && item != null
-            && item.rig != null
-            && itemJoint != null
-        )
+        bool equipWatch = GripMath.InWeldWatch(
+            Time.fixedTime,
+            equipWatchAt,
+            Time.fixedDeltaTime,
+            EquipWatch
+        );
+        bool otherWatch = GripMath.InWeldWatch(
+            Time.fixedTime,
+            otherWatchAt,
+            Time.fixedDeltaTime,
+            EquipWatch,
+            0.5f
+        );
+        if ((equipWatch || otherWatch) && item != null && item.rig != null && itemJoint != null)
         {
             var weldHand = HandBody(itemJointLeft);
-            EquipWeldPeakHand = Mathf.Max(EquipWeldPeakHand, weldHand.linearVelocity.magnitude);
-            EquipWeldPeakSlip = Mathf.Max(
-                EquipWeldPeakSlip,
-                GripMath.WeldSlip(
-                    item.rig.linearVelocity.N(),
-                    item.rig.worldCenterOfMass.N(),
-                    weldHand.linearVelocity.N(),
-                    weldHand.angularVelocity.N(),
-                    weldHand.worldCenterOfMass.N()
-                )
+            float slip = GripMath.WeldSlip(
+                item.rig.linearVelocity.N(),
+                item.rig.worldCenterOfMass.N(),
+                weldHand.linearVelocity.N(),
+                weldHand.angularVelocity.N(),
+                weldHand.worldCenterOfMass.N()
             );
+            if (equipWatch)
+            {
+                EquipWeldPeakHand = Mathf.Max(EquipWeldPeakHand, weldHand.linearVelocity.magnitude);
+                EquipWeldPeakSlip = Mathf.Max(EquipWeldPeakSlip, slip);
+            }
+            if (otherWatch && slip > OtherWeldPeakSlip)
+            {
+                OtherWeldPeakSlip = slip;
+                OtherWeldSlipCaller = otherWatchCaller;
+            }
         }
         if (turnOwed)
             TurnOwed(item);
@@ -1720,7 +1756,8 @@ public partial class AvatarPoseDriver
                     // (CharacterItems.cs:643-651), and a joint left to the end of the frame held the item for the
                     // physics steps between.
                     DestroyItemJoint(now: true);
-                    // Ours when the pose allows it, else the game's own two-hand weld.
+                    // Ours when the pose allows it, else the game's own two-hand weld, which ReconcileWeld replaces with
+                    // ours once the holding hand is tracked again.
                     if (!WeldEased(item, "back from the free carry", false))
                         HandBack(item);
                 }
@@ -2838,8 +2875,10 @@ public partial class AvatarPoseDriver
             handoffLeft = left;
     }
 
+    /// <summary>At once, as <see cref="DestroyItemJoint"/> in the weld: an owed turn can move the item in the same tick,
+    /// and a joint left to the end of the frame still holds it through that tick's step (#393 review).</summary>
     private void DestroyHandJoint(BodypartType part, Rigidbody itemRig) =>
-        GameWeld(part, itemRig, true);
+        GameWeld(part, itemRig, true, now: true);
 
     private static readonly System.Collections.Generic.List<FixedJoint> HandJoints = new();
 
