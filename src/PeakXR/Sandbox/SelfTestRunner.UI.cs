@@ -272,6 +272,11 @@ internal sealed partial class SelfTestRunner
             Vector3.Cross(away * (left ? -1f : 1f), Vector3.up)
         );
         yield return Wait(1f);
+        // Extra stamina as an earlier step leaves it (vr.147's morale boost in a full run), so the clean-up below runs
+        // every time: measured right after it, the plate was 114-120 px tall round a 77 px bar (#390).
+        c.AddExtraStamina(0.1f);
+        yield return WaitFor(ExtraBarShown, 2f);
+        yield return Wait(0.3f);
         yield return CleanWrist(c);
         if (!stepOk)
         {
@@ -336,6 +341,7 @@ internal sealed partial class SelfTestRunner
                 plateTolerance
             );
         var groups = UI.World.HudSplit.WristGroupsSize;
+        string widest = WidestWristPart(root);
         bool unshrunk =
             plateShown
             && MenuBackplate.Unshrunk(
@@ -394,7 +400,7 @@ internal sealed partial class SelfTestRunner
         }
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Cold);
         stepNote = F(
-            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}), fits {plateFits}; bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor{muteNote}"
+            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}, widest part {widest}), fits {plateFits}; bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor{muteNote}"
         );
         if (!UI.World.HudSplit.WristValid)
             Fail("wrist HUD not posed");
@@ -488,7 +494,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>ui.05 and ui.06 judge a clean wrist: a leftover extra bar (#241: extra stamina from an earlier step)
     /// would set the plate's length and skip the bar check. Drops extra stamina (decomp Character.cs:1661) and waits
-    /// for the bar to go; fails setup when it stays. The hotbar, backpack and dying bar are left alone: with the body
+    /// for the bar to go, then for the bar group's layout and the plate: the extra bar turns itself off at the end of its
+    /// collapse (A/StaminaBar.cs:172-177, 195-199), the group's layout lowers the stamina bar 8 px that frame's end, and the
+    /// plate is fitted the frame after; read in the frame it turned off, the plate was still 114-120 px tall round a 77 px
+    /// bar (#390). Fails setup when the bar stays. The hotbar, backpack and dying bar are left alone: with the body
     /// hotbar off they live on the wrist (HudLayout.cs:301-309), and <see cref="WristBarFrame"/> notes them. No
     /// restore: like the stamina clamp, a clean wrist is the step's clean state.</summary>
     IEnumerator CleanWrist(Character c)
@@ -502,6 +511,7 @@ internal sealed partial class SelfTestRunner
                     $"setup: extra bar still shown after 3 s (extraStamina {c.data.extraStamina:0.00}, petrifyAmount {c.data.petrifyAmount})"
                 )
             );
+        yield return Frames(2);
     }
 
     /// <summary>Box-space x span of the stamina bar's own art: its frame (the game sizes it to the bar,
@@ -609,6 +619,36 @@ internal sealed partial class SelfTestRunner
         min = Vector2.Min(a, b);
         max = Vector2.Max(a, b);
         return true;
+    }
+
+    /// <summary>The active part under the wrist box whose rect is widest, as its path from the box and its size in box
+    /// pixels: what makes the groups reserve more room than the bar (#390).</summary>
+    static string WidestWristPart(RectTransform root)
+    {
+        if (root == null)
+            return "none";
+        RectTransform best = null;
+        var size = Vector2.zero;
+        var corners = new Vector3[4];
+        foreach (var part in root.GetComponentsInChildren<RectTransform>(false))
+        {
+            if (part == root)
+                continue;
+            part.GetWorldCorners(corners);
+            Vector2 a = root.InverseTransformPoint(corners[0]);
+            Vector2 b = root.InverseTransformPoint(corners[2]);
+            var s = new Vector2(Mathf.Abs(b.x - a.x), Mathf.Abs(b.y - a.y));
+            if (s.x <= size.x)
+                continue;
+            best = part;
+            size = s;
+        }
+        if (best == null)
+            return "none";
+        var path = best.name;
+        for (var p = best.parent; p != null && p != root; p = p.parent)
+            path = p.name + "/" + path;
+        return F($"{path} {size.x:0}x{size.y:0}");
     }
 
     /// <summary>Where the stamina bar's Cold segment is when the wrist does not show it, for the step note.</summary>
