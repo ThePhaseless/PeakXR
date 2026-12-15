@@ -37,7 +37,7 @@ public partial class AvatarPoseDriver
     /// m) past the hand the weld may take the item as it lies, for an arm too short for it (<see cref="HeldShift"/>): the
     /// hand put on its grip would spring back to its reach and take the item along.
     /// </summary>
-    internal bool AttachToHoldingHand(Item item, float rideOut = 0f)
+    internal bool AttachToHoldingHand(Item item, float rideOut = 0f, string caller = "weld")
     {
         // The weld snaps the hand body onto the tracked pose: never while the arms are (partly) released.
         if (
@@ -63,6 +63,13 @@ public partial class AvatarPoseDriver
         // What this weld moves and turns the hand's rigidbody by in one write, which its arm then takes up.
         weldGap = moved;
         weldTurn = Quaternion.Angle(handBody.rotation, boneRot);
+        // Every weld's one-write move, per caller: the equip's never moves the hand, the others may (#393).
+        if (Owner.IsLocal)
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] {item.name} weld ({caller}): hand moved {moved:0.000} m and turned {weldTurn:0.0} deg in one write, the item rides {ride.magnitude:0.000} m off it"
+                )
+            );
         handBody.transform.SetPositionAndRotation(bonePos - ride, boneRot);
         // The rigidbody too: the ragdoll's next step writes every transform back from it (CharacterRagdoll.cs:178-181,
         // Bodypart.cs:138-141), and the joint made here holds the hand as the transform says (#230, #393).
@@ -220,7 +227,7 @@ public partial class AvatarPoseDriver
         }
         // A gap the move left (refused, or no pose) is ridden: the weld holds the item where it lies off the hand and its
         // anchor eases in one skin a tick (AnchorRideOut). Closed in one solve, 0.38 m threw the body (#393).
-        if (AttachToHoldingHand(item, float.PositiveInfinity))
+        if (AttachToHoldingHand(item, float.PositiveInfinity, "equip"))
         {
             // The map refused the move: the anchor rides no farther out, into it, before the held-back probe can run.
             rideHeld = mapRefusedAt;
@@ -1459,7 +1466,7 @@ public partial class AvatarPoseDriver
                     // physics steps between.
                     DestroyItemJoint(now: true);
                     // Ours when the pose allows it, else the game's own two-hand weld.
-                    if (!AttachToHoldingHand(item))
+                    if (!AttachToHoldingHand(item, 0f, "back from the free carry"))
                         HandBack(item);
                 }
             }
@@ -1688,7 +1695,7 @@ public partial class AvatarPoseDriver
                     ? HandBody(left).transform.TransformVector(HeldShift(left, ctrlBone)).magnitude
                     : 0f;
                 putShort = false;
-                if (!AttachToHoldingHand(item, rideOut))
+                if (!AttachToHoldingHand(item, rideOut, "rejoin"))
                     handoffReweld = true;
                 // A clear rejoin at its place returns the item where the free carry held it, unlike a slab's false
                 // clear (#295).
@@ -2426,7 +2433,7 @@ public partial class AvatarPoseDriver
                     && !HandingOff
                     && !remoteFree
                     && !weldGate.Released
-                    && AttachToHoldingHand(item)
+                    && AttachToHoldingHand(item, 0f, "retry")
                 )
             )
         )
@@ -2451,7 +2458,7 @@ public partial class AvatarPoseDriver
                 itemJointLeft != Pose.ItemInLeftHand
                 || (hold.Bind(item) && weldChoice != hold.Choice)
             )
-                AttachToHoldingHand(item);
+                AttachToHoldingHand(item, 0f, "grip or hand change");
             FollowBookPivot(item);
             return;
         }
@@ -2467,7 +2474,7 @@ public partial class AvatarPoseDriver
         )
         {
             vanillaWeldChecked = item;
-            AttachToHoldingHand(item);
+            AttachToHoldingHand(item, 0f, "over the game's weld");
         }
     }
 
