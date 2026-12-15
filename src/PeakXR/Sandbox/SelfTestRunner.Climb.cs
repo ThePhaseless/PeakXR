@@ -3474,13 +3474,18 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] vr.393 {item.name} attach: our equip weld {welded}, a hand change {picked}, its move onto the hand refused by the place check {refused}"
             )
         );
-        if (!ReferenceEquals(item, shooter) || refused)
+        if (!ReferenceEquals(item, shooter) || (picked && refused))
             return true;
         if (!picked)
             SetupFailed(
                 F(
                     $"the RopeShooter's give was no hand change on our equip weld (welded {welded}): the case never came"
                 )
+            );
+        else if (driver.EquipWeldMapRefused)
+            // The line check refused first, so the place check this step guards never ran.
+            SetupFailed(
+                "the RopeShooter's hand change was refused by the line check: the place check never ran"
             );
         else
             // A staging miss (the place open at the wall) reads as the regression does: judged, never skipped.

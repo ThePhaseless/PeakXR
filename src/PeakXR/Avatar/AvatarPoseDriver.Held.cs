@@ -261,6 +261,7 @@ public partial class AvatarPoseDriver
             EquipWeldTurn = weldTurn;
             EquipWeldPicked = picked;
             EquipWeldPlaceRefused = placeRefused;
+            EquipWeldMapRefused = mapRefusedAt;
             EquipWelds++;
             // Self-test: the hand's and item's fastest over the next ticks, which a joint closing a gap shows (#393).
             WatchEquipWeld();
@@ -751,6 +752,10 @@ public partial class AvatarPoseDriver
     /// <summary>Self-test (vr.393): on that weld, the place check (<see cref="PlaceOpenAt"/>) refused the move onto the
     /// hand's body, so the weld rode the gap.</summary>
     internal bool EquipWeldPlaceRefused { get; private set; }
+
+    /// <summary>Self-test (vr.393): on that weld, the line check or the place check refused the move onto the hand's
+    /// body.</summary>
+    internal bool EquipWeldMapRefused { get; private set; }
 
     /// <summary>The game's attach runs for <see cref="HandBack"/>, not for an equip.</summary>
     private bool handingBack;
