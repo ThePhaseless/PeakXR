@@ -7,6 +7,7 @@ using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using Zorro.Core;
 
 namespace PeakXR.Interact.Binoculars;
 
@@ -277,6 +278,8 @@ internal sealed class BinocularLens : MonoBehaviour
 
         bool left = LocalHold.ItemInLeftHand;
         AimLens(binoculars);
+        if (!binoculars.isProp)
+            LookAtSun(c);
         TwistZoom(binoculars, left);
         Place(rig);
         Cadence();
@@ -304,6 +307,37 @@ internal sealed class BinocularLens : MonoBehaviour
             material.mainTexture = target;
         }
         lensCam.enabled = LensCadence.Render(eyepiece, retargeted, Time.frameCount);
+    }
+
+    /// <summary>
+    /// The Astronomy badge as vanilla tests it (Action_ShowBinocularOverlay.cs:40-55), but along the lens, which aims
+    /// from the hand: the game's own test reads the headset's look, which need not point where the binoculars do.
+    /// Vanilla's head test still runs beside it (a BinocularsPatches prefix could drop it).
+    /// </summary>
+    private void LookAtSun(Character c)
+    {
+        var map = Singleton<MapHandler>.Instance;
+        var days = DayNightManager.instance;
+        if (
+            c == null
+            || map == null
+            || days == null
+            || days.sun == null
+            || days.sun.intensity < 5f
+            || map.GetCurrentBiome() != Biome.BiomeType.Mesa
+        )
+            return;
+        var sun = days.sun.transform;
+        if (Vector3.Angle(lensCam.transform.forward, -sun.forward) > 10f)
+            return;
+        var hit = HelperFunctions.LineCheck(
+            c.Center + sun.forward * -1000f,
+            c.Center,
+            HelperFunctions.LayerType.AllPhysical
+        );
+        // Grant is ThrowAchievement's public door (AchievementManager.cs:553).
+        if (hit.transform == null || hit.transform.root == c.transform.root)
+            AchievementManager.Grant(ACHIEVEMENTTYPE.AstronomyBadge);
     }
 
     private void AimLens(Action_ShowBinocularOverlay binoculars)

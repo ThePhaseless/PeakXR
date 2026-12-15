@@ -28,6 +28,27 @@ public class LookOverrideTests
     }
 
     [Fact]
+    public void ScriptRewritingTheSameLookEveryFrame_KeepsItWithoutATwitch()
+    {
+        // F15: Scoutmaster.cs:589-593 writes the same look each frame for 3.2 s. Once the result equalled it, the
+        // rewrite no longer counted and every HoldTime one frame blended 2 % toward the headset.
+        var o = new LookOverride();
+        var hmd = new Vector2(-60f, 0f);
+        var scripted = new Vector2(90f, 10f);
+        o.Update(hmd, hmd, 1f / 90f);
+        for (int i = 0; i < 90; i++)
+        {
+            var result = o.Update(scripted, hmd, 1f / 90f);
+            Assert.True(
+                MathF.Abs(LookMath.WrapDegrees(result.X - scripted.X)) < 0.1f
+                    && MathF.Abs(result.Y - scripted.Y) < 0.1f,
+                $"frame {i}: {result}"
+            );
+            Assert.Equal(1f, o.Weight);
+        }
+    }
+
+    [Fact]
     public void AfterScriptEnds_BlendsBackToHmd()
     {
         var o = new LookOverride { HoldTime = 0.1f, BlendTime = 0.4f };

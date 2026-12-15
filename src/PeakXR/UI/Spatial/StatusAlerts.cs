@@ -25,6 +25,8 @@ internal sealed class StatusAlerts
 
     public void Release()
     {
+        // A refusal while alerts are off must not pulse the bar when they come back on.
+        raise = false;
         alert.Reset();
         HudSplit.WristPulse = 0f;
     }

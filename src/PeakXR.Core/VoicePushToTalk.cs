@@ -51,11 +51,11 @@ public enum MicGlyph : byte
 public static class VoiceKeys
 {
     /// <summary>The game's <c>pushToTalkPressed</c> from the VR controls. <paramref name="button"/> keeps the raw key
-    /// meaning (Voice.PushToTalkButton).</summary>
+    /// meaning (Voice.PushToTalkButton), except that the palm over the mouth wins over it in Push To Talk.</summary>
     public static bool Key(MicMode mode, bool button, bool talk, bool mute) =>
         mode switch
         {
-            MicMode.PushToTalk => button || (talk && !mute),
+            MicMode.PushToTalk => (button || talk) && !mute,
             MicMode.PushToMute => button || mute,
             _ => button,
         };
@@ -67,6 +67,9 @@ public static class VoiceKeys
     /// modes that send without a key the glyph shows only while you speak.</summary>
     public static MicGlyph Glyph(MicMode mode, bool key, bool mute, bool speaking)
     {
+        // A key that still sends in Push To Talk (a bound action under the palm) shows open: the glyph shows what is sent.
+        if (mode == MicMode.PushToTalk && key)
+            return MicGlyph.Open;
         if (mute || (mode == MicMode.PushToMute && key))
             return MicGlyph.Muted;
         bool open = mode == MicMode.PushToTalk ? key : speaking;

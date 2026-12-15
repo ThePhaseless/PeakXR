@@ -21,7 +21,31 @@ public class ComfortPolicyTests
     [Fact]
     public void None_DoesNothing()
     {
-        var r = ComfortPolicy.Resolve(ComfortEvent.Knockback, ComfortTreatment.None, 1f, 1f, true);
+        var r = ComfortPolicy.Resolve(ComfortEvent.Knockback, ComfortTreatment.None, 1f, 1f, false);
+        Assert.False(r.Any);
+        r = ComfortPolicy.Resolve(ComfortEvent.StatusFlash, ComfortTreatment.None, 1f, 1f, true);
+        Assert.False(r.Any);
+    }
+
+    [Theory]
+    [InlineData(ComfortEvent.Knockback)]
+    [InlineData(ComfortEvent.Ragdoll)]
+    [InlineData(ComfortEvent.Launch)]
+    public void None_PhysicalEventsStillRumble_AsTheHapticsSettingSays(ComfortEvent e)
+    {
+        // F7: Comfort.Haptics promises hits, launches and falls rumble whatever their treatment.
+        var r = ComfortPolicy.Resolve(e, ComfortTreatment.None, 1f, 1f, true);
+        Assert.True(r.Haptic > 0f);
+        Assert.Equal(0f, r.Vignette);
+        Assert.False(r.Fade);
+        Assert.Equal(0f, r.DetachSeconds);
+    }
+
+    [Fact]
+    public void None_OnAShake_StaysStill()
+    {
+        // A shake's treatment is its rumble (HapticPulse by default): None turns it off.
+        var r = ComfortPolicy.Resolve(ComfortEvent.Shake, ComfortTreatment.None, 1f, 1f, true);
         Assert.False(r.Any);
     }
 

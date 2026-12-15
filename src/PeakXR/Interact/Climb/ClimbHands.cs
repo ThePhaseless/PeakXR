@@ -237,9 +237,10 @@ internal static class ClimbHands
         if (mode == Mode.None || dt <= 0f)
             return;
 
-        // With a menu or wheel open, or a controller in use lost, the hands' state is frozen: nobody falls off a rope
-        // because a menu ate the grip or tracking blinked.
-        bool frozen = !active || Lost(LeftHand) || Lost(RightHand);
+        // With a menu or wheel open, or an anchored hand's controller lost, the hands' state is frozen: nobody falls
+        // off a rope because a menu ate the grip or tracking blinked. A lost free hand holds nothing, so it freezes
+        // nothing: the tracked hand can still let go and the danger feels still play.
+        bool frozen = !active || LostAnchor(LeftHand) || LostAnchor(RightHand);
         // Pump is skipped while frozen: its frame-to-frame samples restart afterwards, not span the gap.
         if (frozen)
             headValid = swingValid = false;
@@ -387,9 +388,10 @@ internal static class ClimbHands
             hand.Grip.Update(0f, dt);
     }
 
-    /// <summary>A hang freezes while a hand is untracked, until that hand's blink hold runs out (the
+    /// <summary>A hang freezes while an anchored hand is untracked, until that hand's blink hold runs out (the
     /// controller is gone).</summary>
-    private static bool Lost(Hand hand) => !(VRInput.Hand(hand.Left).Tracked || hand.Blink.Expired);
+    private static bool LostAnchor(Hand hand) =>
+        hand.Anchored && !(VRInput.Hand(hand.Left).Tracked || hand.Blink.Expired);
 
     private static void Release(Hand hand)
     {

@@ -94,20 +94,26 @@ public static class ClimbRules
 
     /// <summary>
     /// Downward slide speed along the wall in m/s, from <c>CharacterClimbing.GetRequestedPostition</c>
-    /// (CharacterClimbing.cs:312, :327): a slide-only surface always pulls 3 units down, plus the climber's
-    /// downward <c>playerSlide</c> scaled by the surface speed.
+    /// (CharacterClimbing.cs:312, :327, :329): a slide-only surface always pulls 3 units down, plus the climber's
+    /// downward <c>playerSlide</c> scaled by the surface speed, plus 0.5 x <c>slippy</c>. Only 0.4/1.4 of each
+    /// requested step lands on a flat wall (<see cref="ClimbInput.WallSpeed"/>).
     /// </summary>
     /// <param name="playerSlideY">Vertical <c>playerSlide</c>; negative slides down.</param>
     /// <param name="climbSpeed">Climb speed times its modifier (m/s per unit).</param>
+    /// <param name="slippy"><c>CharacterData.slippy</c>, clamped to 0..1 as the game does.</param>
     public static float SlideSpeed(
         float playerSlideY,
         bool onlySlideDown,
         float speedMultiplier,
-        float climbSpeed
+        float climbSpeed,
+        float slippy = 0f
     )
     {
-        float units = (onlySlideDown ? 3f : 0f) + MathF.Max(0f, -playerSlideY) * speedMultiplier;
-        return units * climbSpeed;
+        float units =
+            (onlySlideDown ? 3f : 0f)
+            + MathF.Max(0f, -playerSlideY) * speedMultiplier
+            + 0.5f * Math.Clamp(slippy, 0f, 1f);
+        return ClimbInput.WallSpeed(climbSpeed, units);
     }
 }
 

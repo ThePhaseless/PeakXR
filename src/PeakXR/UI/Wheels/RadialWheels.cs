@@ -338,10 +338,19 @@ internal sealed class WheelDriver
     private void CueClose()
     {
         // The backpack wheel commits its hovered pocket on interact up (BackpackWheel.Update, A/BackpackWheel.cs:96-99;
-        // Choose :122-126 does nothing without one). No pocket hovered: the grip let go on nothing.
+        // Choose :122-126 does nothing without one). No pocket hovered: the grip let go on nothing. Closed by the game
+        // with interact still held (:91-95 pack gone, :101-105 over 6 m away): nothing was taken.
         if (wheel is BackpackWheel b)
         {
-            if (b.chosenSlice.IsNone)
+            var c = Character.localCharacter;
+            // A worn pack may be gone after a real pick, so only a close with interact still held counts as forced.
+            if (c != null && c.input.interactIsPressed)
+            {
+                var at = b.backpack.exists ? b.backpack.locationTransform : null;
+                bool far = at != null && Vector3.Distance(at.position, c.Center) > 6f;
+                Affordance.DenyAtHand(left, far ? DenyReason.OutOfReach : DenyReason.NotNow);
+            }
+            else if (b.chosenSlice.IsNone)
                 Affordance.Cancel(left);
             return;
         }

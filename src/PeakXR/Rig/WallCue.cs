@@ -95,9 +95,13 @@ internal sealed class WallCue
 
     private void Build(Transform parent, int layer)
     {
-        material = UIMaterials.Create(Affordance.HintColor, drawOnTop: true, renderQueue: 5000);
-        ringMesh = RingMesh();
-        chevronMesh = ChevronMesh();
+        // A scene load destroys the ring with its camera; the material and meshes it used are kept for the next one.
+        if (material == null)
+            material = UIMaterials.Create(Affordance.HintColor, drawOnTop: true, renderQueue: 5000);
+        if (ringMesh == null)
+            ringMesh = RingMesh();
+        if (chevronMesh == null)
+            chevronMesh = ChevronMesh();
         ring = UIMaterials.MeshObject("PeakXR.WallCue", ringMesh, material, parent);
         ring.transform.localPosition = new Vector3(0f, 0f, Distance);
         ring.layer = layer;

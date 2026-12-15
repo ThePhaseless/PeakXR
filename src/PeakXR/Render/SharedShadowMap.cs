@@ -70,11 +70,19 @@ internal static class SharedShadowMap
         empty = GameMember.Field<MainLightShadowCasterPass, bool>("m_CreateEmptyShadowmap");
         Setting.SettingChanged += (_, _) =>
         {
-            if (Setting.Value || map == null)
-                return;
-            map.Release();
-            map = null;
+            if (!Setting.Value)
+                Release();
         };
+        VRSession.Stopped += Release;
+    }
+
+    /// <summary>Frees the kept map: with the setting off or in flat play nothing reads it, and vanilla holds no such VRAM.</summary>
+    private static void Release()
+    {
+        if (map == null)
+            return;
+        map.Release();
+        map = null;
     }
 
     /// <summary>The window readback for vr.507: second-eye passes that reused the map since the counts given.</summary>

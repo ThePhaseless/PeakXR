@@ -670,7 +670,10 @@ internal static class WorldCanvases
             return false;
         }
 
-        if (!t.WasOpen || (t.Position - head.position).sqrMagnitude > 16f)
+        // 2.2 m past where it opens (4 m at the default 1.8 m), scaled like the menu distance, so a far or rescaled
+        // menu is not re-spawned every frame.
+        var respawn = cfg.MenuDistanceWorld + Rig.RealScale.World(2.2f);
+        if (!t.WasOpen || (t.Position - head.position).sqrMagnitude > respawn * respawn)
         {
             // The walls are tested against what the menu draws, so measure it first, even when WatchPages already
             // measured this frame (MeasureIfDue runs once a frame).

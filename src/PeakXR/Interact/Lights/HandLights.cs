@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using UnityEngine;
@@ -93,8 +94,8 @@ internal static class HandLights
         // pause stops scaled time only). A strike re-arms once the hand is back out.
         if (active)
         {
-            UpdateStrike(cfg, lit);
-            UpdateCapPull(cfg, lit);
+            UpdateStrike(c, cfg, lit);
+            UpdateCapPull(c, cfg, lit);
         }
         else
         {
@@ -153,7 +154,7 @@ internal static class HandLights
         item.HasData(DataEntryKey.FlareActive)
         && item.GetData<BoolItemData>(DataEntryKey.FlareActive).Value;
 
-    private static void UpdateStrike(LightsConfig cfg, bool lit)
+    private static void UpdateStrike(Character c, LightsConfig cfg, bool lit)
     {
         // Flare: strike to light, once (Action_Flare.cs:7). Candle: the same use toggles it (Action_LightCandle.cs:12).
         bool target = kind == HeldLightKind.Flare ? !lit : kind == HeldLightKind.Candle;
@@ -168,13 +169,25 @@ internal static class HandLights
 
         // A flare is struck at its tip, not its middle.
         var point = wick != null ? wick.position : HeldItemPoints.Tip(held);
-        float distance = Vector3.Distance(handTransform.position, point);
+        // The strike's reach and speed are the player's own, in real metres and m/s, at every world scale.
+        float distance = RealScale.Real(Vector3.Distance(handTransform.position, point));
         Strike.MinSpeed = cfg.StrikeSpeed;
-        // The strike's speed is the player's own, in real m/s, at every world scale.
         if (!Strike.Update(distance, hand.Velocity.magnitude))
             return;
+        Use(c, freeLeft);
+    }
 
-        // Hold primary use through the item's own hold time (Candle.cs:114 sets it per frame), then release.
+    /// <summary>
+    /// Hold primary use through the item's own hold time (Candle.cs:114 sets it per frame), then release. A use the
+    /// game would drop (CanUsePrimary, CharacterItems.cs:201-205) gets the trigger's denied cue instead of the thunk.
+    /// </summary>
+    private static void Use(Character c, bool freeLeft)
+    {
+        if (!held.CanUsePrimary())
+        {
+            UseDenial.Deny(c, held, freeLeft);
+            return;
+        }
         pressStart = Time.time;
         Press.Begin(Mathf.Max(0f, held.usingTimePrimary) + 0.5f);
         Haptics.Play(freeLeft, HapticVocabulary.Thunk());
@@ -185,7 +198,7 @@ internal static class HandLights
     /// away along the flare. Lights through the same primary-use press as the trigger (Action_Flare.cs:5-8), so peers
     /// see the vanilla lighting. A pull that starts but falls short says the flare is still unlit.
     /// </summary>
-    private static void UpdateCapPull(LightsConfig cfg, bool lit)
+    private static void UpdateCapPull(Character c, LightsConfig cfg, bool lit)
     {
         bool freeLeft = !LocalHold.ItemInLeftHand;
         ref var hand = ref VRInput.Hand(freeLeft);
@@ -212,8 +225,8 @@ internal static class HandLights
         {
             var tip = HeldItemPoints.Tip(held);
             var bottom = HeldItemPoints.Base(held);
-            float toTip = Vector3.Distance(free.position, tip);
-            float toBase = Vector3.Distance(free.position, bottom);
+            float toTip = RealScale.Real(Vector3.Distance(free.position, tip));
+            float toBase = RealScale.Real(Vector3.Distance(free.position, bottom));
             atEnd = Mathf.Min(toTip, toBase) <= CapRadius && tip != bottom;
             if (atEnd)
             {
@@ -222,7 +235,8 @@ internal static class HandLights
             }
         }
         var along = held.transform.TransformDirection(capOut);
-        float apart = Vector3.Dot(free.position - holding.position, along);
+        // Real metres: the setting's pull is the player's own arm.
+        float apart = RealScale.Real(Vector3.Dot(free.position - holding.position, along));
         // The pull's window is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
         switch (Cap.Update(FreeGrip.Held, atEnd, apart, Time.unscaledDeltaTime))
         {
@@ -230,9 +244,7 @@ internal static class HandLights
                 Haptics.Play(freeLeft, HapticVocabulary.Tick);
                 break;
             case CapPullEvent.Lit:
-                pressStart = Time.time;
-                Press.Begin(Mathf.Max(0f, held.usingTimePrimary) + 0.5f);
-                Haptics.Play(freeLeft, HapticVocabulary.Thunk());
+                Use(c, freeLeft);
                 break;
             case CapPullEvent.TooShort:
                 Affordance.DenyAtHand(freeLeft, DenyReason.NotLit, default, held);

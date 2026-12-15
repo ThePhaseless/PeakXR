@@ -1333,15 +1333,11 @@ internal sealed class ItemHoldInfo
         firstFitLogged.Clear();
         planeCache.Clear();
         faulted.Clear();
-        FitsOverBudget.Clear();
         OverBudgetItems.Clear();
     }
 
-    /// <summary>Self-test vr.504: fits, and frames of main-line walking, that took longer than
-    /// <see cref="HoldSweep.FitBudgetMs"/>.</summary>
-    internal static readonly List<string> FitsOverBudget = new();
-
-    /// <summary>Self-test vr.504: the items (prefab names) of <see cref="FitsOverBudget"/>, each once, for
+    /// <summary>Self-test vr.504: the items (prefab names) whose fit, or a frame of whose main-line walking, took
+    /// longer than <see cref="HoldSweep.FitBudgetMs"/>, each once (bounded by the item kinds), for
     /// <see cref="Retime"/>.</summary>
     internal static readonly List<(string Name, float FirstMs)> OverBudgetItems = new();
 
@@ -1591,11 +1587,6 @@ internal sealed class ItemHoldInfo
             if (!sliceJudged && ms > HoldSweep.FitBudgetMs)
             {
                 sliceJudged = true;
-                FitsOverBudget.Add(
-                    System.FormattableString.Invariant(
-                        $"main-line walking {ms:0.00} ms in one frame ({w.Name}; budget {HoldSweep.FitBudgetMs:0})"
-                    )
-                );
                 NoteOverBudget(w.Name, ms);
             }
         }
@@ -1788,14 +1779,7 @@ internal sealed class ItemHoldInfo
         if (ms > FitMillisecondsMax)
             FitLongest = item.name;
         if (ms > HoldSweep.FitBudgetMs)
-        {
-            FitsOverBudget.Add(
-                System.FormattableString.Invariant(
-                    $"{item.name} {ms:0.00} ms (budget {HoldSweep.FitBudgetMs:0})"
-                )
-            );
             NoteOverBudget(item.name, ms);
-        }
         FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
         FitMilliseconds += ms;
         fits[key] = fit;

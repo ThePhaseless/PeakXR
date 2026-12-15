@@ -102,6 +102,26 @@ public class HandProgressTests
     }
 
     [Fact]
+    public void LetGoNearFull_WithTheCastUnfinished_DoesNotComplete()
+    {
+        // F13: CancelUsePrimary at 97 % hides the ring (Item.cs:925, :352) with nothing used.
+        var t = new ProgressPulseTracker();
+        t.Update(true, 0.5f);
+        t.Update(true, 0.97f);
+        Assert.Equal(ProgressPulse.None, t.Update(false, 0f, finished: false));
+    }
+
+    [Fact]
+    public void HiddenByAFinishedCast_Completes()
+    {
+        var t = new ProgressPulseTracker();
+        t.Update(true, 0.5f);
+        t.Update(true, 0.9f);
+        Assert.Equal(ProgressPulse.Complete, t.Update(false, 0f, finished: true));
+        Assert.Equal(ProgressPulse.None, t.Update(false, 0f, finished: true));
+    }
+
+    [Fact]
     public void HidingNearFull_Completes()
     {
         var t = new ProgressPulseTracker();

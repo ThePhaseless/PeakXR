@@ -10,6 +10,25 @@ namespace PeakXR.Core;
 /// </summary>
 public static class GliderSteer
 {
+    /// <summary>As the other overload, with the hands swapped when they cross: a heading against
+    /// <paramref name="reference"/> (the body's facing) would push the glider backward.</summary>
+    public static bool TryForward(
+        Vector3 left,
+        Vector3 right,
+        Vector3 reference,
+        float minSpan,
+        float bankGain,
+        float maxBankDegrees,
+        out Vector3 forward
+    )
+    {
+        var d = right - left;
+        // Crossed arms point the heading backward: steer from where the hands are, not which hand is where.
+        return -d.Z * reference.X + d.X * reference.Z < 0f
+            ? TryForward(right, left, minSpan, bankGain, maxBankDegrees, out forward)
+            : TryForward(left, right, minSpan, bankGain, maxBankDegrees, out forward);
+    }
+
     /// <param name="left">Left hand position.</param>
     /// <param name="right">Right hand position.</param>
     /// <param name="minSpan">Horizontal hand separation (metres) below which there is no heading.</param>

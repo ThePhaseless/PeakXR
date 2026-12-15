@@ -240,9 +240,10 @@ internal static class PackPeerView
         peer.StandIn.Hide();
         var v = peer.Visuals;
         peer.Visuals = null;
+        // Before the Unity null check: a view destroyed with its peer still has its wrapper in the set.
+        HiddenViews.Remove(v);
         if (v == null)
             return;
-        HiddenViews.Remove(v);
         var c = v.character;
         if (
             c != null

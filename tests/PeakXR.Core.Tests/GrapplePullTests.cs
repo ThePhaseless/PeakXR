@@ -6,6 +6,25 @@ public class GrapplePullTests
     public void NoShot_CoversNothing() => Assert.False(new GrapplePull().Covers(1f, falling: true));
 
     [Fact]
+    public void StalePull_LetGoLaterIsAFriendPull()
+    {
+        // F9: the hook was destroyed mid-pull (no RPCA_LetGo); a friend pull's let-go 10 s later is not this pull's.
+        var g = new GrapplePull();
+        g.Shot(10f);
+        Assert.False(g.LetGo(20f));
+        Assert.False(g.Covers(20.5f, falling: false));
+        Assert.False(g.LetGo(25f));
+    }
+
+    [Fact]
+    public void LetGoInsideThePullCap_IsOwn()
+    {
+        var g = new GrapplePull();
+        g.Shot(10f);
+        Assert.True(g.LetGo(10f + GrapplePull.MaxPullSeconds));
+    }
+
+    [Fact]
     public void WhilePulling_CoversTheHooksOwnFall()
     {
         var g = new GrapplePull();

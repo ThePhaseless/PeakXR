@@ -119,6 +119,30 @@ public class GuideTests
     }
 
     [Fact]
+    public void GrabCaption_PutsTheDropOnTheMainHand()
+    {
+        // F11: the drop is the dominant hand's upper button (BindingTable Drop, Interaction.DropButton), not the
+        // holding hand's.
+        var demo = GuideTable.Get(GuideTopic.Grab);
+        Assert.DoesNotContain("that hand", demo.Caption, StringComparison.Ordinal);
+        Assert.Contains("main hand", demo.Caption, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HammerDemo_HoldsTheUseTriggerThroughTheStrikes()
+    {
+        // F10: the spike cast runs only while use is held (SpikeHammer.BeforeUpdate returns on tick <= 0).
+        var demo = GuideTable.Get(GuideTopic.Hammer);
+        Assert.Contains("trigger", demo.Caption, StringComparison.Ordinal);
+        foreach (var sound in demo.Sounds)
+        {
+            var spikeHand = demo.Left.Sample(sound.Time);
+            Assert.Equal(GuideButton.Trigger, spikeHand.Button);
+            Assert.True(spikeHand.Trigger >= 1f, $"trigger {spikeHand.Trigger} at {sound.Time}");
+        }
+    }
+
+    [Fact]
     public void PingAndSpectateDemos_UseTheirControls()
     {
         static bool Pressed(GuideTrack track, System.Func<GuideKey, bool> test) =>

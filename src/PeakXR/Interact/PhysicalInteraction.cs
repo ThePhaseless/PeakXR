@@ -92,6 +92,10 @@ internal static class PhysicalInteraction
         public Item ReleaseItem;
         public Vector3 ReleaseVelocity;
 
+        /// <summary>The queued release left while its pickup was in flight, before the held-release hooks could see the
+        /// item: they get it when the release runs.</summary>
+        public bool ReleaseOffersHooks;
+
         /// <summary>The held-release hook that would take this holding hand's release if its grip opened now, or null
         /// (<see cref="UpdateReleaseTaker"/>); <see cref="ReleaseOwnGrip"/>: it is the hand's own Extension grip, whose
         /// <c>EndPress</c> decides.</summary>
@@ -428,6 +432,9 @@ internal static class PhysicalInteraction
         float now = Time.time;
 
         tickFrame = Time.frameCount;
+        // Runs after LocomotionInput's jump binding (this postfix is Priority.Low).
+        if (input.jumpWasPressed && c.data.isClimbing)
+            jumpOffFrame = tickFrame;
         bool wheelAtStart = c.data.usingBackpackWheel;
         TrackHeldItem(c, now);
         DropPosedBookJoin(c);
@@ -569,7 +576,7 @@ internal static class PhysicalInteraction
     private static readonly System.Collections.Generic.List<Collider> HandleColliders = new();
 
     /// <summary>Hand to the nearest point of the handle's colliders (bounds for concave meshes), else to its origin.</summary>
-    private static float HandleSurfaceDistance(ClimbHandle handle, Vector3 pos)
+    internal static float HandleSurfaceDistance(ClimbHandle handle, Vector3 pos)
     {
         handle.GetComponentsInChildren(HandleColliders);
         float best = float.PositiveInfinity;
@@ -1997,9 +2004,9 @@ internal static class PhysicalInteraction
                 DenyReason.OutOfReach,
                 DenyHint.Range(eye, wall, GameClimbRay)
             );
+        // Any hold within GameWallReach: one between GameClimbRay and it was refused for stamina too, silently.
         else if (
-            distance <= GameClimbRay
-            && SinceLastClimbStarted != null
+            SinceLastClimbStarted != null
             && SinceLastClimbStarted(c.refs.climbing) <= 1f
             && OutOfStamina(c)
         )
@@ -2060,6 +2067,7 @@ internal static class PhysicalInteraction
                 ),
                 velocity
             );
+            hand.ReleaseOffersHooks = true;
             return;
         }
 
@@ -2176,6 +2184,7 @@ internal static class PhysicalInteraction
     )
     {
         hand.Release.Queue(result, Time.time);
+        hand.ReleaseOffersHooks = false;
         if (!hand.Release.Pending)
             return;
         hand.ReleaseItem = item;
@@ -2197,10 +2206,24 @@ internal static class PhysicalInteraction
         var step = hand.Release.Step(inHand, inHand && item.progress > 0f, now, out var action);
         if (step == ReleaseStep.Run)
         {
+            // A release queued while its pickup was in flight was never offered to the held-release hooks (a body
+            // slot, a pack): offered now at the hand's place, as OnGripRelease offers an item already in hand.
+            var at = VRRig.Instance != null ? VRRig.Instance.Hand(hand.Left) : null;
+            bool hooked =
+                hand.ReleaseOffersHooks
+                && at != null
+                && GripIntent.ReleaseOffersHooks(
+                    GripPressAction.GrabItem,
+                    action == GripReleaseAction.Throw
+                )
+                && GripHooks.HeldRelease(
+                    new GripHookContext(c, hand.Left, at.position, item, thisHandHolds: true)
+                );
             Plugin.Log.LogInfo(
-                $"[interact] {(hand.Left ? "left" : "right")} release carried out once {item.name} could go: {action}"
+                $"[interact] {(hand.Left ? "left" : "right")} release carried out once {item.name} could go: {(hooked ? "held-release hook" : action)}"
             );
-            ApplyRelease(hand, c, item, action, hand.ReleaseVelocity, cfg);
+            if (!hooked)
+                ApplyRelease(hand, c, item, action, hand.ReleaseVelocity, cfg);
         }
         else if (step == ReleaseStep.Refused)
             Affordance.DenyAtHand(hand.Left, DenyReason.TooSoon);
@@ -3532,6 +3555,10 @@ internal static class PhysicalInteraction
     /// (self-test: <c>climb</c> moves on from such a wall, #60).</summary>
     internal static int GameLetGoCount { get; private set; }
 
+    /// <summary>Frame the jump button went down during a climb: the game ends the climb on it (CharacterClimbing.cs:152),
+    /// and a jump-off is the player's own release, no torn-off slip and no rock letting go.</summary>
+    private static int jumpOffFrame = -10;
+
     /// <summary>SampleWall's casts, in its order (CharacterClimbing.cs:433-452): the ray to just off the sample, the ray
     /// through it, then spheres of 0.1 to 0.4 m. For the log only.</summary>
     private static RaycastHit NextClimbSample(Vector3 climbPos, Vector3 normal)
@@ -3574,7 +3601,8 @@ internal static class PhysicalInteraction
                 && c.data.sinceClimbJump > 0.5f
                 && c.data.outOfStaminaFor <= 0f
                 && TryStartMantle(c, now);
-            if (!mantled && c.data.sinceClimbJump > 0.5f)
+            bool jumpedOff = Time.frameCount - jumpOffFrame <= 2;
+            if (!mantled && !jumpedOff && c.data.sinceClimbJump > 0.5f)
             {
                 TornOff(LeftHand);
                 TornOff(RightHand);
@@ -3600,11 +3628,16 @@ internal static class PhysicalInteraction
                     $"{Vector3.Angle(next.normal, Vector3.up):0} deg from up on {next.collider.name}"
                 )
                 : "nothing";
-            if (!mantled && c.data.outOfStaminaFor <= 0f && c.data.currentRagdollControll >= 0.25f)
+            if (
+                !mantled
+                && !jumpedOff
+                && c.data.outOfStaminaFor <= 0f
+                && c.data.currentRagdollControll >= 0.25f
+            )
                 GameLetGoCount++;
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[interact.climb] climb ended by the game: grips L {LeftHand.Action}/{LeftHand.Grip.Held} R {RightHand.Action}/{RightHand.Grip.Held}, stick y {climbInput.y:0.00}, mantled {mantled}, since jump {c.data.sinceClimbJump:0.00} s, out of stamina {c.data.outOfStaminaFor:0.00} s, ragdoll control {c.data.currentRagdollControll:0.00}, grounded {c.data.isGrounded}, use released {c.input.usePrimaryWasReleased} (forced off while climbing), face 0.5 m up {faceAbove:0} deg from up, last normal {Vector3.Angle(c.data.climbNormal, Vector3.up):0} deg, next sample {sample}"
+                    $"[interact.climb] climb ended by the game: grips L {LeftHand.Action}/{LeftHand.Grip.Held} R {RightHand.Action}/{RightHand.Grip.Held}, stick y {climbInput.y:0.00}, mantled {mantled}, jumped off {jumpedOff}, since jump {c.data.sinceClimbJump:0.00} s, out of stamina {c.data.outOfStaminaFor:0.00} s, ragdoll control {c.data.currentRagdollControll:0.00}, grounded {c.data.isGrounded}, use released {c.input.usePrimaryWasReleased} (forced off while climbing), face 0.5 m up {faceAbove:0} deg from up, last normal {Vector3.Angle(c.data.climbNormal, Vector3.up):0} deg, next sample {sample}"
                 )
             );
             physicalClimb = false;

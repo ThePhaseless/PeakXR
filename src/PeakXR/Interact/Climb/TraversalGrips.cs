@@ -15,8 +15,9 @@ namespace PeakXR.Interact.Climb;
 /// <item>handle (ClimbHandle.cs:99-102): someone else hangs there.</item>
 /// </list>
 /// The rope's and vine's 0.2 s regrab timeout (CharacterRopeHandling.cs:31, CharacterVineClimbing.cs:44) takes the
-/// grip quietly. Geometry decides "on the line" (<see cref="ClimbHands.NearRope"/>), so a grip on the wall beside a
-/// rope still climbs the wall.
+/// grip with a TooSoon tick: the game drops that grab (RopeSegment.cs:41) and a closed fist would hang on nothing.
+/// Geometry decides "on the line" (<see cref="ClimbHands.NearRope"/>), so a grip on the wall beside a rope still climbs
+/// the wall.
 /// </summary>
 internal sealed class TraversalGrips : IGripExtension
 {
@@ -33,6 +34,14 @@ internal sealed class TraversalGrips : IGripExtension
     private static Collider[] hits = new Collider[128];
 
     private const int MaxHits = 1024;
+
+    // The player's own ragdoll and other players sit on the Character layer and hold no line or handle: left out, the
+    // per-frame preview skips their bone walks.
+    private static int mask;
+
+    // A failing check runs every frame per open hand: logged once per hand until that hand's check succeeds again.
+    private static bool faultedLeft;
+    private static bool faultedRight;
 
     /// <summary>What the last grip check found, for self-test notes (vr.57-59).</summary>
     internal static string LastNote = "";
@@ -56,11 +65,21 @@ internal sealed class TraversalGrips : IGripExtension
             return false;
         try
         {
-            return Find(ctx.Character, ctx.HandPosition, note: !ctx.Preview);
+            bool found = Find(ctx.Character, ctx.HandPosition, note: !ctx.Preview);
+            if (ctx.Left)
+                faultedLeft = false;
+            else
+                faultedRight = false;
+            return found;
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"[interact.climb] traversal grip check failed: {e.Message}");
+            if (!(ctx.Left ? faultedLeft : faultedRight))
+                Plugin.Log.LogWarning($"[interact.climb] traversal grip check failed: {e.Message}");
+            if (ctx.Left)
+                faultedLeft = true;
+            else
+                faultedRight = true;
             return false;
         }
     }
@@ -70,7 +89,8 @@ internal sealed class TraversalGrips : IGripExtension
         switch (reason)
         {
             case DenyReason.None:
-                // The regrab timeout: the game will take the next grip.
+                // The regrab timeout: the game drops this grab, so the fist would close on nothing.
+                Affordance.DenyAtHand(ctx.Left, DenyReason.TooSoon);
                 break;
             case DenyReason.NoStamina:
                 Affordance.DenyStamina(ctx.Left, spot);
@@ -91,6 +111,8 @@ internal sealed class TraversalGrips : IGripExtension
     {
         // Up to VineRise above the hand: a vine's trigger capsules sit colliderOffset above the drawn vine the hand
         // holds, more than SearchRadius on some vines (run 34's vr.59 found none).
+        if (mask == 0)
+            mask = Physics.AllLayers & ~HelperFunctions.CharacterMask.value;
         int n;
         while (true)
         {
@@ -99,7 +121,7 @@ internal sealed class TraversalGrips : IGripExtension
                 pos + Vector3.up * VineRise,
                 SearchRadius,
                 hits,
-                Physics.AllLayers,
+                mask,
                 QueryTriggerInteraction.Collide
             );
             if (n < hits.Length || hits.Length >= MaxHits)
@@ -116,8 +138,10 @@ internal sealed class TraversalGrips : IGripExtension
         // segment as TooFlat (#115).
         RopeSegment nearestSegment = null;
         float nearestSq = float.PositiveInfinity;
-        // A vine's many capsules come in a row: the vine is judged once, not once per capsule.
+        // A vine's many capsules come in a row: the vine is judged once, not once per capsule. A handle too: its
+        // surface distance walks its colliders.
         JungleVine judged = null;
+        ClimbHandle judgedHandle = null;
         for (int i = 0; i < n && !found; i++)
         {
             var col = hits[i];
@@ -137,7 +161,9 @@ internal sealed class TraversalGrips : IGripExtension
             else if (col.GetComponentInParent<ClimbHandle>() is { } handle)
             {
                 handles++;
-                found = Handle(c, handle, pos);
+                if (!ReferenceEquals(handle, judgedHandle))
+                    found = Handle(c, handle, pos);
+                judgedHandle = handle;
             }
             else if (col.GetComponentInParent<JungleVine>() is { } vine)
             {
@@ -209,8 +235,8 @@ internal sealed class TraversalGrips : IGripExtension
 
     private bool Handle(Character c, ClimbHandle handle, Vector3 pos)
     {
-        float r = ClimbHands.HandleRadius * 1.5f;
-        if ((handle.transform.position - pos).sqrMagnitude > r * r)
+        // To the handle's surface, as the grab measures it: the origin can sit at the rock face (VR run 60).
+        if (PhysicalInteraction.HandleSurfaceDistance(handle, pos) > ClimbHands.HandleRadius * 1.5f)
             return false;
         reason = TraversalRefusal.Handle(handle.hanger != null, handle.hanger == c);
         spot = handle.transform.position;

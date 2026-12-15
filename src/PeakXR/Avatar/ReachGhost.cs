@@ -93,11 +93,17 @@ internal sealed class ReachGhost : MonoBehaviour
 
         /// <summary>Gap of the last log line, metres; negative before the first.</summary>
         public float LoggedGap = -1f;
+
+        /// <summary>Real time the next log line may come at.</summary>
+        public float NextLogAt;
     }
 
     // A logged ghost logs again only once its gap has moved this far (a hand parked at the eye flickered the fade at
     // its threshold and logged the same 0.05 m 26 times).
     private const float LogStep = 0.05f;
+
+    // And at most this often, seconds: a hand moving past its reach changed the gap by LogStep 20 times a second.
+    private const float LogEvery = 1f;
 
     private static ReachGhost instance;
     private readonly Hand left = new();
@@ -187,9 +193,15 @@ internal sealed class ReachGhost : MonoBehaviour
             && VRInput.Hand(isLeft).Tracked
             && driver.ReachGap(isLeft, out gap, out shoulder, out bone, out arm);
         float alpha = on ? h.Fade.Update(gap, dt) : h.Fade.Update(0f, dt);
-        if (on && h.Fade.Visible && (h.LoggedGap < 0f || Mathf.Abs(gap - h.LoggedGap) >= LogStep))
+        if (
+            on
+            && h.Fade.Visible
+            && Time.unscaledTime >= h.NextLogAt
+            && (h.LoggedGap < 0f || Mathf.Abs(gap - h.LoggedGap) >= LogStep)
+        )
         {
             h.LoggedGap = gap;
+            h.NextLogAt = Time.unscaledTime + LogEvery;
             // Rare edge: why it showed.
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(

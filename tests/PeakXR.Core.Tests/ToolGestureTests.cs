@@ -160,6 +160,21 @@ public class HammerCastTests
 public class GliderSteerTests
 {
     [Fact]
+    public void CrossedHands_KeepTheHeadingAndTheBank()
+    {
+        // F12: the right controller ends up left of the left one; the hands' places still say forward.
+        float drop = MathF.Tan(20f * UnityQuat.Deg2Rad) * 1.2f;
+        var low = new Vector3(0.6f, 1f - drop, 0f);
+        var high = new Vector3(-0.6f, 1f, 0f);
+        var body = new Vector3(0f, 0f, 1f);
+        Assert.True(GliderSteer.TryForward(high, low, 0.3f, 1f, 45f, out var open));
+        Assert.True(GliderSteer.TryForward(low, high, body, 0.3f, 1f, 45f, out var crossed));
+        TestUtil.Near(open, crossed, 1e-4f);
+        Assert.True(GliderSteer.TryForward(high, low, body, 0.3f, 1f, 45f, out var uncrossed));
+        TestUtil.Near(open, uncrossed, 1e-4f);
+    }
+
+    [Fact]
     public void ArmsSpreadLevel_SteersPerpendicularToTheArms()
     {
         Assert.True(

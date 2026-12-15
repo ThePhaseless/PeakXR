@@ -77,6 +77,9 @@ internal sealed class RenderDriver : MonoBehaviour
     private int savedMsaa;
     private float savedShadowDistance;
     private int savedCascades;
+
+    /// <summary>The game's Shadow Distance setting, listened to while VR is applied (<see cref="OnGameShadowDistance"/>).</summary>
+    private ShadowDistanceSettings gameShadowDistance;
     private int savedShadowResolution;
     private int savedSoftness;
 
@@ -268,6 +271,8 @@ internal sealed class RenderDriver : MonoBehaviour
 
         Application.targetFrameRate = savedTargetFrameRate;
         QualitySettings.vSyncCount = savedVSync;
+        gameShadowDistance?.UnregisterListener(OnGameShadowDistance);
+        gameShadowDistance = null;
         if (urp != null)
         {
             urp.renderScale = savedRenderScale;
@@ -367,6 +372,24 @@ internal sealed class RenderDriver : MonoBehaviour
     /// textures, so the value is applied once it has been still for a moment.</summary>
     private void OnQualityChanged(object sender, System.EventArgs e) =>
         qualityDueAt = Time.unscaledTime + QualityDelay;
+
+    /// <summary>The game's Shadow Distance changed in its menu during VR. Its ApplyValue is skipped then
+    /// (RenderPatches.ShadowDistanceApply), so the cap's base takes the values it would have written
+    /// (ShadowDistanceSettings.ApplyValue, ShadowDistanceSettings.cs:17-41); an unknown value keeps the old base.</summary>
+    private void OnGameShadowDistance(Setting setting)
+    {
+        if (!applied || setting is not ShadowDistanceSettings s)
+            return;
+        (savedShadowDistance, savedCascades) = s.Value switch
+        {
+            ShadowDistanceSettings.ShadowDistanceQuality.High => (200f, 2),
+            ShadowDistanceSettings.ShadowDistanceQuality.Medium => (150f, 2),
+            ShadowDistanceSettings.ShadowDistanceQuality.Low => (75f, 1),
+            ShadowDistanceSettings.ShadowDistanceQuality.Off => (0f, 1),
+            _ => (savedShadowDistance, savedCascades),
+        };
+        qualityDueAt = Time.unscaledTime + QualityDelay;
+    }
 
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
@@ -472,6 +495,18 @@ internal sealed class RenderDriver : MonoBehaviour
     {
         DisableComfortEffects();
         ForceComfortSettings();
+        ListenGameShadowDistance();
+    }
+
+    /// <summary>Listens to the game's Shadow Distance once GameHandler has made its settings (GameHandler.cs:174),
+    /// which a VR start can come before; each scene load tries again.</summary>
+    private void ListenGameShadowDistance()
+    {
+        var handler = GameHandler.Instance != null ? GameHandler.Instance.SettingsHandler : null;
+        if (gameShadowDistance != null || handler == null)
+            return;
+        gameShadowDistance = handler.GetSetting<ShadowDistanceSettings>();
+        gameShadowDistance?.RegisterListener(OnGameShadowDistance);
     }
 
     /// <summary>

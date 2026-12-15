@@ -29,11 +29,16 @@ public sealed class GrapplePull
         _start = now;
     }
 
-    /// <summary>The hook let go. True when that ended this player's own wall pull (not a friend pull).</summary>
+    /// <summary>The hook let go. True when that ended this player's own wall pull (not a friend pull). A pull older
+    /// than <see cref="MaxPullSeconds"/> lost its hook without a let-go (RescueHook.OnDestroy sends none), so this
+    /// let-go is a later friend pull's.</summary>
     public bool LetGo(float now)
     {
-        if (!_pulling)
+        if (!_pulling || now - _start > MaxPullSeconds)
+        {
+            _pulling = false;
             return false;
+        }
         _pulling = false;
         _released = true;
         _letGo = now;

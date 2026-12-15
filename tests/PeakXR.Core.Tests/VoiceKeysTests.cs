@@ -8,6 +8,8 @@ public class VoiceKeysTests
     [InlineData(MicMode.PushToTalk, true, false, false, true)]
     [InlineData(MicMode.PushToTalk, false, true, true, false)]
     [InlineData(MicMode.PushToTalk, false, false, false, false)]
+    [InlineData(MicMode.PushToTalk, true, false, true, false)]
+    [InlineData(MicMode.PushToTalk, true, true, true, false)]
     // Push To Mute: the key mutes, so only the palm (or the button) presses it; a walkie-talkie hand never mutes.
     [InlineData(MicMode.PushToMute, false, true, false, false)]
     [InlineData(MicMode.PushToMute, false, false, true, true)]
@@ -34,6 +36,8 @@ public class VoiceKeysTests
     [InlineData(MicMode.PushToTalk, true, false, false, MicGlyph.Open)]
     [InlineData(MicMode.PushToTalk, false, false, true, MicGlyph.Off)]
     [InlineData(MicMode.PushToTalk, false, true, false, MicGlyph.Muted)]
+    // A bound push-to-talk action still sends under the palm: the glyph shows what is sent.
+    [InlineData(MicMode.PushToTalk, true, true, false, MicGlyph.Open)]
     [InlineData(MicMode.PushToMute, true, false, true, MicGlyph.Muted)]
     [InlineData(MicMode.PushToMute, false, false, true, MicGlyph.Open)]
     [InlineData(MicMode.PushToMute, false, false, false, MicGlyph.Off)]

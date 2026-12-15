@@ -216,8 +216,34 @@ public class BindingTests
         m.Update(Idle, Pressed(VRControl.Primary), Dt);
         m.Reset();
         Assert.False(m.Held(VRAction.Jump));
+        m.Update(Idle, Idle, Dt);
         m.Update(Idle, Pressed(VRControl.Primary), Dt);
         Assert.True(m.Pressed(VRAction.Jump));
+    }
+
+    [Fact]
+    public void Reset_AButtonHeldThroughTheGap_IsNoNewPress()
+    {
+        // F6: the game stopped sampling (LocomotionInput.Watchdog) while A and the grip stayed down. A flat key held
+        // across the gap gives no new press either.
+        var m = new ActionMapper();
+        var held = Pressed(VRControl.Primary);
+        held.Grip = 1f;
+        m.Update(Idle, held, Dt);
+        m.Reset();
+        m.Reset();
+        m.Update(Idle, held, Dt);
+        Assert.False(m.Pressed(VRAction.Jump));
+        Assert.False(m.Held(VRAction.Jump));
+        Assert.False(m.Pressed(VRAction.Interact));
+        m.Update(Idle, held, Dt);
+        Assert.False(m.Held(VRAction.Jump));
+        // Let go and press again: that one counts.
+        m.Update(Idle, Idle, Dt);
+        Assert.False(m.Released(VRAction.Jump));
+        m.Update(Idle, held, Dt);
+        Assert.True(m.Pressed(VRAction.Jump));
+        Assert.True(m.Pressed(VRAction.Interact));
     }
 
     [Fact]
