@@ -60,6 +60,9 @@ public partial class AvatarPoseDriver
         var handBody = HandBody(left);
         var ride = Vector3.ClampMagnitude(bonePos - handBody.position, rideOut);
         float moved = Vector3.Distance(handBody.position, bonePos - ride);
+        // What this weld moves and turns the hand's rigidbody by in one write, which its arm then takes up.
+        weldGap = moved;
+        weldTurn = Quaternion.Angle(handBody.rotation, boneRot);
         handBody.transform.SetPositionAndRotation(bonePos - ride, boneRot);
         // The rigidbody too: the ragdoll's next step writes every transform back from it (CharacterRagdoll.cs:178-181,
         // Bodypart.cs:138-141), and the joint made here holds the hand as the transform says (#230, #393).
@@ -69,9 +72,6 @@ public partial class AvatarPoseDriver
         // 0.012 m, and a walking view with it (vr.397).
         if (Owner.IsLocal && moved > 0.01f)
             PoseSnapped();
-        // What the locked joint closes in its first solve: the hand's rigidbody against where the weld holds it.
-        WeldGap = Vector3.Distance(handBody.position, bonePos - ride);
-        WeldTurn = Quaternion.Angle(handBody.rotation, boneRot);
         DestroyItemJoint();
         DestroyHandJoint(BodypartType.Hand_L, item.rig);
         DestroyHandJoint(BodypartType.Hand_R, item.rig);
@@ -144,6 +144,7 @@ public partial class AvatarPoseDriver
         handoffAt = -10f;
         bool picked = equipPick && !EquipSettled;
         equipPick = false;
+        rideHeld = false;
         // Only where the weld below will take it (AttachToHoldingHand declines while the arms blend back, and the
         // game's own attach would then pull both hands to the moved item) and with nothing of the map on the centre's
         // lines: the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that
@@ -219,8 +220,8 @@ public partial class AvatarPoseDriver
         {
             // The map refused the move: the anchor rides no farther out, into it, before the held-back probe can run.
             rideHeld = mapRefusedAt;
-            EquipWeldGap = WeldGap;
-            EquipWeldTurn = WeldTurn;
+            EquipWeldGap = weldGap;
+            EquipWeldTurn = weldTurn;
             EquipWeldPicked = picked;
             EquipWelds++;
             return true;
@@ -342,16 +343,17 @@ public partial class AvatarPoseDriver
         return true;
     }
 
-    /// <summary>The last weld's hand rigidbody from where the weld holds it when it was made, metres and degrees: the
-    /// gap its locked joint closes in one solve (<see cref="AttachToHoldingHand"/>).</summary>
-    private float WeldGap;
+    /// <summary>How far the last weld moved and turned the hand's rigidbody in one write, metres and degrees
+    /// (<see cref="AttachToHoldingHand"/>). Before #393 its transform alone took that move, and the locked joint
+    /// closed it in one solve when the ragdoll's next step wrote the transform back.</summary>
+    private float weldGap;
 
-    private float WeldTurn;
+    private float weldTurn;
 
     /// <summary>Self-test (#230, #393): equips our weld took.</summary>
     internal int EquipWelds { get; private set; }
 
-    /// <summary>Self-test (#230, #393): on the last of those, <see cref="WeldGap"/> and <see cref="WeldTurn"/>, and
+    /// <summary>Self-test (#230, #393): on the last of those, <see cref="weldGap"/> and <see cref="weldTurn"/>, and
     /// whether the equip picked its hand.</summary>
     internal float EquipWeldGap { get; private set; } = -1f;
 

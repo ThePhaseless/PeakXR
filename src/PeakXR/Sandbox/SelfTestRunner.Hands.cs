@@ -2609,7 +2609,8 @@ internal sealed partial class SelfTestRunner
             StartCoroutine(EquipWeldCheck(driver, equipWelds, item.name, stepSerial));
     }
 
-    /// <summary>An equip's weld is made with nothing for its locked joint to close: on a hand change a hand turned 145
+    /// <summary>An equip's weld moves and turns the hand's body by no more than float error in one write, so neither the
+    /// locked joint nor the arm closes a gap in one solve: on a hand change a hand turned 145
     /// degrees off its new grip spun the RopeShooter about it and threw the body (#230), and the ClimbingSpike the
     /// equip had put short of a wall was pulled 0.38 m onto the hand with jolts of 82-191 m/s² (#393). The equip
     /// attaches three physics ticks after the give (CharacterItems.cs:600-637).</summary>
@@ -2621,18 +2622,18 @@ internal sealed partial class SelfTestRunner
         string kind = driver.EquipWeldPicked ? "hand change" : "equip";
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {name} {kind} welded with the hand's body {driver.EquipWeldGap:0.000} m, {driver.EquipWeldTurn:0.0} deg off where the weld holds it"
+                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write"
             )
         );
         if (driver.EquipWeldGap > EquipWeldGapMax || driver.EquipWeldTurn > EquipWeldTurnMax)
             Fail(
                 F(
-                    $"{name}: the {kind} welded the hand's body {driver.EquipWeldGap:0.000} m, {driver.EquipWeldTurn:0.0} deg off where the weld holds it (limit {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
+                    $"{name}: the {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write (limit {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
                 )
             );
     }
 
-    /// <summary>What <see cref="GiveAndHold"/> allows between the hand's body and where an equip's weld holds it:
+    /// <summary>What <see cref="GiveAndHold"/> allows an equip's weld to move and turn the hand's body in one write:
     /// float error only.</summary>
     const float EquipWeldGapMax = 0.01f;
     const float EquipWeldTurnMax = 1f;
