@@ -6892,7 +6892,7 @@ internal sealed partial class SelfTestRunner
         // Read before the drop: the held item is destroyed and a new one spawned (CharacterItems.cs:400-415).
         string itemName = held.name;
         cpItemId = id;
-        yield return WalkTo(HostCenter, 0.9f, true);
+        yield return WalkTo(HostCenter, MpBodiesMeet, true);
         if (!stepOk)
             yield break;
         var host = Host();
@@ -6904,14 +6904,27 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         bool left = LocalHold.ItemInLeftHand;
         Face(host.Center);
+        yield return HoldingHandSettled();
+        // The item itself straight over the foot, as low as the arm gets there: aimed 0.45 m over it from 0.9 m away, the
+        // hand stopped at its reach on the line from the eye and the Compass fell 0.56 m short (b66 c2b).
         var foot = HostPart(host, BodypartType.Foot_R);
+        var eye = rig.Head.position;
+        float level = LevelOf(foot - eye);
+        float arm = MaxHandFromEye * 0.9f;
+        var over = new Vector3(
+            foot.x,
+            Mathf.Max(foot.y + 0.3f, eye.y - Mathf.Sqrt(Mathf.Max(0f, arm * arm - level * level))),
+            foot.z
+        );
+        var grip = HeldGrip.Of(rig, Script(left), held);
         yield return MoveTrack(
             left,
-            rig.Origin.InverseTransformPoint(CapToReach(foot + Vector3.up * 0.45f)),
+            rig.Origin.InverseTransformPoint(CapToReach(over - grip.World(rig, Script(left)))),
             0.5f
         );
         yield return Wait(0.4f);
         foot = HostPart(host, BodypartType.Foot_R);
+        float aimed = held != null ? LevelOf(held.Center() - foot) : float.PositiveInfinity;
         var host0 = host.Center;
         float pushed = 0f;
         int let = 0;
@@ -6932,7 +6945,7 @@ internal sealed partial class SelfTestRunner
         if (dropped != null)
             Extra("landing", dropped.Center());
         string seen = F(
-            $"{itemName} landed {gap:0.00} m (level) from the host's right foot; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
+            $"{itemName} let go {aimed:0.00} m (level) from the host's right foot, {over.y - foot.y:0.00} m over it, landed {gap:0.00} m from it; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
         );
         if (pushed > MpFootPush)
             Fail(F($"the item on their foot moved the host (limit {MpFootPush:0.00} m): {seen}"));
