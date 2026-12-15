@@ -138,6 +138,11 @@ public sealed class BodyHold
     /// its sampled target within 1.089-1.096 m.</summary>
     public float CrouchSpeed = 0.3f;
 
+    /// <summary>How long (s) the head height's speed is averaged over before <see cref="CrouchSpeed"/> reads it. A crouch
+    /// moves it 0.24 m over 0.4-0.5 s and so passes in 3-4 steps; a jolt's dip and return does not: vr.318's one-frame
+    /// reach dipped it 0.015 m, 0.75 m/s for a step, and armed the hold through the reach the step looks for.</summary>
+    public float CrouchSeconds = 0.1f;
+
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
     /// when the heading kept to the look), against 15.6-16.7 for a knockback (vr.304). Past it the hold lets go, turn or
     /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 raw (vr.311),
@@ -164,6 +169,7 @@ public sealed class BodyHold
     /// <summary>Seconds the bend was a held twist's alone since the head last leaned on its own.</summary>
     float _twistAlone;
     bool _crouched;
+    float _crouchRate;
     float _spent;
 
     /// <summary>Corrective velocity (m/s) this lean or turn has spent of <see cref="Budget"/>, for the trace.</summary>
@@ -283,7 +289,9 @@ public sealed class BodyHold
         // contacts ringing for BendSettleSeconds after, is the lean's own.
         // The crouch's jolt is its own, as a fast bend's is: 3.6-3.9 m/s^2 in the held crouches of vr.40, over
         // ExternalAccel.
-        bool crouching = MathF.Abs(crouchRate) > CrouchSpeed;
+        if (float.IsFinite(crouchRate))
+            _crouchRate += (crouchRate - _crouchRate) * MathF.Min(1f, dt / CrouchSeconds);
+        bool crouching = MathF.Abs(_crouchRate) > CrouchSpeed;
         if (!(MathF.Abs(bendRate) < BendRateQuiet) || crouching)
             _sinceBend = 0f;
         else if (_sinceBend < Never)

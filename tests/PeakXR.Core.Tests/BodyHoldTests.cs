@@ -401,9 +401,18 @@ public class BodyHoldTests
             h.Update(at, Vector2.Zero, true, true, Dt);
         }
         h.Update(at, Vector2.Zero, false, true, Dt);
-        h.Update(at + new Vector2(0.01f, 0f), Vector2.Zero, false, true, Dt, crouchRate: -0.8f);
+        // Its speed passes CrouchSpeed after 3 steps of CrouchSeconds' average.
+        for (int i = 1; i < 4; i++)
+            h.Update(
+                at + new Vector2(0.01f * i, 0f),
+                Vector2.Zero,
+                false,
+                true,
+                Dt,
+                crouchRate: -0.8f
+            );
         var a = h.Update(
-            at + new Vector2(0.02f, 0f),
+            at + new Vector2(0.04f, 0f),
             Vector2.Zero,
             false,
             true,
@@ -425,6 +434,27 @@ public class BodyHoldTests
                 h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: 0.1f * MathF.Sin(i))
             );
         Assert.False(h.Holding);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void AReachJolt_ArmsNothing(int steps)
+    {
+        // vr.318's one-frame reach jolted the ragdoll: the game's head height dipped 0.015 m and came back, a 0.75 m/s
+        // step that armed the hold as a crouch and took the reach's jump the step looks for.
+        const float Dip = 0.025f;
+        var h = new BodyHold();
+        for (int i = 0; i < 60; i++)
+        {
+            float rate =
+                i < 10 ? 0f
+                : i < 10 + steps ? -Dip / (steps * Dt)
+                : i < 10 + 2 * steps ? Dip / (steps * Dt)
+                : 0f;
+            h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: rate);
+            Assert.False(h.Holding, $"step {i}: {h.Why}");
+        }
     }
 
     [Fact]

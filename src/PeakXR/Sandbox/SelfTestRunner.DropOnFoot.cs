@@ -155,7 +155,13 @@ internal sealed partial class SelfTestRunner
     /// over, keeps it off the body for good: rolled with the pass still running, it kicked the foot as that ended.</summary>
     static IEnumerator OffTheBody(Character c, Item kind, Vector3 way)
     {
-        var near = NearestGround(item => item.itemID == kind.itemID);
+        // The drop's item comes by RPC (CharacterItems.cs:400-415). Looked for once, it was left in the foot (its pass
+        // logged it inside Foot_L), was rolled out with the pass on, and kicked the foot at 41 m/s^2 as the pass ended.
+        Item near = null;
+        yield return WaitFor(
+            () => (near = NearestGround(item => item.itemID == kind.itemID)) != null,
+            1f
+        );
         if (near == null || near.rig == null)
             yield break;
         var along = Flat(VRRig.Instance.Origin.rotation * way);
