@@ -151,10 +151,10 @@ public partial class AvatarPoseDriver
         // Not picked, the item goes onto the hand only into the open: the equip put it short of a wall (pushOffTerrain), and the
         // weld below rides the gap instead (#393).
         bool plain = !picked && !StrapCarried(item);
+        bool mapRefusedAt = false;
         if ((picked || plain) && item != null && item.rig != null)
         {
             string why;
-            bool mapRefused = false;
             if (armBlend.Weight < 1f)
                 why = System.FormattableString.Invariant(
                     $"the arms are still blending back (weight {armBlend.Weight:0.00})"
@@ -182,12 +182,20 @@ public partial class AvatarPoseDriver
                     );
             }
             else
-                mapRefused = true;
+                mapRefusedAt = true;
             // Arms blending or no pose is every plain equip outside VR play: only a pick's, or a refusal by the map, says why.
-            if (why != null && Owner.IsLocal && (picked || mapRefused))
+            if (why != null && Owner.IsLocal && (picked || mapRefusedAt))
                 Plugin.Log.LogInfo(
-                    $"[avatar.local] {item.name} attach: left where the equip placed it, the weld rides the gap: {why}"
+                    $"[avatar.local] {item.name} attach: not put on the hand, the weld rides the gap: {why}"
                 );
+            if (mapRefusedAt && !StrapCarried(item))
+            {
+                bool outMoved = OutOfMapAtAttach(item, out var outWhat);
+                if (outWhat != null && Owner.IsLocal)
+                    Plugin.Log.LogInfo(
+                        $"[avatar.local] {item.name} attach: {(outMoved ? "moved" : "left")} {outWhat}"
+                    );
+            }
         }
         if (StrapCarried(item) || (armBlend.Weight >= 1f && RidesGameHold(item)))
         {
@@ -209,6 +217,8 @@ public partial class AvatarPoseDriver
         // anchor eases in one skin a tick (AnchorRideOut). Closed in one solve, 0.38 m threw the body (#393).
         if (AttachToHoldingHand(item, float.PositiveInfinity))
         {
+            // The map refused the move: the anchor rides no farther out, into it, before the held-back probe can run.
+            rideHeld = mapRefusedAt;
             EquipWeldGap = WeldGap;
             EquipWeldTurn = WeldTurn;
             EquipWeldPicked = picked;
@@ -243,6 +253,55 @@ public partial class AvatarPoseDriver
         }
         return false;
     }
+
+    /// <summary>
+    /// The equip left the item in the map: its box where it lies meets it, and the equip turns its colliders on right
+    /// before this attach (CharacterItems.cs:626-633), so the map pushed the welded spike out through the hand into the
+    /// body, 1300-1800 N·s a tick (vr.44d, vr.267, #393). It goes to the first open spot from there back toward the
+    /// shoulder, on its place's turn (Core <see cref="ItemFollow.OutOfTheMap{TProbe}"/>, <see cref="BackAlong"/>). True
+    /// when moved; <paramref name="what"/> says what it was in, null when it was in nothing.
+    /// </summary>
+    private bool OutOfMapAtAttach(Item item, out string what)
+    {
+        what = null;
+        var blocker = PlaceBlocker(item, item.rig.position, item.rig.rotation);
+        if (blocker == null)
+            return false;
+        bool left = Pose.ItemInLeftHand;
+        what = "in " + ColliderPath(blocker) + ", no open spot toward the shoulder";
+        if (
+            !TryGetItemWorldPose(out var target, out var targetRot)
+            || !PhysicsShoulder(left, out var shoulder, out _)
+        )
+            return false;
+        var place = PlaceCentre(item, target, targetRot);
+        var way = shoulder - place;
+        float dist = way.magnitude;
+        if (dist < 1e-3f)
+            return false;
+        var dir = way / dist;
+        var probe = new BackAlong(this, item, target, targetRot, shoulder, place, dir);
+        float back = ItemFollow.OutOfTheMap(
+            Vector3.Dot(item.rig.position - target, dir),
+            dist,
+            ref probe
+        );
+        if (back < 0f)
+            return false;
+        var spot = probe.Spot(back);
+        item.transform.SetPositionAndRotation(spot, targetRot);
+        item.rig.position = spot;
+        item.rig.rotation = targetRot;
+        item.rig.linearVelocity = Vector3.zero;
+        item.rig.angularVelocity = Vector3.zero;
+        what = System.FormattableString.Invariant(
+            $"out of {ColliderPath(blocker)} to {back:0.00} m short of its place toward the shoulder"
+        );
+        return true;
+    }
+
+    /// <summary>The equip's weld rides a gap the map refused to close (<see cref="AttachAtEquip"/>).</summary>
+    private bool rideHeld;
 
     /// <summary>Nothing of the map in the item's box on (<paramref name="pos"/>, <paramref name="rot"/>)
     /// (<see cref="PlaceBlocker"/>); <paramref name="why"/> names what is.</summary>
@@ -1568,7 +1627,8 @@ public partial class AvatarPoseDriver
                     .Next(
                         current.N(),
                         want.N(),
-                        itemBlocked,
+                        // A gap ridden from a wall counts as held back until the probes judge the settled equip.
+                        itemBlocked || (rideHeld && !EquipSettled),
                         move.sqrMagnitude > 0f
                             ? HandBody(left).transform.TransformVector(move).magnitude
                                 / move.magnitude

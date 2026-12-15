@@ -493,6 +493,28 @@ public static class ItemFollow
         return -1f;
     }
 
+    /// <summary>How far short of its place, toward the holder's shoulder, an item the equip left in the map is put at its
+    /// attach: the first open spot from where it lies, <paramref name="lies"/> metres back, on to the shoulder's
+    /// <see cref="BackClear"/>; -1 for none. The spots nearer its place are deeper in what it is in. Left there, the
+    /// map pushed the welded spike out with 1300-1800 N·s a tick through the hand into the body (#393).</summary>
+    /// <param name="lies">The item short of its place along the line to the shoulder (m).</param>
+    /// <param name="toShoulder">The place from the shoulder (m).</param>
+    public static float OutOfTheMap<TProbe>(float lies, float toShoulder, ref TProbe probe)
+        where TProbe : struct, IBackProbe
+    {
+        float most = MathF.Max(0f, toShoulder - BackClear);
+        for (
+            int k = (int)MathF.Ceiling(MathF.Max(0f, lies) / BackStep - 1e-4f);
+            k * BackStep <= most + 1e-4f;
+            k++
+        )
+        {
+            if (probe.OpenAt(k * BackStep))
+                return k * BackStep;
+        }
+        return -1f;
+    }
+
     /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
     /// (<see cref="HeldBackReach"/>) and the ghost hand shows the controller. A welded item, and a pack on its
     /// <paramref name="strap"/>, which rides <paramref name="free"/> but hangs from that hand all the same (#257).</summary>

@@ -1632,4 +1632,24 @@ public class ItemFollowTests
         Assert.Equal(-1f, ItemFollow.OpenBack(0.2f, 1f, ref none));
         Assert.Equal(0, none.Asked);
     }
+
+    [Fact]
+    public void OutOfTheMap_TakesTheFirstOpenSpotFromWhereTheItemLiesTowardTheShoulder()
+    {
+        // #393: the equip left the spike's blade in the wall 0.48 m short of its place; open from 0.70 m back.
+        var probe = new OpenBetween(0.7f, 9f);
+        Assert.Equal(0.7f, ItemFollow.OutOfTheMap(0.48f, 1.35f, ref probe), 4);
+        // Never nearer its place than it lies: those spots are deeper in what it is in.
+        var deeper = new OpenBetween(0f, 0.4f);
+        Assert.Equal(-1f, ItemFollow.OutOfTheMap(0.48f, 1.35f, ref deeper));
+        // Nor before the player's face.
+        var face = new OpenBetween(1.1f, 9f);
+        Assert.Equal(-1f, ItemFollow.OutOfTheMap(0.48f, 1.35f, ref face));
+        var edge = new OpenBetween(1.05f, 9f);
+        Assert.Equal(1.05f, ItemFollow.OutOfTheMap(0.48f, 1.35f, ref edge), 4);
+        // Already past the shoulder's clearance: not asked at all.
+        var none = new OpenBetween(0f, 9f);
+        Assert.Equal(-1f, ItemFollow.OutOfTheMap(1.2f, 1.35f, ref none));
+        Assert.Equal(0, none.Asked);
+    }
 }
