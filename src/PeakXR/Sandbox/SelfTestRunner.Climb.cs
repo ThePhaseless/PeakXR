@@ -3365,26 +3365,32 @@ internal sealed partial class SelfTestRunner
             // the spike turned to it: the old weld turned the hand by the whole mismatch in one write.
             if (left && rig != null)
                 yield return WallFacingTurn(c, rig);
-            yield return GiveAndHold(item, left);
-            if (left)
+            else if (!left)
             {
-                // The left hand goes to the chest, the spike's blade aimed up and back over the shoulder as vr.267 holds
-                // it clear: at the step's usual rest, and beside the hip with the fingers out, the blade still reached
-                // past the wall face, so its owed turn rightly never ran (vr.393, b66 g41d). The RopeShooter's give is
-                // the right hand's.
-                FreeTurn(true);
-                if (rig != null)
+                // The right hand gives from its rest, as the run that found the RopeShooter's case had it: there, at the
+                // wall, the place on the hand's body lay in the wall (vr.393, b66 g41d).
+                FreeTurn(false);
+                HeadFrame(out var head, out var forward, out var right);
+                SetHand(false, Rest(head, forward, right).Position);
+                yield return Wait(0.3f);
+            }
+            yield return GiveAndHold(item, left);
+            // The holding hand goes to the chest, aimed up and back over the shoulder as vr.267 holds the spike clear,
+            // so the item turned to it clears the wall: at the step's usual rest, 0.4 m ahead of the eyes, the controller
+            // itself was past the wall face, and beside the hip with the fingers out the spike's blade still reached past
+            // it; the RopeShooter's owed turn then never ran either (vr.393, b66 g41d).
+            FreeTurn(left);
+            if (rig != null)
+            {
+                SetHand(
+                    left,
+                    rig.Origin.InverseTransformPoint(rig.Head.position + Vector3.down * 0.3f)
+                );
+                var away = rig.Head.position + (Vector3.up + Flat(wallFace.normal)) * 10f;
+                for (float until = Now + 0.6f; Now < until; )
                 {
-                    SetHand(
-                        true,
-                        rig.Origin.InverseTransformPoint(rig.Head.position + Vector3.down * 0.3f)
-                    );
-                    var away = rig.Head.position + (Vector3.up + Flat(wallFace.normal)) * 10f;
-                    for (float until = Now + 0.6f; Now < until; )
-                    {
-                        AimHand(rig, true, away);
-                        yield return null;
-                    }
+                    AimHand(rig, left, away);
+                    yield return null;
                 }
             }
             if (!stepOk)
