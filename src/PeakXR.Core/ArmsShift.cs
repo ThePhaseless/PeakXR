@@ -79,8 +79,10 @@ public sealed class ArmsShift
     /// out (level world m); null while the body walks, is in the air, or its pose trails its heading.</param>
     /// <param name="dt">Seconds of the game's time the body walked on the ground since the last step: 0 pays
     /// nothing.</param>
-    /// <param name="jumped">What of the reach's change came with no pull on the trunk (level world m), for a body that does
-    /// not stand: an item's mass joining or leaving, or the arms put on their animation.</param>
+    /// <param name="jumped">What of the reach's change came with no pull on the trunk (level world m): an item's mass joining
+    /// or leaving, or the arms put on their animation. A step with one is read as a jump on a standing body too: the
+    /// game's snap moves the trunk with the arms, and its travel shared with the reach took part of each equip for a
+    /// trunk that gave way, the view walking 0.11 m off the body over vr.504's equips (#392).</param>
     public Vector2 Step(
         Vector2 reach,
         float heading,
@@ -100,7 +102,7 @@ public sealed class ArmsShift
         {
             Rigid = YawMath.Rotate(Off, heading - _heading) - Off;
             var moved = now - _now;
-            if (stood is { } travel)
+            if (stood is { } travel && jumped == Vector2.Zero)
             {
                 travel = YawMath.Rotate(travel, -heading);
                 var along = Share(travel, moved);

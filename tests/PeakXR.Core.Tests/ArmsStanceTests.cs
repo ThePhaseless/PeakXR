@@ -88,6 +88,9 @@ public class ArmsStanceTests
 
         /// <summary>The view off the drawn eyes.</summary>
         public float Gap => (View - TrunkEyes).Length();
+
+        /// <summary>How far the view stands off the trunk's eyes for the arms' sake (<see cref="ArmsShift.Gap"/>).</summary>
+        public float ArmsGap => _arms.Gap.Length();
     }
 
     static readonly Vector3 Ahead = new(0f, 0f, 0.05f);
@@ -339,6 +342,28 @@ public class ArmsStanceTests
             TestUtil.Near(beside, rig.View.Z, 1e-3f);
         }
         Assert.InRange(rig.Debt, 0f, 1e-3f);
+    }
+
+    /// <summary>A standing body given item after item (vr.504): each equip's snap puts the whole pose on its animation, the
+    /// arms ahead and the trunk a little aside, with no pull, and the arms then go back by their own reach. Read as a
+    /// standing body's travel, the clamped share took part of each snap for a trunk that gave way: the arms' gap, which
+    /// keeps the view off the trunk's eyes, walked to 0.11 m sideways over vr.504's equips and moved every scripted hand
+    /// with it (#392). The view hold may still keep a standing view where it was while the trunk lands aside.</summary>
+    [Theory]
+    [InlineData(0.01f, -0.008f)]
+    [InlineData(-0.012f, -0.004f)]
+    public void EquipAfterEquipStanding_LeavesTheViewOnTheEyes(float aside, float back)
+    {
+        var rig = Standing();
+        for (int i = 0; i < 50; i++)
+        {
+            rig.Reach += new Vector3(0f, 0f, 0.03f);
+            rig.Trunk += new Vector3(aside, 0f, back);
+            rig.Snapped = true;
+            rig.Run(Dt, _ => { });
+            Arms(rig, Ahead);
+            Assert.InRange(rig.ArmsGap, 0f, 1e-3f);
+        }
     }
 
     [Fact]
