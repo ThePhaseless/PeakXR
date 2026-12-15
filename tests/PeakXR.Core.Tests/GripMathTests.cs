@@ -81,6 +81,21 @@ public class GripMathTests
     }
 
     [Fact]
+    public void WeldWatch_SkipsTheTickBeforeTheSolverAndEndsAfterTheWatch()
+    {
+        // #393 review: the weld zeroes the item's velocity and leaves the hand's, so the first tick after it reads the hand
+        // as slip; only ticks after a physics step count.
+        const float dt = 1f / 60f;
+        const float at = 10f;
+        Assert.False(GripMath.InWeldWatch(at, at, dt, 0.25f));
+        Assert.False(GripMath.InWeldWatch(at + dt, at, dt, 0.25f));
+        Assert.True(GripMath.InWeldWatch(at + 2f * dt, at, dt, 0.25f));
+        Assert.True(GripMath.InWeldWatch(at + 0.25f, at, dt, 0.25f));
+        Assert.False(GripMath.InWeldWatch(at + 0.25f + dt, at, dt, 0.25f));
+        Assert.False(GripMath.InWeldWatch(at, float.NegativeInfinity, dt, 0.25f));
+    }
+
+    [Fact]
     public void WeldSlip_IsZeroForAnItemCarriedRigidlyByItsHand()
     {
         // A hand swinging round at 10 m/s with its item (#393 review: a catch-up after a hand change reads fast but

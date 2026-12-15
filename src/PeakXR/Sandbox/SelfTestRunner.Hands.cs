@@ -2632,14 +2632,11 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s"
             )
         );
-        if (
-            driver.EquipWeldGap > EquipWeldGapMax
-            || driver.EquipWeldTurn > EquipWeldTurnMax
-            || driver.EquipWeldPeakSlip > EquipWeldSlipMax
-        )
+        // The move is logged, not judged: an equip's weld rides its gap and moves no hand (#393).
+        if (driver.EquipWeldTurn > EquipWeldTurnMax || driver.EquipWeldPeakSlip > EquipWeldSlipMax)
             Fail(
                 F(
-                    $"{name}: the {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write, then the item slipped against the hand at {driver.EquipWeldPeakSlip:0.00} m/s (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg, {EquipWeldSlipMax} m/s)"
+                    $"{name}: the {kind} weld turned the hand's body {driver.EquipWeldTurn:0.0} deg in one write, then the item slipped against the hand at {driver.EquipWeldPeakSlip:0.00} m/s (limits {EquipWeldTurnMax} deg, {EquipWeldSlipMax} m/s)"
                 )
             );
     }
@@ -2652,8 +2649,8 @@ internal sealed partial class SelfTestRunner
     /// (Core AnchorRideOut.Step a tick), a joint closing a gap read 127-473 (#230).</summary>
     const float EquipWeldSlipMax = 2f;
 
-    /// <summary>What <see cref="GiveAndHold"/> allows an equip's weld to move and turn the hand's body in one write:
-    /// float error only.</summary>
+    /// <summary>What a weld may move (vr.393, every weld of the step) and turn (every give's equip weld) the hand's body in
+    /// one write: float error only.</summary>
     const float EquipWeldGapMax = 0.01f;
     const float EquipWeldTurnMax = 1f;
 

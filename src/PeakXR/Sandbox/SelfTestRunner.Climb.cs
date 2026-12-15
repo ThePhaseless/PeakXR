@@ -3343,6 +3343,8 @@ internal sealed partial class SelfTestRunner
         EmptyHotbar(c);
         var driver = AvatarPoseDriver.Of(c);
         var rig = VRRig.Instance;
+        if (driver != null)
+            driver.ResetWeldMax();
         foreach (
             var (item, left) in new[]
             {
@@ -3360,28 +3362,70 @@ internal sealed partial class SelfTestRunner
                 yield return WallFacingTurn(c, rig);
             yield return GiveAndHold(item, left);
             if (left)
+            {
+                // The left hand goes back to rest, off the wall, turned or not: the RopeShooter's give is the right hand's.
                 FreeTurn(true);
+                HeadFrame(out var head, out var forward, out var right);
+                yield return MoveTrack(true, Rest(head, forward, -right).Position, 0.3f);
+            }
             if (!stepOk)
                 yield break;
             yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
-            // Settled, the item sits on its grip in the hand: a weld kept as the item lay about the hand held it up to
-            // a hand change's whole grip mismatch off, and the game's hold torque fought the locked weld (#393 review).
-            // A turn the map still keeps off is said, not judged.
-            float off = driver != null ? driver.HeldGripOff() : -1f;
+            // An owed turn (the item welded as it lay about the hand, its turn meeting the wall) must run once the hand
+            // is off the wall: kept owed, the game's hold torque fought the locked weld for the hold (#393 review).
+            bool owedAtSettle = driver != null && driver.TurnStillOwed;
+            if (owedAtSettle)
+            {
+                yield return WaitFor(() => driver == null || !driver.TurnStillOwed, OwedTurnWait);
+                // The owed turn's weld is watched afresh (AvatarPoseDriver.WatchWeld).
+                yield return Wait(EquipWeldWatch);
+            }
             bool owed = driver != null && driver.TurnStillOwed;
+            float off = driver != null ? driver.HeldGripOff() : -1f;
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.393 {item.name}: its grip {off:0.0} deg off the hand's turn 0.6 s after its attach, a turn owed {owed}"
+                    $"[selftest] vr.393 {item.name}: a turn owed at the settle {owedAtSettle}, still {owed}{(owedAtSettle && !owed ? F($" (turned {driver.TurnOwedDone:0} deg, then slipping at most {driver.EquipWeldPeakSlip:0.00} m/s)") : "")}; its grip {off:0.0} deg off the hand's turn"
                 )
             );
-            if (off > HeldGripOffMax && !owed)
+            if (owed)
                 Fail(
                     F(
-                        $"{item.name}: its grip {off:0.0} deg off the welded hand's turn 0.6 s after its attach (limit {HeldGripOffMax} deg)"
+                        $"{item.name}: the owed turn to the hand never ran in {OwedTurnWait} s off the wall"
+                    )
+                );
+            else if (off > HeldGripOffMax)
+                Fail(
+                    F(
+                        $"{item.name}: its grip {off:0.0} deg off the welded hand's turn (limit {HeldGripOffMax} deg)"
+                    )
+                );
+            else if (owedAtSettle && driver.EquipWeldPeakSlip > EquipWeldSlipMax)
+                Fail(
+                    F(
+                        $"{item.name}: after its owed turn the item slipped against the hand at {driver.EquipWeldPeakSlip:0.00} m/s (limit {EquipWeldSlipMax} m/s)"
+                    )
+                );
+        }
+        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change): none may move or turn the hand
+        // by more than float error in one write. The old rejoin moved it 0.41 m and turned it 79 degrees (#393).
+        if (driver != null)
+        {
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.393 welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'"
+                )
+            );
+            if (driver.WeldMaxGap > EquipWeldGapMax || driver.WeldMaxTurn > EquipWeldTurnMax)
+                Fail(
+                    F(
+                        $"a weld ('{driver.WeldMaxCaller}') moved the hand {driver.WeldMaxGap:0.000} m or turned it {driver.WeldMaxTurn:0.0} deg in one write (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
                     )
                 );
         }
     }
+
+    /// <summary>How long vr.393 waits for an owed turn once the hand is back off the wall, seconds.</summary>
+    const float OwedTurnWait = 2f;
 
     /// <summary>
     /// vr.267: a held piton set from close to a wall. The hold lays the blade along the aim

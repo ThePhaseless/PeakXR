@@ -44,20 +44,7 @@ public partial class AvatarPoseDriver
         bool turnHand = true
     )
     {
-        // The weld snaps the hand body onto the tracked pose: never while the arms are (partly) released.
-        if (
-            !HasFreshPose
-            || ArmsSuspended
-            || armBlend.Weight < 1f
-            || !AvatarConfig.Instance.RetargetItems
-            || !EnsureRig()
-            || !hold.Bind(item)
-            // The local player's pack on its strap is no hand's to weld (Core ItemFollow.RidesFree, #257): a caller
-            // that falls back to the game's own attach gets its two-hand weld, as with the arms released. A peer's
-            // copy welds here as any item and FollowHeld frees it on its next tick.
-            || (Owner.IsLocal && hold.Strap)
-            || RocketLit(item)
-        )
+        if (!WeldAllowed(item))
             return false;
         bool left = Pose.ItemInLeftHand;
         if (!HandBoneOnItem(item, left, out var bonePos, out var boneRot))
@@ -71,6 +58,10 @@ public partial class AvatarPoseDriver
         weldGap = moved;
         weldTurn = Quaternion.Angle(handBody.rotation, handRot);
         weldRide = ride.magnitude;
+        if (weldGap > WeldMaxGap || weldTurn > WeldMaxTurn)
+            WeldMaxCaller = caller;
+        WeldMaxGap = Mathf.Max(WeldMaxGap, weldGap);
+        WeldMaxTurn = Mathf.Max(WeldMaxTurn, weldTurn);
         // Every weld's one-write move, per caller: the equip's never moves the hand, the others may (#393).
         if (Owner.IsLocal)
             Plugin.Log.LogInfo(
@@ -87,7 +78,9 @@ public partial class AvatarPoseDriver
         // 0.012 m, and a walking view with it (vr.397).
         if (Owner.IsLocal && moved > 0.01f)
             PoseSnapped();
-        DestroyItemJoint();
+        // At once: a joint left to the end of the frame still holds the item through this tick's physics step, against
+        // the new one (#393 review).
+        DestroyItemJoint(now: true);
         DestroyHandJoint(BodypartType.Hand_L, item.rig);
         DestroyHandJoint(BodypartType.Hand_R, item.rig);
         // A weld whose anchor can move: the item rides out past an arm too short for its controller (HeldShift).
@@ -125,6 +118,21 @@ public partial class AvatarPoseDriver
         }
         return true;
     }
+
+    /// <summary>What <see cref="AttachToHoldingHand"/> asks before it welds: the weld puts the hand body on the tracked
+    /// pose, never while the arms are (partly) released.</summary>
+    private bool WeldAllowed(Item item) =>
+        HasFreshPose
+        && !ArmsSuspended
+        && armBlend.Weight >= 1f
+        && AvatarConfig.Instance.RetargetItems
+        && EnsureRig()
+        && hold.Bind(item)
+        // The local player's pack on its strap is no hand's to weld (Core ItemFollow.RidesFree, #257): a caller that
+        // falls back to the game's own attach gets its two-hand weld, as with the arms released. A peer's copy welds
+        // here as any item and FollowHeld frees it on its next tick.
+        && !(Owner.IsLocal && hold.Strap)
+        && !RocketLit(item);
 
     /// <summary>An item that came since the last frame's input gets its hand before this tick poses the arms
     /// (<see cref="PhysicalInteraction.PickArrived"/>). The pose was built for the last item's hand; the next one is
@@ -250,8 +258,7 @@ public partial class AvatarPoseDriver
             EquipWeldPicked = picked;
             EquipWelds++;
             // Self-test: the hand's and item's fastest over the next ticks, which a joint closing a gap shows (#393).
-            equipWatchUntil = Time.fixedTime + EquipWatch;
-            EquipWeldPeakHand = EquipWeldPeakSlip = 0f;
+            WatchWeld();
             // Welded as it lay about the hand (its turn met the map): turned once it can be (TurnOwed).
             turnOwed = !turnedToHand;
             return true;
@@ -396,11 +403,18 @@ public partial class AvatarPoseDriver
         }
     }
 
-    /// <summary>The held item collides with the map it passed again (an unequip, a clear box, another item).</summary>
-    internal void EndMapPass()
+    /// <summary>The held item's equip state ends (an unequip, the driver torn down): its anchor hold, an owed turn and
+    /// its map pass. Not when its box merely clears the map, which is when an owed turn can run (#393 review).</summary>
+    internal void EndEquipState()
     {
         rideHeld = false;
         turnOwed = false;
+        EndMapPass();
+    }
+
+    /// <summary>The held item collides with the map it passed again (an unequip, a clear box, another item).</summary>
+    internal void EndMapPass()
+    {
         if (passMapColliders != null)
             SetMapPass(false);
         passMap.Clear();
@@ -438,17 +452,31 @@ public partial class AvatarPoseDriver
     /// </summary>
     private bool TurnToHand(Item item, bool inMap, out float offGrip)
     {
+        if (!TurnPose(item, out var pos, out var rot, out offGrip))
+            return false;
+        if (offGrip < 0.5f)
+            return true;
+        if (!inMap && PlaceBlocker(item, pos, rot) != null)
+            return false;
+        PutItem(item, pos, rot);
+        return true;
+    }
+
+    /// <summary>The item's pose turned about its grip to the holding hand's turn, the grip where it lies, and the
+    /// degrees between them (<see cref="TurnToHand"/>).</summary>
+    private bool TurnPose(Item item, out Vector3 pos, out Quaternion rot, out float offGrip)
+    {
+        pos = item.transform.position;
+        rot = item.transform.rotation;
         offGrip = 0f;
         bool left = Pose.ItemInLeftHand;
         if (!HandBoneOnItem(item, left, out var gripPos, out var gripRot))
             return false;
         var handRot = HandBody(left).rotation;
         offGrip = Quaternion.Angle(gripRot, handRot);
-        if (offGrip < 0.5f)
-            return true;
         GripMath.OntoHand(
-            item.transform.position.N(),
-            item.transform.rotation.N(),
+            pos.N(),
+            rot.N(),
             gripPos.N(),
             gripRot.N(),
             gripPos.N(),
@@ -456,16 +484,19 @@ public partial class AvatarPoseDriver
             out var p,
             out var r
         );
-        var pos = p.U();
-        var rot = r.U();
-        if (!inMap && PlaceBlocker(item, pos, rot) != null)
-            return false;
+        pos = p.U();
+        rot = r.U();
+        return true;
+    }
+
+    /// <summary>The item on (<paramref name="pos"/>, <paramref name="rot"/>), transform and rigidbody, at rest.</summary>
+    private static void PutItem(Item item, Vector3 pos, Quaternion rot)
+    {
         item.transform.SetPositionAndRotation(pos, rot);
         item.rig.position = pos;
         item.rig.rotation = rot;
         item.rig.linearVelocity = Vector3.zero;
         item.rig.angularVelocity = Vector3.zero;
-        return true;
     }
 
     /// <summary>The equip welded the item as it lay about the hand, its turn to the hand meeting the map
@@ -508,11 +539,20 @@ public partial class AvatarPoseDriver
             turnOwed = false;
             return;
         }
-        if (!TurnToHand(item, false, out float off))
+        // Nothing moves unless the weld will take it: turned against the old locked joint, the item snapped back in
+        // one solve (#393 review). A stale pose or arms blending back keep the turn owed.
+        if (!WeldAllowed(item) || !TurnPose(item, out var pos, out var rot, out float off))
+            return;
+        if (off >= 0.5f && PlaceBlocker(item, pos, rot) != null)
+            return;
+        // The old joint goes before the item turns, not at the end of the frame.
+        DestroyItemJoint(now: true);
+        PutItem(item, pos, rot);
+        if (!AttachToHoldingHand(item, float.PositiveInfinity, "turned once clear of the map"))
             return;
         turnOwed = false;
-        if (AttachToHoldingHand(item, float.PositiveInfinity, "turned once clear of the map"))
-            TurnOwedDone = off;
+        TurnOwedDone = off;
+        WatchWeld();
         if (Owner.IsLocal)
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
@@ -529,7 +569,15 @@ public partial class AvatarPoseDriver
     internal float EquipWeldPeakSlip { get; private set; }
 
     private const float EquipWatch = 0.25f;
-    private float equipWatchUntil = float.NegativeInfinity;
+    private float weldWatchAt = float.NegativeInfinity;
+
+    /// <summary>Starts reading <see cref="EquipWeldPeakHand"/> and <see cref="EquipWeldPeakSlip"/> afresh for a weld made
+    /// now (an equip's, or an owed turn's).</summary>
+    private void WatchWeld()
+    {
+        weldWatchAt = Time.fixedTime;
+        EquipWeldPeakHand = EquipWeldPeakSlip = 0f;
+    }
 
     /// <summary>Nothing of the map in the item's box on (<paramref name="pos"/>, <paramref name="rot"/>)
     /// (<see cref="PlaceBlocker"/>); <paramref name="why"/> names what is.</summary>
@@ -576,6 +624,47 @@ public partial class AvatarPoseDriver
     private float weldGap;
 
     private float weldTurn;
+
+    /// <summary>Self-test (#393 review): the largest one-write hand move (m) and turn (degrees) of any weld since
+    /// <see cref="ResetWeldMax"/>, and the caller of the latest weld that raised either.</summary>
+    internal float WeldMaxGap { get; private set; }
+
+    internal float WeldMaxTurn { get; private set; }
+
+    internal string WeldMaxCaller { get; private set; } = "";
+
+    internal void ResetWeldMax()
+    {
+        WeldMaxGap = WeldMaxTurn = 0f;
+        WeldMaxCaller = "";
+    }
+
+    /// <summary>
+    /// A weld other than the equip's, made as the equip's is (#393): nothing moves unless the weld will take it, the gap
+    /// is ridden, and the item turns about its grip to the hand. Held by a joint already (ours or the game's), it is not
+    /// turned under it: the turn is owed and <see cref="TurnOwed"/> does it with that joint gone. Moved and turned in one
+    /// write, a ClimbingSpike's rejoin took the hand 0.41 m and 79 degrees (vr.393), a re-weld 0.41 m (vr.397).
+    /// </summary>
+    private bool WeldEased(Item item, string caller, bool jointHolds)
+    {
+        if (!WeldAllowed(item))
+            return false;
+        float off;
+        bool turned = jointHolds
+            ? TurnPose(item, out _, out _, out off) && off < 0.5f
+            : TurnToHand(item, false, out off);
+        if (!AttachToHoldingHand(item, float.PositiveInfinity, caller, turned))
+            return false;
+        turnOwed = !turned;
+        // The item's own turn is one write (no jolt: the weld comes after it); said, so a run shows how far.
+        if (Owner.IsLocal && off >= 0.5f)
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] {item.name} {caller}: the item {(turned ? "turned" : "owes a turn of")} {off:0} deg about its grip to the hand"
+                )
+            );
+        return true;
+    }
 
     /// <summary>World metres the last weld's anchor held the item off the hand, which it then eases closed.</summary>
     private float weldRide;
@@ -1565,7 +1654,12 @@ public partial class AvatarPoseDriver
         OnGameHold = false;
         KeepPass();
         KeepMapPass(item);
-        if (Time.fixedTime <= equipWatchUntil && item != null && item.rig != null)
+        if (
+            GripMath.InWeldWatch(Time.fixedTime, weldWatchAt, Time.fixedDeltaTime, EquipWatch)
+            && item != null
+            && item.rig != null
+            && itemJoint != null
+        )
         {
             var weldHand = HandBody(itemJointLeft);
             EquipWeldPeakHand = Mathf.Max(EquipWeldPeakHand, weldHand.linearVelocity.magnitude);
@@ -1627,7 +1721,7 @@ public partial class AvatarPoseDriver
                     // physics steps between.
                     DestroyItemJoint(now: true);
                     // Ours when the pose allows it, else the game's own two-hand weld.
-                    if (!AttachToHoldingHand(item, 0f, "back from the free carry"))
+                    if (!WeldEased(item, "back from the free carry", false))
                         HandBack(item);
                 }
             }
@@ -1854,16 +1948,17 @@ public partial class AvatarPoseDriver
                 // As the equip welds (#393): the item turns to the hand about its grip (or owes the turn while that
                 // meets the map), and the weld rides the whole gap, eased closed by its anchor. Moved and turned in one
                 // write, a ClimbingSpike's rejoin took the hand 0.41 m and 79 degrees (vr.393).
-                bool turned = TurnToHand(item, false, out _);
-                if (!AttachToHoldingHand(item, float.PositiveInfinity, "rejoin", turned))
+                if (!WeldEased(item, "rejoin", false))
                     handoffReweld = true;
                 // A clear rejoin at its place returns the item where the free carry held it, unlike a slab's false
-                // clear (#295), unless the weld rode a gap.
+                // clear (#295), unless the weld rode a gap. Its gap is read after the turn moved it.
                 else
-                {
-                    turnOwed = !turned;
-                    anchorRide.Rejoined(itemBlocked, HeldItemGap, weldGate.Rejoin, weldRide);
-                }
+                    anchorRide.Rejoined(
+                        itemBlocked,
+                        Vector3.Distance(body.position, target),
+                        weldGate.Rejoin,
+                        weldRide
+                    );
             }
             // Only on a real move: a write may rebuild the joint's frame from the bodies' poses now (#23).
             if (itemJoint != null && itemJointLeft == left)
@@ -2592,7 +2687,7 @@ public partial class AvatarPoseDriver
                     && !HandingOff
                     && !remoteFree
                     && !weldGate.Released
-                    && AttachToHoldingHand(item, 0f, "retry", !turnOwed)
+                    && WeldEased(item, "retry", true)
                 )
             )
         )
@@ -2617,7 +2712,7 @@ public partial class AvatarPoseDriver
                 itemJointLeft != Pose.ItemInLeftHand
                 || (hold.Bind(item) && weldChoice != hold.Choice)
             )
-                AttachToHoldingHand(item, 0f, "grip or hand change", !turnOwed);
+                WeldEased(item, "grip or hand change", true);
             FollowBookPivot(item);
             return;
         }
@@ -2633,7 +2728,7 @@ public partial class AvatarPoseDriver
         )
         {
             vanillaWeldChecked = item;
-            AttachToHoldingHand(item, 0f, "over the game's weld", !turnOwed);
+            WeldEased(item, "over the game's weld", true);
         }
     }
 
