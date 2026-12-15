@@ -123,6 +123,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.44b-handle-rest", 30f, HandleRestStep());
         yield return Restoring("vr.44d-hammer-spike", 40f, HammerSpikeStep());
         yield return Restoring("vr.267-piton-close-wall", 40f, PitonCloseWallStep());
+        yield return Restoring("vr.393-hand-change-at-wall", 40f, HandChangeAtWallStep());
         yield return Restoring("vr.44f-spike-second-slot", 40f, SpikeSecondSlotStep());
         yield return Restoring("vr.44e-item-hand-no-hang", 35f, ItemHandNoHangStep());
         yield return Restoring("vr.55-handle-occupied", 30f, HandleOccupiedStep());
@@ -3296,6 +3297,43 @@ internal sealed partial class SelfTestRunner
     /// piton, or the refusal ring, within 0.1 m of the controller's aim ray carried to the blade, that is the held ray
     /// measured in the aim pose's frame with the blade pointing away from the wall.
     /// </summary>
+    /// <summary>
+    /// <c>vr.393-hand-change-at-wall</c>: at vr.267's wall, an Apple into the right hand, then the ClimbingSpike into the
+    /// left and the RopeShooter into the right, each a hand change the wall may keep off its hand. Every give's weld
+    /// check (<see cref="EquipWeldCheck"/>) judges it: the weld turned the hand by the whole grip mismatch in one write
+    /// when the map refused the move (#393 review), and the hand or item then went tens of m/s.
+    /// </summary>
+    IEnumerator HandChangeAtWallStep()
+    {
+        var c = Character.localCharacter;
+        var spike = FindItemComponent<ClimbingSpikeComponent>();
+        var apple = FindItem(SandboxActions.Items, ThrowItemName);
+        var shooter = FindItem(SandboxActions.Items, "RopeShooter");
+        if (spike == null || apple == null || shooter == null)
+        {
+            stepSkip = "no ClimbingSpike, Apple or RopeShooter item";
+            yield break;
+        }
+        yield return ToWall();
+        if (!wallReady)
+            yield break;
+        EmptyHotbar(c);
+        foreach (
+            var (item, left) in new[]
+            {
+                (apple, false),
+                (spike.GetComponent<Item>(), true),
+                (shooter, false),
+            }
+        )
+        {
+            yield return GiveAndHold(item, left);
+            if (!stepOk)
+                yield break;
+            yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
+        }
+    }
+
     IEnumerator PitonCloseWallStep()
     {
         var c = Character.localCharacter;

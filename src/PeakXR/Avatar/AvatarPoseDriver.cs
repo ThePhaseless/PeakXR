@@ -50,6 +50,9 @@ public partial class AvatarPoseDriver : MonoBehaviour
 
     private void OnDestroy()
     {
+        // The held item's ignore pairs with its holder's body and the map end with the driver (#393 review).
+        EndMapPass();
+        EndPassBody();
         // A reference check on purpose: the character may already be destroyed with this GameObject, and its
         // entry must still go.
         if ((object)Character != null)

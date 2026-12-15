@@ -37,7 +37,12 @@ public partial class AvatarPoseDriver
     /// m) past the hand the weld may take the item as it lies, for an arm too short for it (<see cref="HeldShift"/>): the
     /// hand put on its grip would spring back to its reach and take the item along.
     /// </summary>
-    internal bool AttachToHoldingHand(Item item, float rideOut = 0f, string caller = "weld")
+    internal bool AttachToHoldingHand(
+        Item item,
+        float rideOut = 0f,
+        string caller = "weld",
+        bool turnHand = true
+    )
     {
         // The weld snaps the hand body onto the tracked pose: never while the arms are (partly) released.
         if (
@@ -60,9 +65,11 @@ public partial class AvatarPoseDriver
         var handBody = HandBody(left);
         var ride = Vector3.ClampMagnitude(bonePos - handBody.position, rideOut);
         float moved = Vector3.Distance(handBody.position, bonePos - ride);
+        // Not turned, the weld holds the item as it lies about the hand: its locked rotation cannot ease (#393 review).
+        var handRot = turnHand ? boneRot : handBody.rotation;
         // What this weld moves and turns the hand's rigidbody by in one write, which its arm then takes up.
         weldGap = moved;
-        weldTurn = Quaternion.Angle(handBody.rotation, boneRot);
+        weldTurn = Quaternion.Angle(handBody.rotation, handRot);
         // Every weld's one-write move, per caller: the equip's never moves the hand, the others may (#393).
         if (Owner.IsLocal)
             Plugin.Log.LogInfo(
@@ -70,11 +77,11 @@ public partial class AvatarPoseDriver
                     $"[avatar.local] {item.name} weld ({caller}): hand moved {moved:0.000} m and turned {weldTurn:0.0} deg in one write, the item rides {ride.magnitude:0.000} m off it"
                 )
             );
-        handBody.transform.SetPositionAndRotation(bonePos - ride, boneRot);
+        handBody.transform.SetPositionAndRotation(bonePos - ride, handRot);
         // The rigidbody too: the ragdoll's next step writes every transform back from it (CharacterRagdoll.cs:178-181,
         // Bodypart.cs:138-141), and the joint made here holds the hand as the transform says (#230, #393).
         handBody.position = bonePos - ride;
-        handBody.rotation = boneRot;
+        handBody.rotation = handRot;
         // A hand that lagged its controller jumps here as the pose did in the equip's snaps: 0.41 m moved the mass centre
         // 0.012 m, and a walking view with it (vr.397).
         if (Owner.IsLocal && moved > 0.01f)
@@ -160,6 +167,7 @@ public partial class AvatarPoseDriver
         // weld below rides the gap instead (#393).
         bool plain = !picked && !StrapCarried(item);
         bool mapRefusedAt = false;
+        bool turnedToHand = true;
         if ((picked || plain) && item != null && item.rig != null)
         {
             string why;
@@ -199,12 +207,16 @@ public partial class AvatarPoseDriver
             if (mapRefusedAt && !StrapCarried(item))
             {
                 bool outMoved = OutOfMapAtAttach(item, out var outWhat);
+                bool inMap = !outMoved && outWhat != null;
+                // The item turns to the hand about its grip, not the hand to it: the weld's rotation is locked, and a
+                // hand change's hand turned up to 145 degrees in one write (#230, #393 review).
+                turnedToHand = TurnToHand(item, inMap, out float offGrip);
                 // No open spot (a body 0.12 m from a wall, a 0.66 m blade): it passes what it is in until it is out.
-                int passing = !outMoved && outWhat != null ? PassMapAtAttach(item) : 0;
-                if (outWhat != null && Owner.IsLocal)
+                int passing = inMap ? PassMapAtAttach(item) : 0;
+                if (Owner.IsLocal)
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
-                            $"[avatar.local] {item.name} attach: {(outMoved ? "moved" : "left")} {outWhat}{(passing > 0 ? $", passes {passing} map collider(s) until its box is clear" : "")}"
+                            $"[avatar.local] {item.name} attach: {(outWhat == null ? "not in the map" : (outMoved ? "moved " : "left ") + outWhat)}{(passing > 0 ? $", passes {passing} map collider(s) until its box is clear" : "")}; {(turnedToHand ? "turned" : "not turned, its box would meet the map;")} {offGrip:0} deg to the hand's turn about its grip"
                         )
                     );
             }
@@ -227,7 +239,7 @@ public partial class AvatarPoseDriver
         }
         // A gap the move left (refused, or no pose) is ridden: the weld holds the item where it lies off the hand and its
         // anchor eases in one skin a tick (AnchorRideOut). Closed in one solve, 0.38 m threw the body (#393).
-        if (AttachToHoldingHand(item, float.PositiveInfinity, "equip"))
+        if (AttachToHoldingHand(item, float.PositiveInfinity, "equip", turnedToHand))
         {
             // The map refused the move: the anchor rides no farther out, into it, before the held-back probe can run.
             rideHeld = mapRefusedAt;
@@ -235,6 +247,9 @@ public partial class AvatarPoseDriver
             EquipWeldTurn = weldTurn;
             EquipWeldPicked = picked;
             EquipWelds++;
+            // Self-test: the hand's and item's fastest over the next ticks, which a joint closing a gap shows (#393).
+            equipWatchUntil = Time.fixedTime + EquipWatch;
+            EquipWeldPeakHand = EquipWeldPeakItem = 0f;
             return true;
         }
         // The game's two-hand weld follows this decline (arms still blending, a stale pose). A pack already riding
@@ -294,7 +309,7 @@ public partial class AvatarPoseDriver
         var dir = way / dist;
         var probe = new BackAlong(this, item, target, targetRot, shoulder, place, dir);
         float back = ItemFollow.OutOfTheMap(
-            Vector3.Dot(item.rig.position - target, dir),
+            Vector3.Dot(PlaceCentre(item, item.rig.position, item.rig.rotation) - place, dir),
             dist,
             ref probe
         );
@@ -360,12 +375,27 @@ public partial class AvatarPoseDriver
             || item.rig == null
             || PlaceBlocker(item, item.rig.position, item.rig.rotation) == null
         )
+        {
             EndMapPass();
+            return;
+        }
+        // Unity drops a pair's ignore when either collider is turned off and on: set it again.
+        foreach (var col in passMapColliders)
+        {
+            if (col == null || col.isTrigger || !col.enabled || !col.gameObject.activeInHierarchy)
+                continue;
+            foreach (var map in passMap)
+            {
+                if (map != null && !Physics.GetIgnoreCollision(col, map))
+                    Physics.IgnoreCollision(col, map, true);
+            }
+        }
     }
 
     /// <summary>The held item collides with the map it passed again (an unequip, a clear box, another item).</summary>
     internal void EndMapPass()
     {
+        rideHeld = false;
         if (passMapColliders != null)
             SetMapPass(false);
         passMap.Clear();
@@ -377,7 +407,7 @@ public partial class AvatarPoseDriver
     {
         foreach (var col in passMapColliders)
         {
-            if (col == null || col.isTrigger)
+            if (col == null || col.isTrigger || !col.enabled || !col.gameObject.activeInHierarchy)
                 continue;
             foreach (var map in passMap)
             {
@@ -389,6 +419,53 @@ public partial class AvatarPoseDriver
 
     /// <summary>The equip's weld rides a gap the map refused to close (<see cref="AttachAtEquip"/>).</summary>
     private bool rideHeld;
+
+    /// <summary>
+    /// Turns the item about its grip to the holding hand's turn, the grip where it lies, so the weld turns no hand: its
+    /// locked rotation closes any turn in one write (<see cref="AttachToHoldingHand"/>). Not where its box would meet the
+    /// map, unless <paramref name="inMap"/> (it is in it already, and passes it); then the weld keeps the item as it lies
+    /// about the hand. <paramref name="offGrip"/>: degrees between the grip and the hand's turn.
+    /// </summary>
+    private bool TurnToHand(Item item, bool inMap, out float offGrip)
+    {
+        offGrip = 0f;
+        bool left = Pose.ItemInLeftHand;
+        if (!HandBoneOnItem(item, left, out var gripPos, out var gripRot))
+            return false;
+        var handRot = HandBody(left).rotation;
+        offGrip = Quaternion.Angle(gripRot, handRot);
+        if (offGrip < 0.5f)
+            return true;
+        GripMath.OntoHand(
+            item.transform.position.N(),
+            item.transform.rotation.N(),
+            gripPos.N(),
+            gripRot.N(),
+            gripPos.N(),
+            handRot.N(),
+            out var p,
+            out var r
+        );
+        var pos = p.U();
+        var rot = r.U();
+        if (!inMap && PlaceBlocker(item, pos, rot) != null)
+            return false;
+        item.transform.SetPositionAndRotation(pos, rot);
+        item.rig.position = pos;
+        item.rig.rotation = rot;
+        item.rig.linearVelocity = Vector3.zero;
+        item.rig.angularVelocity = Vector3.zero;
+        return true;
+    }
+
+    /// <summary>Self-test (#393): the holding hand's and the item's fastest (m/s) in the <see cref="EquipWatch"/> seconds
+    /// after an equip's weld (<see cref="FollowHeld"/>).</summary>
+    internal float EquipWeldPeakHand { get; private set; }
+
+    internal float EquipWeldPeakItem { get; private set; }
+
+    private const float EquipWatch = 0.25f;
+    private float equipWatchUntil = float.NegativeInfinity;
 
     /// <summary>Nothing of the map in the item's box on (<paramref name="pos"/>, <paramref name="rot"/>)
     /// (<see cref="PlaceBlocker"/>); <paramref name="why"/> names what is.</summary>
@@ -1421,6 +1498,14 @@ public partial class AvatarPoseDriver
         OnGameHold = false;
         KeepPass();
         KeepMapPass(item);
+        if (Time.fixedTime <= equipWatchUntil && item != null && item.rig != null)
+        {
+            EquipWeldPeakItem = Mathf.Max(EquipWeldPeakItem, item.rig.linearVelocity.magnitude);
+            EquipWeldPeakHand = Mathf.Max(
+                EquipWeldPeakHand,
+                HandBody(itemJointLeft).linearVelocity.magnitude
+            );
+        }
         if (
             item == null
             || item.rig == null
