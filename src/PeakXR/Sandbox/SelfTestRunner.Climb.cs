@@ -3397,10 +3397,11 @@ internal sealed partial class SelfTestRunner
                     yield return null;
                 }
             }
-            if (!stepOk)
-                yield break;
+            // Judged before the step can end on another failure: the equip's slip check fails a RopeShooter put in the
+            // wall 0.3 s after its attach, and the step then stopped before saying why (b66 g41g).
             yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
-            if (!JudgeShooterRefused(driver, item, shooter, weldsBefore))
+            bool shooterOk = JudgeShooterRefused(driver, item, shooter, weldsBefore);
+            if (!stepOk || !shooterOk)
                 yield break;
             // An owed turn (the item welded as it lay about the hand, its turn meeting the wall) must run once the hand
             // is off the wall: kept owed, the game's hold torque fought the locked weld for the hold (#393 review).

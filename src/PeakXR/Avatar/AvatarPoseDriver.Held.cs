@@ -621,46 +621,19 @@ public partial class AvatarPoseDriver
         EquipWeldWatchEnded = -1f;
     }
 
-    /// <summary>Self-test (vr.509c): a collider whose first touch by the equipped item ends the equip's slip watch. That
-    /// step presses the item onto the slab it stands on inside the watch, and the slab's push read as the weld's slip:
-    /// 0.01-0.07 m/s before the touch, 0.22-0.89 after it, once 2.64 (b66 g45e). Null watches the whole window.</summary>
-    internal Collider EquipWeldWatchUntil { get; set; }
-
-    /// <summary>Self-test: seconds after the equip's weld at which <see cref="EquipWeldWatchUntil"/> was first touched and
-    /// ended the watch; -1 when the watch ran its full length.</summary>
-    internal float EquipWeldWatchEnded { get; private set; } = -1f;
-
-    /// <summary>The held item's solid colliders overlap <see cref="EquipWeldWatchUntil"/>: the equip's watch ends here.</summary>
-    private bool EndsEquipWatch(Item item)
+    /// <summary>Self-test (vr.509c): ends the equip's slip watch now, when the step builds its case around the item.
+    /// That step then pulls the item out of the case inside the watch, and the case's push read as the weld's slip:
+    /// 0.01-0.07 m/s before it, 0.22-0.89 after, once 2.64 (b66 g45e). A weld's own slip before it is still read.</summary>
+    internal void EndEquipWatch()
     {
-        var until = EquipWeldWatchUntil;
-        if (until == null || !until.enabled || item.colliders == null)
-            return false;
-        foreach (var col in item.colliders)
-        {
-            if (
-                col != null
-                && col.enabled
-                && !col.isTrigger
-                && Physics.ComputePenetration(
-                    col,
-                    col.transform.position,
-                    col.transform.rotation,
-                    until,
-                    until.transform.position,
-                    until.transform.rotation,
-                    out _,
-                    out _
-                )
-            )
-            {
-                EquipWeldWatchEnded = Time.fixedTime - equipWatchAt;
-                equipWatchAt = float.NegativeInfinity;
-                return true;
-            }
-        }
-        return false;
+        if (GripMath.InWeldWatch(Time.fixedTime, equipWatchAt, Time.fixedDeltaTime, EquipWatch, 0f))
+            EquipWeldWatchEnded = Time.fixedTime - equipWatchAt;
+        equipWatchAt = float.NegativeInfinity;
     }
+
+    /// <summary>Self-test: seconds after the equip's weld at which <see cref="EndEquipWatch"/> ended the watch; -1 when
+    /// the watch ran its full length.</summary>
+    internal float EquipWeldWatchEnded { get; private set; } = -1f;
 
     /// <summary>Watches a weld other than the equip's, made before its tick's step, into <see cref="OtherWeldPeakSlip"/>;
     /// apart from the equip's watch, which an owed turn the tick after it must not reset.</summary>
@@ -1796,7 +1769,7 @@ public partial class AvatarPoseDriver
                 weldHand.angularVelocity.N(),
                 weldHand.worldCenterOfMass.N()
             );
-            if (equipWatch && !EndsEquipWatch(item))
+            if (equipWatch)
             {
                 EquipWeldPeakHand = Mathf.Max(EquipWeldPeakHand, weldHand.linearVelocity.magnitude);
                 EquipWeldPeakSlip = Mathf.Max(EquipWeldPeakSlip, slip);
