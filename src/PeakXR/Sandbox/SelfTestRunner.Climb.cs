@@ -3489,10 +3489,16 @@ internal sealed partial class SelfTestRunner
                 "the RopeShooter's hand change was refused by the line check: the place check never ran"
             );
         else
-            // A staging miss (the place open at the wall) reads as the regression does: judged, never skipped.
-            Fail(
-                "the RopeShooter's hand change was put onto the hand's body: the place check did not refuse it at the wall"
-            );
+        {
+            // A staging miss (the place open at the wall) reads as the regression does: judged, never skipped. Added to an
+            // earlier failure's note, which Fail keeps: the equip's slip check fails such a RopeShooter first.
+            const string putOn =
+                "the RopeShooter's hand change was put onto the hand's body: the place check did not refuse it at the wall";
+            if (stepOk)
+                Fail(putOn);
+            else
+                failNote += "; " + putOn;
+        }
         return false;
     }
 

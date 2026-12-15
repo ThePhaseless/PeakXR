@@ -163,10 +163,6 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var box = new Bounds(((min + max) * 0.5f).U(), (max - min).U());
-        // The case is built inside the equip's slip watch and the item is then pulled out of it: its push read as the
-        // weld's slip (0.22-0.89 m/s against 0.01-0.07 before it, once 2.64). The watch ends here; a weld's own slip
-        // before the case is still read (b66 g45e).
-        driver.EndEquipWatch();
         MakeCase(item, box, made);
         PassHolder(c, made);
         // World points: the rig's origin moves with the body.

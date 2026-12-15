@@ -2629,7 +2629,7 @@ internal sealed partial class SelfTestRunner
         string kind = driver.EquipWeldPicked ? "hand change" : "equip";
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s{(driver.EquipWeldWatchEnded >= 0f ? F($" (read until the step built its case, {driver.EquipWeldWatchEnded:0.000} s after the weld)") : "")}"
+                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s"
             )
         );
         // The move is logged, not judged: an equip's weld rides its gap and moves no hand (#393).

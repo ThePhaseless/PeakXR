@@ -618,22 +618,7 @@ public partial class AvatarPoseDriver
     {
         equipWatchAt = Time.fixedTime;
         EquipWeldPeakHand = EquipWeldPeakSlip = 0f;
-        EquipWeldWatchEnded = -1f;
     }
-
-    /// <summary>Self-test (vr.509c): ends the equip's slip watch now, when the step builds its case around the item.
-    /// That step then pulls the item out of the case inside the watch, and the case's push read as the weld's slip:
-    /// 0.01-0.07 m/s before it, 0.22-0.89 after, once 2.64 (b66 g45e). A weld's own slip before it is still read.</summary>
-    internal void EndEquipWatch()
-    {
-        if (GripMath.InWeldWatch(Time.fixedTime, equipWatchAt, Time.fixedDeltaTime, EquipWatch, 0f))
-            EquipWeldWatchEnded = Time.fixedTime - equipWatchAt;
-        equipWatchAt = float.NegativeInfinity;
-    }
-
-    /// <summary>Self-test: seconds after the equip's weld at which <see cref="EndEquipWatch"/> ended the watch; -1 when
-    /// the watch ran its full length.</summary>
-    internal float EquipWeldWatchEnded { get; private set; } = -1f;
 
     /// <summary>Watches a weld other than the equip's, made before its tick's step, into <see cref="OtherWeldPeakSlip"/>;
     /// apart from the equip's watch, which an owed turn the tick after it must not reset.</summary>
