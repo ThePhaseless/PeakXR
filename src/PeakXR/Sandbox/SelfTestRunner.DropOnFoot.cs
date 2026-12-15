@@ -151,29 +151,38 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>Puts the nearest dropped <paramref name="kind"/> 0.7 m to the feet's side and, once its drop's own pass is
+    /// <summary>Puts the nearest dropped <paramref name="kind"/> 1 m to the feet's side and, once its drop's own pass is
     /// over, keeps it off the body for good: rolled with the pass still running, it kicked the foot as that ended.</summary>
     static IEnumerator OffTheBody(Character c, Item kind, Vector3 way)
     {
-        // The drop's item comes by RPC (CharacterItems.cs:400-415). Looked for once, it was left in the foot (its pass
-        // logged it inside Foot_L), was rolled out with the pass on, and kicked the foot at 41 m/s^2 as the pass ended.
-        Item near = null;
-        yield return WaitFor(
-            () => (near = NearestGround(item => item.itemID == kind.itemID)) != null,
-            1f
-        );
+        var near = NearestGround(item => item.itemID == kind.itemID);
         if (near == null || near.rig == null)
             yield break;
+        float from = Time.time;
         var along = Flat(VRRig.Instance.Origin.rotation * way);
-        near.rig.position = c.data.groundPos - along * 0.7f + Vector3.up * 0.2f;
+        // By its mass centre, as RollUnderFeet: placed by its origin (the grip's end) 0.7 m off, the 0.5 m item lay
+        // back across the feet in 2 drops of 8 (mass centre 0.34 m off), so its pass ran on into the rolls and ended
+        // in one, letting the rolled item hit the foot (22-41 m/s^2).
+        near.rig.transform.position +=
+            c.data.groundPos - along + Vector3.up * 0.3f - near.rig.worldCenterOfMass;
+        Physics.SyncTransforms();
         near.rig.linearVelocity = near.rig.angularVelocity = Vector3.zero;
         yield return Wait(0.1f);
         yield return WaitFor(() => near == null || !AvatarPoseDriver.DropPassing(near), 2f);
         if (near == null)
             yield break;
+        int pairs = 0;
         foreach (var mine in near.GetComponentsInChildren<Collider>())
         foreach (var part in c.GetComponentsInChildren<Collider>())
+        {
             Physics.IgnoreCollision(mine, part, true);
+            pairs++;
+        }
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.321 off the body: {near.GetInstanceID()} at {near.rig.worldCenterOfMass - c.data.groundPos}, its pass on {AvatarPoseDriver.DropPassing(near)} after {Time.time - from:0.00} s, {pairs} pairs ignored"
+            )
+        );
     }
 
     /// <summary>Sends the nearest dropped <paramref name="kind"/> across the ground point under the feet, from 0.3 m to
@@ -216,6 +225,20 @@ internal sealed partial class SelfTestRunner
         Physics.SyncTransforms();
         near.rig.linearVelocity = along * FootRollSpeed;
         near.rig.angularVelocity = Vector3.zero;
+        int kept = 0;
+        int all = 0;
+        foreach (var mine in colliders)
+        foreach (var part in c.GetComponentsInChildren<Collider>())
+        {
+            all++;
+            if (Physics.GetIgnoreCollision(mine, part))
+                kept++;
+        }
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.321 roll: {near.GetInstanceID()}, its pass on {AvatarPoseDriver.DropPassing(near)}, {kept} of {all} body pairs ignored"
+            )
+        );
         return near.rig;
     }
 
