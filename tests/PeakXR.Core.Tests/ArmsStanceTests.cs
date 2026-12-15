@@ -21,6 +21,10 @@ public class ArmsStanceTests
         /// <summary>The game put the pose on its animation this frame: the arms jump, the trunk stands.</summary>
         public bool Snapped;
 
+        /// <summary>Only this much of this frame's reach change came with no pull (an item's mass joining at the weld),
+        /// as RigDriver passes <c>welded</c>.</summary>
+        public Vector3? Jump;
+
         readonly ViewHold _hold = new();
         readonly ArmsShift _arms = new();
         Vector3 _goal;
@@ -67,9 +71,12 @@ public class ArmsStanceTests
                 Heading,
                 Why is null or ViewHoldGate.LeanReason ? new Vector2(travel.X, travel.Z) : null,
                 Dt,
-                Snapped ? _arms.Moved(new Vector2(Reach.X, Reach.Z), Heading) : Vector2.Zero
+                Snapped ? _arms.Moved(new Vector2(Reach.X, Reach.Z), Heading)
+                    : Jump is { } jump ? new Vector2(jump.X, jump.Z)
+                    : Vector2.Zero
             );
             Snapped = false;
+            Jump = null;
             // RigDriver.RigidShift.
             var shift = new Vector3(-_arms.Rigid.X, 0f, -_arms.Rigid.Y);
             _anchor += shift;
@@ -88,6 +95,12 @@ public class ArmsStanceTests
 
         /// <summary>The view off the drawn eyes.</summary>
         public float Gap => (View - TrunkEyes).Length();
+
+        /// <summary>How far the view stands off the trunk's eyes for the arms' sake (<see cref="ArmsShift.Gap"/>).</summary>
+        public float ArmsGap => _arms.Gap.Length();
+
+        /// <summary>How far the body may stand off the held view before the view is carried (<see cref="ViewHold.Band"/>).</summary>
+        public float HoldBand => _hold.Band;
     }
 
     static readonly Vector3 Ahead = new(0f, 0f, 0.05f);
@@ -339,6 +352,64 @@ public class ArmsStanceTests
             TestUtil.Near(beside, rig.View.Z, 1e-3f);
         }
         Assert.InRange(rig.Debt, 0f, 1e-3f);
+    }
+
+    /// <summary>A standing body given item after item (vr.504): each equip's snap puts the whole pose on its animation, the
+    /// arms ahead and the trunk a little aside, with no pull, and the arms then go back by their own reach. Read as a
+    /// standing body's travel, the clamped share took part of each snap for a trunk that gave way: the arms' gap, which
+    /// keeps the view off the trunk's eyes, walked to 0.11 m sideways over vr.504's equips and moved every scripted hand
+    /// with it (#392). The view hold may still keep a standing view where it was while the trunk lands aside.</summary>
+    [Theory]
+    [InlineData(0.01f, -0.008f)]
+    [InlineData(-0.012f, -0.004f)]
+    public void EquipAfterEquipStanding_LeavesTheViewOnTheEyes(float aside, float back)
+    {
+        var rig = Standing();
+        float shift = new Vector2(aside, back).Length();
+        for (int i = 0; i < 50; i++)
+        {
+            var before = rig.View;
+            rig.Reach += new Vector3(0f, 0f, 0.03f);
+            rig.Trunk += new Vector3(aside, 0f, back);
+            rig.Snapped = true;
+            rig.Run(Dt, _ => { });
+            // The snap's own frame: the view moves no further than the trunk landed, and only once the held view
+            // has met its band (the trunk walks one way here, snap after snap; a real snap lands it 0.001-0.018 m).
+            Assert.InRange((rig.View - before).Length(), 0f, shift + 1e-3f);
+            Arms(rig, Ahead);
+            Assert.InRange(rig.ArmsGap, 0f, 1e-3f);
+            Assert.InRange((rig.View - before).Length(), 0f, shift + 1e-3f);
+            Assert.InRange(rig.Gap, 0f, rig.HoldBand + 1e-3f);
+            Assert.InRange(rig.Debt, 0f, 1e-3f);
+        }
+    }
+
+    /// <summary>The weld's frame passes the item's mass as the jump, and the arms' own reach that frame goes to the gap
+    /// of a standing body too, where a standing frame would have shared it with the mass centre's travel: one frame of
+    /// a reach, 1-3 mm, never paid back while the body stands (#392). Fails if that grows past a few millimetres.</summary>
+    [Fact]
+    public void AWeldInAStandingReach_BooksOnlyThatFramesReach()
+    {
+        var rig = Standing();
+        var from = rig.Reach;
+        var to = Behind;
+        int n = (int)MathF.Round(0.5f / Dt);
+        for (int i = 1; i <= n; i++)
+        {
+            var step = (to - from) / n;
+            rig.Reach += step;
+            // Half way the item's mass joins the root: 0.02 m ahead with no pull.
+            if (i == n / 2)
+            {
+                rig.Reach += new Vector3(0f, 0f, 0.02f);
+                rig.Jump = new Vector3(0f, 0f, 0.02f);
+            }
+            rig.Run(Dt, _ => { });
+            Assert.InRange(rig.ArmsGap, 0f, step.Length() + 1e-4f);
+        }
+        Assert.InRange(rig.ArmsGap, 0f, 0.004f);
+        Assert.InRange(rig.Gap, 0f, 0.004f);
+        Assert.InRange(rig.Debt, 0f, 0.004f);
     }
 
     [Fact]

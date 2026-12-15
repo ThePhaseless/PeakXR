@@ -334,6 +334,9 @@ internal sealed partial class SelfTestRunner
         var home = c.Center;
         bool recentreHelps = true;
         var only = SweepOnly();
+        var viewWatch = new SweepViewWatch();
+        StartCoroutine(WatchSweepView(viewWatch));
+        OnRestore(() => viewWatch.On = false);
         // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
         SelfTestInputPatch.BlockUse = true;
         sweepSampling = true;
@@ -364,6 +367,7 @@ internal sealed partial class SelfTestRunner
                 continue;
             }
             string itemName = prefab.name;
+            viewWatch.Item = itemName;
             // Once a recentre has not brought the body back, no more are tried: each costs four seconds.
             if (recentreHelps && Locomotion.LocomotionInput.HeadOffBody > SweepHeadOffBody)
             {
@@ -501,6 +505,12 @@ internal sealed partial class SelfTestRunner
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 over budget, timed again ({retimed.Count}): ")
                 + (retimed.Count > 0 ? string.Join("; ", retimed) : "none")
+        );
+        viewWatch.On = false;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.504 view step: largest {viewWatch.Most:0.0000} m in a frame (at {viewWatch.MostItem ?? "none"}), {viewWatch.Over} frames over {StanceJudges.I1FrameStep:0.0000} m; logged, not judged: vr.319's I1 judges a standing equip's step"
+            )
         );
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 left hold unlike the right ({unlike.Count}): ")
@@ -1390,5 +1400,36 @@ internal sealed partial class SelfTestRunner
         foreach (char ch in name)
             sb.Append(char.IsLetterOrDigit(ch) ? ch : '-');
         return sb.ToString();
+    }
+
+    /// <summary>vr.504: the view's largest level step in one frame while items are given, held and passed (the equip's
+    /// snaps included, #392), and the item it came at. Placements and the detached view are left out.</summary>
+    sealed class SweepViewWatch
+    {
+        public bool On = true;
+        public string Item;
+        public float Most;
+        public string MostItem;
+        public int Over;
+    }
+
+    static IEnumerator WatchSweepView(SweepViewWatch w)
+    {
+        var end = new WaitForEndOfFrame();
+        while (w.On)
+        {
+            yield return end;
+            var s = RigDriver.LastViewStep;
+            if (s.Frame != Time.frameCount || s.Snap || s.Chasing || w.Item == null)
+                continue;
+            float step = new Vector2(s.Anchor.x, s.Anchor.z).magnitude;
+            if (step > StanceJudges.I1FrameStep)
+                w.Over++;
+            if (step > w.Most)
+            {
+                w.Most = step;
+                w.MostItem = w.Item;
+            }
+        }
     }
 }
