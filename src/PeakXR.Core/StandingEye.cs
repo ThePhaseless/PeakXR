@@ -23,6 +23,28 @@ public sealed class StandingEye
     /// <summary>A new measure closer than this (m) to the kept one keeps it: no scale change, no blink.</summary>
     public const float Deadband = 0.02f;
 
+    /// <summary>Most spine bend (degrees) a measured frame may carry. A bend lowers the eyes by <see cref="EyeDrop"/>: up to
+    /// 3 mm for eyes 1 m over the spine and 0.16 m ahead of the mass centre, under a sixth of <see cref="Deadband"/>. The
+    /// eye model's <see cref="EyeCalibration.MaxBendDegrees"/> guards where the eyes sit across the body, which the bend
+    /// moves by its sine all the way up, and held this measure too: the lean bends 0.59 degrees for a body drifted 2 cm
+    /// from under a still head, and the stand went unmeasured (#367).</summary>
+    public const float MaxBendDegrees = 1f;
+
+    /// <summary>How far (m) eyes <paramref name="reach"/> metres over the spine and <paramref name="ahead"/> metres before
+    /// or behind it drop at most when it bends <paramref name="bendDegrees"/>: 1 - cos of the bend for the height, its sine
+    /// for the part ahead, bent toward it.</summary>
+    public static float EyeDrop(float reach, float ahead, float bendDegrees)
+    {
+        float r = bendDegrees * MathF.PI / 180f;
+        return reach * (1f - MathF.Cos(r)) + MathF.Abs(ahead) * MathF.Sin(r);
+    }
+
+    /// <summary>A frame may count toward the measure: the spine bent under <see cref="MaxBendDegrees"/> and both hands in
+    /// (<see cref="EyeCalibration.HandsIn"/>): a hand out at full reach pulls the body after it, as for the eye
+    /// model.</summary>
+    public static bool MayMeasure(float bendDegrees, bool handsIn) =>
+        handsIn && bendDegrees < MaxBendDegrees;
+
     private readonly float[] samples = new float[1024];
     private int count;
     private float steadySince = -1f;
