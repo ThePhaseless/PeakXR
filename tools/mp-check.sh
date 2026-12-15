@@ -276,9 +276,9 @@ def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(
   # A filtered run names its steps in the join.
   elif ($a | any(.name == "join" and .only != null)) then ($a | map(select(.name == "join")) | first | .only)
   else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "vr.363-peer-arm-edge", "luggage", "grab",
-  "drop", "pickup", "throw", "vr.249b-mp-button-throw", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-bag-aside", "feed-side", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
+  "drop", "pickup", "throw", "vr.249b-mp-button-throw", "vr.321b-mp-drop-on-friend", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-bag-aside", "feed-side", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
-  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
+  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "vr.317b-mp-jetpack-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
 def naok: $naOk | split(" ") | map(select(. != ""));
 # The level angle (degrees) between two [x, z] directions; 180 when either has no length.
@@ -423,6 +423,12 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
                 else "FAIL luggage: B sees \($shut | length) of the \($x.openedAt | length) case(s) A opened shut or gone: \($shut | map(map(r2)))" end
               end)
         end
+    elif $x.name == "vr.321b-mp-drop-on-friend" then
+      (if any(seen($y)[]; (.local | not) and .name == "DropItemRpc") then "PASS vr.321b-mp-drop-on-friend: B got DropItemRpc from A"
+       else "FAIL vr.321b-mp-drop-on-friend: B got no DropItemRpc from A" end),
+      (if $y.localFell == null then "FAIL vr.321b-mp-drop-on-friend: B wrote no localFell (old observer?)"
+       elif $y.localFell then "FAIL vr.321b-mp-drop-on-friend: B fell with the item on its foot"
+       else "PASS vr.321b-mp-drop-on-friend: B did not fall with the item on its foot" end)
     elif $x.name == "drop" or $x.name == "throw" then
       (if any(seen($y)[]; (.local | not) and .name == "DropItemRpc") then "PASS \($x.name): B got DropItemRpc from A"
        else "FAIL \($x.name): B got no DropItemRpc from A" end),

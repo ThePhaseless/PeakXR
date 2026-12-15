@@ -206,6 +206,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("throw", 60f, true, ThrowToHost(), after: "pickup");
         // Its own Compass, never mpItem: holster still finds the thrown one where throw left it.
         yield return MpStep("vr.249b-mp-button-throw", 90f, true, MpButtonThrowAim());
+        yield return MpStep("vr.321b-mp-drop-on-friend", 90f, true, MpDropOnFriendFoot());
         yield return MpStep("eat", 150f, true, Eat());
         // 120 s: the walk back from eat's food to the thrown item can be 100 m (MP run 35 timed out at 60 s on it).
         yield return MpStep("holster", 120f, true, Holster());
@@ -5288,6 +5289,7 @@ internal sealed partial class SelfTestRunner
         // LAG_TOL, 1 s), where a drop would fail it.
         yield return Wait(1.5f);
         Safe("mp.pack-off", MpPackOff);
+        yield return MpStep("vr.317b-mp-jetpack-held", 90f, true, MpJetpackHeld());
         // After every step that fetches an item: the dropped dagger refuses a second hand and vr.423's fetch would take it (#224).
         yield return MpStep("feed-dagger-dwell", 120f, true, FeedDaggerDwell());
         yield return HostWake();
@@ -6798,17 +6800,162 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>How far (m, level) A's body may move while A takes its Jetpack off standing still: past it the take-off
+    /// threw the player (#317: one run moved them 2.5 m; a calm take-off moves the body a few centimetres).</summary>
+    const float MpJetpackThrown = 0.5f;
+
+    /// <summary>
+    /// vr.317b-mp-jetpack-held (#317): A wears a Jetpack (spawned as <see cref="MpWearOwnPack"/> does), takes it off its
+    /// back into the hand by the grip over the shoulder (Held), holds it 1 s and B shoots A's copy holding it
+    /// (<c>C38-jetpack-held</c>), then A puts it back on and drops it off its back (<see cref="MpPackOff"/>), so the
+    /// later steps start with the back empty. FAIL when the take-off is not Held or A's body moves more than
+    /// <see cref="MpJetpackThrown"/> during it; the note gives the most it moved.
+    /// </summary>
+    IEnumerator MpJetpackHeld()
+    {
+        var c = Character.localCharacter;
+        if (!Inventory.PackHold.PanelOn || PackBodySlot() < 0)
+        {
+            stepSkip = "Inventory.PackPanel or Inventory.BodySlots is off";
+            yield break;
+        }
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return MpWearOwnPack(BackpackSlot.BackpackType.Jetpack);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        OnRestore(() => Safe("mp.pack-off", MpPackOff));
+        bool left = !VRInput.LeftHanded;
+        var body0 = c.Center;
+        float most = 0f;
+        void Moved() => most = Mathf.Max(most, LevelOf(c.Center - body0));
+        yield return Sampled(ShoulderGrip(left), Moved);
+        yield return Sampled(
+            UntilPack(() => HeldCarry(c, left), 2f, "the Jetpack take-off is not Held"),
+            Moved
+        );
+        if (!stepOk)
+            yield break;
+        yield return Sampled(Wait(1f), Moved);
+        yield return PeerShot("C38-jetpack-held");
+        yield return Wait(0.7f);
+        string seen = F(
+            $"{Side(left)} hand took the Jetpack off into the hand, the body moved {most:0.00} m"
+        );
+        if (most > MpJetpackThrown)
+        {
+            Fail(F($"the take-off threw the body (limit {MpJetpackThrown:0.0} m): {seen}"));
+            yield break;
+        }
+        yield return SlowOpenAt(left, ShoulderWorld);
+        yield return UntilPack(
+            () => !Carrier.Active && BackFilled(c) && !PackInHand(c),
+            2f,
+            "the release behind the shoulder did not put the Jetpack on"
+        );
+        if (!stepOk)
+            yield break;
+        yield return StandUp(left);
+        stepNote = seen + ", put it back on";
+    }
+
+    /// <summary>
+    /// vr.321b-mp-drop-on-friend (#382): A gets a <see cref="MpPlainItem"/>, walks to 0.9 m from the host and lets it go
+    /// 0.45 m over the host's right foot. For 2 s after, the host must not be moved (at most
+    /// <see cref="MpFootPush"/> on A's copy of them, which mp-check backs with B's own fall flag) and A's own ground must
+    /// never read as moving (<see cref="LocomotionInput.SlideOrGround"/>, which lets go of A's view hold). SKIP when the
+    /// item landed more than 0.4 m from that foot.
+    /// </summary>
+    IEnumerator MpDropOnFriendFoot()
+    {
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return GrabReachable(
+            i => i.name.StartsWith(MpPlainItem, StringComparison.Ordinal),
+            null,
+            NearItems,
+            3,
+            nextOnMiss: true,
+            spawn: MpPlainItem
+        );
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var held = HeldItem();
+        if (held == null)
+        {
+            Fail("staging: nothing in hand after the fetch");
+            yield break;
+        }
+        ushort id = held.itemID;
+        cpItemId = id;
+        yield return WalkTo(HostCenter, 0.9f, true);
+        if (!stepOk)
+            yield break;
+        var host = Host();
+        if (host == null)
+        {
+            Fail("no host to drop it on");
+            yield break;
+        }
+        var rig = VRRig.Instance;
+        bool left = LocalHold.ItemInLeftHand;
+        Face(host.Center);
+        var foot = HostPart(host, BodypartType.Foot_R);
+        yield return MoveTrack(
+            left,
+            rig.Origin.InverseTransformPoint(CapToReach(foot + Vector3.up * 0.45f)),
+            0.5f
+        );
+        yield return Wait(0.4f);
+        foot = HostPart(host, BodypartType.Foot_R);
+        var host0 = host.Center;
+        float pushed = 0f;
+        int let = 0;
+        SnapshotItems();
+        void Look()
+        {
+            if (host != null)
+                pushed = Mathf.Max(pushed, LevelOf(host.Center - host0));
+            if (LocomotionInput.SlideOrGround)
+                let++;
+        }
+        yield return Sampled(DropHeld(), Look);
+        if (!stepOk)
+            yield break;
+        yield return Sampled(Wait(2f), Look);
+        var dropped = NewItem(id);
+        float gap = dropped != null ? LevelOf(dropped.Center() - foot) : float.PositiveInfinity;
+        if (dropped != null)
+            Extra("landing", dropped.Center());
+        string seen = F(
+            $"{held.name} landed {gap:0.00} m (level) from the host's right foot; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
+        );
+        if (pushed > MpFootPush)
+            Fail(F($"the item on their foot moved the host (limit {MpFootPush:0.00} m): {seen}"));
+        else if (let > 0)
+            Fail("A's ground read as moving after the drop on the host's foot: " + seen);
+        else if (gap > 0.4f)
+            SetupSkip("the item did not land on the host's foot: " + seen);
+        else
+            stepNote = seen;
+    }
+
+    /// <summary>How far (m, level) the host may move while an item lands on their foot: their copy's own sway.</summary>
+    const float MpFootPush = 0.15f;
+
     /// <summary>A pack on A's own back for the carry steps: asked of B (or spawned by A under a-host) beside A and
     /// put on by the game's pickup (<c>Backpack.Wear</c>, Backpack.cs:51-54).</summary>
-    IEnumerator MpWearOwnPack()
+    IEnumerator MpWearOwnPack(BackpackSlot.BackpackType type = BackpackSlot.BackpackType.Backpack)
     {
         var c = Character.localCharacter;
         if (BackFilled(c))
             yield break;
-        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var prefab = PackPrefab(type);
         if (prefab == null)
         {
-            Fail("setup failed: no Backpack item");
+            Fail($"setup failed: no {type} item");
             yield break;
         }
         string prefabName = prefab.gameObject.name;

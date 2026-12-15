@@ -374,6 +374,8 @@ public static class SelfTestIds
         "vr.318-view-hold-reach",
         "vr.319-two-arm-swing",
         "vr.321-drop-on-foot",
+        "vr.321b-mp-drop-on-friend",
+        "vr.317b-mp-jetpack-held",
         "vr.306-glance-peer",
         "vr.316-peer-stance",
         "vr.390-walk-legs-flat",
