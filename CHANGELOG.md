@@ -47,6 +47,7 @@ Hands and arms:
 - A long item taken out of a suitcase comes to your hand in about a second. It could hang between the suitcase and a tree for over ten. (#383)
 - A stutter during a teleport no longer leaves an arm folded behind your back. (#297)
 - At a low frame rate an item you take goes straight to the hand that took it. It could land in the other hand first and fly across. (#351)
+- Taking an item into your other hand while you turn that hand no longer spins the item around it and throws your body. (#230)
 - A short stutter at the moment you let go no longer loses a throw or a climbing jump. (#298)
 
 Climbing, items and the world:
