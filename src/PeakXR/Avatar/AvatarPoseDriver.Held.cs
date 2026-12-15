@@ -570,6 +570,24 @@ public partial class AvatarPoseDriver
             );
     }
 
+    /// <summary>Self-test (#393): what keeps an owed turn from running now, as <see cref="TurnOwed"/> asks it; logs only.</summary>
+    internal string TurnOwedWhy()
+    {
+        var item = Owner.data.currentItem;
+        if (!turnOwed)
+            return "no turn owed";
+        if (item == null || item.rig == null || itemJoint == null)
+            return "no item or no joint of ours";
+        if (!WeldAllowed(item))
+            return "the weld is not allowed now";
+        if (!TurnPose(item, out var pos, out var rot, out float off))
+            return "no grip pose";
+        var shut = PlaceBlocker(item, pos, rot, loose: false);
+        return System.FormattableString.Invariant(
+            $"turned {off:0} deg about its grip, its box at {pos} {(shut == null ? "is clear" : "meets " + ColliderPath(shut))}"
+        );
+    }
+
     /// <summary>Self-test (#393): the holding hand's fastest, and the item's fastest against it
     /// (<see cref="GripMath.WeldSlip"/>), m/s, in the <see cref="EquipWatch"/> seconds after an equip's weld
     /// (<see cref="FollowHeld"/>). A hand catching up with its item reads fast but slips nothing.</summary>

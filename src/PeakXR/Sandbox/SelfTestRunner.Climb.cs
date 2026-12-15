@@ -3368,9 +3368,9 @@ internal sealed partial class SelfTestRunner
             yield return GiveAndHold(item, left);
             if (left)
             {
-                // The left hand goes back to rest, its fingers out to the side: the spike turned to a hand pointing ahead
-                // at rest still had its 0.66 m blade through the wall, so its owed turn rightly never ran (vr.393, b66
-                // g41d). The RopeShooter's give is the right hand's.
+                // The left hand goes back beside the hip, its fingers out to the side: at the step's usual rest, 0.4 m
+                // ahead of the eyes, the controller itself was still past the wall face and the spike's place behind it,
+                // so its owed turn rightly never ran (vr.393, b66 g41d). The RopeShooter's give is the right hand's.
                 HeadFrame(out var head, out var forward, out var right);
                 if (rig != null)
                     HoldTurn(
@@ -3380,7 +3380,11 @@ internal sealed partial class SelfTestRunner
                             rig.Origin.InverseTransformDirection(Vector3.up)
                         )
                     );
-                yield return MoveTrack(true, Rest(head, forward, -right).Position, 0.3f);
+                yield return MoveTrack(
+                    true,
+                    head - right * 0.35f + Vector3.down * 0.4f + forward * 0.1f,
+                    0.3f
+                );
             }
             if (!stepOk)
                 yield break;
@@ -3407,11 +3411,20 @@ internal sealed partial class SelfTestRunner
                 )
             );
             if (owedAtSettle && !turnRan)
+            {
+                // Where the item and its place stand, and what its turned box meets: the hand's rest was taken to be
+                // off the wall (vr.393, b66 g41d).
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.393 {item.name} owed turn: {driver.TurnOwedWhy()}; {driver.WeldWhy()}"
+                    )
+                );
                 Fail(
                     F(
                         $"{item.name}: the owed turn to the hand never ran in {OwedTurnWait} s off the wall"
                     )
                 );
+            }
             // Off our weld is right while the wall keeps the item in the free carry: judged only when a weld is due.
             else if (off < 0f && (driver == null || !driver.CarriedFree))
                 Fail(F($"{item.name}: not on our weld 0.6 s after its attach, nor carried free"));
@@ -3428,15 +3441,22 @@ internal sealed partial class SelfTestRunner
                     )
                 );
         }
-        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn). The one-write move
-        // and turn guard only against a revert: every path now rides its gap and turns the item, not the hand, so they
-        // read 0 by construction; the old rejoin moved the hand 0.41 m and turned it 79 degrees (#393). The slip of the
-        // welds other than the equip's, each read after the solver's first step on it, is the real measure.
+        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn).
+        JudgeStepWelds("vr.393", driver);
+    }
+
+    /// <summary>Every weld since <see cref="AvatarPoseDriver.ResetWeldMax"/>, whoever made it (equip, rejoin, retry, a grip
+    /// change, an owed turn): the hand moved at most 0.01 m and turned at most 1 degree in one write, which guards only
+    /// against a revert (every path now rides its gap and turns the item, not the hand, so they read 0; the old rejoin
+    /// moved the hand 0.41 m and turned it 79 degrees, #393), and the welds other than the equip's let the item slip
+    /// against the hand at most 2 m/s, each read after the solver's first step on it.</summary>
+    void JudgeStepWelds(string step, AvatarPoseDriver driver)
+    {
         if (driver != null)
         {
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.393 welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'; the other welds' slip at most {driver.OtherWeldPeakSlip:0.00} m/s ('{driver.OtherWeldSlipCaller}')"
+                    $"[selftest] {step} welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'; the other welds' slip at most {driver.OtherWeldPeakSlip:0.00} m/s ('{driver.OtherWeldSlipCaller}')"
                 )
             );
             if (driver.WeldMaxGap > EquipWeldGapMax || driver.WeldMaxTurn > EquipWeldTurnMax)
@@ -3575,6 +3595,11 @@ internal sealed partial class SelfTestRunner
         if (!wallReady)
             yield break;
         EmptyHotbar(c);
+        // Its welds are judged at the end as vr.393's: this step's spike rejoins its hand once, which the old rejoin did
+        // by moving the hand 0.05-0.06 m and turning it 21-29 degrees in one write (b66 g41d).
+        var weldDriver = AvatarPoseDriver.Of(c);
+        if (weldDriver != null)
+            weldDriver.ResetWeldMax();
         var spikeItem = spike.GetComponent<Item>();
         yield return GiveAndHold(spikeItem);
         if (!stepOk)
@@ -3672,6 +3697,7 @@ internal sealed partial class SelfTestRunner
             Fail("the piton did not go along the controller's aim: " + note);
         else
             Note(note);
+        JudgeStepWelds("vr.267", weldDriver);
         yield return LetGoAll(c);
     }
 
