@@ -292,6 +292,8 @@ public static class SelfTestIds
         "vr.265-hand-reticle",
         "vr.266-menu-plate-masks",
         "vr.267-piton-close-wall",
+        "vr.393-hand-change-at-wall",
+        "vr.393b-tracking-loss-weld",
         "vr.262-wear-sensor-off",
         "vr.360-headset-off-flat-view",
         "vr.360b-headset-off-mouse-click",

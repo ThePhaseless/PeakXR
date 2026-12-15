@@ -123,6 +123,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.44b-handle-rest", 30f, HandleRestStep());
         yield return Restoring("vr.44d-hammer-spike", 40f, HammerSpikeStep());
         yield return Restoring("vr.267-piton-close-wall", 40f, PitonCloseWallStep());
+        yield return Restoring("vr.393-hand-change-at-wall", 40f, HandChangeAtWallStep());
+        yield return Restoring("vr.393b-tracking-loss-weld", 30f, TrackingLossWeldStep());
         yield return Restoring("vr.44f-spike-second-slot", 40f, SpikeSecondSlotStep());
         yield return Restoring("vr.44e-item-hand-no-hang", 35f, ItemHandNoHangStep());
         yield return Restoring("vr.55-handle-occupied", 30f, HandleOccupiedStep());
@@ -3287,6 +3289,248 @@ internal sealed partial class SelfTestRunner
         && driver != null
         && driver.ArmWeight >= 1f
         && Interact.HandAim.HoldPoseOn(c);
+
+    /// <summary>vr.393's left hand at chest height 0.15 m off the wall face, fingers into it, held there 0.6 s; then,
+    /// once the slot lockout is out, its controller turned 145 degrees about up, which the give follows at once.</summary>
+    IEnumerator WallFacingTurn(Character c, VRRig rig)
+    {
+        var origin = rig.Origin;
+        var into = -Flat(wallFace.normal).normalized;
+        var right = Vector3.Cross(Vector3.up, into);
+        var at = wallFace.point + wallFace.normal * 0.15f - right * 0.15f;
+        at.y = rig.Head.position.y - 0.35f;
+        var up = origin.InverseTransformDirection(Vector3.up);
+        SetHand(true, origin.InverseTransformPoint(at));
+        HoldTurn(true, HandLook(origin.InverseTransformDirection(into), up));
+        yield return Wait(0.6f);
+        yield return SlotSettled();
+        HoldTurn(
+            true,
+            HandLook(
+                origin.InverseTransformDirection(Quaternion.AngleAxis(145f, Vector3.up) * into),
+                up
+            )
+        );
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.393 left hand {Vector3.Distance(c.refs.ragdoll.partDict[BodypartType.Hand_L].Rig.position, at):0.00} m from its spot 0.15 m off the wall, its controller turned 145 deg for the spike's give"
+            )
+        );
+    }
+
+    /// <summary>What vr.393 allows between a settled item's grip and its welded hand's turn, degrees: the weld's slop.</summary>
+    const float HeldGripOffMax = 5f;
+
+    /// <summary>
+    /// <c>vr.393-hand-change-at-wall</c>: at vr.267's wall, an Apple into the right hand, then the ClimbingSpike into the
+    /// left and the RopeShooter into the right, each a hand change the wall may keep off its hand. Every give's weld
+    /// check (<see cref="EquipWeldCheck"/>) judges it: the weld turned the hand by the whole grip mismatch in one write
+    /// when the map refused the move (#393 review), and the hand or item then went tens of m/s.
+    /// </summary>
+    IEnumerator HandChangeAtWallStep()
+    {
+        var c = Character.localCharacter;
+        var spike = FindItemComponent<ClimbingSpikeComponent>();
+        var apple = FindItem(SandboxActions.Items, ThrowItemName);
+        var shooter = FindItem(SandboxActions.Items, "RopeShooter");
+        if (spike == null || apple == null || shooter == null)
+        {
+            stepSkip = "no ClimbingSpike, Apple or RopeShooter item";
+            yield break;
+        }
+        yield return ToWall();
+        if (!wallReady)
+            yield break;
+        EmptyHotbar(c);
+        var driver = AvatarPoseDriver.Of(c);
+        var rig = VRRig.Instance;
+        if (driver != null)
+            driver.ResetWeldMax();
+        foreach (
+            var (item, left) in new[]
+            {
+                (apple, false),
+                (spike.GetComponent<Item>(), true),
+                (shooter, false),
+            }
+        )
+        {
+            // The reviewer's case for the spike (#393): the left hand at the wall face, its fingers into the wall, then its
+            // controller turned 145 degrees away in the frame the spike is given. The hand's body still faces the wall at
+            // the attach, so the spike put on it would have its blade in the wall (the move is refused), and so would
+            // the spike turned to it: the old weld turned the hand by the whole mismatch in one write.
+            if (left && rig != null)
+                yield return WallFacingTurn(c, rig);
+            yield return GiveAndHold(item, left);
+            if (left)
+            {
+                // The left hand goes back to rest, off the wall, turned or not: the RopeShooter's give is the right hand's.
+                FreeTurn(true);
+                HeadFrame(out var head, out var forward, out var right);
+                yield return MoveTrack(true, Rest(head, forward, -right).Position, 0.3f);
+            }
+            if (!stepOk)
+                yield break;
+            yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
+            // An owed turn (the item welded as it lay about the hand, its turn meeting the wall) must run once the hand
+            // is off the wall: kept owed, the game's hold torque fought the locked weld for the hold (#393 review).
+            bool owedAtSettle = driver != null && driver.TurnStillOwed;
+            float turnedBefore = driver != null ? driver.TurnOwedDone : -1f;
+            if (owedAtSettle)
+            {
+                yield return WaitFor(() => driver == null || !driver.TurnStillOwed, OwedTurnWait);
+                // The owed turn's weld is watched as the others are (AvatarPoseDriver.WatchOtherWeld).
+                yield return Wait(EquipWeldWatch);
+            }
+            bool owed = driver != null && driver.TurnStillOwed;
+            // The turn ran only if its weld was made: an owed turn also ends when our joint goes, and with no joint of
+            // ours the grip reads -1 (#393 review).
+            bool turnRan =
+                driver != null && !owed && (!owedAtSettle || driver.TurnOwedDone != turnedBefore);
+            float off = driver != null ? driver.HeldGripOff() : -1f;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.393 {item.name}: a turn owed at the settle {owedAtSettle}, still {owed}{(owedAtSettle && turnRan ? F($" (turned {driver.TurnOwedDone:0} deg)") : "")}; its grip {off:0.0} deg off the hand's turn"
+                )
+            );
+            if (owedAtSettle && !turnRan)
+                Fail(
+                    F(
+                        $"{item.name}: the owed turn to the hand never ran in {OwedTurnWait} s off the wall"
+                    )
+                );
+            // Off our weld is right while the wall keeps the item in the free carry: judged only when a weld is due.
+            else if (off < 0f && (driver == null || !driver.CarriedFree))
+                Fail(F($"{item.name}: not on our weld 0.6 s after its attach, nor carried free"));
+            else if (off < 0f)
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.393 {item.name}: carried free 0.6 s after its attach, its grip not judged"
+                    )
+                );
+            else if (off > HeldGripOffMax)
+                Fail(
+                    F(
+                        $"{item.name}: its grip {off:0.0} deg off the welded hand's turn (limit {HeldGripOffMax} deg)"
+                    )
+                );
+        }
+        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn). The one-write move
+        // and turn guard only against a revert: every path now rides its gap and turns the item, not the hand, so they
+        // read 0 by construction; the old rejoin moved the hand 0.41 m and turned it 79 degrees (#393). The slip of the
+        // welds other than the equip's, each read after the solver's first step on it, is the real measure.
+        if (driver != null)
+        {
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.393 welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'; the other welds' slip at most {driver.OtherWeldPeakSlip:0.00} m/s ('{driver.OtherWeldSlipCaller}')"
+                )
+            );
+            if (driver.WeldMaxGap > EquipWeldGapMax || driver.WeldMaxTurn > EquipWeldTurnMax)
+                Fail(
+                    F(
+                        $"a weld ('{driver.WeldMaxCaller}') moved the hand {driver.WeldMaxGap:0.000} m or turned it {driver.WeldMaxTurn:0.0} deg in one write (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
+                    )
+                );
+            else if (driver.OtherWeldPeakSlip > EquipWeldSlipMax)
+                Fail(
+                    F(
+                        $"a weld ('{driver.OtherWeldSlipCaller}') let the item slip against the hand at {driver.OtherWeldPeakSlip:0.00} m/s (limit {EquipWeldSlipMax} m/s)"
+                    )
+                );
+        }
+    }
+
+    /// <summary>
+    /// <c>vr.393b-tracking-loss-weld</c>: the holding hand out of tracking. An Apple given to the right hand while it is
+    /// untracked for 1 s, then the same Apple carried free at a 1.3 m reach when the hand's tracking goes for 1 s. Our
+    /// weld waits for a tracked hand (AvatarPoseDriver.WeldAllowed), so the game's two-hand weld holds the item meanwhile;
+    /// once the hand is tracked again our single-hand weld must be back and no game joint left on either hand. With the
+    /// swap latched before it was made, a declined swap was never tried again and both hands stayed on the game's
+    /// joints for the hold (#393 review).
+    /// </summary>
+    IEnumerator TrackingLossWeldStep()
+    {
+        var c = Character.localCharacter;
+        var apple = FindItem(SandboxActions.Items, ThrowItemName);
+        var driver = AvatarPoseDriver.Of(c);
+        if (apple == null || driver == null)
+        {
+            stepSkip = "no Apple item or no pose driver";
+            yield break;
+        }
+        OnRestore(() => Script(false).Tracked = true);
+        EmptyHotbar(c);
+        yield return SlotSettled();
+        Script(false).Tracked = false;
+        if (!SandboxActions.GiveItem(apple, false))
+        {
+            SetupFailed(SandboxActions.LastMessage);
+            yield break;
+        }
+        yield return WaitFor(() => Holding(apple), 5f);
+        yield return Wait(TrackingLost);
+        // The case: the game's weld holds the item while the hand is untracked, for ReconcileWeld to swap.
+        if (!driver.GameWeldHolds())
+        {
+            SetupFailed("no game weld on the Apple given to the untracked hand");
+            yield break;
+        }
+        Script(false).Tracked = true;
+        yield return Wait(TrackingBack);
+        JudgeWeldBack("an equip with the hand untracked", driver);
+        if (!stepOk)
+            yield break;
+
+        HeadFrame(out var head, out var forward, out var right);
+        SetHand(false, head + forward * 1.3f + Vector3.down * 0.2f);
+        yield return WaitFor(() => driver.CarriedFree, 3f);
+        if (!driver.CarriedFree)
+        {
+            Fail("harness: the Apple never went into the free carry at a 1.3 m reach");
+            yield break;
+        }
+        Script(false).Tracked = false;
+        yield return Wait(TrackingLost);
+        if (!driver.GameWeldHolds())
+        {
+            SetupFailed(
+                "no game weld after the hand-back from the free carry with the hand untracked"
+            );
+            yield break;
+        }
+        // Back at rest before it is tracked again: tracked out at the reach, the gate let the item go and the rejoin
+        // welded it, and the swap from the game's weld (ReconcileWeld) was never asked.
+        yield return MoveTrack(false, Rest(head, forward, right).Position, 0.3f);
+        Script(false).Tracked = true;
+        yield return Wait(TrackingBack);
+        JudgeWeldBack("the hand-back from the free carry with the hand untracked", driver);
+    }
+
+    /// <summary>Seconds vr.393b keeps the hand untracked (past the 0.5 s equip settle the swap waits for), and lets it
+    /// be tracked again before judging.</summary>
+    const float TrackingLost = 1f;
+    const float TrackingBack = 1.5f;
+
+    void JudgeWeldBack(string what, AvatarPoseDriver driver)
+    {
+        bool ours = driver.OurWeldHolds;
+        bool game = driver.GameWeldHolds();
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.393b {what}: the game's weld while untracked; tracked again, ours {ours}, the game's {game}"
+            )
+        );
+        if (!ours || game)
+            Fail(
+                F(
+                    $"{what}: tracked again for {TrackingBack} s, our weld {ours} and the game's {game}: the hold stayed on the game's two-hand weld"
+                )
+            );
+    }
+
+    /// <summary>How long vr.393 waits for an owed turn once the hand is back off the wall, seconds.</summary>
+    const float OwedTurnWait = 2f;
 
     /// <summary>
     /// vr.267: a held piton set from close to a wall. The hold lays the blade along the aim

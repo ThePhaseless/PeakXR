@@ -51,6 +51,49 @@ public static class GripMath
         Compose(bonePos, boneRot, ip, ir, out itemPos, out itemRot);
     }
 
+    /// <summary>
+    /// Where an item goes so that a hand's grip on it (world pose, read at the item's current pose) lands on the hand as
+    /// it is: the item moves rigidly with its grip. A weld made on that pose leaves its joint nothing to close (#230).
+    /// </summary>
+    public static void OntoHand(
+        Vector3 itemPos,
+        Quaternion itemRot,
+        Vector3 gripPos,
+        Quaternion gripRot,
+        Vector3 handPos,
+        Quaternion handRot,
+        out Vector3 pos,
+        out Quaternion rot
+    )
+    {
+        Inverse(itemPos, itemRot, out var ip, out var ir);
+        Compose(ip, ir, gripPos, gripRot, out var gripInItemPos, out var gripInItemRot);
+        ItemInHand(gripInItemPos, gripInItemRot, handPos, handRot, out pos, out rot);
+    }
+
+    /// <summary>A physics tick at <paramref name="now"/> reads a weld made at <paramref name="weldAt"/>: after the solver's
+    /// first step on it (the weld zeroes the item's velocity and leaves the hand's, so a tick before it reads the hand
+    /// as slip, #393 review) and within <paramref name="watch"/> seconds. <paramref name="skipTicks"/>: 1.5 for a weld
+    /// made after its tick's step (the equip's, from WaitForFixedUpdate), 0.5 for one made before it.</summary>
+    public static bool InWeldWatch(
+        float now,
+        float weldAt,
+        float dt,
+        float watch,
+        float skipTicks = 1.5f
+    ) => now >= weldAt + skipTicks * dt && now <= weldAt + watch + 1e-4f;
+
+    /// <summary>How fast a welded item moves against its hand (m/s): its velocity less the velocity the hand's rigid motion
+    /// gives the item's centre (v + ω × r). A joint closing a gap shows here (the RopeShooter at 145 m/s about a still
+    /// hand, #230); an item swung with its hand reads none however fast the hand goes (#393 review).</summary>
+    public static float WeldSlip(
+        Vector3 itemVel,
+        Vector3 itemPos,
+        Vector3 handVel,
+        Vector3 handSpin,
+        Vector3 handPos
+    ) => (itemVel - handVel - Vector3.Cross(handSpin, itemPos - handPos)).Length();
+
     /// <summary>Reflects a pose across the local YZ plane: right-hand data becomes left-hand data.</summary>
     public static void MirrorX(ref Vector3 pos, ref Quaternion rot)
     {

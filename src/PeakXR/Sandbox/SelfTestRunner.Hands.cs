@@ -2583,6 +2583,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return SlotSettled();
+        var driver = AvatarPoseDriver.Of(Character.localCharacter);
+        int equipWelds = driver != null ? driver.EquipWelds : 0;
         if (
             left is { } hand ? !SandboxActions.GiveItem(item, hand) : !SandboxActions.GiveItem(item)
         )
@@ -2602,7 +2604,55 @@ internal sealed partial class SelfTestRunner
         yield return null;
         if (stepOk)
             spawned.Add(HeldItem().gameObject);
+        // Judged beside the step, which goes on at once: vr.321 turns the hand to aim before the equip attaches.
+        if (stepOk && driver != null)
+            StartCoroutine(EquipWeldCheck(driver, equipWelds, item.name, stepSerial));
     }
+
+    /// <summary>An equip's weld moves and turns the hand's body by no more than float error in one write, so neither the
+    /// locked joint nor the arm closes a gap in one solve: on a hand change a hand turned 145
+    /// degrees off its new grip spun the RopeShooter about it and threw the body (#230), and the ClimbingSpike the
+    /// equip had put short of a wall was pulled 0.38 m onto the hand with jolts of 82-191 m/s² (#393). The equip
+    /// attaches three physics ticks after the give (CharacterItems.cs:600-637).</summary>
+    IEnumerator EquipWeldCheck(AvatarPoseDriver driver, int before, string name, int step)
+    {
+        yield return WaitFor(() => driver == null || driver.EquipWelds != before, 1f);
+        if (driver == null || driver.EquipWelds == before || step != stepSerial)
+            yield break;
+        int welds = driver.EquipWelds;
+        // How fast the item then slips against its hand: a joint closing a gap reads tens of m/s here (#230: the
+        // RopeShooter at 127-473 about a hand at 40-177). The hand's own speed is no measure: catching up with a hand
+        // change's item it read 6-10 m/s with the item carried rigidly (vr.393).
+        yield return Wait(EquipWeldWatch);
+        if (driver == null || driver.EquipWelds != welds || step != stepSerial)
+            yield break;
+        string kind = driver.EquipWeldPicked ? "hand change" : "equip";
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s"
+            )
+        );
+        // The move is logged, not judged: an equip's weld rides its gap and moves no hand (#393).
+        if (driver.EquipWeldTurn > EquipWeldTurnMax || driver.EquipWeldPeakSlip > EquipWeldSlipMax)
+            Fail(
+                F(
+                    $"{name}: the {kind} weld turned the hand's body {driver.EquipWeldTurn:0.0} deg in one write, then the item slipped against the hand at {driver.EquipWeldPeakSlip:0.00} m/s (limits {EquipWeldTurnMax} deg, {EquipWeldSlipMax} m/s)"
+                )
+            );
+    }
+
+    /// <summary>Seconds after an equip's weld its speeds are read over (AvatarPoseDriver.EquipWatch, 0.25 s), with a
+    /// frame to spare.</summary>
+    const float EquipWeldWatch = 0.3f;
+
+    /// <summary>Fastest a just-welded item may slip against its hand, m/s: the weld's anchor rides at most 0.6 m/s
+    /// (Core AnchorRideOut.Step a tick), a joint closing a gap read 127-473 (#230).</summary>
+    const float EquipWeldSlipMax = 2f;
+
+    /// <summary>What a weld may move (vr.393, every weld of the step) and turn (every give's equip weld) the hand's body in
+    /// one write: float error only.</summary>
+    const float EquipWeldGapMax = 0.01f;
+    const float EquipWeldTurnMax = 1f;
 
     /// <summary>
     /// Waits out the game's own pickup lockout (0.25 s after an equip, Item.cs:580), which

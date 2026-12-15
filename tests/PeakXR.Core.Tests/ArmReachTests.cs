@@ -496,9 +496,24 @@ public class ArmReachTests
             ride.Next(current, new Vector3(0.9f, 0f, 0f), true, RideScale, PhysicsTick)
         );
         Assert.True(ride.Easing);
-        TestUtil.Near(
-            new Vector3(MathF.Sqrt(0.02f), 0f, 0f),
-            ride.Next(current, new Vector3(0.1f, 0.1f, 0f), true, RideScale, PhysicsTick)
+        // Back in along the way it went, one skin of world a tick: in one step, the anchor closed a 0.24 m gap
+        // between hand and item through the joint and threw the body (#393).
+        var shorter = new Vector3(0.1f, 0.1f, 0f);
+        int ticks = 0;
+        while (
+            Vector3.Distance(current, new Vector3(MathF.Sqrt(0.02f), 0f, 0f)) > 1e-5f && ticks < 100
+        )
+        {
+            var next = ride.Next(current, shorter, true, RideScale, PhysicsTick);
+            Assert.True(WorldStep(current, next) <= AnchorRideOut.Step + 1e-6f, $"tick {ticks}");
+            Assert.Equal(0f, next.Y);
+            current = next;
+            ticks++;
+        }
+        TestUtil.Near(new Vector3(MathF.Sqrt(0.02f), 0f, 0f), current);
+        Assert.Equal(
+            (int)MathF.Ceiling((0.3f - MathF.Sqrt(0.02f)) * RideScale / AnchorRideOut.Step),
+            ticks
         );
         Assert.True(ride.Easing);
         TestUtil.Near(
@@ -658,6 +673,25 @@ public class ArmReachTests
         ride.Begin();
         ride.Rejoined(false, 0.1f, 0.1f);
         Assert.True(ride.Easing);
+    }
+
+    [Fact]
+    public void AnchorRideOut_ARejoinThatRodeItsGap_KeepsEasing()
+    {
+        // #393: a rejoin welds the item where it lies off the hand; going straight to the shift pulled a 0.41 m gap closed
+        // in one solve. Ridden by no more than a step, it goes straight there as before.
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(heldBack: false, itemGap: 0.002f, rejoin: 0.1f, ridden: 0.41f);
+        Assert.True(ride.Easing);
+        var current = new Vector3(0.41f / RideScale, 0f, 0f);
+        var next = ride.Next(current, Out, false, RideScale, PhysicsTick);
+        Assert.True(WorldStep(current, next) <= AnchorRideOut.Step + 1e-6f);
+
+        ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(heldBack: false, itemGap: 0.002f, rejoin: 0.1f, ridden: AnchorRideOut.Step);
+        Assert.False(ride.Easing);
     }
 
     // #289, b56: a stance step unbends the leaning spine and the ragdoll torso trails it, so the real shoulder stands

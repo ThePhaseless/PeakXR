@@ -21,6 +21,137 @@ public class GripMathTests
     }
 
     [Fact]
+    public void OntoHand_PutsTheGripOnTheHandAndCarriesTheItemRigidly()
+    {
+        // An item at some pose, a hand bone's grip on it 0.3 m and 145 degrees away from the hand body (#230).
+        var itemPos = new Vector3(0.2f, 1.1f, 0.4f);
+        var itemRot = UnityQuat.Euler(15, -70, 5);
+        var gripPos = new Vector3(-0.1f, 1.2f, 0.55f);
+        var gripRot = UnityQuat.Euler(-30, 100, 40);
+        var handPos = new Vector3(-0.25f, 1.05f, 0.3f);
+        var handRot = UnityQuat.Euler(10, -45, -95);
+
+        GripMath.OntoHand(
+            itemPos,
+            itemRot,
+            gripPos,
+            gripRot,
+            handPos,
+            handRot,
+            out var pos,
+            out var rot
+        );
+
+        // The grip, read from the moved item as from the old one, is the hand body's pose.
+        GripMath.Inverse(itemPos, itemRot, out var ip, out var ir);
+        GripMath.Compose(ip, ir, gripPos, gripRot, out var gripInItemPos, out var gripInItemRot);
+        GripMath.Compose(
+            pos,
+            rot,
+            gripInItemPos,
+            gripInItemRot,
+            out var movedGripPos,
+            out var movedGripRot
+        );
+        TestUtil.Near(handPos, movedGripPos);
+        TestUtil.SameRotation(handRot, movedGripRot, 0.05f);
+    }
+
+    [Fact]
+    public void OntoHand_LeavesAnItemWhoseGripIsOnTheHand()
+    {
+        var itemPos = new Vector3(0.2f, 1.1f, 0.4f);
+        var itemRot = UnityQuat.Euler(15, -70, 5);
+        var gripPos = new Vector3(-0.1f, 1.2f, 0.55f);
+        var gripRot = UnityQuat.Euler(-30, 100, 40);
+
+        GripMath.OntoHand(
+            itemPos,
+            itemRot,
+            gripPos,
+            gripRot,
+            gripPos,
+            gripRot,
+            out var pos,
+            out var rot
+        );
+
+        TestUtil.Near(itemPos, pos);
+        TestUtil.SameRotation(itemRot, rot, 0.05f);
+    }
+
+    [Fact]
+    public void WeldWatch_SkipsTheTickBeforeTheSolverAndEndsAfterTheWatch()
+    {
+        // #393 review: the weld zeroes the item's velocity and leaves the hand's, so the first tick after it reads the hand
+        // as slip; only ticks after a physics step count.
+        const float dt = 1f / 60f;
+        const float at = 10f;
+        Assert.False(GripMath.InWeldWatch(at, at, dt, 0.25f));
+        Assert.False(GripMath.InWeldWatch(at + dt, at, dt, 0.25f));
+        Assert.True(GripMath.InWeldWatch(at + 2f * dt, at, dt, 0.25f));
+        Assert.True(GripMath.InWeldWatch(at + 0.25f, at, dt, 0.25f));
+        Assert.False(GripMath.InWeldWatch(at + 0.25f + dt, at, dt, 0.25f));
+        Assert.False(GripMath.InWeldWatch(at, float.NegativeInfinity, dt, 0.25f));
+    }
+
+    [Fact]
+    public void WeldWatch_AWeldMadeBeforeItsStepCountsTheNextTick()
+    {
+        // #393 review: an owed turn's weld is made in a tick before that tick's physics step, so the next tick already
+        // reads the solved joint; skipping 1.5 ticks lost it.
+        const float dt = 1f / 60f;
+        const float at = 10f;
+        Assert.False(GripMath.InWeldWatch(at, at, dt, 0.25f, 0.5f));
+        Assert.True(GripMath.InWeldWatch(at + dt, at, dt, 0.25f, 0.5f));
+    }
+
+    [Fact]
+    public void WeldSlip_IsZeroForAnItemCarriedRigidlyByItsHand()
+    {
+        // A hand swinging round at 10 m/s with its item (#393 review: a catch-up after a hand change reads fast but
+        // slips nothing).
+        var handPos = new Vector3(0.2f, 1.2f, 0.3f);
+        var handVel = new Vector3(3f, -1f, 9f);
+        var handSpin = new Vector3(0f, 12f, -4f);
+        var itemPos = new Vector3(0.5f, 1.1f, 0.7f);
+        var itemVel = handVel + Vector3.Cross(handSpin, itemPos - handPos);
+        Assert.Equal(0f, GripMath.WeldSlip(itemVel, itemPos, handVel, handSpin, handPos), 4);
+    }
+
+    [Fact]
+    public void WeldSlip_IsTheItemsSpeedAgainstTheHand()
+    {
+        // The RopeShooter spun about a still hand at 145 m/s while its joint closed a 145 degree gap (#230).
+        var handPos = new Vector3(0f, 1f, 0f);
+        var itemPos = new Vector3(0.3f, 1f, 0f);
+        Assert.Equal(
+            145f,
+            GripMath.WeldSlip(
+                new Vector3(0f, 0f, 145f),
+                itemPos,
+                Vector3.Zero,
+                Vector3.Zero,
+                handPos
+            ),
+            3
+        );
+        // The same slip with the hand moving under it.
+        var handVel = new Vector3(1f, 2f, 3f);
+        Assert.Equal(
+            145f,
+            GripMath.WeldSlip(
+                handVel + new Vector3(0f, 0f, 145f),
+                itemPos,
+                handVel,
+                Vector3.Zero,
+                handPos
+            ),
+            3
+        );
+    }
+
+    [Fact]
     public void Compose_AppliesParentThenChild()
     {
         GripMath.Compose(
