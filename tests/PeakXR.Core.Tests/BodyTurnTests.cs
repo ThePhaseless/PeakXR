@@ -543,16 +543,23 @@ public class BodyTurnTests
         Assert.Equal(turn.Heading - side * 25f, turn.Hips, 0.5f);
     }
 
+    // How far the chest trails the look and the twist peak at WaistRate 240 (61.3/90, 29.7/90, 17.8/90, 10.9/62.3), with
+    // 3 degrees to spare. At 120 the chest trailed 40 in 0.6 s and 53 in 0.45 s.
     [Theory]
-    [InlineData(0.3f)]
-    [InlineData(0.45f)]
-    [InlineData(0.6f)]
-    [InlineData(1f)]
-    public void AFastHalfTurn_LeavesTheChestUnderTheHead(float seconds)
+    [InlineData(0.3f, 64f, BodyTurn.TwistMax)]
+    [InlineData(0.45f, 33f, BodyTurn.TwistMax)]
+    [InlineData(0.6f, 21f, BodyTurn.TwistMax)]
+    [InlineData(1f, 14f, 65f)]
+    public void AFastHalfTurn_LeavesTheChestUnderTheHead(
+        float seconds,
+        float mostBehind,
+        float mostTwist
+    )
     {
         // vr.655 (#199): the hips stepped at 120 degrees a second, 131 behind the head, and held the chest, which leads
         // them by 90 at most, 36 behind the hands. The hand then went round the outside of the shoulder, and the forearm
-        // reached the head. A waist gives about 60 in a hurry; past that the feet come along.
+        // reached the head. A waist gives about 60 in a hurry; past that the feet come along, at most WaistRate: at the
+        // chest's own 540 a step turned the legs 8.7 degrees and lifted a foot 0.013-0.025 m (vr.45b, #384).
         var turn = Rest();
         var trace = new Trace();
         float behind = 0f;
@@ -562,11 +569,9 @@ public class BodyTurnTests
             Step(turn, look, Dt, trace);
             behind = MathF.Max(behind, MathF.Abs(Delta(turn.Heading, look)));
         }
-        float peak = 1.5f * 180f / seconds;
-        // Its own follow's lag alone, up to its top rate.
-        if (peak < BodyTurn.TorsoRate)
-            Assert.InRange(behind, 0f, peak * BodyTurn.AxisTau + 5f);
-        Assert.InRange(trace.MaxTwist, 0f, BodyTurn.WaistMax + 1e-3f);
+        Assert.InRange(behind, 0f, mostBehind);
+        Assert.InRange(trace.MaxHipsStep, 0f, BodyTurn.WaistRate * Dt + 1e-3f);
+        Assert.InRange(trace.MaxTwist, 0f, mostTwist + 1e-3f);
         Assert.InRange(MathF.Abs(Delta(turn.Heading, 180f)), 0f, 6f);
         Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistLimit + 1f);
     }

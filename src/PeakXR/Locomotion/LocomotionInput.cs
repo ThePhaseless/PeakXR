@@ -1090,21 +1090,51 @@ internal static class LocomotionInput
 
     private static readonly RaycastHit[] groundHits = new RaycastHit[4];
 
-    /// <summary>Times a loose body that cannot carry the feet was seen moving under them (<see cref="HoldGate.Carries"/>):
-    /// the self-test's proof that a dropped item came under the foot.</summary>
+    /// <summary>Frames (the check runs from CharacterInput.Sample) on which a loose body that cannot carry the feet was
+    /// seen moving under the ground point or a foot (<see cref="HoldGate.Carries"/>): the self-test's proof that a dropped item came under the foot.</summary>
     internal static int LooseUnderfoot { get; private set; }
 
     /// <summary>The body stands on ground steeper than it can stand on (it slides, CharacterMovement's max angle) or on
     /// a moving body that carries it (<see cref="HoldGate.Carries"/>): the game moves it, not PeakXR. A dropped item
-    /// rolling under the foot counted too, and let the view go (#382).</summary>
+    /// rolling under the foot counted too, and let the view go (#382). It looks under the game's ground point and under
+    /// each foot: the ground point is the step's highest contact (CharacterMovement.cs:724-752) and jumps between the
+    /// feet, so an item under the other foot went unseen (vr.321, 1 drop in 6).</summary>
     private static bool OnMovingOrSteepGround(Character c)
     {
         var d = c.data;
         var gate = AvatarPoseDriver.GateInputs(c);
         if (!(gate.SlopeDeg < gate.MaxSlopeDeg))
             return true;
+        bool loose = false;
+        var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
+        bool moving =
+            MovingUnder(d.groundPos, ref loose)
+            || MovingUnderFoot(parts, BodypartType.Foot_L, d.groundPos.y, ref loose)
+            || MovingUnderFoot(parts, BodypartType.Foot_R, d.groundPos.y, ref loose);
+        if (loose)
+            LooseUnderfoot++;
+        return moving;
+    }
+
+    private static bool MovingUnderFoot(
+        System.Collections.Generic.Dictionary<BodypartType, Bodypart> parts,
+        BodypartType foot,
+        float groundY,
+        ref bool loose
+    )
+    {
+        if (parts == null || !parts.TryGetValue(foot, out var part) || part == null)
+            return false;
+        var at = part.transform.position;
+        return MovingUnder(new Vector3(at.x, groundY, at.z), ref loose);
+    }
+
+    /// <summary>A body moving under <paramref name="ground"/> that carries the feet; <paramref name="loose"/> notes one
+    /// that cannot.</summary>
+    private static bool MovingUnder(Vector3 ground, ref bool loose)
+    {
         int n = Physics.RaycastNonAlloc(
-            d.groundPos + Vector3.up * 0.2f,
+            ground + Vector3.up * 0.2f,
             Vector3.down,
             groundHits,
             0.5f,
@@ -1121,7 +1151,7 @@ internal static class LocomotionInput
                 continue;
             if (HoldGate.Carries(body.mass, body.isKinematic))
                 return true;
-            LooseUnderfoot++;
+            loose = true;
         }
         return false;
     }

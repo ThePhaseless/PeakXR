@@ -132,6 +132,17 @@ public sealed class BodyHold
     /// it behind the turn arms the hold.</summary>
     public float SwingSpeed = 30f;
 
+    /// <summary>The game's head height moving faster than this (m/s) is a crouch or a stand-up under way. Its pose throws
+    /// the body level, 0.05 m over 0.3 s, with nothing bent: the crouch's target sits under the eyes where no bend
+    /// reaches, so before it was held the view rode that slip, 0.007-0.018 m a frame (vr.40, #380). Standing sway moves
+    /// its sampled target within 1.089-1.096 m.</summary>
+    public float CrouchSpeed = 0.3f;
+
+    /// <summary>How long (s) the head height's speed is averaged over before <see cref="CrouchSpeed"/> reads it. A crouch
+    /// moves it 0.24 m over 0.4-0.5 s and so passes in 3-4 steps; a jolt's dip and return does not: vr.318's one-frame
+    /// reach dipped it 0.015 m, 0.75 m/s for a step, and armed the hold through the reach the step looks for.</summary>
+    public float CrouchSeconds = 0.1f;
+
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
     /// when the heading kept to the look), against 15.6-16.7 for a knockback (vr.304). Past it the hold lets go, turn or
     /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 raw (vr.311),
@@ -157,6 +168,13 @@ public sealed class BodyHold
 
     /// <summary>Seconds the bend was a held twist's alone since the head last leaned on its own.</summary>
     float _twistAlone;
+    bool _crouched;
+    float _sinceCrouch = Never;
+    float _lastRawCrouch;
+
+    /// <summary>A crouch or a stand-up is under way (<see cref="CrouchSpeed"/>), for the trace and the tests.</summary>
+    public bool Crouching => _crouched;
+    float _crouchRate;
     float _spent;
 
     /// <summary>Corrective velocity (m/s) this lean or turn has spent of <see cref="Budget"/>, for the trace.</summary>
@@ -179,10 +197,13 @@ public sealed class BodyHold
     }
 
     /// <summary>A physics step on which the caller applied no push (a stale pose, no rig, no mass): the next update
-    /// neither subtracts a push that never acted nor reads the gap as a jolt.</summary>
+    /// neither subtracts a push that never acted nor reads the gap as a jolt, nor an old crouch as one under way.</summary>
     public void Skip()
     {
         _haveVelocity = false;
+        _crouchRate = 0f;
+        _lastRawCrouch = 0f;
+        _crouched = false;
         _lastPush = Vector2.Zero;
         _lastIntegralPush = Vector2.Zero;
     }
@@ -233,6 +254,10 @@ public sealed class BodyHold
     /// <see cref="Cooldown"/>, and a coasting body takes the anchor along.</param>
     /// <param name="twistOnly">The bend is only a held chest twist's (<see cref="BodyLean.TwistBack"/>), which lasts as
     /// long as the stand does: a lean that starts on top of it is a lean of its own.</param>
+    /// <param name="crouchRate">How fast the game moves the head's standing height (m/s, CharacterData.targetHeadHeight):
+    /// past <see cref="CrouchSpeed"/> (averaged over <see cref="CrouchSeconds"/>, and not while the bend moves fast) a crouch or a
+    /// stand-up is under way, the player's own move, held as a lean is, its jolts under <see cref="SwingKickAccel"/> its
+    /// own. NaN is no reading (steps the caller did not see): the average starts again.</param>
     public Vector2 Update(
         Vector2 centre,
         Vector2 velocity,
@@ -244,7 +269,8 @@ public sealed class BodyHold
         bool twistOnly = false,
         Vector2 arms = default,
         bool walking = false,
-        float handSpeed = 0f
+        float handSpeed = 0f,
+        float crouchRate = 0f
     )
     {
         AnchorOffset = Holding ? Vector2.Distance(centre, Anchor) : 0f;
@@ -274,6 +300,30 @@ public sealed class BodyHold
             _sinceBend = 0f;
         else if (_sinceBend < Never)
             _sinceBend += dt;
+        // A gap (no reading) starts the average again: an old crouch is no crouch now.
+        _crouchRate = float.IsFinite(crouchRate)
+            ? _crouchRate + (crouchRate - _crouchRate) * MathF.Min(1f, dt / CrouchSeconds)
+            : 0f;
+        // The lean bends the animated spine and lowers the head height with it (1.114 m upright, 0.956 m at 40-45
+        // degrees): 0.3 m/s of it takes a bend changing at about 42 deg/s, past BendRateQuiet, so a head height moving
+        // while the bend moves fast is the lean's own. A held bend (a twist, a small lean) is still a crouch's start.
+        bool crouching = _sinceBend >= BendSettleSeconds && MathF.Abs(_crouchRate) > CrouchSpeed;
+        // The crouch's jolt is its own, as a turn's is: 3.2-3.9 m/s^2 in vr.40, over ExternalAccel, from the second step
+        // its raw rate shows one way (before the average does) to BendSettleSeconds after. A jolt's one-step dip (vr.318's
+        // reach, 0.75 m/s and back) opens no window, and a knockback (15.6-16.7, vr.304) still reads as one.
+        float headRate = float.IsFinite(crouchRate) ? crouchRate : 0f;
+        bool rawCrouch =
+            MathF.Abs(headRate) > CrouchSpeed
+            && MathF.Abs(_lastRawCrouch) > CrouchSpeed
+            && MathF.Sign(headRate) == MathF.Sign(_lastRawCrouch);
+        _lastRawCrouch = headRate;
+        if (crouching || rawCrouch)
+            _sinceCrouch = 0f;
+        else if (_sinceCrouch < Never)
+            _sinceCrouch += dt;
+        // A crouch starting is a move of its own: a held lean or twist before it may have spent the budget.
+        bool freshCrouch = crouching && !_crouched;
+        _crouched = crouching;
         bool swinging = MathF.Abs(lookRate) > SwingSpeed;
         bool freshSwing = swinging && _sinceSwing >= BendSettleSeconds;
         if (swinging)
@@ -316,9 +366,10 @@ public sealed class BodyHold
         else if (_sinceArmSwing < Never)
             _sinceArmSwing += dt;
         bool ownArms = MathF.Min(_sinceArms, _sinceArmSwing) < BendSettleSeconds;
+        bool ownCrouch = _sinceCrouch < BendSettleSeconds;
         bool kicked =
             _sinceBend >= BendSettleSeconds
-            && jolt > (turning || ownArms ? SwingKickAccel : ExternalAccel);
+            && jolt > (turning || ownArms || ownCrouch ? SwingKickAccel : ExternalAccel);
         _lastVelocity = velocity;
         _haveVelocity = true;
         if (!free || kicked)
@@ -331,17 +382,17 @@ public sealed class BodyHold
 
         if (_sinceBlocked < Cooldown && !(free && _walked && _sinceArms < BendSettleSeconds))
             _sinceLean = Never;
-        else if (leaning || swinging || pressed > QuietAccel)
+        else if (leaning || crouching || swinging || pressed > QuietAccel)
         {
             if (_sinceLean == Never)
                 _spent = 0f;
             // Under a held twist the bend never ends, so the stand spent the budget of the lean on top of it, and that
             // lean's creep carried the body 0.045 m (vr.45, #356).
-            if (freshLean)
+            if (freshLean || freshCrouch)
                 GaveUp = false;
             // Snaps a second apart keep one episode alive, and each turn's creep spends about 5 of the budget
             // (vr.311); a give-up holds through later turns of the episode.
-            if ((freshSwing || freshLean) && !GaveUp)
+            if ((freshSwing || freshLean || freshCrouch) && !GaveUp)
             {
                 // A faded push let the creep settle the body off the anchor on purpose: the turn holds it from where it is
                 // (vr.310: 0.117 m off, read as a give-up on the old anchor, #299).

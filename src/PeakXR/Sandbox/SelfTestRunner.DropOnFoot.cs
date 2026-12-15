@@ -69,10 +69,10 @@ internal sealed partial class SelfTestRunner
                     yield break;
                 }
                 var over =
-                    rig.Origin.InverseTransformPoint(c.data.groundPos)
+                    rig.Origin.InverseTransformPoint(FeetMid(c))
                     + Vector3.up * RealScale.Real(1f)
                     + level * new Vector3(left ? -0.1f : 0.1f, 0f, 0.3f);
-                void Aim() => AimHand(rig, left, c.data.groundPos);
+                void Aim() => AimHand(rig, left, FeetMid(c));
                 yield return Sampled(MoveTrack(left, over, 0.4f), Aim);
                 yield return Sampled(Wait(0.6f), Aim);
                 int under0 = LocomotionInput.LooseUnderfoot;
@@ -102,7 +102,7 @@ internal sealed partial class SelfTestRunner
                         // Driven, not thrown: its friction stopped a 2 m/s roll 0.14-0.17 m short of the spot.
                         var v = Flat(rig.Origin.rotation * way) * FootRollSpeed;
                         rolled.linearVelocity = new Vector3(v.x, rolled.linearVelocity.y, v.z);
-                        var at = rolled.worldCenterOfMass - c.data.groundPos;
+                        var at = rolled.worldCenterOfMass - FeetMid(c);
                         if (LevelOf(at) < nearest)
                         {
                             nearest = LevelOf(at);
@@ -111,7 +111,8 @@ internal sealed partial class SelfTestRunner
                             );
                         }
                     }
-                    yield return Sampled(Wait(0.4f), Follow);
+                    // 1.05 m from 0.5 m on one side: the ground contacts the check reads lie up to 0.34 m off the feet's middle.
+                    yield return Sampled(Wait(0.7f), Follow);
                     if (LocomotionInput.LooseUnderfoot > under0 || let > 0)
                         break;
                 }
@@ -158,19 +159,33 @@ internal sealed partial class SelfTestRunner
         var near = NearestGround(item => item.itemID == kind.itemID);
         if (near == null || near.rig == null)
             yield break;
+        float from = Time.time;
         var along = Flat(VRRig.Instance.Origin.rotation * way);
-        near.rig.position = c.data.groundPos - along * 0.7f + Vector3.up * 0.2f;
+        // By its mass centre, as RollUnderFeet: placed by its origin (the grip's end) the 0.5 m item could lie across
+        // a foot, its pass ran on into the rolls and ended in one, and the rolled item hit the foot (22-41 m/s^2).
+        near.rig.transform.position +=
+            FeetMid(c) - along * 0.7f + Vector3.up * 0.3f - near.rig.worldCenterOfMass;
+        Physics.SyncTransforms();
         near.rig.linearVelocity = near.rig.angularVelocity = Vector3.zero;
         yield return Wait(0.1f);
         yield return WaitFor(() => near == null || !AvatarPoseDriver.DropPassing(near), 2f);
         if (near == null)
             yield break;
+        int pairs = 0;
         foreach (var mine in near.GetComponentsInChildren<Collider>())
         foreach (var part in c.GetComponentsInChildren<Collider>())
+        {
             Physics.IgnoreCollision(mine, part, true);
+            pairs++;
+        }
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.321 off the body: {near.GetInstanceID()} at {near.rig.worldCenterOfMass - FeetMid(c)} from the feet, its pass on {AvatarPoseDriver.DropPassing(near)} after {Time.time - from:0.00} s, {pairs} pairs ignored"
+            )
+        );
     }
 
-    /// <summary>Sends the nearest dropped <paramref name="kind"/> across the ground point under the feet, from 0.3 m to
+    /// <summary>Sends the nearest dropped <paramref name="kind"/> across the ground point under the feet, from 0.5 m to
     /// their side along <paramref name="way"/> (tracking space, level) at <see cref="FootRollSpeed"/>, by its mass centre (its
     /// origin is the grip's end) and on its flattest side.</summary>
     static Rigidbody RollUnderFeet(Character c, Item kind, Vector3 way)
@@ -203,14 +218,41 @@ internal sealed partial class SelfTestRunner
         Physics.SyncTransforms();
         var along = Flat(VRRig.Instance.Origin.rotation * way);
         body.position +=
-            c.data.groundPos
-            - along * 0.3f
+            FeetMid(c)
+            - along * 0.5f
             + Vector3.up * (0.5f * least + 0.01f)
             - near.rig.worldCenterOfMass;
         Physics.SyncTransforms();
         near.rig.linearVelocity = along * FootRollSpeed;
         near.rig.angularVelocity = Vector3.zero;
+        int kept = 0;
+        int all = 0;
+        foreach (var mine in colliders)
+        foreach (var part in c.GetComponentsInChildren<Collider>())
+        {
+            all++;
+            if (Physics.GetIgnoreCollision(mine, part))
+                kept++;
+        }
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.321 roll: {near.GetInstanceID()}, its pass on {AvatarPoseDriver.DropPassing(near)}, {kept} of {all} body pairs ignored"
+            )
+        );
         return near.rig;
+    }
+
+    /// <summary>The ground point midway between the feet. CharacterData.groundPos is the highest of the step's ground
+    /// contacts (CharacterMovement.cs:724-752): on the level stand it jumped between contacts 0.34 m to one side of the
+    /// body's centre and 0.28 m to the other from one physics step to the next, and a placement measured from it with it.</summary>
+    static Vector3 FeetMid(Character c)
+    {
+        var l = CameraPatches.GetBodypart?.Invoke(c, BodypartType.Foot_L);
+        var r = CameraPatches.GetBodypart?.Invoke(c, BodypartType.Foot_R);
+        if (l == null || r == null)
+            return c.data.groundPos;
+        var mid = (l.transform.position + r.transform.position) * 0.5f;
+        return new Vector3(mid.x, c.data.groundPos.y, mid.z);
     }
 
     /// <summary>How high solid <paramref name="colliders"/> stand together (m).</summary>
