@@ -3377,6 +3377,7 @@ internal sealed partial class SelfTestRunner
                 SetHand(false, Rest(head, forward, right).Position);
                 yield return Wait(0.3f);
             }
+            int weldsBefore = driver != null ? driver.EquipWelds : 0;
             yield return GiveAndHold(item, left);
             // The holding hand goes to the chest, aimed up and back over the shoulder as vr.267 holds the spike clear,
             // so the item turned to it clears the wall: at the step's usual rest, 0.4 m ahead of the eyes, the controller
@@ -3399,6 +3400,8 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
+            if (!JudgeShooterRefused(driver, item, shooter, weldsBefore))
+                yield break;
             // An owed turn (the item welded as it lay about the hand, its turn meeting the wall) must run once the hand
             // is off the wall: kept owed, the game's hold torque fought the locked weld for the hold (#393 review).
             bool owedAtSettle = driver != null && driver.TurnStillOwed;
@@ -3453,6 +3456,38 @@ internal sealed partial class SelfTestRunner
         }
         // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn).
         JudgeStepWelds("vr.393", driver);
+    }
+
+    /// <summary>vr.393's RopeShooter case: its give is a hand change whose move onto the right hand's body the place check
+    /// refuses (<see cref="AvatarPoseDriver.EquipWeldPlaceRefused"/>), since that place lies in the wall. A pick put there
+    /// unchecked was pushed out through the hand (9ba557f1). Logged for every give; false ends the step.</summary>
+    bool JudgeShooterRefused(AvatarPoseDriver driver, Item item, Item shooter, int weldsBefore)
+    {
+        if (driver == null)
+            return true;
+        // Read only off this give's own weld: the spike's before it is a refused hand change too.
+        bool welded = driver.EquipWelds != weldsBefore;
+        bool picked = welded && driver.EquipWeldPicked;
+        bool refused = welded && driver.EquipWeldPlaceRefused;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.393 {item.name} attach: our equip weld {welded}, a hand change {picked}, its move onto the hand refused by the place check {refused}"
+            )
+        );
+        if (!ReferenceEquals(item, shooter) || refused)
+            return true;
+        if (!picked)
+            SetupFailed(
+                F(
+                    $"the RopeShooter's give was no hand change on our equip weld (welded {welded}): the case never came"
+                )
+            );
+        else
+            // A staging miss (the place open at the wall) reads as the regression does: judged, never skipped.
+            Fail(
+                "the RopeShooter's hand change was put onto the hand's body: the place check did not refuse it at the wall"
+            );
+        return false;
     }
 
     /// <summary>Every weld since <see cref="AvatarPoseDriver.ResetWeldMax"/>, whoever made it (equip, rejoin, retry, a grip
