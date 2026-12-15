@@ -3425,9 +3425,12 @@ internal sealed partial class SelfTestRunner
                     );
                     yield return ReleaseHeld();
                     // The give was a hand change because the spike before it was in the left hand. With nothing held the
-                    // right hand is the last one, so the next give would be no hand change and never reach the case
-                    // (blind review of 57f967d6): the equip places it for the left hand again, as vr.509c stages it.
-                    LocalHold.ItemInLeftHand = true;
+                    // next give would be no hand change and never reach the case (blind review of 57f967d6), and setting
+                    // the hand flag is not enough: the item's arrival picks its hand again (g41k-miss-097). The Apple goes
+                    // into the left hand first, so the RopeShooter is taken over from it as it was from the spike.
+                    yield return GiveAndHold(apple, true);
+                    if (!stepOk)
+                        yield break;
                     continue;
                 }
                 bool shooterOk = JudgeShooterCase(seen);
