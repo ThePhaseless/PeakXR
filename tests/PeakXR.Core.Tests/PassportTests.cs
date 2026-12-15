@@ -633,6 +633,95 @@ public class BookPoseHeldTests
         }
     }
 
+    /// <summary>The page's centre turned aside of the eye-to-hand line, flat, degrees.</summary>
+    static float TurnAside(Vector3 hand, Vector3 pos) =>
+        MathF.Abs(MathF.Atan2(hand.X, hand.Z) - MathF.Atan2(pos.X, pos.Z)) * 180f / MathF.PI;
+
+    /// <summary>Hand bones pulled in nearer than even the smallest page needs (about 0.28 m out): the controller
+    /// 0.12-0.25 m in front of the eyes, under the chin (vr.587) and nearer.</summary>
+    public static TheoryData<bool, float, float, float> NearPoses()
+    {
+        var data = new TheoryData<bool, float, float, float>();
+        foreach (bool left in new[] { false, true })
+        {
+            float side = left ? -1f : 1f;
+            data.Add(left, 0f, -0.08f, 0.09f);
+            data.Add(left, side * 0.03f, -0.1f, 0.12f);
+            data.Add(left, side * 0.05f, -0.12f, 0.15f);
+            data.Add(left, side * 0.07f, -0.12f, 0.12f);
+            data.Add(left, 0f, -0.17f, 0.12f);
+        }
+        return data;
+    }
+
+    /// <summary>Turned clear of the glove by the glove's angle off the eye (#377), a book pulled in close swung 60-110
+    /// degrees aside, where no headset shows it. A hand nearer than the smallest page has left its edge, so the page
+    /// turns no further aside than it does read at the natural hold.</summary>
+    [Theory]
+    [MemberData(nameof(NearPoses))]
+    public void Edge_AHandPulledInClose_TurnsThePageNoFurtherAsideThanTheNaturalHold(
+        bool left,
+        float x,
+        float y,
+        float z
+    )
+    {
+        NaturalHold(left, out _, out var natural, out _);
+        foreach (var half in new[] { Half, new Vector2(0.225f, 0.225f * 9f / 16f) })
+        {
+            var hand = new Vector3(x, y, z);
+            var pos = Posed(hand, out var rot, out float scale);
+            var read = Posed(natural, out _, out _);
+            Assert.Equal(BookPose.MinOpenScale, scale, 5);
+            TestUtil.Near(Vector3.Normalize(pos), UnityQuat.Rotate(rot, Vector3.UnitZ), 1e-4f);
+            Assert.True(
+                TurnAside(hand, pos) <= TurnAside(natural, read) + 1f,
+                $"{TurnAside(hand, pos)} degrees aside at {hand}, {TurnAside(natural, read)} at the natural hold"
+            );
+
+            Vector3 Posed(Vector3 bone, out Quaternion rot, out float scale)
+            {
+                BookPose.ComputeHeld(
+                    bone,
+                    Head,
+                    HeadForward,
+                    left,
+                    BookHold.Edge,
+                    half,
+                    0f,
+                    out var at,
+                    out rot,
+                    out scale
+                );
+                return at;
+            }
+        }
+    }
+
+    [Fact]
+    public void Edge_AHandPulledIn_NeverSwingsThePageFurtherAside()
+    {
+        // Along each line from the eyes, the hand drawn in from where the page first is at its smallest to the chin: the
+        // page turns aside no further (the glove counts as on the page's edge, which the hand has left).
+        foreach (bool left in new[] { false, true })
+        foreach (var dir in new[] { new Vector3(0f, -0.3f, 1f), new Vector3(0.3f, -0.4f, 1f) })
+        {
+            var ray = Vector3.Normalize(left ? dir with { X = -dir.X } : dir);
+            float last = float.MaxValue;
+            for (float reach = 0.5f; reach >= 0.1f; reach -= 0.005f)
+            {
+                var hand = ray * reach;
+                var pos = Held(hand, left, BookHold.Edge, out _, out float scale);
+                if (scale > BookPose.MinOpenScale + 1e-4f)
+                    continue;
+                float turn = TurnAside(hand, pos);
+                Assert.True(turn <= last + 0.1f, $"{turn} after {last} degrees at reach {reach}");
+                last = turn;
+            }
+            Assert.True(last < float.MaxValue);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

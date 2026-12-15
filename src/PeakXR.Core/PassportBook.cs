@@ -255,9 +255,15 @@ public static class BookPose
         // The glove is far thicker than the gap and nearer the eye than the rim, so it hid the page's end. A wider gap
         // would shrink the page (OpenScale); turned further about the eye it keeps its size, the edge on the glove's
         // outline. A hand almost straight below the eyes counts as half its reach ahead, or the page would swing round.
+        // A hand nearer than the smallest page needs has left the edge: the glove counts as on the edge, or a book pulled
+        // in to the chin swung 60-110 degrees aside, out of view.
         if (wrist > 0f)
         {
-            float ahead = MathF.Max(new Vector2(a.X, a.Z).Length(), 0.5f * reach);
+            float onEdge = MathF.Max(
+                1f,
+                MathF.Sqrt(d * d + w * w + v * v) / MathF.Max(reach, 1e-3f)
+            );
+            float ahead = MathF.Max(new Vector2(a.X, a.Z).Length(), 0.5f * reach) * onEdge;
             turn = MathF.Max(
                 turn,
                 MathF.Atan2(halfSize.X * scale, k)
