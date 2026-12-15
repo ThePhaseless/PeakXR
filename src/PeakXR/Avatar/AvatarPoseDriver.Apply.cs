@@ -121,6 +121,59 @@ public partial class AvatarPoseDriver
     private Vector3 lastTarget;
     private bool haveLastTarget;
 
+    /// <summary>Self-test only (#145): MpObserver turns it on inside its <c>hands</c> copy window, and each hand's target is
+    /// kept at every stage of this tick's arm pass (<see cref="HandTraceJson"/>). Off, a tick pays one bool test.</summary>
+    internal static bool TraceHands { get; set; }
+
+    /// <summary>Per hand (left first): the bone from the controller, after the held keep, after the reach map, the
+    /// shoulder lag taken off, the IK target as blended; and the arm weight.</summary>
+    private readonly Vector3[] handTrace = new Vector3[10];
+    private float handTraceWeight;
+
+    private void TraceHand(
+        bool left,
+        Vector3 bone,
+        Vector3 held,
+        Vector3 reached,
+        Vector3 lag,
+        Vector3 target,
+        float weight
+    )
+    {
+        int o = left ? 0 : 5;
+        handTrace[o] = bone;
+        handTrace[o + 1] = held;
+        handTrace[o + 2] = reached;
+        handTrace[o + 3] = lag;
+        handTrace[o + 4] = target;
+        handTraceWeight = weight;
+    }
+
+    /// <summary>The last traced tick (<see cref="TraceHands"/>) as one JSON object, for MpObserver's copy sampler: the
+    /// pose's hands, each stage of each hand's target, the arm weight, the pose's age and the held item's keep.</summary>
+    internal string HandTraceJson()
+    {
+        var j = new JsonLine();
+        void Put(string key, Vector3 v) => j.Vec(key, v.x, v.y, v.z);
+        Put("poseL", Pose.LeftHandPosition);
+        Put("poseR", Pose.RightHandPosition);
+        string[] names = { "bone", "held", "reach", "lag", "target" };
+        for (int i = 0; i < 5; i++)
+        {
+            Put(names[i] + "L", handTrace[i]);
+            Put(names[i] + "R", handTrace[i + 5]);
+        }
+        var item = Owner != null ? Owner.data.currentItem : null;
+        if (item != null)
+            Put("item", item.Center());
+        return j.Num("w", handTraceWeight)
+            .Num("poseAge", Time.time - LastPoseTime)
+            .Bool("kept", HeldBackBody != null)
+            .Num("heldGap", HeldItemGap)
+            .Bool("inLeft", Pose.ItemInLeftHand)
+            .ToString();
+    }
+
     /// <summary>The local held item's distance from its controller-held pose this physics tick, metres; -1 when it is
     /// not hand-carried. Read by the self-test (vr.87).</summary>
     internal float HeldItemGap { get; private set; } = -1f;
@@ -793,14 +846,13 @@ public partial class AvatarPoseDriver
                     out var p,
                     out var r
                 );
+                var bone = p;
                 TwoHandGrip(true, ref p, ref r);
                 p = HeldBackReach(true, p);
-                BlendTarget(
-                    refs.IKHandTargetLeft,
-                    Reach(true, refs.ikLeft, p + offset) - lagL,
-                    r,
-                    w
-                );
+                var reached = Reach(true, refs.ikLeft, p + offset);
+                BlendTarget(refs.IKHandTargetLeft, reached - lagL, r, w);
+                if (TraceHands)
+                    TraceHand(true, bone, p, reached, lagL, refs.IKHandTargetLeft.position, w);
             }
             SetHint(
                 true,
@@ -817,14 +869,13 @@ public partial class AvatarPoseDriver
                     out var p,
                     out var r
                 );
+                var bone = p;
                 TwoHandGrip(false, ref p, ref r);
                 p = HeldBackReach(false, p);
-                BlendTarget(
-                    refs.IKHandTargetRight,
-                    Reach(false, refs.ikRight, p + offset) - lagR,
-                    r,
-                    w
-                );
+                var reached = Reach(false, refs.ikRight, p + offset);
+                BlendTarget(refs.IKHandTargetRight, reached - lagR, r, w);
+                if (TraceHands)
+                    TraceHand(false, bone, p, reached, lagR, refs.IKHandTargetRight.position, w);
             }
             SetHint(
                 false,
