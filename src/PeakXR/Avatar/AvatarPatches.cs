@@ -2528,14 +2528,24 @@ internal static class AvatarPatches
         /// <summary>How many fixed idles this process sent; the flat self-test expects 0.</summary>
         internal static int Sends;
 
+        /// <summary>The character the buffered idle went out for: each VR restart raises Started again, and every
+        /// AllBuffered send stays in the room cache for late joiners to replay.</summary>
+        private static Character sentFor;
+
         internal static void Send()
         {
             try
             {
                 var c = Character.localCharacter;
-                if (c != null && c.refs.view != null && c.refs.view.IsMine)
+                if (
+                    c != null
+                    && !ReferenceEquals(c, sentFor)
+                    && c.refs.view != null
+                    && c.refs.view.IsMine
+                )
                 {
                     c.refs.view.RPC("SetCharacterIdle_RPC", RpcTarget.AllBuffered, Index);
+                    sentFor = c;
                     Sends++;
                 }
             }
