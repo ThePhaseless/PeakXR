@@ -19,6 +19,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>The page's outermost share left out: the card's rounded rim is see-through in its last 1 %.</summary>
     const float FaceRim = 0.02f;
 
+    /// <summary>Pixels round a sample, each way, that the page must cover too. Below render scale 1 the picture is drawn
+    /// smaller and stretched, so a pixel at the edge of a hole in the page, such as the gap between the guidebook's pages
+    /// at its rings, takes some colour from what shows through the hole: at 0.7 a belt slot behind the gap tinted 8 to 11
+    /// samples on the rings' edges, each within 2 pixels of the gap (#371).</summary>
+    const int FaceSolid = 2;
+
     /// <summary>Why <see cref="PageFace"/> is red, or null, and what it read.</summary>
     string faceWhy;
     string faceNote = "";
@@ -181,7 +187,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The samples of the page the eye sees, where it is drawn without our UI (<paramref name="bare"/>) and not
-    /// once the page is <paramref name="gone"/>: each one's place on the page (0 to 1) and its pixel.</summary>
+    /// once the page is <paramref name="gone"/>, all round them (<see cref="Solid"/>): each one's place on the page (0 to
+    /// 1) and its pixel.</summary>
     static List<(Vector2 On, int Pixel)> FaceSeen(
         Camera probe,
         Vector3[] at,
@@ -206,11 +213,33 @@ internal sealed partial class SelfTestRunner
                 if (x < 0 || y < 0 || x >= FaceProbeSize || y >= FaceProbeSize)
                     continue;
                 int pixel = 4 * (y * FaceProbeSize + x);
-                if (Differs(bare, gone, pixel))
+                if (Solid(bare, gone, x, y))
                     face.Add((on, pixel));
             }
         }
         return face;
+    }
+
+    /// <summary>The page is drawn at pixel <paramref name="x"/>, <paramref name="y"/> and every pixel
+    /// <see cref="FaceSolid"/> round it.</summary>
+    static bool Solid(byte[] bare, byte[] gone, int x, int y)
+    {
+        if (
+            x < FaceSolid
+            || y < FaceSolid
+            || x >= FaceProbeSize - FaceSolid
+            || y >= FaceProbeSize - FaceSolid
+        )
+            return false;
+        for (int dy = -FaceSolid; dy <= FaceSolid; dy++)
+        {
+            for (int dx = -FaceSolid; dx <= FaceSolid; dx++)
+            {
+                if (!Differs(bare, gone, 4 * ((y + dy) * FaceProbeSize + x + dx)))
+                    return false;
+            }
+        }
+        return true;
     }
 
     static bool Differs(byte[] a, byte[] b, int pixel) =>
