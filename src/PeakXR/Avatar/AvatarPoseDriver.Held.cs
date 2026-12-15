@@ -195,9 +195,7 @@ public partial class AvatarPoseDriver
                 EquipMoveClear(item, pos, rot, out why) && PlaceOpenAt(item, pos, rot, out why)
             )
             {
-                var placeIn = Owner.IsLocal
-                    ? ColliderPath(PlaceBlocker(item, pos, rot, loose: true))
-                    : null;
+                var placeIn = Owner.IsLocal ? ColliderPath(PlaceBlocker(item, pos, rot)) : null;
                 float moved = Vector3.Distance(item.transform.position, pos);
                 float turned = Quaternion.Angle(item.transform.rotation, rot);
                 item.transform.SetPositionAndRotation(pos, rot);
@@ -307,7 +305,7 @@ public partial class AvatarPoseDriver
     private bool OutOfMapAtAttach(Item item, out string what)
     {
         what = null;
-        var blocker = PlaceBlocker(item, item.rig.position, item.rig.rotation, loose: false);
+        var blocker = PlaceBlocker(item, item.rig.position, item.rig.rotation);
         if (blocker == null)
             return false;
         bool left = Pose.ItemInLeftHand;
@@ -368,11 +366,7 @@ public partial class AvatarPoseDriver
         for (int i = 0; i < n; i++)
         {
             var map = ProbeOverlaps[i];
-            if (
-                !map.transform.IsChildOf(item.transform)
-                && !Loose(map)
-                && RealShapeIn(item, map, pos, rot)
-            )
+            if (!map.transform.IsChildOf(item.transform) && RealShapeIn(item, map, pos, rot))
                 passMap.Add(map);
         }
         if (passMap.Count == 0)
@@ -393,7 +387,7 @@ public partial class AvatarPoseDriver
             item == null
             || !ReferenceEquals(item, passMapItem)
             || item.rig == null
-            || PlaceBlocker(item, item.rig.position, item.rig.rotation, loose: false) == null
+            || PlaceBlocker(item, item.rig.position, item.rig.rotation) == null
         )
         {
             EndMapPass();
@@ -465,7 +459,7 @@ public partial class AvatarPoseDriver
             return false;
         if (offGrip < 0.5f)
             return true;
-        if (!inMap && PlaceBlocker(item, pos, rot, loose: false) != null)
+        if (!inMap && PlaceBlocker(item, pos, rot) != null)
             return false;
         PutItem(item, pos, rot);
         return true;
@@ -552,7 +546,7 @@ public partial class AvatarPoseDriver
         // one solve (#393 review). A stale pose or arms blending back keep the turn owed.
         if (!WeldAllowed(item) || !TurnPose(item, out var pos, out var rot, out float off))
             return;
-        if (off >= 0.5f && PlaceBlocker(item, pos, rot, loose: false) != null)
+        if (off >= 0.5f && PlaceBlocker(item, pos, rot) != null)
             return;
         // The old joint goes before the item turns, not at the end of the frame.
         DestroyItemJoint(now: true);
@@ -582,7 +576,7 @@ public partial class AvatarPoseDriver
             return "the weld is not allowed now";
         if (!TurnPose(item, out var pos, out var rot, out float off))
             return "no grip pose";
-        var shut = PlaceBlocker(item, pos, rot, loose: false);
+        var shut = PlaceBlocker(item, pos, rot);
         return System.FormattableString.Invariant(
             $"turned {off:0} deg about its grip, its box at {pos} {(shut == null ? "is clear" : "meets " + ColliderPath(shut))}"
         );
@@ -625,10 +619,10 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>Nothing of the map in the item's box on (<paramref name="pos"/>, <paramref name="rot"/>)
-    /// (<see cref="PlaceBlocker"/>, loose items passed: <see cref="Loose"/>); <paramref name="why"/> names what is.</summary>
+    /// (<see cref="PlaceBlocker"/>); <paramref name="why"/> names what is.</summary>
     private bool PlaceOpenAt(Item item, Vector3 pos, Quaternion rot, out string why)
     {
-        var blocker = PlaceBlocker(item, pos, rot, loose: false);
+        var blocker = PlaceBlocker(item, pos, rot);
         why = blocker == null ? null : "its box at the hand's body meets " + ColliderPath(blocker);
         return blocker == null;
     }
@@ -2471,12 +2465,7 @@ public partial class AvatarPoseDriver
 
     /// <summary>The first map collider, not the item's own, the item sinks into on (<paramref name="target"/>,
     /// <paramref name="targetRot"/>), else null: <see cref="PlaceClear"/>'s test, naming what shuts the place.</summary>
-    private Collider PlaceBlocker(
-        Item item,
-        Vector3 target,
-        Quaternion targetRot,
-        bool loose = true
-    )
+    private Collider PlaceBlocker(Item item, Vector3 target, Quaternion targetRot)
     {
         ProbeBox(item, target, targetRot, out var centre, out var half);
         int n = Physics.OverlapBoxNonAlloc(
@@ -2491,19 +2480,12 @@ public partial class AvatarPoseDriver
         {
             if (
                 !ProbeOverlaps[i].transform.IsChildOf(item.transform)
-                && (loose || !Loose(ProbeOverlaps[i]))
                 && RealShapeIn(item, ProbeOverlaps[i], target, targetRot)
             )
                 return ProbeOverlaps[i];
         }
         return null;
     }
-
-    /// <summary>A collider on a body the solver moves (a dropped item still falling): the held item pushes it aside
-    /// instead of being pushed out through the hand, so the attach's checks pass it (<c>loose: false</c>). A CactusBall
-    /// dropped 0.3 s before the next one's give lay in that one's place, which rode 0.3 m off the hand (vr.244).</summary>
-    private static bool Loose(Collider c) =>
-        c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic;
 
     /// <summary>The first map collider, not <paramref name="item"/>'s own, its probe box on (<paramref name="pos"/>,
     /// <paramref name="rot"/>) overlaps, else null. No <see cref="RealShapeIn"/> narrow phase: ComputePenetration read a
