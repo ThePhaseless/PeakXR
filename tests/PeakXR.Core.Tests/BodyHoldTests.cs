@@ -354,6 +354,54 @@ public class BodyHoldTests
         return x;
     }
 
+    /// <summary>A crouch with nothing bent: the game's head height falls at <paramref name="crouchRate"/> for 0.3 s while
+    /// the crouch's own pose pushes the body level at 1.2 m/s^2 under the game's drag of 0.15 a step
+    /// (CharacterMovement.cs:331), which slides it about 0.05 m, as vr.40 read it (#380). The most the hold lets the mass
+    /// centre go from where it stood.</summary>
+    static float CrouchSlip(float crouchRate)
+    {
+        var h = new BodyHold();
+        var at = Start;
+        var v = Vector2.Zero;
+        var a = Vector2.Zero;
+        float most = 0f;
+        h.Update(at, v, false, true, Dt);
+        for (int i = 0; i < 100; i++)
+        {
+            var push = new Vector2(i < 15 ? 1.2f : 0f, 0f);
+            v = (v + (push + a) * Dt) * 0.85f;
+            at += v * Dt;
+            most = MathF.Max(most, Vector2.Distance(at, Start));
+            a = h.Update(at, v, false, true, Dt, crouchRate: i < 15 ? crouchRate : 0f);
+        }
+        return most;
+    }
+
+    [Fact]
+    public void ACrouch_HoldsTheBodyWithNothingBent()
+    {
+        // vr.40 (#380): the crouch's own target sits 0.66 m under the eyes, where no bend reaches, so nothing armed the
+        // hold and the view rode the body's slip, 0.007-0.018 m a frame. A lean's lag behind the pose had armed it.
+        float free = CrouchSlip(0f);
+        float held = CrouchSlip(-0.8f);
+        Assert.True(free > 0.03f, $"unheld {free:0.000} m");
+        Assert.True(held < 0.5f * free, $"held {held:0.000} m against {free:0.000} m");
+        Assert.True(CrouchSlip(0.8f) < 0.5f * free, "standing back up");
+    }
+
+    [Fact]
+    public void HeadHeightSway_ArmsNothing()
+    {
+        // Standing, the game's head height wanders a few millimetres a step.
+        var h = new BodyHold();
+        for (int i = 0; i < 100; i++)
+            Assert.Equal(
+                Vector2.Zero,
+                h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: 0.1f * MathF.Sin(i))
+            );
+        Assert.False(h.Holding);
+    }
+
     [Fact]
     public void ABodyTurn_HoldsTheBodyWithNothingBent()
     {

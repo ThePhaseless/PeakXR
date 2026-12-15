@@ -132,6 +132,12 @@ public sealed class BodyHold
     /// it behind the turn arms the hold.</summary>
     public float SwingSpeed = 30f;
 
+    /// <summary>The game's head height moving faster than this (m/s) is a crouch or a stand-up under way. Its pose throws
+    /// the body level, 0.05 m over 0.3 s, with nothing bent: the crouch's target sits under the eyes where no bend
+    /// reaches, so before it was held the view rode that slip, 0.007-0.018 m a frame (vr.40, #380). Standing sway moves
+    /// it a few millimetres a step.</summary>
+    public float CrouchSpeed = 0.3f;
+
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
     /// when the heading kept to the look), against 15.6-16.7 for a knockback (vr.304). Past it the hold lets go, turn or
     /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 raw (vr.311),
@@ -233,6 +239,9 @@ public sealed class BodyHold
     /// <see cref="Cooldown"/>, and a coasting body takes the anchor along.</param>
     /// <param name="twistOnly">The bend is only a held chest twist's (<see cref="BodyLean.TwistBack"/>), which lasts as
     /// long as the stand does: a lean that starts on top of it is a lean of its own.</param>
+    /// <param name="crouchRate">How fast the game moves the head's standing height (m/s, CharacterData.targetHeadHeight):
+    /// past <see cref="CrouchSpeed"/> a crouch or a stand-up is under way, the player's own move, held as a lean is and its
+    /// jolt the crouch's own.</param>
     public Vector2 Update(
         Vector2 centre,
         Vector2 velocity,
@@ -244,7 +253,8 @@ public sealed class BodyHold
         bool twistOnly = false,
         Vector2 arms = default,
         bool walking = false,
-        float handSpeed = 0f
+        float handSpeed = 0f,
+        float crouchRate = 0f
     )
     {
         AnchorOffset = Holding ? Vector2.Distance(centre, Anchor) : 0f;
@@ -270,7 +280,8 @@ public sealed class BodyHold
         // An acceleration the creep (and the capped push) cannot make is someone else's: let it act.
         // A bend changing fast (run 36's 0.15 s lean: 110 deg/s) jolts the body through the feet; that, and the
         // contacts ringing for BendSettleSeconds after, is the lean's own.
-        if (!(MathF.Abs(bendRate) < BendRateQuiet))
+        bool crouching = MathF.Abs(crouchRate) > CrouchSpeed;
+        if (!(MathF.Abs(bendRate) < BendRateQuiet) || crouching)
             _sinceBend = 0f;
         else if (_sinceBend < Never)
             _sinceBend += dt;
@@ -331,7 +342,7 @@ public sealed class BodyHold
 
         if (_sinceBlocked < Cooldown && !(free && _walked && _sinceArms < BendSettleSeconds))
             _sinceLean = Never;
-        else if (leaning || swinging || pressed > QuietAccel)
+        else if (leaning || crouching || swinging || pressed > QuietAccel)
         {
             if (_sinceLean == Never)
                 _spent = 0f;

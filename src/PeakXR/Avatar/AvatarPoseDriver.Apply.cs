@@ -603,6 +603,7 @@ public partial class AvatarPoseDriver
             ),
             arms: new System.Numerics.Vector2(ArmsPush.x, ArmsPush.z),
             walking: holdGateWhy == HoldGate.MoveInputReason,
+            crouchRate: CrouchRate(c, dt),
             handSpeed: Mathf.Max(
                 PeakXR.VR.VRInput.Left.Tracked ? PeakXR.VR.VRInput.Left.Velocity.magnitude : 0f,
                 PeakXR.VR.VRInput.Right.Tracked ? PeakXR.VR.VRInput.Right.Velocity.magnitude : 0f
@@ -614,6 +615,19 @@ public partial class AvatarPoseDriver
         for (int i = 0; i < parts.Count; i++)
             if (parts[i] != null)
                 parts[i].AddForce(accel, ForceMode.Acceleration);
+    }
+
+    private float lastHeadTarget = float.NaN;
+
+    /// <summary>How fast the game's standing head height moves this physics step (m/s, CharacterData.targetHeadHeight,
+    /// CharacterRagdoll.cs:218): a crouch or a stand-up under way (<see cref="BodyHold.CrouchSpeed"/>).</summary>
+    private float CrouchRate(Character c, float dt)
+    {
+        float target = c.data.targetHeadHeight;
+        float rate =
+            dt > 0f && float.IsFinite(lastHeadTarget) ? (target - lastHeadTarget) / dt : 0f;
+        lastHeadTarget = target;
+        return rate;
     }
 
     private static bool IsArmEnd(BodypartType t) =>

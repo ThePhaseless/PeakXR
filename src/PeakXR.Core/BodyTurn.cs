@@ -58,6 +58,11 @@ public sealed class BodyTurn
     /// forearm reached the head (vr.655, #199).</summary>
     public const float WaistMax = 60f;
 
+    /// <summary>How fast (degrees/s) the chest drags the hips past <see cref="WaistMax"/>: in a 0.6 s half turn the chest
+    /// then trails the head no further than at its own 540 (18 degrees), and each physics step turns the legs 4.8
+    /// degrees, not 8.7, which lifted a foot 0.013-0.025 m (vr.45b, #384).</summary>
+    public const float WaistRate = 240f;
+
     /// <summary>The most the chest leads the hips (degrees) on a step whose look jumped.</summary>
     public const float TwistMax = 90f;
 
@@ -155,7 +160,7 @@ public sealed class BodyTurn
                 MathF.Sign(twist)
                 * MathF.Max(
                     MathF.Min(MathF.Abs(twist) - TwistLimit, Rate * dt),
-                    MathF.Min(MathF.Abs(twist) - WaistMax, TorsoRate * dt)
+                    MathF.Min(MathF.Abs(twist) - WaistMax, WaistRate * dt)
                 );
         twist = BodySlotLayout.DeltaAngle(Hips, Heading);
         if (MathF.Abs(twist) > TwistMax)

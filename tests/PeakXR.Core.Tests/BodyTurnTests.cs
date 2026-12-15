@@ -552,7 +552,8 @@ public class BodyTurnTests
     {
         // vr.655 (#199): the hips stepped at 120 degrees a second, 131 behind the head, and held the chest, which leads
         // them by 90 at most, 36 behind the hands. The hand then went round the outside of the shoulder, and the forearm
-        // reached the head. A waist gives about 60 in a hurry; past that the feet come along.
+        // reached the head. A waist gives about 60 in a hurry; past that the feet come along, at most WaistRate: at the
+        // chest's own 540 a step turned the legs 8.7 degrees and lifted a foot 0.013-0.025 m (vr.45b, #384).
         var turn = Rest();
         var trace = new Trace();
         float behind = 0f;
@@ -566,7 +567,8 @@ public class BodyTurnTests
         // Its own follow's lag alone, up to its top rate.
         if (peak < BodyTurn.TorsoRate)
             Assert.InRange(behind, 0f, peak * BodyTurn.AxisTau + 5f);
-        Assert.InRange(trace.MaxTwist, 0f, BodyTurn.WaistMax + 1e-3f);
+        Assert.InRange(trace.MaxHipsStep, 0f, BodyTurn.WaistRate * Dt + 1e-3f);
+        Assert.InRange(trace.MaxTwist, 0f, BodyTurn.TwistMax + 1e-3f);
         Assert.InRange(MathF.Abs(Delta(turn.Heading, 180f)), 0f, 6f);
         Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistLimit + 1f);
     }
