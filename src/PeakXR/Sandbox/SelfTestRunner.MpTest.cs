@@ -6889,6 +6889,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         ushort id = held.itemID;
+        // Read before the drop: the held item is destroyed and a new one spawned (CharacterItems.cs:400-415).
+        string itemName = held.name;
         cpItemId = id;
         yield return WalkTo(HostCenter, 0.9f, true);
         if (!stepOk)
@@ -6930,7 +6932,7 @@ internal sealed partial class SelfTestRunner
         if (dropped != null)
             Extra("landing", dropped.Center());
         string seen = F(
-            $"{held.name} landed {gap:0.00} m (level) from the host's right foot; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
+            $"{itemName} landed {gap:0.00} m (level) from the host's right foot; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
         );
         if (pushed > MpFootPush)
             Fail(F($"the item on their foot moved the host (limit {MpFootPush:0.00} m): {seen}"));
