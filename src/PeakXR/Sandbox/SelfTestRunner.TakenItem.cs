@@ -133,7 +133,10 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.4f);
         // The equip places it for the hand the last item was in: for this one, with no hand change to wait out.
         LocalHold.ItemInLeftHand = left;
-        yield return GiveAndHold(kind, left);
+        // The equip's slip is logged, not judged: this step shuts the item in its case 0-0.067 s after the weld and moves
+        // the hand 1 m in 0.2 s inside the 0.25 s watch, so the reading is that move against the case (2.22-3.58 m/s in 3
+        // of about 90 runs, b66 g45), not the weld. The turn stays judged; vr.393 and every other give judge the slip.
+        yield return GiveAndHold(kind, left, judgeSlip: false);
         if (!stepOk)
             yield break;
         var item = HeldItem();

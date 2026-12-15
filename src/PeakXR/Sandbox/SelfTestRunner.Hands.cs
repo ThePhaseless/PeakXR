@@ -2574,8 +2574,10 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- game state helpers
 
-    /// <summary>Gives an item to the hand through the game (<c>GameUtils.InstantiateAndGrab</c>) and waits for it.</summary>
-    IEnumerator GiveAndHold(Item item, bool? left = null)
+    /// <summary>Gives an item to the hand through the game (<c>GameUtils.InstantiateAndGrab</c>) and waits for it.
+    /// <paramref name="judgeSlip"/> false logs the equip weld's slip instead of judging it, for a step that moves the hand
+    /// against a held-back item inside the watch (<see cref="EquipWeldCheck"/>).</summary>
+    IEnumerator GiveAndHold(Item item, bool? left = null, bool judgeSlip = true)
     {
         if (item == null)
         {
@@ -2606,7 +2608,7 @@ internal sealed partial class SelfTestRunner
             spawned.Add(HeldItem().gameObject);
         // Judged beside the step, which goes on at once: vr.321 turns the hand to aim before the equip attaches.
         if (stepOk && driver != null)
-            StartCoroutine(EquipWeldCheck(driver, equipWelds, item.name, stepSerial));
+            StartCoroutine(EquipWeldCheck(driver, equipWelds, item.name, stepSerial, judgeSlip));
     }
 
     /// <summary>An equip's weld moves and turns the hand's body by no more than float error in one write, so neither the
@@ -2614,7 +2616,13 @@ internal sealed partial class SelfTestRunner
     /// degrees off its new grip spun the RopeShooter about it and threw the body (#230), and the ClimbingSpike the
     /// equip had put short of a wall was pulled 0.38 m onto the hand with jolts of 82-191 m/s² (#393). The equip
     /// attaches three physics ticks after the give (CharacterItems.cs:600-637).</summary>
-    IEnumerator EquipWeldCheck(AvatarPoseDriver driver, int before, string name, int step)
+    IEnumerator EquipWeldCheck(
+        AvatarPoseDriver driver,
+        int before,
+        string name,
+        int step,
+        bool judgeSlip = true
+    )
     {
         yield return WaitFor(() => driver == null || driver.EquipWelds != before, 1f);
         if (driver == null || driver.EquipWelds == before || step != stepSerial)
@@ -2629,11 +2637,14 @@ internal sealed partial class SelfTestRunner
         string kind = driver.EquipWeldPicked ? "hand change" : "equip";
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s"
+                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s{(judgeSlip ? "" : " (logged, not judged: the step moves the hand inside the watch)")}"
             )
         );
         // The move is logged, not judged: an equip's weld rides its gap and moves no hand (#393).
-        if (driver.EquipWeldTurn > EquipWeldTurnMax || driver.EquipWeldPeakSlip > EquipWeldSlipMax)
+        if (
+            driver.EquipWeldTurn > EquipWeldTurnMax
+            || (judgeSlip && driver.EquipWeldPeakSlip > EquipWeldSlipMax)
+        )
             Fail(
                 F(
                     $"{name}: the {kind} weld turned the hand's body {driver.EquipWeldTurn:0.0} deg in one write, then the item slipped against the hand at {driver.EquipWeldPeakSlip:0.00} m/s (limits {EquipWeldTurnMax} deg, {EquipWeldSlipMax} m/s)"
