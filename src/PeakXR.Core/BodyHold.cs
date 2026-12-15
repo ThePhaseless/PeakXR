@@ -169,6 +169,10 @@ public sealed class BodyHold
     /// <summary>Seconds the bend was a held twist's alone since the head last leaned on its own.</summary>
     float _twistAlone;
     bool _crouched;
+    float _sinceCrouch = Never;
+
+    /// <summary>A crouch or a stand-up is under way (<see cref="CrouchSpeed"/>), for the trace and the tests.</summary>
+    public bool Crouching => _crouched;
     float _crouchRate;
     float _spent;
 
@@ -192,10 +196,12 @@ public sealed class BodyHold
     }
 
     /// <summary>A physics step on which the caller applied no push (a stale pose, no rig, no mass): the next update
-    /// neither subtracts a push that never acted nor reads the gap as a jolt.</summary>
+    /// neither subtracts a push that never acted nor reads the gap as a jolt, nor an old crouch as one under way.</summary>
     public void Skip()
     {
         _haveVelocity = false;
+        _crouchRate = 0f;
+        _crouched = false;
         _lastPush = Vector2.Zero;
         _lastIntegralPush = Vector2.Zero;
     }
@@ -247,8 +253,9 @@ public sealed class BodyHold
     /// <param name="twistOnly">The bend is only a held chest twist's (<see cref="BodyLean.TwistBack"/>), which lasts as
     /// long as the stand does: a lean that starts on top of it is a lean of its own.</param>
     /// <param name="crouchRate">How fast the game moves the head's standing height (m/s, CharacterData.targetHeadHeight):
-    /// past <see cref="CrouchSpeed"/> a crouch or a stand-up is under way, the player's own move, held as a lean is and its
-    /// jolt the crouch's own.</param>
+    /// past <see cref="CrouchSpeed"/> (averaged over <see cref="CrouchSeconds"/>, and not while leaning) a crouch or a
+    /// stand-up is under way, the player's own move, held as a lean is, its jolts under <see cref="SwingKickAccel"/> its
+    /// own. NaN is no reading (steps the caller did not see): the average starts again.</param>
     public Vector2 Update(
         Vector2 centre,
         Vector2 velocity,
@@ -287,12 +294,21 @@ public sealed class BodyHold
         // An acceleration the creep (and the capped push) cannot make is someone else's: let it act.
         // A bend changing fast (run 36's 0.15 s lean: 110 deg/s) jolts the body through the feet; that, and the
         // contacts ringing for BendSettleSeconds after, is the lean's own.
-        // The crouch's jolt is its own, as a fast bend's is: 3.6-3.9 m/s^2 in the held crouches of vr.40, over
-        // ExternalAccel.
-        if (float.IsFinite(crouchRate))
-            _crouchRate += (crouchRate - _crouchRate) * MathF.Min(1f, dt / CrouchSeconds);
-        bool crouching = MathF.Abs(_crouchRate) > CrouchSpeed;
-        if (!(MathF.Abs(bendRate) < BendRateQuiet) || crouching)
+        // A gap (no reading) starts the average again: an old crouch is no crouch now.
+        _crouchRate = float.IsFinite(crouchRate)
+            ? _crouchRate + (crouchRate - _crouchRate) * MathF.Min(1f, dt / CrouchSeconds)
+            : 0f;
+        // The lean bends the animated spine and lowers the head height with it (1.114 m upright, 0.956 m at 40-45
+        // degrees): a lean deepening is the lean's own, and must not reset its budget as a crouch.
+        bool crouching = !leaning && MathF.Abs(_crouchRate) > CrouchSpeed;
+        // The crouch's jolt is its own, as a turn's is: 3.2-3.9 m/s^2 in vr.40, over ExternalAccel, from the first
+        // step its raw rate shows (before the average does) to BendSettleSeconds after. A knockback (15.6-16.7, vr.304)
+        // still reads as one.
+        if (!leaning && (crouching || MathF.Abs(crouchRate) > CrouchSpeed))
+            _sinceCrouch = 0f;
+        else if (_sinceCrouch < Never)
+            _sinceCrouch += dt;
+        if (!(MathF.Abs(bendRate) < BendRateQuiet))
             _sinceBend = 0f;
         else if (_sinceBend < Never)
             _sinceBend += dt;
@@ -341,9 +357,10 @@ public sealed class BodyHold
         else if (_sinceArmSwing < Never)
             _sinceArmSwing += dt;
         bool ownArms = MathF.Min(_sinceArms, _sinceArmSwing) < BendSettleSeconds;
+        bool ownCrouch = _sinceCrouch < BendSettleSeconds;
         bool kicked =
             _sinceBend >= BendSettleSeconds
-            && jolt > (turning || ownArms ? SwingKickAccel : ExternalAccel);
+            && jolt > (turning || ownArms || ownCrouch ? SwingKickAccel : ExternalAccel);
         _lastVelocity = velocity;
         _haveVelocity = true;
         if (!free || kicked)

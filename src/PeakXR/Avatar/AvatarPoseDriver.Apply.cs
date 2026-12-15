@@ -628,8 +628,8 @@ public partial class AvatarPoseDriver
         float rate =
             dt > 0f && Time.fixedTime - lastHeadTargetAt < 1.5f * dt
                 ? (target - lastHeadTarget) / dt
-                : 0f;
-        // After steps the hold skipped, the change is no one step's.
+                : float.NaN;
+        // After steps the hold skipped, the change is no one step's: no reading, and the hold's average starts again.
         lastHeadTarget = target;
         lastHeadTargetAt = Time.fixedTime;
         return rate;

@@ -424,6 +424,78 @@ public class BodyHoldTests
     }
 
     [Fact]
+    public void ACrouchJoltInItsFirstSteps_IsNoKick()
+    {
+        // The crouch's own jolt (3.2-3.9 m/s^2 on the rig) may land before the averaged rate reads a crouch: read as a
+        // kick it would start the Cooldown, and the crouch would slide the view again (vr.40).
+        var h = new BodyHold();
+        var v = Vector2.Zero;
+        for (int i = 0; i < 20; i++)
+        {
+            if (i == 1)
+                v += new Vector2(4f * Dt, 0f);
+            h.Update(Start, v, false, true, Dt, crouchRate: -0.5f);
+            Assert.NotEqual("kick", h.Why);
+            Assert.NotEqual("cooldown", h.Why);
+        }
+        Assert.True(h.Holding, h.Why);
+    }
+
+    [Fact]
+    public void AKnockbackInACrouch_LetsGo()
+    {
+        // A crouch takes its own jolts, not a knockback's (15.6-16.7 m/s^2, vr.304).
+        var h = new BodyHold();
+        for (int i = 0; i < 10; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: -0.8f);
+        Assert.True(h.Holding, h.Why);
+        h.Update(Start, new Vector2(15f * Dt, 0f), false, true, Dt, crouchRate: -0.8f);
+        Assert.False(h.Holding);
+        Assert.Equal("kick", h.Why);
+    }
+
+    [Fact]
+    public void ALeanDeepening_IsNoCrouch()
+    {
+        // The lean bends the animated spine, so the game's head height falls with it (1.114 m upright, 0.956 m at
+        // 40-45 degrees on the rig): 20 to 45 degrees in 0.25 s reads about 0.4 m/s. That lean's spent budget or give-up
+        // stays, as a lean of its own never resets them.
+        var h = new BodyHold();
+        var at = Start;
+        for (int i = 0; i < 2000 && !h.GaveUp && h.Spent < h.Budget - 0.01f; i++)
+        {
+            at += new Vector2(0.002f, 0f);
+            h.Update(at, Vector2.Zero, true, true, Dt);
+        }
+        h.Update(at, Vector2.Zero, true, true, Dt);
+        Assert.False(h.Holding, h.Why);
+        for (int i = 0; i < 13; i++)
+        {
+            h.Update(at, Vector2.Zero, true, true, Dt, crouchRate: -0.4f);
+            Assert.False(h.Crouching);
+            Assert.False(h.Holding, $"step {i}");
+        }
+    }
+
+    [Fact]
+    public void AGapOrASkip_StartsTheCrouchRateAgain()
+    {
+        // After steps the hold did not see, an old crouch is no crouch now.
+        var h = new BodyHold();
+        for (int i = 0; i < 10; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: -0.8f);
+        Assert.True(h.Crouching);
+        h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: float.NaN);
+        Assert.False(h.Crouching);
+        for (int i = 0; i < 10; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: -0.8f);
+        h.Skip();
+        Assert.False(h.Crouching);
+        h.Update(Start, Vector2.Zero, false, true, Dt);
+        Assert.False(h.Crouching);
+    }
+
+    [Fact]
     public void HeadHeightSway_ArmsNothing()
     {
         // Standing, the game's head height wanders a few millimetres a step.
