@@ -292,23 +292,27 @@ public sealed class AnchorRideOut
     }
 
     /// <summary>The weld's next hand-local anchor toward <paramref name="want"/> (HeldShift). Held back, it rides no
-    /// farther out, along the way it went (#206); after a weld or that, at most <see cref="Step"/> world metres a
-    /// tick, <paramref name="worldPerLocal"/> being world metres per hand-local unit along the move.</summary>
+    /// farther out, and comes back in along the way it went (#206); after a weld or that, at most <see cref="Step"/>
+    /// world metres a tick, <paramref name="worldPerLocal"/> being world metres per hand-local unit along the move.
+    /// Back in at once, it closed a 0.24 m gap between hand and item through the joint in one solve (#393).</summary>
     public Vector3 Next(Vector3 current, Vector3 want, bool heldBack, float worldPerLocal, float dt)
     {
+        float most = Step / MathF.Max(worldPerLocal, 1e-6f);
         if (heldBack)
         {
             Begin();
             float len = current.Length();
             // 1e-5 is Unity's Vector3.normalized cut-off, so this matches the inline clamp it replaces.
-            return len > 1e-5f ? current * (MathF.Min(want.Length(), len) / len) : Vector3.Zero;
+            if (len <= 1e-5f)
+                return Vector3.Zero;
+            float to = MathF.Min(want.Length(), len);
+            return current * (MathF.Max(to, len - most) / len);
         }
         if (!Easing)
             return want;
         _quiet += dt;
         var off = want - current;
         float d = off.Length();
-        float most = Step / MathF.Max(worldPerLocal, 1e-6f);
         if (d > most)
             return current + off * (most / d);
         if (_quiet >= Quiet)

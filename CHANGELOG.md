@@ -48,6 +48,7 @@ Hands and arms:
 - A stutter during a teleport no longer leaves an arm folded behind your back. (#297)
 - At a low frame rate an item you take goes straight to the hand that took it. It could land in the other hand first and fly across. (#351)
 - Taking an item into your other hand while you turn that hand no longer spins the item around it and throws your body. (#230)
+- Taking an item next to a wall no longer yanks it onto your hand and shoves your body. (#393)
 - A short stutter at the moment you let go no longer loses a throw or a climbing jump. (#298)
 
 Climbing, items and the world:

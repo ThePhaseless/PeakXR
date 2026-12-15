@@ -61,6 +61,10 @@ public partial class AvatarPoseDriver
         var ride = Vector3.ClampMagnitude(bonePos - handBody.position, rideOut);
         float moved = Vector3.Distance(handBody.position, bonePos - ride);
         handBody.transform.SetPositionAndRotation(bonePos - ride, boneRot);
+        // The rigidbody too: the ragdoll's next step writes every transform back from it (CharacterRagdoll.cs:178-181,
+        // Bodypart.cs:138-141), and the joint made here holds the hand as the transform says (#230, #393).
+        handBody.position = bonePos - ride;
+        handBody.rotation = boneRot;
         // A hand that lagged its controller jumps here as the pose did in the equip's snaps: 0.41 m moved the mass centre
         // 0.012 m, and a walking view with it (vr.397).
         if (Owner.IsLocal && moved > 0.01f)
@@ -144,16 +148,23 @@ public partial class AvatarPoseDriver
         // game's own attach would then pull both hands to the moved item) and with nothing of the map on the centre's
         // lines: the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that
         // (#206). A move left undone says why (local, once per equip): the place check refused it silently (#295).
-        if (picked && item != null && item.rig != null)
+        // Not picked, the item goes onto the hand only into the open: the equip put it short of a wall (pushOffTerrain), and the
+        // weld below rides the gap instead (#393).
+        bool plain = !picked && !StrapCarried(item);
+        if ((picked || plain) && item != null && item.rig != null)
         {
             string why;
+            bool mapRefused = false;
             if (armBlend.Weight < 1f)
                 why = System.FormattableString.Invariant(
                     $"the arms are still blending back (weight {armBlend.Weight:0.00})"
                 );
             else if (!GripOnHandBody(item, out var pos, out var rot))
                 why = "no hand pose";
-            else if (EquipMoveClear(item, pos, rot, out why))
+            else if (
+                EquipMoveClear(item, pos, rot, out why)
+                && (picked || PlaceOpenAt(item, pos, rot, out why))
+            )
             {
                 var placeIn = Owner.IsLocal ? ColliderPath(PlaceBlocker(item, pos, rot)) : null;
                 float moved = Vector3.Distance(item.transform.position, pos);
@@ -166,13 +177,16 @@ public partial class AvatarPoseDriver
                 if (Owner.IsLocal)
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
-                            $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's body first ({moved:0.00} m, {turned:0} deg), the equip had placed it for the other hand, its box at that pose in [{placeIn}], concave collider {AnyConcave(item)}"
+                            $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's body first ({moved:0.00} m, {turned:0} deg), {(picked ? "the equip had placed it for the other hand" : "where the equip put it")}, its box at that pose in [{placeIn}], concave collider {AnyConcave(item)}"
                         )
                     );
             }
-            if (why != null && Owner.IsLocal)
+            else
+                mapRefused = true;
+            // Arms blending or no pose is every plain equip outside VR play: only a pick's, or a refusal by the map, says why.
+            if (why != null && Owner.IsLocal && (picked || mapRefused))
                 Plugin.Log.LogInfo(
-                    $"[avatar.local] {item.name} attach: left where the equip placed it: {why}"
+                    $"[avatar.local] {item.name} attach: left where the equip placed it, the weld rides the gap: {why}"
                 );
         }
         if (StrapCarried(item) || (armBlend.Weight >= 1f && RidesGameHold(item)))
@@ -191,7 +205,9 @@ public partial class AvatarPoseDriver
             );
             return true;
         }
-        if (AttachToHoldingHand(item))
+        // A gap the move left (refused, or no pose) is ridden: the weld holds the item where it lies off the hand and its
+        // anchor eases in one skin a tick (AnchorRideOut). Closed in one solve, 0.38 m threw the body (#393).
+        if (AttachToHoldingHand(item, float.PositiveInfinity))
         {
             EquipWeldGap = WeldGap;
             EquipWeldTurn = WeldTurn;
@@ -226,6 +242,15 @@ public partial class AvatarPoseDriver
             );
         }
         return false;
+    }
+
+    /// <summary>Nothing of the map in the item's box on (<paramref name="pos"/>, <paramref name="rot"/>)
+    /// (<see cref="PlaceBlocker"/>); <paramref name="why"/> names what is.</summary>
+    private bool PlaceOpenAt(Item item, Vector3 pos, Quaternion rot, out string why)
+    {
+        var blocker = PlaceBlocker(item, pos, rot);
+        why = blocker == null ? null : "its box at the hand's body meets " + ColliderPath(blocker);
+        return blocker == null;
     }
 
     /// <summary>The item's pose with the holding hand's grip on that hand's body as the body is now
