@@ -1090,8 +1090,8 @@ internal static class LocomotionInput
 
     private static readonly RaycastHit[] groundHits = new RaycastHit[4];
 
-    /// <summary>Physics steps on which a loose body that cannot carry the feet was seen moving under the ground point
-    /// or a foot (<see cref="HoldGate.Carries"/>): the self-test's proof that a dropped item came under the foot.</summary>
+    /// <summary>Frames (the check runs from CharacterInput.Sample) on which a loose body that cannot carry the feet was
+    /// seen moving under the ground point or a foot (<see cref="HoldGate.Carries"/>): the self-test's proof that a dropped item came under the foot.</summary>
     internal static int LooseUnderfoot { get; private set; }
 
     /// <summary>The body stands on ground steeper than it can stand on (it slides, CharacterMovement's max angle) or on
@@ -1106,7 +1106,7 @@ internal static class LocomotionInput
         if (!(gate.SlopeDeg < gate.MaxSlopeDeg))
             return true;
         bool loose = false;
-        var parts = c.refs.ragdoll.partDict;
+        var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
         bool moving =
             MovingUnder(d.groundPos, ref loose)
             || MovingUnderFoot(parts, BodypartType.Foot_L, d.groundPos.y, ref loose)
@@ -1123,7 +1123,7 @@ internal static class LocomotionInput
         ref bool loose
     )
     {
-        if (!parts.TryGetValue(foot, out var part) || part == null)
+        if (parts == null || !parts.TryGetValue(foot, out var part) || part == null)
             return false;
         var at = part.transform.position;
         return MovingUnder(new Vector3(at.x, groundY, at.z), ref loose);
