@@ -469,12 +469,63 @@ public class BodyHoldTests
         }
         h.Update(at, Vector2.Zero, true, true, Dt);
         Assert.False(h.Holding, h.Why);
+        // 25 degrees in 0.25 s: the bend changes at 100 deg/s, a lean's own rate, past BendRateQuiet.
         for (int i = 0; i < 13; i++)
         {
-            h.Update(at, Vector2.Zero, true, true, Dt, crouchRate: -0.4f);
+            h.Update(at, Vector2.Zero, true, true, Dt, bendRate: 100f, crouchRate: -0.4f);
             Assert.False(h.Crouching);
             Assert.False(h.Holding, $"step {i}");
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACrouchFromAHeldBend_HoldsWithAFreshBudget(bool twist)
+    {
+        // A held twist or a small lean keeps the bend at 1 degree or more as the crouch starts: its budget may be
+        // spent, and the crouch's own jolt (3.2-3.9 m/s^2) comes while it still reads as leaning.
+        var h = new BodyHold();
+        var at = Start;
+        for (int i = 0; i < 2000 && !h.GaveUp && h.Spent < h.Budget - 0.01f; i++)
+        {
+            at += new Vector2(0.002f, 0f);
+            h.Update(at, Vector2.Zero, true, true, Dt, twistOnly: twist);
+        }
+        var v = Vector2.Zero;
+        for (int i = 0; i < 20; i++)
+        {
+            if (i == 3)
+                v += new Vector2(3.5f * Dt, 0f);
+            h.Update(at, v, true, true, Dt, twistOnly: twist, crouchRate: -0.6f);
+            Assert.NotEqual("kick", h.Why);
+            Assert.NotEqual("cooldown", h.Why);
+        }
+        Assert.True(h.Holding, h.Why);
+    }
+
+    [Fact]
+    public void AOneStepDip_OpensNoKickWindow()
+    {
+        // vr.318's reach dipped the head height 0.015 m for one step (0.75 m/s): no crouch, so a jolt after it is a kick.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, false, true, Dt);
+        h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: -0.75f);
+        h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: 0.75f);
+        h.Update(Start, new Vector2(3.5f * Dt, 0f), false, true, Dt);
+        Assert.Equal("kick", h.Why);
+    }
+
+    [Fact]
+    public void AJoltWellAfterTheCrouch_IsAKickAgain()
+    {
+        var h = new BodyHold();
+        for (int i = 0; i < 10; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt, crouchRate: -0.8f);
+        for (int i = 0; i < 25; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt);
+        h.Update(Start, new Vector2(3.5f * Dt, 0f), false, true, Dt);
+        Assert.Equal("kick", h.Why);
     }
 
     [Fact]

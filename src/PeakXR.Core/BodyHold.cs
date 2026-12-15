@@ -170,6 +170,7 @@ public sealed class BodyHold
     float _twistAlone;
     bool _crouched;
     float _sinceCrouch = Never;
+    float _lastRawCrouch;
 
     /// <summary>A crouch or a stand-up is under way (<see cref="CrouchSpeed"/>), for the trace and the tests.</summary>
     public bool Crouching => _crouched;
@@ -201,6 +202,7 @@ public sealed class BodyHold
     {
         _haveVelocity = false;
         _crouchRate = 0f;
+        _lastRawCrouch = 0f;
         _crouched = false;
         _lastPush = Vector2.Zero;
         _lastIntegralPush = Vector2.Zero;
@@ -253,7 +255,7 @@ public sealed class BodyHold
     /// <param name="twistOnly">The bend is only a held chest twist's (<see cref="BodyLean.TwistBack"/>), which lasts as
     /// long as the stand does: a lean that starts on top of it is a lean of its own.</param>
     /// <param name="crouchRate">How fast the game moves the head's standing height (m/s, CharacterData.targetHeadHeight):
-    /// past <see cref="CrouchSpeed"/> (averaged over <see cref="CrouchSeconds"/>, and not while leaning) a crouch or a
+    /// past <see cref="CrouchSpeed"/> (averaged over <see cref="CrouchSeconds"/>, and not while the bend moves fast) a crouch or a
     /// stand-up is under way, the player's own move, held as a lean is, its jolts under <see cref="SwingKickAccel"/> its
     /// own. NaN is no reading (steps the caller did not see): the average starts again.</param>
     public Vector2 Update(
@@ -294,24 +296,31 @@ public sealed class BodyHold
         // An acceleration the creep (and the capped push) cannot make is someone else's: let it act.
         // A bend changing fast (run 36's 0.15 s lean: 110 deg/s) jolts the body through the feet; that, and the
         // contacts ringing for BendSettleSeconds after, is the lean's own.
+        if (!(MathF.Abs(bendRate) < BendRateQuiet))
+            _sinceBend = 0f;
+        else if (_sinceBend < Never)
+            _sinceBend += dt;
         // A gap (no reading) starts the average again: an old crouch is no crouch now.
         _crouchRate = float.IsFinite(crouchRate)
             ? _crouchRate + (crouchRate - _crouchRate) * MathF.Min(1f, dt / CrouchSeconds)
             : 0f;
         // The lean bends the animated spine and lowers the head height with it (1.114 m upright, 0.956 m at 40-45
-        // degrees): a lean deepening is the lean's own, and must not reset its budget as a crouch.
-        bool crouching = !leaning && MathF.Abs(_crouchRate) > CrouchSpeed;
-        // The crouch's jolt is its own, as a turn's is: 3.2-3.9 m/s^2 in vr.40, over ExternalAccel, from the first
-        // step its raw rate shows (before the average does) to BendSettleSeconds after. A knockback (15.6-16.7, vr.304)
-        // still reads as one.
-        if (!leaning && (crouching || MathF.Abs(crouchRate) > CrouchSpeed))
+        // degrees): 0.3 m/s of it takes a bend changing at about 42 deg/s, past BendRateQuiet, so a head height moving
+        // while the bend moves fast is the lean's own. A held bend (a twist, a small lean) is still a crouch's start.
+        bool crouching = _sinceBend >= BendSettleSeconds && MathF.Abs(_crouchRate) > CrouchSpeed;
+        // The crouch's jolt is its own, as a turn's is: 3.2-3.9 m/s^2 in vr.40, over ExternalAccel, from the second step
+        // its raw rate shows one way (before the average does) to BendSettleSeconds after. A jolt's one-step dip (vr.318's
+        // reach, 0.75 m/s and back) opens no window, and a knockback (15.6-16.7, vr.304) still reads as one.
+        float headRate = float.IsFinite(crouchRate) ? crouchRate : 0f;
+        bool rawCrouch =
+            MathF.Abs(headRate) > CrouchSpeed
+            && MathF.Abs(_lastRawCrouch) > CrouchSpeed
+            && MathF.Sign(headRate) == MathF.Sign(_lastRawCrouch);
+        _lastRawCrouch = headRate;
+        if (crouching || rawCrouch)
             _sinceCrouch = 0f;
         else if (_sinceCrouch < Never)
             _sinceCrouch += dt;
-        if (!(MathF.Abs(bendRate) < BendRateQuiet))
-            _sinceBend = 0f;
-        else if (_sinceBend < Never)
-            _sinceBend += dt;
         // A crouch starting is a move of its own: a held lean or twist before it may have spent the budget.
         bool freshCrouch = crouching && !_crouched;
         _crouched = crouching;
