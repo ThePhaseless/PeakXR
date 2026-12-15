@@ -875,7 +875,11 @@ internal sealed class RigDriver : MonoBehaviour
             rig.Scale
         );
         float bend = driver != null ? driver.LeanDegrees : 0f;
-        standUpright = bend < StandingEye.MaxBendDegrees && TryEyePoint(c, out standEyePoint);
+        float facing = BodyHeading(c, 0f);
+        standUpright =
+            StandingEye.MayMeasure(bend, handsIn)
+            && TryEyePoint(c, out standEyePoint)
+            && EyeInRange(RigMath.EyeOffset(standEyePoint.N(), mass, facing));
         massEyes.Relearn(bend, handsIn);
         bool leaning = !massEyes.MaySample(bend, handsIn);
         EyeBend = bend;
@@ -894,10 +898,9 @@ internal sealed class RigDriver : MonoBehaviour
             EyeGate = EyeStillGate = "no eye point";
             return;
         }
-        float facing = BodyHeading(c, 0f);
         var sample = RigMath.EyeOffset(eye.N(), mass, facing);
         var torsoSample = RigMath.EyeOffset(eye.N(), c.Center.N(), facing);
-        if (!(sample.Y > 0.1f && sample.Y < 2f && Mathf.Abs(sample.X) < 0.5f))
+        if (!EyeInRange(sample))
         {
             EyeGate = EyeStillGate = "sample out of range";
             return;
@@ -962,6 +965,11 @@ internal sealed class RigDriver : MonoBehaviour
                 Plugin.Log.LogInfo(line + "; applied at once (too small a change to see)");
         }
     }
+
+    /// <summary>Eyes over the body as a standing scout's are (forward and up from its mass centre): not a ragdoll's head
+    /// half a metre off, which neither the eye model nor the standing eye height may read.</summary>
+    private static bool EyeInRange(System.Numerics.Vector2 sample) =>
+        sample.Y > 0.1f && sample.Y < 2f && Mathf.Abs(sample.X) < 0.5f;
 
     /// <summary>Why the last frame took no eye sample (null: it took one; a literal, nothing allocated), the spine
     /// bend and the farthest tracked hand's level reach (real metres) from the head it last weighed, and how many samples
@@ -1067,9 +1075,10 @@ internal sealed class RigDriver : MonoBehaviour
 
     private static bool haveStandingEye;
 
-    /// <summary>This frame's stand passed <see cref="EyeStandGate"/> with the spine bent under
-    /// <see cref="StandingEye.MaxBendDegrees"/>, and where the eyes were: what <see cref="MeasureStandingEye"/> reads.
-    /// Not the eye model's gate, whose bend limit is for where the eyes sit across the body (#367).</summary>
+    /// <summary>This frame's stand passed <see cref="EyeStandGate"/>, <see cref="StandingEye.MayMeasure"/> (both hands in,
+    /// the spine bent under <see cref="StandingEye.MaxBendDegrees"/>) and <see cref="EyeInRange"/>, and where the eyes were:
+    /// what <see cref="MeasureStandingEye"/> reads. Not the eye model's gate, whose bend limit is for where the eyes sit
+    /// across the body (#367).</summary>
     private bool standUpright;
     private Vector3 standEyePoint;
 
@@ -1078,7 +1087,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>
     /// Measures the scout's standing eye height for the Auto world scale the way the floor is judged: its eyes to the
-    /// ground under them, over a steady stand (the eye offset's stand, a spine bent under
+    /// ground under them, over a steady stand (the eye offset's stand with both hands in, a spine bent under
     /// <see cref="StandingEye.MaxBendDegrees"/>, still, no stick, flat ground that the
     /// game's own ground contact agrees with), as a median (<see cref="StandingEye"/>). Not the animation's head
     /// target (targetHeadHeight, CharacterRagdoll.cs:213-218): run 10's physics head sat 0.08-0.09 m under it in
@@ -1133,7 +1142,7 @@ internal sealed class RigDriver : MonoBehaviour
         float want = WantScale();
         bool auto = CameraFeature.WorldScaleModeValue == WorldScaleMode.Auto;
         Plugin.Log.LogInfo(
-            $"{Tag} Scout stands with its eyes {measured:0.000} m over flat ground (median of {standingEye.Count} frames after {StandingEye.SettleSeconds:0} s still, spread {standingEye.Spread:0.000} m, hip {hip:0.00} m, animation head target {pose:0.00} m); using {avatarStandingEye:0.000} m, {kept}; "
+            $"{Tag} Scout stands with its eyes {measured:0.000} m over flat ground (median of {standingEye.Count} frames after {StandingEye.SettleSeconds:0} s still, spread {standingEye.Spread:0.000} m, spine bent {EyeBend:0.00} deg on the last, hip {hip:0.00} m, animation head target {pose:0.00} m); using {avatarStandingEye:0.000} m, {kept}; "
                 + $"world scale {1f / want:0.000} {(auto ? $"auto = {AutoRealEye():0.00} / {avatarStandingEye:0.000}" : "manual")}, rig x{want:0.000}: "
                 + $"the game floor is reached {WorldScale.FloorReach(measured, AutoRealEye(), want):0.000} m above the real one{(auto ? " (auto: within 0.02)" : "")}"
         );

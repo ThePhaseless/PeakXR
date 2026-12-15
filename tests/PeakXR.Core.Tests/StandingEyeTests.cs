@@ -24,16 +24,30 @@ public class StandingEyeTests
     public void BendLimit_DropsTheEyesFarLessThanTheMeasureResolves()
     {
         // The lean bends the spine to keep the eyes on a still head the body has drifted a little from: 0.59 degrees for
-        // 2 cm in the #367 launches, past EyeCalibration's 0.5, so the stand was never measured. A bend about the spine
-        // lowers eyes 1 m from it by 1 - cos of the bend.
-        float drop = StandingEye.EyeDrop(1f, StandingEye.MaxBendDegrees);
-        Assert.True(drop < 0.001f, $"{drop}");
-        Assert.True(drop < StandingEye.Deadband / 20f);
+        // 2 cm in the #367 launches, past EyeCalibration's 0.5, so the stand was never measured. The eyes sit about 1 m
+        // over the spine and up to 0.16 m ahead of the mass centre; a forward bend lowers them by both.
+        float drop = StandingEye.EyeDrop(1f, 0.16f, StandingEye.MaxBendDegrees);
+        Assert.True(drop < 0.003f, $"{drop}");
+        Assert.True(drop < StandingEye.Deadband / 6f);
         Assert.True(StandingEye.MaxBendDegrees > 0.59f);
-        // The eye model's own limit is for where the eyes sit across the body, which the sine moves 14 times faster.
         Assert.True(StandingEye.MaxBendDegrees > EyeCalibration.MaxBendDegrees);
-        TestUtil.Near(0.000152f, StandingEye.EyeDrop(1f, 1f), 0.000001f);
-        Assert.Equal(0f, StandingEye.EyeDrop(1f, 0f));
+        // 1 - cos for the height, the sine for the part ahead.
+        TestUtil.Near(0.000152f + 0.16f * 0.017452f, StandingEye.EyeDrop(1f, 0.16f, 1f), 0.000002f);
+        TestUtil.Near(
+            StandingEye.EyeDrop(1f, 0.16f, 1f),
+            StandingEye.EyeDrop(1f, -0.16f, 1f),
+            1e-7f
+        );
+        Assert.Equal(0f, StandingEye.EyeDrop(1f, 0.16f, 0f));
+    }
+
+    [Fact]
+    public void MayMeasure_OnlyWithTheHandsIn()
+    {
+        // A hand out at full reach pulls the body after it (EyeCalibration.MaxHandReach), as the eye model knows.
+        Assert.False(StandingEye.MayMeasure(0f, false));
+        Assert.True(StandingEye.MayMeasure(0.59f, true));
+        Assert.False(StandingEye.MayMeasure(StandingEye.MaxBendDegrees, true));
     }
 
     [Fact]
