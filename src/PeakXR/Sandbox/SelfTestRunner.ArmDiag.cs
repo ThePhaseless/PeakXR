@@ -749,6 +749,31 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>How long the given item's first frame is held (ms): past four physics ticks, so the equip's attach (the
+    /// fourth, CharacterItems.cs:610-637) comes before that frame's Update.</summary>
+    const int SlowGiveMs = 80;
+
+    /// <summary>Physics ticks the last held frame ran, and the least that brings the attach into it.</summary>
+    int slowGiveTicks;
+    const int MinSlowGiveTicks = 4;
+
+    /// <summary>Holds the frame an item arrives in hand for <see cref="SlowGiveMs"/>, as a player under 20 fps has it.</summary>
+    IEnumerator SlowFrameAtGive()
+    {
+        slowGiveTicks = 0;
+        var frameEnd = new WaitForEndOfFrame();
+        for (float until = Now + 5f; HeldItem() == null; )
+        {
+            if (Now > until)
+                yield break;
+            yield return frameEnd;
+        }
+        float ticked = Time.fixedTime;
+        System.Threading.Thread.Sleep(SlowGiveMs);
+        yield return null;
+        slowGiveTicks = Mathf.RoundToInt((Time.fixedTime - ticked) / Time.fixedDeltaTime);
+    }
+
     float sweepWorstAt;
 
     /// <summary>The nearest each hand's IK target came to its shoulder in the last traced sweep, metres.</summary>
@@ -947,15 +972,20 @@ internal sealed partial class SelfTestRunner
                 ownNet = 0f,
                 ownPath = 0f;
             string ownTag = "";
-            for (int round = 0; round < 3; round++)
+            for (int round = 0; round < 5; round++)
             {
-                // Behind the back with the left hand, then the right one, then the control.
-                bool own = round < 2;
+                // Behind the back with the left hand, then the right one, both again in a slow frame, then the control.
+                bool own = round < 4;
+                bool slow = own && round >= 2;
+                bool giveLeft = own && round % 2 == 0;
                 var at = own ? ownBack : front;
-                string grabTag = own ? "grab-own-back" : "grab-forward";
+                string grabTag =
+                    slow ? "grab-own-back-slow"
+                    : own ? "grab-own-back"
+                    : "grab-forward";
                 yield return ArmSweepTo(c, driver, eye, forward, right, at, at, 0f, 0f);
                 yield return Wait(ArmPoseSettle + 0.5f);
-                if (round != 1)
+                if (round is 0 or 4)
                     yield return Witness(grabTag + "-before");
                 var before = new Vector3[2];
                 for (int i = 0; i < 2; i++)
@@ -965,11 +995,13 @@ internal sealed partial class SelfTestRunner
                 // The rest pose's own noise, before the grab.
                 float restL = armTicks[0].TargetStep,
                     restR = armTicks[1].TargetStep;
-                yield return GiveAndHold(prefab, round == 0);
+                if (slow)
+                    StartCoroutine(SlowFrameAtGive());
+                yield return GiveAndHold(prefab, giveLeft);
                 if (!stepOk)
                     yield break;
                 bool heldLeft = LocalHold.ItemInLeftHand;
-                if (heldLeft != (round == 0))
+                if (heldLeft != giveLeft)
                     fails.Add($"{grabTag}: the Compass came to the {Side(heldLeft)} hand");
                 Script(heldLeft).Grip = 1f;
                 int h = heldLeft ? 0 : 1;
@@ -979,7 +1011,16 @@ internal sealed partial class SelfTestRunner
                 var lastFist = Quaternion.Inverse(TickFacing(c)) * (before[h] - bodyFrame.position);
                 float fistStep = 0f,
                     fistPath = 0f;
+                int loose = 0;
                 var frameEnd = new WaitForEndOfFrame();
+                if (slow)
+                {
+                    // The held frame's own way is no leap: what follows it is judged.
+                    yield return frameEnd;
+                    lastFist =
+                        Quaternion.Inverse(TickFacing(c))
+                        * (DrawnFist(c, driver, heldLeft) - bodyFrame.position);
+                }
                 for (float until = Now + 1f; Now < until; )
                 {
                     yield return frameEnd;
@@ -990,6 +1031,8 @@ internal sealed partial class SelfTestRunner
                     fistStep = Mathf.Max(fistStep, step);
                     fistPath += step;
                     lastFist = fistNow;
+                    if (driver.HeldReleased)
+                        loose++;
                 }
                 armTickTag = null;
                 var after = DrawnFist(c, driver, heldLeft);
@@ -1021,10 +1064,13 @@ internal sealed partial class SelfTestRunner
                     // What holds a hand that did not come round.
                     LogArmChain(id, grabTag + (heldLeft ? ".L" : ".R"), c, driver, heldLeft);
                     ownTag = heldLeft ? ".L" : ".R";
-                    ownStep = fistStep;
-                    ownNet = net;
-                    ownPath = fistPath;
-                    ownSwing = fistPath - net;
+                    if (!slow)
+                        (ownStep, ownNet, ownPath, ownSwing) = (
+                            fistStep,
+                            net,
+                            fistPath,
+                            fistPath - net
+                        );
                     ArmClause(
                         id,
                         grabTag + ownTag + ".fist-step",
@@ -1041,6 +1087,22 @@ internal sealed partial class SelfTestRunner
                         F($"{MaxOwnBackFistGap:0.00} m"),
                         fails
                     );
+                    if (slow)
+                    {
+                        var given = HeldItem();
+                        bool ours =
+                            given != null
+                            && driver.Welds(given.rig)
+                            && driver.HandWelded(heldLeft, given);
+                        ArmClause(
+                            id,
+                            grabTag + ownTag + ".welded",
+                            loose == 0 && ours && slowGiveTicks >= MinSlowGiveTicks,
+                            $"{slowGiveTicks} physics ticks in the item's first frame; the item loose from the hand on {loose} frames of the second after, on our weld to that hand at its end {ours}",
+                            $"at least {MinSlowGiveTicks} ticks, 0 frames, True",
+                            fails
+                        );
+                    }
                 }
                 else
                 {
@@ -1056,7 +1118,8 @@ internal sealed partial class SelfTestRunner
                         )
                     );
                 }
-                yield return Witness(grabTag + (round == 0 ? "-left-after" : "-after"));
+                if (!slow)
+                    yield return Witness(grabTag + (round == 0 ? "-left-after" : "-after"));
                 yield return DropHeld();
                 yield return Wait(0.5f);
             }

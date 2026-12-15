@@ -205,8 +205,8 @@ internal static class HeldGestures
             Mouth.Reset();
             ResetBody();
             ResetFace();
-            // Back from a menu with the item still in hand. A new item's hand is not known yet: TrackHeldItem runs later
-            // this frame and calls this again for the right hand.
+            // Back from a menu with the item still in hand. A new item's hand may not be known yet: TrackHeldItem then
+            // runs later this frame and calls this again for the right hand.
             Arrive(ItemGestures.HoldLeft);
             tooting = false;
         }

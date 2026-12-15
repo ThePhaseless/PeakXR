@@ -104,9 +104,24 @@ public partial class AvatarPoseDriver
         return true;
     }
 
+    /// <summary>An item that came since the last frame's input gets its hand before this tick poses the arms
+    /// (<see cref="PhysicalInteraction.PickArrived"/>). The pose was built for the last item's hand; the next one is
+    /// built from <see cref="LocalHold"/>.</summary>
+    private void PickArrivedItem()
+    {
+        if (!PhysicalInteraction.PickArrived(Owner))
+            return;
+        var pose = Pose;
+        pose.ItemInLeftHand = LocalHold.ItemInLeftHand;
+        pose.TwoHandHold = LocalHold.TwoHand;
+        pose.GripChoice = LocalHold.GripChoice;
+        Pose = pose;
+        hold.SetPoseChoice(pose.GripChoice);
+    }
+
     /// <summary>
     /// The equip's own attach (the <c>CharacterItems.AttachItem</c> prefix, CharacterItems.cs:634-637). The holding hand
-    /// is picked an Update after <c>currentItem</c> is set (PhysicalInteraction.TrackHeldItem), so the equip can place
+    /// is picked after <c>currentItem</c> is set (<see cref="PickArrivedItem"/>), so the equip can place
     /// the item for the hand the last item was in (<c>item.Move</c>, CharacterItems.cs:605, :618) and the pick then looks
     /// like a hand-over: the weld put the new hand on a Glider lying 1.03 m away, a metre off its arm, and that threw
     /// the body into the glide (#230). The pick is no hand-over: no ease, and the item is put on the picked hand's pose

@@ -682,6 +682,7 @@ public partial class AvatarPoseDriver
     /// look, curl fingers.</summary>
     internal void OnConfigureIK()
     {
+        PickArrivedItem();
         // CharacterItems.Equip runs CharacterRagdoll.FixedUpdate by hand, twice on the grab's tick and once on each of
         // the next two (CharacterItems.cs:606, :619): only a tick's first run moves what eases over time, or a grab
         // behind the back took 0.087 m of its shift and deflection in one tick (#199).
