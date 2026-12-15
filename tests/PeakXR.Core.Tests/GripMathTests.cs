@@ -81,6 +81,51 @@ public class GripMathTests
     }
 
     [Fact]
+    public void WeldSlip_IsZeroForAnItemCarriedRigidlyByItsHand()
+    {
+        // A hand swinging round at 10 m/s with its item (#393 review: a catch-up after a hand change reads fast but
+        // slips nothing).
+        var handPos = new Vector3(0.2f, 1.2f, 0.3f);
+        var handVel = new Vector3(3f, -1f, 9f);
+        var handSpin = new Vector3(0f, 12f, -4f);
+        var itemPos = new Vector3(0.5f, 1.1f, 0.7f);
+        var itemVel = handVel + Vector3.Cross(handSpin, itemPos - handPos);
+        Assert.Equal(0f, GripMath.WeldSlip(itemVel, itemPos, handVel, handSpin, handPos), 4);
+    }
+
+    [Fact]
+    public void WeldSlip_IsTheItemsSpeedAgainstTheHand()
+    {
+        // The RopeShooter spun about a still hand at 145 m/s while its joint closed a 145 degree gap (#230).
+        var handPos = new Vector3(0f, 1f, 0f);
+        var itemPos = new Vector3(0.3f, 1f, 0f);
+        Assert.Equal(
+            145f,
+            GripMath.WeldSlip(
+                new Vector3(0f, 0f, 145f),
+                itemPos,
+                Vector3.Zero,
+                Vector3.Zero,
+                handPos
+            ),
+            3
+        );
+        // The same slip with the hand moving under it.
+        var handVel = new Vector3(1f, 2f, 3f);
+        Assert.Equal(
+            145f,
+            GripMath.WeldSlip(
+                handVel + new Vector3(0f, 0f, 145f),
+                itemPos,
+                handVel,
+                Vector3.Zero,
+                handPos
+            ),
+            3
+        );
+    }
+
+    [Fact]
     public void Compose_AppliesParentThenChild()
     {
         GripMath.Compose(

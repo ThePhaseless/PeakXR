@@ -2620,26 +2620,26 @@ internal sealed partial class SelfTestRunner
         if (driver == null || driver.EquipWelds == before || step != stepSerial)
             yield break;
         int welds = driver.EquipWelds;
-        // The fastest the hand and item went once welded: a joint closing a gap, or the map pushing the item out,
-        // reads tens of m/s here (#230: 40-177 and 127-473; #393: 17 and 13).
+        // How fast the item then slips against its hand: a joint closing a gap reads tens of m/s here (#230: the
+        // RopeShooter at 127-473 about a hand at 40-177). The hand's own speed is no measure: catching up with a hand
+        // change's item it read 6-10 m/s with the item carried rigidly (vr.393).
         yield return Wait(EquipWeldWatch);
         if (driver == null || driver.EquipWelds != welds || step != stepSerial)
             yield break;
         string kind = driver.EquipWeldPicked ? "hand change" : "equip";
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item {driver.EquipWeldPeakItem:0.00} m/s"
+                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s"
             )
         );
         if (
             driver.EquipWeldGap > EquipWeldGapMax
             || driver.EquipWeldTurn > EquipWeldTurnMax
-            || driver.EquipWeldPeakHand > EquipWeldSpeedMax
-            || driver.EquipWeldPeakItem > EquipWeldSpeedMax
+            || driver.EquipWeldPeakSlip > EquipWeldSlipMax
         )
             Fail(
                 F(
-                    $"{name}: the {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write, then the hand went {driver.EquipWeldPeakHand:0.00} m/s and the item {driver.EquipWeldPeakItem:0.00} m/s (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg, {EquipWeldSpeedMax} m/s)"
+                    $"{name}: the {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write, then the item slipped against the hand at {driver.EquipWeldPeakSlip:0.00} m/s (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg, {EquipWeldSlipMax} m/s)"
                 )
             );
     }
@@ -2648,9 +2648,9 @@ internal sealed partial class SelfTestRunner
     /// frame to spare.</summary>
     const float EquipWeldWatch = 0.3f;
 
-    /// <summary>Fastest a just-welded hand or item may go, m/s: a hand flick reaches a few metres a second, a joint
-    /// closing a gap or the map pushing the item out read 13-473 (#230, #393).</summary>
-    const float EquipWeldSpeedMax = 6f;
+    /// <summary>Fastest a just-welded item may slip against its hand, m/s: the weld's anchor rides at most 0.6 m/s
+    /// (Core AnchorRideOut.Step a tick), a joint closing a gap read 127-473 (#230).</summary>
+    const float EquipWeldSlipMax = 2f;
 
     /// <summary>What <see cref="GiveAndHold"/> allows an equip's weld to move and turn the hand's body in one write:
     /// float error only.</summary>

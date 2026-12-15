@@ -3289,14 +3289,9 @@ internal sealed partial class SelfTestRunner
         && driver.ArmWeight >= 1f
         && Interact.HandAim.HoldPoseOn(c);
 
-    /// <summary>
-    /// vr.267: a held piton set from close to a wall. The hold lays the blade along the aim
-    /// (<c>Interaction.AimHoldAlignment</c>) and its game-size collider reaches 0.66 m past the grip, so with the
-    /// controller 0.3 m from the face the blade's place lies about 0.35 m inside the wall, which pushes the physical
-    /// piton off it. The press must still go along the hold's blade (HandAim.HoldTarget), not the pushed one: the placed
-    /// piton, or the refusal ring, within 0.1 m of the controller's aim ray carried to the blade, that is the held ray
-    /// measured in the aim pose's frame with the blade pointing away from the wall.
-    /// </summary>
+    /// <summary>What vr.393 allows between a settled item's grip and its welded hand's turn, degrees: the weld's slop.</summary>
+    const float HeldGripOffMax = 5f;
+
     /// <summary>
     /// <c>vr.393-hand-change-at-wall</c>: at vr.267's wall, an Apple into the right hand, then the ClimbingSpike into the
     /// left and the RopeShooter into the right, each a hand change the wall may keep off its hand. Every give's weld
@@ -3318,6 +3313,7 @@ internal sealed partial class SelfTestRunner
         if (!wallReady)
             yield break;
         EmptyHotbar(c);
+        var driver = AvatarPoseDriver.Of(c);
         foreach (
             var (item, left) in new[]
             {
@@ -3331,9 +3327,33 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
+            // Settled, the item sits on its grip in the hand: a weld kept as the item lay about the hand held it up to
+            // a hand change's whole grip mismatch off, and the game's hold torque fought the locked weld (#393 review).
+            // A turn the map still keeps off is said, not judged.
+            float off = driver != null ? driver.HeldGripOff() : -1f;
+            bool owed = driver != null && driver.TurnStillOwed;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.393 {item.name}: its grip {off:0.0} deg off the hand's turn 0.6 s after its attach, a turn owed {owed}"
+                )
+            );
+            if (off > HeldGripOffMax && !owed)
+                Fail(
+                    F(
+                        $"{item.name}: its grip {off:0.0} deg off the welded hand's turn 0.6 s after its attach (limit {HeldGripOffMax} deg)"
+                    )
+                );
         }
     }
 
+    /// <summary>
+    /// vr.267: a held piton set from close to a wall. The hold lays the blade along the aim
+    /// (<c>Interaction.AimHoldAlignment</c>) and its game-size collider reaches 0.66 m past the grip, so with the
+    /// controller 0.3 m from the face the blade's place lies about 0.35 m inside the wall, which pushes the physical
+    /// piton off it. The press must still go along the hold's blade (HandAim.HoldTarget), not the pushed one: the placed
+    /// piton, or the refusal ring, within 0.1 m of the controller's aim ray carried to the blade, that is the held ray
+    /// measured in the aim pose's frame with the blade pointing away from the wall.
+    /// </summary>
     IEnumerator PitonCloseWallStep()
     {
         var c = Character.localCharacter;

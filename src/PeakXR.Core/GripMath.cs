@@ -71,6 +71,17 @@ public static class GripMath
         ItemInHand(gripInItemPos, gripInItemRot, handPos, handRot, out pos, out rot);
     }
 
+    /// <summary>How fast a welded item moves against its hand (m/s): its velocity less the velocity the hand's rigid motion
+    /// gives the item's centre (v + ω × r). A joint closing a gap shows here (the RopeShooter at 145 m/s about a still
+    /// hand, #230); an item swung with its hand reads none however fast the hand goes (#393 review).</summary>
+    public static float WeldSlip(
+        Vector3 itemVel,
+        Vector3 itemPos,
+        Vector3 handVel,
+        Vector3 handSpin,
+        Vector3 handPos
+    ) => (itemVel - handVel - Vector3.Cross(handSpin, itemPos - handPos)).Length();
+
     /// <summary>Reflects a pose across the local YZ plane: right-hand data becomes left-hand data.</summary>
     public static void MirrorX(ref Vector3 pos, ref Quaternion rot)
     {
