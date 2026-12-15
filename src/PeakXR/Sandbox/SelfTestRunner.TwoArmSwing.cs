@@ -59,16 +59,20 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.319: seconds both hands take from behind the back to the hold pose, as b28's reds.</summary>
     const float SwingSeconds = 0.25f;
 
-    /// <summary>vr.319: the drawn root's least level move (m) for a case, 25 times the step the view may make. Arms the
-    /// trunk held back used to snap forward at the give and threw the root 0.070-0.152 m (23 launches); since they pass
-    /// the own body (#362) the same swing throws it 0.022-0.083 m (16 swings, b65), so <see cref="BodyHold.MaxOffset"/>,
-    /// asked for before, is out of this gesture's reach: <see cref="SwingMaxOffset"/> stands in for it.</summary>
-    const float SwingRootMost = 0.05f;
+    /// <summary>vr.319: the drawn root's least level move (m) for a case, 12.5 times the step the view may make and 5/3 of
+    /// <see cref="SwingMaxOffset"/>. Arms the trunk held back used to snap forward at the give and threw the root
+    /// 0.070-0.152 m (23 launches); since they pass the own body (#362) the same swing threw it 0.022-0.083 m (16 swings,
+    /// b65). The equip's snaps now always reach the bodies (#392): its first snap carries the lagging arms 0.5-0.64 m in
+    /// one go, and the root moves 0.023-0.044 m (12 swings), where the snaps the next physics step undid used to add a
+    /// lucky 0.05 m now and then. <see cref="BodyHold.MaxOffset"/> is out of this gesture's reach:
+    /// <see cref="SwingMaxOffset"/> stands in for it.</summary>
+    const float SwingRootMost = 0.025f;
 
     /// <summary>vr.319: <see cref="BodyHold.MaxOffset"/> (m) while the step runs, under <see cref="SwingRootMost"/>. At
     /// the player's 0.1 m the freed arms' snap stays inside it, and the step passed 3 of 3 with #299's fix taken out
-    /// (b65).</summary>
-    const float SwingMaxOffset = 0.03f;
+    /// (b65). At 0.03 the snap's single jump of about 0.03 m (#392) made a hold without the fix give up only now and then;
+    /// at 0.015 it gave up in 4 of 4 swings, and the fixed hold in none of 4.</summary>
+    const float SwingMaxOffset = 0.015f;
 
     /// <summary>vr.319: how far back (real m) the head leans before the swing, for a bend well past the 1 degree that arms
     /// the hold. The folded arms alone bend 0.6, and the hold armed only on the jitter the lean read off the idle until
