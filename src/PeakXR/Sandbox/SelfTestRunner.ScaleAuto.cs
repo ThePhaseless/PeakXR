@@ -27,17 +27,21 @@ internal sealed partial class SelfTestRunner
     /// measured at the airport's spawn, where the eyes read 1.52 m over the ground under them against 1.45 m on the hall's
     /// floor: that ground is not flat. The item room's steps stand still there between two warps for about as long as the
     /// measure takes, so it landed by chance, in 1 launch of 4 (#367). The scout stands on that floor until it lands, then
-    /// goes back. About 6 s.
+    /// goes back. About 6 s. The floor there is flat from 0.35 m in front of the item room's fixed place to 2.7 m behind
+    /// it, 3 m to either side (raycasts, 0.1-0.2 m apart); in front it steps up 0.04 m, then 0.04 m again. Standing 0.35 m
+    /// from that step, the settling body drifted up to 0.42 m toward or onto it: the ground under the eyes, its normal and
+    /// the spine's bend flickered, and the steady stand the measure waits for did not come in 3 of 21 airport launches
+    /// (#367).
     /// </summary>
     IEnumerator MeasuredScaleStart()
     {
         var rig = VRRig.Instance;
         var c = Character.localCharacter;
-        // Where the launches of b62 to b64 that measured in the airport stood: before the item room's fixed place.
+        // In the middle of that flat floor, behind the item room's fixed place: 1.6 m from the step in front of it.
         var stand = new Vector3(
             AirportRoom.OriginX,
             AirportRoom.FloorY + 0.1f,
-            AirportRoom.OriginZ - 0.3f
+            AirportRoom.OriginZ + 1f
         );
         warpedForProp = true;
         SandboxActions.Warp(c, CentreOver(c, stand));
@@ -59,7 +63,9 @@ internal sealed partial class SelfTestRunner
         );
         if (!measured || Mathf.Abs(rig.Scale - Want()) > 0.002f)
             Fail(
-                $"{SelfTestFeature.MeasuredScaleFlag}: the measured scale did not land: {note}, eyes {RigDriver.EyeGate ?? "sampled"}"
+                F(
+                    $"{SelfTestFeature.MeasuredScaleFlag}: the measured scale did not land: {note}, eyes {RigDriver.EyeGate ?? "sampled"} (spine bent {RigDriver.EyeBend:0.00} deg); the scout stood {Vector3.Distance(Flat(c.Center), Flat(stand)):0.00} m from its spot, {c.Center.y - c.data.groundPos.y:0.00} m over the ground (normal {c.data.groundNormal.y:0.000})"
+                )
             );
         else
             stepNote = note;
