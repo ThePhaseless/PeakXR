@@ -176,8 +176,9 @@ public partial class AvatarPoseDriver
         // game's own attach would then pull both hands to the moved item) and with nothing of the map on the centre's
         // lines: the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that
         // (#206). A move left undone says why (local, once per equip): the place check refused it silently (#295).
-        // Not picked, the item goes onto the hand only into the open: the equip put it short of a wall (pushOffTerrain), and the
-        // weld below rides the gap instead (#393).
+        // The item goes onto the hand only into the open: the equip put it short of a wall (pushOffTerrain), and the
+        // weld below rides the gap instead (#393). A pick too: put in the wall at its new hand's body, a hand change's
+        // RopeShooter was pushed out through the hand, which went 14.75 m/s and ended 0.87 m off its controller (vr.393).
         bool plain = !picked && !StrapCarried(item);
         bool mapRefusedAt = false;
         bool turnedToHand = true;
@@ -191,11 +192,12 @@ public partial class AvatarPoseDriver
             else if (!GripOnHandBody(item, out var pos, out var rot))
                 why = "no hand pose";
             else if (
-                EquipMoveClear(item, pos, rot, out why)
-                && (picked || PlaceOpenAt(item, pos, rot, out why))
+                EquipMoveClear(item, pos, rot, out why) && PlaceOpenAt(item, pos, rot, out why)
             )
             {
-                var placeIn = Owner.IsLocal ? ColliderPath(PlaceBlocker(item, pos, rot)) : null;
+                var placeIn = Owner.IsLocal
+                    ? ColliderPath(PlaceBlocker(item, pos, rot, loose: true))
+                    : null;
                 float moved = Vector3.Distance(item.transform.position, pos);
                 float turned = Quaternion.Angle(item.transform.rotation, rot);
                 item.transform.SetPositionAndRotation(pos, rot);
@@ -305,7 +307,7 @@ public partial class AvatarPoseDriver
     private bool OutOfMapAtAttach(Item item, out string what)
     {
         what = null;
-        var blocker = PlaceBlocker(item, item.rig.position, item.rig.rotation);
+        var blocker = PlaceBlocker(item, item.rig.position, item.rig.rotation, loose: false);
         if (blocker == null)
             return false;
         bool left = Pose.ItemInLeftHand;
@@ -366,7 +368,11 @@ public partial class AvatarPoseDriver
         for (int i = 0; i < n; i++)
         {
             var map = ProbeOverlaps[i];
-            if (!map.transform.IsChildOf(item.transform) && RealShapeIn(item, map, pos, rot))
+            if (
+                !map.transform.IsChildOf(item.transform)
+                && !Loose(map)
+                && RealShapeIn(item, map, pos, rot)
+            )
                 passMap.Add(map);
         }
         if (passMap.Count == 0)
@@ -387,7 +393,7 @@ public partial class AvatarPoseDriver
             item == null
             || !ReferenceEquals(item, passMapItem)
             || item.rig == null
-            || PlaceBlocker(item, item.rig.position, item.rig.rotation) == null
+            || PlaceBlocker(item, item.rig.position, item.rig.rotation, loose: false) == null
         )
         {
             EndMapPass();
@@ -459,7 +465,7 @@ public partial class AvatarPoseDriver
             return false;
         if (offGrip < 0.5f)
             return true;
-        if (!inMap && PlaceBlocker(item, pos, rot) != null)
+        if (!inMap && PlaceBlocker(item, pos, rot, loose: false) != null)
             return false;
         PutItem(item, pos, rot);
         return true;
@@ -546,7 +552,7 @@ public partial class AvatarPoseDriver
         // one solve (#393 review). A stale pose or arms blending back keep the turn owed.
         if (!WeldAllowed(item) || !TurnPose(item, out var pos, out var rot, out float off))
             return;
-        if (off >= 0.5f && PlaceBlocker(item, pos, rot) != null)
+        if (off >= 0.5f && PlaceBlocker(item, pos, rot, loose: false) != null)
             return;
         // The old joint goes before the item turns, not at the end of the frame.
         DestroyItemJoint(now: true);
@@ -601,10 +607,10 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>Nothing of the map in the item's box on (<paramref name="pos"/>, <paramref name="rot"/>)
-    /// (<see cref="PlaceBlocker"/>); <paramref name="why"/> names what is.</summary>
+    /// (<see cref="PlaceBlocker"/>, loose items passed: <see cref="Loose"/>); <paramref name="why"/> names what is.</summary>
     private bool PlaceOpenAt(Item item, Vector3 pos, Quaternion rot, out string why)
     {
-        var blocker = PlaceBlocker(item, pos, rot);
+        var blocker = PlaceBlocker(item, pos, rot, loose: false);
         why = blocker == null ? null : "its box at the hand's body meets " + ColliderPath(blocker);
         return blocker == null;
     }
@@ -2418,8 +2424,8 @@ public partial class AvatarPoseDriver
     /// nothing of the map on the centre's line either way, the item's own colliders skipped (#295 gap 3), and
     /// <paramref name="why"/> names the line that refused. Not <see cref="SnapClear"/>'s box sweep: a Glider's
     /// 3.1 x 2.0 m box swept up to a metre met any rock beside the holder and left the hand welded to a glider a metre
-    /// off its arm (#230). Not the place check either: the Glider's hull lies in the beach ground at the hand's pose, and
-    /// that refusal left the weld to put the hand on it 1.03 m away (#230, b29). The game's own push off terrain is one
+    /// off its arm (#230). The place check is <see cref="PlaceOpenAt"/>'s: once a refusal welded the hand onto the Glider's
+    /// hull in the beach ground 1.03 m away (#230, b29), now the weld rides that gap. The game's own push off terrain is one
     /// ray (CharacterItems.cs:707-713), so lines both ways keep that push (#206).</summary>
     private bool EquipMoveClear(Item item, Vector3 target, Quaternion targetRot, out string why)
     {
@@ -2447,7 +2453,12 @@ public partial class AvatarPoseDriver
 
     /// <summary>The first map collider, not the item's own, the item sinks into on (<paramref name="target"/>,
     /// <paramref name="targetRot"/>), else null: <see cref="PlaceClear"/>'s test, naming what shuts the place.</summary>
-    private Collider PlaceBlocker(Item item, Vector3 target, Quaternion targetRot)
+    private Collider PlaceBlocker(
+        Item item,
+        Vector3 target,
+        Quaternion targetRot,
+        bool loose = true
+    )
     {
         ProbeBox(item, target, targetRot, out var centre, out var half);
         int n = Physics.OverlapBoxNonAlloc(
@@ -2462,12 +2473,19 @@ public partial class AvatarPoseDriver
         {
             if (
                 !ProbeOverlaps[i].transform.IsChildOf(item.transform)
+                && (loose || !Loose(ProbeOverlaps[i]))
                 && RealShapeIn(item, ProbeOverlaps[i], target, targetRot)
             )
                 return ProbeOverlaps[i];
         }
         return null;
     }
+
+    /// <summary>A collider on a body the solver moves (a dropped item still falling): the held item pushes it aside
+    /// instead of being pushed out through the hand, so the attach's checks pass it (<c>loose: false</c>). A CactusBall
+    /// dropped 0.3 s before the next one's give lay in that one's place, which rode 0.3 m off the hand (vr.244).</summary>
+    private static bool Loose(Collider c) =>
+        c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic;
 
     /// <summary>The first map collider, not <paramref name="item"/>'s own, its probe box on (<paramref name="pos"/>,
     /// <paramref name="rot"/>) overlaps, else null. No <see cref="RealShapeIn"/> narrow phase: ComputePenetration read a
