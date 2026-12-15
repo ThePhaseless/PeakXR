@@ -60,6 +60,7 @@ internal sealed partial class SelfTestRunner
                 Remove(prop);
             FreeTurn(true);
             FreeTurn(false);
+            driver.EquipWeldWatchUntil = null;
             RemoveTestSlab();
         });
         var notes = new List<string>();
@@ -133,6 +134,10 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.4f);
         // The equip places it for the hand the last item was in: for this one, with no hand change to wait out.
         LocalHold.ItemInLeftHand = left;
+        // The low hand presses the item onto the stand's slab inside the equip's slip watch, and the slab's push read as
+        // the weld's slip (0.22-0.89 m/s after the touch, once 2.64, against 0.01-0.07 before it): the watch ends at
+        // that first touch, so a weld's own slip before it still fails.
+        driver.EquipWeldWatchUntil = testSlab != null ? testSlab.GetComponent<Collider>() : null;
         yield return GiveAndHold(kind, left);
         if (!stepOk)
             yield break;
