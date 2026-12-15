@@ -3367,10 +3367,13 @@ internal sealed partial class SelfTestRunner
                 yield return WallFacingTurn(c, rig);
             else if (!left)
             {
-                // The right hand gives from its rest, as the run that found the RopeShooter's case had it: there, at the
-                // wall, the place on the hand's body lay in the wall (vr.393, b66 g41d).
+                // Both hands give from their rest, as the runs that found the RopeShooter's case had them: there, at the
+                // wall, the place on the right hand's body lay in the wall while the lines to it were clear. With the left
+                // hand still aimed up at the chest the equip put the item elsewhere and the case never came (b66 g41d).
+                FreeTurn(true);
                 FreeTurn(false);
                 HeadFrame(out var head, out var forward, out var right);
+                SetHand(true, Rest(head, forward, -right).Position);
                 SetHand(false, Rest(head, forward, right).Position);
                 yield return Wait(0.3f);
             }
