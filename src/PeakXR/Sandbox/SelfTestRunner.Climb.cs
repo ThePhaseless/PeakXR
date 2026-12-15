@@ -3368,23 +3368,24 @@ internal sealed partial class SelfTestRunner
             yield return GiveAndHold(item, left);
             if (left)
             {
-                // The left hand goes back beside the hip, its fingers out to the side: at the step's usual rest, 0.4 m
-                // ahead of the eyes, the controller itself was still past the wall face and the spike's place behind it,
-                // so its owed turn rightly never ran (vr.393, b66 g41d). The RopeShooter's give is the right hand's.
-                HeadFrame(out var head, out var forward, out var right);
+                // The left hand goes to the chest, the spike's blade aimed up and back over the shoulder as vr.267 holds
+                // it clear: at the step's usual rest, and beside the hip with the fingers out, the blade still reached
+                // past the wall face, so its owed turn rightly never ran (vr.393, b66 g41d). The RopeShooter's give is
+                // the right hand's.
+                FreeTurn(true);
                 if (rig != null)
-                    HoldTurn(
+                {
+                    SetHand(
                         true,
-                        HandLook(
-                            rig.Origin.InverseTransformDirection(-right),
-                            rig.Origin.InverseTransformDirection(Vector3.up)
-                        )
+                        rig.Origin.InverseTransformPoint(rig.Head.position + Vector3.down * 0.3f)
                     );
-                yield return MoveTrack(
-                    true,
-                    head - right * 0.35f + Vector3.down * 0.4f + forward * 0.1f,
-                    0.3f
-                );
+                    var away = rig.Head.position + (Vector3.up + Flat(wallFace.normal)) * 10f;
+                    for (float until = Now + 0.6f; Now < until; )
+                    {
+                        AimHand(rig, true, away);
+                        yield return null;
+                    }
+                }
             }
             if (!stepOk)
                 yield break;
@@ -3449,8 +3450,9 @@ internal sealed partial class SelfTestRunner
     /// change, an owed turn): the hand moved at most 0.01 m and turned at most 1 degree in one write, which guards only
     /// against a revert (every path now rides its gap and turns the item, not the hand, so they read 0; the old rejoin
     /// moved the hand 0.41 m and turned it 79 degrees, #393), and the welds other than the equip's let the item slip
-    /// against the hand at most 2 m/s, each read after the solver's first step on it.</summary>
-    void JudgeStepWelds(string step, AvatarPoseDriver driver)
+    /// against the hand at most 2 m/s, each read after the solver's first step on it (logged only with
+    /// <paramref name="slip"/> false).</summary>
+    void JudgeStepWelds(string step, AvatarPoseDriver driver, bool slip = true)
     {
         if (driver != null)
         {
@@ -3465,7 +3467,7 @@ internal sealed partial class SelfTestRunner
                         $"a weld ('{driver.WeldMaxCaller}') moved the hand {driver.WeldMaxGap:0.000} m or turned it {driver.WeldMaxTurn:0.0} deg in one write (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
                     )
                 );
-            else if (driver.OtherWeldPeakSlip > EquipWeldSlipMax)
+            else if (slip && driver.OtherWeldPeakSlip > EquipWeldSlipMax)
                 Fail(
                     F(
                         $"a weld ('{driver.OtherWeldSlipCaller}') let the item slip against the hand at {driver.OtherWeldPeakSlip:0.00} m/s (limit {EquipWeldSlipMax} m/s)"

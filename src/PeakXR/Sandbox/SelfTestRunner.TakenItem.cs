@@ -68,6 +68,10 @@ internal sealed partial class SelfTestRunner
         yield return LevelStand(c, rig, "vr.509c", notes);
         if (!stepOk)
             yield break;
+        // Its welds are judged at the end as vr.393's: each case's item rejoins its hand from the free carry about 0.25 m
+        // off it, which the old rejoin closed by moving the hand in one write (#393). The slab holds the item back at that
+        // rejoin, so its slip there is the slab's push and is logged, not judged.
+        driver.ResetWeldMax();
         for (int i = 0; i < 4; i++)
         {
             bool middle = i >= 2;
@@ -99,6 +103,7 @@ internal sealed partial class SelfTestRunner
                     $"{(middle ? torch : shooter).name}, {HandName(BothHands[i % 2])}: harness, slow frames: the hand was up only after the equip had settled, 3 times"
                 );
         }
+        JudgeStepWelds("vr.509c", driver, slip: false);
         Conclude(fails, notes);
     }
 
