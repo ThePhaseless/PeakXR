@@ -674,6 +674,8 @@ public class BookPoseHeldTests
             var read = Posed(natural, out _, out _);
             Assert.Equal(BookPose.MinOpenScale, scale, 5);
             TestUtil.Near(Vector3.Normalize(pos), UnityQuat.Rotate(rot, Vector3.UnitZ), 1e-4f);
+            // Inside the view of a headset looking at the hand, about 55 degrees to each side.
+            Assert.InRange(TurnAside(hand, pos), 0f, 55f);
             Assert.True(
                 TurnAside(hand, pos) <= TurnAside(natural, read) + 1f,
                 $"{TurnAside(hand, pos)} degrees aside at {hand}, {TurnAside(natural, read)} at the natural hold"
@@ -707,7 +709,7 @@ public class BookPoseHeldTests
         foreach (var dir in new[] { new Vector3(0f, -0.3f, 1f), new Vector3(0.3f, -0.4f, 1f) })
         {
             var ray = Vector3.Normalize(left ? dir with { X = -dir.X } : dir);
-            float last = float.MaxValue;
+            float first = float.NaN;
             for (float reach = 0.5f; reach >= 0.1f; reach -= 0.005f)
             {
                 var hand = ray * reach;
@@ -715,10 +717,14 @@ public class BookPoseHeldTests
                 if (scale > BookPose.MinOpenScale + 1e-4f)
                     continue;
                 float turn = TurnAside(hand, pos);
-                Assert.True(turn <= last + 0.1f, $"{turn} after {last} degrees at reach {reach}");
-                last = turn;
+                if (float.IsNaN(first))
+                    first = turn;
+                Assert.True(
+                    turn <= first + 0.1f,
+                    $"{turn} against {first} degrees at reach {reach}"
+                );
             }
-            Assert.True(last < float.MaxValue);
+            Assert.False(float.IsNaN(first));
         }
     }
 
