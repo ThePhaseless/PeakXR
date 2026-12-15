@@ -233,16 +233,18 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>The item's pose with the holding hand's grip on that hand's body as the body is now
-    /// (<see cref="GripMath.OntoHand"/>), for <see cref="AttachAtEquip"/>'s pick.</summary>
+    /// (<see cref="GripMath.OntoHand"/>), for <see cref="AttachAtEquip"/>'s pick. The local pack on its strap keeps its
+    /// strap pose, lifted clear of the ground (<see cref="TryGetItemWorldPose"/>): no weld takes it (#257).</summary>
     private bool GripOnHandBody(Item item, out Vector3 pos, out Quaternion rot)
     {
         pos = default;
         rot = Quaternion.identity;
         bool left = Pose.ItemInLeftHand;
-        if (
-            !HandCarries(item, out _, out _, out _, out _)
-            || !HandBoneOnItem(item, left, out var gripPos, out var gripRot)
-        )
+        if (!HandCarries(item, out _, out _, out _, out _))
+            return false;
+        if (Owner.IsLocal && hold.Strap)
+            return TryGetItemWorldPose(out pos, out rot);
+        if (!HandBoneOnItem(item, left, out var gripPos, out var gripRot))
             return false;
         var hand = HandBody(left);
         GripMath.OntoHand(
@@ -1921,7 +1923,7 @@ public partial class AvatarPoseDriver
         return PlaceClear(item, target, targetRot);
     }
 
-    /// <summary>What <see cref="AttachAtEquip"/> asks before it moves the just-equipped item onto the picked hand's pose:
+    /// <summary>What <see cref="AttachAtEquip"/> asks before it moves the just-equipped item onto the picked hand:
     /// nothing of the map on the centre's line either way, the item's own colliders skipped (#295 gap 3), and
     /// <paramref name="why"/> names the line that refused. Not <see cref="SnapClear"/>'s box sweep: a Glider's
     /// 3.1 x 2.0 m box swept up to a metre met any rock beside the holder and left the hand welded to a glider a metre

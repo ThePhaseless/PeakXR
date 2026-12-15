@@ -2606,16 +2606,16 @@ internal sealed partial class SelfTestRunner
             spawned.Add(HeldItem().gameObject);
         // Judged beside the step, which goes on at once: vr.321 turns the hand to aim before the equip attaches.
         if (stepOk && driver != null)
-            StartCoroutine(PickWeldCheck(driver, pickWelds, item.name));
+            StartCoroutine(PickWeldCheck(driver, pickWelds, item.name, stepSerial));
     }
 
     /// <summary>A hand change's weld is made with the hand's body on its grip: the joint closed what was left in one
     /// solve, and a hand turned 145 degrees off its new grip spun the RopeShooter about it and threw the body (#230).
     /// The equip attaches three physics ticks after the give (CharacterItems.cs:600-637).</summary>
-    IEnumerator PickWeldCheck(AvatarPoseDriver driver, int before, string name)
+    IEnumerator PickWeldCheck(AvatarPoseDriver driver, int before, string name, int step)
     {
         yield return WaitFor(() => driver == null || driver.PickWelds != before, 1f);
-        if (driver == null || driver.PickWelds == before)
+        if (driver == null || driver.PickWelds == before || step != stepSerial)
             yield break;
         Plugin.Log.LogInfo(
             F(
