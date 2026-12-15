@@ -51,6 +51,26 @@ public static class GripMath
         Compose(bonePos, boneRot, ip, ir, out itemPos, out itemRot);
     }
 
+    /// <summary>
+    /// Where an item goes so that a hand's grip on it (world pose, read at the item's current pose) lands on the hand as
+    /// it is: the item moves rigidly with its grip. A weld made on that pose leaves its joint nothing to close (#230).
+    /// </summary>
+    public static void OntoHand(
+        Vector3 itemPos,
+        Quaternion itemRot,
+        Vector3 gripPos,
+        Quaternion gripRot,
+        Vector3 handPos,
+        Quaternion handRot,
+        out Vector3 pos,
+        out Quaternion rot
+    )
+    {
+        Inverse(itemPos, itemRot, out var ip, out var ir);
+        Compose(ip, ir, gripPos, gripRot, out var gripInItemPos, out var gripInItemRot);
+        ItemInHand(gripInItemPos, gripInItemRot, handPos, handRot, out pos, out rot);
+    }
+
     /// <summary>Reflects a pose across the local YZ plane: right-hand data becomes left-hand data.</summary>
     public static void MirrorX(ref Vector3 pos, ref Quaternion rot)
     {

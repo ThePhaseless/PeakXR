@@ -124,8 +124,11 @@ public partial class AvatarPoseDriver
     /// is picked after <c>currentItem</c> is set (<see cref="PickArrivedItem"/>), so the equip can place
     /// the item for the hand the last item was in (<c>item.Move</c>, CharacterItems.cs:605, :618) and the pick then looks
     /// like a hand-over: the weld put the new hand on a Glider lying 1.03 m away, a metre off its arm, and that threw
-    /// the body into the glide (#230). The pick is no hand-over: no ease, and the item is put on the picked hand's pose
-    /// first, as the equip itself places it.
+    /// the body into the glide (#230). The pick is no hand-over: no ease, and the item's grip is put on the picked hand's
+    /// body first, where that body is. Not on its controller's pose: the weld's move of the hand onto the grip writes
+    /// the transform only, and the ragdoll's next step sets it back from the rigidbody (CharacterRagdoll.cs:178-181,
+    /// Bodypart.cs:138-141), so the locked joint closed the whole gap in one solve. A hand turned 145 degrees off its
+    /// new grip spun the 5 kg RopeShooter about it at 127-473 m/s and threw the hip up 0.37 m (vr.321, #230).
     /// </summary>
     internal bool AttachAtEquip(Item item)
     {
@@ -134,6 +137,7 @@ public partial class AvatarPoseDriver
         handoffAt = -10f;
         bool picked = equipPick && !EquipSettled;
         equipPick = false;
+        bool placed = false;
         // Only where the weld below will take it (AttachToHoldingHand declines while the arms blend back, and the
         // game's own attach would then pull both hands to the moved item) and with nothing of the map on the centre's
         // lines: the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that
@@ -145,20 +149,23 @@ public partial class AvatarPoseDriver
                 why = System.FormattableString.Invariant(
                     $"the arms are still blending back (weight {armBlend.Weight:0.00})"
                 );
-            else if (!TryGetItemWorldPose(out var pos, out var rot))
+            else if (!GripOnHandBody(item, out var pos, out var rot))
                 why = "no hand pose";
             else if (EquipMoveClear(item, pos, rot, out why))
             {
                 var placeIn = Owner.IsLocal ? ColliderPath(PlaceBlocker(item, pos, rot)) : null;
+                float moved = Vector3.Distance(item.transform.position, pos);
+                float turned = Quaternion.Angle(item.transform.rotation, rot);
                 item.transform.SetPositionAndRotation(pos, rot);
                 item.rig.position = pos;
                 item.rig.rotation = rot;
                 item.rig.linearVelocity = Vector3.zero;
                 item.rig.angularVelocity = Vector3.zero;
+                placed = true;
                 if (Owner.IsLocal)
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
-                            $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's pose first, the equip had placed it for the other hand, its box at that pose in [{placeIn}], concave collider {AnyConcave(item)}"
+                            $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's body first ({moved:0.00} m, {turned:0} deg), the equip had placed it for the other hand, its box at that pose in [{placeIn}], concave collider {AnyConcave(item)}"
                         )
                     );
             }
@@ -184,7 +191,18 @@ public partial class AvatarPoseDriver
             return true;
         }
         if (AttachToHoldingHand(item))
+        {
+            if (placed && HandBoneOnItem(item, Pose.ItemInLeftHand, out var grip, out var gripRot))
+            {
+                // The weld's own move of the hand onto the grip never reaches its rigidbody (see above): what is left
+                // here is what the locked joint closes in its first solve.
+                var hand = HandBody(Pose.ItemInLeftHand);
+                PickWeldGap = Vector3.Distance(hand.position, grip);
+                PickWeldTurn = Quaternion.Angle(hand.rotation, gripRot);
+                PickWelds++;
+            }
             return true;
+        }
         // The game's two-hand weld follows this decline (arms still blending, a stale pose). A pack already riding
         // free starts its gate over, so FollowHeld takes that weld off on its first hand-carried tick.
         bool localPack = Owner.IsLocal && item is Backpack;
@@ -213,6 +231,43 @@ public partial class AvatarPoseDriver
         }
         return false;
     }
+
+    /// <summary>The item's pose with the holding hand's grip on that hand's body as the body is now
+    /// (<see cref="GripMath.OntoHand"/>), for <see cref="AttachAtEquip"/>'s pick.</summary>
+    private bool GripOnHandBody(Item item, out Vector3 pos, out Quaternion rot)
+    {
+        pos = default;
+        rot = Quaternion.identity;
+        bool left = Pose.ItemInLeftHand;
+        if (
+            !HandCarries(item, out _, out _, out _, out _)
+            || !HandBoneOnItem(item, left, out var gripPos, out var gripRot)
+        )
+            return false;
+        var hand = HandBody(left);
+        GripMath.OntoHand(
+            item.transform.position.N(),
+            item.transform.rotation.N(),
+            gripPos.N(),
+            gripRot.N(),
+            hand.position.N(),
+            hand.rotation.N(),
+            out var p,
+            out var r
+        );
+        pos = p.U();
+        rot = r.U();
+        return true;
+    }
+
+    /// <summary>Self-test (#230): equips that picked their hand, put the item on it and welded it.</summary>
+    internal int PickWelds { get; private set; }
+
+    /// <summary>Self-test (#230): on the last of those, the hand's body from its grip on the item when the weld was
+    /// made, metres and degrees.</summary>
+    internal float PickWeldGap { get; private set; } = -1f;
+
+    internal float PickWeldTurn { get; private set; } = -1f;
 
     /// <summary>The game's attach runs for <see cref="HandBack"/>, not for an equip.</summary>
     private bool handingBack;

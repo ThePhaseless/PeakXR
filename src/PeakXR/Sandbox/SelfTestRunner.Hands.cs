@@ -2583,6 +2583,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return SlotSettled();
+        var driver = AvatarPoseDriver.Of(Character.localCharacter);
+        int pickWelds = driver != null ? driver.PickWelds : 0;
         if (
             left is { } hand ? !SandboxActions.GiveItem(item, hand) : !SandboxActions.GiveItem(item)
         )
@@ -2602,7 +2604,36 @@ internal sealed partial class SelfTestRunner
         yield return null;
         if (stepOk)
             spawned.Add(HeldItem().gameObject);
+        // Judged beside the step, which goes on at once: vr.321 turns the hand to aim before the equip attaches.
+        if (stepOk && driver != null)
+            StartCoroutine(PickWeldCheck(driver, pickWelds, item.name));
     }
+
+    /// <summary>A hand change's weld is made with the hand's body on its grip: the joint closed what was left in one
+    /// solve, and a hand turned 145 degrees off its new grip spun the RopeShooter about it and threw the body (#230).
+    /// The equip attaches three physics ticks after the give (CharacterItems.cs:600-637).</summary>
+    IEnumerator PickWeldCheck(AvatarPoseDriver driver, int before, string name)
+    {
+        yield return WaitFor(() => driver == null || driver.PickWelds != before, 1f);
+        if (driver == null || driver.PickWelds == before)
+            yield break;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] {name} hand change welded with the hand's body {driver.PickWeldGap:0.000} m, {driver.PickWeldTurn:0.0} deg from its grip"
+            )
+        );
+        if (driver.PickWeldGap > PickWeldGapMax || driver.PickWeldTurn > PickWeldTurnMax)
+            Fail(
+                F(
+                    $"{name}: the hand change welded the hand's body {driver.PickWeldGap:0.000} m, {driver.PickWeldTurn:0.0} deg off its grip (limit {PickWeldGapMax} m, {PickWeldTurnMax} deg)"
+                )
+            );
+    }
+
+    /// <summary>What <see cref="GiveAndHold"/> allows between a picked hand's body and its grip at the weld: float
+    /// error only, as the item is put there.</summary>
+    const float PickWeldGapMax = 0.01f;
+    const float PickWeldTurnMax = 1f;
 
     /// <summary>
     /// Waits out the game's own pickup lockout (0.25 s after an equip, Item.cs:580), which

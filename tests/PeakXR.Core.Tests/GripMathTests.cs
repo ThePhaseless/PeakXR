@@ -21,6 +21,66 @@ public class GripMathTests
     }
 
     [Fact]
+    public void OntoHand_PutsTheGripOnTheHandAndCarriesTheItemRigidly()
+    {
+        // An item at some pose, a hand bone's grip on it 0.3 m and 145 degrees away from the hand body (#230).
+        var itemPos = new Vector3(0.2f, 1.1f, 0.4f);
+        var itemRot = UnityQuat.Euler(15, -70, 5);
+        var gripPos = new Vector3(-0.1f, 1.2f, 0.55f);
+        var gripRot = UnityQuat.Euler(-30, 100, 40);
+        var handPos = new Vector3(-0.25f, 1.05f, 0.3f);
+        var handRot = UnityQuat.Euler(10, -45, -95);
+
+        GripMath.OntoHand(
+            itemPos,
+            itemRot,
+            gripPos,
+            gripRot,
+            handPos,
+            handRot,
+            out var pos,
+            out var rot
+        );
+
+        // The grip, read from the moved item as from the old one, is the hand body's pose.
+        GripMath.Inverse(itemPos, itemRot, out var ip, out var ir);
+        GripMath.Compose(ip, ir, gripPos, gripRot, out var gripInItemPos, out var gripInItemRot);
+        GripMath.Compose(
+            pos,
+            rot,
+            gripInItemPos,
+            gripInItemRot,
+            out var movedGripPos,
+            out var movedGripRot
+        );
+        TestUtil.Near(handPos, movedGripPos);
+        TestUtil.SameRotation(handRot, movedGripRot, 0.05f);
+    }
+
+    [Fact]
+    public void OntoHand_LeavesAnItemWhoseGripIsOnTheHand()
+    {
+        var itemPos = new Vector3(0.2f, 1.1f, 0.4f);
+        var itemRot = UnityQuat.Euler(15, -70, 5);
+        var gripPos = new Vector3(-0.1f, 1.2f, 0.55f);
+        var gripRot = UnityQuat.Euler(-30, 100, 40);
+
+        GripMath.OntoHand(
+            itemPos,
+            itemRot,
+            gripPos,
+            gripRot,
+            gripPos,
+            gripRot,
+            out var pos,
+            out var rot
+        );
+
+        TestUtil.Near(itemPos, pos);
+        TestUtil.SameRotation(itemRot, rot, 0.05f);
+    }
+
+    [Fact]
     public void Compose_AppliesParentThenChild()
     {
         GripMath.Compose(
