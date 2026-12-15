@@ -23,6 +23,18 @@ public sealed class StandingEye
     /// <summary>A new measure closer than this (m) to the kept one keeps it: no scale change, no blink.</summary>
     public const float Deadband = 0.02f;
 
+    /// <summary>Most spine bend (degrees) a measured frame may carry. A bend lowers the eyes by
+    /// <see cref="EyeDrop"/>: 0.6 mm at 1 m from the spine, under a thirtieth of <see cref="Deadband"/>. The eye model's
+    /// <see cref="EyeCalibration.MaxBendDegrees"/> guards where the eyes sit across the body, which the bend moves by its
+    /// sine, and held this measure too: the lean bends 0.59 degrees for a body drifted 2 cm from under a still head,
+    /// and the stand went unmeasured (#367).</summary>
+    public const float MaxBendDegrees = 2f;
+
+    /// <summary>How far (m) eyes <paramref name="reach"/> metres from the spine drop when it bends
+    /// <paramref name="bendDegrees"/>.</summary>
+    public static float EyeDrop(float reach, float bendDegrees) =>
+        reach * (1f - MathF.Cos(bendDegrees * MathF.PI / 180f));
+
     private readonly float[] samples = new float[1024];
     private int count;
     private float steadySince = -1f;

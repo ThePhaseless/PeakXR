@@ -21,6 +21,22 @@ public class StandingEyeTests
     }
 
     [Fact]
+    public void BendLimit_DropsTheEyesFarLessThanTheMeasureResolves()
+    {
+        // The lean bends the spine to keep the eyes on a still head the body has drifted a little from: 0.59 degrees for
+        // 2 cm in the #367 launches, past EyeCalibration's 0.5, so the stand was never measured. A bend about the spine
+        // lowers eyes 1 m from it by 1 - cos of the bend.
+        float drop = StandingEye.EyeDrop(1f, StandingEye.MaxBendDegrees);
+        Assert.True(drop < 0.001f, $"{drop}");
+        Assert.True(drop < StandingEye.Deadband / 20f);
+        Assert.True(StandingEye.MaxBendDegrees > 0.59f);
+        // The eye model's own limit is for where the eyes sit across the body, which the sine moves 14 times faster.
+        Assert.True(StandingEye.MaxBendDegrees > EyeCalibration.MaxBendDegrees);
+        TestUtil.Near(0.000152f, StandingEye.EyeDrop(1f, 1f), 0.000001f);
+        Assert.Equal(0f, StandingEye.EyeDrop(1f, 0f));
+    }
+
+    [Fact]
     public void Measures_TheMedianAfterSettling()
     {
         var eye = new StandingEye();
