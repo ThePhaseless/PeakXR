@@ -65,6 +65,9 @@ public partial class AvatarPoseDriver
         // 0.012 m, and a walking view with it (vr.397).
         if (Owner.IsLocal && moved > 0.01f)
             PoseSnapped();
+        // What the locked joint closes in its first solve: the hand's rigidbody against where the weld holds it.
+        WeldGap = Vector3.Distance(handBody.position, bonePos - ride);
+        WeldTurn = Quaternion.Angle(handBody.rotation, boneRot);
         DestroyItemJoint();
         DestroyHandJoint(BodypartType.Hand_L, item.rig);
         DestroyHandJoint(BodypartType.Hand_R, item.rig);
@@ -137,7 +140,6 @@ public partial class AvatarPoseDriver
         handoffAt = -10f;
         bool picked = equipPick && !EquipSettled;
         equipPick = false;
-        bool placed = false;
         // Only where the weld below will take it (AttachToHoldingHand declines while the arms blend back, and the
         // game's own attach would then pull both hands to the moved item) and with nothing of the map on the centre's
         // lines: the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that
@@ -161,7 +163,6 @@ public partial class AvatarPoseDriver
                 item.rig.rotation = rot;
                 item.rig.linearVelocity = Vector3.zero;
                 item.rig.angularVelocity = Vector3.zero;
-                placed = true;
                 if (Owner.IsLocal)
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
@@ -192,15 +193,10 @@ public partial class AvatarPoseDriver
         }
         if (AttachToHoldingHand(item))
         {
-            if (placed && HandBoneOnItem(item, Pose.ItemInLeftHand, out var grip, out var gripRot))
-            {
-                // The weld's own move of the hand onto the grip never reaches its rigidbody (see above): what is left
-                // here is what the locked joint closes in its first solve.
-                var hand = HandBody(Pose.ItemInLeftHand);
-                PickWeldGap = Vector3.Distance(hand.position, grip);
-                PickWeldTurn = Quaternion.Angle(hand.rotation, gripRot);
-                PickWelds++;
-            }
+            EquipWeldGap = WeldGap;
+            EquipWeldTurn = WeldTurn;
+            EquipWeldPicked = picked;
+            EquipWelds++;
             return true;
         }
         // The game's two-hand weld follows this decline (arms still blending, a stale pose). A pack already riding
@@ -262,14 +258,22 @@ public partial class AvatarPoseDriver
         return true;
     }
 
-    /// <summary>Self-test (#230): equips that picked their hand, put the item on it and welded it.</summary>
-    internal int PickWelds { get; private set; }
+    /// <summary>The last weld's hand rigidbody from where the weld holds it when it was made, metres and degrees: the
+    /// gap its locked joint closes in one solve (<see cref="AttachToHoldingHand"/>).</summary>
+    private float WeldGap;
 
-    /// <summary>Self-test (#230): on the last of those, the hand's body from its grip on the item when the weld was
-    /// made, metres and degrees.</summary>
-    internal float PickWeldGap { get; private set; } = -1f;
+    private float WeldTurn;
 
-    internal float PickWeldTurn { get; private set; } = -1f;
+    /// <summary>Self-test (#230, #393): equips our weld took.</summary>
+    internal int EquipWelds { get; private set; }
+
+    /// <summary>Self-test (#230, #393): on the last of those, <see cref="WeldGap"/> and <see cref="WeldTurn"/>, and
+    /// whether the equip picked its hand.</summary>
+    internal float EquipWeldGap { get; private set; } = -1f;
+
+    internal float EquipWeldTurn { get; private set; } = -1f;
+
+    internal bool EquipWeldPicked { get; private set; }
 
     /// <summary>The game's attach runs for <see cref="HandBack"/>, not for an equip.</summary>
     private bool handingBack;

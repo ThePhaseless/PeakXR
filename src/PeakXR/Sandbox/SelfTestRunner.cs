@@ -1806,7 +1806,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     static bool ViewClear => FadeView.Alpha < 0.01f && !LoadingSpace.RoomUp;
 
-    /// <summary>Counts the steps run, so a check that outlives its step (<see cref="PickWeldCheck"/>) fails no other.</summary>
+    /// <summary>Counts the steps run, so a check that outlives its step (<see cref="EquipWeldCheck"/>) fails no other.</summary>
     int stepSerial;
 
     void Fail(string note)

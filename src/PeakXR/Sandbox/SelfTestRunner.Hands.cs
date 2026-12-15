@@ -2584,7 +2584,7 @@ internal sealed partial class SelfTestRunner
         }
         yield return SlotSettled();
         var driver = AvatarPoseDriver.Of(Character.localCharacter);
-        int pickWelds = driver != null ? driver.PickWelds : 0;
+        int equipWelds = driver != null ? driver.EquipWelds : 0;
         if (
             left is { } hand ? !SandboxActions.GiveItem(item, hand) : !SandboxActions.GiveItem(item)
         )
@@ -2606,34 +2606,36 @@ internal sealed partial class SelfTestRunner
             spawned.Add(HeldItem().gameObject);
         // Judged beside the step, which goes on at once: vr.321 turns the hand to aim before the equip attaches.
         if (stepOk && driver != null)
-            StartCoroutine(PickWeldCheck(driver, pickWelds, item.name, stepSerial));
+            StartCoroutine(EquipWeldCheck(driver, equipWelds, item.name, stepSerial));
     }
 
-    /// <summary>A hand change's weld is made with the hand's body on its grip: the joint closed what was left in one
-    /// solve, and a hand turned 145 degrees off its new grip spun the RopeShooter about it and threw the body (#230).
-    /// The equip attaches three physics ticks after the give (CharacterItems.cs:600-637).</summary>
-    IEnumerator PickWeldCheck(AvatarPoseDriver driver, int before, string name, int step)
+    /// <summary>An equip's weld is made with nothing for its locked joint to close: on a hand change a hand turned 145
+    /// degrees off its new grip spun the RopeShooter about it and threw the body (#230), and the ClimbingSpike the
+    /// equip had put short of a wall was pulled 0.38 m onto the hand with jolts of 82-191 m/s² (#393). The equip
+    /// attaches three physics ticks after the give (CharacterItems.cs:600-637).</summary>
+    IEnumerator EquipWeldCheck(AvatarPoseDriver driver, int before, string name, int step)
     {
-        yield return WaitFor(() => driver == null || driver.PickWelds != before, 1f);
-        if (driver == null || driver.PickWelds == before || step != stepSerial)
+        yield return WaitFor(() => driver == null || driver.EquipWelds != before, 1f);
+        if (driver == null || driver.EquipWelds == before || step != stepSerial)
             yield break;
+        string kind = driver.EquipWeldPicked ? "hand change" : "equip";
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {name} hand change welded with the hand's body {driver.PickWeldGap:0.000} m, {driver.PickWeldTurn:0.0} deg from its grip"
+                $"[selftest] {name} {kind} welded with the hand's body {driver.EquipWeldGap:0.000} m, {driver.EquipWeldTurn:0.0} deg off where the weld holds it"
             )
         );
-        if (driver.PickWeldGap > PickWeldGapMax || driver.PickWeldTurn > PickWeldTurnMax)
+        if (driver.EquipWeldGap > EquipWeldGapMax || driver.EquipWeldTurn > EquipWeldTurnMax)
             Fail(
                 F(
-                    $"{name}: the hand change welded the hand's body {driver.PickWeldGap:0.000} m, {driver.PickWeldTurn:0.0} deg off its grip (limit {PickWeldGapMax} m, {PickWeldTurnMax} deg)"
+                    $"{name}: the {kind} welded the hand's body {driver.EquipWeldGap:0.000} m, {driver.EquipWeldTurn:0.0} deg off where the weld holds it (limit {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
                 )
             );
     }
 
-    /// <summary>What <see cref="GiveAndHold"/> allows between a picked hand's body and its grip at the weld: float
-    /// error only, as the item is put there.</summary>
-    const float PickWeldGapMax = 0.01f;
-    const float PickWeldTurnMax = 1f;
+    /// <summary>What <see cref="GiveAndHold"/> allows between the hand's body and where an equip's weld holds it:
+    /// float error only.</summary>
+    const float EquipWeldGapMax = 0.01f;
+    const float EquipWeldTurnMax = 1f;
 
     /// <summary>
     /// Waits out the game's own pickup lockout (0.25 s after an equip, Item.cs:580), which
