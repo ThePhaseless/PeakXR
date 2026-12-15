@@ -420,6 +420,7 @@ internal static class AvatarPatches
                 {
                     d.DestroyItemJoint();
                     d.EndPassBody();
+                    d.EndMapPass();
                     d.ResetWeldGate();
                 }
             }

@@ -192,9 +192,13 @@ public partial class AvatarPoseDriver
             if (mapRefusedAt && !StrapCarried(item))
             {
                 bool outMoved = OutOfMapAtAttach(item, out var outWhat);
+                // No open spot (a body 0.12 m from a wall, a 0.66 m blade): it passes what it is in until it is out.
+                int passing = !outMoved && outWhat != null ? PassMapAtAttach(item) : 0;
                 if (outWhat != null && Owner.IsLocal)
                     Plugin.Log.LogInfo(
-                        $"[avatar.local] {item.name} attach: {(outMoved ? "moved" : "left")} {outWhat}"
+                        System.FormattableString.Invariant(
+                            $"[avatar.local] {item.name} attach: {(outMoved ? "moved" : "left")} {outWhat}{(passing > 0 ? $", passes {passing} map collider(s) until its box is clear" : "")}"
+                        )
                     );
             }
         }
@@ -299,6 +303,81 @@ public partial class AvatarPoseDriver
             $"out of {ColliderPath(blocker)} to {back:0.00} m short of its place toward the shoulder"
         );
         return true;
+    }
+
+    /// <summary>Map colliders the held item was left in at its attach with no open spot to go to, which it passes until its
+    /// box is clear of the map (<see cref="PassMapAtAttach"/>): pushed out of a wall 0.12 m before the body, the welded
+    /// spike threw the hip up 0.7 m (vr.267, #393).</summary>
+    private readonly List<Collider> passMap = new();
+    private Item passMapItem;
+    private Collider[] passMapColliders;
+
+    /// <summary>The item passes the map colliders its box is in where it lies; how many.</summary>
+    private int PassMapAtAttach(Item item)
+    {
+        EndMapPass();
+        var pos = item.rig.position;
+        var rot = item.rig.rotation;
+        ProbeBox(item, pos, rot, out var centre, out var half);
+        int n = Physics.OverlapBoxNonAlloc(
+            centre,
+            half,
+            ProbeOverlaps,
+            rot,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        for (int i = 0; i < n; i++)
+        {
+            var map = ProbeOverlaps[i];
+            if (!map.transform.IsChildOf(item.transform) && RealShapeIn(item, map, pos, rot))
+                passMap.Add(map);
+        }
+        if (passMap.Count == 0)
+            return 0;
+        passMapItem = item;
+        passMapColliders = item.GetComponentsInChildren<Collider>(true);
+        SetMapPass(true);
+        return passMap.Count;
+    }
+
+    /// <summary>Each physics tick while it passes the map: back to colliding once its box is clear of it, or at once for
+    /// any other item.</summary>
+    private void KeepMapPass(Item item)
+    {
+        if (passMapItem == null && passMapColliders == null)
+            return;
+        if (
+            item == null
+            || !ReferenceEquals(item, passMapItem)
+            || item.rig == null
+            || PlaceBlocker(item, item.rig.position, item.rig.rotation) == null
+        )
+            EndMapPass();
+    }
+
+    /// <summary>The held item collides with the map it passed again (an unequip, a clear box, another item).</summary>
+    internal void EndMapPass()
+    {
+        if (passMapColliders != null)
+            SetMapPass(false);
+        passMap.Clear();
+        passMapItem = null;
+        passMapColliders = null;
+    }
+
+    private void SetMapPass(bool ignore)
+    {
+        foreach (var col in passMapColliders)
+        {
+            if (col == null || col.isTrigger)
+                continue;
+            foreach (var map in passMap)
+            {
+                if (map != null)
+                    Physics.IgnoreCollision(col, map, ignore);
+            }
+        }
     }
 
     /// <summary>The equip's weld rides a gap the map refused to close (<see cref="AttachAtEquip"/>).</summary>
@@ -1334,6 +1413,7 @@ public partial class AvatarPoseDriver
         HeldHandToItem = -1f;
         OnGameHold = false;
         KeepPass();
+        KeepMapPass(item);
         if (
             item == null
             || item.rig == null
