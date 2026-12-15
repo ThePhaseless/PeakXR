@@ -31,6 +31,7 @@ You can play this version with friends who still have 0.3.3. The eye gaze and th
 
 Hands and arms:
 
+- Taking an item while you walk no longer pulls your view a little off your body. (#392)
 - Your own hands no longer vanish when your character stands a little behind your eyes. (#355)
 - A friend who stood still for a while and then moves no longer shows it up to half a second late.
 - A friend's outstretched arm no longer disappears at the edge of your view. (#363)
