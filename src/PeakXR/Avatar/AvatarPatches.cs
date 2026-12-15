@@ -2384,7 +2384,13 @@ internal static class AvatarPatches
     /// the drawn root jumped 0.16 m on one 0.05 m piece, and the pivot ledger dropped the 0.07-0.08 m it never saw
     /// drawn (vr.315 I15 with an equip, #264). The turn has already written the parts' pose, so the local VR body
     /// skips the re-pose then; the item still attaches where the game puts it (AttachItem, CharacterItems.cs:641-651).
-    /// When the snap runs on the local VR body, the postfix tells the body hold it was a teleport (#299).
+    /// When the snap runs on the local VR body, the postfix tells the body hold it was a teleport (#299), and hands the new
+    /// pose to the physics bodies at once: the snap moves only the transforms, and the next step's
+    /// <c>CharacterRagdoll.FixedUpdate</c> writes the bodies' own pose back over them before physics syncs them
+    /// (<c>Bodypart.ResetTransform</c>, Bodypart.cs:138-141; CharacterRagdoll.cs:178-181). On the rig that lost a snap
+    /// whenever the next step came in the same rendered frame (below 60 fps, most of them): the equip carried no arm in
+    /// about half of the walks, and they came by their own pull after the view had stopped taking them for a jump
+    /// (vr.397, #392).
     /// </summary>
     [HarmonyPatch]
     internal static class PivotKeepsPose
@@ -2411,13 +2417,15 @@ internal static class AvatarPatches
         }
 
         /// <summary>The snap ran on the local VR body: its parts teleported with no velocity, which the body hold must
-        /// read as neither travel nor a kick (<see cref="AvatarPoseDriver.PoseSnapped"/>, #299).</summary>
+        /// read as neither travel nor a kick (<see cref="AvatarPoseDriver.PoseSnapped"/>, #299). The bodies take the
+        /// teleport now, before the next step can write their old pose back (#392).</summary>
         private static void Postfix(CharacterRagdoll __instance, bool __state)
         {
             if (!__state)
                 return;
             try
             {
+                Physics.SyncTransforms();
                 var d = Driver(ragdollCharacter(__instance));
                 if (d != null)
                     d.PoseSnapped();

@@ -46,6 +46,11 @@ internal sealed partial class SelfTestRunner
     const float WalkTakeReach = 0.45f;
     const float WalkTakeRise = 0.4f;
 
+    /// <summary>vr.397: the most the free hand may still be off its controller (m) in the first frame with the apple in hand:
+    /// the equip's snaps carry it there (0.004-0.060 m in 16 walks); a lost snap left it 0.24-0.41 m short (#392). Half
+    /// way.</summary>
+    const float WalkTakeCarry = 0.15f;
+
     const float WalkLaneLength = 16f;
 
     /// <summary>One walk's reads: the view as drawn, the view against the mass centre the body moves by, that mass centre,
@@ -66,6 +71,9 @@ internal sealed partial class SelfTestRunner
         public bool Takes;
         public bool Taken;
         public float ReachJump;
+
+        /// <summary>How far the free hand was off its controller in the first frame with the apple in hand, NaN unread.</summary>
+        public float Carried = float.NaN;
         public (float Before, float After) Lurch;
 
         public string Note() =>
@@ -166,10 +174,24 @@ internal sealed partial class SelfTestRunner
             $"{take.Name} in the walk: the reach moved {take.ReachJump:0.000} m; the view left its place over the trunk by {take.Lurch.After:0.0000} m, {take.Lurch.Before:0.0000} m before it"
         );
         notes.Add(taken);
+        string carried = F(
+            $"the equip left the free hand {take.Carried:0.000} m off its controller"
+        );
+        notes.Add(carried);
         if (!take.Taken || !(take.ReachJump >= WalkSwingCase))
             fails.Add(F($"no item case (in hand {take.Taken}): ") + taken);
-        else if (!(lurch <= WalkSwingMost))
-            fails.Add(taken + F($" (limit {WalkSwingMost:0.000} m more)"));
+        else
+        {
+            if (float.IsNaN(take.Carried))
+                fails.Add("the free hand was not read in the first frame with the apple in hand");
+            else if (!(take.Carried <= WalkTakeCarry))
+                fails.Add(
+                    carried
+                        + F($" (limit {WalkTakeCarry:0.00} m): its snaps did not reach the arms")
+                );
+            if (!(lurch <= WalkSwingMost))
+                fails.Add(taken + F($" (limit {WalkSwingMost:0.000} m more)"));
+        }
         Plugin.Log.LogInfo("[selftest] vr.397 " + string.Join(" | ", notes));
         if (fails.Count > 0)
             Fail(string.Join("; ", fails) + " | " + string.Join(" | ", notes));
@@ -243,7 +265,10 @@ internal sealed partial class SelfTestRunner
                 trunk.Add(Level2(root - reach));
                 reaches.Add(Level2(ahead * t + reach));
                 if (c.data.currentItem != null && float.IsPositiveInfinity(tookAt))
+                {
                     tookAt = t;
+                    walk.Carried = FreeHandOff(c);
+                }
                 bool counts = t < tookAt + WalkTakeRead;
                 if (counts)
                     over.Add(Level2(goal - (root - reach)));
@@ -274,6 +299,22 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         if (walk.Taken)
             yield return DropHeld();
+    }
+
+    /// <summary>How far the hand that holds nothing is drawn off where its controller puts it (m), NaN unread.</summary>
+    static float FreeHandOff(Character c)
+    {
+        bool left = !Avatar.LocalHold.ItemInLeftHand;
+        var driver = Avatar.AvatarPoseDriver.Of(c);
+        return
+            driver != null
+            && driver.HandTarget(left, out var at)
+            && c.refs.ragdoll.partDict.TryGetValue(
+                left ? BodypartType.Hand_L : BodypartType.Hand_R,
+                out var hand
+            )
+            ? Vector3.Distance(hand.transform.position, at)
+            : float.NaN;
     }
 
     /// <summary>A level Map-layer lane over <paramref name="feet"/>, removed after the step: the beach has no level 9 m. The
