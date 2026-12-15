@@ -106,6 +106,11 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(SelfTestAfflictionPatch));
         Patch(typeof(SelfTestStartGamePatch));
         Patch(typeof(SelfTestPassOutDrop));
+        // The friend dummy (DummyFriend): inert until the runner spawns one.
+        Patch(typeof(DummyRegisterPatch));
+        Patch(typeof(DummyVoicePatch));
+        Patch(typeof(DummyDataPatch));
+        Patch(typeof(DummyConsumePatch));
         SelfTestProgressGuard.PatchOnce();
         SelfTestProgressGuard.Arm(Id);
         SelfTestRunner.BingBongRef = GameMember.Field<BingBongForceAbilities, Transform>(

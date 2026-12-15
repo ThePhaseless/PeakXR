@@ -1,0 +1,168 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using PeakXR.Framework;
+using Photon.Pun;
+using Photon.Voice.Unity;
+using UnityEngine;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// A second player body for the self-test's friend steps, so A's side of every friend interaction runs on one machine
+/// with no second account. Self-test only: <see cref="SelfTestFeature"/> installs the patches below on a
+/// <c>-peakxr-selftest</c> launch, and only the runner spawns it. The body is the game's own <c>Character</c> prefab,
+/// owned by the local actor (<c>IsMine</c>) but never <see cref="Character.localCharacter"/>, so it reads no input and
+/// runs the friend's own owner code; the patches keep it out of the player's identity (registration, voice, global
+/// data).
+/// </summary>
+internal static class DummyFriend
+{
+    /// <summary>The dummy's body, or null.</summary>
+    public static Character Body { get; private set; }
+
+    public static bool Active => Body != null;
+
+    /// <summary>Set only inside <see cref="Spawn"/>'s <c>Instantiate</c>, where <c>Character.Awake</c> runs.</summary>
+    internal static bool Spawning;
+
+    /// <summary>The dummy's data on its way out, which <see cref="DummyDataPatch"/> keeps from removing A's entry and
+    /// then clears (the clear proves the guard ran).</summary>
+    internal static CharacterData Leaving;
+
+    /// <summary>Spawns the dummy at <paramref name="at"/> facing <paramref name="yaw"/>; false with
+    /// <paramref name="why"/> when the game refused.</summary>
+    public static bool Spawn(Vector3 at, float yaw, out string why)
+    {
+        why = null;
+        // Character.Awake makes any IsMine body the local character (Character.cs:332-336); put the player back before
+        // a frame runs.
+        var keep = Character.localCharacter;
+        GameObject go;
+        try
+        {
+            Spawning = true;
+            go = PhotonNetwork.Instantiate("Character", at, Quaternion.Euler(0f, yaw, 0f), 0);
+        }
+        catch (Exception e)
+        {
+            why = $"{e.GetType().Name}: {e.Message}";
+            return false;
+        }
+        finally
+        {
+            Spawning = false;
+            Character.localCharacter = keep;
+        }
+        var body = go != null ? go.GetComponent<Character>() : null;
+        if (body == null)
+        {
+            why = "Instantiate returned no Character";
+            if (go != null)
+                PhotonNetwork.Destroy(go);
+            return false;
+        }
+        // No rename: Character.Awake (:337) and Start (:503) both name it, and nothing reads the name.
+        body.data.lookValues = new Vector2(yaw, 0f);
+        Body = body;
+        return true;
+    }
+
+    /// <summary>Drops any carry, takes the body out of <see cref="Character.AllCharacters"/> at once (so no scan picks
+    /// it in the frame before Unity destroys it), then destroys it. Never throws.</summary>
+    public static void Despawn()
+    {
+        var body = Body;
+        if (body == null)
+        {
+            Body = null;
+            return;
+        }
+        Body = null;
+        try
+        {
+            // Drops the dummy from A's carry or drops what it carries (Character.cs:412-421).
+            body.BreakCharacterCarrying();
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning("[selftest] dummy carry break: " + e.Message);
+        }
+        // Character.OnDestroy's own Remove (Character.cs:306-308) is then a no-op.
+        Character.AllCharacters.Remove(body);
+        try
+        {
+            Leaving = body.data;
+            PhotonNetwork.Destroy(body.gameObject);
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning("[selftest] dummy destroy: " + e.Message);
+        }
+    }
+}
+
+/// <summary>Keeps the dummy from replacing the player in <c>PlayerHandler</c>'s actor map: <c>RegisterCharacter</c>
+/// keys by owner actor and deactivates the character already there (decomp Assembly-CSharp/PlayerHandler.cs:169-185).</summary>
+[HarmonyPatch]
+static class DummyRegisterPatch
+{
+    static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(PlayerHandler), "RegisterCharacter", new[] { typeof(Character) });
+
+    static bool Prefix() => !DummyFriend.Spawning;
+}
+
+/// <summary>Keeps the player's recorder in voice: <c>Character.Awake</c> hands an IsMine body's recorder to
+/// <c>LocalPlayerAssigned</c> (Character.cs:335, VoiceClientHandler.cs:66).</summary>
+[HarmonyPatch]
+static class DummyVoicePatch
+{
+    static MethodBase TargetMethod() =>
+        GameMember.Method(
+            typeof(VoiceClientHandler),
+            "LocalPlayerAssigned",
+            new[] { typeof(Recorder) }
+        );
+
+    static bool Prefix() => !DummyFriend.Spawning;
+}
+
+/// <summary>Keeps A's global data: <c>CharacterData.OnDestroy</c> removes its owner's entry (CharacterData.cs:582-585),
+/// and the dummy's owner is A.</summary>
+[HarmonyPatch]
+static class DummyDataPatch
+{
+    static MethodBase TargetMethod() => GameMember.Method(typeof(CharacterData), "OnDestroy");
+
+    static bool Prefix(CharacterData __instance)
+    {
+        if (!ReferenceEquals(__instance, DummyFriend.Leaving))
+            return true;
+        DummyFriend.Leaving = null;
+        return false;
+    }
+}
+
+/// <summary>
+/// Splits a feed's <c>Consume</c> the way two clients run it. The fed item keeps the dummy as
+/// <c>overrideHolderCharacter</c> while consuming (Character.cs:1700-1711), and in two clients that override exists
+/// only on B, so <c>Consume</c> (Item.cs:1095-1122) stamps B's <c>lastConsumedItem</c> there and, on A, empties A's
+/// slot. In one process both run on one item: this writes B's line, clears the override, and lets the original run as
+/// on A's machine.
+/// </summary>
+[HarmonyPatch]
+static class DummyConsumePatch
+{
+    static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(Item), "Consume", new[] { typeof(int) });
+
+    static void Prefix(Item __instance)
+    {
+        var body = DummyFriend.Body;
+        if (body == null || !ReferenceEquals(__instance.overrideHolderCharacter, body))
+            return;
+        body.data.lastConsumedItem = Time.time;
+        __instance.overrideHolderCharacter = null;
+    }
+}

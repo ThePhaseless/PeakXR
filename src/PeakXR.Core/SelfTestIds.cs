@@ -58,6 +58,7 @@ public static class SelfTestIds
         "carry",
         "climb",
         "drop",
+        "dummy.spawn",
         "eat",
         "emote",
         "eyes-airport",

@@ -388,6 +388,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return WarpBack();
             yield return Restoring("vr.562-portal-fade", 25f, PortalFadeStep());
             yield return HandSteps();
+            // After every step that assumes a solo player, none after it.
+            yield return DummySteps();
             yield return EmotePlaySteps();
             yield return SpatialSteps();
             yield return SettingsSweep();
@@ -1915,6 +1917,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     void Abort(string reason)
     {
         Plugin.Log.LogError("[selftest] script aborted: " + reason);
+        Safe("dummy.despawn", DummyFriend.Despawn);
         report.Begin("script", Now);
         report.Exception(reason);
         report.End(false, Now, "aborted");
@@ -1973,6 +1976,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (finished)
             return;
         finished = true;
+        Safe("dummy.despawn", DummyFriend.Despawn);
         ClosePulseLog();
         // Before the put-back, which would otherwise count as changes.
         StopCoverage();
@@ -2105,7 +2109,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     {
         foreach (var id in SelfTestIds.Known)
             if (
-                id.StartsWith("vr.", StringComparison.Ordinal)
+                (
+                    id.StartsWith("vr.", StringComparison.Ordinal)
+                    || id.StartsWith(MpSteps.DummyPrefix, StringComparison.Ordinal)
+                )
                 && Array.IndexOf(FlatVRSteps, id) < 0
                 && parsed.Matches(id)
             )
