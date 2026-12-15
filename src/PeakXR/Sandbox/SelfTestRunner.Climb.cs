@@ -3400,8 +3400,14 @@ internal sealed partial class SelfTestRunner
                     )
                 );
             // Off our weld is right while the wall keeps the item in the free carry: judged only when a weld is due.
-            else if (off < 0f && !driver.CarriedFree)
+            else if (off < 0f && (driver == null || !driver.CarriedFree))
                 Fail(F($"{item.name}: not on our weld 0.6 s after its attach, nor carried free"));
+            else if (off < 0f)
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.393 {item.name}: carried free 0.6 s after its attach, its grip not judged"
+                    )
+                );
             else if (off > HeldGripOffMax)
                 Fail(
                     F(
@@ -3464,10 +3470,15 @@ internal sealed partial class SelfTestRunner
         }
         yield return WaitFor(() => Holding(apple), 5f);
         yield return Wait(TrackingLost);
-        bool gameAtEquip = driver.GameWeldHolds();
+        // The case: the game's weld holds the item while the hand is untracked, for ReconcileWeld to swap.
+        if (!driver.GameWeldHolds())
+        {
+            SetupFailed("no game weld on the Apple given to the untracked hand");
+            yield break;
+        }
         Script(false).Tracked = true;
         yield return Wait(TrackingBack);
-        JudgeWeldBack("an equip with the hand untracked", gameAtEquip, driver);
+        JudgeWeldBack("an equip with the hand untracked", driver);
         if (!stepOk)
             yield break;
 
@@ -3481,11 +3492,19 @@ internal sealed partial class SelfTestRunner
         }
         Script(false).Tracked = false;
         yield return Wait(TrackingLost);
-        bool gameInCarry = driver.GameWeldHolds();
-        Script(false).Tracked = true;
+        if (!driver.GameWeldHolds())
+        {
+            SetupFailed(
+                "no game weld after the hand-back from the free carry with the hand untracked"
+            );
+            yield break;
+        }
+        // Back at rest before it is tracked again: tracked out at the reach, the gate let the item go and the rejoin
+        // welded it, and the swap from the game's weld (ReconcileWeld) was never asked.
         yield return MoveTrack(false, Rest(head, forward, right).Position, 0.3f);
+        Script(false).Tracked = true;
         yield return Wait(TrackingBack);
-        JudgeWeldBack("the free carry with the hand untracked", gameInCarry, driver);
+        JudgeWeldBack("the hand-back from the free carry with the hand untracked", driver);
     }
 
     /// <summary>Seconds vr.393b keeps the hand untracked (past the 0.5 s equip settle the swap waits for), and lets it
@@ -3493,13 +3512,13 @@ internal sealed partial class SelfTestRunner
     const float TrackingLost = 1f;
     const float TrackingBack = 1.5f;
 
-    void JudgeWeldBack(string what, bool gameWhileLost, AvatarPoseDriver driver)
+    void JudgeWeldBack(string what, AvatarPoseDriver driver)
     {
         bool ours = driver.OurWeldHolds;
         bool game = driver.GameWeldHolds();
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.393b {what}: the game's weld while untracked {gameWhileLost}; tracked again, ours {ours}, the game's {game}"
+                $"[selftest] vr.393b {what}: the game's weld while untracked; tracked again, ours {ours}, the game's {game}"
             )
         );
         if (!ours || game)
