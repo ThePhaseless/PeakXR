@@ -3341,6 +3341,8 @@ internal sealed partial class SelfTestRunner
         yield return ToWall();
         if (!wallReady)
             yield break;
+        // The left hand's turn is held from the wall's give to the step's end.
+        OnRestore(() => FreeTurn(true));
         EmptyHotbar(c);
         var driver = AvatarPoseDriver.Of(c);
         var rig = VRRig.Instance;
@@ -3355,6 +3357,8 @@ internal sealed partial class SelfTestRunner
             }
         )
         {
+            if (!stepOk)
+                yield break;
             // The reviewer's case for the spike (#393): the left hand at the wall face, its fingers into the wall, then its
             // controller turned 145 degrees away in the frame the spike is given. The hand's body still faces the wall at
             // the attach, so the spike put on it would have its blade in the wall (the move is refused), and so would
@@ -3364,9 +3368,18 @@ internal sealed partial class SelfTestRunner
             yield return GiveAndHold(item, left);
             if (left)
             {
-                // The left hand goes back to rest, off the wall, turned or not: the RopeShooter's give is the right hand's.
-                FreeTurn(true);
+                // The left hand goes back to rest, its fingers out to the side: the spike turned to a hand pointing ahead
+                // at rest still had its 0.66 m blade through the wall, so its owed turn rightly never ran (vr.393, b66
+                // g41d). The RopeShooter's give is the right hand's.
                 HeadFrame(out var head, out var forward, out var right);
+                if (rig != null)
+                    HoldTurn(
+                        true,
+                        HandLook(
+                            rig.Origin.InverseTransformDirection(-right),
+                            rig.Origin.InverseTransformDirection(Vector3.up)
+                        )
+                    );
                 yield return MoveTrack(true, Rest(head, forward, -right).Position, 0.3f);
             }
             if (!stepOk)
@@ -3443,7 +3456,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.393b-tracking-loss-weld</c>: the holding hand out of tracking. An Apple given to the right hand while it is
-    /// untracked for 1 s, then the same Apple carried free at a 1.3 m reach when the hand's tracking goes for 1 s. Our
+    /// untracked for 1 s, then the same Apple let go into the free carry (as vr.509 does) once the hand's tracking has
+    /// gone, for 1 s. Our
     /// weld waits for a tracked hand (AvatarPoseDriver.WeldAllowed), so the game's two-hand weld holds the item meanwhile;
     /// once the hand is tracked again our single-hand weld must be back and no game joint left on either hand. With the
     /// swap latched before it was made, a declined swap was never tried again and both hands stayed on the game's
@@ -3482,26 +3496,29 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
 
-        HeadFrame(out var head, out var forward, out var right);
-        SetHand(false, head + forward * 1.3f + Vector3.down * 0.2f);
-        yield return WaitFor(() => driver.CarriedFree, 3f);
-        if (!driver.CarriedFree)
+        // The free carry, then its way back with the hand untracked: the hand's tracking goes first, then the gate lets the
+        // item go as vr.509 does. A 1.3 m reach freed nothing: the gate reads a hand past the arm's reach as shortfall
+        // (vr.393b, b66 g41d).
+        Script(false).Tracked = false;
+        yield return WaitFor(() => !driver.Pose.HasRightHand, 1f);
+        if (driver.Pose.HasRightHand)
         {
-            Fail("harness: the Apple never went into the free carry at a 1.3 m reach");
+            SetupFailed("the right hand still tracked 1 s after its tracking went");
             yield break;
         }
-        Script(false).Tracked = false;
+        driver.LetGoForSelfTest();
+        yield return new WaitForFixedUpdate();
+        bool freed = driver.CarriedFree || driver.GameWeldHolds();
         yield return Wait(TrackingLost);
-        if (!driver.GameWeldHolds())
+        if (!freed || !driver.GameWeldHolds())
         {
             SetupFailed(
-                "no game weld after the hand-back from the free carry with the hand untracked"
+                F(
+                    $"no game weld after the hand-back from the free carry with the hand untracked (freed {freed})"
+                )
             );
             yield break;
         }
-        // Back at rest before it is tracked again: tracked out at the reach, the gate let the item go and the rejoin
-        // welded it, and the swap from the game's weld (ReconcileWeld) was never asked.
-        yield return MoveTrack(false, Rest(head, forward, right).Position, 0.3f);
         Script(false).Tracked = true;
         yield return Wait(TrackingBack);
         JudgeWeldBack("the hand-back from the free carry with the hand untracked", driver);
