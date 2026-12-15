@@ -135,7 +135,7 @@ public sealed class BodyHold
     /// <summary>The game's head height moving faster than this (m/s) is a crouch or a stand-up under way. Its pose throws
     /// the body level, 0.05 m over 0.3 s, with nothing bent: the crouch's target sits under the eyes where no bend
     /// reaches, so before it was held the view rode that slip, 0.007-0.018 m a frame (vr.40, #380). Standing sway moves
-    /// it a few millimetres a step.</summary>
+    /// its sampled target within 1.089-1.096 m.</summary>
     public float CrouchSpeed = 0.3f;
 
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
@@ -163,6 +163,7 @@ public sealed class BodyHold
 
     /// <summary>Seconds the bend was a held twist's alone since the head last leaned on its own.</summary>
     float _twistAlone;
+    bool _crouched;
     float _spent;
 
     /// <summary>Corrective velocity (m/s) this lean or turn has spent of <see cref="Budget"/>, for the trace.</summary>
@@ -280,11 +281,16 @@ public sealed class BodyHold
         // An acceleration the creep (and the capped push) cannot make is someone else's: let it act.
         // A bend changing fast (run 36's 0.15 s lean: 110 deg/s) jolts the body through the feet; that, and the
         // contacts ringing for BendSettleSeconds after, is the lean's own.
+        // The crouch's jolt is its own, as a fast bend's is: 3.6-3.9 m/s^2 in the held crouches of vr.40, over
+        // ExternalAccel.
         bool crouching = MathF.Abs(crouchRate) > CrouchSpeed;
         if (!(MathF.Abs(bendRate) < BendRateQuiet) || crouching)
             _sinceBend = 0f;
         else if (_sinceBend < Never)
             _sinceBend += dt;
+        // A crouch starting is a move of its own: a held lean or twist before it may have spent the budget.
+        bool freshCrouch = crouching && !_crouched;
+        _crouched = crouching;
         bool swinging = MathF.Abs(lookRate) > SwingSpeed;
         bool freshSwing = swinging && _sinceSwing >= BendSettleSeconds;
         if (swinging)
@@ -348,11 +354,11 @@ public sealed class BodyHold
                 _spent = 0f;
             // Under a held twist the bend never ends, so the stand spent the budget of the lean on top of it, and that
             // lean's creep carried the body 0.045 m (vr.45, #356).
-            if (freshLean)
+            if (freshLean || freshCrouch)
                 GaveUp = false;
             // Snaps a second apart keep one episode alive, and each turn's creep spends about 5 of the budget
             // (vr.311); a give-up holds through later turns of the episode.
-            if ((freshSwing || freshLean) && !GaveUp)
+            if ((freshSwing || freshLean || freshCrouch) && !GaveUp)
             {
                 // A faded push let the creep settle the body off the anchor on purpose: the turn holds it from where it is
                 // (vr.310: 0.117 m off, read as a give-up on the old anchor, #299).

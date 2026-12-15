@@ -563,10 +563,9 @@ public class BodyTurnTests
             Step(turn, look, Dt, trace);
             behind = MathF.Max(behind, MathF.Abs(Delta(turn.Heading, look)));
         }
-        float peak = 1.5f * 180f / seconds;
-        // Its own follow's lag alone, up to its top rate.
-        if (peak < BodyTurn.TorsoRate)
-            Assert.InRange(behind, 0f, peak * BodyTurn.AxisTau + 5f);
+        // At 120 the chest trailed 40 degrees in 0.6 s and 53 in 0.45 s; a fully dragged chest trails 18 and 25.
+        if (seconds >= 0.45f)
+            Assert.InRange(behind, 0f, 30f);
         Assert.InRange(trace.MaxHipsStep, 0f, BodyTurn.WaistRate * Dt + 1e-3f);
         Assert.InRange(trace.MaxTwist, 0f, BodyTurn.TwistMax + 1e-3f);
         Assert.InRange(MathF.Abs(Delta(turn.Heading, 180f)), 0f, 6f);

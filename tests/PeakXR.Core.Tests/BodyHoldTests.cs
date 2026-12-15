@@ -390,6 +390,31 @@ public class BodyHoldTests
     }
 
     [Fact]
+    public void ACrouchAfterALongLean_HoldsWithAFreshBudget()
+    {
+        // A held lean or a held chest twist spends the budget; a crouch that comes on top of it is a move of its own.
+        var h = new BodyHold();
+        var at = Start;
+        for (int i = 0; i < 2000 && !h.GaveUp && h.Spent < h.Budget - 0.01f; i++)
+        {
+            at += new Vector2(0.002f, 0f);
+            h.Update(at, Vector2.Zero, true, true, Dt);
+        }
+        h.Update(at, Vector2.Zero, false, true, Dt);
+        h.Update(at + new Vector2(0.01f, 0f), Vector2.Zero, false, true, Dt, crouchRate: -0.8f);
+        var a = h.Update(
+            at + new Vector2(0.02f, 0f),
+            Vector2.Zero,
+            false,
+            true,
+            Dt,
+            crouchRate: -0.8f
+        );
+        Assert.True(h.Holding, h.Why);
+        Assert.True(a.X < 0f, $"accel {a}");
+    }
+
+    [Fact]
     public void HeadHeightSway_ArmsNothing()
     {
         // Standing, the game's head height wanders a few millimetres a step.

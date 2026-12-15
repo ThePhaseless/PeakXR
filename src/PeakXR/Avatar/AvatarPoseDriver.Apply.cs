@@ -618,6 +618,7 @@ public partial class AvatarPoseDriver
     }
 
     private float lastHeadTarget = float.NaN;
+    private float lastHeadTargetAt = float.NegativeInfinity;
 
     /// <summary>How fast the game's standing head height moves this physics step (m/s, CharacterData.targetHeadHeight,
     /// CharacterRagdoll.cs:218): a crouch or a stand-up under way (<see cref="BodyHold.CrouchSpeed"/>).</summary>
@@ -625,8 +626,12 @@ public partial class AvatarPoseDriver
     {
         float target = c.data.targetHeadHeight;
         float rate =
-            dt > 0f && float.IsFinite(lastHeadTarget) ? (target - lastHeadTarget) / dt : 0f;
+            dt > 0f && Time.fixedTime - lastHeadTargetAt < 1.5f * dt
+                ? (target - lastHeadTarget) / dt
+                : 0f;
+        // After steps the hold skipped, the change is no one step's.
         lastHeadTarget = target;
+        lastHeadTargetAt = Time.fixedTime;
         return rate;
     }
 
