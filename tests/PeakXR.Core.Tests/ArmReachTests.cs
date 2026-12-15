@@ -675,6 +675,25 @@ public class ArmReachTests
         Assert.True(ride.Easing);
     }
 
+    [Fact]
+    public void AnchorRideOut_ARejoinThatRodeItsGap_KeepsEasing()
+    {
+        // #393: a rejoin welds the item where it lies off the hand; going straight to the shift pulled a 0.41 m gap closed
+        // in one solve. Ridden by no more than a step, it goes straight there as before.
+        var ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(heldBack: false, itemGap: 0.002f, rejoin: 0.1f, ridden: 0.41f);
+        Assert.True(ride.Easing);
+        var current = new Vector3(0.41f / RideScale, 0f, 0f);
+        var next = ride.Next(current, Out, false, RideScale, PhysicsTick);
+        Assert.True(WorldStep(current, next) <= AnchorRideOut.Step + 1e-6f);
+
+        ride = new AnchorRideOut();
+        ride.Begin();
+        ride.Rejoined(heldBack: false, itemGap: 0.002f, rejoin: 0.1f, ridden: AnchorRideOut.Step);
+        Assert.False(ride.Easing);
+    }
+
     // #289, b56: a stance step unbends the leaning spine and the ragdoll torso trails it, so the real shoulder stands
     // 0.134 m ahead of the animated one while the arm is solved. All hip-relative.
     static readonly Vector3 AnimatedShoulder = new(0.12f, 0.5f, -0.02f);

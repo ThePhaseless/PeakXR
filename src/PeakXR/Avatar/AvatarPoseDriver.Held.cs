@@ -70,6 +70,7 @@ public partial class AvatarPoseDriver
         // What this weld moves and turns the hand's rigidbody by in one write, which its arm then takes up.
         weldGap = moved;
         weldTurn = Quaternion.Angle(handBody.rotation, handRot);
+        weldRide = ride.magnitude;
         // Every weld's one-write move, per caller: the equip's never moves the hand, the others may (#393).
         if (Owner.IsLocal)
             Plugin.Log.LogInfo(
@@ -575,6 +576,9 @@ public partial class AvatarPoseDriver
     private float weldGap;
 
     private float weldTurn;
+
+    /// <summary>World metres the last weld's anchor held the item off the hand, which it then eases closed.</summary>
+    private float weldRide;
 
     /// <summary>Self-test (#230, #393): equips our weld took.</summary>
     internal int EquipWelds { get; private set; }
@@ -1635,7 +1639,6 @@ public partial class AvatarPoseDriver
             weldGate.Reset();
             remoteFree = false;
             warpLanded = false;
-            putShort = false;
             // A peer's copy follows its holder's pose, whatever holds the holder's own item.
             if (Owner.IsLocal)
                 taken.Taken();
@@ -1846,18 +1849,21 @@ public partial class AvatarPoseDriver
             // vanilla's spring alone after a hand change (#230).
             if (wasFree)
             {
-                // An item put short of its place is blocked there, so its anchor would not ride out again: on a short arm
+                // The whole gap is ridden, so an item put short of its place keeps it too: welded on the hand, on a short arm
                 // it went from 0.17 m back to 0.50 m off its place and took 1.3 s to return (#383).
-                float rideOut = putShort
-                    ? HandBody(left).transform.TransformVector(HeldShift(left, ctrlBone)).magnitude
-                    : 0f;
-                putShort = false;
-                if (!AttachToHoldingHand(item, rideOut, "rejoin"))
+                // As the equip welds (#393): the item turns to the hand about its grip (or owes the turn while that
+                // meets the map), and the weld rides the whole gap, eased closed by its anchor. Moved and turned in one
+                // write, a ClimbingSpike's rejoin took the hand 0.41 m and 79 degrees (vr.393).
+                bool turned = TurnToHand(item, false, out _);
+                if (!AttachToHoldingHand(item, float.PositiveInfinity, "rejoin", turned))
                     handoffReweld = true;
                 // A clear rejoin at its place returns the item where the free carry held it, unlike a slab's false
-                // clear (#295).
+                // clear (#295), unless the weld rode a gap.
                 else
-                    anchorRide.Rejoined(itemBlocked, HeldItemGap, weldGate.Rejoin);
+                {
+                    turnOwed = !turned;
+                    anchorRide.Rejoined(itemBlocked, HeldItemGap, weldGate.Rejoin, weldRide);
+                }
             }
             // Only on a real move: a write may rebuild the joint's frame from the bodies' poses now (#23).
             if (itemJoint != null && itemJointLeft == left)
@@ -1980,7 +1986,6 @@ public partial class AvatarPoseDriver
             if (back >= 0f)
             {
                 taken.Done();
-                putShort = back > 0f;
                 heldBlockedAt = float.NegativeInfinity;
                 string where =
                     back > 0f
@@ -2365,9 +2370,6 @@ public partial class AvatarPoseDriver
 
     /// <summary>The held item just taken and not yet at the hand (#383).</summary>
     private readonly TakenItem taken = new();
-
-    /// <summary>It was put short of its place and its hand has not taken it there yet.</summary>
-    private bool putShort;
 
     /// <summary>When <see cref="OpenBack"/> last looked (physics time), and how often (s) it may while none is open.</summary>
     private float caughtTriedAt = float.NegativeInfinity;

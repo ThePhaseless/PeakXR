@@ -3289,6 +3289,34 @@ internal sealed partial class SelfTestRunner
         && driver.ArmWeight >= 1f
         && Interact.HandAim.HoldPoseOn(c);
 
+    /// <summary>vr.393's left hand at chest height 0.15 m off the wall face, fingers into it, held there 0.6 s; then,
+    /// once the slot lockout is out, its controller turned 145 degrees about up, which the give follows at once.</summary>
+    IEnumerator WallFacingTurn(Character c, VRRig rig)
+    {
+        var origin = rig.Origin;
+        var into = -Flat(wallFace.normal).normalized;
+        var right = Vector3.Cross(Vector3.up, into);
+        var at = wallFace.point + wallFace.normal * 0.15f - right * 0.15f;
+        at.y = rig.Head.position.y - 0.35f;
+        var up = origin.InverseTransformDirection(Vector3.up);
+        SetHand(true, origin.InverseTransformPoint(at));
+        HoldTurn(true, HandLook(origin.InverseTransformDirection(into), up));
+        yield return Wait(0.6f);
+        yield return SlotSettled();
+        HoldTurn(
+            true,
+            HandLook(
+                origin.InverseTransformDirection(Quaternion.AngleAxis(145f, Vector3.up) * into),
+                up
+            )
+        );
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.393 left hand {Vector3.Distance(c.refs.ragdoll.partDict[BodypartType.Hand_L].Rig.position, at):0.00} m from its spot 0.15 m off the wall, its controller turned 145 deg for the spike's give"
+            )
+        );
+    }
+
     /// <summary>What vr.393 allows between a settled item's grip and its welded hand's turn, degrees: the weld's slop.</summary>
     const float HeldGripOffMax = 5f;
 
@@ -3314,6 +3342,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         EmptyHotbar(c);
         var driver = AvatarPoseDriver.Of(c);
+        var rig = VRRig.Instance;
         foreach (
             var (item, left) in new[]
             {
@@ -3323,7 +3352,15 @@ internal sealed partial class SelfTestRunner
             }
         )
         {
+            // The reviewer's case for the spike (#393): the left hand at the wall face, its fingers into the wall, then its
+            // controller turned 145 degrees away in the frame the spike is given. The hand's body still faces the wall at
+            // the attach, so the spike put on it would have its blade in the wall (the move is refused), and so would
+            // the spike turned to it: the old weld turned the hand by the whole mismatch in one write.
+            if (left && rig != null)
+                yield return WallFacingTurn(c, rig);
             yield return GiveAndHold(item, left);
+            if (left)
+                FreeTurn(true);
             if (!stepOk)
                 yield break;
             yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);

@@ -281,10 +281,12 @@ public sealed class AnchorRideOut
 
     /// <summary>A rejoin the world did not hold back, of an item within <paramref name="rejoin"/> of its place, goes
     /// straight to its shift: eased, it pulled a lit torch 0.27 m off the fuse for 0.3 s (b34 e2). The probe alone
-    /// is not enough: a box starting in a slab reads clear with the item 0.4 m short of its place (#295).</summary>
-    public void Rejoined(bool heldBack, float itemGap, float rejoin)
+    /// is not enough: a box starting in a slab reads clear with the item 0.4 m short of its place (#295). A weld that
+    /// rode a gap of more than a <see cref="Step"/> (<paramref name="ridden"/>, world m) keeps easing: its anchor holds the
+    /// item where it lies off the hand, and the jump closed 0.41 m in one solve (#393).</summary>
+    public void Rejoined(bool heldBack, float itemGap, float rejoin, float ridden = 0f)
     {
-        if (!heldBack && itemGap < rejoin)
+        if (!heldBack && itemGap < rejoin && ridden <= Step)
         {
             Easing = false;
             _quiet = 0f;
