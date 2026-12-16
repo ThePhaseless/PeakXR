@@ -64,7 +64,7 @@ internal sealed partial class SelfTestRunner
         if (!measured || Mathf.Abs(rig.Scale - Want()) > 0.002f)
             Fail(
                 F(
-                    $"{SelfTestFeature.MeasuredScaleFlag}: the measured scale did not land: {note}, eyes {RigDriver.EyeGate ?? "sampled"} (spine bent {RigDriver.EyeBend:0.00} deg); the scout stood {Vector3.Distance(Flat(c.Center), Flat(stand)):0.00} m from its spot, {c.Center.y - c.data.groundPos.y:0.00} m over the ground (normal {c.data.groundNormal.y:0.000})"
+                    $"{SelfTestFeature.MeasuredScaleFlag}: the measured scale did not land: {note}, eyes {RigDriver.EyeGate ?? "sampled"} (spine bent {RigDriver.EyeBend:0.00} deg); the scout stood {FlatDistance(c.Center, stand):0.00} m from its spot, {c.Center.y - c.data.groundPos.y:0.00} m over the ground (normal {c.data.groundNormal.y:0.000})"
                 )
             );
         else

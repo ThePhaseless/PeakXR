@@ -10,6 +10,10 @@ namespace PeakXR.Sandbox;
 
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>How much open space (m) vr.222b faces before opening the menu: past its 4.2 world units and the panel's
+    /// half width.</summary>
+    const float MenuFarClear = 5f;
+
     /// <summary>
     /// vr.222b (#410): at <c>Camera.WorldScale</c> 0.6 Manual and <c>UI.MenuDistance</c> 2.5 the pause menu opens
     /// 2.5 real m = 4.2 world units from the head, past the old fixed 4 m re-spawn radius, so PlaceMenu re-spawned it
@@ -35,6 +39,8 @@ internal sealed partial class SelfTestRunner
         float scaleWas = scale.Value;
         float distanceWas = cfg.MenuDistance.Value;
         var followWas = cfg.MenuFollow.Value;
+        float tiltWas = cfg.MenuTilt.Value;
+        float widthWas = cfg.MenuWidth.Value;
         var before = VRInput.TestOverride;
         System.Action apply = null;
         try
@@ -43,6 +49,10 @@ internal sealed partial class SelfTestRunner
             mode.Value = WorldScaleMode.Manual;
             cfg.MenuDistance.Value = 2.5f;
             cfg.MenuFollow.Value = MenuFollowMode.Fixed;
+            // Level with the eye and as narrow as allowed: 4.2 world units out, a menu 8 deg under the eye reached the
+            // ground at its bottom edge on level beach and came in to 2.76 (rel runs). Neither moves the re-spawn radius.
+            cfg.MenuTilt.Value = 0f;
+            cfg.MenuWidth.Value = 0.8f;
             float want = 1f / WorldScale.Min;
             yield return WaitFor(
                 () => Mathf.Abs(rig.Scale - want) <= 0.002f && FadeView.Alpha < FadedAbove,
@@ -54,6 +64,28 @@ internal sealed partial class SelfTestRunner
                 Fail(F($"setup: rig scale {rig.Scale:0.000}, not {want:0.000} (world scale 0.6)"));
                 yield break;
             }
+            // Toward open, level ground: a wall, the floor or a prop ahead pulls the menu in, short of the old radius the
+            // step needs it past.
+            if (
+                !ClearHeading(
+                    c,
+                    rig,
+                    out float turn,
+                    out string obstacle,
+                    MenuFarClear,
+                    levelFor: 4f
+                )
+            )
+            {
+                Fail(
+                    F(
+                        $"setup: no {MenuFarClear:0} m of open space in any heading for the menu: {obstacle}"
+                    )
+                );
+                yield break;
+            }
+            rig.RotateYaw(turn);
+            yield return Wait(0.5f);
             c.input.pauseWasPressed = true;
             gui.UpdatePaused();
             yield return Until(() => GUIManager.InPauseMenu, 5f, "pause menu did not open");
@@ -117,6 +149,8 @@ internal sealed partial class SelfTestRunner
             if (apply != null && VRInput.TestOverride == apply)
                 VRInput.TestOverride = before;
             cfg.MenuFollow.Value = followWas;
+            cfg.MenuTilt.Value = tiltWas;
+            cfg.MenuWidth.Value = widthWas;
             cfg.MenuDistance.Value = distanceWas;
             mode.Value = modeWas;
             scale.Value = scaleWas;

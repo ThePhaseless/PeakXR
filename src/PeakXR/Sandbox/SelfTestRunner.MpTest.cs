@@ -3077,6 +3077,9 @@ internal sealed partial class SelfTestRunner
         float approachMin = float.MaxValue;
         float bandEye = 0f;
         int bandSteps = 0;
+        // Steps back count apart from steps in: three back on a host who stood higher used up the shared count, and A was
+        // left 1.57 m from the mouth with no step in (dummy run, the item kept by their hip).
+        int backSteps = 0;
         float shortFor = 0f;
         bool ringInBand = false;
         // The item's place on the controller from the mouth, its nearest, and how long it sat in the band with the item
@@ -3157,9 +3160,9 @@ internal sealed partial class SelfTestRunner
                 && Vector3.Distance(Script(left).Position, LowAhead(left)) < 0.02f
                     ? closeFor + Time.unscaledDeltaTime
                     : 0f;
-            if (closeFor >= 0.15f && bandSteps < 3)
+            if (closeFor >= 0.15f && backSteps < 3)
             {
-                bandSteps++;
+                backSteps++;
                 closeFor = 0f;
                 var away = c.Center - mouthNow;
                 away.y = 0f;
@@ -3181,10 +3184,20 @@ internal sealed partial class SelfTestRunner
             if (offFor >= 1f)
             {
                 var keeper = driver != null ? driver.HeldBackBody : null;
-                offNote = F(
-                    $"the food stayed {d:0.00} m from the host's mouth with its place on the controller {place:0.00} m off, in the band, for {offFor:0.0} s: {(keeper == host ? "the host's body kept it" : keeper != null ? "another body kept it" : "no body kept it")}, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short of its controller, the item {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place"
-                );
-                break;
+                // No body keeps it: the arm falls short, so a step in, as when the full hold falls short (dummy run: the
+                // food 0.43 m off, its place 0.41 m, the drawn hand 0.09 m short, A's eye 1.21 m from the mouth).
+                if (keeper == null && bandSteps < 3)
+                {
+                    offFor = 0f;
+                    shortFor = 1f;
+                }
+                else
+                {
+                    offNote = F(
+                        $"the food stayed {d:0.00} m from the host's mouth with its place on the controller {place:0.00} m off, in the band, for {offFor:0.0} s: {(keeper == host ? "the host's body kept it" : keeper != null ? "another body kept it" : "no body kept it")}, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short of its controller, the item {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place"
+                    );
+                    break;
+                }
             }
             // Too far off for the full hold: a short step with the food carried back, never walked in held out.
             if (bandMark < 0f && shortFor >= 1f && bandSteps < 3)
@@ -3251,7 +3264,7 @@ internal sealed partial class SelfTestRunner
         Script(left).Trigger = 0f;
         // What the zone saw before and during the squeeze, for every verdict below.
         string bandGaps = F(
-            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth, its place within {GapNote(placeMin)} (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in"
+            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth, its place within {GapNote(placeMin)} (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in, {backSteps} back"
         );
         Plugin.Log.LogInfo("[mptest] feed band: " + bandGaps);
         // Before the fed check: the loop breaks on the use's first frame, so isUsingSecondary still reads true here,
@@ -4036,9 +4049,7 @@ internal sealed partial class SelfTestRunner
                     MpFeedHold
                 );
             float speed = HandScript.BandSpeed(steer, MpBandLow, MpBandHigh);
-            // Kept off by their body: on in until the keep counts at the spot. Held back at the band's near end the place
-            // stopped at 0.30-0.32 m with the item kept 0.45 m off, and nothing was refused (1.10 dummy runs, Torso/Head).
-            if (kept)
+            if (kept && steer > MpBandLow + 0.01f)
                 speed = 0.15f;
             SetHand(
                 left,
@@ -6395,9 +6406,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>What the last #406 look case saw, for the step's note.</summary>
     string kickNote;
 
-    /// <summary>How far (deg) the head pitches down at the standing host: past the game's 45 deg cone with room to spare,
-    /// while the level look stays on them.</summary>
-    const float KickLookDownPitch = 60f;
+    /// <summary>How far (deg) the head pitches down at the standing host: past the game's cone with room to spare, while
+    /// the level look stays on them. The script's default cone is 45 deg (CharacterGrabbing.cs:25), the game's character
+    /// reads 55: at 60 the pitched look sat on the cone's edge plus the margin, 60 deg off, and the setup failed (dummy run).</summary>
+    const float KickLookDownPitch = 70f;
 
     /// <summary>The margin (deg) each look case keeps from the game's kick cone on both looks, so the case tells the
     /// pitched look from the level one.</summary>
