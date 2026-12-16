@@ -483,4 +483,56 @@ internal static class RenderPatches
                 cachedHbao.active = false;
         }
     }
+
+    /// <summary>
+    /// CharacterAnimations.SetAnimatorController (CharacterAnimations.cs:140-144): a new controller rebinds the animator,
+    /// which writes its default pose into every bone, the ragdoll parts included, around the animation root. A warp
+    /// moves only the bodies (Character.cs:1954-1961) and the game only turns that root (:1573-1585), so it can sit
+    /// metres from the body; until the next CharacterRagdoll.FixedUpdate writes the bodies' pose back
+    /// (CharacterRagdoll.cs:178-181) the parts, and Character.Center (:274) with them, read there. The HeadBobSetting that ForceComfortSettings and
+    /// RestoreSettings flip on each VR start and stop swaps the local controller in the next CharacterAnimations.Update
+    /// (:163-167, :156): after a move made while flat, the first VR frame read that as a teleport and the comfort fade
+    /// rose (#404 F4, vr.261). The local parts keep the pose they had before the swap.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class ControllerSwapKeepsPose
+    {
+        private static readonly List<(Vector3 Position, Quaternion Rotation)> poses = [];
+
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(
+                typeof(CharacterAnimations),
+                nameof(CharacterAnimations.SetAnimatorController)
+            );
+
+        private static List<Bodypart> LocalParts(CharacterAnimations animations)
+        {
+            var c = Character.localCharacter;
+            return c != null && c.refs.animations == animations && c.refs.ragdoll != null
+                ? c.refs.ragdoll.partList
+                : null;
+        }
+
+        private static void Prefix(CharacterAnimations __instance, out List<Bodypart> __state)
+        {
+            __state = LocalParts(__instance);
+            if (__state == null)
+                return;
+            poses.Clear();
+            foreach (var part in __state)
+                poses.Add(
+                    part != null ? (part.transform.position, part.transform.rotation) : default
+                );
+        }
+
+        private static void Postfix(List<Bodypart> __state)
+        {
+            if (__state == null || __state.Count != poses.Count)
+                return;
+            for (int i = 0; i < __state.Count; i++)
+                if (__state[i] != null)
+                    __state[i]
+                        .transform.SetPositionAndRotation(poses[i].Position, poses[i].Rotation);
+        }
+    }
 }
