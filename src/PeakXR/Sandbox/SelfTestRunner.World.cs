@@ -9,6 +9,7 @@ using PeakXR.Interact;
 using PeakXR.Interact.Lights;
 using PeakXR.Interact.Physical;
 using PeakXR.UI.Affordances;
+using PeakXR.UI.Menu;
 using PeakXR.UI.RunFlow;
 using PeakXR.UI.World;
 using PeakXR.VR;
@@ -2818,6 +2819,13 @@ internal sealed partial class SelfTestRunner
     /// <summary>The level the Nadir's steps load when the end screen took the last one, and the airport after them.</summary>
     static readonly string[] NadirTripIds = { "08-nadir-level", "08-nadir-airport" };
 
+    /// <summary>The end screen on the cinema screen (<see cref="CinemaEndScreen"/>), apart from the slot above:
+    /// <c>vr.86b</c> judges that slot's screens, where the cinema showing would count as flat.</summary>
+    const string CinemaEndId = "vr.86c-end-screen-cinema";
+
+    /// <summary>The level <see cref="CinemaEndId"/> loads when the end screen took the last one.</summary>
+    static readonly string[] CinemaTripIds = { "08b-cinema-level" };
+
     /// <summary>
     /// The end-of-run slot (<see cref="Script"/>, after every hand, segment and death step): steps that advance or
     /// end the run. A real campfire advances the segment; then the summit props on the Peak; last the end screen,
@@ -2838,6 +2846,7 @@ internal sealed partial class SelfTestRunner
             );
             foreach (var id in EndOfRunIds)
                 Skip(id, why);
+            Skip(CinemaEndId, why);
             foreach (var id in NadirIds)
                 Skip(id, why);
             yield break;
@@ -2852,6 +2861,7 @@ internal sealed partial class SelfTestRunner
             string why = $"needs {EndRunFlag} (grants real progress)";
             foreach (var id in EndOfRunIds)
                 Skip(id, why);
+            Skip(CinemaEndId, why);
             foreach (var id in NadirIds)
                 Skip(id, why);
             yield break;
@@ -2873,7 +2883,36 @@ internal sealed partial class SelfTestRunner
         yield return PeakHandStep("vr.86-end-screen", 420f, EndScreenStep());
         watchFlat = false;
         yield return Run("vr.86b-no-flat-screens", 5f, FlatScreensVerdict());
+        yield return CinemaEndScreen();
         yield return NadirSteps();
+    }
+
+    /// <summary>
+    /// The end screen again with <c>ComfortEvents.CutsceneView</c> Screen (#400 F52): every run pins it to Viewpoint,
+    /// so <c>vr.86</c> judges the view in the scene and this step the cinema screen. On a level of its own when the end
+    /// screen took the last one (as <see cref="NadirSteps"/>), and it leaves the run at the airport too.
+    /// </summary>
+    IEnumerator CinemaEndScreen()
+    {
+        if (Filtered(CinemaEndId))
+            yield break;
+        // Also when vr.86 failed on its way there: a run already won is no level to win again.
+        if (InScene("Airport") || !Filtered("vr.86-end-screen"))
+        {
+            yield return Run("08b-cinema-level", 480f, TripLevel("08b-cinema-level"));
+            // The win reads the scout report's last entry (CharacterStats.FixLastEntry, CharacterStats.cs:340-347), and
+            // above 1200 units nothing is recorded (:238): the jump to the Peak must leave one from below (cs-110 threw).
+            var stats =
+                Character.localCharacter != null ? Character.localCharacter.refs.stats : null;
+            float waitUntil = Now + 15f;
+            while (stats != null && stats.timelineInfo.Count == 0 && Now < waitUntil)
+                yield return null;
+            Plugin.Log.LogInfo($"[selftest] 08b-cinema-level scout report: {StatsNote(stats)}");
+        }
+        if (!Ready || InScene("Airport") || Singleton<MapHandler>.Instance == null)
+            Skip(CinemaEndId, SelfTestReport.CouldNotSetUp("no level to win on the cinema screen"));
+        else
+            yield return PeakHandStep("vr.86c-end-screen-cinema", 480f, CinemaEndScreenStep());
     }
 
     /// <summary>
@@ -2899,7 +2938,10 @@ internal sealed partial class SelfTestRunner
             yield return Run("08-nadir-airport", 180f, BackToAirport());
     }
 
-    IEnumerator NadirLevel()
+    IEnumerator NadirLevel() => TripLevel("08-nadir-level");
+
+    /// <summary>A level of its own for a step after the end screen: from the airport, or back to it first.</summary>
+    IEnumerator TripLevel(string shot)
     {
         if (!InScene("Airport"))
             yield return BackToAirport();
@@ -2908,7 +2950,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         yield return Wait(4f);
-        yield return Level("08-nadir-level");
+        yield return Level(shot);
     }
 
     /// <summary>
@@ -4225,7 +4267,7 @@ internal sealed partial class SelfTestRunner
     /// the TooSoon buzz, the moment skipping works the off hand gets one contact tick (the other none), and the next press returns to the airport
     /// (PeakHandler.cs:223-257). Last step of the run.
     /// </summary>
-    IEnumerator EndScreenStep()
+    IEnumerator EndScreenStep(string shots = "vr-86")
     {
         var c = Character.localCharacter;
         var end = GUIManager.instance != null ? GUIManager.instance.endScreen : null;
@@ -4263,7 +4305,7 @@ internal sealed partial class SelfTestRunner
                                 proof.Started = true;
                                 StartCoroutine(
                                     Guard(
-                                        FadeDarkProof(proof, fadeFails, "vr-86-black"),
+                                        FadeDarkProof(proof, fadeFails, shots + "-black"),
                                         Now + EyeReadSeconds + 2f,
                                         ProofFault(proof)
                                     )
@@ -4366,7 +4408,7 @@ internal sealed partial class SelfTestRunner
                 + string.Join("; ", fadeNotes)
         );
         yield return Wait(1f);
-        yield return Shot("vr-86-end-screen");
+        yield return Shot(shots + "-end-screen");
         // Up to three presses: the panel may still be settling into place on the first (ui.world placement).
         string pressed = "nothing";
         for (int attempt = 0; attempt < 3; attempt++)
@@ -4455,6 +4497,99 @@ internal sealed partial class SelfTestRunner
             stepNote = credits;
         if (fadeFails.Count > 0)
             Fail("run-end fade: " + string.Join("; ", fadeFails));
+    }
+
+    /// <summary>The scout report's state, for a win that needs an entry (CharacterStats.cs:116-124, :174-197).</summary>
+    static string StatsNote(CharacterStats stats) =>
+        stats == null
+            ? "no stats"
+            : F(
+                $"{stats.timelineInfo.Count} entries, enabled {stats.enabled}, initialized {stats.IsInitialized}, won {stats.won}, lost {stats.lost}, height {stats.heightInUnits:0} units"
+            );
+
+    /// <summary>What <see cref="WatchCinema"/> saw from the win to the airport: whether the cinema screen showed, the
+    /// loading room came up, and the screen still showed in it.</summary>
+    sealed class CinemaWatch
+    {
+        public bool Done;
+        public bool Shown;
+        public bool RoomSeen;
+        public bool ShownInRoom;
+    }
+
+    /// <summary>Every frame until <see cref="CinemaWatch.Done"/>: no allocation, the readings only.</summary>
+    static IEnumerator WatchCinema(CinemaWatch w)
+    {
+        while (!w.Done)
+        {
+            bool room = LoadingSpace.RoomUp;
+            w.RoomSeen |= room;
+            if (RunFlowRuntime.CinemaShowing)
+            {
+                w.Shown = true;
+                w.ShownInRoom |= room;
+            }
+            yield return null;
+        }
+    }
+
+    /// <summary>
+    /// vr.86c: <see cref="EndScreenStep"/> with <c>ComfortEvents.CutsceneView</c> Screen (put back by the step's restore,
+    /// also on a failure), then the cinema screen judged (#400 F52): it must show the win cutscene, and while ui.menu's
+    /// loading room is up for the airport load after the credits it must take over no camera, neither the room's
+    /// LoadingCamera nor the new scene's (<see cref="CinemaScreen.RoomRedirects"/>); at the airport it is stopped.
+    /// </summary>
+    IEnumerator CinemaEndScreenStep()
+    {
+        var stats = Character.localCharacter.refs.stats;
+        if (stats.timelineInfo.Count == 0)
+        {
+            SetupFailed("no scout report entry for the win to close: " + StatsNote(stats));
+            yield break;
+        }
+        if (
+            SetForStep("ComfortEvents", "CutsceneView", Comfort.CutsceneView.Screen) == null
+            || RunFlowFeature.Settings == null
+        )
+        {
+            SetupFailed("no ComfortEvents.CutsceneView or UI.RunFlow settings");
+            yield break;
+        }
+        if (!RunFlowFeature.Settings.CutsceneScreen.Value)
+            SetForStep("UI.RunFlow", "CutsceneScreen", true);
+        int redirectsBefore = CinemaScreen.RoomRedirects;
+        var watch = new CinemaWatch();
+        StartCoroutine(Guard(WatchCinema(watch), Now + 470f, _ => { }));
+        try
+        {
+            yield return EndScreenStep("vr-86c");
+        }
+        finally
+        {
+            watch.Done = true;
+        }
+        int taken = CinemaScreen.RoomRedirects - redirectsBefore;
+        string seen = F(
+            $"cinema: shown {watch.Shown}, loading room up {watch.RoomSeen}, the cutscene kept on the screen in it {watch.ShownInRoom}, cameras taken over in it {taken}{(taken > 0 ? $" (last {CinemaScreen.RoomCamera})" : "")}, showing at the airport {RunFlowRuntime.CinemaShowing}"
+        );
+        if (!stepOk)
+        {
+            failNote += "; " + seen;
+            yield break;
+        }
+        if (!watch.Shown)
+            Fail("the cinema screen never showed the win cutscene: " + seen);
+        else if (taken > 0)
+            Fail("the cinema screen took over a camera while the loading room was up: " + seen);
+        else if (RunFlowRuntime.CinemaShowing)
+            Fail("the cinema screen still showed at the airport: " + seen);
+        else if (!watch.RoomSeen)
+            SetupFailed(
+                "the loading room never came up for the airport load, so the rescan freeze was not tried: "
+                    + seen
+            );
+        else
+            stepNote += "; " + seen;
     }
 
     /// <summary>A credits key press ends them once it has been held back this long (PeakHandler.cs:249).</summary>

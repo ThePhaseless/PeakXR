@@ -42,6 +42,12 @@ internal sealed class CinemaScreen
 
     public CinemaScreen(RunFlowSettings cfg) => this.cfg = cfg;
 
+    /// <summary>Self-test (vr.86c, #400 F52): cameras put on the screen while ui.menu's loading room was up, which the
+    /// frozen rescan must keep at none, and the last one's name.</summary>
+    internal static int RoomRedirects { get; private set; }
+
+    internal static string RoomCamera { get; private set; }
+
     /// <summary>True once a cutscene camera feeds the screen; stays true (last frame shown) between
     /// camera cuts until <see cref="Stop"/>.</summary>
     public bool Showing { get; private set; }
@@ -132,6 +138,11 @@ internal sealed class CinemaScreen
 
     private void Redirect(Camera cam)
     {
+        if (LoadingSpace.RoomUp)
+        {
+            RoomRedirects++;
+            RoomCamera = cam.name;
+        }
         Restore();
         EnsureScreen();
         current = cam;
