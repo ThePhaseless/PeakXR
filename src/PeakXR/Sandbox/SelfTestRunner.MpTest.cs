@@ -5082,6 +5082,10 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="FeedZone.FeederDegrees"/>).</summary>
     const float MpSideDegrees = 110f;
 
+    /// <summary>How far past <see cref="FeedZone.FeederDegrees"/> feed-side's stand must start: A's angle falls as the
+    /// hand comes up and the look settles (97 at the stand, 90 or less at the rest on rig 2 at 1.10, which is their front).</summary>
+    const float MpSideMargin = 15f;
+
     /// <summary>
     /// feed-side (#119): food held to the host's mouth from behind their shoulder, at rest with the look on them, trigger up.
     /// It never feeds, and WrongAngle comes once in 3 s there, never nothing and never over and over.
@@ -5115,10 +5119,10 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.3f);
             yield return MpStepToMouth(host);
             stands = Social.SocialHands.OffFront(host, HostPart(c, BodypartType.Head));
-            if (stands > FeedZone.FeederDegrees + 5f)
+            if (stands > FeedZone.FeederDegrees + MpSideMargin)
                 break;
         }
-        if (stands <= FeedZone.FeederDegrees + 5f)
+        if (stands <= FeedZone.FeederDegrees + MpSideMargin)
         {
             SetupSkip(F($"could not stand at their shoulder: A {stands:0} deg off their front"));
             yield break;
@@ -5146,6 +5150,7 @@ internal sealed partial class SelfTestRunner
         float said = mark;
         int cues = 0;
         float rested = 0f;
+        float least = stands;
         bool used = false;
         for (float end = Now + 8f; Now < end && rested < 3f && HeldItem() == item; )
         {
@@ -5170,6 +5175,10 @@ internal sealed partial class SelfTestRunner
             );
             if (Social.SocialHands.FeedPlaceGap(item, mouth) <= HandOver.PlaceRadius)
                 rested += Time.unscaledDeltaTime;
+            least = Mathf.Min(
+                least,
+                Social.SocialHands.OffFront(host, HostPart(c, BodypartType.Head))
+            );
             used |= item.isUsingSecondary;
             var cue = CueLog.Capture.Hand(left);
             if (cue.Reason == DenyReason.WrongAngle && cue.ReasonAt > said)
@@ -5180,9 +5189,12 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         string seen = F(
-            $"A {stands:0} deg off their front, the hand {rested:0.0} s at their mouth, WrongAngle {cues} time(s); a try for {gates[0]:0.0} s, else hand moving {gates[1]:0.0}, a player moving {gates[2]:0.0}, place off {gates[3]:0.0}, not looking {gates[4]:0.0}, a pack's wheel {gates[5]:0.0}"
+            $"A {stands:0} deg off their front ({least:0} at least), the hand {rested:0.0} s at their mouth, WrongAngle {cues} time(s); a try for {gates[0]:0.0} s, else hand moving {gates[1]:0.0}, a player moving {gates[2]:0.0}, place off {gates[3]:0.0}, not looking {gates[4]:0.0}, a pack's wheel {gates[5]:0.0}"
         );
-        if (used || c.data.lastConsumedItem != consumedBefore)
+        // Round to their front the rest feeds, as it should: the setup failed, not the product.
+        if (least <= FeedZone.FeederDegrees)
+            SetupSkip("A came round to their front during the rest: " + seen);
+        else if (used || c.data.lastConsumedItem != consumedBefore)
             Fail("a use-on-friend from behind their shoulder: " + seen);
         else if (rested < 1.5f)
             SetupSkip("the hand never rested at their mouth: " + seen);
