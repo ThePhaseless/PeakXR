@@ -42,7 +42,7 @@ internal sealed partial class SelfTestRunner
         // A timed-out step skips its finally: the offer's modal must not block vr.31.
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
-        yield return VRStep("vr.31-practice", 300f, PracticeStep());
+        yield return VRStep("vr.31-practice", 330f, PracticeStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
     }
 
@@ -311,6 +311,11 @@ internal sealed partial class SelfTestRunner
             fails.Add("the turn station did not pass after three stick flicks");
         yield return WaitFor(() => run == null || run.Flow.Phase == PracticePhase.Station, 3f);
         var nextStation = run != null ? run.Flow.Current.ToString() : "none";
+        string holsterNote = "not reached";
+        if (run != null && completed >= 1)
+            yield return PracticeHolster(run, fails, note => holsterNote = note);
+        if (!stepOk)
+            yield break;
 
         // Off hand into the exit orb and held there until the dwell fires.
         bool offHand = !VRInput.LeftHanded;
@@ -347,6 +352,7 @@ internal sealed partial class SelfTestRunner
             {
                 $"{completed} station passed, next was {nextStation}, back on the title",
                 zoneNote,
+                holsterNote,
             }
         );
     }
@@ -513,6 +519,8 @@ internal sealed partial class SelfTestRunner
         yield return WithOn("vr.125-hold-glyph", 46f, HoldGlyphStep(), prompt);
         yield return WithOn("vr.133-target-names", 31f, TargetNamesStep(false), prompt);
         yield return WithOn("vr.221-colorblind-names", 31f, TargetNamesStep(true), prompt);
+        // #409: the grip's glow ticks without the prompt (GripGlow moved to SpatialRuntime), so this one turns it off.
+        yield return Restoring("vr.133b-glow-prompt-off", 20f, GlowPromptOffStep());
         var names = SpatialFeature.Settings?.TargetNames;
         yield return WithOn("vr.240-text-scale", 31f, TextScaleStep(), prompt, names);
         yield return WithOn("vr.242-prompt-occlusion", 31f, PromptOcclusionStep(), prompt, names);
@@ -847,6 +855,119 @@ internal sealed partial class SelfTestRunner
         else
             yield return PromptDrawn("vr-133-target-names-eye");
         Conclude(fails, notes);
+    }
+
+    /// <summary>
+    /// vr.133b (#409): with <c>UI.TargetPrompt</c> off (back after the step, a timeout too), an Apple off the head's ray,
+    /// low beside you, glows through the game's highlight (<c>_Interactable</c> 1, Item.cs:1147) within 0.5 s of the
+    /// empty right hand reaching it, and stops glowing within 0.5 s of the hand leaving (Item.HoverExit, :1155). The
+    /// game's own hover (the head's ray) must not be on it, or vanilla lit it: that read proves nothing and fails as
+    /// setup. Red when the grip glow ticks only with the prompt on (GripGlow ticked by TargetPrompt, as before #409).
+    /// </summary>
+    IEnumerator GlowPromptOffStep()
+    {
+        var prompt = SpatialFeature.Settings?.TargetPrompt;
+        if (prompt == null)
+        {
+            stepSkip = "ui.spatial not installed";
+            yield break;
+        }
+        bool was = prompt.Value;
+        prompt.Value = false;
+        bodyRestore += () => prompt.Value = was;
+        var head = VRRig.Instance.Head;
+        var c = Character.localCharacter;
+        var right = Vector3.Cross(Vector3.up, Flat(head.forward)).normalized;
+        var spot = head.position + Flat(head.forward) * 0.35f + right * 0.3f;
+        spot.y = c.Center.y;
+        var world = SpawnTestItem(AppleFragment, spot);
+        if (world == null)
+            yield break;
+        yield return Wait(0.3f);
+        float before = Glow(world);
+        var restAt = Script(false).Position;
+        yield return MoveTo(false, () => world != null ? world.Center() : spot, 0.5f);
+        float reachedAt = Now;
+        yield return WaitFor(() => Glow(world) >= 0.5f, 0.5f);
+        float lit = Glow(world);
+        float took = Now - reachedAt;
+        bool headHover = ReferenceEquals(Interaction.instance.currentHovered, world);
+        yield return MoveTrack(false, restAt, 0.3f);
+        float leftAt = Now;
+        yield return WaitFor(() => Glow(world) < 0.5f, 0.5f);
+        float after = Glow(world);
+        bool headHoverAfter = ReferenceEquals(Interaction.instance.currentHovered, world);
+        var note = F(
+            $"UI.TargetPrompt off: glow {before:0.##} before, {lit:0.##} {took:0.00} s after the hand reached it (head hover {headHover}), {after:0.##} {Now - leftAt:0.00} s after it left (head hover {headHoverAfter})"
+        );
+        if (headHover || headHoverAfter)
+            Fail("setup: the head's ray hovered the Apple, so vanilla lit it: " + note);
+        else if (lit < 0.5f)
+            Fail(
+                "the Apple at the empty hand did not glow within 0.5 s with the prompt off: " + note
+            );
+        else if (after >= 0.5f)
+            Fail("the Apple still glows 0.5 s after the hand left: " + note);
+        else
+            Note(note);
+    }
+
+    /// <summary>
+    /// vr.31 (#402 F50): a Compass given to the hand, the practice skipped on to its Holster station
+    /// (<c>PracticeFlow.Skip</c>, the walk to the body zone too), and the Compass holstered and drawn as vr.20 does
+    /// (<see cref="HolsterAndDraw"/>): the station must pass (<c>Flow.Completed</c> up by one within 2 s). Red when the
+    /// station counts only the practice's own apple (<c>PracticeRun.HotbarHolds</c> matched the apple before F50), or
+    /// hands out an apple over the held item.
+    /// </summary>
+    IEnumerator PracticeHolster(PracticeRun run, List<string> fails, System.Action<string> note)
+    {
+        yield return GiveAndHold(FindItem(SandboxActions.Items, "Compass"));
+        if (!stepOk)
+            yield break;
+        for (int i = 0; i < 3 * PracticeFlow.Stations.Length && run != null; i++)
+        {
+            if (
+                run.Flow.Current == Core.PracticeStation.Holster
+                && run.Flow.Phase == PracticePhase.Station
+            )
+                break;
+            run.Flow.Skip();
+            yield return null;
+        }
+        // The station is entered on the frame after it starts (PracticeRun.EnterStation).
+        yield return Wait(0.5f);
+        if (
+            run == null
+            || run.Flow.Current != Core.PracticeStation.Holster
+            || run.Flow.Phase != PracticePhase.Station
+        )
+        {
+            fails.Add(
+                $"setup: the practice did not come to its Holster station ({(run != null ? $"{run.Flow.Current} {run.Flow.Phase}" : "ended")})"
+            );
+            yield break;
+        }
+        var held = HeldItem();
+        if (held == null || held.name.Contains(AppleFragment))
+        {
+            fails.Add(
+                $"setup: the hand holds {(held != null ? held.name : "nothing")} at the Holster station, not the Compass"
+            );
+            yield break;
+        }
+        // The holster destroys this Item and the draw spawns a new one, so keep its name now.
+        string heldName = held.name;
+        int before = run.Flow.Completed;
+        yield return HolsterAndDraw();
+        if (!stepOk)
+            yield break;
+        yield return WaitFor(() => run == null || run.Flow.Completed > before, 2f);
+        bool passed = run != null && run.Flow.Completed > before;
+        note($"holstered a {heldName} at the Holster station: passed {passed}");
+        if (!passed)
+            fails.Add(
+                $"the Holster station did not pass with a {heldName} holstered (only the apple counts?)"
+            );
     }
 
     /// <summary>Holds <paramref name="world"/> on the head's ray until it is the hovered target (5 s at most), then

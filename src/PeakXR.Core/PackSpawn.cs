@@ -192,16 +192,75 @@ public static class PackSpawn
     /// left only the centre line to test (#257).</summary>
     public const float WorldMinHeight = 0.05f;
 
+    /// <summary>How far (m) under a pushed spot's box <see cref="GroundUnder{TGround}"/> looks for ground.</summary>
+    public const float GroundReach = 1f;
+
+    /// <summary>Pushes (m) within this of the least are about the same, and the slope chooses between them (#399): a
+    /// body lies across the let-go spot a few centimetres off square, so its two ways out are never a step apart.</summary>
+    public const float DownhillTie = 0.05f;
+
+    /// <summary>How much higher (m) a tied way's ground must lie to win over the least push: level ground keeps it.</summary>
+    public const float DownhillDrop = 0.05f;
+
+    /// <summary><see cref="GroundUnder{TGround}"/> at way <paramref name="i"/>'s pushed spot (<paramref name="need"/>
+    /// steps), read once a drop into <paramref name="high"/> (NaN: not yet).</summary>
+    private static float SpotGround<TGround>(
+        ref TGround ground,
+        Span<float> high,
+        int i,
+        Vector3 root,
+        Vector3 away,
+        int need,
+        Vector3 min,
+        Vector3 max
+    )
+        where TGround : struct, PackStrap.IGroundProbe
+    {
+        if (float.IsNaN(high[i]))
+            high[i] = GroundUnder(ref ground, root + (Way(away, i) * (need * PushStep)), min, max);
+        return high[i];
+    }
+
+    /// <summary>
+    /// The ground's height (world y) under the upright box <paramref name="min"/>-<paramref name="max"/> (item frame) at
+    /// <paramref name="root"/>, read with the drop's own <paramref name="ground"/> probe, which sees ground only between
+    /// the box's top and its bottom corners: the box is moved down in overlapping slabs of its height, from one slab
+    /// over its place to <see cref="GroundReach"/> under its bottom, and the first that meets ground says how high it is.
+    /// <see cref="float.NegativeInfinity"/> for none in reach (a drop past a ledge). Once a drop, a few ways at most.
+    /// </summary>
+    public static float GroundUnder<TGround>(
+        ref TGround ground,
+        Vector3 root,
+        Vector3 min,
+        Vector3 max
+    )
+        where TGround : struct, PackStrap.IGroundProbe
+    {
+        // Overlapping, so ground right at one slab's bottom corner is inside the next.
+        float step = MathF.Max(max.Y - min.Y, WorldMinHeight) * 0.9f;
+        int slabs = (int)MathF.Ceiling(GroundReach / step);
+        for (int k = -1; k <= slabs; k++)
+        {
+            var at = root - (Vector3.UnitY * (k * step));
+            float depth = ground.Depth(at, Quaternion.Identity);
+            if (depth > 0f)
+                return at.Y + min.Y + depth;
+        }
+        return float.NegativeInfinity;
+    }
+
     /// <summary>
     /// Where a pack let go at <paramref name="root"/> (from <see cref="PackStrap.DropRoot"/>; the upright box
     /// <paramref name="min"/>-<paramref name="max"/> in item frame) spawns: pushed flat out of the first
     /// <paramref name="count"/> <paramref name="body"/> capsules the least way, lifted over the ground
     /// (<see cref="Place{TProbe}"/>), and clear of the <paramref name="world"/>. The <see cref="Ways"/> ways from
     /// <paramref name="away"/> (which wins a tie, so a spawn already clear keeps it) are tried from the least push up,
-    /// a way still in the body at <see cref="MaxPush"/> last; the first that places the pack unpushed, or whose placed
-    /// box the world leaves clear (<see cref="WorldSkin"/>, <see cref="WorldFloor"/>), wins; <paramref name="refused"/>
-    /// counts the ways the world turned down. With none left, the pack spawns unpushed, only lifted: in the body as
-    /// before rather than in a wall (#257: a climb's drop below pushed it toward the rock the hands held).
+    /// a way still in the body at <see cref="MaxPush"/> last, and of pushes within <see cref="DownhillTie"/> of the
+    /// least the one over higher ground first (<see cref="GroundUnder{TGround}"/>, #399); the first that places the pack
+    /// unpushed, or whose placed box the world leaves clear (<see cref="WorldSkin"/>, <see cref="WorldFloor"/>), wins;
+    /// <paramref name="refused"/> counts the ways the world turned down. With none left, the pack spawns unpushed, only
+    /// lifted: in the body as before rather than in a wall (#257: a climb's drop below pushed it toward the rock the
+    /// hands held).
     /// <paramref name="searches"/> counts the capsule searches run. Once a drop, not per frame.
     /// </summary>
     public static Vector3 Spawn<TGround, TWorld>(
@@ -240,6 +299,8 @@ public static class PackSpawn
         float floor = Math.Clamp(max.Y - min.Y - WorldSkin - WorldMinHeight, 0f, WorldFloor);
         var skinMin = new Vector3(WorldSkin, floor, WorldSkin);
         var skinMax = new Vector3(WorldSkin, WorldSkin, WorldSkin);
+        Span<float> high = stackalloc float[Ways];
+        high.Fill(float.NaN);
         for (int tried = 0; tried < Ways; tried++)
         {
             int best = -1;
@@ -247,6 +308,26 @@ public static class PackSpawn
             {
                 if (need[i] >= 0 && (best < 0 || need[i] < need[best]))
                     best = i;
+            }
+            // Of the ways within DownhillTie of the least push, the one over the highest ground: a body that slides
+            // after a pass-out goes downhill, into a pack cleared that way (#399). A clear spawn keeps its place, and
+            // a way still in the body at MaxPush never wins: when the least push is near the cap, those fall in the tie.
+            if (need[best] > 0)
+            {
+                int tie = need[best] + (int)MathF.Round(DownhillTie / PushStep);
+                for (int i = 0; i < Ways; i++)
+                {
+                    if (
+                        i != best
+                        && need[i] >= 0
+                        && need[i] <= tie
+                        && need[i] <= MaxSteps
+                        && SpotGround(ref ground, high, i, root, away, need[i], min, max)
+                            > SpotGround(ref ground, high, best, root, away, need[best], min, max)
+                                + DownhillDrop
+                    )
+                        best = i;
+                }
             }
             need[best] = -1;
             // A spawn clear where it was let go still goes the full march: a lift can bring it into a part above.

@@ -635,6 +635,16 @@ internal sealed partial class SelfTestRunner
             Fail("the guidebook did not follow the hand: " + note);
             yield break;
         }
+        // #394: the hand pulled in under the chin, the head level.
+        yield return NearPose(
+            bookLeft,
+            false,
+            "Guidebook",
+            c => GuidebookPage(guidebook, c),
+            guidebook.bookTransform
+        );
+        if (!stepOk)
+            yield break;
         // Closed again by the trigger, held for the use time as the open was (a 0.15 s tap never finishes the cast).
         Script(left).Trigger = 1f;
         bool using2 = false;
@@ -663,7 +673,11 @@ internal sealed partial class SelfTestRunner
             if (cover.sortingOrder != 0 || cover.sharedMaterial.renderQueue > 2500)
                 Fail("the closed guidebook still draws over the hand UI");
             else
+            {
                 stepNote = F($"{note}; closed by a {Now - squeeze:0.00} s squeeze");
+                // #396: last, as it takes the book.
+                yield return DestroyOpenGuidebook(guidebook, left);
+            }
         }
     }
 }

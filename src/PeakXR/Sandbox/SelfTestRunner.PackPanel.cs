@@ -2370,7 +2370,7 @@ internal sealed partial class SelfTestRunner
     /// A fallback interact on a ground pack with both hands empty picks it up and never opens the wheel. #253: with an
     /// Apple in the other hand and the back empty, the fallback interact carries the pack Worn in the gripping hand;
     /// the Apple dropped, the carry goes Held with the grip still closed, and a release in front drops the pack. With a
-    /// pack already worn the fallback interact refuses with the PocketsFull buzz and the ground pack stays. The
+    /// pack already worn the fallback interact refuses with the whole BackTaken cue (#400) and the ground pack stays. The
     /// pointed wheel is drawn as vanilla's, with its Wear slice, and the laser on pocket 0 shows vanilla's TAKEITEM
     /// text. Last, <see cref="WearSlicePart"/>. First, <see cref="GroundPackPromptPart"/>.
     /// </summary>
@@ -2622,7 +2622,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return Wait(0.8f);
 
-            // A pack worn: the fallback interact refuses with PocketsFull and the ground pack stays. The #253 part's
+            // A pack worn: the fallback interact refuses with BackTaken (#400) and the ground pack stays. The #253 part's
             // pack and Apple lie in front first: removed, or the interact picks the Apple up.
             SweepNewItems();
             yield return WearNew(prefab);
@@ -2635,7 +2635,8 @@ internal sealed partial class SelfTestRunner
                 yield break;
             float mark = CueMark();
             yield return GripTo(a, 1f, 0.1f);
-            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
+            // BackTaken is no haptic-only reason (CueBudget.HapticOnly): the whole cue, as the Wear slice's.
+            yield return ExpectCue(a, DenyReason.BackTaken, mark, 1.5f, seen: false);
             EndGlance();
             Script(a).Grip = 0f;
             if (!stepOk)
@@ -2650,7 +2651,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             notes.Add(
-                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn; the Wear slice wore a ground pack with no carry, and refused BackTaken with one worn"
+                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, BackTaken with a pack worn; the Wear slice wore a ground pack with no carry, and refused BackTaken with one worn"
             );
         }
         // Last, after both hands' panel-on parts, so they run as before: #253 with the panel off.
@@ -2938,7 +2939,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.590, in each hand: the refusals of the panel and the carry, each with nothing moved and the laser's dot red
     /// on the row (<see cref="Inventory.PackPanel.HandVerdict"/>): PocketFull, CantHolster and PackFull on the carried
-    /// panel; PocketsFull for a ground grip with the back full and for a take with the belt full beside a held item.
+    /// panel; BackTaken for a ground grip with the back full (#400) and PocketsFull for a take with the belt full beside
+    /// a held item.
     /// The arrival hand: an item lands in the hand that does not carry, the pack in the one that does. Held X
     /// (<see cref="VRAction.Backpack"/>) starts a Held carry with its panel, which a release in front drops; Held X
     /// again while Held puts it away and ends the carry. A pass-out in Worn drops the pack within 1 m of the stand-in.
@@ -3126,7 +3128,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
 
-            // PocketsFull: a ground grip with the back full, on a pack that stayed in reach.
+            // BackTaken (#400): a ground grip with the back full, on a pack that stayed in reach.
             Backpack ground = null;
             yield return SettledPack(prefab, PropSetOut, settled => ground = settled);
             if (ground == null || !stepOk)
@@ -3135,7 +3137,7 @@ internal sealed partial class SelfTestRunner
             var at = ground.Center();
             yield return ReachDown(a, () => at, 0.6f);
             yield return GripTo(a, 1f, 0.1f);
-            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
+            yield return ExpectCue(a, DenyReason.BackTaken, mark, 1.5f, seen: false);
             Script(a).Grip = 0f;
             if (!stepOk)
                 yield break;
@@ -3385,7 +3387,7 @@ internal sealed partial class SelfTestRunner
             yield return ClearBack();
             notes.Add(
                 F(
-                    $"{Side(a)}: PocketFull, CantHolster, PackFull, PocketsFull (ground grip, full belt: the take's hand {takeReach:0.00} m from the pack, the pack behind the slice {(takeSkipped ? "skipped" : "not a grab target")}), arrival hands, held X carry, drop and put away, {passNote}"
+                    $"{Side(a)}: PocketFull, CantHolster, PackFull, BackTaken (ground grip), PocketsFull (full belt: the take's hand {takeReach:0.00} m from the pack, the pack behind the slice {(takeSkipped ? "skipped" : "not a grab target")}), arrival hands, held X carry, drop and put away, {passNote}"
                 )
             );
         }
@@ -3566,7 +3568,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.591, in each hand: a Backpack worn and a Fannypack ahead. The grip on the Fannypack refuses with
-    /// PocketsFull; the Backpack taken off and dropped in front, the Fannypack picked up (Held) and opened behind the
+    /// BackTaken (#400); the Backpack taken off and dropped in front, the Fannypack picked up (Held) and opened behind the
     /// shoulder is the one on the back.
     /// </summary>
     IEnumerator PackSwapStep()
@@ -3598,7 +3600,7 @@ internal sealed partial class SelfTestRunner
             var at = other.Center();
             yield return ReachDown(a, () => at, 0.6f);
             yield return GripTo(a, 1f, 0.1f);
-            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
+            yield return ExpectCue(a, DenyReason.BackTaken, mark, 1.5f, seen: false);
             Script(a).Grip = 0f;
             if (!stepOk)
                 yield break;
@@ -3633,7 +3635,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return StandUp(a);
             notes.Add(
-                $"{Side(a)}: PocketsFull, Backpack dropped, Fannypack worn{(reachMoves.Count > 0 ? " (" + string.Join(", ", reachMoves) + ")" : "")}"
+                $"{Side(a)}: BackTaken, Backpack dropped, Fannypack worn{(reachMoves.Count > 0 ? " (" + string.Join(", ", reachMoves) + ")" : "")}"
             );
             reachMoves.Clear();
         }
@@ -3918,11 +3920,18 @@ internal sealed partial class SelfTestRunner
                     // that lost the memory still shows. The Held pack keeps its offset from its own solve.
                     var solvePos = CarryWithRig(heldHangPos, rigAt, rigRotAt);
                     var solveRot = CarryWithRig(heldHangRot, rigRotAt);
+                    // #317: the Worn read laid the pack over where the Held read had not (the ground there fell inside
+                    // the laid pack's StandMargin band, PackStrap.Solve): solved again from the Worn memory, as the
+                    // product did. A Worn memory that is not laid (lost) keeps the Held one, so a loss still shows.
+                    var carriedMemory =
+                        driver != null && driver.StrapMemory.Laid && !heldMemory.Laid
+                            ? driver.StrapMemory
+                            : heldMemory;
                     carriedSwing = AvatarPoseDriver.StrapSolve(
                         ItemHoldInfo.PackFeet(prefab),
                         PackStrap.StrapOf(a, top.N()).U(),
                         heldFistY + (solvePos.y - heldHangPos.y),
-                        heldMemory,
+                        carriedMemory,
                         ref solvePos,
                         ref solveRot,
                         out _,
@@ -4719,6 +4728,12 @@ internal sealed partial class SelfTestRunner
         public bool Rested;
         public bool Done;
         public readonly System.Text.StringBuilder Speeds = new();
+
+        /// <summary>#399: physics steps in which a collider of the local body touched the pack while it was tracked,
+        /// and the hip's flat distance to the pack's colliders at the end: a body that slid into the pack shows here.
+        /// Logged, not judged: the rest clause still counts that movement.</summary>
+        public int TouchSteps;
+        public float HipToBox = float.NaN;
     }
 
     /// <summary>Every Backpack in the scene now, by instance id: a drop's new pack is the one not in it.</summary>
@@ -4788,6 +4803,8 @@ internal sealed partial class SelfTestRunner
                 t.Speeds.Append(t.Speeds.Length > 0 ? " " : "").Append(F($"{v:0.00}"));
             steps++;
             still = v < 0.05f ? still + Time.fixedDeltaTime : 0f;
+            if (BodyTouches(t.Pack))
+                t.TouchSteps++;
             if (still >= 0.3f)
             {
                 t.Rested = true;
@@ -4796,8 +4813,54 @@ internal sealed partial class SelfTestRunner
             yield return tick;
         }
         if (t.Pack != null)
+        {
             t.Rest = t.Pack.Center();
+            var hip = Character.localCharacter != null ? Character.localCharacter.refs.hip : null;
+            if (hip != null && PackBounds(t.Pack, out var rested))
+            {
+                var at = hip.transform.position;
+                var near = rested.ClosestPoint(at);
+                t.HipToBox = FlatDistance(at, near);
+            }
+        }
         t.Done = true;
+    }
+
+    /// <summary>The pack's solid colliders' world bounds together; false for none.</summary>
+    static bool PackBounds(Backpack pack, out Bounds bounds)
+    {
+        bounds = default;
+        bool any = false;
+        foreach (var col in pack.GetComponentsInChildren<Collider>())
+        {
+            if (col.isTrigger || !col.enabled)
+                continue;
+            if (!any)
+                bounds = col.bounds;
+            else
+                bounds.Encapsulate(col.bounds);
+            any = true;
+        }
+        return any;
+    }
+
+    /// <summary>A solid collider of the local character within 0.02 m of one of the pack's solid colliders' bounds
+    /// (#399: the passed-out body sliding into the pack). Test-only, per physics step of a tracked drop.</summary>
+    static bool BodyTouches(Backpack pack)
+    {
+        var me = Character.localCharacter;
+        if (me == null)
+            return false;
+        foreach (var own in pack.GetComponentsInChildren<Collider>())
+        {
+            if (own.isTrigger || !own.enabled)
+                continue;
+            var b = own.bounds;
+            foreach (var other in Physics.OverlapBox(b.center, b.extents + (Vector3.one * 0.02f)))
+                if (!other.isTrigger && other.transform.IsChildOf(me.transform))
+                    return true;
+        }
+        return false;
     }
 
     /// <summary>Every collider outside <paramref name="pack"/> that one of its solid colliders sits in, with the depth
@@ -4846,7 +4909,7 @@ internal sealed partial class SelfTestRunner
             t.Pack == null
                 ? F($"{what}: no new pack")
                 : F(
-                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from where it was let go, live {FlatDistance(t.Live, t.Cleared):0.000} m from the cleared box after the first step, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
+                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from where it was let go, live {FlatDistance(t.Live, t.Cleared):0.000} m from the cleared box after the first step, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}, the body touched it in {t.TouchSteps} steps, hip {t.HipToBox:0.00} m flat from its colliders at the end"
                 );
         if (t.Pack == null)
             return note + ": " + GroundPacksNote(from);

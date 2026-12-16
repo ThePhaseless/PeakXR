@@ -42,7 +42,8 @@ internal sealed partial class SelfTestRunner
         );
         yield return WithOn("ui.03-world-banner", 25f, BannerStep(), s?.WorldBanners);
         yield return WithOn("ui.04-rope-gauge", 34f, RopeGaugeStep(), s?.HeldItemGauges);
-        yield return Restoring("ui.05-wrist-hud", 26f, WristHudStep());
+        yield return Restoring("ui.05-wrist-hud", 30f, WristHudStep());
+        yield return Restoring("ui.05b-refusal-pulse-off", 12f, RefusalPulseOffStep());
         yield return Restoring("ui.06-top-stamina", 24f, TopStaminaStep());
         // Restoring: both move StaminaView, and without it the meter stays at the top of the view into the set.* steps.
         yield return Restoring("ui.07-uses-ring", 60f, UsesRingStep());
@@ -283,6 +284,8 @@ internal sealed partial class SelfTestRunner
             SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Cold);
             yield break;
         }
+        // #390: judged once the plate has settled after the pulse, not on a frame inside its re-fit.
+        yield return WristPlateSettled();
         var wrist = UI.World.HudSplit.WristPosition;
         var toWrist = wrist - head.position;
         float facing = Vector3.Angle(UI.World.HudSplit.WristRotation * Vector3.forward, toWrist);
@@ -340,6 +343,11 @@ internal sealed partial class SelfTestRunner
                 UI.World.HudSplit.WristPlatePad,
                 plateTolerance
             );
+        var plateMid = (plateMin + plateMax) * 0.5f;
+        var drawnMid = (drawnMin + drawnMax) * 0.5f;
+        string axes = F(
+            $"plate centre ({plateMid.x:0.0}, {plateMid.y:0.0}) px against drawn ({drawnMid.x:0.0}, {drawnMid.y:0.0}), x fits {MenuBackplate.FitsSpan(plateMin.x, plateMax.x, drawnMin.x, drawnMax.x, UI.World.HudSplit.WristPlatePad, plateTolerance)}, y fits {MenuBackplate.FitsSpan(plateMin.y, plateMax.y, drawnMin.y, drawnMax.y, UI.World.HudSplit.WristPlatePad, plateTolerance)}, {wristSettle}"
+        );
         var groups = UI.World.HudSplit.WristGroupsSize;
         string widest = WidestWristPart(root);
         bool unshrunk =
@@ -400,7 +408,7 @@ internal sealed partial class SelfTestRunner
         }
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Cold);
         stepNote = F(
-            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}, widest part {widest}), fits {plateFits}; bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor{muteNote}"
+            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}, widest part {widest}), fits {plateFits} ({axes}); bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor{muteNote}"
         );
         if (!UI.World.HudSplit.WristValid)
             Fail("wrist HUD not posed");
@@ -490,6 +498,58 @@ internal sealed partial class SelfTestRunner
     {
         var bar = GUIManager.instance != null ? GUIManager.instance.bar : null;
         return bar != null && bar.extraBar != null && bar.extraBar.gameObject.activeInHierarchy;
+    }
+
+    /// <summary>How <see cref="WristPlateSettled"/> ended, for ui.05's note.</summary>
+    string wristSettle = "";
+
+    /// <summary>
+    /// #390: waits out the wrist pulse (<c>HudSplit.WristPulse</c> back to 0, 3 s at most) and then up to 0.5 s for the
+    /// plate and the drawn bounds to hold, to the pixel, for 2 frames with the plate fitting them
+    /// (<c>MenuBackplate.FitsContent</c>), so ui.05 judges a settled plate. A plate that never fits in that time is
+    /// still judged on the last frame and fails.
+    /// </summary>
+    IEnumerator WristPlateSettled()
+    {
+        yield return WaitFor(() => UI.World.HudSplit.WristPulse <= 0f, 3f);
+        float pulse = UI.World.HudSplit.WristPulse;
+        var root = UI.World.HudSplit.WristRoot;
+        float start = Now;
+        int held = 0;
+        Vector4 lastPlate = default,
+            lastDrawn = default;
+        bool fits = false;
+        while (Now - start < 0.5f)
+        {
+            yield return null;
+            bool drawnOk = MeasureWristDrawn(root, out var dMin, out var dMax);
+            bool measured = MeasureWristPlate(root, out var pMin, out var pMax) && drawnOk;
+            var plate = new Vector4(pMin.x, pMin.y, pMax.x, pMax.y);
+            var drawn = new Vector4(dMin.x, dMin.y, dMax.x, dMax.y);
+            held =
+                measured
+                && (plate - lastPlate).sqrMagnitude < 0.25f
+                && (drawn - lastDrawn).sqrMagnitude < 0.25f
+                    ? held + 1
+                    : 0;
+            lastPlate = plate;
+            lastDrawn = drawn;
+            fits =
+                measured
+                && MenuBackplate.FitsContent(
+                    ((pMin + pMax) * 0.5f).N(),
+                    (pMax - pMin).N(),
+                    dMin.N(),
+                    dMax.N(),
+                    UI.World.HudSplit.WristPlatePad,
+                    MenuBackplate.FoldPixels + 1f
+                );
+            if (held >= 2 && fits)
+                break;
+        }
+        wristSettle = F(
+            $"plate {(held >= 2 && fits ? "settled and fitting" : "not settled and fitting")} {Now - start:0.00} s after the pulse ({held} frames held, pulse {pulse:0.00})"
+        );
     }
 
     /// <summary>ui.05 and ui.06 judge a clean wrist: a leftover extra bar (#241: extra stamina from an earlier step)

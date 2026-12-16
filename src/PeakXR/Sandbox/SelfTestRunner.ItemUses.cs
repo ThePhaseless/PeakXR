@@ -315,7 +315,7 @@ internal sealed partial class SelfTestRunner
         }
         // Restoring: the step lays a level pad under the ball, which must go after it.
         yield return Restoring("vr.581-snowball-too-heavy", 30f, SnowTooHeavyStep());
-        yield return HandStep("vr.587-guidebook-at-hand", 30f, HandCheckGuidebookStep());
+        yield return HandStep("vr.587-guidebook-at-hand", 40f, HandCheckGuidebookStep());
     }
 
     IEnumerator UseRowBody(Item item, UseRowShape shape, bool cook = false)

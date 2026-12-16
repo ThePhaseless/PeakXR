@@ -278,7 +278,7 @@ def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(
   else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "vr.363-peer-arm-edge", "luggage", "grab",
   "drop", "pickup", "throw", "vr.249b-mp-button-throw", "vr.321b-mp-drop-on-friend", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-bag-aside", "feed-side", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
-  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "vr.317b-mp-jetpack-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
+  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "carry-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "vr.317b-mp-jetpack-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
 def naok: $naOk | split(" ") | map(select(. != ""));
 # The level angle (degrees) between two [x, z] directions; 180 when either has no length.
@@ -662,6 +662,16 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (if $lift == null or $down == null then empty
        elif any($samples[]; .t >= $lift and .t <= $down and .carrying == true) then "PASS carry: B sampled A carrying"
        else "FAIL carry: no B sample shows A carrying between the lift and the put-down" end)
+    # #407: a hand at the pack of a passed-out B is the lift, not the pack: B is carried, nothing goes into its pack, and
+    # it keeps it.
+    elif $x.name == "carry-pack" then
+      (if any(seen($y)[] | from_a; .name == "RPCA_StartCarry") then "PASS carry-pack: B saw A lift it while it wore its pack"
+       else "FAIL carry-pack: B got no RPCA_StartCarry from A, so the grip at its pack did not lift it" end),
+      (if any(seen($y)[]; .name == "RPCAddItemToCharacterBackpack") then "FAIL carry-pack: an item went into the pack of B during the lift"
+       else "PASS carry-pack: nothing went into the pack of B" end),
+      (if $y.localPack == null then "FAIL carry-pack: B logged no pack state (old observer?)"
+       elif ($y.localPack | not) then "FAIL carry-pack: B lost its pack to the lift"
+       else "PASS carry-pack: B still wears its pack" end)
     elif $x.name == "pal-jump" then
       (if any(seen($y)[]; .name == "JumpRpc" and .local and .args[0] == true) then "PASS pal-jump: B was boosted (JumpRpc isPalJump)"
        else "FAIL pal-jump: B logged no pal-jump JumpRpc" end),

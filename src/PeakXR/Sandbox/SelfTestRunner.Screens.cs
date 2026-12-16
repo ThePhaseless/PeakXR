@@ -31,7 +31,7 @@ internal sealed partial class SelfTestRunner
         // Where the controllers stand as vr.70 begins, before its scripted hands take them (PassportShot's first pose).
         passportStartLeft = VRInput.Left;
         passportStartRight = VRInput.Right;
-        yield return ScreenHandStep("vr.70-passport", 30f, PassportShot());
+        yield return ScreenHandStep("vr.70-passport", 35f, PassportShot());
         MenuWindow.CloseAllWindows();
         // The kiosk steps stand at the check-in kiosk, each opening it by hand as a player does; back to spawn after.
         // vr.71 to vr.130 judge the pass docked at the kiosk (also the card's no-free-hand fallback) and drive both
@@ -1382,6 +1382,19 @@ internal sealed partial class SelfTestRunner
                 Fail(
                     "the closed passport item is still drawn while its page is open at the hand: "
                         + stepNote
+                );
+            // #394: the hand pulled in under the chin, the head level; back at the natural hold after.
+            if (stepOk)
+                yield return NearPose(
+                    left,
+                    true,
+                    "Passport",
+                    c =>
+                    {
+                        ((RectTransform)canvas.transform).GetWorldCorners(c);
+                        return true;
+                    },
+                    null
                 );
         }
         else

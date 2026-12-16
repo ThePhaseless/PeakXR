@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
+using PeakXR.Comfort;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Interact.Climb;
@@ -442,6 +443,12 @@ internal sealed partial class SelfTestRunner
             VRSession.SetActive(true);
         });
         string chosen = PeakXR.Voice.VoiceRuntime.Mic?.Chosen;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        int idles = AvatarPatches.FixedIdle.Sends;
+        // #404 F43: the kept shadow map goes with the session. Judged only when one was held before the stop.
+        bool judgeMap =
+            SharedShadowMap.Available && SharedShadowMap.Setting.Value && KeptShadowMap() != null;
 
         // Stop: the session ends (IDLE) and the display stops; focus stays as it was, as the driver leaves it.
         Play(1);
@@ -449,6 +456,7 @@ internal sealed partial class SelfTestRunner
         Script(left).Grip = 0f;
         yield return Wait(1f);
         bool flatHeld = c.data.isRopeClimbing;
+        bool mapFlat = KeptShadowMap() != null;
         var mic =
             SettingsHandler.Instance != null
                 ? SettingsHandler.Instance.GetSetting<MicrophoneSetting>()
@@ -457,6 +465,76 @@ internal sealed partial class SelfTestRunner
 
         // Back: as the driver does in one Update, VR on with the session's focus (READY: none) before the UI ticks.
         bool paused = false;
+        var share = SharedShadowMap.Share;
+        int reused0 = share.Reused;
+        int drawn0 = share.Drawn;
+        yield return BackOn(() => paused |= GUIManager.InPauseMenu);
+        float grace = Interact.InteractConfig.Instance.ClimbRegripGrace;
+        for (float end = Now + grace * 2f + 0.5f; Now < end && c.data.isRopeClimbing; )
+        {
+            paused |= GUIManager.InPauseMenu;
+            yield return null;
+        }
+        bool kept = c.data.isRopeClimbing;
+        int idlesAfter = AvatarPatches.FixedIdle.Sends;
+        int reused = share.Reused - reused0;
+        int drawn = share.Drawn - drawn0;
+        notes.Add(
+            $"on the rope while flat {flatHeld}, after the restart with open hands {kept}, pause menu {(paused ? "opened" : "not opened")}, "
+                + (
+                    chosen == null
+                        ? "no headset mic switch to undo"
+                        : $"mic while flat '{micFlat}' (headset '{chosen}')"
+                )
+        );
+        notes.Add($"fixed idle sends {idles} before the stop, {idlesAfter} after the restart");
+        notes.Add(
+            judgeMap
+                ? $"kept shadow map while flat {(mapFlat ? "held" : "released")}, "
+                    + (
+                        reused + drawn > 0
+                            ? $"after the restart {reused} of {reused + drawn} second-eye passes reused it"
+                            : "reuse after the restart not judged (no second-eye sun shadow pass)"
+                    )
+                : "kept shadow map not judged (Render.SharedShadowMap off, unavailable or no map held before the stop)"
+        );
+        if (!flatHeld)
+            fails.Add("the player left the rope while VR was off");
+        else if (!kept)
+            fails.Add("the restart dropped the player off the rope");
+        if (paused)
+            fails.Add("the restart opened the pause menu");
+        if (chosen != null && micFlat == chosen)
+            fails.Add("the headset mic stayed selected while flat");
+        // #395: the buffered idle goes out once per character, not again on each VRSession.Started.
+        if (idles < 1)
+            fails.Add(
+                "no fixed idle was sent before the restart, so the repeat send is not judged"
+            );
+        else if (idlesAfter > idles)
+            fails.Add("the restart sent the buffered fixed idle again");
+        if (judgeMap && mapFlat)
+            fails.Add("the kept shadow map stayed allocated while flat");
+        else if (judgeMap && drawn > 0 && reused == 0)
+            fails.Add("the second eye did not reuse the shadow map after the restart");
+        ClosePause();
+        yield return LetGoAll(c);
+        yield return FlatMoveRestart(c, fails, notes);
+        ClosePause();
+        Conclude(fails, notes);
+    }
+
+    /// <summary>The <see cref="SharedShadowMap"/> map kept between eyes (private there); null when none is held.</summary>
+    static UnityEngine.Rendering.RTHandle KeptShadowMap() =>
+        HarmonyLib.AccessTools.StaticFieldRefAccess<UnityEngine.Rendering.RTHandle>(
+            typeof(SharedShadowMap),
+            "map"
+        );
+
+    /// <summary>VR on again as <see cref="XRBootstrapDriver"/> brings a restarted runtime back in one Update: READY
+    /// with no focus before the UI ticks, then SYNCHRONIZED, VISIBLE and FOCUSED, 0.3 s each.</summary>
+    static IEnumerator BackOn(System.Action perFrame)
+    {
         Play(2);
         VRSession.SetActive(true);
         VRSession.HasFocus = false;
@@ -465,36 +543,87 @@ internal sealed partial class SelfTestRunner
             Play(state);
             for (float end = Now + 0.3f; Now < end; )
             {
-                paused |= GUIManager.InPauseMenu;
+                perFrame();
                 yield return null;
             }
         }
-        float grace = Interact.InteractConfig.Instance.ClimbRegripGrace;
-        for (float end = Now + grace * 2f + 0.5f; Now < end && c.data.isRopeClimbing; )
+    }
+
+    /// <summary>
+    /// #404 F4: the body moves on in flat play, so the first VR frame after a restart must not read the way it went as
+    /// a teleport (ComfortEventsRuntime.ClearOutputs forgets the tracked body). A second stop warps the body over
+    /// <see cref="ComfortEventsRuntime"/>'s 4 m teleport jump while flat; back in VR, the comfort pulse fade
+    /// (Teleport's FadeHoldFade, black at once for 0.15 s, so named by <see cref="VRFade.Holder"/> even beside the
+    /// focus fade) must not rise in the restart or the second after it.
+    /// </summary>
+    IEnumerator FlatMoveRestart(Character c, List<string> fails, List<string> notes)
+    {
+        if (
+            ComfortEventsConfig.Treatment(ComfortEvent.Teleport) != ComfortTreatment.FadeHoldFade
+            || ComfortEventsConfig.Intensity <= 0f
+            || !ComfortEventsRuntime.Running
+        )
         {
-            paused |= GUIManager.InPauseMenu;
+            notes.Add(
+                "flat move not judged: the Teleport comfort fade is off or comfort.events is not running"
+            );
+            yield break;
+        }
+        var rig = VRRig.Instance;
+        var from = c.Center;
+        var ahead = Flat(rig.Head.forward).normalized;
+        Vector3 dest = default;
+        bool found = false;
+        foreach (var turn in new[] { 0f, 180f, 90f, -90f })
+            if (WarpSpot(c, rig, Quaternion.Euler(0f, turn, 0f) * ahead, 7f, 5f, out dest, out _))
+            {
+                found = true;
+                break;
+            }
+        if (!found)
+        {
+            fails.Add("setup failed: no ground 5-7 m away for the flat move");
+            yield break;
+        }
+        Play(1);
+        VRSession.SetActive(false);
+        warpedForProp = true;
+        if (!SandboxActions.Warp(c, CentreOver(c, dest)))
+        {
+            fails.Add("setup failed: the warp was refused (not the master client)");
+            yield return BackOn(static () => { });
+            yield break;
+        }
+        yield return Wait(0.3f);
+        yield return WaitFor(() => !c.warping && c.data.isGrounded, 3f);
+        // Still warping, the first VR frame would skip the jump test (ComfortEventsRuntime.Poll) and prove nothing.
+        bool settled = !c.warping && c.data.isGrounded;
+        float moved = Vector3.Distance(Flat(c.Center), Flat(from));
+        bool pulse = false;
+        void Watch() =>
+            pulse |= VRFade.Holder.Contains(
+                "comfort.events pulse",
+                System.StringComparison.Ordinal
+            );
+        yield return BackOn(Watch);
+        for (float end = Now + 1f; Now < end; )
+        {
+            Watch();
             yield return null;
         }
-        bool kept = c.data.isRopeClimbing;
-        var note =
-            $"on the rope while flat {flatHeld}, after the restart with open hands {kept}, pause menu {(paused ? "opened" : "not opened")}, "
-            + (
-                chosen == null
-                    ? "no headset mic switch to undo"
-                    : $"mic while flat '{micFlat}' (headset '{chosen}')"
+        notes.Add(
+            $"moved {moved:0.0} m while flat, comfort pulse fade after the restart {(pulse ? "rose" : "none")}"
+        );
+        if (!settled)
+            fails.Add("setup failed: the body was still warping or in the air when VR came back");
+        else if (moved <= 4.5f)
+            fails.Add(
+                $"setup failed: the flat move went only {moved:0.0} m, under the 4 m teleport jump"
             );
-        if (!flatHeld)
-            Fail("the player left the rope while VR was off: " + note);
-        else if (!kept)
-            Fail("the restart dropped the player off the rope: " + note);
-        else if (paused)
-            Fail("the restart opened the pause menu: " + note);
-        else if (chosen != null && micFlat == chosen)
-            Fail("the headset mic stayed selected while flat: " + note);
-        else
-            stepNote = note;
-        ClosePause();
-        yield return LetGoAll(c);
+        else if (pulse)
+            fails.Add(
+                "the move made while flat read as a teleport: the comfort fade rose after the restart"
+            );
     }
 
     /// <summary>

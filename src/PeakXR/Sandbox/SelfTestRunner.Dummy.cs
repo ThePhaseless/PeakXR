@@ -207,7 +207,7 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.vr.425-reach-out-grace-fist", 50f, MpReachOutGraceFist);
         yield return DummyStep("dummy.vr.424-reach-out-far", 50f, MpReachOutFar);
         yield return HostWake();
-        yield return DummyStep("dummy.kick-mode", 40f, KickModeOnDummy);
+        yield return DummyStep("dummy.kick-mode", 75f, KickModeOnDummy);
         yield return DummyStep("dummy.carry", 90f, MpCarry);
         yield return HostWake();
         yield return DummyStep("dummy.feed-dagger-dwell", 120f, FeedDaggerDwell);
