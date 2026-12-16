@@ -3859,12 +3859,11 @@ internal sealed partial class SelfTestRunner
             out float ahead,
             out float under
         );
-        // Before the mouth on A's side, and under it; each later try lower: the host's head kept the blade off the zone
-        // on every try of the reds, 0.25-0.34 m from the mouth (dummy runs, Torso/Head).
-        Vector3 Chin(float skew, int lower) =>
+        // Before the mouth on A's side, and under it.
+        Vector3 Chin(float skew) =>
             Mouth()
             + Flat(rig.Head.position - Mouth()) * (ahead + MouthTries.SkewAhead(skew))
-            + Vector3.down * (under + lower * DaggerTryLower);
+            + Vector3.down * under;
         // Five times the mouth dwell, and well past HandOver.Grace.
         const float DaggerAfterDwell = 1.5f;
         var tries = new MouthTries(across: true);
@@ -3933,7 +3932,7 @@ internal sealed partial class SelfTestRunner
             OfferStep(
                 left,
                 grip,
-                Chin(tries.Skew, tries.Try),
+                Chin(tries.Skew),
                 float.PositiveInfinity,
                 tries,
                 CarriedBack(left),
@@ -4628,9 +4627,6 @@ internal sealed partial class SelfTestRunner
     /// half an arm from its shoulder.</summary>
     const float MpAcrossHold = 0.85f;
 
-    /// <summary>How much lower (m) each later try lays the dagger under the host's chin.</summary>
-    const float DaggerTryLower = 0.05f;
-
     /// <summary>How far (m) from the mouth A's eye may stand with a blade laid across: the fist, a third of a metre to the
     /// side and as much before the mouth, is <see cref="MpAcrossHold"/> from the eye there.</summary>
     const float MpAcrossReach = 1f;
@@ -4918,9 +4914,6 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>How far (m) behind the host's shoulder line feed-bag-aside takes the hand before bringing it in.</summary>
-    const float MpAsideBehind = 0.15f;
-
     /// <summary>How near (degrees) the host's front <see cref="MpToHostFront"/> aims A's eye. The walk steers A's mass
     /// centre while the eye is judged, so the goal sits well inside <see cref="FeedZone.FrontDegrees"/>.</summary>
     const float MpFrontGoal = 35f;
@@ -4982,10 +4975,7 @@ internal sealed partial class SelfTestRunner
                 float t = Now - t0;
                 var goal =
                     t < 0.8f ? mouth + beside * 0.6f + look * 0.25f
-                    // Behind their shoulder line before coming in: from on it, with A straight in front of them, their
-                    // shoulder kept the bag 40-56 deg round and it fed from their front; the greens kept it 88-104 deg
-                    // round, A standing 36-47 deg off their front (dummy runs).
-                    : t < 1.4f ? mouth + beside * 0.55f - look * MpAsideBehind
+                    : t < 1.4f ? mouth + beside * 0.55f
                     : mouth;
                 SetHand(
                     left,
@@ -7595,10 +7585,22 @@ internal sealed partial class SelfTestRunner
         Vector3 Drop() =>
             Foot() + Flat(c.Center - Foot()) * MpFootLead + Vector3.up * MpFootDropHeight;
         var grip = HeldGrip.Of(rig, Script(left), held);
+        // Down to the drop height on A's side first, then in level under their knee: lowered straight at the drop point
+        // the Compass met the host's thigh and hip (dummy runs, Hip_L/Leg_L, Hip/Mid).
+        yield return ReachDown(
+            left,
+            () =>
+                CapToReach(
+                    Drop()
+                        + Flat(c.Center - Foot()) * MpFootApproach
+                        - grip.World(rig, Script(left))
+                ),
+            0.8f
+        );
         yield return ReachDown(
             left,
             () => CapToReach(Drop() - grip.World(rig, Script(left))),
-            0.8f
+            0.5f
         );
         yield return Wait(0.4f);
         float off = held != null ? Vector3.Distance(held.Center(), Drop()) : float.PositiveInfinity;
@@ -7665,6 +7667,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>How near (m) the item must hang to its drop point to be let go there.</summary>
     const float MpFootAim = 0.15f;
+
+    /// <summary>How far (m, level) toward A from its drop point the item first comes down.</summary>
+    const float MpFootApproach = 0.3f;
 
     /// <summary>A pack on A's own back for the carry steps: asked of B (or spawned by A under a-host) beside A and
     /// put on by the game's pickup (<c>Backpack.Wear</c>, Backpack.cs:51-54).</summary>
