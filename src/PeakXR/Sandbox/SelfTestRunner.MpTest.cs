@@ -6798,6 +6798,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float down = 0f;
+        var eye = VRInput.HeadPosition;
+        var level = LevelNow();
         // Pitched, then measured and stepped once toward the band if it moved out: turning to face the friend and
         // pitching the head moved A's centre 0.28 m, so a friend at 63 deg read 57 at the look (1.10), and walking to
         // the edge put another 78-95 deg under A, past the shove's 50-70 deg (no kick).
@@ -6805,8 +6807,8 @@ internal sealed partial class SelfTestRunner
         {
             var to = host.Center - c.Center;
             down = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
-            var eye = VRInput.HeadPosition;
-            var level = LevelNow();
+            eye = VRInput.HeadPosition;
+            level = LevelNow();
             yield return PitchHead(eye, level, 0f, down, 0.4f);
             yield return ShoveReady();
             yield return WaitFor(
