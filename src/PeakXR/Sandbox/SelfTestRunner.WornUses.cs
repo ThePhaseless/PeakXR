@@ -222,14 +222,16 @@ internal sealed partial class SelfTestRunner
         float top = y0;
         int frames = 0;
         float heldFor = 0f;
-        yield return PressJump();
-        // TryJetpack waits 0.3 s after the jump (CharacterMovement.cs:444).
+        // The button stays down from the jump on, as a player holds it: TryJetpack takes over 0.3 s after the jump
+        // (CharacterMovement.cs:444) at any frame rate. Let go and pressed again 0.35 s later, at 17 fps the thrust began
+        // past the apex, the falling hip came within the ground ray (RaycastGroundCheck :893-897), and Stand (:711-720)
+        // held the body 0.17 m over its stand for the whole hold.
+        Script(DomLeft).Primary = true;
         for (float until = Now + 0.35f; Now < until; )
         {
             top = Mathf.Max(top, c.Center.y);
             yield return null;
         }
-        Script(DomLeft).Primary = true;
         for (float start = Now, until = Now + 1.5f; Now < until; )
         {
             top = Mathf.Max(top, c.Center.y);
