@@ -51,12 +51,12 @@ public static class BoardingCard
     /// (#360).</summary>
     public const float EdgeGap = 0.10f;
 
-    /// <summary><see cref="EdgeGap"/> for a card in the left hand: at 0.10 the drawn glove there still hid 2 to 6 of
-    /// 525 card samples at world scale 1.10 (one launch in five past the 1% limit), the right hand none (#360).</summary>
-    public const float EdgeGapLeft = 0.12f;
-
-    /// <summary>The gap past the card's edge for the hand that holds it.</summary>
-    public static float EdgeGapFor(bool left) => left ? EdgeGapLeft : EdgeGap;
+    /// <summary>How far below the card's centre the hand holds its edge, a share of the half height
+    /// (<see cref="BookPose.ComputeHeld"/>'s edge drop): 1, its bottom corner, so the card stands wholly above the hand.
+    /// The drawn wrist's cuff hangs under the hand, and where the forearm swung in under the card (the body turned toward
+    /// the card hand) it hid the lower end of the held edge at the books' 0.5: 1 to 7 of 525 samples at world scale
+    /// 1.10, all under the hand's height (#360).</summary>
+    public const float EdgeDrop = 1f;
 
     /// <summary>The pass rect's size in canvas units (<c>Canvas_BoardingPass</c>, child <c>BoardingPass</c>).</summary>
     public const float PassUnitsWide = 1300f;

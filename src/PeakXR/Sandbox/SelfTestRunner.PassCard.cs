@@ -491,7 +491,7 @@ internal sealed partial class SelfTestRunner
     static readonly Vector3[] cardCorners = new Vector3[4];
 
     /// <summary>The most card samples the drawn arms may hide from the worse eye: a left glove hid 2 to 6 of 525 at
-    /// world scale 1.10 with the right hand's gap, one launch in five past the old 1% (#360); the right hand hides
+    /// world scale 1.10 at the 0.10 gap both hands share, one launch in five past the old 1% (#360); the right hand hides
     /// none.</summary>
     const int MaxCardHidden = 2;
 
@@ -508,7 +508,8 @@ internal sealed partial class SelfTestRunner
         if (card == null || cam == null || c == null)
             return "the card, the head camera or the character is gone";
         card.GetWorldCorners(cardCorners);
-        var arms = DrawnArms(c);
+        var labels = new List<string>();
+        var arms = DrawnArms(c, labels);
         if (arms.Length == 0)
             return "no drawn arm was found: the card's cover was not measured";
         int worst = HiddenByArms(cam, cardCorners, arms, out int samples);
@@ -517,11 +518,121 @@ internal sealed partial class SelfTestRunner
             $"; as drawn, the arms ({arms.Length / 3} triangles) hide {worst} of {samples} card samples from the worse eye at {where}"
         );
         Plugin.Log.LogInfo("[selftest] card-view" + note);
+        LogCardPose(where, c, card);
+        if (worst > 0)
+            LogCardCover(where, cam, arms, labels);
         return worst <= MaxCardHidden
             ? null
             : F(
                 $"the drawn glove or sleeve hides part of the card, {visible:0.000} visible (at most {MaxCardHidden} samples hidden)"
             ) + note;
+    }
+
+    /// <summary>Which drawn parts hide the card in <see cref="cardCorners"/> from each eye, and where on it (#360): per
+    /// part (<see cref="DrawnArms"/>'s labels), the hidden samples and their box on the card, u from the barcode end (0)
+    /// to the START end (1), v from the bottom (0) to the top (1). The left hand holds the barcode end, the right START.</summary>
+    static void LogCardCover(
+        string where,
+        Camera cam,
+        System.Numerics.Vector3[] arms,
+        List<string> labels
+    )
+    {
+        var hits = new List<MeshHit>();
+        foreach (var which in new[] { Camera.StereoscopicEye.Left, Camera.StereoscopicEye.Right })
+        {
+            var view = cam.stereoEnabled ? cam.GetStereoViewMatrix(which) : cam.worldToCameraMatrix;
+            hits.Clear();
+            int hidden = PageCover.MeshHides(
+                view.inverse.MultiplyPoint(Vector3.zero).N(),
+                cardCorners[0].N(),
+                cardCorners[1].N(),
+                cardCorners[2].N(),
+                cardCorners[3].N(),
+                arms,
+                out _,
+                hits
+            );
+            if (hidden == 0)
+                continue;
+            var parts = new Dictionary<string, Vector4>(StringComparer.Ordinal);
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var h in hits)
+            {
+                var part = h.Triangle < labels.Count ? labels[h.Triangle] : "?";
+                var box = parts.TryGetValue(part, out var b)
+                    ? new Vector4(
+                        Mathf.Min(b.x, h.U),
+                        Mathf.Max(b.y, h.U),
+                        Mathf.Min(b.z, h.V),
+                        Mathf.Max(b.w, h.V)
+                    )
+                    : new Vector4(h.U, h.U, h.V, h.V);
+                parts[part] = box;
+                counts[part] = counts.TryGetValue(part, out int n) ? n + 1 : 1;
+            }
+            var line = new System.Text.StringBuilder(
+                F($"[selftest] card-cover {where}, {which} eye: {hidden} hidden by")
+            );
+            foreach (var kv in parts)
+                line.Append(
+                    F(
+                        $" {kv.Key} {counts[kv.Key]} at u {kv.Value.x:0.00}-{kv.Value.y:0.00} v {kv.Value.z:0.00}-{kv.Value.w:0.00};"
+                    )
+                );
+            Plugin.Log.LogInfo(line.ToString());
+        }
+    }
+
+    /// <summary>The card hand's chain and the card in the head's frame, centimetres, x mirrored for the left hand so the
+    /// two hands' lines compare term by term (#360: only the left hand hides the card): the controller, the hold point
+    /// the card is posed from, the drawn hand, elbow and shoulder, the controller's and drawn hand's axes, the card's
+    /// centre, right axis and normal, and the torso's yaw from the head's.</summary>
+    static void LogCardPose(string where, Character c, RectTransform card)
+    {
+        var rig = VRRig.Instance;
+        var pass = PassCard.Instance;
+        if (rig == null || pass == null || pass.Hand < 0)
+            return;
+        bool left = pass.Hand == 0;
+        var head = rig.Head;
+        var inv = Quaternion.Inverse(head.rotation);
+        Vector3 Mirror(Vector3 l) => left ? new Vector3(-l.x, l.y, l.z) : l;
+        string P(Vector3 p)
+        {
+            var l = Mirror(inv * (p - head.position)) * 100f;
+            return F($"({l.x:0.0} {l.y:0.0} {l.z:0.0})");
+        }
+        string D(Vector3 d)
+        {
+            var l = Mirror(inv * d);
+            return F($"({l.x:0.00} {l.y:0.00} {l.z:0.00})");
+        }
+        var parts = c.refs.ragdoll.partDict;
+        string Part(BodypartType type) =>
+            parts.TryGetValue(type, out var part)
+                ? P(DrawnHands.DrawnBone(part.transform).position)
+                : "none";
+        var ctrl = rig.Hand(left);
+        var hand = parts.TryGetValue(left ? BodypartType.Hand_L : BodypartType.Hand_R, out var hp)
+            ? DrawnHands.DrawnBone(hp.transform)
+            : null;
+        card.GetWorldCorners(cardCorners);
+        var centre = (cardCorners[0] + cardCorners[2]) * 0.5f;
+        var across = (cardCorners[3] - cardCorners[0]).normalized;
+        var normal = Vector3.Cross(cardCorners[1] - cardCorners[0], across).normalized;
+        float torsoYaw = parts.TryGetValue(BodypartType.Torso, out var torso)
+            ? Vector3.SignedAngle(
+                Vector3.ProjectOnPlane(head.forward, Vector3.up),
+                Vector3.ProjectOnPlane(torso.transform.forward, Vector3.up),
+                Vector3.up
+            )
+            : float.NaN;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] card-pose {where}, {(left ? "left" : "right")} hand, x mirrored for the left, cm from the eye in its frame: controller {P(ctrl.position)} fwd {D(ctrl.forward)} up {D(ctrl.up)}, hold point {P(UI.Passport.HandBook.HoldPoint(rig, left))}, drawn hand {(hand != null ? P(hand.position) + " fwd " + D(hand.forward) + " up " + D(hand.up) : "none")}, elbow {Part(left ? BodypartType.Elbow_L : BodypartType.Elbow_R)}, shoulder {Part(left ? BodypartType.Arm_L : BodypartType.Arm_R)}, card centre {P(centre)} right {D(left ? -across : across)} normal {D(normal)}, torso yaw {(left ? -torsoYaw : torsoYaw):0} deg, rig scale {rig.Scale:0.000}"
+            )
+        );
     }
 
     /// <summary>The card in <see cref="cardCorners"/> lies between the eye and <paramref name="point"/>, more than
@@ -629,8 +740,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The local arms as drawn this frame, world triangles (three corners each): every drawn skin baked, with
     /// the triangles whose corners all lie nearest an arm's drawn bone (<see cref="DrawnHandSize"/>'s rule: the source
-    /// mesh's weights are not readable). The bake is in the renderer's position and rotation, without its scale.</summary>
-    static System.Numerics.Vector3[] DrawnArms(Character c)
+    /// mesh's weights are not readable). The bake is in the renderer's position and rotation, without its scale. With
+    /// <paramref name="labels"/>, one entry a triangle: the skin and the real bone nearest its first corner.</summary>
+    static System.Numerics.Vector3[] DrawnArms(Character c, List<string> labels = null)
     {
         var parts = c.refs.ragdoll.partDict;
         if (
@@ -666,6 +778,7 @@ internal sealed partial class SelfTestRunner
             skin.BakeMesh(baked, false);
             var verts = baked.vertices;
             var arm = new bool[verts.Length];
+            var nearest = new int[verts.Length];
             var pose = Matrix4x4.TRS(skin.transform.position, skin.transform.rotation, Vector3.one);
             for (int v = 0; v < verts.Length; v++)
             {
@@ -677,6 +790,7 @@ internal sealed partial class SelfTestRunner
                         best = i;
                 }
                 arm[v] = ofArm[best];
+                nearest[v] = best;
             }
             var triangles = baked.triangles;
             for (int t = 0; t + 2 < triangles.Length; t += 3)
@@ -685,6 +799,13 @@ internal sealed partial class SelfTestRunner
                     continue;
                 for (int k = 0; k < 3; k++)
                     into.Add(verts[triangles[t + k]].N());
+                if (labels != null)
+                {
+                    int b = nearest[triangles[t]];
+                    labels.Add(
+                        skin.name + "/" + (b < real.Length && real[b] != null ? real[b].name : "?")
+                    );
+                }
             }
         }
         Destroy(baked);

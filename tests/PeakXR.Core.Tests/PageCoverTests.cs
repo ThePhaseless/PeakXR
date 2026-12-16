@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using System.Linq;
+
 namespace PeakXR.Core.Tests;
 
 /// <summary>
@@ -310,6 +313,46 @@ public class PageCoverTests
         Assert.InRange(Hidden(Square(0.25f)), 20, 30);
         Assert.Equal(0, Hidden(Square(0.6f)));
         Assert.Equal(0, Hidden([]));
+    }
+
+    [Fact]
+    public void ADrawnMesh_NamesForEachHiddenSampleWhereItIsAndTheTriangleNearestTheEye()
+    {
+        // A wide quad far from the eye listed first, then a small one nearer: where both lie on a sample's line, the
+        // nearer one is named (#360: a sleeve over a glove must name the sleeve, not whichever was baked first).
+        static Vector3[] Square(float half, float z) =>
+            [
+                new(-half, -half, z),
+                new(-half, half, z),
+                new(half, half, z),
+                new(-half, -half, z),
+                new(half, half, z),
+                new(half, -half, z),
+            ];
+        Vector3[] mesh = [.. Square(0.15f, 0.4f), .. Square(0.05f, 0.25f)];
+        var hits = new List<MeshHit>();
+        int hidden = PageCover.MeshHides(
+            Vector3.Zero,
+            new(-0.2f, -0.2f, 0.5f),
+            new(-0.2f, 0.2f, 0.5f),
+            new(0.2f, 0.2f, 0.5f),
+            new(0.2f, -0.2f, 0.5f),
+            mesh,
+            out _,
+            hits
+        );
+        Assert.Equal(hidden, hits.Count);
+        Assert.All(hits, h => Assert.InRange(h.U, 0f, 1f));
+        Assert.All(hits, h => Assert.InRange(h.V, 0f, 1f));
+        // The near square hides the middle half of the page each way, the far one the rest of the middle 0.75.
+        var near = hits.Where(h => h.Triangle >= 2).ToList();
+        Assert.NotEmpty(near);
+        Assert.All(near, h => Assert.InRange(h.U, 0.24f, 0.76f));
+        Assert.All(
+            hits.Where(h => h.U is > 0.3f and < 0.7f && h.V is > 0.3f and < 0.7f),
+            h => Assert.True(h.Triangle >= 2)
+        );
+        Assert.Contains(hits, h => h.Triangle < 2);
     }
 
     static PageBox WorldBox(Vector3 centre, Vector3 half) =>

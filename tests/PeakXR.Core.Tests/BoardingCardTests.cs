@@ -264,8 +264,9 @@ public class BoardingCardTests
             out var pos,
             out _,
             out float scale,
-            edgeGap: BoardingCard.EdgeGapFor(left),
-            wrist: 0f
+            edgeGap: BoardingCard.EdgeGap,
+            wrist: 0f,
+            edgeDrop: BoardingCard.EdgeDrop
         );
         float em = BoardingCard.BodyEmUnits * width * scale / BoardingCard.PassUnitsWide;
         return ReadableText.Degrees(em, Vector3.Distance(pos, eye));
@@ -276,11 +277,6 @@ public class BoardingCardTests
     [InlineData(true)]
     public void DefaultWidth_BodyTextMeetsTheMenuFloorAtArmsLength(bool left) =>
         Assert.True(BodyDegrees(BoardingCard.DefaultWidth, left) >= ReadableText.MinMenuDegrees);
-
-    /// <summary>The left hand holds the card further off its edge than the right (#360).</summary>
-    [Fact]
-    public void TheLeftHandKeepsTheWiderGap() =>
-        Assert.True(BoardingCard.EdgeGapFor(true) > BoardingCard.EdgeGapFor(false));
 
     /// <summary>Why the card is not ticket-sized: at 0.25 m the body text drops under the menu floor.</summary>
     [Fact]
@@ -298,36 +294,80 @@ public class BoardingCardTests
     public void AtTheReadPoseTheDrawnForearmHidesNoneOfTheCard(bool left, float worldScale)
     {
         float rig = WorldScale.RigScale(worldScale);
-        Assert.Equal(0, HiddenByForearm(left, rig, BoardingCard.EdgeGapFor(left) / rig));
+        Assert.Equal(0, HiddenByForearm(left, rig, BoardingCard.EdgeGap / rig));
         Assert.True(HiddenByForearm(left, rig, BookPose.OpenEdgeGap) > 10);
     }
 
-    static int HiddenByForearm(bool left, float rig, float edgeGap)
+    /// <summary>The drawn wrist's cuff hangs under the hand, and as the forearm swings in under the card (the body turned
+    /// toward the card hand) it hid the lower end of the held edge: 1 to 7 of 525 samples at world scale 1.10, all under
+    /// the hand's height (#360). Held by its bottom corner, the whole card stands above the hand.</summary>
+    [Theory]
+    [InlineData(false, 0.97f)]
+    [InlineData(true, 0.97f)]
+    [InlineData(false, 1.10f)]
+    [InlineData(true, 1.10f)]
+    public void AtTheReadPoseTheCardStandsAboveTheHand(bool left, float worldScale)
+    {
+        float rig = WorldScale.RigScale(worldScale);
+        var hold = ReadHold(
+            left,
+            rig,
+            BoardingCard.EdgeGap / rig,
+            out var centre,
+            out var turn,
+            out var half,
+            out float scale
+        );
+        var up = UnityQuat.Rotate(turn, Vector3.UnitY);
+        float bottom = Vector3.Dot(centre - hold, up) - half.Y * scale;
+        Assert.True(bottom >= -1e-4f, $"the card's bottom edge is {-bottom:0.000} below the hand");
+    }
+
+    /// <summary>The hold point and the card posed from it as vr.623 holds it out to read.</summary>
+    static Vector3 ReadHold(
+        bool left,
+        float rig,
+        float edgeGap,
+        out Vector3 centre,
+        out Quaternion turn,
+        out Vector2 half,
+        out float scale
+    )
     {
         float side = left ? -1f : 1f;
         var away = new Vector3(side * 0.1f, -0.35f, 0.35f) * rig;
         var fingers = Vector3.Normalize(away);
-        var bone = away - fingers * 0.07f;
-        var half = BoardingCard.HalfSize(
+        var hold = BookPose.HoldPoint(away, away - fingers * 0.07f, rig);
+        half = BoardingCard.HalfSize(
             BoardingCard.DefaultWidth,
             BoardingCard.PassUnitsWide,
             BoardingCard.PassUnitsHigh
         );
         BookPose.ComputeHeld(
-            BookPose.HoldPoint(away, bone, rig),
+            hold,
             Vector3.Zero,
             Vector3.UnitZ,
             left,
             BookHold.Edge,
             half,
             0f,
-            out var centre,
-            out var turn,
-            out float scale,
+            out centre,
+            out turn,
+            out scale,
             rig,
             edgeGap,
-            wrist: 0f
+            wrist: 0f,
+            edgeDrop: BoardingCard.EdgeDrop
         );
+        return hold;
+    }
+
+    static int HiddenByForearm(bool left, float rig, float edgeGap)
+    {
+        float side = left ? -1f : 1f;
+        ReadHold(left, rig, edgeGap, out var centre, out var turn, out var half, out float scale);
+        var away = new Vector3(side * 0.1f, -0.35f, 0.35f) * rig;
+        var bone = away - Vector3.Normalize(away) * 0.07f;
         Vector3 Corner(float x, float y) =>
             centre + UnityQuat.Rotate(turn, new Vector3(x * half.X, y * half.Y, 0f) * scale);
         // The forearm runs back to an elbow out at the side, below and behind the wrist.
