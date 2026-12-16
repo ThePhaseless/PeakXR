@@ -1596,6 +1596,12 @@ public partial class AvatarPoseDriver
     internal Character HeldBackBody =>
         Time.fixedTime - heldBlockedAt <= HeldBlockedFresh ? heldBackBody : null;
 
+    /// <summary>The world, not another player's body, holds the local held item off its pose now
+    /// (<see cref="ItemHeldBack"/> within <see cref="HeldBlockedFresh"/>): vr.504 excuses the pose error that leaves
+    /// (#230).</summary>
+    internal bool HeldBackByWorld =>
+        Time.fixedTime - heldBlockedAt <= HeldBlockedFresh && !heldByBody;
+
     /// <summary>The reasons this keep has printed past the limit (<see cref="LogKeptWeld"/>); -1 before its first line.</summary>
     private int keptPastWhy = -1;
 

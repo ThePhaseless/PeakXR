@@ -735,7 +735,8 @@ internal sealed partial class SelfTestRunner
             // Read at the end of a frame, once the drawn hand is on its grip and the item on its pose (#121).
             float from = Now;
             int settleFrames = 0,
-                groundFrames = 0;
+                groundFrames = 0,
+                worldFrames = 0;
             do
             {
                 yield return endOfFrame;
@@ -743,8 +744,10 @@ internal sealed partial class SelfTestRunner
                 if (item != null)
                 {
                     settleFrames++;
-                    if (SweepGrounded(driver, item))
+                    if (SweepGrounded(driver, item, out bool world))
                         groundFrames++;
+                    if (world)
+                        worldFrames++;
                 }
             } while (
                 item != null && Now - from < SweepLand && !SweepLanded(c, driver, item, info, left)
@@ -775,6 +778,7 @@ internal sealed partial class SelfTestRunner
                 left,
                 Now - from,
                 groundFrames,
+                worldFrames,
                 settleFrames,
                 // The left hold's game baselines are the right hold's: the game's own hold is a right one.
                 left && row.Right.Brief != null
@@ -895,11 +899,55 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>This frame the ground holds the item up off a pose target within <see cref="SweepGroundedPose"/>
-    /// (<see cref="RestsOnMap"/>).</summary>
-    static bool SweepGrounded(AvatarPoseDriver driver, Item item) =>
-        driver.HeldTarget(out var pos, out var rot)
-        && Vector3.Distance(item.transform.position, pos) <= SweepGroundedPose
-        && RestsOnMap(item, pos, rot);
+    /// (<see cref="RestsOnMap"/>); <paramref name="world"/>: the weld's own probe found the world, not a body, holding it
+    /// there (<see cref="AvatarPoseDriver.HeldBackByWorld"/>). The probe sweeps the item's box toward its place, so it
+    /// sees a wing on a sloped beach that the lowest point's 2 cm ray misses (gl-110-3: 0 of its settle frames).</summary>
+    static bool SweepGrounded(AvatarPoseDriver driver, Item item, out bool world)
+    {
+        world = false;
+        if (
+            !driver.HeldTarget(out var pos, out var rot)
+            || Vector3.Distance(item.transform.position, pos) > SweepGroundedPose
+        )
+            return false;
+        world = driver.HeldBackByWorld;
+        return RestsOnMap(item, pos, rot);
+    }
+
+    /// <summary>How high the lowest point of <paramref name="item"/>'s solid convex colliders hangs over the terrain or
+    /// map right under it, metres (NaN with none over it within 1 m): what <see cref="RestsOnMap"/>'s 2 cm ray needs
+    /// to be near 0.</summary>
+    static float LowestOverGround(Item item)
+    {
+        float least = float.NaN;
+        foreach (var col in item.colliders)
+        {
+            if (
+                col == null
+                || !col.enabled
+                || col.isTrigger
+                || col is MeshCollider { convex: false }
+            )
+                continue;
+            var low = col.ClosestPoint(col.bounds.center + Vector3.down * 20f);
+            int n = Physics.RaycastNonAlloc(
+                low + Vector3.up * 0.5f,
+                Vector3.down,
+                GroundHits,
+                1.5f,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            );
+            for (int i = 0; i < n; i++)
+                if (!GroundHits[i].collider.transform.IsChildOf(item.transform))
+                {
+                    float over = low.y - GroundHits[i].point.y;
+                    if (float.IsNaN(least) || Mathf.Abs(over) < Mathf.Abs(least))
+                        least = over;
+                }
+        }
+        return least;
+    }
 
     static bool SweepLanded(
         Character c,
@@ -931,6 +979,7 @@ internal sealed partial class SelfTestRunner
         bool left,
         float landed,
         int groundFrames,
+        int worldFrames,
         int settleFrames,
         HoldReading? right,
         out Vector3 middle,
@@ -1092,24 +1141,30 @@ internal sealed partial class SelfTestRunner
             r.HandLag = Mathf.Max(0f, driver.HeldHandLag);
             // An item long enough to stand on the ground at the neutral pose is held off its pose by the ground, as
             // it should be: the Glider's 3 m wing at rig x1.03 read 0.06-0.10 m off with its tip on the terrain
-            // (#230). Its pose is noted, not judged, up to 0.15 m and only where the pose lies under the ground in
-            // this frame or one of its settle (the wing swings and lifts off between); the hand's lag still is.
+            // (#230). Its pose is noted, not judged, up to 0.15 m and only where the pose lies under the ground, or the
+            // weld's own probe found the world holding it back, in this frame or one of its settle (the wing swings and
+            // lifts off between); the hand's lag still is.
             if (
                 r.PoseError <= SweepGroundedPose
-                && (groundFrames > 0 || RestsOnMap(item, pos, rot))
+                && (
+                    groundFrames > 0
+                    || worldFrames > 0
+                    || RestsOnMap(item, pos, rot)
+                    || driver.HeldBackByWorld
+                )
             )
             {
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: its lowest point rests on the ground ({groundFrames} of {settleFrames} settle frames), {r.PoseError:0.000} m off its controller pose not judged"
+                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: its lowest point rests on the ground ({groundFrames} of {settleFrames} settle frames), the world holds it back ({worldFrames}), lowest point {LowestOverGround(item):0.000} m over the ground, {r.PoseError:0.000} m off its controller pose not judged"
                     )
                 );
                 r.PoseError = float.NaN;
             }
-            else if (groundFrames > 0)
+            else if (groundFrames > 0 || worldFrames > 0)
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: rested on the ground in {groundFrames} of {settleFrames} settle frames, but {r.PoseError:0.000} m off its controller pose is judged"
+                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: on the ground in {groundFrames} and held back by the world in {worldFrames} of {settleFrames} settle frames, lowest point {LowestOverGround(item):0.000} m over the ground, but {r.PoseError:0.000} m off its controller pose is judged"
                     )
                 );
         }
