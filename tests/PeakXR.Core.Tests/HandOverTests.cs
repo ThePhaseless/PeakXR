@@ -485,13 +485,17 @@ public class HandOverTests
     }
 
     [Fact]
-    public void FoodRestingOnYourBeltOutsideAFriendsZone_NeverStartsAUse()
+    public void FoodRestingOnYourBeltOutsideAFriendsZone_EndsTheFeedAtOnce()
     {
-        // #147: a rest at your own slot, and a press there, start nothing on a friend just short of their zone.
+        // #147: a feed under way does not ride its grace onto your own slot, so the release there is not refused as
+        // mid-use, and a rest there starts nothing.
         var h = Mouth();
+        HandOverState last = HandOverState.None;
+        for (float t = 0f; t < 0.5f && last != HandOverState.Apply; t += 0.02f)
+            last = FoodOnBelt(h, true, false, 0.02f);
+        Assert.Equal(HandOverState.Apply, last);
         for (float t = 0f; t < 2f; t += 0.02f)
             Assert.NotEqual(HandOverState.Apply, FoodOnBelt(h, false, false, 0.02f));
-        Assert.NotEqual(HandOverState.Apply, FoodOnBelt(h, false, true, 0.02f));
     }
 
     [Fact]
