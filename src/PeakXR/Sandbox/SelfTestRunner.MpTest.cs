@@ -6951,6 +6951,11 @@ internal sealed partial class SelfTestRunner
     /// a 0.03 m margin gripped 0.04 m ahead and the pick never saw the pack).</summary>
     const float MpCarryPackBehind = 0.1f;
 
+    /// <summary>The farthest (m, level) carry-pack's eye may stand from the left hand's spot: a full stoop
+    /// (<see cref="MaxStoop"/>) reaches a spot on the ground about this far out within a player's 1 m (scale 1.10 rig
+    /// runs: the stand beside the body left it 0.62-0.80 m out, past reach at the deepest stoop).</summary>
+    const float MpCarryPackStand = 0.45f;
+
     /// <summary>
     /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands beside
     /// the body and puts both hands on it: the right on the hip, the left between the torso and the worn pack, behind
@@ -7056,6 +7061,18 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no spot on the body behind the last look near the pack: " + where);
             yield break;
         }
+        // A small step toward the spot when the stand beside the body leaves it out of a stoop's reach.
+        var eyeNow = VRRig.Instance.Head.position;
+        float level = FlatDistance(eyeNow, at);
+        if (level > MpCarryPackStand)
+        {
+            var step = Flat(at - eyeNow).normalized * (level - MpCarryPackStand);
+            var to = c.Center + step;
+            yield return MpWalkBounded(() => to, 0.08f, 3f);
+            Face(at);
+            yield return Wait(0.3f);
+            where += F($"; stepped {level - MpCarryPackStand:0.00} m in toward it");
+        }
         // The hip first: the last ReachDown sets the stoop, and the spot by the pack is the lower and farther one (rig
         // runs: the hip's stoop after it raised the head and left that hand 0.54-0.63 m out, past reach).
         yield return ReachDown(false, () => HostPart(host, BodypartType.Hip), 0.5f);
@@ -7084,8 +7101,11 @@ internal sealed partial class SelfTestRunner
         bool held = false;
         bool opened = false;
         bool wheel = false;
+        bool leftCarry = false;
         void Watch()
         {
+            // The fix itself: the hand by the pack is the body's Carry, not an Interact on the pack (SocialHands.Find).
+            leftCarry |= SocialHands.Instance.CarryGrip(true);
             held |=
                 Interaction.instance != null
                 && Interaction.instance.currentHeldInteractible is BackpackOnBackVisuals;
@@ -7112,6 +7132,16 @@ internal sealed partial class SelfTestRunner
         string seen = F(
             $"pack hold {held}, panel on the host {opened}, A's wheel {wheel}; {where}"
         );
+        if (!leftCarry)
+        {
+            // Before the fix the pack took this hand; the game's own head ray may still lift the body (a pack it finds
+            // past 110 deg of its facing is no interact, SocialPatches.Raycasts), so the lift alone does not show it.
+            Fail(
+                "the left hand by the pack never became the body's Carry, so the pack took it: "
+                    + seen
+            );
+            yield break;
+        }
         if (!lifted)
         {
             Fail("the two hands on the passed-out pack wearer did not lift them: " + seen);
