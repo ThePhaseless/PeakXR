@@ -270,46 +270,81 @@ internal sealed partial class SelfTestRunner
         return changed;
     }
 
+    /// <summary>How many look-measure-move legs <see cref="PageOverSlot"/> takes at most.</summary>
+    const int SlotLegs = 6;
+
+    /// <summary>How far from the page's middle the slot may lie behind it to stop moving, a share of its width and
+    /// height each way: well inside, so the last look or settle cannot carry it past an edge.</summary>
+    const float SlotMargin = 0.3f;
+
     /// <summary>The hand that holds the page brings it between the eyes and the nearest belt slot, then
     /// <see cref="PageFace"/> judges it there: where the page hangs over the belt by itself depends on the body's bend
-    /// and the world scale, so a pose that misses the belt proves nothing.</summary>
+    /// and the world scale, so a pose that misses the belt proves nothing. Each leg looks at the slot and lets the look
+    /// settle before it measures, since the page is posed from the eyes; it stops once the slot lies behind the page's
+    /// middle (<see cref="SlotMargin"/>). At 0.97 the slot ended past the page's edge in 5 of 7 card reads while the
+    /// pose maths alone converges in 3-4 legs, so each leg logs how far the eye and the slot moved since the last
+    /// measure, to show what the move disturbs.</summary>
     IEnumerator PageOverSlot(bool left, Func<Vector3[], bool> corners, Transform page, string shot)
     {
         var rig = VRRig.Instance;
         var inv = BodyInventory.Instance;
-        var at = new Vector3[4];
         int slot = -1;
         faceNote = "";
-        for (int leg = 0; leg < 4 && corners(at); leg++)
+        var legs = new System.Text.StringBuilder();
+        Vector3 lastEye = default,
+            lastSlot = default,
+            lastGoal = default;
+        for (int leg = 0; leg < SlotLegs && corners(cardCorners); leg++)
         {
             var eye = rig.Head.position;
-            var centre = (at[0] + at[2]) * 0.5f;
-            float nearest = 180f;
-            for (int i = 0; slot < 0 || leg == 0; i++)
+            var centre = (cardCorners[0] + cardCorners[2]) * 0.5f;
+            if (leg == 0)
             {
-                if (i >= inv.Count)
-                    break;
-                var drawn = SlotGhosts.Drawn(i);
-                if (drawn == null || Vector3.Angle(drawn.position - eye, centre - eye) >= nearest)
-                    continue;
-                nearest = Vector3.Angle(drawn.position - eye, centre - eye);
-                slot = i;
+                float nearest = 180f;
+                for (int i = 0; i < inv.Count; i++)
+                {
+                    var drawn = SlotGhosts.Drawn(i);
+                    if (
+                        drawn == null
+                        || Vector3.Angle(drawn.position - eye, centre - eye) >= nearest
+                    )
+                        continue;
+                    nearest = Vector3.Angle(drawn.position - eye, centre - eye);
+                    slot = i;
+                }
             }
             var ghost = slot >= 0 ? SlotGhosts.Drawn(slot) : null;
             if (ghost == null)
                 break;
-            var to = ghost.position - eye;
-            float far = Mathf.Min(Vector3.Distance(centre, eye), to.magnitude - 0.05f);
-            var goal =
-                rig.Origin.TransformPoint(Script(left).Position)
-                + eye
-                + to.normalized * far
-                - centre;
             LookAtPoint(ghost.position);
-            yield return MoveTo(left, () => goal, 0.4f);
             yield return GlanceSettled(1f);
             yield return Wait(0.2f);
+            if (!corners(cardCorners))
+                break;
+            eye = rig.Head.position;
+            centre = (cardCorners[0] + cardCorners[2]) * 0.5f;
+            bool there = BehindCard(eye, ghost.position, 0f, out var at);
+            legs.Append(
+                F(
+                    $" leg {leg}: slot {(ghost.position - eye).magnitude:0.000} m from the eye, {(there ? "" : "not ")}behind ({at.x:0.00},{at.y:0.00}), page centre {Vector3.Distance(centre, eye):0.000} m, {Vector3.Angle(centre - eye, ghost.position - eye):0.0} deg off the slot, hand {Vector3.Distance(Script(left).Position, VRInput.HeadPosition):0.000} m from the eye, since the last move the eye moved {(leg > 0 ? Vector3.Distance(eye, lastEye) : 0f):0.000} m and the slot {(leg > 0 ? Vector3.Distance(ghost.position, lastSlot) : 0f):0.000} m, page {(leg > 0 ? Vector3.Distance(centre, lastGoal) : 0f):0.000} m off its aim;"
+                )
+            );
+            lastEye = eye;
+            lastSlot = ghost.position;
+            if (
+                there
+                && Mathf.Abs(at.x - 0.5f) <= SlotMargin
+                && Mathf.Abs(at.y - 0.5f) <= SlotMargin
+            )
+                break;
+            var to = ghost.position - eye;
+            float far = Mathf.Min(Vector3.Distance(centre, eye), to.magnitude - 0.05f);
+            lastGoal = eye + to.normalized * far;
+            var goal = rig.Origin.TransformPoint(Script(left).Position) + lastGoal - centre;
+            yield return MoveTo(left, () => goal, 0.4f);
+            yield return Wait(0.2f);
         }
+        Plugin.Log.LogInfo("[selftest] page over slot " + slot + ":" + legs);
         var shown = slot >= 0 ? SlotGhosts.Drawn(slot) : null;
         if (shown == null || !corners(cardCorners))
         {
@@ -324,6 +359,6 @@ internal sealed partial class SelfTestRunner
         if (faceWhy != null)
             Fail(faceWhy);
         else if (!behind)
-            Fail(F($"staging: belt slot {slot} at {shown.position} is not behind the page"));
+            Fail(F($"staging: belt slot {slot} at {shown.position} is not behind the page:{legs}"));
     }
 }
