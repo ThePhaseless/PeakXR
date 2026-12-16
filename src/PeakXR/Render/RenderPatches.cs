@@ -486,10 +486,10 @@ internal static class RenderPatches
 
     /// <summary>
     /// CharacterAnimations.SetAnimatorController (CharacterAnimations.cs:140-144): a new controller rebinds the animator,
-    /// which writes its default pose into every bone, the ragdoll parts included, around the animation root. That root
-    /// stays where the character last stood before a warp (the warp moves only the bodies, Character.cs:1954-1961), so
-    /// until the next CharacterRagdoll.FixedUpdate writes the bodies' pose back (CharacterRagdoll.cs:178-181) the parts,
-    /// and Character.Center (:274) with them, read metres away. The HeadBobSetting that ForceComfortSettings and
+    /// which writes its default pose into every bone, the ragdoll parts included, around the animation root. A warp
+    /// moves only the bodies (Character.cs:1954-1961) and the game only turns that root (:1573-1585), so it can sit
+    /// metres from the body; until the next CharacterRagdoll.FixedUpdate writes the bodies' pose back
+    /// (CharacterRagdoll.cs:178-181) the parts, and Character.Center (:274) with them, read there. The HeadBobSetting that ForceComfortSettings and
     /// RestoreSettings flip on each VR start and stop swaps the local controller in the next CharacterAnimations.Update
     /// (:163-167, :156): after a move made while flat, the first VR frame read that as a teleport and the comfort fade
     /// rose (#404 F4, vr.261). The local parts keep the pose they had before the swap.
