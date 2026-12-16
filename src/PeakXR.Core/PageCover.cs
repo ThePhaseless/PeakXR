@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace PeakXR.Core;
@@ -16,6 +17,11 @@ public readonly record struct PageBox(
     Vector3 Extents,
     Vector3 PerMetre
 );
+
+/// <summary>A page sample a drawn mesh hides (<see cref="PageCover.MeshHides"/>): where on the page, 0 to 1 from its
+/// bottom-left corner along its width (<see cref="U"/>) and height (<see cref="V"/>), and the hiding triangle nearest the
+/// eye, by index (its corners at three times it), so a log can name the mesh part that hides it.</summary>
+public readonly record struct MeshHit(float U, float V, int Triangle);
 
 /// <summary>A page's cover as <see cref="PageCover.Measure"/> found it: of <see cref="Samples"/> page points,
 /// <see cref="Clear"/> covered by nothing; <see cref="Rim"/> covered only by the holding arm inside the rim strip
@@ -183,7 +189,7 @@ public static class PageCover
     /// <summary>How many of the page's <paramref name="samples"/> (the grid <see cref="Measure"/> samples) a drawn mesh
     /// hides from <paramref name="eye"/>: <paramref name="triangles"/> holds its world corners, three a triangle. The
     /// capsules stand for a hand about half as thick as the scout's is drawn (its wrist is 0.2 across, #360); this reads
-    /// what the picture shows, with no slack and no rim.</summary>
+    /// what the picture shows, with no slack and no rim. With <paramref name="hits"/>, each hidden sample is added to it.</summary>
     public static int MeshHides(
         Vector3 eye,
         Vector3 bottomLeft,
@@ -191,7 +197,8 @@ public static class PageCover
         Vector3 topRight,
         Vector3 bottomRight,
         ReadOnlySpan<Vector3> triangles,
-        out int samples
+        out int samples,
+        ICollection<MeshHit> hits = null
     )
     {
         int columns = SideSamples(Vector3.Distance(bottomLeft, bottomRight));
@@ -205,24 +212,45 @@ public static class PageCover
             var top = Vector3.Lerp(topLeft, topRight, u);
             for (int j = 0; j < rows; j++)
             {
-                if (!SightEnd(eye, Vector3.Lerp(bottom, top, (float)j / (rows - 1)), out var end))
+                float v = (float)j / (rows - 1);
+                if (!SightEnd(eye, Vector3.Lerp(bottom, top, v), out var end))
                     continue;
+                int nearest = -1;
+                float nearestAt = float.PositiveInfinity;
                 for (int t = 0; t + 2 < triangles.Length; t += 3)
                 {
-                    if (!SegmentHits(eye, end, triangles[t], triangles[t + 1], triangles[t + 2]))
+                    if (
+                        !SegmentHits(
+                            eye,
+                            end,
+                            triangles[t],
+                            triangles[t + 1],
+                            triangles[t + 2],
+                            out float at
+                        )
+                        || at >= nearestAt
+                    )
                         continue;
-                    hidden++;
-                    break;
+                    nearest = t / 3;
+                    nearestAt = at;
+                    // Only a caller that names the part needs the nearest; the count needs any.
+                    if (hits == null)
+                        break;
                 }
+                if (nearest < 0)
+                    continue;
+                hidden++;
+                hits?.Add(new MeshHit(u, v, nearest));
             }
         }
         return hidden;
     }
 
     /// <summary>Whether segment <paramref name="from"/>-<paramref name="to"/> crosses the triangle, either face
-    /// (Moller-Trumbore).</summary>
-    static bool SegmentHits(Vector3 from, Vector3 to, Vector3 a, Vector3 b, Vector3 c)
+    /// (Moller-Trumbore); <paramref name="at"/> is where along it, 0 to 1.</summary>
+    static bool SegmentHits(Vector3 from, Vector3 to, Vector3 a, Vector3 b, Vector3 c, out float at)
     {
+        at = float.PositiveInfinity;
         var d = to - from;
         var ab = b - a;
         var ac = c - a;
@@ -238,7 +266,8 @@ public static class PageCover
         float v = Vector3.Dot(d, q) / det;
         if (v < 0f || u + v > 1f)
             return false;
-        return Vector3.Dot(ac, q) / det is >= 0f and <= 1f;
+        at = Vector3.Dot(ac, q) / det;
+        return at is >= 0f and <= 1f;
     }
 
     /// <summary>The distance from <paramref name="eye"/> to the nearest of the page's samples, on the grid

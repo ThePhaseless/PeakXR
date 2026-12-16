@@ -302,7 +302,7 @@ internal sealed class PassCard : MonoBehaviour
             out var rot,
             out scale,
             rig.Scale,
-            RealScale.Real(BoardingCard.EdgeGapFor(left)),
+            RealScale.Real(BoardingCard.EdgeGap),
             wrist: 0f
         );
         rotation = rot.U();
