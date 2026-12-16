@@ -251,7 +251,10 @@ public class TorsoAxisTests
             {
                 float across = TorsoAxis.Across(left, right, 0f, torso, 0f);
                 float apart = TorsoAxis.Apart(left, right, 0f);
-                bool outside = string.Equals(pose.Name, "out-side", StringComparison.Ordinal);
+                // Both arms out to the sides: out-side, and the T-pose a little back (#381).
+                bool outside =
+                    string.Equals(pose.Name, "out-side", StringComparison.Ordinal)
+                    || string.Equals(pose.Name, "t-pose", StringComparison.Ordinal);
                 Assert.True(
                     outside ? across > 0.99f && apart > 0.99f : across == 0f && apart == 0f,
                     $"{pose.Name} at {torso}: across {across}, apart {apart}"

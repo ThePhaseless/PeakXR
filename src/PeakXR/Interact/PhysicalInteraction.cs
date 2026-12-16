@@ -1577,7 +1577,8 @@ internal static class PhysicalInteraction
         )
             return true;
         // A pack with the back slot full: Item.Interact returns before any RPC (Item.cs:578-581; HasEmptySlot is the
-        // back slot for a Backpack, Player.cs:278-281), so no DenyPickupRPC comes and the cue goes here.
+        // back slot for a Backpack, Player.cs:278-281), so no DenyPickupRPC comes and the cue goes here: BackTaken,
+        // as the Wear slice says it, not a full belt (#400).
         bool backFull =
             item is Backpack
             && Inventory.PackHold.PanelOn
@@ -1593,13 +1594,13 @@ internal static class PhysicalInteraction
             {
                 // Interact repeats every frame the grip holds it: one cue per grip (the release clears Target).
                 if (backFull && !ReferenceEquals(hand.Target, item))
-                    Affordance.Deny(hand.Left, item.Center(), DenyReason.PocketsFull);
+                    Affordance.Deny(hand.Left, item.Center(), DenyReason.BackTaken);
                 hand.Target = item;
             }
             else if (hand.Action != GripPressAction.None)
                 continue;
             else if (backFull)
-                Affordance.Deny(hand.Left, item.Center(), DenyReason.PocketsFull, default, item);
+                Affordance.Deny(hand.Left, item.Center(), DenyReason.BackTaken, default, item);
             if (backFull)
                 return false;
             pendingLeft = hand.Left;
@@ -1812,7 +1813,11 @@ internal static class PhysicalInteraction
         if (target is Backpack && !Inventory.PackHold.PanelOn)
             Haptics.Play(hand.Left, HapticVocabulary.Thunk());
         else if (target is Item wanted && c.player != null && !c.player.HasEmptySlot(wanted.itemID))
-            Affordance.Deny(hand.Left, wanted.Center(), DenyReason.PocketsFull);
+            Affordance.Deny(
+                hand.Left,
+                wanted.Center(),
+                wanted is Backpack ? DenyReason.BackTaken : DenyReason.PocketsFull
+            );
         else if (target is Item loose && c.data.isClimbing && !loose.UIData.canPocket)
             Affordance.Deny(hand.Left, loose.Center(), DenyReason.NotWhileClimbing, default, loose);
         else

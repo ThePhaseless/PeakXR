@@ -114,6 +114,16 @@ public static class ArmPoseCatalog
             held: true
         ),
         new("out-side", new Vector3(0.75f, -0.2f, 0.05f), Right, Forward),
+        // A T-pose a little back, at a person's shoulder height (0.25 m under the eye, BehindBack.FullRise): behind the
+        // eye and out of view, yet out past the shoulder, so not on the back. One hand took a 0.30 m shift there and the
+        // other none (#381). 0.16 m behind, not a person's 0.10: short of BehindBack.FromDepth (0.12) the depth alone
+        // gives no shift, so the pose would pass without Aside; at 0.16 it asks 0.74 of it, and only Aside takes that off.
+        new(
+            "t-pose",
+            new Vector3(0.65f, -0.25f, -0.16f),
+            new Vector3(0.94f, 0f, 0.342f),
+            new Vector3(-0.342f, 0f, 0.94f)
+        ),
         new("overhead", new Vector3(0.2f, 0.6f, 0.15f), Up, Left, held: true),
         // At the head's own height: behind the head, not behind the back, so BehindBack leaves it (#199).
         new(

@@ -869,6 +869,184 @@ public class PackSpawnTests
         );
     }
 
+    /// <summary>A plane rising <c>Grade</c> per metre along +z and <c>GradeX</c> along +x through y = 0, probed as the
+    /// game's ground probe does (AvatarPoseDriver.StrapDepth): straight down from the box's top to each bottom corner, so
+    /// ground over the top or under the corners is not seen. <c>Lo</c>-<c>Hi</c> is the box in item frame.</summary>
+    private readonly struct Hill : PackStrap.IGroundProbe
+    {
+        public Hill(float grade, Vector3 lo, Vector3 hi, float gradeX = 0f)
+        {
+            Grade = grade;
+            GradeX = gradeX;
+            Lo = lo;
+            Hi = hi;
+        }
+
+        public float Grade { get; }
+        public float GradeX { get; }
+        public Vector3 Lo { get; }
+        public Vector3 Hi { get; }
+
+        public float Depth(Vector3 pos, Quaternion rot)
+        {
+            float top = pos.Y + Hi.Y;
+            float bottom = pos.Y + Lo.Y;
+            float deepest = 0f;
+            foreach (float x in new[] { Lo.X, Hi.X })
+            {
+                foreach (float z in new[] { Lo.Z, Hi.Z })
+                {
+                    float g = (Grade * (pos.Z + z)) + (GradeX * (pos.X + x));
+                    if (g <= top && g > bottom)
+                        deepest = MathF.Max(deepest, g - bottom);
+                }
+            }
+            return deepest;
+        }
+    }
+
+    private static Vector3 FallenOnHill(float grade, out float pushed, out float lifted)
+    {
+        // ABodyFallenAcrossTheLetGoSpotIsClearedPastTheOldCap's body and pack: +z and -z clear it at the same 0.845 m.
+        var min = new Vector3(-0.5f, 0f, -0.415f);
+        var max = new Vector3(0.5f, 1.14f, 0.415f);
+        var body = new[]
+        {
+            new BodyShape(new Vector3(-0.9f, 0.5f, 0f), new Vector3(0.9f, 0.5f, 0f), 0.4f, false),
+        };
+        var ground = new Hill(grade, min, max);
+        var world = default(Open);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
+            Vector3.Zero,
+            min,
+            max,
+            body,
+            body.Length,
+            Vector3.UnitX,
+            out pushed,
+            out lifted,
+            out _,
+            out _
+        );
+        Assert.True(
+            PackSpawn.BodyGap(at + min, at + max, body, body.Length) >= PackSpawn.Clearance - 1e-4f
+        );
+        Assert.InRange(pushed, 0.845f - 1e-4f, 0.845f + PackSpawn.PushStep + 1e-4f);
+        return at;
+    }
+
+    [Fact]
+    public void OfTwoEqualPushesThePackGoesUphillNotWhereTheBodySlides()
+    {
+        // #399 (vr.590, g45g-590-3): the passed-out body slid 0.8 m downhill into a pack cleared that way. The ground
+        // falls toward +z, the first of the two equal ways: the pack goes -z, onto the higher ground.
+        var at = FallenOnHill(-0.3f, out _, out float lifted);
+        Assert.True(at.Z < 0f, $"spawned at {at}");
+        Assert.True(lifted > 0f);
+    }
+
+    [Fact]
+    public void OfTwoEqualPushesUphillWinsOnTheMirroredSlopeToo()
+    {
+        var at = FallenOnHill(0.3f, out _, out _);
+        Assert.True(at.Z > 0f, $"spawned at {at}");
+    }
+
+    [Fact]
+    public void OfTwoEqualPushesOnFlatGroundTheFirstWayStillWins()
+    {
+        var at = FallenOnHill(0f, out _, out float lifted);
+        Assert.True(at.Z > 0f, $"spawned at {at}");
+        Assert.Equal(0f, lifted);
+    }
+
+    [Fact]
+    public void AMuchShorterPushDownhillStillWins()
+    {
+        // ForearmAlongX: +z clears in 0.105 m, -z in 0.405 m. The ground falls toward +z, but 0.3 m is no tie.
+        var ground = new Hill(-0.3f, Min, Max);
+        var world = default(Open);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
+            Vector3.Zero,
+            Min,
+            Max,
+            ForearmAlongX,
+            ForearmAlongX.Length,
+            Vector3.UnitX,
+            out float pushed,
+            out _,
+            out _,
+            out _
+        );
+        Assert.InRange(pushed, 0.105f - 1e-4f, 0.105f + PackSpawn.PushStep + 1e-4f);
+        Assert.True(at.Z > 0f, $"spawned at {at}");
+    }
+
+    [Fact]
+    public void AWayStillInTheBodyNeverWinsTheSlopeTie()
+    {
+        // A long body (radius 0.72) with the pack across it: only +z and -z clear, at 117 steps of 120; the other ways
+        // stay in it at MaxPush. The ground rises toward -x, so a way still in the body reads higher ground than the
+        // clearing ones; it must not win the tie and spawn the pack 0.67 m deep in the body (#257, #399).
+        var min = new Vector3(-0.5f, 0f, -0.415f);
+        var max = new Vector3(0.5f, 1.14f, 0.415f);
+        var body = new[]
+        {
+            new BodyShape(new Vector3(-5f, 0.5f, 0f), new Vector3(5f, 0.5f, 0f), 0.72f, false),
+        };
+        var ground = new Hill(0f, min, max, gradeX: -0.3f);
+        var world = default(Open);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
+            Vector3.Zero,
+            min,
+            max,
+            body,
+            body.Length,
+            Vector3.UnitZ,
+            out float pushed,
+            out _,
+            out _,
+            out _
+        );
+        Assert.True(
+            PackSpawn.BodyGap(at + min, at + max, body, body.Length) >= PackSpawn.Clearance - 1e-4f,
+            $"spawned at {at}, pushed {pushed}"
+        );
+        Assert.True(MathF.Abs(at.X) < 1e-4f, $"spawned at {at}");
+    }
+
+    [Theory]
+    [InlineData(0.3f)]
+    [InlineData(-0.2f)]
+    [InlineData(-0.9f)]
+    [InlineData(1.0f)]
+    public void TheGroundUnderASpotIsReadThroughTheProbe(float groundY)
+    {
+        // Flat ground at groundY, probed as the game probes: seen only between the box's top and its bottom corners.
+        var probe = new Hill(0f, Min, Max);
+        var root = new Vector3(0f, -groundY, 0f);
+        // The probe's plane is y = 0, so a box at -groundY sees it groundY over its root.
+        Assert.InRange(
+            PackSpawn.GroundUnder(ref probe, root, Min, Max) - root.Y,
+            groundY - 1e-4f,
+            groundY + 1e-4f
+        );
+    }
+
+    [Fact]
+    public void NoGroundWithinReachReadsAsNone()
+    {
+        var probe = new Hill(0f, Min, Max);
+        var root = new Vector3(0f, PackSpawn.GroundReach + 0.5f, 0f);
+        Assert.Equal(float.NegativeInfinity, PackSpawn.GroundUnder(ref probe, root, Min, Max));
+    }
+
     [Fact]
     public void APassOutSlotSpawnsAheadOfTheHip()
     {

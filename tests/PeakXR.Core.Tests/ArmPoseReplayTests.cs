@@ -644,6 +644,30 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>The T-pose is a case only because the hand is out to the side: by depth, view and height alone the
+    /// shift would take it (#381: 0.30 m back at weight 0.92 on one hand), so vr.500's no-back-shift clause there goes
+    /// red without <see cref="BehindBack.Aside"/>.</summary>
+    [Fact]
+    public void TPose_WouldShiftButForItsReachAside()
+    {
+        var pose = Array.Find(ArmPoseCatalog.All, p => p.Name == "t-pose");
+        var toHand = pose.At;
+        float behind = BehindBack.Depth(toHand, Vector3.Zero, Forward, 1f);
+        float viewCos = Vector3.Normalize(toHand).Z;
+        float rise = BehindBack.Rise(toHand, Vector3.Zero, 1f);
+        Assert.True(BehindBack.Target(behind, viewCos, rise, 0f, false) > 0.5f);
+        Assert.Equal(
+            0f,
+            BehindBack.Target(
+                behind,
+                viewCos,
+                rise,
+                BehindBack.Aside(toHand, Vector3.Zero, Forward, 1f),
+                false
+            )
+        );
+    }
+
     /// <summary>The scout's eye sits 0.37 m ahead of its shoulders, so "behind the back" has to be scripted behind
     /// the scout's back, not just behind the eye: 0.25 m behind the eye was in front of its chest (#199).</summary>
     [Fact]
@@ -739,6 +763,14 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     Assert.True(
                         a.Back.Length() < 1e-4f,
                         $"{arm}: shifted back {a.Back.Length():0.000} m"
+                    );
+                    break;
+                case "t-pose":
+                    // Arms out to the sides at shoulder height, behind the eye: out of view and deep enough for the
+                    // shift, but out past the shoulder, so not on the back (#381).
+                    Assert.True(
+                        a.Back.Length() < 1e-4f,
+                        $"{arm}: shifted back {a.Back.Length():0.000} m (weight {a.BackWeight:0.00})"
                     );
                     break;
                 case "behind-head":

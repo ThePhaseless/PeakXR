@@ -106,6 +106,11 @@ internal sealed class BodyInventory : IGripExtension
     /// <summary>Stow-start ticks played so far (the self-test counts them).</summary>
     internal int StowTicks { get; private set; }
 
+    /// <summary>Slot-entry ticks played so far on the left and right hand (vr.398 counts them, #398).</summary>
+    internal int EntryTicks(bool left) => entryTicks[left ? 0 : 1];
+
+    private readonly int[] entryTicks = new int[2];
+
     /// <summary>Anchors in the current layout: the game's hotbar slots, then the two shoulder anchors.</summary>
     public int Count => slots.Length;
 
@@ -270,7 +275,10 @@ internal sealed class BodyInventory : IGripExtension
             var look = Look(c, near);
             bool climbRefuses = c.data.isClimbing && slots[near].GameSlot != PackSlot;
             if (!holds && !climbRefuses && look is SlotLook.Filled or SlotLook.Full)
+            {
                 Haptics.Play(hand == 0, HapticVocabulary.Tick);
+                entryTicks[hand]++;
+            }
         }
         // Only a hand that reached in, or closes its grip, holds the chest: the slots step back for a look down and
         // swing under a turn onto hands that only hang (vr.45b, vr.45c rig run 1).

@@ -4676,8 +4676,12 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         float startEye = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
         var startAt = c.Center;
+        float startRise = HostPart(host, BodypartType.Head).y - rig.Head.position.y;
         float eyeBefore = float.PositiveInfinity;
-        mouthStepNote = F($"no step-in needed (eye {startEye:0.00} m from the mouth)");
+        var stepFrom = startAt;
+        mouthStepNote = F(
+            $"no step-in needed (eye {startEye:0.00} m from the mouth, the mouth {startRise:+0.00;-0.00} m from the eye's height)"
+        );
         for (int i = 0; i < MpStepsIn; i++)
         {
             // The step moves the body and the reach is the eye's: the body comes under the eye before either is read
@@ -4689,10 +4693,25 @@ internal sealed partial class SelfTestRunner
             var handAt =
                 held != null ? mouth - HeldGrip.Of(rig, hand, held).World(rig, hand) : mouth;
             float eyeNow = Vector3.Distance(rig.Head.position, mouth);
-            // Against the host's body the eye may gain nothing, and pushing on only slides A round them (b66: 0.89 to
-            // 1.06 m over six steps, 68 degrees off their front).
-            if (i >= 3 && eyeNow > eyeBefore - 0.03f)
+            // From the first step-in, one that brings the eye no nearer ends the walk: against the host's body pushing
+            // on only slides A round them (b66: 0.89 to 1.06 m over six steps, 68 degrees off their front); with a host
+            // lower on the slope three step-ins took the eye from 0.64 to 1.19 m (#112, c1). One that took it farther
+            // walks back to where the step began, the best spot so far.
+            if (eyeNow > eyeBefore - 0.03f)
+            {
+                bool back = eyeNow > eyeBefore + 0.03f;
+                if (back)
+                {
+                    yield return MpWalkBounded(() => stepFrom, 0.1f, 3f);
+                    yield return EyeOverBody();
+                    Face(HostPart(host, BodypartType.Head));
+                    yield return WaitStanceQuiet();
+                }
+                mouthStepNote += F(
+                    $"; step-in {i} gained nothing (the eye {eyeBefore:0.00} to {eyeNow:0.00} m), {(back ? F($"walked back, the eye now {Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head)):0.00} m off the mouth") : "stopped there")}"
+                );
                 yield break;
+            }
             eyeBefore = eyeNow;
             // Near enough, wherever the item hangs on the hand: the bodies meet here, and a step more only pushed A back out
             // (b66: from 0.51 to 0.86 m, with the Compass 0.35 m off the controller).
@@ -4711,15 +4730,29 @@ internal sealed partial class SelfTestRunner
                 c.Center
                 + toward.normalized
                     * Mathf.Min(step, Mathf.Max(0f, toward.magnitude - MpBodiesMeet));
+            stepFrom = c.Center;
             yield return MpWalkBounded(() => to, 0.1f, 3f);
             yield return EyeOverBody();
             Face(mouth);
             yield return Wait(0.3f);
+            var mouthNow = HostPart(host, BodypartType.Head);
             mouthStepNote = F(
-                $"{i + 1} step-in(s) moved A {FlatDistance(c.Center, startAt):0.00} m, the eye from {startEye:0.00} to {Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head)):0.00} m off the mouth (last aimed {FlatDistance(c.Center, to):0.00} m short, the view {RigDriver.HeadOffBodyDebt:0.00} m off the body)"
+                $"{i + 1} step-in(s) moved A {FlatDistance(c.Center, startAt):0.00} m, the eye from {startEye:0.00} to {Vector3.Distance(rig.Head.position, mouthNow):0.00} m off the mouth, the mouth from {startRise:+0.00;-0.00} to {mouthNow.y - rig.Head.position.y:+0.00;-0.00} m off the eye's height (last aimed {FlatDistance(c.Center, to):0.00} m short, the view {RigDriver.HeadOffBodyDebt:0.00} m off the body)"
             );
         }
         yield return WaitStanceQuiet();
+        // The loop judges each step-in at the top of the next one: judge the last here, and walk a worse one back.
+        float eyeLast = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
+        if (eyeLast > eyeBefore + 0.03f)
+        {
+            yield return MpWalkBounded(() => stepFrom, 0.1f, 3f);
+            yield return EyeOverBody();
+            Face(HostPart(host, BodypartType.Head));
+            yield return WaitStanceQuiet();
+            mouthStepNote += F(
+                $"; step-in {MpStepsIn} gained nothing (the eye {eyeBefore:0.00} to {eyeLast:0.00} m), walked back, the eye now {Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head)):0.00} m off the mouth"
+            );
+        }
     }
 
     /// <summary>How far (m) A's eye stands from the host's mouth for the squeeze beside it: the hand at its full

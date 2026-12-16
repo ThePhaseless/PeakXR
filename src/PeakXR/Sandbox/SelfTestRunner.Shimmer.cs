@@ -49,6 +49,8 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no day clock, no URP asset or Render.SharedEyeCulling off";
             yield break;
         }
+        string gameShadow = null;
+        yield return GameShadowDistanceClause(urp, note => gameShadow = note);
         float dayLength = clock.dayLengthInMinutes;
         float hour = clock.timeOfDay;
         bool steady = RenderFixesFeature.SteadyShadows.Value;
@@ -290,7 +292,7 @@ internal sealed partial class SelfTestRunner
             );
         }
         stepNote = F(
-            $"under a turning or sliding head and under the running sun the shadow map moves at most {worstSteady:0.000} of a texel a frame"
+            $"{gameShadow}; under a turning or sliding head and under the running sun the shadow map moves at most {worstSteady:0.000} of a texel a frame"
         );
         if (worstSteady > ShimmerSteadyStep)
             Fail(
@@ -299,6 +301,64 @@ internal sealed partial class SelfTestRunner
                 )
             );
     }
+
+    /// <summary>
+    /// #404 F42: the game's own Shadow Distance changed during VR (its SetValue, as its menu does) skips its ApplyValue
+    /// and moves the cap's base instead (RenderDriver.OnGameShadowDistance): the base takes the game's distance at
+    /// once and URP follows after the quality delay (the cap raised out of the way). Low (75 m) unless the setting is
+    /// Low already, then Medium (150 m); the game's value is put back before the traces read the shadows.
+    /// </summary>
+    IEnumerator GameShadowDistanceClause(UniversalRenderPipelineAsset urp, Action<string> note)
+    {
+        var handler = SettingsHandler.Instance;
+        var game = handler != null ? handler.GetSetting<ShadowDistanceSettings>() : null;
+        if (game == null)
+        {
+            Fail("no game Shadow Distance setting to change");
+            note("game Shadow Distance not judged");
+            yield break;
+        }
+        var was = game.Value;
+        var pick =
+            was == ShadowDistanceSettings.ShadowDistanceQuality.Low
+                ? ShadowDistanceSettings.ShadowDistanceQuality.Medium
+                : ShadowDistanceSettings.ShadowDistanceQuality.Low;
+        float want = pick == ShadowDistanceSettings.ShadowDistanceQuality.Low ? 75f : 150f;
+        // The cap (60 m by default) above both values, or URP reads the cap whatever the game says.
+        float cap = RenderFixesFeature.ShadowDistance.Value;
+        float urpBefore = urp.shadowDistance;
+        OnRestore(() =>
+        {
+            game.SetValue(was, handler, false);
+            RenderFixesFeature.ShadowDistance.Value = cap;
+        });
+        RenderFixesFeature.ShadowDistance.Value = 200f;
+        game.SetValue(pick, handler, false);
+        float based = SavedShadowDistance();
+        yield return WaitFor(() => Mathf.Approximately(urp.shadowDistance, want), 2f);
+        float urpGot = urp.shadowDistance;
+        game.SetValue(was, handler, false);
+        RenderFixesFeature.ShadowDistance.Value = cap;
+        // Past the 0.4 s quality delay, so the traces below read the shadows as they were.
+        yield return Wait(1f);
+        string text = F(
+            $"game Shadow Distance {was} to {pick}: base {based:0} m (want {want:0}), URP {urpGot:0} m (want {want:0}, cap raised to 200 m), back to {was}: URP {urp.shadowDistance:0} m"
+        );
+        PerfLog("shimmer " + text);
+        note(text);
+        if (!Mathf.Approximately(based, want))
+            Fail("the game's Shadow Distance did not move the cap's base: " + text);
+        else if (!Mathf.Approximately(urpGot, want))
+            Fail("URP did not follow the game's Shadow Distance: " + text);
+        else if (!Mathf.Approximately(urp.shadowDistance, urpBefore))
+            Fail($"URP's shadow distance did not come back to {urpBefore:0} m: " + text);
+    }
+
+    /// <summary>RenderDriver's private base for the shadow cap (the game's distance before the cap).</summary>
+    static float SavedShadowDistance() =>
+        HarmonyLib.AccessTools.FieldRefAccess<RenderDriver, float>("savedShadowDistance")(
+            HarmonyLib.AccessTools.StaticFieldRefAccess<RenderDriver, RenderDriver>("instance")
+        );
 
     /// <summary>Head yaw per read in degrees, the same for every variant.</summary>
     static readonly float[] ShimmerTremor =

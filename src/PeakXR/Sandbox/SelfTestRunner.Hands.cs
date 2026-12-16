@@ -64,6 +64,7 @@ internal sealed partial class SelfTestRunner
         // Restoring: vr.610 fills the pockets and vr.613 starts a friend feed, which go after each step.
         yield return Restoring("vr.610-pockets-full-grab", 40f, PocketsFullGrabStep());
         yield return Restoring("vr.613-friend-feed", 25f, FriendFeedStep());
+        yield return Restoring("vr.613b-friend-feed-left", 25f, FriendFeedLeftHandedStep());
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         // The controllers through the real sampler, driven from outside (#213); skips with no driver.
@@ -128,6 +129,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.588-pack-carried-panel", 150f, CarriedPanelStep());
         // Restoring: its #253 part turns Inventory.PackPanel off, which goes back after it.
         yield return Restoring("vr.589-pack-ground-panel", 160f, GroundPanelStep());
+        yield return Restoring("vr.589b-wheel-pack-far", 30f, WheelPackFarStep());
         yield return Restoring("vr.590-pack-panel-refusals", 260f, PanelRefusalsStep());
         yield return HandStep("vr.591-pack-swap", 50f, PackSwapStep());
         yield return HandStep("vr.594-pack-strap-hold", 120f, StrapHoldStep());
