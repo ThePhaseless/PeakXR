@@ -6752,17 +6752,20 @@ internal sealed partial class SelfTestRunner
         var dir = Flat(under);
         // Taken whenever the friend lies below, not only past the cone: a friend on the cone's own edge (0.86 m out,
         // 0.86 m wanted) got no step, and the turn to face them moved A's centre so the level look read 59 deg.
+        float room = 0f,
+            want = 0f;
+        var before = c.Center;
         if (-under.y > 0f)
         {
-            float room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
-            var edge =
-                c.Center + dir * Mathf.Clamp(LevelOf(under) - levelWant + KickEdgeSpare, 0f, room);
+            room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
+            want = Mathf.Clamp(LevelOf(under) - levelWant + KickEdgeSpare, 0f, Mathf.Max(0f, room));
+            var edge = c.Center + dir * want;
             yield return MpWalkBounded(() => edge, 0.05f, 2f);
         }
         under = host.Center - c.Center;
         Note(
             F(
-                $"A {EdgeAhead(c.Center, dir, ledgeStand.y):0.00} m from the lip's edge, the friend {LevelOf(under):0.00} m out and {-under.y:0.00} m under (wanted within {levelWant:0.00} m out)"
+                $"edge step {want:0.00} m of {room:0.00} m room, moved {FlatDistance(before, c.Center):0.00} m; A {EdgeAhead(c.Center, dir, ledgeStand.y):0.00} m from the lip's edge, the friend {LevelOf(under):0.00} m out and {-under.y:0.00} m under (wanted within {levelWant:0.00} m out)"
             )
         );
         Face(HostPart(host, BodypartType.Torso));
