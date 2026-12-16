@@ -408,13 +408,15 @@ public sealed class HandOver
     /// next to them would spend it (#147), unless the trigger says otherwise. A refusal spends nothing, so an item they
     /// cannot take is still refused there (#112: a Compass at a friend's mouth, the hand on the belt, and no cue at all).
     /// In a friend's zone (<paramref name="inFriendZone"/>) the hand-over wins: from their side their mouth can sit in your
-    /// slot's reach, and the rest there fed nothing and said nothing (#119, rig 2 at 1.10).</summary>
+    /// slot's reach, and the rest there fed nothing and said nothing (#119, rig 2 at 1.10). A pack's wheel slice that would
+    /// take it (<paramref name="packTakes"/>) still wins there: stashing into a pack at their side brings food past their face.</summary>
     public static bool YieldsToOwnSlot(
         bool usable,
         bool trigger,
         bool slotTakes,
-        bool inFriendZone
-    ) => usable && !trigger && slotTakes && !inFriendZone;
+        bool inFriendZone,
+        bool packTakes
+    ) => usable && !trigger && (packTakes || (slotTakes && !inFriendZone));
 
     public static bool Still(float levelSpeed) => levelSpeed < StillSpeed;
 

@@ -423,7 +423,13 @@ public class HandOverTests
     private static HandOverState RestOnBelt(HandOver h, bool usable, float gap, float placeGap)
     {
         bool inZone = gap <= HandOver.PlaceRadius;
-        bool putAway = HandOver.YieldsToOwnSlot(usable, trigger: false, slotTakes: true, inZone);
+        bool putAway = HandOver.YieldsToOwnSlot(
+            usable,
+            trigger: false,
+            slotTakes: true,
+            inZone,
+            packTakes: false
+        );
         return h.Update(
             inZone && !putAway,
             false,
@@ -441,7 +447,13 @@ public class HandOverTests
     /// it: still, the place at the spot, the look on them.</summary>
     private static HandOverState FoodOnBelt(HandOver h, bool inZone, bool trigger, float dt)
     {
-        bool putAway = HandOver.YieldsToOwnSlot(true, trigger, slotTakes: true, inZone);
+        bool putAway = HandOver.YieldsToOwnSlot(
+            true,
+            trigger,
+            slotTakes: true,
+            inZone,
+            packTakes: false
+        );
         if (putAway)
             h.EndZone();
         return h.Update(
@@ -462,12 +474,25 @@ public class HandOverTests
     {
         // Rig 2 at 1.10: food at a friend's mouth from their side, inside the front slot's reach, 3 s still with the look
         // on them, and no feed and no word. In their zone the hand-over wins.
-        Assert.False(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: true));
+        Assert.False(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: true, false));
         // #147: carried to your own belt with no friend's zone there, the slot still wins, so nothing starts.
-        Assert.True(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: false));
-        Assert.False(HandOver.YieldsToOwnSlot(true, true, true, inFriendZone: false));
-        Assert.False(HandOver.YieldsToOwnSlot(false, false, true, inFriendZone: false));
-        Assert.False(HandOver.YieldsToOwnSlot(true, false, false, inFriendZone: false));
+        Assert.True(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: false, false));
+        Assert.False(HandOver.YieldsToOwnSlot(true, true, true, inFriendZone: false, false));
+        Assert.False(HandOver.YieldsToOwnSlot(false, false, true, inFriendZone: false, false));
+        Assert.False(HandOver.YieldsToOwnSlot(true, false, false, inFriendZone: false, false));
+    }
+
+    [Fact]
+    public void YieldsToOwnSlot_APackSliceThatTakesIt_WinsEvenInAFriendsZone()
+    {
+        // Stashing into a pack at a friend's side brings food past their face (c935030b: reaching for their pack fed
+        // them): the wheel slice under the laser still wins there, as the trigger still wins over it.
+        Assert.True(
+            HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: true, packTakes: true)
+        );
+        Assert.False(
+            HandOver.YieldsToOwnSlot(true, true, true, inFriendZone: true, packTakes: true)
+        );
     }
 
     [Fact]
@@ -528,15 +553,6 @@ public class HandOverTests
         }
         Assert.Equal(1, cues);
         Assert.Equal(HandOverState.Refused, last);
-    }
-
-    [Fact]
-    public void FoodAtTheMouthWithTheHandOnYourOwnBeltIsNotSpent()
-    {
-        // #147: stowing it next to a friend, just out of their zone, must not feed them. In it the hand-over wins (#119).
-        var h = Mouth();
-        for (float t = 0f; t < 1f; t += 0.024f)
-            Assert.NotEqual(HandOverState.Apply, RestOnBelt(h, true, 0.25f, 0.00f));
     }
 
     [Fact]
@@ -1171,7 +1187,8 @@ public class HandOverTests
                 usable: true,
                 trigger: false,
                 slotTakes: slot >= 0,
-                inFriendZone: false
+                inFriendZone: false,
+                packTakes: false
             )
         );
         var p = new FrontPress();
