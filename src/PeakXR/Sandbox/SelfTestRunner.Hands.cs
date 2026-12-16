@@ -2633,32 +2633,19 @@ internal sealed partial class SelfTestRunner
         // How fast the item then slips against its hand: a joint closing a gap reads tens of m/s here (#230: the
         // RopeShooter at 127-473 about a hand at 40-177). The hand's own speed is no measure: catching up with a hand
         // change's item it read 6-10 m/s with the item carried rigidly (vr.393).
-        // A warp inside the watch moves the body and the item apart, each its own way (Character.cs:1954-1972), and the
-        // item read 2.02 and 3.16 m/s against the hand with no gap to close (vr.315, vr.215 in a full run, warped 0-1
-        // frame after the weld): the slip is then the warp's, not the weld's.
-        var c = Character.localCharacter;
-        bool warped = c != null && c.warping;
-        for (float until = Now + EquipWeldWatch; Now < until; )
-        {
-            yield return null;
-            warped |= c != null && c.warping;
-        }
+        yield return Wait(EquipWeldWatch);
         if (driver == null || driver.EquipWelds != welds || step != stepSerial)
             yield break;
         string kind = driver.EquipWeldPicked ? "hand change" : "equip";
-        string notJudged =
-            !judgeSlip ? " (logged, not judged: the step moves the hand inside the watch)"
-            : warped ? " (logged, not judged: the body warped inside the watch)"
-            : "";
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s{notJudged}"
+                $"[selftest] {name} {kind} weld moved the hand's body {driver.EquipWeldGap:0.000} m and turned it {driver.EquipWeldTurn:0.0} deg in one write; then the hand at most {driver.EquipWeldPeakHand:0.00} m/s, the item slipping against it at most {driver.EquipWeldPeakSlip:0.00} m/s{(judgeSlip ? "" : " (logged, not judged: the step moves the hand inside the watch)")}"
             )
         );
         // The move is logged, not judged: an equip's weld rides its gap and moves no hand (#393).
         if (
             driver.EquipWeldTurn > EquipWeldTurnMax
-            || (judgeSlip && !warped && driver.EquipWeldPeakSlip > EquipWeldSlipMax)
+            || (judgeSlip && driver.EquipWeldPeakSlip > EquipWeldSlipMax)
         )
             Fail(
                 F(
