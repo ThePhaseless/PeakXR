@@ -1838,13 +1838,18 @@ internal sealed partial class SelfTestRunner
         // The stand-off is from the kiosk's bounds, which its top overhangs: at hand height the face can sit 0.96 m
         // out (run 51, vr.116: 1.014 m from the eye). Step in until it is 0.5 m ahead, as a player does. The gap is
         // the eye's but the warp moves the body, and the view lands back on the body after it: run 17 (#114) stepped
-        // 0.13 m in and the eye ended 0.29 m from the face. So measure again and step once more, in or back out.
+        // 0.13 m in and the eye ended 0.29 m from the face. So measure again and step again, in or back out. Each step
+        // ends in a turn to the face, which can swing the eye about the body or be refused where the arms or the held
+        // item sweep the kiosk, so a step's landing is measured before the next: up to two corrections. With one, a
+        // fixed start ended 0.31 and 0.35 m from the face (int4d-097-k, g48-n110c); the trace logs every measure.
         float stepped = 0f;
-        for (int tries = 0; tries < 2; tries++)
+        var steps = new System.Text.StringBuilder();
+        for (int tries = 0; tries < 3; tries++)
         {
             var gap = touch - rig.Head.position;
             gap.y = 0f;
             float step = gap.magnitude - 0.5f;
+            steps.Append(F($" {gap.magnitude:0.00}"));
             if (tries == 0 && !fixedStart ? step <= 0.1f : Mathf.Abs(step) <= 0.1f)
                 break;
             // Not WarpTo: its ground ray starts 3 m up, which can be above the airport roof (as ToKiosk).
@@ -1864,9 +1869,16 @@ internal sealed partial class SelfTestRunner
             stepped += step;
         }
         float ended = FlatDistance(touch, rig.Head.position);
+        Plugin.Log.LogInfo(
+            F($"[selftest] kiosk stand: the eye from the face, m:{steps} then {ended:0.00}")
+        );
         if (fixedStart && Mathf.Abs(ended - 0.5f) > 0.15f)
         {
-            Fail(F($"staging: the eye stands {ended:0.00} m from the kiosk's face, not 0.5 m"));
+            Fail(
+                F(
+                    $"staging: the eye stands {ended:0.00} m from the kiosk's face, not 0.5 m (before each step:{steps})"
+                )
+            );
             yield break;
         }
         if (stepped != 0f)
