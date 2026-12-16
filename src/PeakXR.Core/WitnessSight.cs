@@ -48,6 +48,48 @@ public static class WitnessSight
         return gap < -2f * HeadRadius * Sliver;
     }
 
+    /// <summary>mp-check's witness line (#339): it fails a picture when a point of the friend's column comes nearer the
+    /// line from the camera to the face's ball than 0.38 m plus 0.266 m (the head at a 0.15 sliver) for each share of the
+    /// way, by more than 0.02 m.</summary>
+    const float CheckSliver = 0.15f;
+    const float CheckFails = -0.02f;
+
+    /// <summary>How far (m) beyond mp-check's limit the chooser keeps the friend: the manifest writes the camera, the face
+    /// and the friend's torso to the millimetre, which moves the line by less than this.</summary>
+    const float Rounding = 0.005f;
+
+    /// <summary>The least (m) by which a point of the column over <paramref name="torso"/> (it and four more, 0.15 m apart
+    /// upward) stands outside mp-check's limit about the line from <paramref name="eye"/> to <paramref name="face"/>, or
+    /// infinity when none lies between a tenth and 0.95 of the way.</summary>
+    public static float ColumnOff(Vector3 eye, Vector3 face, Vector3 torso)
+    {
+        var line = face - eye;
+        float len = line.LengthSquared();
+        if (len < 1e-6f)
+            return float.PositiveInfinity;
+        float least = float.PositiveInfinity;
+        for (int k = 0; k < 5; k++)
+        {
+            var p = torso + new Vector3(0f, 0.15f * k, 0f);
+            float u = Vector3.Dot(p - eye, line) / len;
+            if (u <= 0.1f || u >= 0.95f)
+                continue;
+            float off =
+                Vector3.Distance(p, eye + line * u)
+                - HeadRadius
+                - HeadRadius * (1f - 2f * CheckSliver) * u;
+            least = Math.Min(least, off);
+        }
+        return least;
+    }
+
+    /// <summary>True when mp-check would fail the view from <paramref name="eye"/> of the face over
+    /// <paramref name="headBone"/> with a friend's torso at <paramref name="torso"/>, read as mp-check reads it: the face's
+    /// ball straight over the head bone. The chooser writes these same points to the manifest and mp-check reads them
+    /// there, so both judge the friend's copy the picture shows.</summary>
+    public static bool ColumnCovers(Vector3 eye, Vector3 headBone, Vector3 torso) =>
+        ColumnOff(eye, headBone + new Vector3(0f, HeadOver, 0f), torso) < CheckFails + Rounding;
+
     /// <summary>True when a friend's head, shoulders and chest together hide more than <see cref="Sliver"/> of the face that
     /// <paramref name="eye"/> would see: points on the front of the head's ball about <paramref name="face"/>, which looks
     /// along <paramref name="look"/>, each hidden when its line from the eye meets the friend. False when the camera sees

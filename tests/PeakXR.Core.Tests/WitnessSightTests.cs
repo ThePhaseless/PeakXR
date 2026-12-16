@@ -117,6 +117,69 @@ public class WitnessSightTests
         );
     }
 
+    // b66's c1s round, ping-seen from the side: the camera from the manifest, A's head bone from its checkpoint and B's
+    // torso from B's own record, which mp-check held 0.08 m too near the line at the point 0.45 m over the torso.
+    static readonly Vector3 C1sEye = new(16.501f, 3.209f, -374.605f);
+    static readonly Vector3 C1sHead = new(16.4f, 3.175f, -373.005f);
+    static readonly Vector3 C1sTorso = new(15.927f, 3.016f, -373.425f);
+
+    [Fact]
+    public void TheColumn_IsMpChecksLine()
+    {
+        Assert.Equal(-0.082f, WitnessSight.ColumnOff(C1sEye, Ball(C1sHead), C1sTorso), 3);
+        // Straight ahead, the point level with the line halfway there: 0.38 m plus 0.266 m for half the way.
+        var face = new Vector3(0f, 0f, 2f);
+        Assert.Equal(
+            0.6f - 0.38f - 0.133f,
+            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 1f)),
+            3
+        );
+        // Every point beyond the face, or within the tenth of the way next to the camera, is outside the check.
+        Assert.Equal(
+            float.PositiveInfinity,
+            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 2.1f))
+        );
+        Assert.Equal(
+            float.PositiveInfinity,
+            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 0.1f))
+        );
+    }
+
+    [Fact]
+    public void ThePictureMpCheckFailed_IsNotClear() =>
+        Assert.True(WitnessSight.ColumnCovers(C1sEye, C1sHead, C1sTorso));
+
+    [Theory]
+    [InlineData(0.49f, true)] // 0.023 m inside: mp-check fails it
+    [InlineData(0.505f, false)] // 0.008 m inside: within the 0.02 m mp-check allows
+    public void TheChooser_RejectsWhatMpCheckFails(float beside, bool covers) =>
+        Assert.Equal(
+            covers,
+            WitnessSight.ColumnCovers(
+                Vector3.Zero,
+                new Vector3(0f, -WitnessSight.HeadOver, 2f),
+                new Vector3(beside, -0.3f, 1f)
+            )
+        );
+
+    [Fact]
+    public void BesideThatFriend_SomeHeadingIsClear()
+    {
+        // The camera's places about A's torso in the c1s picture, 0.25 m up: the five headings away from the friend stay
+        // free at both distances.
+        var torso = new Vector3(16.405f, 2.959f, -373.007f);
+        int clear = 0;
+        for (int h = 0; h < 8; h++)
+            foreach (float d in new[] { 2.4f, 1.6f })
+            {
+                float a = h * MathF.PI / 4f;
+                var eye = torso + new Vector3(MathF.Sin(a) * d, 0.25f, MathF.Cos(a) * d);
+                if (!WitnessSight.ColumnCovers(eye, C1sHead, C1sTorso))
+                    clear++;
+            }
+        Assert.Equal(10, clear);
+    }
+
     [Fact]
     public void AFriendSeenPastFromBelow_IsJudgedByTheHeads_NotTheirBones()
     {

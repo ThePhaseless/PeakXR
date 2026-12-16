@@ -898,30 +898,39 @@ def peers:
           elif ($l.lag // 0) > 0.5 then "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), weak: lag \($l.lag | r2) s"
           else "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), lag \($l.lag // 0 | r2) s" end)
      end),
-    # #339: a witness picture of A that its manifest calls clear, held against where B says it stood: the head or
-    # chest of B hides more than a sliver of the face when it comes nearer to the line from the camera to the middle of the
-    # head of A than 0.38 m plus 0.266 m for each share of the way it stands from the camera (WitnessSight.HeadCovers).
+    # #339: a witness picture of A that its manifest calls clear, held against where the copy of B on A stood when A
+    # took it (the friends of the manifest, the torso of each other player, and face, the head bone of A): the head or chest of
+    # B hides more than a sliver of the face when it comes nearer to the line from the camera to the middle of the head of
+    # A than 0.38 m plus 0.266 m for each share of the way it stands from the camera. The camera chooser of A holds its
+    # views to the same line from the same points (WitnessSight.ColumnCovers). A manifest without them (an older build) is
+    # held against where B says it stood, which measures how far the copy lags as well.
     ([$ashots[] | select(.tag == "checkpoint" and (.view == "side" or .view == "front") and .occluded == false) | . as $l
       | ($a | map(select(.name == $l.step)) | first) as $x | $bcp[$l.step] as $y
+      | ($l.friends != null) as $drawn
+      | (if $drawn then $l.friends else [$y.localPos] end) as $torsos
+      | ($l.face // $x.head) as $head
       # A lying down holds its face elsewhere than over its head bone.
-      # A skipped step may have had B on its way elsewhere (b66: its warp in vr.420).
-      | select($x.head != null and $y.localPos != null and $l.cam.pos != null and ($y.fullyPassedOut | not) and $x.status != "skip"
-          # B on the move was elsewhere 0.15 s before, when A took the picture (b66, vr.420: sliding off the head of A).
-          and ($y.localSpeed // 0) <= 0.5)
-      | [$x.head[0], $x.head[1] + 0.317, $x.head[2]] as $face
+      | select($head != null and $l.cam.pos != null and ($y.fullyPassedOut | not)
+          and ($drawn
+            # By the own record of B only: a skipped step may have had B on its way elsewhere (b66: its warp in vr.420), and B on
+            # the move was elsewhere 0.15 s before, when A took the picture (b66, vr.420: sliding off the head of A).
+            or ($y.localPos != null and $x.status != "skip" and ($y.localSpeed // 0) <= 0.5)))
+      | [$head[0], $head[1] + 0.317, $head[2]] as $face
       # From more than 110 degrees round, the picture shows no face to cover (b66: carry, with B on the back of A).
       | select($x.look == null or (($x.look[0] * 3.14159265 / 180) as $yaw
           | [$l.cam.pos[0] - $face[0], $l.cam.pos[2] - $face[2]] as $off
           | $off[0] * ($yaw | sin) + $off[1] * ($yaw | cos) > -0.35 * ($off | map(. * .) | add | sqrt)))
       | [range(0; 3) | $face[.] - $l.cam.pos[.]] as $line | ($line | map(. * .) | add) as $len
-      | ([range(0; 5) | . * 0.15 as $up | [$y.localPos[0], $y.localPos[1] + $up, $y.localPos[2]] as $p
+      | ([$torsos[] as $t | range(0; 5) | . * 0.15 as $up | [$t[0], $t[1] + $up, $t[2]] as $p
           | ([range(0; 3) | ($p[.] - $l.cam.pos[.]) * $line[.]] | add / $len) as $u | select($u > 0.1 and $u < 0.95)
           | dist($p; [range(0; 3) | $l.cam.pos[.] + $line[.] * $u]) - 0.38 - 0.266 * $u] | min) as $off
-      | {file: $l.file, off: $off}]) as $clear
+      | {file: $l.file, off: $off, drawn: $drawn}]) as $clear
     | ($clear | map(select(.off != null and .off < -0.02))) as $hidden
+    | ($clear | map(select(.drawn | not)) | length) as $byRecord
+    | (if $byRecord == 0 then "" else "; \($byRecord) of the \($clear | length) judged by where B says it stood (manifest without friends)" end) as $how
     | (if $clear == [] then "UNTESTED witness: A wrote no clear witness picture at a checkpoint B answered"
-       elif $hidden == [] then "PASS witness: B stands before the face of A in none of the \($clear | length) pictures called clear"
-       else "FAIL witness: called clear with B before the face of A: \($hidden | map("\(.file) (\(-.off | r2) m too near the line)") | join(", "))" end),
+       elif $hidden == [] then "PASS witness: B stands before the face of A in none of the \($clear | length) pictures called clear\($how)"
+       else "FAIL witness: called clear with B before the face of A: \($hidden | map("\(.file) (\(-.off | r2) m too near the line\(if .drawn then "" else ", by the record of B" end))") | join(", "))\($how)" end),
     ([$a[] | select(.status == "skip") | .name] as $sk
      | if $sk == [] then empty else "INFO \($sk | length) of \($a | length) checkpoints skipped: \($sk | join(", "))" end),
     (if $sum.saveSame == null then "FAIL B logged no quicksave fingerprints (observer without the progress guard?)"
