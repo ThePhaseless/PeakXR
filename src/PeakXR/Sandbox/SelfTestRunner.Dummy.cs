@@ -472,10 +472,11 @@ internal sealed partial class SelfTestRunner
             case MpRequest.StartClimb:
                 // Observer.cs:1239-1278: the face between the dummy and the player, then the game's climb-start RPC
                 // (CharacterClimbing.StartClimbRpc).
+                // The asked heading (the lip's inward one, vr.420) when given, else toward the player.
                 var to =
-                    Character.localCharacter != null
-                        ? Character.localCharacter.Center - d.Center
-                        : Vector3.zero;
+                    dir.sqrMagnitude > 1e-4f ? dir
+                    : Character.localCharacter != null ? Character.localCharacter.Center - d.Center
+                    : Vector3.zero;
                 to.y = 0f;
                 if (
                     to.sqrMagnitude < 1e-4f
