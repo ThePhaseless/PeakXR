@@ -2780,6 +2780,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.625's wall: longer than the lean's budget lasts against an arm (5 s).</summary>
     const float ArmWallSeconds = 8f;
 
+    /// <summary>vr.625's wall in the hold's cooldown after a shut gate: the cooldown (1 s) and as long again after it.</summary>
+    const float ArmWallShutSeconds = 2f;
+
     /// <summary>
     /// vr.625's second part (#378): a static wall <see cref="ArmWallAhead"/> m ahead of the body's eyes, and the empty hands go from
     /// hanging to 0.45 m ahead, past its face, in one frame, as a turn swings them into a counter. The arms press on it, and
@@ -2818,32 +2821,71 @@ internal sealed partial class SelfTestRunner
         wall.transform.localScale = new Vector3(3f, 3f, 0.3f);
         Physics.SyncTransforms();
         yield return Wait(1f);
-        var start = RigDriver.ViewRoot(c);
         float most = 0f,
-            push = 0f;
-        for (float until = Now + ArmWallSeconds; Now < until; )
+            push = 0f,
+            end = 0f;
+        int shut = 0;
+        IEnumerator Press(float seconds)
         {
-            SetHand(left, At(left, 0.45f, 0.35f));
-            if (both)
-                SetHand(!left, At(!left, 0.45f, 0.35f));
-            yield return null;
-            most = Mathf.Max(most, LevelOf(RigDriver.ViewRoot(c) - start));
-            push = Mathf.Max(push, driver.ArmsPush.magnitude);
+            var start = RigDriver.ViewRoot(c);
+            most = push = 0f;
+            for (float until = Now + seconds; Now < until; )
+            {
+                SetHand(left, At(left, 0.45f, 0.35f));
+                if (both)
+                    SetHand(!left, At(!left, 0.45f, 0.35f));
+                yield return null;
+                most = Mathf.Max(most, LevelOf(RigDriver.ViewRoot(c) - start));
+                push = Mathf.Max(push, driver.ArmsPush.magnitude);
+                if (driver.BodyHoldWhy == "cooldown")
+                    shut++;
+            }
+            end = LevelOf(RigDriver.ViewRoot(c) - start);
         }
-        float end = LevelOf(RigDriver.ViewRoot(c) - start);
+        yield return Press(ArmWallSeconds);
+        float wallMost = most,
+            wallEnd = end,
+            wallPush = push;
+
+        // Again in the window a hard landing leaves (#378): its shove marks an outside impulse, which shuts the hold's
+        // gate for OutsideShare.ImpulseSeconds, and the hold's 1 s cooldown follows. In the full run's red the stance was
+        // just recentred and the hands met the wall in that cooldown: the arms pushed the body back, the lean bent it to
+        // the head that stayed (14.7 deg), the arms kept pressing, and the body went 0.06 to 0.11 m off.
+        yield return MoveTrack(left, At(left, 0f, 0.85f), 0.4f);
+        if (both)
+            yield return MoveTrack(!left, At(!left, 0f, 0.85f), 0.4f);
+        yield return SettleRecenter(rig);
+        if (!stepOk)
+            yield break;
+        Locomotion.LocomotionInput.MarkOutside(contact: false);
+        yield return WaitFor(() => Locomotion.LocomotionInput.OutsideNow, 1f);
+        yield return WaitFor(() => !Locomotion.LocomotionInput.OutsideNow, 5f);
+        shut = 0;
+        yield return Press(ArmWallShutSeconds);
         UnityEngine.Object.Destroy(wall);
         yield return MoveTrack(left, At(left, 0f, 0.85f), 0.4f);
         if (both)
             yield return MoveTrack(!left, At(!left, 0f, 0.85f), 0.4f);
         string note = F(
-            $"{(both ? "both hands" : "one hand")} into a wall {ArmWallAhead:0.00} m ahead of the body's eyes for {ArmWallSeconds:0} s: the mass centre went {most:0.000} m off at most, {end:0.000} m at the end, the arms' push up to {push:0.0} m/s^2"
+            $"{(both ? "both hands" : "one hand")} into a wall {ArmWallAhead:0.00} m ahead of the body's eyes for {ArmWallSeconds:0} s: the mass centre went {wallMost:0.000} m off at most, {wallEnd:0.000} m at the end, the arms' push up to {wallPush:0.0} m/s^2; in the hold's cooldown after an outside mark ({shut} frames cooling) for {ArmWallShutSeconds:0} s: {most:0.000} m at most, {end:0.000} m at the end, push up to {push:0.0} m/s^2"
         );
-        if (push < ArmWallPushMin)
+        if (wallPush < ArmWallPushMin)
             Fail(
                 F($"no case, the arms pushed under {ArmWallPushMin:0} m/s^2 on the wall: ") + note
             );
-        else if (most > ArmWallMost)
+        else if (wallMost > ArmWallMost)
             Fail(F($"the arms pushed the standing body off (limit {ArmWallMost:0.00} m): ") + note);
+        else if (shut == 0 || push < ArmWallPushMin)
+            Fail(
+                "no case for the shut gate, no cooldown after the outside mark or the arms pushed too little: "
+                    + note
+            );
+        else if (most > ArmWallMost)
+            Fail(
+                F(
+                    $"the arms pushed the body off with the hold's gate shut (limit {ArmWallMost:0.00} m): "
+                ) + note
+            );
         else
             stepNote += "; " + note;
     }
