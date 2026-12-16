@@ -3364,6 +3364,9 @@ internal sealed partial class SelfTestRunner
             // the attach, so the spike put on it would have its blade in the wall (the move is refused), and so would
             // the spike turned to it: the old weld turned the hand by the whole mismatch in one write.
             float shooterNearer = 0f;
+            // The nearest offset that left the place open and the farthest the line check refused: the case lies between.
+            float openAt = float.NaN;
+            float lineAt = float.NaN;
             float shooterOff = float.NaN;
             for (int shooterTry = 0; ; shooterTry++)
             {
@@ -3426,10 +3429,19 @@ internal sealed partial class SelfTestRunner
                     && seen is ShooterCase.PlaceOpen or ShooterCase.LineRefused
                 )
                 {
-                    shooterNearer += seen == ShooterCase.PlaceOpen ? 0.1f : -0.1f;
+                    if (seen == ShooterCase.PlaceOpen)
+                        openAt = shooterNearer;
+                    else
+                        lineAt = shooterNearer;
+                    // The case's window can be under 0.1 m wide (open at 0.19 m past the face, the line refused at 0.29
+                    // m, b66 rc): once both sides are seen, the next give goes halfway between them.
+                    shooterNearer =
+                        float.IsNaN(openAt) || float.IsNaN(lineAt)
+                            ? shooterNearer + (seen == ShooterCase.PlaceOpen ? 0.1f : -0.1f)
+                            : (openAt + lineAt) * 0.5f;
                     Plugin.Log.LogInfo(
                         F(
-                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand {shooterOff:0.00} m off the wall face; given again with it {shooterNearer:+0.0;-0.0} m toward the wall"
+                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand {shooterOff:0.00} m off the wall face; given again with it {shooterNearer:+0.00;-0.00} m toward the wall"
                         )
                     );
                     yield return ReleaseHeld();
@@ -3513,9 +3525,9 @@ internal sealed partial class SelfTestRunner
         PlaceOpen,
     }
 
-    /// <summary>Tries vr.393 gives the RopeShooter to come to its case, the right hand 0.1 m nearer the wall or farther
-    /// each time.</summary>
-    const int ShooterTries = 3;
+    /// <summary>Tries vr.393 gives the RopeShooter to come to its case: the right hand 0.1 m nearer the wall or farther
+    /// each time, then halfway between the last open place and the last line refusal.</summary>
+    const int ShooterTries = 4;
 
     /// <summary>vr.393's RopeShooter case: its give is a hand change whose move onto the right hand's body the place check
     /// refuses (<see cref="AvatarPoseDriver.EquipWeldPlaceRefused"/>), since that place lies in the wall. A pick put there
