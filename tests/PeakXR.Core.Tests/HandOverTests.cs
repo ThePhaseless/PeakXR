@@ -1128,4 +1128,18 @@ public class HandOverTests
         Assert.False(p.Update(true, true));
         Assert.False(p.OwnsTrigger);
     }
+
+    [Theory]
+    [InlineData(true, 0.47f, 0.33f, 0.33f)]
+    [InlineData(true, 0.40f, 0.44f, 0.40f)]
+    [InlineData(false, 0.47f, 0.33f, 0.47f)]
+    public void JustShortOfTheMouthAFriendsBodyHoldingTheItemOffCountsAtItsPlace(
+        bool kept,
+        float itemGap,
+        float placeGap,
+        float nearGap
+    ) =>
+        // #112, fin2-dmy-097: the host's head kept a Compass 0.47 m off with its place 0.33 m from the mouth, past the
+        // near band's 0.45 m, and nothing was said; at the mouth the same keep counts (HeldOffAtSpot).
+        Assert.Equal(nearGap, HandOver.NearGap(kept, itemGap, placeGap));
 }
