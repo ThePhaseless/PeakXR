@@ -459,8 +459,6 @@ internal sealed partial class SelfTestRunner
             yield return WarpStand(c, start);
         EmptyHotbar(c);
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
-        // Its weld's slip is read before the unequip below takes the item off the hand.
-        yield return Wait(EquipWeldSettle);
         var slot = c.refs.items.currentSelectedSlot;
         if (!stepOk || slot.IsNone)
             notes.Add("vr.315-equip-once: skipped, no apple in a hotbar slot");
