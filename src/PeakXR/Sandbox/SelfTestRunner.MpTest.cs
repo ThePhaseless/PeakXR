@@ -7043,15 +7043,11 @@ internal sealed partial class SelfTestRunner
             );
     }
 
-    /// <summary>How far (m, level) off the torso-hip line A's centre is put beside the body: the eye, 0.25 m ahead of
-    /// it once facing the body, ends about 0.3 m off the line.</summary>
-    const float BesideBodyOff = 0.55f;
-
     /// <summary>How near (m, level) the eye may stand to the lying body's torso or hip in <see cref="BesideBody"/>.</summary>
     const float BesideBodyClear = 0.3f;
 
     /// <summary>A lying body stretches out from its centre, and walking at its middle runs into the body itself (MP run 23:
-    /// the steps in stalled and the hip lay 0.77 m out). Stands beside it instead: warped <see cref="BesideBodyOff"/> off the torso-hip line on A's
+    /// the steps in stalled and the hip lay 0.77 m out). Stands beside it instead: 0.4 m off the torso-hip line on A's
     /// side, facing the body, so a squat reaches both. Up to three tries, each bounded; <paramref name="steps"/> gets how
     /// many were taken.</summary>
     IEnumerator BesideBody(Character host, Action<int> steps)
@@ -7083,31 +7079,12 @@ internal sealed partial class SelfTestRunner
                     : Flat(c.Center - mid);
             if (Vector3.Dot(side, c.Center - mid) < 0f)
                 side = -side;
-            var spot = mid + side * BesideBodyOff;
+            var spot = mid + side * 0.4f;
             taken++;
-            // A warp, not a walk: walks by a lying body stalled or swung A round its eyes, 0.25 m ahead of its centre (a
-            // 3 m detour three times over left the eye 0.7-0.8 m off; straight walks ended 0.3-0.4 m short with the eye
-            // 0.11-0.77 m off; dummy runs at 1.10). The centre goes over the ground beside the body, facing it after.
+            // A straight walk: the spot is within a step or two, and a 3 m detour round the body (MpWalkAround) carried A
+            // away from it, at 2.3 m/s three times over, and left the eye 0.7-0.8 m off (dummy run at 1.10).
             var from = c.Center;
-            if (
-                Physics.Raycast(
-                    spot + Vector3.up * 1.5f,
-                    Vector3.down,
-                    out var ground,
-                    3f,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-            )
-            {
-                yield return MpWarp(
-                    c,
-                    CentreOver(c, ground.point + Vector3.up * 0.1f),
-                    "beside the lying host"
-                );
-                if (!stepOk || stepSkip != null)
-                    yield break;
-            }
+            yield return MpWalkBounded(() => spot, 0.15f, 4f);
             Face(mid);
             yield return Wait(0.3f);
             Plugin.Log.LogInfo(
