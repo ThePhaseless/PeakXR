@@ -1195,8 +1195,12 @@ internal sealed partial class SelfTestRunner
                 fails
             );
         // Leaning forward with the hands at the sides: 0.3 m behind the head and out of view, yet not behind the
-        // back, so not shifted (BehindBack.Depth, #199).
-        if (name.StartsWith("sides-lean.", System.StringComparison.Ordinal))
+        // back, so not shifted (BehindBack.Depth, #199). The T-pose a little back: out past the shoulder, so not
+        // shifted either (BehindBack.Aside, #381; without it 0.25 m at weight 0.74 in the Core replay).
+        if (
+            name.StartsWith("sides-lean.", System.StringComparison.Ordinal)
+            || name.StartsWith("t-pose.", System.StringComparison.Ordinal)
+        )
             ArmClause(
                 id,
                 name + ".no-back-shift",

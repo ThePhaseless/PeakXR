@@ -2,6 +2,7 @@ using System.Collections;
 using PeakXR.Core;
 using PeakXR.UI.HandWidgets;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
@@ -100,6 +101,36 @@ internal sealed partial class SelfTestRunner
                 $"feed row {off:0.00} m from the {(left ? "left" : "right")} hand, {facing:0} deg off the eye line"
             )
         );
+    }
+
+    /// <summary>
+    /// vr.613b (#402 F49): vr.613 for a left-handed player (<c>Input.DominantHand</c> Left, back after the step, a
+    /// timeout too): the default <c>FeedPlacement.OffHand</c> resolves to the right hand
+    /// (<c>VRInput.OffHandLeft</c> false, or the step fails), and the feed row sits within 0.3 m of that hand. Red when
+    /// OffHand is read as a fixed left hand. Skipped when <c>UI.Hand.FriendFeed</c> is not OffHand.
+    /// </summary>
+    IEnumerator FriendFeedLeftHandedStep()
+    {
+        var dominant = XRInputFeature.DominantHand;
+        var cfg = HandWidgetsFeature.Settings;
+        if (dominant == null || cfg == null || cfg.Feed.Value != FeedPlacement.OffHand)
+        {
+            stepSkip =
+                dominant == null ? "xr.input not installed"
+                : cfg == null ? "ui.hand not installed"
+                : "UI.Hand.FriendFeed is not OffHand";
+            yield break;
+        }
+        string was = dominant.Value;
+        OnRestore(() => dominant.Value = was);
+        dominant.Value = "Left";
+        yield return Wait(0.2f);
+        if (VRInput.OffHandLeft)
+        {
+            Fail("the off hand of a left-handed player resolved to the left hand");
+            yield break;
+        }
+        yield return FriendFeedStep();
     }
 
     /// <summary>Active feed rows under the game's container.</summary>

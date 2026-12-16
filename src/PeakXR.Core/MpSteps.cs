@@ -59,6 +59,7 @@ public static class MpSteps
         "pack",
         "vr.330-pack-stash",
         "vr.434-point-friend-pack",
+        "carry-pack",
         "vr.592-mp-pack-carry",
         "vr.593-mp-pack-two-held",
         "vr.317b-mp-jetpack-held",

@@ -234,7 +234,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return VRStep("vr.02c-title-drawn", 65f, TitleDrawnCheck());
         yield return VRStep("vr.134-title-credits", 45f, TitleCreditsCheck());
         yield return VRStep("vr.137-beam-on-panel", 45f, BeamOnPanelCheck());
-        yield return VRStep("vr.138-title-touch", 75f, TitleTouchCheck());
+        // vr.138's poke-wait clause sets EnteringRoom; a timed-out step skips its finally.
+        bool entering = Peak.Network.NetworkingUtilities.EnteringRoom;
+        yield return VRStep("vr.138-title-touch", 90f, TitleTouchCheck());
+        Peak.Network.NetworkingUtilities.EnteringRoom = entering;
         yield return VRStep("vr.341-title-recenter", 45f, TitleRuntimeRecenterCheck());
         yield return VRStep("vr.342-title-step-away", 60f, TitleStepAwayCheck());
         yield return VRStep("vr.343-title-floor", 45f, TitleFloorCheck());
@@ -277,6 +280,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.222-menu-backplate", 30f, BackplateCheck());
             ClosePause();
+            yield return VRStep("vr.222b-menu-far-scale", 20f, MenuFarScaleStep());
+            ClosePause();
             yield return VRStep("vr.651-restart-note", 70f, RestartNoteStep());
             ClosePause();
             yield return VRStep("vr.266-menu-plate-masks", 30f, PlateMaskCheck());
@@ -287,6 +292,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             // Its shots hold the hands aside (HandsAside), also on a failed or timed-out step.
             if (VRRun)
                 EndHands();
+            ClosePause();
+            yield return VRStep("vr.223b-vr-tab-column-pages", 40f, VRTabColumnPagesStep());
             ClosePause();
             yield return VRStep("vr.176-slider-decimals", 30f, SliderDecimalsCheck());
             ClosePause();

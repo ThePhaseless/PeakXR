@@ -98,7 +98,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.239-seated-floor-reach", Budget(10f), SeatedReachStep());
         yield return Restoring("vr.616-world-scale-auto", Budget(25f), ScaleAutoStep());
         yield return Restoring("vr.219-spectate-comfort", Budget(18f), SpectateComfortStep());
-        yield return Restoring("vr.156-head-near-wall", Budget(5f), HeadNearWallStep());
+        yield return Restoring("vr.156-head-near-wall", Budget(9f), HeadNearWallStep());
         yield return Restoring("vr.211-shiver", Budget(10f), ShiverStep());
         yield return Restoring("vr.151-wind-pressure", Budget(4f), WindPressureStep());
         yield return Restoring("vr.567-wind-vignette", Budget(16f), WindVignetteStep());
@@ -1537,7 +1537,10 @@ internal sealed partial class SelfTestRunner
         int tickCount = BodyFeedback.WallTicks - ticks;
         if (stepOk && tickCount != 1)
             Fail($"{tickCount} near-wall ticks in one lean: {cueNote}");
-        string note = $"head {near:0.00} m from the wall (from {gap:0.00}), black {black}";
+        string cueAssets = null;
+        yield return WallCueKeepsAssets(wall, text => cueAssets = text);
+        string note =
+            $"head {near:0.00} m from the wall (from {gap:0.00}), black {black}; {cueAssets}";
         ScriptHead(head, rot);
         yield return Wait(0.5f);
         ReleaseHead();
@@ -1546,6 +1549,71 @@ internal sealed partial class SelfTestRunner
             stepNote = note + ": " + cueNote;
         else
             Note(note);
+    }
+
+    /// <summary>
+    /// vr.156, #404 F44: a scene load destroys the wall cue's ring with its camera, and the next cue builds a new ring
+    /// on the material and meshes it kept (WallCue.Build), not on new ones each load. The wall is slid 0.25 m back
+    /// over the leaned head, so the line from the body to the head crosses it and the view goes black under the cue;
+    /// the ring is then destroyed as a load does (simulated: no scene loads here) and the rebuilt one must use the
+    /// same material and meshes, by instance ID.
+    /// </summary>
+    IEnumerator WallCueKeepsAssets(GameObject wall, Action<string> note)
+    {
+        // Queries still see the wall (CheckHeadInWall's Linecast); the body must not be shoved by it.
+        var wallCollider = wall.GetComponent<Collider>();
+        foreach (var part in Character.localCharacter.GetComponentsInChildren<Collider>())
+            Physics.IgnoreCollision(wallCollider, part);
+        wall.transform.position -= wall.transform.forward * 0.25f;
+        Physics.SyncTransforms();
+        var rig = VRRig.Instance;
+        // Where WallCue.Show parents the ring: the camera the view renders from, else the head.
+        GameObject Ring()
+        {
+            var parent = rig.HeadCamera != null ? rig.HeadCamera.transform : rig.Head;
+            var ring = parent != null ? parent.Find("PeakXR.WallCue") : null;
+            return ring != null ? ring.gameObject : null;
+        }
+        yield return WaitFor(() => WallCue.Showing && Ring() != null, 2f);
+        var first = Ring();
+        if (!WallCue.Showing || first == null)
+        {
+            Fail("the wall cue never showed with the head in the wall");
+            note("wall cue never shown");
+            yield break;
+        }
+        string before = CueAssetIds(first);
+        UnityEngine.Object.Destroy(first);
+        GameObject again = null;
+        yield return WaitFor(
+            () =>
+            {
+                again = Ring();
+                return again != null && again != first && WallCue.Showing;
+            },
+            1f
+        );
+        if (again == null || again == first)
+        {
+            Fail("the wall cue did not come back after its ring was destroyed");
+            note($"wall cue {before}, not rebuilt");
+            yield break;
+        }
+        string after = CueAssetIds(again);
+        note($"wall cue {before}, rebuilt {after}");
+        if (after != before)
+            Fail($"the rebuilt wall cue made new assets: {before}, then {after}");
+    }
+
+    /// <summary>The ring's material and mesh and its arrow's mesh, by instance ID (shared: <c>.material</c> would
+    /// clone).</summary>
+    static string CueAssetIds(GameObject ring)
+    {
+        var arrow = ring.transform.Find("PeakXR.WallCueArrow");
+        var ringMesh = ring.GetComponent<MeshFilter>().sharedMesh;
+        var material = ring.GetComponent<MeshRenderer>().sharedMaterial;
+        var arrowMesh = arrow != null ? arrow.GetComponent<MeshFilter>().sharedMesh : null;
+        return $"material {(material != null ? material.GetInstanceID() : 0)}, ring mesh {(ringMesh != null ? ringMesh.GetInstanceID() : 0)}, arrow mesh {(arrowMesh != null ? arrowMesh.GetInstanceID() : 0)}";
     }
 
     /// <summary>vr.211: cold no longer rumbles (R1): Cold on the bar sends no Environment pulse to either hand
@@ -2695,12 +2763,17 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.625's wall: the near face this far ahead of the body's eyes (world m), not the head's: the arms press
-    /// from the body, and with the head 0.023 m ahead of it a wall 0.2 m off the head was out of their reach. Under 0.22 m
-    /// every saved launch was pushed off.</summary>
-    const float ArmWallAhead = 0.19f;
+    /// from the body, and with the head 0.023 m ahead of it a wall 0.2 m off the head was out of their reach. At 0.20 m
+    /// an unfixed build's arms pushed nothing (no case) and its body held; 0.165 m gave 8.8 m/s^2, inside the kiosk's
+    /// 8-23 that threw the body (#378).</summary>
+    const float ArmWallAhead = 0.165f;
+
+    /// <summary>vr.625's wall: the least arms' push (m/s^2) that makes a case. Under it the arms barely reach the wall
+    /// and an unfixed build's body held too (0.031 m), so the clause told no build apart (#378).</summary>
+    const float ArmWallPushMin = 5f;
 
     /// <summary>vr.625's wall: the most the mass centre goes off in <see cref="ArmWallSeconds"/> (m, level): a held body went
-    /// 0.02 m at most, a pushed one 0.14 to 0.27 m (#378).</summary>
+    /// 0.01 to 0.03 m (0.029 m at a 10.4 m/s^2 push), a pushed one 0.14 to 0.27 m (#378).</summary>
     const float ArmWallMost = 0.05f;
 
     /// <summary>vr.625's wall: longer than the lean's budget lasts against an arm (5 s).</summary>
@@ -2756,8 +2829,10 @@ internal sealed partial class SelfTestRunner
         string note = F(
             $"{(both ? "both hands" : "one hand")} into a wall {ArmWallAhead:0.00} m ahead of the body's eyes for {ArmWallSeconds:0} s: the mass centre went {most:0.000} m off at most, {end:0.000} m at the end, the arms' push up to {push:0.0} m/s^2"
         );
-        if (push < 0.3f)
-            Fail("no case, the wall pushed no arm: " + note);
+        if (push < ArmWallPushMin)
+            Fail(
+                F($"no case, the arms pushed under {ArmWallPushMin:0} m/s^2 on the wall: ") + note
+            );
         else if (most > ArmWallMost)
             Fail(F($"the arms pushed the standing body off (limit {ArmWallMost:0.00} m): ") + note);
         else

@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Peak.Network;
 using PeakXR.Core;
+using PeakXR.UI.Affordances;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using Photon.Pun;
@@ -354,6 +356,8 @@ internal sealed partial class SelfTestRunner
                 else
                     notes.Add($"{hand} poke: one click, credits {(before ? "off" : "on")}");
             }
+            if (stepOk)
+                yield return PokeWhileEntering(handler, notes);
         }
         finally
         {
@@ -370,6 +374,119 @@ internal sealed partial class SelfTestRunner
                 2f,
                 "the title menu stayed at hand after UI.TitleReach went back"
             );
+    }
+
+    /// <summary>
+    /// vr.138 (#402 F51): with a room being entered (<c>NetworkingUtilities.EnteringRoom</c>, back after), a fingertip
+    /// poke on the title's SETTINGS, with each hand, does nothing (A/MainMenuMainPage.cs:217-223, the page stays) and
+    /// gets the wait cue (<c>MenuWait.Refuse</c>): NotNow on the poking hand, ring, sound and pulse
+    /// (<see cref="ExpectCue(bool, DenyReason, float, bool, float, bool)"/>), and SETTINGS itself tinted at least half
+    /// way to its red (<c>DenyTintMath.Flat</c>, read off its target graphic). Red when the cue goes to the laser's
+    /// last pressing hand or tints the laser's control (MenuWait before F51): one of the two hands is not the laser's.
+    /// </summary>
+    IEnumerator PokeWhileEntering(MainMenuPageHandler handler, List<string> notes)
+    {
+        var main = FindAnyObjectByType<MainMenuMainPage>();
+        var settings =
+            main != null
+                ? Framework.GameMember.Field<MainMenuMainPage, Button>("m_settingsButton")(main)
+                : null;
+        var graphic = settings != null ? settings.targetGraphic : null;
+        if (graphic == null || !settings.gameObject.activeInHierarchy)
+        {
+            Fail("no SETTINGS button on the title to poke while a room is entered");
+            yield break;
+        }
+        var page = handler.currentPage;
+        bool entering = NetworkingUtilities.EnteringRoom;
+        try
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                string hand = left ? "left" : "right";
+                BeginHands();
+                yield return Wait(0.3f);
+                // The right poke's red holds about 1.2 s: read the base only once it has gone.
+                yield return Until(
+                    () => !DenyTint.Active,
+                    DenyFade.Duration + 0.5f,
+                    $"setup: an earlier refusal still tinted something before the {hand} poke"
+                );
+                if (!stepOk)
+                    yield break;
+                var baseColor = graphic.color;
+                var b = new System.Numerics.Vector4(
+                    baseColor.r,
+                    baseColor.g,
+                    baseColor.b,
+                    baseColor.a
+                );
+                var red = DenyTintMath.Flat(b, 1f);
+                float span = System.Numerics.Vector4.Distance(b, red);
+                if (span <= 1e-3f)
+                {
+                    Fail(
+                        $"setup: SETTINGS before the {hand} poke is already its red ({baseColor}), so its tint cannot be judged"
+                    );
+                    yield break;
+                }
+                float reddest = 0f;
+                bool sampling = true;
+                IEnumerator Sample()
+                {
+                    while (sampling)
+                    {
+                        var c = graphic.color;
+                        var now = new System.Numerics.Vector4(c.r, c.g, c.b, c.a);
+                        reddest = Mathf.Max(
+                            reddest,
+                            1f - (System.Numerics.Vector4.Distance(now, red) / span)
+                        );
+                        yield return null;
+                    }
+                }
+                Affordance.ResetGate();
+                NetworkingUtilities.EnteringRoom = true;
+                float since = CueMark();
+                var sampler = StartCoroutine(Sample());
+                yield return PokeFace(left, (RectTransform)settings.transform, "SETTINGS");
+                yield return Wait(0.6f);
+                sampling = false;
+                StopCoroutine(sampler);
+                // The fingertip off SETTINGS before the room wait ends, so no later poke opens the page.
+                BeginHands();
+                yield return null;
+                NetworkingUtilities.EnteringRoom = entering;
+                if (!stepOk)
+                    yield break;
+                if (handler.currentPage != page)
+                {
+                    Fail(
+                        $"the {hand} poke on SETTINGS left the title page while a room was entered"
+                    );
+                    yield break;
+                }
+                yield return ExpectCue(left, DenyReason.NotNow, since, true);
+                if (!stepOk)
+                    yield break;
+                if (reddest < 0.5f)
+                {
+                    Fail(
+                        F(
+                            $"the {hand} poke on SETTINGS while a room was entered cued the hand but tinted SETTINGS only {reddest:0.00} of the way to red"
+                        )
+                    );
+                    yield break;
+                }
+                notes.Add(
+                    F($"{hand} poke while entering a room: {cueNote}, SETTINGS {reddest:0.00} red")
+                );
+            }
+        }
+        finally
+        {
+            NetworkingUtilities.EnteringRoom = entering;
+        }
     }
 
     /// <summary>vr.138: every labelled, interactable button on the title's page within the touch reach (+0.25 m, as

@@ -51,6 +51,11 @@ internal static class HandBook
     /// renderer (and are reused at the next open), and are freed once their renderer is destroyed.</summary>
     private static readonly List<(Renderer, Material)> pageInstances = new();
 
+    /// <summary>Self-test reads (vr.587, #396): the depth copies' materials and the material instances still held.</summary>
+    internal static int PageDepthMaterialCount => pageDepthMaterials.Count;
+
+    internal static int PageInstanceCount => pageInstances.Count;
+
     /// <summary>The last render queue URP draws with the opaques.</summary>
     private const int LastOpaque = 2500;
 

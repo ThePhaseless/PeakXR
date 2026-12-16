@@ -29,7 +29,26 @@ internal static class StatusOverlays
     private static readonly HashSet<Transform> gated = new();
 
     /// <summary>Drops the quads that died with the last scene; on each scene load.</summary>
-    public static void ForgetDead() => gated.RemoveWhere(static quad => quad == null);
+    public static void ForgetDead() =>
+        LastForgotten = gated.RemoveWhere(static quad => quad == null);
+
+    /// <summary>Self-test reads (vr.480, #397): the quads gated now, how many of them are destroyed, and how many
+    /// the last scene load forgot (0 also when none died, so a 0 there proves nothing).</summary>
+    internal static int Gated => gated.Count;
+
+    internal static int DeadGated
+    {
+        get
+        {
+            int dead = 0;
+            foreach (var quad in gated)
+                if (quad == null)
+                    dead++;
+            return dead;
+        }
+    }
+
+    internal static int LastForgotten { get; private set; }
 
     private static int placedFrame = -1;
 

@@ -490,10 +490,15 @@ internal sealed partial class SelfTestRunner
 
     static readonly Vector3[] cardCorners = new Vector3[4];
 
-    /// <summary>Why the arms as drawn hide part of the card from an eye (the worse of the two), or null: at most the
-    /// 0.01 <see cref="MasterGuidebookCoverVisible"/> leaves, with no rim allowed, since START ends 9 mm short of the
-    /// card's edge. <see cref="PageViewJudge"/>'s capsules are half as thick as the drawn wrist and passed a glove over
-    /// half of START (#360).</summary>
+    /// <summary>The most card samples the drawn arms may hide from the worse eye: a left glove hid 2 to 6 of 525 at
+    /// world scale 1.10 with the right hand's gap, one launch in five past the old 1% (#360); the right hand hides
+    /// none.</summary>
+    const int MaxCardHidden = 2;
+
+    /// <summary>Why the arms as drawn hide part of the card from an eye (the worse of the two), or null: at most
+    /// <see cref="MaxCardHidden"/> samples, with no rim allowed, since START ends 9 mm short of the card's edge.
+    /// <see cref="PageViewJudge"/>'s capsules are half as thick as the drawn wrist and passed a glove over half of
+    /// START (#360).</summary>
     static string CardHidden(string where, out string note)
     {
         note = "";
@@ -512,9 +517,11 @@ internal sealed partial class SelfTestRunner
             $"; as drawn, the arms ({arms.Length / 3} triangles) hide {worst} of {samples} card samples from the worse eye at {where}"
         );
         Plugin.Log.LogInfo("[selftest] card-view" + note);
-        return visible >= MasterGuidebookCoverVisible
+        return worst <= MaxCardHidden
             ? null
-            : F($"the drawn glove or sleeve hides part of the card, {visible:0.00} visible") + note;
+            : F(
+                $"the drawn glove or sleeve hides part of the card, {visible:0.000} visible (at most {MaxCardHidden} samples hidden)"
+            ) + note;
     }
 
     /// <summary>The card in <see cref="cardCorners"/> lies between the eye and <paramref name="point"/>, more than

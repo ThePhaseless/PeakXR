@@ -244,7 +244,7 @@ public class BoardingCardTests
     }
 
     /// <summary>The pass's body text, posed through the real edge hold, in degrees from the eye.</summary>
-    static float BodyDegrees(float width)
+    static float BodyDegrees(float width, bool left = false)
     {
         var eye = Vector3.Zero;
         var hand = new Vector3(0f, -0.35f, 0.35f);
@@ -257,23 +257,30 @@ public class BoardingCardTests
             hand,
             eye,
             new Vector3(0f, 0f, 1f),
-            false,
+            left,
             BookHold.Edge,
             half,
             0f,
             out var pos,
             out _,
             out float scale,
-            edgeGap: BoardingCard.EdgeGap,
+            edgeGap: BoardingCard.EdgeGapFor(left),
             wrist: 0f
         );
         float em = BoardingCard.BodyEmUnits * width * scale / BoardingCard.PassUnitsWide;
         return ReadableText.Degrees(em, Vector3.Distance(pos, eye));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DefaultWidth_BodyTextMeetsTheMenuFloorAtArmsLength(bool left) =>
+        Assert.True(BodyDegrees(BoardingCard.DefaultWidth, left) >= ReadableText.MinMenuDegrees);
+
+    /// <summary>The left hand holds the card further off its edge than the right (#360).</summary>
     [Fact]
-    public void DefaultWidth_BodyTextMeetsTheMenuFloorAtArmsLength() =>
-        Assert.True(BodyDegrees(BoardingCard.DefaultWidth) >= ReadableText.MinMenuDegrees);
+    public void TheLeftHandKeepsTheWiderGap() =>
+        Assert.True(BoardingCard.EdgeGapFor(true) > BoardingCard.EdgeGapFor(false));
 
     /// <summary>Why the card is not ticket-sized: at 0.25 m the body text drops under the menu floor.</summary>
     [Fact]
@@ -291,7 +298,7 @@ public class BoardingCardTests
     public void AtTheReadPoseTheDrawnForearmHidesNoneOfTheCard(bool left, float worldScale)
     {
         float rig = WorldScale.RigScale(worldScale);
-        Assert.Equal(0, HiddenByForearm(left, rig, BoardingCard.EdgeGap / rig));
+        Assert.Equal(0, HiddenByForearm(left, rig, BoardingCard.EdgeGapFor(left) / rig));
         Assert.True(HiddenByForearm(left, rig, BookPose.OpenEdgeGap) > 10);
     }
 

@@ -430,6 +430,17 @@ internal sealed partial class SelfTestRunner
                 SaveFlash($"vr-480-p4-{label}");
         }
 
+        // #397: no gated quad may outlive its scene (StatusOverlays.ForgetDead on each load). The airport's quads die
+        // with it at the beach load, so a ForgetDead that forgets nothing leaves them here.
+        int dead = StatusOverlays.DeadGated;
+        notes.Add(
+            F(
+                $"status quads gated {StatusOverlays.Gated}, {dead} of them destroyed; the last scene load forgot {StatusOverlays.LastForgotten}{(StatusOverlays.LastForgotten == 0 ? " (none died there: the dead-quad clause proved nothing)" : "")}"
+            )
+        );
+        if (dead > 0)
+            fails.Add(F($"{dead} destroyed status quads still gated after the scene load (#397)"));
+
         stepNote = string.Join("; ", notes);
         if (fails.Count > 0)
             Fail(string.Join("; ", fails));
