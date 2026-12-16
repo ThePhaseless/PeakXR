@@ -1026,11 +1026,15 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         Forward
     );
 
-    /// <summary>Round the arm's line from straight under it, an elbow about level with the arm: what the wrist may take of
-    /// it where <see cref="MaxAsideHang"/> would bend it past any wrist. 90 until a folded arm's elbow rose for the wrist
-    /// (<see cref="ArmSwivel.AsideReach"/>): thumb up at (0.6, -0.2, -0.15), 0.70 of the arm out at 1.10, it hangs 99 with
-    /// the wrist at 84 (87 and 91 before) and the elbow 0.04 m under the hand; an elbow over the arm reads 128-149.</summary>
-    const float LevelWithTheArm = 100f;
+    /// <summary>Round the arm's line from straight under it, an elbow no higher than the arm: what the wrist may take of it
+    /// where <see cref="MaxAsideHang"/> would bend it past any wrist.</summary>
+    const float LevelWithTheArm = 90f;
+
+    /// <summary><see cref="LevelWithTheArm"/> for an arm folded under <see cref="ArmSwivel.OpenReach"/>, whose elbow rises
+    /// for the wrist (<see cref="ArmSwivel.AsideReach"/>): thumb up at (0.6, -0.2, -0.15), 0.70 of the arm out at 1.10, it
+    /// hangs 99 with the wrist at 84 (87 and 91 before) and the elbow 0.04 m under the hand. At 1.10 no swivel of the
+    /// catalog's t-pose keeps both 90 and a 95 degree wrist (95 needs 90.5); an elbow over the arm reads 128-149.</summary>
+    const float FoldedLevelWithTheArm = 100f;
 
     /// <summary>Not only out-side's own spot: hands held out anywhere around it, palm down, thumb up or palm up, keep their
     /// elbows off the top of the arm, and but for a thumb-up hand at 5 spots in 288 the same ones from below and from
@@ -1055,8 +1059,12 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             float hang = Hang(below, false);
             worst = MathF.Max(worst, MathF.Abs(hang));
             wrist = MathF.Max(wrist, below.WristSwing);
+            float level =
+                Vector3.Distance(below.Shoulder, below.Hand) < ArmSwivel.OpenReach * Scout.Arm
+                    ? FoldedLevelWithTheArm
+                    : LevelWithTheArm;
             Assert.True(
-                MathF.Abs(hang) <= LevelWithTheArm,
+                MathF.Abs(hang) <= level,
                 $"{at}: the elbow hangs {hang:0} deg off straight under"
             );
             float split = Deg(below.Swivel, above.Swivel);
