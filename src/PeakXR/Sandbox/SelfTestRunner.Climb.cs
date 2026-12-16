@@ -3464,6 +3464,32 @@ internal sealed partial class SelfTestRunner
                             c.refs.ragdoll.partDict[BodypartType.Hand_L].Rig.position
                         );
                         PassHolder(c, new List<GameObject> { placeSlab });
+                        // What the place's box meets as built (the place check's broad phase): the slab, and the wall when
+                        // the stand alone would have given the case.
+                        var placeRot = handNow.rotation * shooterTurn;
+                        var met = Physics.OverlapBox(
+                            handNow.position
+                                + handNow.rotation * shooterAt
+                                + placeRot * Vector3.Scale(shooterBox.center, shooterScale),
+                            Vector3.Scale(
+                                shooterBox.extents,
+                                new Vector3(
+                                    Mathf.Abs(shooterScale.x),
+                                    Mathf.Abs(shooterScale.y),
+                                    Mathf.Abs(shooterScale.z)
+                                )
+                            ),
+                            placeRot,
+                            HelperFunctions.terrainMapMask,
+                            QueryTriggerInteraction.Ignore
+                        );
+                        var names = new List<string>();
+                        foreach (var m in met)
+                            names.Add(m.name);
+                        Plugin.Log.LogInfo(
+                            "[selftest] vr.393 RopeShooter place box meets: "
+                                + string.Join(", ", names)
+                        );
                     }
                 }
                 int weldsBefore = driver != null ? driver.EquipWelds : 0;
