@@ -70,7 +70,13 @@ static class ArmSwivelReference
             var dir = MathF.Cos(theta) * e1 + MathF.Sin(theta) * e2;
             float c = WBody * pl * (1f - Vector3.Dot(dir, pHat));
             float past = MathF.Max(0f, ArmSwivel.AsideFree - Vector3.Dot(dir, pHat));
-            c += ArmSwivel.WAside * pl * aside * past * past;
+            c +=
+                ArmSwivel.WAside
+                * pl
+                * aside
+                * ArmSwivel.AsideReach(len / (upper + fore))
+                * past
+                * past;
             if (hold)
                 c += wHold * (1f - Vector3.Dot(dir, current));
             if (h >= MinCircle)

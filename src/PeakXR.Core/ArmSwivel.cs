@@ -9,7 +9,7 @@ namespace PeakXR.Core;
 /// back and overhead, where it put the forearm through the belly and along the face (#199). Here 24 swivels are
 /// scored on the body's preference, the wrist's strain against the hand's straight-wrist line, clearance of the body's
 /// shapes and a small bonus for staying put, an arm out to the side kept nearer the body's preference
-/// (<see cref="WAside"/>); the best is refined and followed at <see cref="MaxSwivelRate"/>
+/// (<see cref="WAside"/>, less once folded: <see cref="AsideReach"/>); the best is refined and followed at <see cref="MaxSwivelRate"/>
 /// (<see cref="Step"/>), so a near-tie between two sides turns the elbow round instead of flipping it.
 /// </summary>
 public static class ArmSwivel
@@ -67,6 +67,20 @@ public static class ArmSwivel
     /// <summary>Cosine of the swivel off the body's preference that costs nothing more (41 degrees): within it the wrist
     /// still has its say.</summary>
     public const float AsideFree = 0.75f;
+
+    /// <summary>Share of <see cref="WAside"/> an arm out to the side keeps once folded to <see cref="FoldedReach"/>: a
+    /// hand that near the shoulder (the t-pose at world scale 1.10, 0.68 of the arm) bent the wrist 97 degrees under the
+    /// whole weight where its elbow, risen level with the hand, bends it 86 (#199). Without the weight the elbow rose over
+    /// the hand (wrist 69); under 0.3 a hand 3 cm off on the way down from the sides took its elbow the other way round.</summary>
+    public const float FoldedAside = 0.3f;
+
+    /// <summary>Reach, as a share of the arm's length, at and under which an arm out to the side keeps only
+    /// <see cref="FoldedAside"/> of its weight, and from which it keeps it all (<see cref="AsideReach"/>). out-side
+    /// reads 0.91-0.94 in the replay, the t-pose 0.68 at world scale 1.10 and 0.73 at 0.97.</summary>
+    public const float FoldedReach = 0.7f;
+
+    /// <inheritdoc cref="FoldedReach"/>
+    public const float OpenReach = 0.82f;
 
     /// <summary><see cref="WHold"/> for an arm out to the side: enough for a trembling hand not to turn the elbow, not to
     /// hold it on the wrong side of the arm as the hand comes down.</summary>
@@ -154,7 +168,7 @@ public static class ArmSwivel
         var e2 = Vector3.Cross(u, e1);
         float aside = Aside(side * Vector3.Dot(u, right));
         float wHold = WHold + (WHoldAside - WHold) * aside;
-        float wAside = WAside * pl * aside;
+        float wAside = WAside * pl * aside * AsideReach(len / (upper + fore));
 
         // Everything below is the same arithmetic in the same order as the plain Vector3 form it replaced (the tests
         // hold it to the same bits), spelled out in floats with what does not change per candidate taken out of the
@@ -271,6 +285,15 @@ public static class ArmSwivel
     {
         float t = Math.Clamp((outward - AsideFrom) / (AsideFull - AsideFrom), 0f, 1f);
         return t * t * (3f - 2f * t);
+    }
+
+    /// <summary>Share of <see cref="WAside"/> an arm reaching <paramref name="share"/> of its length keeps:
+    /// <see cref="FoldedAside"/> up to <see cref="FoldedReach"/>, all of it from <see cref="OpenReach"/>, smooth
+    /// between.</summary>
+    public static float AsideReach(float share)
+    {
+        float t = Math.Clamp((share - FoldedReach) / (OpenReach - FoldedReach), 0f, 1f);
+        return FoldedAside + (1f - FoldedAside) * (t * t * (3f - 2f * t));
     }
 
     /// <summary>Floats a shape takes in <see cref="Target"/>'s table: A, B - A, its squared length, the radius.</summary>
