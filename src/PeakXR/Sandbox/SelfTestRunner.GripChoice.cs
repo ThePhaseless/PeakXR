@@ -580,7 +580,7 @@ internal sealed partial class SelfTestRunner
             );
         yield return WaitFor(() => Off() <= HoldSweep.MaxHandOff, 2f);
         float off = Off();
-        var read = SweepRead(c, driver, held, info, left, 0f, null, out _, out _).R;
+        var read = SweepRead(c, driver, held, info, left, 0f, 0, 0, 0, null, out _, out _).R;
         // Like for like on a named line: the game's own fist slid along it by the choice, on the same surface.
         // vr.504's baseline (the game's fist at its own grip) holds along a stick only on a convex hull; on the drawn
         // cattail a twig sits beside the default grip (0.052 m there, 0.067-0.082 along the bare stick, #261). The
