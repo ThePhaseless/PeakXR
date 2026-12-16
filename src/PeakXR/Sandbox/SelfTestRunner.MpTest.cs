@@ -7328,10 +7328,9 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no spot on the body behind the last look near the pack: " + where);
             yield break;
         }
-        // Its own stand, not carry's BesideBody: within a stoop of the spot and clear of the body. Up to five tries, from
-        // the live spot: the body can still slide after its fall or when A brushes it (rig runs: the spot moved 0.6 m).
-        // The squat in world metres: the rig's tracking-to-world factor from the standing eye, then a full squat
-        // (MaxStoop) and a player's reach (MaxHandFromEye), with a 5% margin for the shove a squat beside a body gives.
+        // Its own stand, not carry's BesideBody: within a squat's reach of the spot and clear of the body. The squat in
+        // world metres: the rig's tracking-to-world factor from the standing eye, then a full squat (MaxStoop) and a
+        // player's reach (MaxHandFromEye), with a 5% margin.
         var rigNow = VRRig.Instance;
         float perTracking =
             VRInput.HeadPosition.y > 0.5f
@@ -7339,43 +7338,34 @@ internal sealed partial class SelfTestRunner
                 : 1f;
         float squatEye = (VRInput.HeadPosition.y - MaxStoop) * perTracking;
         float squatReach = MaxHandFromEye * 0.95f * perTracking;
-        float standRing = MpCarryPackStands[0];
-        string warps = "";
-        for (
-            int i = 0;
-            i < 5
-                && Mathf.Abs(FlatDistance(VRRig.Instance.Head.position, PackSide()) - standRing)
-                    > 0.15f;
-            i++
-        )
+        var stand = PackStand(
+            host,
+            PackSide(),
+            squatEye,
+            squatReach,
+            out float needed,
+            out string tally
+        );
+        if (stand == null)
         {
-            var stand = PackStand(
-                host,
-                PackSide(),
-                squatEye,
-                squatReach,
-                out float needed,
-                out string tally
+            SetupSkip(
+                F(
+                    $"no stand clear of the body within a squat's reach of the spot: the best one {needed:0.00} m from the squatting eye, reach {squatReach:0.00} m (world), {tally}; "
+                ) + where
             );
-            if (stand == null)
-            {
-                SetupSkip(
-                    F(
-                        $"no stand clear of the body within a squat's reach of the spot: the best one {needed:0.00} m from the squatting eye, reach {squatReach:0.00} m (world), {tally}; "
-                    ) + where
-                );
-                yield break;
-            }
-            var standAt = stand.Value;
-            standRing = FlatDistance(standAt, PackSide());
-            // Warped, not walked: walks to a stand by the lying body stuck or brushed it (rig runs: the eye 1.0-1.2 m
-            // from the spot after three walks). Turned to the stand's facing first and settled, since a turn swings the
-            // eye up to 1 m off the body's centre until the stance walk catches up (rig runs); then the body moves by
-            // what puts the eye on the stand, and keeps that facing.
-            Face(c.Center + Flat(PackSide() - standAt));
-            yield return WaitStanceQuiet();
-            var by = Flat(standAt - VRRig.Instance.Head.position);
-            var centreAt = c.Center + by;
+            yield break;
+        }
+        var standAt = stand.Value;
+        float standRing = FlatDistance(standAt, PackSide());
+        // Warped there, not walked beside the body. Turned to the stand's facing first and settled, so the eye's offset
+        // from the body's centre is the one it keeps; then the body moves by what puts the eye on the stand. A second
+        // warp takes what the first left over.
+        Face(c.Center + Flat(PackSide() - standAt));
+        yield return WaitStanceQuiet();
+        string warps = "";
+        for (int i = 0; i < 2 && FlatDistance(VRRig.Instance.Head.position, standAt) > 0.1f; i++)
+        {
+            var centreAt = c.Center + Flat0(standAt - VRRig.Instance.Head.position);
             centreAt.y = standAt.y;
             yield return MpWarp(
                 c,
@@ -7385,17 +7375,8 @@ internal sealed partial class SelfTestRunner
             if (AskFailed)
                 yield break;
             yield return WaitStanceQuiet();
-            // A warp leaves the eye 0.5-0.75 m off where it aimed (rig run: the view settles back over the body), while a
-            // short walk carries the view with the body: the rest is walked on the open ground.
-            float off = FlatDistance(VRRig.Instance.Head.position, standAt);
-            if (off > 0.1f)
-            {
-                var walkTo = c.Center + Flat(standAt - VRRig.Instance.Head.position);
-                yield return MpWalkBounded(() => walkTo, 0.06f, 3f);
-                yield return WaitStanceQuiet();
-            }
             warps += F(
-                $"{(warps.Length > 0 ? ", " : "")}{off:0.00} then {FlatDistance(VRRig.Instance.Head.position, standAt):0.00}"
+                $"{(warps.Length > 0 ? ", " : "")}{FlatDistance(VRRig.Instance.Head.position, standAt):0.00}"
             );
         }
         float spotOverGround = Physics.Raycast(
@@ -7409,7 +7390,7 @@ internal sealed partial class SelfTestRunner
             ? PackSide().y - underSpot.point.y
             : float.NaN;
         where += F(
-            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level (stand ring {standRing:0.00}, the eye off the stand after each warp, then its walk, {(warps.Length > 0 ? warps : "none")} m), the spot {spotOverGround:0.00} m over the ground"
+            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level (stand ring {standRing:0.00}, the eye off the stand after each warp {(warps.Length > 0 ? warps : "none")} m), the spot {spotOverGround:0.00} m over the ground"
         );
         // The right hand goes on the trunk part nearest the spot, so both hands share one stoop (rig run: the body part
         // nearest the eye lay 1.21 m out once the stoop had moved the eye).
