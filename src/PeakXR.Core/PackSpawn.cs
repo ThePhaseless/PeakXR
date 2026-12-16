@@ -15,8 +15,10 @@ public static class PackSpawn
     /// <summary>How far (m) the pack's box stays off every body capsule: past the physics contact offset.</summary>
     public const float Clearance = 0.03f;
 
-    /// <summary>The farthest (m) a spawn is pushed off the body: past it the pack goes where the push ended.</summary>
-    public const float MaxPush = 0.8f;
+    /// <summary>The farthest (m) a spawn is pushed off the body: past it the pack goes where the push ended. A body
+    /// fallen across the let-go spot of a pass-out needed 0.87-1.24 m in every way: at 0.8 the 1.0 x 1.14 x 0.83 m pack
+    /// spawned 0.2-0.38 m into its head, which shoved it on the first step (vr.590, b66 g45e).</summary>
+    public const float MaxPush = 1.2f;
 
     /// <summary>The push's march step (m): the push found is the least to this step.</summary>
     public const float PushStep = 0.01f;

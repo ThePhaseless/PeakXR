@@ -423,7 +423,7 @@ public class PackSpawnTests
         );
 
     // A forearm along x through the box's back half: along it (the away way, +x) the box must clear its whole
-    // length, past the 0.8 m cap; +z clears it in 0.105 m, -z in 0.405 m.
+    // length, 0.93 m; +z clears it in 0.105 m, -z in 0.405 m.
     private static readonly BodyShape[] ForearmAlongX =
     {
         new(new Vector3(-0.6f, 0.5f, -0.15f), new Vector3(0.6f, 0.5f, -0.15f), 0.05f, false),
@@ -735,6 +735,42 @@ public class PackSpawnTests
         Assert.True(pushed > 0f && lifted > 0f);
         TestUtil.Near(want, at);
         Assert.Equal(wantPushed, pushed);
+    }
+
+    [Fact]
+    public void ABodyFallenAcrossTheLetGoSpotIsClearedPastTheOldCap()
+    {
+        // vr.590's pass-out (b66 g45e): the passed-out body lay across where the 1.0 x 1.14 x 0.83 m pack was let go,
+        // its head 0.2-0.38 m into the box at the 0.8 m cap in every one of the 16 ways (they needed 0.87-1.24 m), and
+        // the pack spawned there, in the head. A thick part across the box: +z and -z clear it at 0.845 m, no other way
+        // within 1.2 m.
+        var min = new Vector3(-0.5f, 0f, -0.415f);
+        var max = new Vector3(0.5f, 1.14f, 0.415f);
+        var body = new[]
+        {
+            new BodyShape(new Vector3(-0.9f, 0.5f, 0f), new Vector3(0.9f, 0.5f, 0f), 0.4f, false),
+        };
+        var ground = new Slope(-5f, 0f);
+        var world = default(Open);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
+            Vector3.Zero,
+            min,
+            max,
+            body,
+            body.Length,
+            Vector3.UnitX,
+            out float pushed,
+            out _,
+            out _,
+            out _
+        );
+        Assert.True(
+            PackSpawn.BodyGap(at + min, at + max, body, body.Length) >= PackSpawn.Clearance - 1e-4f,
+            $"pushed {pushed}, gap {PackSpawn.BodyGap(at + min, at + max, body, body.Length)}"
+        );
+        Assert.InRange(pushed, 0.845f - 1e-4f, 0.845f + PackSpawn.PushStep + 1e-4f);
     }
 
     [Fact]
