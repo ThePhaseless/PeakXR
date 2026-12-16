@@ -3368,11 +3368,14 @@ internal sealed partial class SelfTestRunner
             // controller turned 145 degrees away in the frame the spike is given. The hand's body still faces the wall at
             // the attach, so the spike put on it would have its blade in the wall (the move is refused), and so would
             // the spike turned to it: the old weld turned the hand by the whole mismatch in one write.
-            float shooterNearer = 0f;
-            // The nearest offset that left the place open and the farthest the line check refused: the case lies between.
+            // How far the stand moved toward the wall from vr.267's for the RopeShooter given again.
+            float standNearer = 0f;
+            float stoodNearer = 0f;
+            // The nearest stand that left the place open and the farthest the line check refused: the case lies between.
             float openAt = float.NaN;
             float lineAt = float.NaN;
             float shooterOff = float.NaN;
+            float handBodyOff = float.NaN;
             for (int shooterTry = 0; ; shooterTry++)
             {
                 if (left && rig != null)
@@ -3386,21 +3389,20 @@ internal sealed partial class SelfTestRunner
                     FreeTurn(false);
                     HeadFrame(out var head, out var forward, out var right);
                     SetHand(true, Rest(head, forward, -right).Position);
-                    // A RopeShooter given again comes from nearer the wall (its place was open) or farther (the line refused).
-                    // Tracking space, as SetHand takes it: the wall's world normal turned into the rig's frame.
                     var hand = Rest(head, forward, right).Position;
+                    SetHand(false, hand);
+                    yield return Wait(0.3f);
+                    // Where the controller and the hand's body stand off the wall face (negative: past it) as the equip
+                    // reads the place: a controller pushed past the face moved the body back, not the hand in (b66 full run).
                     if (rig != null)
-                    {
-                        var into = rig.Origin.InverseTransformDirection(-wallFace.normal);
-                        into.y = 0f;
-                        hand += into.normalized * shooterNearer;
                         shooterOff = Vector3.Dot(
                             rig.Origin.TransformPoint(hand) - wallFace.point,
                             wallFace.normal
                         );
-                    }
-                    SetHand(false, hand);
-                    yield return Wait(0.3f);
+                    handBodyOff = Vector3.Dot(
+                        c.refs.ragdoll.partDict[BodypartType.Hand_R].Rig.position - wallFace.point,
+                        wallFace.normal
+                    );
                 }
                 int weldsBefore = driver != null ? driver.EquipWelds : 0;
                 yield return GiveAndHold(item, left);
@@ -3427,7 +3429,7 @@ internal sealed partial class SelfTestRunner
                 yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
                 var seen = ReadShooterCase(driver, item, shooter, weldsBefore);
                 // Where the body stands after the steps before it varies, so one rest misses the case now and then (the
-                // place open at the wall, b66 g41i): the hand moves 0.1 m and the RopeShooter is given again.
+                // place open at the wall, b66 g41i): the stand moves 0.1 m and the RopeShooter is given again.
                 if (
                     stepOk
                     && shooterTry < ShooterTries - 1
@@ -3436,21 +3438,34 @@ internal sealed partial class SelfTestRunner
                 )
                 {
                     if (seen == HandChangeCase.PlaceOpen)
-                        openAt = shooterNearer;
+                        openAt = standNearer;
                     else
-                        lineAt = shooterNearer;
+                        lineAt = standNearer;
                     // The case's window can be under 0.1 m wide (open at 0.19 m past the face, the line refused at 0.29
                     // m, b66 rc): once both sides are seen, the next give goes halfway between them.
-                    shooterNearer =
+                    standNearer =
                         float.IsNaN(openAt) || float.IsNaN(lineAt)
-                            ? shooterNearer + (seen == HandChangeCase.PlaceOpen ? 0.1f : -0.1f)
+                            ? standNearer + (seen == HandChangeCase.PlaceOpen ? 0.1f : -0.1f)
                             : (openAt + lineAt) * 0.5f;
                     Plugin.Log.LogInfo(
                         F(
-                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand {shooterOff:0.00} m off the wall face; given again with it {shooterNearer:+0.00;-0.00} m toward the wall"
+                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand's body {handBodyOff:0.00} m off the wall face, its controller {shooterOff:0.00} m; given again with the stand {standNearer:+0.00;-0.00} m toward the wall"
                         )
                     );
                     yield return ReleaseHeld();
+                    // The stand moves, not the hand: a controller pushed further past the face only pushed the body back
+                    // (body to head -0.10, -0.22, -0.27 m over the tries, b66 full run). Warped with nothing held, before
+                    // the Apple's give, so no warp falls inside an equip weld's slip watch.
+                    if (!Mathf.Approximately(standNearer, stoodNearer))
+                    {
+                        SandboxActions.Warp(
+                            c,
+                            CentreOver(c, wallStand - Flat(wallBase.normal) * standNearer)
+                        );
+                        stoodNearer = standNearer;
+                        yield return WaitFor(() => !c.warping, 3f);
+                        yield return Wait(0.5f);
+                    }
                     // The give was a hand change because the spike before it was in the left hand. With nothing held the
                     // next give would be no hand change and never reach the case (blind review of 57f967d6), and setting
                     // the hand flag is not enough: the item's arrival picks its hand again (g41k-miss-097). The Apple goes
@@ -3521,8 +3536,8 @@ internal sealed partial class SelfTestRunner
         JudgeStepWelds("vr.393", driver);
     }
 
-    /// <summary>Tries vr.393 gives the RopeShooter to come to its case: the right hand 0.1 m nearer the wall or farther
-    /// each time, then halfway between the last open place and the last line refusal.</summary>
+    /// <summary>Tries vr.393 gives the RopeShooter to come to its case: the stand 0.1 m nearer the wall or farther each
+    /// time, then halfway between the last open place and the last line refusal.</summary>
     const int ShooterTries = 4;
 
     /// <summary>vr.393's RopeShooter give, null for another item: the case is a hand change whose move onto the right
