@@ -264,6 +264,17 @@ internal sealed partial class SelfTestRunner
             yield break;
         var host = Host();
         LookAtPoint(host.Center);
+        // From no pick: on a short learned arm (0.63 m) the hand at rest already reads as stretched at the host, and the
+        // lost pick's grace carried that pick into the half-bent hold below (armed on its first frame, ds3 dummy run).
+        yield return MoveTrack(false, CarriedBack(false), 0.3f);
+        yield return WaitFor(() => SocialHands.Instance.ReachOutFriend(false) == null, 2f);
+        if (SocialHands.Instance.ReachOutFriend(false) != null)
+        {
+            SetupFailed(
+                "the host stayed picked with the hand down at the side: " + ReachOutState(false)
+            );
+            yield break;
+        }
         // The scripted thumb stays off the buttons on purpose: a neutral reach reads as a lifted thumb, and a fist
         // stopped there, at any stretch, must not be the thumbs-up every peer sees (#146; mp-check fails on any).
         try
@@ -727,7 +738,10 @@ internal sealed partial class SelfTestRunner
                 yield return HostTo(ledgeHang, optional: false);
                 if (AskFailed)
                     yield break;
-                yield return Wait(0.3f + 0.3f * go);
+                // The dummy falls as soon as its warp ends, and Ask answers for it the frame the warp is over: a wait here
+                // dropped it 2 m to the foot of the face, 4.2 m under A, past the game's 4 m reach (OutOfReach).
+                if (!DummyFriend.Active)
+                    yield return Wait(0.3f + 0.3f * go);
                 yield return Ask(MpRequest.StartClimb, refusalSkips: go == 1, optional: go == 0);
                 if (!AskFailed)
                     break;
