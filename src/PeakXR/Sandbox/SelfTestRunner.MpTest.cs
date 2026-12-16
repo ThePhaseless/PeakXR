@@ -5442,6 +5442,8 @@ internal sealed partial class SelfTestRunner
         yield return HostWake();
         // 75 s: #406's two look cases add a pass-out, a walk to the body and two head pitches.
         yield return MpStep("kick-mode", 75f, true, KickMode());
+        // Off the lip of the look-down's step before carry.
+        yield return WarpHome();
         yield return MpStep("carry", 90f, true, MpCarry());
         yield return HostWake();
         yield return MpStep("pack", MpPackBudget, true, MpPack());
