@@ -6946,6 +6946,11 @@ internal sealed partial class SelfTestRunner
     /// default 0.2 the pack's pick and the body's are 0.07-0.13 m apart on a lying wearer (#407).</summary>
     const float MpCarryPackReach = 0.4f;
 
+    /// <summary>How far (m) behind the host's centre along their last level look carry-pack puts the left hand's spot:
+    /// the hand lands up to about 0.1 m off its scripted spot, and a hand ahead of the centre is no pack pick (rig run:
+    /// a 0.03 m margin gripped 0.04 m ahead and the pick never saw the pack).</summary>
+    const float MpCarryPackBehind = 0.1f;
+
     /// <summary>
     /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands beside
     /// the body and puts both hands on it: the right on the hip, the left between the torso and the worn pack, behind
@@ -7030,7 +7035,7 @@ internal sealed partial class SelfTestRunner
             var spot = (torso + visuals.transform.position) * 0.5f;
             var look = host.data.lookDirection_Flat.normalized;
             float ahead = Vector3.Dot(spot - host.Center, look);
-            return ahead >= -0.03f ? spot - look * (ahead + 0.03f) : spot;
+            return ahead >= -MpCarryPackBehind ? spot - look * (ahead + MpCarryPackBehind) : spot;
         }
         var at = PackSide();
         var vt = visuals.transform;
@@ -7040,22 +7045,39 @@ internal sealed partial class SelfTestRunner
             )
         );
         float toPack = Vector3.Distance(at, visuals.transform.position);
-        float toTorso = Vector3.Distance(at, HostPart(host, BodypartType.Torso));
+        // The Carry's pick takes the nearest body part within reach (SocialHands.NearestBody), not only the torso.
+        float toBody = Vector3.Distance(at, NearestPartTo(host, at));
         float pivotToBody = Vector3.Distance(vt.position, NearestPartTo(host, vt.position));
         string where = F(
-            $"HandReach {reach:0.00}: the left hand's spot {toPack:0.00} m from the pack (pick radius {packRadius:0.00}), {toTorso:0.00} m from the torso, {Vector3.Dot(at - host.Center, host.data.lookDirection_Flat.normalized):0.00} m along the last look; the pack's pivot {pivotToBody:0.00} m from the nearest body part, so a hand in both picks needs it under {reach + packRadius:0.00} m"
+            $"HandReach {reach:0.00}: the left hand's spot {toPack:0.00} m from the pack (pick radius {packRadius:0.00}), {toBody:0.00} m from the body, {Vector3.Dot(at - host.Center, host.data.lookDirection_Flat.normalized):0.00} m along the last look; the pack's pivot {pivotToBody:0.00} m from the nearest body part, so a hand in both picks needs it under {reach + packRadius:0.00} m"
         );
-        if (toPack >= packRadius - 0.02f || toTorso >= reach - 0.02f)
+        if (toPack >= packRadius - 0.02f || toBody >= reach - 0.02f)
         {
             SetupSkip("no spot on the body behind the last look near the pack: " + where);
             yield break;
         }
-        yield return ReachDown(true, PackSide, 0.6f);
+        // The hip first: the last ReachDown sets the stoop, and the spot by the pack is the lower and farther one (rig
+        // runs: the hip's stoop after it raised the head and left that hand 0.54-0.63 m out, past reach).
         yield return ReachDown(false, () => HostPart(host, BodypartType.Hip), 0.5f);
+        yield return ReachDown(true, PackSide, 0.6f);
         var over = OverReach(true) ?? OverReach(false);
         if (over != null)
         {
             SetupSkip("stooped to the lying host, " + over + "; " + where);
+            yield break;
+        }
+        // Where the grip reads the hand (PhysicalInteraction.OnGripPress, the rig's hand): only a hand the old pick
+        // would have taken for the pack (SocialHands.NearestPack) can show the fix, so any other is no case.
+        var hand = VRRig.Instance.LeftHand.position;
+        float handToPack = Vector3.Distance(hand, vt.position);
+        float handAhead = Vector3.Dot(hand - host.Center, host.data.lookDirection_Flat.normalized);
+        float handToBody = Vector3.Distance(hand, NearestPartTo(host, hand));
+        where += F(
+            $"; the left hand at the grip {handToPack:0.00} m from the pack, {handToBody:0.00} m from the body, {handAhead:0.00} m along the last look"
+        );
+        if (handToPack >= packRadius || handAhead >= 0f || handToBody >= reach)
+        {
+            SetupSkip("the left hand is not where both picks take it: " + where);
             yield break;
         }
         var panel = Panels.Panel(Inventory.PackPanel.PointedPanel);
