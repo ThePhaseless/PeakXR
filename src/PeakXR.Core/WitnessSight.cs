@@ -48,6 +48,53 @@ public static class WitnessSight
         return gap < -2f * HeadRadius * Sliver;
     }
 
+    /// <summary>mp-check's witness line (#339): it fails a picture when a point of the friend's column comes nearer the
+    /// line from the camera to the face's ball than 0.38 m plus 0.266 m (the head at a 0.15 sliver) for each share of the
+    /// way, by more than 0.02 m.</summary>
+    const float CheckSliver = 0.15f;
+    const float CheckFails = -0.02f;
+
+    /// <summary>How far (m) the friend's copy on the camera's client can stand from where its own client says it stood.
+    /// The bodies push each other apart on each client: in b66's c1s the drawn friend stood about 0.2 m from its own
+    /// record, and B's copy of A 0.13 to 0.2 m from A's at checkpoints where both stood. 0.25 holds 0.2 m of it and the
+    /// limit's own growth along the way.</summary>
+    public const float CopyGap = 0.25f;
+
+    /// <summary>The least (m) by which a point of the column over <paramref name="torso"/> (it and four more, 0.15 m apart
+    /// upward) stands outside mp-check's limit about the line from <paramref name="eye"/> to <paramref name="face"/>, or
+    /// infinity when none lies between a tenth and 0.95 of the way. <paramref name="slack"/> (m) widens that window by how
+    /// far a point may move.</summary>
+    public static float ColumnOff(Vector3 eye, Vector3 face, Vector3 torso, float slack)
+    {
+        var line = face - eye;
+        float len = line.LengthSquared();
+        if (len < 1e-6f)
+            return float.PositiveInfinity;
+        float widen = slack / MathF.Sqrt(len);
+        float least = float.PositiveInfinity;
+        for (int k = 0; k < 5; k++)
+        {
+            var p = torso + new Vector3(0f, 0.15f * k, 0f);
+            float u = Vector3.Dot(p - eye, line) / len;
+            if (u <= 0.1f - widen || u >= 0.95f + widen)
+                continue;
+            float off =
+                Vector3.Distance(p, eye + line * u)
+                - HeadRadius
+                - HeadRadius * (1f - 2f * CheckSliver) * u;
+            least = Math.Min(least, off);
+        }
+        return least;
+    }
+
+    /// <summary>True when mp-check could fail the view from <paramref name="eye"/> of the face over
+    /// <paramref name="headBone"/> with a friend's torso at <paramref name="torso"/>, its copy standing up to
+    /// <see cref="CopyGap"/> from where its own client will say it stood. Read as mp-check reads it: the face's ball
+    /// straight over the head bone.</summary>
+    public static bool ColumnCovers(Vector3 eye, Vector3 headBone, Vector3 torso) =>
+        ColumnOff(eye, headBone + new Vector3(0f, HeadOver, 0f), torso, CopyGap)
+        < CheckFails + CopyGap;
+
     /// <summary>True when a friend's head, shoulders and chest together hide more than <see cref="Sliver"/> of the face that
     /// <paramref name="eye"/> would see: points on the front of the head's ball about <paramref name="face"/>, which looks
     /// along <paramref name="look"/>, each hidden when its line from the eye meets the friend. False when the camera sees

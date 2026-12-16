@@ -900,7 +900,8 @@ def peers:
      end),
     # #339: a witness picture of A that its manifest calls clear, held against where B says it stood: the head or
     # chest of B hides more than a sliver of the face when it comes nearer to the line from the camera to the middle of the
-    # head of A than 0.38 m plus 0.266 m for each share of the way it stands from the camera (WitnessSight.HeadCovers).
+    # head of A than 0.38 m plus 0.266 m for each share of the way it stands from the camera (WitnessSight.ColumnOff; the
+    # camera chooser of A holds its views to this line with WitnessSight.CopyGap more).
     ([$ashots[] | select(.tag == "checkpoint" and (.view == "side" or .view == "front") and .occluded == false) | . as $l
       | ($a | map(select(.name == $l.step)) | first) as $x | $bcp[$l.step] as $y
       # A lying down holds its face elsewhere than over its head bone.

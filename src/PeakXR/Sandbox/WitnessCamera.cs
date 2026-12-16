@@ -255,10 +255,13 @@ internal sealed class WitnessCamera
     }
 
     /// <summary>Whether <paramref name="other"/>'s drawn body covers <paramref name="subject"/>'s face from
-    /// <paramref name="pos"/>: the heads, then their shoulders and chest too.</summary>
+    /// <paramref name="pos"/>: mp-check's line with room for where the friend's own client puts it (#339), the heads,
+    /// then their shoulders and chest too.</summary>
     static bool HidesFace(Vector3 pos, Character subject, Character other)
     {
         var eye = Num(pos);
+        if (WitnessSight.ColumnCovers(eye, Num(subject.Head), Num(other.Center)))
+            return true;
         var face = HeadBall(subject);
         var head = HeadBall(other);
         if (WitnessSight.HeadCovers(eye, face, head))
