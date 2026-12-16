@@ -6750,7 +6750,9 @@ internal sealed partial class SelfTestRunner
         float levelWant =
             -under.y / Mathf.Tan((grabbing.kickAngle + KickConeMargin + 2f) * Mathf.Deg2Rad);
         var dir = Flat(under);
-        if (-under.y > 0f && LevelOf(under) > levelWant)
+        // Taken whenever the friend lies below, not only past the cone: a friend on the cone's own edge (0.86 m out,
+        // 0.86 m wanted) got no step, and the turn to face them moved A's centre so the level look read 59 deg.
+        if (-under.y > 0f)
         {
             float room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
             var edge =
