@@ -6445,6 +6445,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
+    /// <summary>How far (m) the level floor at the look-down step's foot reaches out from it.</summary>
+    const float KickFloorOut = 1f;
+
+    /// <summary>How much further (m) than the cone needs A steps toward the lip's edge, for a friend that still settles.</summary>
+    const float KickEdgeSpare = 0.3f;
+
     /// <summary>How near (m, level) A's centre comes to the lip's top edge when it steps toward the friend lying below:
     /// its body's half width and a margin, so A stays on top.</summary>
     const float KickEdgeKeep = 0.35f;
@@ -6662,7 +6668,9 @@ internal sealed partial class SelfTestRunner
         // and the host to where it lay, for carry.
         var hostHome = host.Center;
         warpHome = c.Center;
-        yield return LedgeSpot(c, KickStepMin, KickStepMax);
+        // A level floor 1 m out at its foot: on the 1.1 m crate lid the 0.97 runs found, a friend laid at the foot rolled
+        // on to 1.2-4.7 m out and up to 2.8 m down (dummy runs).
+        yield return LedgeSpot(c, KickStepMin, KickStepMax, KickFloorOut);
         if (!stepOk || stepSkip != null)
             yield break;
         // Against the face, not the hang point's 0.3 m off it: from there the level look was 58 deg off a friend 1.74 m
@@ -6713,7 +6721,8 @@ internal sealed partial class SelfTestRunner
         if (-under.y > 0f && LevelOf(under) > levelWant)
         {
             float room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
-            var edge = c.Center + dir * Mathf.Clamp(LevelOf(under) - levelWant, 0f, room);
+            var edge =
+                c.Center + dir * Mathf.Clamp(LevelOf(under) - levelWant + KickEdgeSpare, 0f, room);
             yield return MpWalkBounded(() => edge, 0.05f, 2f);
         }
         under = host.Center - c.Center;

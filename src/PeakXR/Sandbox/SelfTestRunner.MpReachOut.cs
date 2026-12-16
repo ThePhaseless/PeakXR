@@ -800,9 +800,14 @@ internal sealed partial class SelfTestRunner
     /// (CharacterSyncer.cs:166-187 snaps only past a 33 m gap), so with B hosting B sends it
     /// (<see cref="MpRequest.WarpRemote"/>). SKIP by name with no lip, a refused warp, or A not on the lip after it.
     /// </summary>
-    IEnumerator LedgeSpot(Character c, float minDrop = LedgeDropMin, float maxDrop = LedgeDropMax)
+    IEnumerator LedgeSpot(
+        Character c,
+        float minDrop = LedgeDropMin,
+        float maxDrop = LedgeDropMax,
+        float floorOut = 0f
+    )
     {
-        yield return FindLedge(c, minDrop, maxDrop);
+        yield return FindLedge(c, minDrop, maxDrop, floorOut);
         if (!ledgeFound)
         {
             SetupSkip(
@@ -1029,7 +1034,12 @@ internal sealed partial class SelfTestRunner
     /// down casts on a 1 m grid, in the style of <see cref="FindWall"/>, one grid row per frame. Sets
     /// <see cref="ledgeFound"/>, <see cref="ledgeStand"/>, <see cref="ledgeOutward"/>, <see cref="ledgeHang"/> and
     /// <see cref="ledgeGround"/>.</summary>
-    IEnumerator FindLedge(Character c, float minDrop = LedgeDropMin, float maxDrop = LedgeDropMax)
+    IEnumerator FindLedge(
+        Character c,
+        float minDrop = LedgeDropMin,
+        float maxDrop = LedgeDropMax,
+        float floorOut = 0f
+    )
     {
         ledgeFound = false;
         ledgeStand = ledgeOutward = ledgeHang = default;
@@ -1059,7 +1069,7 @@ internal sealed partial class SelfTestRunner
                 for (int o = 0; o < 8; o++)
                 {
                     var dir = Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward;
-                    if (!Lip(ground.point, dir, mask, out var hang, minDrop, maxDrop))
+                    if (!Lip(ground.point, dir, mask, out var hang, minDrop, maxDrop, floorOut))
                         continue;
                     best = sq;
                     ledgeStand = ground.point;
@@ -1122,14 +1132,16 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Walkable ground behind <paramref name="ground"/>, and 0.7 m out along <paramref name="dir"/> a drop of
     /// <see cref="LedgeDropMin"/>-<see cref="LedgeDropMax"/> m whose middle is a steep face;
-    /// <paramref name="hang"/> is a body's centre against it.</summary>
+    /// <paramref name="hang"/> is a body's centre against it. With <paramref name="floorOut"/> over 0 the foot is level
+    /// floor that far further out, so a body laid there stays.</summary>
     static bool Lip(
         Vector3 ground,
         Vector3 dir,
         int mask,
         out Vector3 hang,
         float minDrop = LedgeDropMin,
-        float maxDrop = LedgeDropMax
+        float maxDrop = LedgeDropMax,
+        float floorOut = 0f
     )
     {
         hang = default;
@@ -1152,6 +1164,23 @@ internal sealed partial class SelfTestRunner
             return false;
         float drop = ground.y - low.point.y;
         if (drop < minDrop || drop > maxDrop)
+            return false;
+        if (
+            floorOut > 0f
+            && (
+                low.normal.y < 0.9f
+                || !Physics.Raycast(
+                    low.point + dir * floorOut + Vector3.up * 0.5f,
+                    Vector3.down,
+                    out var further,
+                    1f,
+                    mask,
+                    ignore
+                )
+                || further.normal.y < 0.9f
+                || Mathf.Abs(further.point.y - low.point.y) > 0.15f
+            )
+        )
             return false;
         var mid = past + Vector3.down * (drop * 0.5f);
         if (
