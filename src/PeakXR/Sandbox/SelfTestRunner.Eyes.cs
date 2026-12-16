@@ -161,11 +161,19 @@ internal sealed partial class SelfTestRunner
         var under = VRInput.TestOverride;
         var at = VRInput.HeadPosition;
         var turn = VRInput.HeadRotation;
+        // The hands too, after what is posed under: a hand's laser moving between the reads changed vr.472's picture by
+        // more than the shared shadow map did (RMS 0.72 against 0.10-0.20 in its greens, the shadows themselves the same).
+        var leftHand = VRInput.Hand(true);
+        var rightHand = VRInput.Hand(false);
         Action held = () =>
         {
             VRInput.HeadPosition = at;
             VRInput.HeadRotation = turn;
             under?.Invoke();
+            VRInput.Hand(true).Position = leftHand.Position;
+            VRInput.Hand(true).Rotation = leftHand.Rotation;
+            VRInput.Hand(false).Position = rightHand.Position;
+            VRInput.Hand(false).Rotation = rightHand.Rotation;
         };
         VRInput.TestOverride = held;
         EyeViewOverride.Install(EyeViewOverride.Mode.Hold, cam);
