@@ -2898,7 +2898,17 @@ internal sealed partial class SelfTestRunner
             yield break;
         // Also when vr.86 failed on its way there: a run already won is no level to win again.
         if (InScene("Airport") || !Filtered("vr.86-end-screen"))
+        {
             yield return Run("08b-cinema-level", 480f, TripLevel("08b-cinema-level"));
+            // The win reads the scout report's last entry (CharacterStats.FixLastEntry, CharacterStats.cs:340-347), and
+            // above 1200 units nothing is recorded (:238): the jump to the Peak must leave one from below (cs-110 threw).
+            var stats =
+                Character.localCharacter != null ? Character.localCharacter.refs.stats : null;
+            float waitUntil = Now + 15f;
+            while (stats != null && stats.timelineInfo.Count == 0 && Now < waitUntil)
+                yield return null;
+            Plugin.Log.LogInfo($"[selftest] 08b-cinema-level scout report: {StatsNote(stats)}");
+        }
         if (!Ready || InScene("Airport") || Singleton<MapHandler>.Instance == null)
             Skip(CinemaEndId, SelfTestReport.CouldNotSetUp("no level to win on the cinema screen"));
         else
@@ -4489,6 +4499,14 @@ internal sealed partial class SelfTestRunner
             Fail("run-end fade: " + string.Join("; ", fadeFails));
     }
 
+    /// <summary>The scout report's state, for a win that needs an entry (CharacterStats.cs:116-124, :174-197).</summary>
+    static string StatsNote(CharacterStats stats) =>
+        stats == null
+            ? "no stats"
+            : F(
+                $"{stats.timelineInfo.Count} entries, enabled {stats.enabled}, initialized {stats.IsInitialized}, won {stats.won}, lost {stats.lost}, height {stats.heightInUnits:0} units"
+            );
+
     /// <summary>What <see cref="WatchCinema"/> saw from the win to the airport: whether the cinema screen showed, the
     /// loading room came up, and the screen still showed in it.</summary>
     sealed class CinemaWatch
@@ -4523,6 +4541,12 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator CinemaEndScreenStep()
     {
+        var stats = Character.localCharacter.refs.stats;
+        if (stats.timelineInfo.Count == 0)
+        {
+            SetupFailed("no scout report entry for the win to close: " + StatsNote(stats));
+            yield break;
+        }
         if (
             SetForStep("ComfortEvents", "CutsceneView", Comfort.CutsceneView.Screen) == null
             || RunFlowFeature.Settings == null
