@@ -53,6 +53,26 @@ public class HapticMixTests
     }
 
     [Fact]
+    public void ChuteTug_IsNeverDroppedByAFallingAlarm_AndTheAlarmWaitsItOut()
+    {
+        // vr.215: the falling alarm's pulse (Alert) was still playing when the chute opened, and the tug at Cue was
+        // dropped; a player must feel the chute open.
+        var alarm = new HapticChannel();
+        Assert.True(alarm.Allow(HapticPriority.Alert, 10f, 0.03f));
+        Assert.False(alarm.Allow(HapticPriority.Cue, 10.01f, HapticVocabulary.ChuteTug.Seconds));
+
+        var ch = new HapticChannel();
+        Assert.True(ch.Allow(HapticPriority.Alert, 10f, 0.03f));
+        Assert.True(
+            ch.Allow(HapticVocabulary.ChuteTugPriority, 10.01f, HapticVocabulary.ChuteTug.Seconds)
+        );
+        ch.Hold(HapticVocabulary.ChuteTugPriority, 10.01f, HapticVocabulary.ChuteTug.Seconds);
+        // The alarm train checks Held and yields for the tug's whole length (Affordance.Danger).
+        Assert.True(ch.Held(10.01f + HapticVocabulary.ChuteTug.Seconds - 0.01f));
+        Assert.False(ch.Held(10.01f + HapticVocabulary.ChuteTug.Seconds + 0.01f));
+    }
+
+    [Fact]
     public void Channel_AmbientDucksUnderCues_ForAMomentAfterToo()
     {
         var ch = new HapticChannel();
