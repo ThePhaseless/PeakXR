@@ -70,6 +70,13 @@ public static class MpSteps
         "save-untouched",
     };
 
+    /// <summary>The id prefix of the self-test's steps run on the dummy friend instead of a second client.</summary>
+    public const string DummyPrefix = "dummy.";
+
+    /// <summary>The two-client id of a step: <paramref name="id"/> without <see cref="DummyPrefix"/>.</summary>
+    public static string MpId(string id) =>
+        id.StartsWith(DummyPrefix, StringComparison.Ordinal) ? id[DummyPrefix.Length..] : id;
+
     /// <summary>What every run does: meet, learn the eyes on each scene's new body (#346), reach the beach and the host, and
     /// prove the save untouched.</summary>
     static readonly string[] Always =

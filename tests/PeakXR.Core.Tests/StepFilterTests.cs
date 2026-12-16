@@ -107,7 +107,7 @@ public class StepFilterTests
         Assert.NotNull(dir);
         var sandbox = Path.Combine(dir.FullName, "src", "PeakXR", "Sandbox");
         var call = new Regex(
-            @"\b(?:Run|VRStep|EyeStep|HandStep|Restoring|SocialStep|ScreenHandStep|PeakHandStep|NadirStep|ScriptedHandsStep|PeakSetup|ItemStep|Skip|MpStep|WithOn)\(\s*""([^""]+)"""
+            @"\b(?:Run|VRStep|EyeStep|HandStep|Restoring|SocialStep|ScreenHandStep|PeakHandStep|NadirStep|ScriptedHandsStep|PeakSetup|ItemStep|Skip|MpStep|DummyStep|WithOn)\(\s*""([^""]+)"""
         );
         var found = Directory
             .GetFiles(sandbox, "SelfTestRunner*.cs")

@@ -70,11 +70,11 @@ internal sealed partial class SelfTestRunner
 
     static double Unix => (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
 
+    /// <summary>A friend to play with: B in an online room, or the self-test's dummy (<see cref="DummyFriend"/>).</summary>
     static bool MpReady =>
         !LoadingScreenHandler.loading
         && Character.localCharacter != null
-        && PhotonNetwork.InRoom
-        && !PhotonNetwork.OfflineMode;
+        && ((PhotonNetwork.InRoom && !PhotonNetwork.OfflineMode) || DummyFriend.Active);
 
     void StartMp()
     {
@@ -884,15 +884,19 @@ internal sealed partial class SelfTestRunner
             WriteCheckpoint(id, "skip", skip);
             yield break;
         }
-        if (vr && MpReady && id.StartsWith("feed", StringComparison.Ordinal))
+        if (vr && MpReady && MpSteps.MpId(id).StartsWith("feed", StringComparison.Ordinal))
         {
-            feedTraceStep = id;
-            StartCoroutine(FeedTrace(id));
+            // #112's trace looks for B moving away, which the dummy cannot do: two clients only.
+            if (MpDirectory != null)
+            {
+                feedTraceStep = id;
+                StartCoroutine(FeedTrace(id));
+            }
             yield return Guard(HostOnOpenGround(id), Now + 30f, _ => { });
         }
         // #145: B traces its copy's hand targets every frame through these steps and their checkpoint (the window ends
         // at B's next checkpoint). No window of A's: mp-check judges nothing new.
-        if (id is "walk-to-host" or "two-hand" && MpDirectory != null)
+        if (MpSteps.MpId(id) is "walk-to-host" or "two-hand" && MpDirectory != null)
             SendRequest(MpRequest.WindowLine(++mpRequestId, Unix, id, "hands"), out _);
         yield return Run(id, timeout, vr && MpReady ? MpSettled(body) : body);
         feedTraceStep = null;
@@ -937,7 +941,9 @@ internal sealed partial class SelfTestRunner
         );
         yield return ShotNow("checkpoint");
         yield return Witness("checkpoint");
-        yield return Wait(CheckpointHold);
+        // The hold gives B time to sample the checkpoint; the dummy run has no B and no checkpoint file.
+        if (cpPath != null)
+            yield return Wait(CheckpointHold);
         if (VRInput.TestOverride == applyHands)
             yield return Guard(
                 r.Passed && HeldItem() != null ? MpRest() : HandsRelease(),
@@ -1255,6 +1261,9 @@ internal sealed partial class SelfTestRunner
 
     void WriteCheckpoint(string id, string status, string note)
     {
+        // The dummy run (SelfTestRunner.Dummy.cs) has no shared folder.
+        if (cpPath == null)
+            return;
         var c = Character.localCharacter;
         var held = HeldItem();
         var j = new JsonLine()
@@ -5392,6 +5401,33 @@ internal sealed partial class SelfTestRunner
     {
         askResult = AskResult.Ok;
         askNote = null;
+        if (DummyFriend.Active)
+        {
+            // B answers after its own warp ends; so does the dummy. An unregistered player body's warp waits up to 30
+            // frames for a registration that never comes before it moves (Character.cs:1920-1928), and a start-climb
+            // asked meanwhile finds no face; a second warp then restarts it (:1905-1909). 3 s covers 30 frames at 10 fps.
+            yield return WaitFor(() => DummyFriend.Body == null || !DummyFriend.Body.warping, 3f);
+            string said = "the dummy is gone";
+            bool ok;
+            // Outside a step (HostWake) a throw would end the run: answered as refused, as the observer does.
+            try
+            {
+                ok = DummyFriend.Body != null && DummyAnswer(what, dir, item, out said);
+            }
+            catch (Exception e)
+            {
+                ok = false;
+                said = $"{e.GetType().Name}: {e.Message}";
+            }
+            if (!ok)
+                AskOutcome(
+                    AskResult.Refused,
+                    $"the dummy refused {what}: {said}",
+                    refusalSkips,
+                    optional
+                );
+            yield break;
+        }
         int id = ++mpRequestId;
         double asked = Unix;
         if (
@@ -5489,6 +5525,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>Appends one line to the request file B polls; false with the reason when it cannot.</summary>
     static bool SendRequest(string line, out string error)
     {
+        // Path.Combine(null, ...) throws ArgumentNullException, which the catch below misses.
+        if (MpDirectory == null)
+        {
+            error = "no shared folder";
+            return false;
+        }
         try
         {
             File.AppendAllText(Path.Combine(MpDirectory, MpRequest.RequestFile), line + "\n");

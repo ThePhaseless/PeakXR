@@ -45,6 +45,18 @@ public class MpStepsTests
             Chosen("feed*").Count(id => id.StartsWith("feed", StringComparison.Ordinal))
         );
 
+    [Theory]
+    [InlineData("dummy.feed", "feed")]
+    [InlineData("dummy.vr.420-reach-out-ledge", "vr.420-reach-out-ledge")]
+    [InlineData("feed", "feed")]
+    [InlineData("vr.586-cannibal-hold", "vr.586-cannibal-hold")]
+    public void MpId_StripsOnlyTheDummyPrefix(string id, string mpId) =>
+        Assert.Equal(mpId, MpSteps.MpId(id));
+
+    [Fact]
+    public void MpId_KeepsThePrefixAnywhereButTheStart() =>
+        Assert.Equal("feed.dummy.x", MpSteps.MpId("feed.dummy.x"));
+
     [Fact]
     public void TheCheckerExpectsTheSameSteps()
     {
