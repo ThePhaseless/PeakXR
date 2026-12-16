@@ -2004,7 +2004,7 @@ internal sealed partial class SelfTestRunner
                 failed("the boarding card did not reach the kiosk slot: " + cardMiss);
                 yield break;
             }
-            yield return WaitFor(Started, 3f);
+            yield return WaitFor(Started, StartWait());
             if (!Started())
                 failed(
                     F(
@@ -2016,12 +2016,19 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return LaserPress(pass.startGameButton);
-        yield return WaitFor(Started, 3f);
+        yield return WaitFor(Started, StartWait());
         if (!Started())
             failed("the laser press on Start did not start the load");
         else
             Note("boarded by hand: grip opened the pass, laser pressed Start");
     }
+
+    /// <summary>How long (s) the kiosk's start may take to show: a guest's StartGame goes to the host and the load
+    /// begins when the host's BeginIslandLoadRPC comes back (AirportCheckInKiosk.cs:117-147), 4.5 s at 12 fps in
+    /// MP round c2u (B hosting), so a guest waits <see cref="KioskGuestStart"/>; the host starts at once.</summary>
+    static float StartWait() => PhotonNetwork.IsMasterClient ? 3f : KioskGuestStart;
+
+    const float KioskGuestStart = 10f;
 
     /// <summary>
     /// Walks to the nearest clear spot around the kiosk at the solo steps' stand-off (<see cref="KioskStandOff"/>
@@ -6951,6 +6958,9 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>How near (m, level) the eye may stand to the lying body's torso or hip in <see cref="BesideBody"/>.</summary>
+    const float BesideBodyClear = 0.3f;
+
     /// <summary>A lying body stretches out from its centre, and walking at its middle runs into the body itself (MP run 23:
     /// the steps in stalled and the hip lay 0.77 m out). Stands beside it instead: 0.4 m off the torso-hip line on A's
     /// side, facing the body, so a squat reaches both. Up to three tries, each bounded; <paramref name="steps"/> gets how
@@ -6965,7 +6975,16 @@ internal sealed partial class SelfTestRunner
             var torso = HostPart(host, BodypartType.Torso);
             var hip = HostPart(host, BodypartType.Hip);
             var mid = (torso + hip) * 0.5f;
-            if (FlatDistance(eye, torso) <= 0.55f && FlatDistance(eye, hip) <= 0.55f)
+            // Beside the body, not over it: in MP round c1u the stand ended with the eye 0.13 m from the hip, and the
+            // torso moved 0.5 m from under the stoop while the hand followed it, 1.04 m from the eye.
+            float toTorso = FlatDistance(eye, torso);
+            float toHip = FlatDistance(eye, hip);
+            if (
+                toTorso <= 0.55f
+                && toHip <= 0.55f
+                && toTorso >= BesideBodyClear
+                && toHip >= BesideBodyClear
+            )
                 break;
             var axis = hip - torso;
             axis.y = 0f;
