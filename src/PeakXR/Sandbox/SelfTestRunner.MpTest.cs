@@ -7031,9 +7031,17 @@ internal sealed partial class SelfTestRunner
                 side = -side;
             var spot = mid + side * 0.4f;
             taken++;
-            yield return MpWalkAround(() => spot, 0.15f, 4f, 1);
+            // A straight walk: the spot is within a step or two, and a 3 m detour round the body (MpWalkAround) carried A
+            // away from it, at 2.3 m/s three times over, and left the eye 0.7-0.8 m off (dummy run at 1.10).
+            var from = c.Center;
+            yield return MpWalkBounded(() => spot, 0.15f, 4f);
             Face(mid);
             yield return Wait(0.3f);
+            Plugin.Log.LogInfo(
+                F(
+                    $"[mptest] beside the body, try {taken}: spot {FlatDistance(from, spot):0.00} m off, ended {FlatDistance(c.Center, spot):0.00} m from it; eye {FlatDistance(VRRig.Instance.Head.position, torso):0.00} m from the torso, {FlatDistance(VRRig.Instance.Head.position, hip):0.00} m from the hip"
+                )
+            );
         }
         steps(taken);
     }
