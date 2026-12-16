@@ -1878,6 +1878,10 @@ internal sealed partial class SelfTestRunner
             );
         }
         bool left = VRInput.LeftHanded;
+        // The other hand's passport down at its side first, as the two-client board step does (ParkHolder): held up at
+        // rest, the grip at the kiosk joined the passport's second grip instead (vr.623b at 1.10, 1 of 5).
+        if (HeldItem() != null && LocalHold.ItemInLeftHand != left)
+            yield return ParkHolder();
         yield return MoveTo(left, () => touch, 0.5f);
         if (OverReach(left) is { } far)
         {

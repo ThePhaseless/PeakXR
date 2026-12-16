@@ -3868,10 +3868,12 @@ internal sealed partial class SelfTestRunner
                     driver != null
                     && (driver.HandWelded(true, held) || driver.HandWelded(false, held));
                 bool onTarget = !welded && offTarget <= StrapPoseGap && turnTarget <= StrapPoseTurn;
-                // Capped, the place lies in the ground where the pack cannot go: its distance is noted, not judged.
+                // Capped, the place lies in the ground where the pack cannot go: its distance is noted, not judged. Read a
+                // millimetre wide, as the fist is: PackStrap leaves a pack exactly RestDepth (= StrapInGround) deep unlaid,
+                // and read a few frames later the Jetpack lay 0.0205 m deep (rel run at 1.10, 1 of 4).
                 bool placed = capped
-                    ? !(asLies < -StrapInGround)
-                    : onTarget && !(atTarget < -StrapInGround);
+                    ? !(asLies < -StrapInGround - 0.001f)
+                    : onTarget && !(atTarget < -StrapInGround - 0.001f);
                 // A millimetre over: the drawn hand bone against the solve's, and float.
                 if (onFist > FistOnStrap + 0.001f || !below || joined || !unscaled || !placed)
                 {

@@ -58,9 +58,18 @@ internal sealed partial class SelfTestRunner
                 Fail(F($"setup: rig scale {rig.Scale:0.000}, not {want:0.000} (world scale 0.6)"));
                 yield break;
             }
-            // Toward open ground: a wall ahead pulls the menu in (run on the beach at 1.10: 3.09 world units at wall scale
-            // 0.74), short of the old radius the step needs it past.
-            if (!ClearHeading(c, rig, out float turn, out string obstacle, MenuFarClear))
+            // Toward open, level ground: a wall, the floor or a prop ahead pulls the menu in, short of the old radius the
+            // step needs it past.
+            if (
+                !ClearHeading(
+                    c,
+                    rig,
+                    out float turn,
+                    out string obstacle,
+                    MenuFarClear,
+                    levelFor: 4f
+                )
+            )
             {
                 Fail(
                     F(

@@ -3859,11 +3859,12 @@ internal sealed partial class SelfTestRunner
             out float ahead,
             out float under
         );
-        // Before the mouth on A's side, and under it.
-        Vector3 Chin(float skew) =>
+        // Before the mouth on A's side, and under it; each later try lower: the host's head kept the blade off the zone
+        // on every try of the reds, 0.25-0.34 m from the mouth (dummy runs, Torso/Head).
+        Vector3 Chin(float skew, int lower) =>
             Mouth()
             + Flat(rig.Head.position - Mouth()) * (ahead + MouthTries.SkewAhead(skew))
-            + Vector3.down * under;
+            + Vector3.down * (under + lower * DaggerTryLower);
         // Five times the mouth dwell, and well past HandOver.Grace.
         const float DaggerAfterDwell = 1.5f;
         var tries = new MouthTries(across: true);
@@ -3932,7 +3933,7 @@ internal sealed partial class SelfTestRunner
             OfferStep(
                 left,
                 grip,
-                Chin(tries.Skew),
+                Chin(tries.Skew, tries.Try),
                 float.PositiveInfinity,
                 tries,
                 CarriedBack(left),
@@ -4626,6 +4627,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m) from the eye the hand goes with a blade across: to the side and low, 0.7 m off the eye but only
     /// half an arm from its shoulder.</summary>
     const float MpAcrossHold = 0.85f;
+
+    /// <summary>How much lower (m) each later try lays the dagger under the host's chin.</summary>
+    const float DaggerTryLower = 0.05f;
 
     /// <summary>How far (m) from the mouth A's eye may stand with a blade laid across: the fist, a third of a metre to the
     /// side and as much before the mouth, is <see cref="MpAcrossHold"/> from the eye there.</summary>
@@ -6618,17 +6622,6 @@ internal sealed partial class SelfTestRunner
             var spot = c.Center + Flat(gap) * levelIn;
             yield return MpWalkBounded(() => spot, 0.05f, 2f);
         }
-        // Near enough that the level look misses them by more than the cone: beside the body A stood 1.08 m from their
-        // centre, which lay 0.67-0.78 m lower, so the level look was 39-47 deg off, inside the 55 deg cone too (dummy runs
-        // at 1.10). One bounded step in on the level, the bodies' meeting stopping it.
-        var under = host.Center - c.Center;
-        float levelWant =
-            -under.y / Mathf.Tan((grabbing.kickAngle + KickConeMargin + 2f) * Mathf.Deg2Rad);
-        if (-under.y > 0f && LevelOf(under) > levelWant + 0.05f)
-        {
-            var nearer = c.Center + Flat(under) * (LevelOf(under) - levelWant);
-            yield return MpWalkBounded(() => nearer, 0.05f, 2f);
-        }
         Face(HostPart(host, BodypartType.Torso));
         yield return Wait(0.3f);
         // The level kick spent the whole bar (CharacterGrabbing.cs:199-201), and a shove is refused without stamina
@@ -7591,9 +7584,13 @@ internal sealed partial class SelfTestRunner
         // Let go from a squat, low over the foot's front on A's side. From A's standing reach the Compass fell 0.8-1.1 m
         // and bounced 0.46-0.72 m off the foot (b66 c2b, dummy runs); lowered over the foot's middle it was kept by the
         // host's hip, the hand 0.26-0.39 m short of its controller (dummy runs).
+        // Carried back at A's side, then down from there: held out in front between the bodies, the Compass was kept by
+        // the host's hip and torso from the walk's end on (dummy runs).
+        yield return CarryFoodBack(left);
         var stand = Foot() + Flat(c.Center - Foot()) * MpFootStand;
-        yield return MpWalkAround(() => stand, 0.1f, 4f, 1);
+        yield return MpWalkAround(() => stand, 0.1f, 6f, 1);
         Face(Foot());
+        yield return CarryFoodBack(left);
         yield return HoldingHandSettled();
         Vector3 Drop() =>
             Foot() + Flat(c.Center - Foot()) * MpFootLead + Vector3.up * MpFootDropHeight;

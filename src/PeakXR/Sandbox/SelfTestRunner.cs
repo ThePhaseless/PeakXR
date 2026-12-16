@@ -280,8 +280,6 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.222-menu-backplate", 30f, BackplateCheck());
             ClosePause();
-            yield return VRStep("vr.222b-menu-far-scale", 20f, MenuFarScaleStep());
-            ClosePause();
             yield return VRStep("vr.651-restart-note", 70f, RestartNoteStep());
             ClosePause();
             yield return VRStep("vr.266-menu-plate-masks", 30f, PlateMaskCheck());
@@ -321,6 +319,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             if (!VRSession.Active)
                 yield return Run("vr.390-walk-legs-flat", 15f, WalkLegsFlatStep());
             yield return VRStep("vr.06-features", 15f, FeaturesCheck());
+            // On the beach, not in the airport hall: the menu 4.2 world units out is several metres across, and the hall's
+            // walls and roof pulled it to 1.0-3.1 (rel runs).
+            yield return VRStep("vr.222b-menu-far-scale", 20f, MenuFarScaleStep());
+            ClosePause();
             yield return VRStep("vr.231-frame-budget", 15f, FrameBudgetCheck());
             yield return VRStep("vr.277-shared-eye-culling", 5f, SharedCullingCheck());
             yield return VRStep("vr.278-eye-dither", 5f, EyeDitherCheck());
