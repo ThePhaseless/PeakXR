@@ -458,6 +458,12 @@ public sealed class HandOver
     public static bool HeldOffAtSpot(bool keptByThem, float placeGap) =>
         keptByThem && placeGap <= PlaceRadius;
 
+    /// <summary>How far the item is from a friend's mouth for the near band (<see cref="NearPlaceRadius"/>): its own
+    /// nearest point, or, while their body holds it off, the nearer of that and its place on the controller, as at the
+    /// mouth (<see cref="HeldOffAtSpot"/>). Kept 0.47 m off with its place 0.33 m away, a Compass got no word at all (#112).</summary>
+    public static float NearGap(bool keptByThem, float itemGap, float placeGap) =>
+        keptByThem ? Math.Min(itemGap, placeGap) : itemGap;
+
     private bool applying;
     private float outFor;
     private float inFor;
