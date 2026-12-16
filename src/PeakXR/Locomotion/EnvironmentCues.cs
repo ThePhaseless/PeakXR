@@ -3,6 +3,7 @@ using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.Interact;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using UnityEngine;
@@ -243,7 +244,11 @@ internal static class EnvironmentCues
             if (!shouldOpen || __state || !Local(balloonOwner(__instance)))
                 return;
             Tugs++;
-            BodyFeedback.FeelOff(CueFeel.Contact, HapticVocabulary.Rumble(0.4f, 0.15f));
+            // At Alert and held for its length: a falling alarm pulse still playing dropped the tug at Cue (vr.215,
+            // HapticChannel.Allow), and the alarm train yields while the hand is held (Affordance.Danger).
+            var tug = HapticVocabulary.ChuteTug;
+            BodyFeedback.FeelOff(CueFeel.Contact, tug, HapticVocabulary.ChuteTugPriority);
+            Haptics.Hold(VRInput.OffHandLeft, HapticVocabulary.ChuteTugPriority, tug.Seconds);
         }
     }
 

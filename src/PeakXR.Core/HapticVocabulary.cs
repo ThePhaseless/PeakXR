@@ -78,6 +78,13 @@ public static class HapticVocabulary
     public static HapticPulse Rumble(float felt, float seconds) =>
         new(0f, Math.Clamp(felt, Floor, Ceiling), Math.Clamp(seconds, MinSeconds, MaxBurst));
 
+    /// <summary>The chute opening: a RUMBLE tug on the off hand, like the harness catching.</summary>
+    public static readonly HapticPulse ChuteTug = Rumble(0.4f, 0.15f);
+
+    /// <summary>The tug goes at Alert and holds the hand for its length: at Cue a falling alarm pulse still playing
+    /// dropped it (vr.215), and a player must feel the chute open. The alarm train yields while the hand is held.</summary>
+    public const HapticPriority ChuteTugPriority = HapticPriority.Alert;
+
     /// <summary>One ALARM lub-dub: 30 ms each, the dub <see cref="AlarmTrain.DubDelay"/> after the lub, at
     /// <see cref="AlarmTrain.Amplitude"/>. Allocates; for one-shots (a sting, a hazard grab), not per frame.</summary>
     public static HapticPulse[] AlarmPair(float urgency = 1f)
