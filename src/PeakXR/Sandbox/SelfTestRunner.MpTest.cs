@@ -7044,9 +7044,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>How far (m, level) off the torso-hip line A's centre is put beside the body: the eye, 0.25 m ahead of
-    /// it once facing the body, ends about 0.4 m off the line. At 0.55 the lying body's arms pushed A 0.4-0.6 m off its
-    /// spot after the warp (dummy run at 1.10).</summary>
-    const float BesideBodyOff = 0.65f;
+    /// it once facing the body, ends about 0.3 m off the line.</summary>
+    const float BesideBodyOff = 0.55f;
 
     /// <summary>How near (m, level) the eye may stand to the lying body's torso or hip in <see cref="BesideBody"/>.</summary>
     const float BesideBodyClear = 0.3f;
