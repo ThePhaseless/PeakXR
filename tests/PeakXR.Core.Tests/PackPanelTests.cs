@@ -725,14 +725,24 @@ public class PackPanelTests
     }
 
     [Fact]
+    public void Wear_ABackTaken_SaysSoNotPocketsFull()
+    {
+        Assert.Equal("Wearing a pack", DenyText.Label(DenyReason.BackTaken));
+        Assert.NotEqual(
+            DenyText.Label(DenyReason.PocketsFull),
+            DenyText.Label(DenyReason.BackTaken)
+        );
+    }
+
+    [Fact]
     public void Wear_AFreeBackSlot_WearsThePack() =>
         Assert.Equal(DenyReason.None, PackPanelRules.Wear(false, false, false));
 
     [Fact]
     public void Wear_TheVerdictOrder()
     {
-        // A pack already on the back first, as BeginPickup refuses it.
-        Assert.Equal(DenyReason.PocketsFull, PackPanelRules.Wear(true, true, true));
+        // A pack already on the back first, as BeginPickup refuses it; named as the back, not the pockets (F16).
+        Assert.Equal(DenyReason.BackTaken, PackPanelRules.Wear(true, true, true));
         // Climbing with a pack that cannot be pocketed.
         Assert.Equal(DenyReason.NotWhileClimbing, PackPanelRules.Wear(false, true, true));
         // The 0.25 s equip cooldown last.

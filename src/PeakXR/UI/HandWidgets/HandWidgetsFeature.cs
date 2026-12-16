@@ -17,6 +17,10 @@ public enum FeedPlacement
     LeftHand,
     RightHand,
     Hud,
+
+    /// <summary>The hand that does not hold and use items (<c>VRInput.OffHandLeft</c>), so a left-handed player's
+    /// working hand stays clear. Appended: saved LeftHand and RightHand keep their meaning.</summary>
+    OffHand,
 }
 
 /// <summary>
@@ -80,8 +84,9 @@ internal sealed class HandWidgetsSettings
             Feed = cfg.Bind(
                 section,
                 "FriendFeed",
-                FeedPlacement.LeftHand,
-                "Where the progress of friends using items on you shows."
+                FeedPlacement.OffHand,
+                "Where the progress of friends using items on you shows. OffHand: the hand that is not your "
+                    + "dominant one."
             ),
             FeedWidth = cfg.Bind(
                 section,

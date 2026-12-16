@@ -211,7 +211,12 @@ internal sealed class VoiceRuntime : MonoBehaviour
             mouth = local.GetComponent<AnimatedMouth>();
         }
         bool speaking = mouth != null && mouth.isSpeaking;
-        var glyph = VoiceKeys.Glyph(mode, key || VoiceInput.PushToTalkHeld, mute, speaking);
+        var glyph = VoiceKeys.Glyph(
+            mode,
+            key || (VoiceInput.PushToTalkHeld && !mute),
+            mute,
+            speaking
+        );
 
         // The hand the cue belongs to: the one at the mouth, else the wrist.
         var ui = PeakXR.UI.World.UIWorldFeature.Settings;

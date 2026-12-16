@@ -2650,7 +2650,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             notes.Add(
-                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn; the Wear slice wore a ground pack with no carry, and refused PocketsFull with one worn"
+                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn; the Wear slice wore a ground pack with no carry, and refused BackTaken with one worn"
             );
         }
         // Last, after both hands' panel-on parts, so they run as before: #253 with the panel off.
@@ -2762,7 +2762,7 @@ internal sealed partial class SelfTestRunner
     /// vr.589's Wear part for hand <paramref name="a"/>: the back emptied, both hands empty and a Backpack 1.5 m
     /// ahead, A's laser on its Wear slice reads vanilla's WEAR text; A's grip puts it on the back within 3 s through
     /// the game's pickup (D3): the ground pack gone, no carry, nothing in either hand, the pointed wheel closed. With
-    /// that pack worn, a second ground Backpack's Wear grip gets the PocketsFull cue at A (new since the grip) and
+    /// that pack worn, a second ground Backpack's Wear grip gets the BackTaken cue at A (new since the grip) and
     /// leaves the back slot and that pack as they were.
     /// </summary>
     IEnumerator WearSlicePart(bool a, Backpack prefab)
@@ -2818,7 +2818,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return Wait(0.5f);
 
-        // Worn: a second pack's Wear slice refuses with PocketsFull, nothing moved.
+        // Worn: a second pack's Wear slice refuses with BackTaken, nothing moved.
         var backData = c.player.backpackSlot.data;
         var second = SpawnPack(prefab, 1.5f);
         if (second == null)
@@ -2830,21 +2830,21 @@ internal sealed partial class SelfTestRunner
         yield return AimRow(a, pointed, Panels.Panel(pointed).Rows - 1, RowAct.Wear);
         if (!stepOk)
             yield break;
-        yield return WaitFor(() => Panels.HandVerdict(a) == DenyReason.PocketsFull, 0.5f);
-        if (Panels.HandVerdict(a) != DenyReason.PocketsFull)
+        yield return WaitFor(() => Panels.HandVerdict(a) == DenyReason.BackTaken, 0.5f);
+        if (Panels.HandVerdict(a) != DenyReason.BackTaken)
         {
-            Fail($"the Wear slice with a pack worn reads {Panels.HandVerdict(a)}, not PocketsFull");
+            Fail($"the Wear slice with a pack worn reads {Panels.HandVerdict(a)}, not BackTaken");
             yield break;
         }
         float mark = CueMark();
         yield return GripTo(a, 1f, 0.1f);
         yield return Wait(0.5f);
         Script(a).Grip = 0f;
-        yield return ExpectCue(a, DenyReason.PocketsFull, mark, 1.5f, seen: false);
+        yield return ExpectCue(a, DenyReason.BackTaken, mark, 1.5f, seen: false);
         if (!stepOk)
             yield break;
         if (
-            Panels.LastRefusal != DenyReason.PocketsFull
+            Panels.LastRefusal != DenyReason.BackTaken
             || !ReferenceEquals(c.player.backpackSlot.data, backData)
             || second == null
             || !second.gameObject.activeInHierarchy

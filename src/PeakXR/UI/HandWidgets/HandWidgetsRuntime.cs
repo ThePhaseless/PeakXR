@@ -29,6 +29,11 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
     private ProgressSource ringSource;
     private bool ringLeft;
 
+    /// <summary>The held item whose own cast the ring showed last frame: the hide frame reads whether it finished, since
+    /// a let-go at 95-99% hides the ring as a finish does (Item.cs:909 vs :926). Null for a fill the item does not cast
+    /// (the rope spool's <c>overrideProgress</c>, RopeTier.cs:120), judged by the fill.</summary>
+    private Item castItem;
+
     public static void Create()
     {
         var go = new GameObject("PeakXR_HandWidgets");
@@ -93,7 +98,14 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
             ringOnHand && source != ProgressSource.None ? (ringLeft ? 0 : 1)
             : source != ProgressSource.None ? 2
             : -1;
-        Haptics(pulses.Update(source != ProgressSource.None, progress), cfg.RingHaptics.Value > 0f);
+        // finishedCast stays set on the C# object through the frame even when the cast consumed the item.
+        bool? finished = castItem != null ? castItem.finishedCast : null;
+        Haptics(
+            pulses.Update(source != ProgressSource.None, progress, finished),
+            cfg.RingHaptics.Value > 0f
+        );
+        var held = source == ProgressSource.Item ? Character.localCharacter.data.currentItem : null;
+        castItem = held != null && held.castProgress > 0f ? held : null;
 
         if (ready)
             Pose(rig, cfg);
@@ -167,7 +179,10 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         }
         if (feed.Active)
         {
-            var left = cfg.Feed.Value == FeedPlacement.LeftHand;
+            var feedAt = cfg.Feed.Value;
+            var left =
+                feedAt == FeedPlacement.LeftHand
+                || (feedAt == FeedPlacement.OffHand && VRInput.OffHandLeft);
             var hand = rig.Hand(left);
             if (hand != null)
             {

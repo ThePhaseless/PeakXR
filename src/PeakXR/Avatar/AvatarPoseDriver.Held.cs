@@ -2169,13 +2169,7 @@ public partial class AvatarPoseDriver
             SnapCount++;
             body.position = exit;
             body.rotation = targetRot;
-            // A target that moved more than SnapGap in this tick jumped (a snap turn, a recentre, a peer's pose jump):
-            // kept as velocity, it flew the item the whole jump past its place for a step. A hand's own motion stays,
-            // at the chase's limit.
-            body.linearVelocity =
-                (handVelocity * dt).sqrMagnitude > ItemFollow.SnapGap * ItemFollow.SnapGap
-                    ? Vector3.zero
-                    : Vector3.ClampMagnitude(handVelocity, ItemFollow.MaxSpeed);
+            body.linearVelocity = ItemFollow.SnapVelocity(handVelocity.N(), dt).U();
             body.angularVelocity = Vector3.zero;
         }
         else

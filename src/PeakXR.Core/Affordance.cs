@@ -150,6 +150,10 @@ public enum DenyReason : byte
     /// <summary>An item the pointing hand sees but the eyes do not: the game takes only what it can see (#270).</summary>
     OutOfSight,
 
+    /// <summary>A pack's Wear with one already worn: the back slot is taken, not the pockets (the backpack wheel in VR,
+    /// #257).</summary>
+    BackTaken,
+
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -212,6 +216,7 @@ public static class DenyText
             DenyReason.InTheWay => "Something in the way",
             DenyReason.PocketFull => "Pocket taken",
             DenyReason.OutOfSight => "Can't see it",
+            DenyReason.BackTaken => "Wearing a pack",
             _ => "",
         };
 

@@ -37,10 +37,13 @@ internal static class GliderHands
         var rig = VRRig.Instance;
         if (rig == null || rig.LeftHand == null || rig.RightHand == null)
             return;
+        var vanilla = c.refs.hip.transform.forward;
+        vanilla.y = 0f;
         if (
             !GliderSteer.TryForward(
                 rig.LeftHand.position.N(),
                 rig.RightHand.position.N(),
+                vanilla.N(),
                 RealScale.World(MinSpan),
                 BankGain,
                 MaxBankDegrees,
@@ -49,8 +52,6 @@ internal static class GliderHands
         )
             return;
 
-        var vanilla = c.refs.hip.transform.forward;
-        vanilla.y = 0f;
         var correction = (heading.U() * vanilla.magnitude - vanilla) * soarForwardForce;
         var parts = c.refs.ragdoll.partList;
         for (int i = 0; i < parts.Count; i++)

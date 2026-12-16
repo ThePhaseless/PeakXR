@@ -3692,7 +3692,12 @@ internal static class PhysicalInteraction
         var stick = Debt.Stick(speed, down, fixedDt);
         climbInput = new Vector2(stick.X, stick.Y);
         DenyPull(
-            TraversalRefusal.Pull(speed > 0f ? pull.Y / (speed * dt) : 0f, slideOnly, outOfStamina),
+            TraversalRefusal.Pull(
+                speed > 0f ? pull.Y / (speed * dt) : 0f,
+                slideOnly,
+                outOfStamina,
+                sinceClimbJump: c.data.sinceClimbJump
+            ),
             leftGrip,
             rightGrip
         );
@@ -3725,7 +3730,8 @@ internal static class PhysicalInteraction
             climbing.playerSlide.y,
             slideOnly,
             mod != null ? mod.speedMultiplier : 1f,
-            climbing.climbSpeed * climbing.climbSpeedMod
+            climbing.climbSpeed * climbing.climbSpeedMod,
+            slippy: c.data.slippy
         );
         switch (
             StaminaBeat.Update(

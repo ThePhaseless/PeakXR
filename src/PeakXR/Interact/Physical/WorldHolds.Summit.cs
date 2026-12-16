@@ -78,6 +78,13 @@ internal static partial class WorldHolds
         Exit = 0.5f,
         Dwell = 0.2f,
     };
+
+    /// <summary>Real seconds the palms ride out with one off the pillar, as the revival statue's touch does
+    /// (<see cref="RespawnStatue"/>): the contact is a yes or no, so Palms's exit band never applies, and one frame
+    /// of a drifting palm would cancel the vanilla hold and restart the cast.</summary>
+    private const float PalmsOffGrace = 0.1f;
+    private static float palmsLastOn = float.NegativeInfinity;
+
     private static readonly ContactDwell PortalHand = new()
     {
         Enter = PortalReach,
@@ -400,14 +407,12 @@ internal static partial class WorldHolds
                 );
         }
         var rig = VRRig.Instance;
-        bool both =
-            pillar != null
-            && pillarCollider != null
-            && pillarCollider.enabled
-            && rig != null
-            && PalmOn(c, rig, true)
-            && PalmOn(c, rig, false);
-        if (!Palms.Update(both ? 0f : 1f, Time.unscaledDeltaTime))
+        bool live = pillar != null && pillarCollider != null && pillarCollider.enabled;
+        bool both = live && rig != null && PalmOn(c, rig, true) && PalmOn(c, rig, false);
+        if (both)
+            palmsLastOn = now;
+        bool held = both || (Palms.Active && live && now - palmsLastOn <= PalmsOffGrace);
+        if (!Palms.Update(held ? 0f : 1f, Time.unscaledDeltaTime))
             return;
         GestureRequests.Interact(pillar);
         HeldProgress(true, pillar);

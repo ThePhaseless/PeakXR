@@ -23,6 +23,8 @@ public static class VoiceInput
     /// <summary>Hold the local mic shut although the game's mode would send (Voice Activation with the palm on).</summary>
     public static bool Gate { get; internal set; }
 
-    /// <summary>What the game sees as the push-to-talk key in VR.</summary>
-    public static bool Held => PushToTalkHeld || GestureHeld;
+    /// <summary>What the game sees as the push-to-talk key in VR. The palm over the mouth drops a held binding: in
+    /// Push To Talk the mute wins (<see cref="PeakXR.Core.VoiceKeys.Key"/>), in Push To Mute <see cref="GestureHeld"/>
+    /// already presses, and Voice Activation ignores the key (CharacterVoiceHandler.cs:265).</summary>
+    public static bool Held => (PushToTalkHeld && !MuteHeld) || GestureHeld;
 }
