@@ -4611,6 +4611,10 @@ internal sealed partial class SelfTestRunner
     /// controller (<paramref name="place"/>) is there, or back down while <paramref name="tries"/> draws back.</summary>
     /// <param name="back">Where the hand draws back to (tracking space); low ahead by default.</param>
     /// <param name="hold">How far from the eye the hand may go (m).</param>
+    /// <param name="itemOut">The item itself is not in the zone yet: the hand goes on past <see cref="MpOfferStop"/> to
+    /// its hold. Stopped there, the host's head kept a Compass 0.2-0.5 m off while its place sat in the zone, and the
+    /// dwell refused it through that keep, once per approach, before the item came in (#112: c3u, and a quarter to two
+    /// thirds of dummy runs). Gone on, its place 0.00-0.08 m from the mouth, the item came to 0.15-0.22 m.</param>
     void OfferStep(
         bool left,
         in HeldGrip grip,
@@ -4618,10 +4622,11 @@ internal sealed partial class SelfTestRunner
         float place,
         MouthTries tries,
         Vector3? back = null,
-        float hold = MpFeedHold
+        float hold = MpFeedHold,
+        bool itemOut = false
     )
     {
-        if (!tries.Back && place <= MpOfferStop)
+        if (!tries.Back && place <= MpOfferStop && !itemOut)
             return;
         var rig = VRRig.Instance;
         var goal = tries.Back
@@ -6087,7 +6092,14 @@ internal sealed partial class SelfTestRunner
                     : standsFor;
             if (driver != null && driver.ReachGap(left, out float shortNow))
                 shortMax = Mathf.Max(shortMax, shortNow);
-            OfferStep(left, grip, Mouth(), Social.SocialHands.FeedPlaceGap(item, Mouth()), tries);
+            OfferStep(
+                left,
+                grip,
+                Mouth(),
+                Social.SocialHands.FeedPlaceGap(item, Mouth()),
+                tries,
+                itemOut: !inZone
+            );
             if (
                 dwellMark >= 0f
                 && CueLog.Capture.Buzzed(left, DenyReason.CantUse, dwellMark, out _)
