@@ -4769,7 +4769,7 @@ internal sealed partial class SelfTestRunner
                 bool back = eyeNow > eyeBefore + 0.03f;
                 if (back)
                 {
-                    yield return MpWalkBounded(() => stepFrom, 0.1f, 3f);
+                    yield return MpStepWalk(stepFrom);
                     yield return EyeOverBody();
                     Face(HostPart(host, BodypartType.Head));
                     yield return WaitStanceQuiet();
@@ -4798,7 +4798,7 @@ internal sealed partial class SelfTestRunner
                 + toward.normalized
                     * Mathf.Min(step, Mathf.Max(0f, toward.magnitude - MpBodiesMeet));
             stepFrom = c.Center;
-            yield return MpWalkBounded(() => to, 0.1f, 3f);
+            yield return MpStepWalk(to);
             yield return EyeOverBody();
             Face(mouth);
             yield return Wait(0.3f);
@@ -4812,7 +4812,7 @@ internal sealed partial class SelfTestRunner
         float eyeLast = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
         if (eyeLast > eyeBefore + 0.03f)
         {
-            yield return MpWalkBounded(() => stepFrom, 0.1f, 3f);
+            yield return MpStepWalk(stepFrom);
             yield return EyeOverBody();
             Face(HostPart(host, BodypartType.Head));
             yield return WaitStanceQuiet();
@@ -4820,6 +4820,18 @@ internal sealed partial class SelfTestRunner
                 $"; step-in {MpStepsIn} gained nothing (the eye {eyeBefore:0.00} to {eyeLast:0.00} m), walked back, the eye now {Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head)):0.00} m off the mouth"
             );
         }
+    }
+
+    /// <summary><see cref="MpWalkBounded"/> to <paramref name="to"/> that ends once A's middle has passed it. A step in is a
+    /// few tenths of a metre: at a low frame rate one frame of walking stepped over the 0.1 m stop, and WalkTo turned round,
+    /// walked back and coasted past the target the other way (#112, c3u at 10 fps: aimed 0.3 m in, A shoved the host, came
+    /// back out 0.45 m beyond the target, and the eye went from 0.64 to 1.63 m off the mouth).</summary>
+    IEnumerator MpStepWalk(Vector3 to)
+    {
+        var c = Character.localCharacter;
+        var way = to - c.Center;
+        way.y = 0f;
+        return MpWalkBounded(() => Vector3.Dot(to - c.Center, way) > 0f ? to : c.Center, 0.1f, 3f);
     }
 
     /// <summary>How far (m) A's eye stands from the host's mouth for the squeeze beside it: the hand at its full
