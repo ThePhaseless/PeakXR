@@ -4606,11 +4606,29 @@ internal sealed partial class SelfTestRunner
     /// the host's head stops the item too (<see cref="MouthTries"/>).</summary>
     const float MpOfferStop = 0.15f;
 
+    /// <summary>How far (m) the shaking hand goes in and out of its hold at the mouth: each swap moves it 0.06 m, past
+    /// HandStill.Radius (0.05 m), so the mouth dwell (HandOver.MouthDwell, 0.3 s) never finishes while it shakes. Held
+    /// still as soon as its place was there, the dwell refused the Compass through the host's body before the item
+    /// itself came in, once per approach, and the item slid into the zone a second later (#112: c3u, and a quarter
+    /// to two thirds of dummy runs).</summary>
+    const float OfferShakeReach = 0.03f;
+
+    /// <summary>How long (s) the shaking hand stays on each side, under the 0.3 s mouth dwell.</summary>
+    const float OfferShakeHalf = 0.15f;
+
+    /// <summary>How far (m) past the zone's entry radius an item that came in may wobble before the hand moves again.</summary>
+    const float OfferSettleSlack = 0.01f;
+
+    /// <summary>The shaking hand's clock (<see cref="OfferStep"/>).</summary>
+    float offerShake;
+
     /// <summary>One frame of an item offered at <paramref name="mouth"/>: the item, not the hand, to the moving mouth, as
     /// feed does (MP run 24: chasing the gap kept a Frisbee at the mouth 0.4 s in all), at rest once its place on the
     /// controller (<paramref name="place"/>) is there, or back down while <paramref name="tries"/> draws back.</summary>
     /// <param name="back">Where the hand draws back to (tracking space); low ahead by default.</param>
     /// <param name="hold">How far from the eye the hand may go (m).</param>
+    /// <param name="shake">The item itself is not in the zone yet: the hand keeps moving at the mouth
+    /// (<see cref="OfferShakeReach"/>), so the dwell starts only once it is.</param>
     void OfferStep(
         bool left,
         in HeldGrip grip,
@@ -4618,10 +4636,11 @@ internal sealed partial class SelfTestRunner
         float place,
         MouthTries tries,
         Vector3? back = null,
-        float hold = MpFeedHold
+        float hold = MpFeedHold,
+        bool shake = false
     )
     {
-        if (!tries.Back && place <= MpOfferStop)
+        if (!tries.Back && place <= MpOfferStop && !shake)
             return;
         var rig = VRRig.Instance;
         var goal = tries.Back
@@ -4633,6 +4652,13 @@ internal sealed partial class SelfTestRunner
                     ) - VRInput.HeadPosition,
                     hold
                 );
+        if (shake && !tries.Back)
+        {
+            offerShake = (offerShake + Time.unscaledDeltaTime) % (2f * OfferShakeHalf);
+            goal +=
+                (goal - VRInput.HeadPosition).normalized
+                * (offerShake < OfferShakeHalf ? OfferShakeReach : -OfferShakeReach);
+        }
         // Under a throw's speed and slow enough for the weld: the item sweeps the line the hand takes.
         SetHand(
             left,
@@ -6037,6 +6063,10 @@ internal sealed partial class SelfTestRunner
         var standAt = c.Center;
         float shortMax = 0f;
         var driver = AvatarPoseDriver.Of(c);
+        // How long the last try has held the item kept out of the zone, and how long the hand shook in all.
+        float lastKept = 0f;
+        float shookFor = 0f;
+        bool settled = false;
         while (Now < end && item != null && HeldItem() == item)
         {
             // The item's nearest point from the mouth, for the note (SocialHands.UpdateFeed's measure).
@@ -6087,7 +6117,22 @@ internal sealed partial class SelfTestRunner
                     : standsFor;
             if (driver != null && driver.ReachGap(left, out float shortNow))
                 shortMax = Mathf.Max(shortMax, shortNow);
-            OfferStep(left, grip, Mouth(), Social.SocialHands.FeedPlaceGap(item, Mouth()), tries);
+            float placeNow = Social.SocialHands.FeedPlaceGap(item, Mouth());
+            lastKept =
+                tries.Last && !inZone && placeNow <= Social.SocialHands.FeedRadius
+                    ? lastKept + Time.unscaledDeltaTime
+                    : 0f;
+            // The hand moves until the item itself is in, so the dwell refuses it there and not through the host's body
+            // keeping it; on the last try only for as long as a try lasts, so a body that keeps it out for good still gets
+            // its refusal (read as kept) rather than none.
+            // Still from the frame the item is in until it is a centimetre out: the host's head kept a Compass at 0.21-0.22 m,
+            // on the zone's edge, and a hand that started and stopped with every frame's reading never let the dwell finish.
+            settled =
+                !tries.Back
+                && gapNow <= Social.SocialHands.FeedRadius + (settled ? OfferSettleSlack : 0f);
+            bool shake = !settled && !(tries.Last && lastKept >= MouthTries.KeptFor);
+            shookFor += shake && !tries.Back ? Time.unscaledDeltaTime : 0f;
+            OfferStep(left, grip, Mouth(), placeNow, tries, shake: shake);
             if (
                 dwellMark >= 0f
                 && CueLog.Capture.Buzzed(left, DenyReason.CantUse, dwellMark, out _)
@@ -6116,7 +6161,7 @@ internal sealed partial class SelfTestRunner
         }
         string itemName = item != null ? item.name : "the item";
         string held = F(
-            $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, {tries.Try + 1} approach(es), the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller"
+            $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the hand kept moving {shookFor:0.0} s with the item out of it, the refusal standing {standsFor:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, {tries.Try + 1} approach(es), the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller"
         );
         // Only the mouth dwell's own refusal passes (#112): a near band's, a standing ring or silence fails by name.
         string counts = F(
