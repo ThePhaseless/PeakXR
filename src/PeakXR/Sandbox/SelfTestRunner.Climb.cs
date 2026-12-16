@@ -3340,6 +3340,51 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no ClimbingSpike, Apple or RopeShooter item";
             yield break;
         }
+        // The RopeShooter's place on the right hand's body, in that body's frame: a plain equip in the open puts it
+        // there (AvatarPoseDriver.AttachAtEquip). At the wall a slab is built on the far end of that place, so the hand
+        // change's place reads blocked by construction while the line to it stays clear: the wall alone gave the case
+        // in about half the launches, by where the body stood (#393).
+        var driver = AvatarPoseDriver.Of(c);
+        EmptyHotbar(c);
+        int weldsAtRead = driver != null ? driver.EquipWelds : 0;
+        yield return GiveAndHold(shooter, false);
+        if (!stepOk)
+            yield break;
+        yield return WaitFor(() => c.data.sinceItemAttach > 0.1f, 1f);
+        var held = HeldItem();
+        var handR = c.refs.ragdoll.partDict[BodypartType.Hand_R].Rig;
+        if (
+            held == null
+            || driver == null
+            // The equip's own weld, its move onto the hand not refused: the locked weld keeps it where it was put.
+            || driver.EquipWelds == weldsAtRead
+            || driver.EquipWeldMapRefused
+            || !PeakXR.Interact.ItemGrabShape.ColliderBox(
+                held,
+                held.transform.worldToLocalMatrix,
+                out var boxMin,
+                out var boxMax
+            )
+        )
+        {
+            SetupFailed(
+                F(
+                    $"the RopeShooter was not put on the right hand's body in the open (welded {(driver != null && driver.EquipWelds != weldsAtRead)}, refused by the map {driver != null && driver.EquipWeldMapRefused})"
+                )
+            );
+            yield break;
+        }
+        var inHand = Quaternion.Inverse(handR.rotation);
+        var shooterAt = inHand * (held.transform.position - handR.position);
+        var shooterTurn = inHand * held.transform.rotation;
+        var shooterScale = held.transform.lossyScale;
+        var shooterBox = new Bounds(((boxMin + boxMax) * 0.5f).U(), (boxMax - boxMin).U());
+        // Its weld's slip watch ends before ToWall warps.
+        yield return Wait(EquipWeldSettle);
+        c.refs.items.EquipSlot(Zorro.Core.Optionable<byte>.None);
+        yield return WaitFor(() => HeldItem() == null, 2f);
+        GameObject placeSlab = null;
+        OnRestore(() => Remove(placeSlab));
         yield return ToWall();
         if (!wallReady)
             yield break;
@@ -3349,7 +3394,6 @@ internal sealed partial class SelfTestRunner
         AvatarPoseDriver.RecordEquipPlace = true;
         OnRestore(() => AvatarPoseDriver.RecordEquipPlace = false);
         EmptyHotbar(c);
-        var driver = AvatarPoseDriver.Of(c);
         var rig = VRRig.Instance;
         if (driver != null)
             driver.ResetWeldMax();
@@ -3408,9 +3452,36 @@ internal sealed partial class SelfTestRunner
                         c.refs.ragdoll.partDict[BodypartType.Hand_R].Rig.position - wallFace.point,
                         wallFace.normal
                     );
+                    if (ReferenceEquals(item, shooter))
+                    {
+                        Remove(placeSlab);
+                        var handNow = c.refs.ragdoll.partDict[BodypartType.Hand_R].Rig;
+                        placeSlab = PlaceEndSlab(
+                            handNow.position + handNow.rotation * shooterAt,
+                            handNow.rotation * shooterTurn,
+                            shooterScale,
+                            shooterBox,
+                            c.refs.ragdoll.partDict[BodypartType.Hand_L].Rig.position
+                        );
+                        PassHolder(c, new List<GameObject> { placeSlab });
+                    }
                 }
                 int weldsBefore = driver != null ? driver.EquipWelds : 0;
                 yield return GiveAndHold(item, left);
+                if (placeSlab != null && driver != null)
+                {
+                    // Where the equip left the RopeShooter against its predicted place, in the hand body's frame: on the
+                    // place when the move was not refused.
+                    yield return WaitFor(() => driver.EquipWelds != weldsBefore, 0.5f);
+                    var handNow = c.refs.ragdoll.partDict[BodypartType.Hand_R].Rig;
+                    var gave = HeldItem();
+                    if (gave != null)
+                        Plugin.Log.LogInfo(
+                            F(
+                                $"[selftest] vr.393 RopeShooter at its weld {Vector3.Distance(Quaternion.Inverse(handNow.rotation) * (gave.transform.position - handNow.position), shooterAt):0.000} m and {Quaternion.Angle(Quaternion.Inverse(handNow.rotation) * gave.transform.rotation, shooterTurn):0} deg off its place read in the open; slab {placeSlab.transform.position} size {placeSlab.transform.localScale}, item at {gave.transform.position}"
+                            )
+                        );
+                }
                 // The holding hand goes to the chest, aimed up and back over the shoulder as vr.267 holds the spike clear,
                 // so the item turned to it clears the wall: at the step's usual rest, 0.4 m ahead of the eyes, the controller
                 // itself was past the wall face, and beside the hip with the fingers out the spike's blade still reached past
@@ -3433,6 +3504,8 @@ internal sealed partial class SelfTestRunner
                 // wall 0.3 s after its attach, and the step then stopped before saying why (b66 g41g).
                 yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
                 var seen = ReadShooterCase(driver, item, shooter, weldsBefore);
+                Remove(placeSlab);
+                placeSlab = null;
                 // Where the body stands after the steps before it varies, so one rest misses the case now and then (the
                 // place open at the wall, b66 g41i): the hand moves 0.1 m and the RopeShooter is given again.
                 if (
@@ -3526,6 +3599,36 @@ internal sealed partial class SelfTestRunner
         }
         // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn).
         JudgeStepWelds("vr.393", driver);
+    }
+
+    /// <summary>vr.393: a slab over the outer half of the item's box (item frame) at the place (<paramref name="pos"/>,
+    /// <paramref name="rot"/>), on its long axis's end away from <paramref name="away"/> (the hand the item comes from).
+    /// The place check's box meets it (AvatarPoseDriver.PlaceBlocker); the line from the item to the place's centre, which
+    /// the line check casts first (EquipMoveClear), does not.</summary>
+    static GameObject PlaceEndSlab(
+        Vector3 pos,
+        Quaternion rot,
+        Vector3 scale,
+        Bounds box,
+        Vector3 away
+    )
+    {
+        var abs = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+        var size = Vector3.Scale(box.size, abs);
+        var centre = pos + rot * Vector3.Scale(box.center, scale);
+        int axis =
+            size.x >= size.y && size.x >= size.z ? 0
+            : size.y >= size.z ? 1
+            : 2;
+        var along = Vector3.zero;
+        along[axis] = 1f;
+        var end = rot * along;
+        if (Vector3.Dot(end, centre - away) < 0f)
+            end = -end;
+        float half = 0.5f * size[axis];
+        var slab = size + Vector3.one * 0.1f;
+        slab[axis] = 0.5f * half + 0.05f;
+        return MakeSlab(centre + end * (0.75f * half + 0.025f), rot, slab);
     }
 
     /// <summary>Tries vr.393 gives the RopeShooter to come to its case: the right hand 0.1 m nearer the wall or farther
