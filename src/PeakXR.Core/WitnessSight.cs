@@ -54,12 +54,9 @@ public static class WitnessSight
     const float CheckSliver = 0.15f;
     const float CheckFails = -0.02f;
 
-    /// <summary>How far (m) beyond mp-check's limit the chooser keeps the friend. It judges the friend's copy on its own
-    /// client, which the bodies push about; mp-check judges where the friend's own client says it stood. At b66's
-    /// still checkpoints with the bodies within 1.2 m, B's copy of A stood a median 0.04 m and at the 90th percentile
-    /// 0.16 m from A's own record (up to 0.43 m). A wider margin, or one that also widens mp-check's window along the line,
-    /// turned twice as many of b66's pictures to the back of the head.</summary>
-    public const float CopyGap = 0.15f;
+    /// <summary>How far (m) beyond mp-check's limit the chooser keeps the friend: the manifest writes the camera, the face
+    /// and the friend's torso to the millimetre, which moves the line by less than this.</summary>
+    const float Rounding = 0.005f;
 
     /// <summary>The least (m) by which a point of the column over <paramref name="torso"/> (it and four more, 0.15 m apart
     /// upward) stands outside mp-check's limit about the line from <paramref name="eye"/> to <paramref name="face"/>, or
@@ -86,11 +83,12 @@ public static class WitnessSight
         return least;
     }
 
-    /// <summary>True when the friend's torso at <paramref name="torso"/> comes within <see cref="CopyGap"/> of mp-check
-    /// failing the view from <paramref name="eye"/> of the face over <paramref name="headBone"/>, read as mp-check reads
-    /// it: the face's ball straight over the head bone.</summary>
+    /// <summary>True when mp-check would fail the view from <paramref name="eye"/> of the face over
+    /// <paramref name="headBone"/> with a friend's torso at <paramref name="torso"/>, read as mp-check reads it: the face's
+    /// ball straight over the head bone. The chooser writes these same points to the manifest and mp-check reads them
+    /// there, so both judge the friend's copy the picture shows.</summary>
     public static bool ColumnCovers(Vector3 eye, Vector3 headBone, Vector3 torso) =>
-        ColumnOff(eye, headBone + new Vector3(0f, HeadOver, 0f), torso) < CheckFails + CopyGap;
+        ColumnOff(eye, headBone + new Vector3(0f, HeadOver, 0f), torso) < CheckFails + Rounding;
 
     /// <summary>True when a friend's head, shoulders and chest together hide more than <see cref="Sliver"/> of the face that
     /// <paramref name="eye"/> would see: points on the front of the head's ball about <paramref name="face"/>, which looks

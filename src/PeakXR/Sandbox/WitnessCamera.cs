@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using PeakXR.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -113,7 +115,7 @@ internal sealed class WitnessCamera
     /// one before it stops 0.1 m short (so the ground under the feet does not count), and no other player's drawn head,
     /// shoulders or chest cover the subject's face (<see cref="WitnessSight"/>); the subject's own colliders and held item are ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none
     /// clear the asked heading pulls in to its centre-line hit, never closer than 1.4 m. Adds <c>distance</c>,
-    /// <c>heading</c>, <c>occluded</c> and, when occluded, <c>blocked</c> (e.g. <c>torso PalmTrunk_03, camera player 2 Head</c>) to
+    /// <c>heading</c>, <c>occluded</c>, <c>face</c>, <c>friends</c> and, when occluded, <c>blocked</c> (e.g. <c>torso PalmTrunk_03, camera player 2 Head</c>) to
     /// <paramref name="meta"/>; false when the view is still blocked.
     /// </summary>
     public bool Place(Character subject, Vector3 flatForward, float headingDegrees, JsonLine meta)
@@ -162,8 +164,42 @@ internal sealed class WitnessCamera
             .Bool("occluded", occluded);
         if (occluded)
             meta.Str("blocked", string.Join(", ", Blockers));
+        // What the face check judged, for mp-check to judge the same (#339).
+        var head = subject.Head;
+        meta.Vec("face", head.x, head.y, head.z).Raw("friends", Friends(subject));
         return !occluded;
     }
+
+    /// <summary>The torso of each other player as this client draws it, as a JSON array of points.</summary>
+    static string Friends(Character subject)
+    {
+        var json = new StringBuilder("[");
+        var all = Character.AllCharacters;
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (!IsFriend(subject, all[i]))
+                continue;
+            var c = all[i].Center;
+            json.Append(json.Length > 1 ? ",[" : "[")
+                .Append(Mm(c.x))
+                .Append(',')
+                .Append(Mm(c.y))
+                .Append(',')
+                .Append(Mm(c.z))
+                .Append(']');
+        }
+        return json.Append(']').ToString();
+    }
+
+    /// <summary>As <see cref="JsonLine"/> writes a number: to the millimetre.</summary>
+    static string Mm(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+    /// <summary>Another player whose body this client draws.</summary>
+    static bool IsFriend(Character subject, Character other) =>
+        other != null
+        && other != subject
+        && other.IsPlayerControlled
+        && other.gameObject.activeInHierarchy;
 
     static Vector3 At(Vector3 subject, Vector3 flatForward, float heading, float distance) =>
         subject + Quaternion.Euler(0f, heading, 0f) * flatForward * distance + Vector3.up * Lift;
@@ -238,13 +274,7 @@ internal sealed class WitnessCamera
         for (int i = 0; i < all.Count; i++)
         {
             var other = all[i];
-            if (
-                other == null
-                || other == subject
-                || !other.IsPlayerControlled
-                || !other.gameObject.activeInHierarchy
-                || !HidesFace(pos, subject, other)
-            )
+            if (!IsFriend(subject, other) || !HidesFace(pos, subject, other))
                 continue;
             if (names == null)
                 return false;
@@ -255,7 +285,7 @@ internal sealed class WitnessCamera
     }
 
     /// <summary>Whether <paramref name="other"/>'s drawn body covers <paramref name="subject"/>'s face from
-    /// <paramref name="pos"/>: mp-check's line with room for where the friend's own client puts it (#339), the heads,
+    /// <paramref name="pos"/>: mp-check's line (#339), the heads,
     /// then their shoulders and chest too.</summary>
     static bool HidesFace(Vector3 pos, Character subject, Character other)
     {

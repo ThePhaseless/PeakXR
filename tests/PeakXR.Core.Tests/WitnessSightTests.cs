@@ -150,9 +150,9 @@ public class WitnessSightTests
         Assert.True(WitnessSight.ColumnCovers(C1sEye, C1sHead, C1sTorso));
 
     [Theory]
-    [InlineData(0.6f, true)] // mp-check passes it by 0.09 m, less than the friend's copy often stands off
-    [InlineData(1f, false)]
-    public void ACopyGapFromTheLimit_IsNotClear(float beside, bool covers) =>
+    [InlineData(0.49f, true)] // 0.023 m inside: mp-check fails it
+    [InlineData(0.505f, false)] // 0.008 m inside: within the 0.02 m mp-check allows
+    public void TheChooser_RejectsWhatMpCheckFails(float beside, bool covers) =>
         Assert.Equal(
             covers,
             WitnessSight.ColumnCovers(
@@ -165,8 +165,8 @@ public class WitnessSightTests
     [Fact]
     public void BesideThatFriend_SomeHeadingIsClear()
     {
-        // The camera's places about A's torso in the c1s picture, 0.25 m up: the four headings away from the friend stay free
-        // at both distances, and one more from afar; from 1.6 m it stands within the copy gap of mp-check's limit.
+        // The camera's places about A's torso in the c1s picture, 0.25 m up: the five headings away from the friend stay
+        // free at both distances.
         var torso = new Vector3(16.405f, 2.959f, -373.007f);
         int clear = 0;
         for (int h = 0; h < 8; h++)
@@ -177,7 +177,7 @@ public class WitnessSightTests
                 if (!WitnessSight.ColumnCovers(eye, C1sHead, C1sTorso))
                     clear++;
             }
-        Assert.Equal(9, clear);
+        Assert.Equal(10, clear);
     }
 
     [Fact]
