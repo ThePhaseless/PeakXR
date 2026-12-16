@@ -3364,6 +3364,7 @@ internal sealed partial class SelfTestRunner
             // the attach, so the spike put on it would have its blade in the wall (the move is refused), and so would
             // the spike turned to it: the old weld turned the hand by the whole mismatch in one write.
             float shooterNearer = 0f;
+            float shooterOff = float.NaN;
             for (int shooterTry = 0; ; shooterTry++)
             {
                 if (left && rig != null)
@@ -3378,11 +3379,19 @@ internal sealed partial class SelfTestRunner
                     HeadFrame(out var head, out var forward, out var right);
                     SetHand(true, Rest(head, forward, -right).Position);
                     // A RopeShooter given again comes from nearer the wall (its place was open) or farther (the line refused).
-                    SetHand(
-                        false,
-                        Rest(head, forward, right).Position
-                            - (Flat(wallFace.normal) * shooterNearer)
-                    );
+                    // Tracking space, as SetHand takes it: the wall's world normal turned into the rig's frame.
+                    var hand = Rest(head, forward, right).Position;
+                    if (rig != null)
+                    {
+                        var into = rig.Origin.InverseTransformDirection(-wallFace.normal);
+                        into.y = 0f;
+                        hand += into.normalized * shooterNearer;
+                        shooterOff = Vector3.Dot(
+                            rig.Origin.TransformPoint(hand) - wallFace.point,
+                            wallFace.normal
+                        );
+                    }
+                    SetHand(false, hand);
                     yield return Wait(0.3f);
                 }
                 int weldsBefore = driver != null ? driver.EquipWelds : 0;
@@ -3420,7 +3429,7 @@ internal sealed partial class SelfTestRunner
                     shooterNearer += seen == ShooterCase.PlaceOpen ? 0.1f : -0.1f;
                     Plugin.Log.LogInfo(
                         F(
-                            $"[selftest] vr.393 RopeShooter case missed ({seen}): given again with the right hand {shooterNearer:+0.0;-0.0} m toward the wall"
+                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand {shooterOff:0.00} m off the wall face; given again with it {shooterNearer:+0.0;-0.0} m toward the wall"
                         )
                     );
                     yield return ReleaseHeld();
