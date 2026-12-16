@@ -1490,8 +1490,8 @@ internal sealed class SocialHands : IGripExtension
     /// cone with the hand at their mouth feeds wherever the food hangs (<see cref="FeedZone.Offered"/>). Exempt, as the game is (<see cref="Gated"/>): an item they
     /// cannot take, a bot, the game's own feed window (overrideFeedAngle) and a friend fully passed out. Off their front
     /// at the mouth, a squeeze says WrongAngle at their mouth once per press and keeps the trigger from the item's own
-    /// use (<see cref="FrontPress"/>), and so does food held to their mouth at rest with the look on them, once a visit; a
-    /// hand there on its way to their pack says nothing.
+    /// use (<see cref="FrontPress"/>), and so does food held to their mouth at rest with the look on them, once a visit, also
+    /// from behind them, where only the squeeze feeds; a hand there on its way to their pack says nothing.
     /// </summary>
     private bool UpdateFeed(Character c)
     {
@@ -1588,6 +1588,17 @@ internal sealed class SocialHands : IGripExtension
                 : null;
         if (off == null)
             off = keptOff;
+        // From behind them food at rest feeds nobody (behind, below), even in front of their face: that rest is refused
+        // too, the squeeze still feeds (#119; rig 2 at 1.10, 114 deg round, 3 s at their mouth and no word).
+        bool restBehind =
+            part == BodypartType.Head
+            && feedCandidate != null
+            && Gated(item, feedCandidate)
+            && FeedZone.FeederBehind(
+                OffFront(feedCandidate, PartPosition(c, BodypartType.Head, c.Center))
+            );
+        if (restBehind)
+            off = feedCandidate;
         bool handStill = feedHand.Update(Interact.Physical.HeldGestures.RestPoint(left));
         // Held to their mouth and left there, with the look on them: a try, not a hand on its way to their pack.
         bool tries = false;
@@ -1605,7 +1616,7 @@ internal sealed class SocialHands : IGripExtension
             tries = shut == 0;
             offFrontGates[shut] += Time.unscaledDeltaTime;
         }
-        if (offFrontPress.Update(off != null, trigger, tries, Time.unscaledDeltaTime))
+        if (offFrontPress.Update(off != null, trigger, tries, Time.unscaledDeltaTime, restBehind))
         {
             Affordance.DenyAtHand(
                 left,
@@ -1615,7 +1626,7 @@ internal sealed class SocialHands : IGripExtension
             );
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[interact.social] {item.name} refused at a friend's mouth, WrongAngle on the {(trigger ? "squeeze" : "rest")}: off their front the item {OffFront(off, box.center):0} deg, the hand {OffFront(off, HoldingHand(point)):0}, the player {OffFront(off, PartPosition(c, BodypartType.Head, c.Center)):0} (#119)"
+                    $"[interact.social] {item.name} refused at a friend's mouth, WrongAngle on the {(trigger ? "squeeze" : restBehind ? "rest from behind" : "rest")}: off their front the item {OffFront(off, box.center):0} deg, the hand {OffFront(off, HoldingHand(point)):0}, the player {OffFront(off, PartPosition(c, BodypartType.Head, c.Center)):0} (#119)"
                 )
             );
         }
@@ -1627,7 +1638,7 @@ internal sealed class SocialHands : IGripExtension
                 && feedCandidate == null
                 && NearestPart(c, part, box, FeedExitRadius + grow, item, null, anyAngle: true)
                     != null;
-        else if (!offFrontLogged)
+        else if (!offFrontLogged && !restBehind)
         {
             offFrontLogged = true;
             Plugin.Log.LogInfo(

@@ -157,8 +157,17 @@ public sealed class FrontPress
     /// <param name="resting">The player holds it to their mouth and means it: the hand still and its item's place there,
     /// both players still, the look on them. A hand on its way to their pack does not.</param>
     /// <param name="dt">Seconds since the last update.</param>
+    /// <param name="squeezeFeeds">The friend's front lets the item in, but the player stands behind them
+    /// (<see cref="FeedZone.FeederBehind"/>): food at rest feeds nothing there and is refused here, while the squeeze
+    /// feeds, so the trigger is left to it (#119).</param>
     /// <returns>True on the press, or the rest of <see cref="RestDwell"/>, to cue.</returns>
-    public bool Update(bool offFront, bool trigger, bool resting = false, float dt = 0f)
+    public bool Update(
+        bool offFront,
+        bool trigger,
+        bool resting = false,
+        float dt = 0f,
+        bool squeezeFeeds = false
+    )
     {
         if (!trigger)
             held = false;
@@ -174,15 +183,18 @@ public sealed class FrontPress
         away = 0f;
         if (!trigger)
         {
-            armed = true;
+            armed = !squeezeFeeds;
             restFor = resting ? restFor + dt : 0f;
             if (said || restFor < RestDwell)
                 return false;
             said = true;
             return true;
         }
-        if (!armed)
+        if (!armed || squeezeFeeds)
+        {
+            armed = false;
             return false;
+        }
         armed = false;
         held = true;
         said = true;
