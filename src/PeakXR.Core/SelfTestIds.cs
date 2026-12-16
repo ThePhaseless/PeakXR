@@ -56,6 +56,7 @@ public static class SelfTestIds
         "board",
         "campfire-far",
         "carry",
+        "carry-pack",
         "climb",
         "drop",
         "dummy.carry",

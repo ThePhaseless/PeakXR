@@ -5324,7 +5324,8 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("vr.425-reach-out-grace-fist", 50f, true, MpReachOutGraceFist());
         yield return MpStep("vr.424-reach-out-far", 50f, true, MpReachOutFar());
         yield return HostWake();
-        yield return MpStep("kick-mode", 40f, true, KickMode());
+        // 75 s: #406's two look cases add a pass-out, a walk to the body and two head pitches.
+        yield return MpStep("kick-mode", 75f, true, KickMode());
         yield return MpStep("carry", 90f, true, MpCarry());
         yield return HostWake();
         yield return MpStep("pack", MpPackBudget, true, MpPack());
@@ -5335,6 +5336,9 @@ internal sealed partial class SelfTestRunner
             true,
             MpPointFriendPack()
         );
+        // #407: B still wears its pack from the steps before; awake again for vr.592.
+        yield return MpStep("carry-pack", 90f, true, MpCarryPack());
+        yield return HostWake();
         yield return MpStep("vr.592-mp-pack-carry", 90f, true, MpPackCarry());
         yield return MpStep("vr.593-mp-pack-two-held", 90f, true, MpPackTwoHeld());
         // The later steps start with A's back empty, as before vr.592 (the shoulder anchor would take grips): dropped
@@ -6240,8 +6244,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// kick-mode (the host's custom run sets HelpingHand to kick, CharacterGrabbing.cs:33): a grip on the host's hand
-    /// must not kick (no stamina spent, no RPCA_Fall on B); then both open palms pushed at the host kick through the
-    /// game's own reach press (CharacterGrabbing.cs:104).
+    /// must not kick (no stamina spent, no RPCA_Fall on B). Then #406's look down: the game kicks along the look, levelled
+    /// only when it points up (KickRoutine, CharacterGrabbing.cs:209-218). Looking well down at the standing host, the
+    /// shove must be refused WrongAngle at the hand, with no kick, no stamina spent and no fall (<see cref="KickLookDown"/>).
+    /// Then both open palms pushed at the host on the level kick through the game's own reach press
+    /// (CharacterGrabbing.cs:104). Last, the host lies passed out more than the cone below A, and A looks down at them:
+    /// that shove must kick, and the host must fall (<see cref="KickLowFriend"/>).
     /// </summary>
     IEnumerator KickMode()
     {
@@ -6268,21 +6276,313 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         yield return HandsRelease();
+        var host = Host();
+        if (host == null)
+        {
+            SetupSkip("no host");
+            yield break;
+        }
+        // Both look cases script the head; a timeout or failure gives it back.
+        bodyRestore += ReleaseHead;
+        yield return KickLookDown(c, host);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        string downNote = kickNote;
+        yield return ShoveReady();
+        yield return ShovePush(0f);
+        yield return Until(() => c.data.isKicking, 1f, "the shove did not kick");
+        if (!stepOk)
+            yield break;
+        yield return KickLowFriend(c, host);
+        if (stepOk && stepSkip == null)
+            stepNote = F(
+                $"grip kept stamina {stamina:0.00}; {downNote}; level shove kicked; {kickNote}"
+            );
+    }
+
+    /// <summary>What the last #406 look case saw, for the step's note.</summary>
+    string kickNote;
+
+    /// <summary>How far (deg) the head pitches down at the standing host: past the game's 45 deg cone with room to spare,
+    /// while the level look stays on them.</summary>
+    const float KickLookDownPitch = 60f;
+
+    /// <summary>The margin (deg) each look case keeps from the game's kick cone on both looks, so the case tells the
+    /// pitched look from the level one.</summary>
+    const float KickConeMargin = 5f;
+
+    /// <summary>How far (deg) under the level the palms push at a friend lying below: inside ShoveGesture's 60 deg of the
+    /// level forward and within ShoveTarget's 60 deg of a friend 50-70 deg down.</summary>
+    const float KickLowPush = 40f;
+
+    /// <summary>The game's kick direction (CharacterGrabbing.cs:212-217): the look, levelled only when it points up.</summary>
+    static Vector3 GameKickLook(Vector3 look)
+    {
+        if (look.y > 0f)
+        {
+            look.y = 0f;
+            look.Normalize();
+        }
+        return look;
+    }
+
+    /// <summary>The kick geometry A has now against <paramref name="host"/>: the angle off the game's kick look and off
+    /// the level look, and the distance, centre to centre as KickRoutine measures (CharacterGrabbing.cs:211-219).</summary>
+    static void KickGeometry(
+        Character c,
+        Character host,
+        out float pitched,
+        out float level,
+        out float distance
+    )
+    {
+        var to = host.Center - c.Center;
+        pitched = Vector3.Angle(GameKickLook(c.data.lookDirection), to);
+        level = Vector3.Angle(Flat(c.data.lookDirection), to);
+        distance = to.magnitude;
+    }
+
+    static string KickGeometryNote(Character c, Character host)
+    {
+        KickGeometry(c, host, out float pitched, out float level, out float distance);
+        return F(
+            $"look {pitched:0} deg off the host, the level look {level:0} deg, {distance:0.00} m centre to centre (cone {c.refs.grabbing.kickAngle:0}, reach {c.refs.grabbing.kickDistance:0.00}), the host {(host.Center - c.Center).y:0.00} m below"
+        );
+    }
+
+    /// <summary>Both hands to the rest pose under the head as it is now, slowly: a pitched head moved it, and only the push
+    /// may be fast (ShoveGesture re-arms once both hands slow).</summary>
+    IEnumerator ShoveReady()
+    {
         HeadFrame(out var head, out var forward, out var right);
-        var l = Rest(head, forward, -right).Position;
-        var r = Rest(head, forward, right).Position;
+        yield return MoveTrack(true, Rest(head, forward, -right).Position, 0.2f);
+        yield return MoveTrack(false, Rest(head, forward, right).Position, 0.2f);
+        yield return null;
+    }
+
+    /// <summary>Both open palms pushed 0.45 m in 0.15 s (3 m/s, ShoveGesture), <paramref name="down"/> degrees under the
+    /// level forward.</summary>
+    IEnumerator ShovePush(float down)
+    {
+        HeadFrame(out _, out var forward, out _);
+        var l = Script(true).Position;
+        var r = Script(false).Position;
+        float rad = down * Mathf.Deg2Rad;
+        var push = (forward * Mathf.Cos(rad) + Vector3.down * Mathf.Sin(rad)) * 0.45f;
         float start = Now;
-        // 0.45 m in 0.15 s: 3 m/s, both palms open (ShoveGesture).
         while (Now - start < 0.15f)
         {
             float t = (Now - start) / 0.15f;
-            SetHand(true, l + forward * (0.45f * t));
-            SetHand(false, r + forward * (0.45f * t));
+            SetHand(true, l + push * t);
+            SetHand(false, r + push * t);
             yield return null;
         }
-        yield return Until(() => c.data.isKicking, 1f, "the shove did not kick");
-        if (stepOk)
-            stepNote = $"grip kept stamina {stamina:0.00}; shove kicked";
+    }
+
+    /// <summary>
+    /// #406, a look down at a friend standing level: the head pitched <see cref="KickLookDownPitch"/> down while the
+    /// level look stays on the host. The game's kick would miss them (KickRoutine, CharacterGrabbing.cs:212-219), so the
+    /// shove must be refused WrongAngle on the dominant hand (SocialHands.UpdateShove), with no kick, no stamina spent
+    /// and no fall within the kick's delay. The ring sits on the host's torso, above the view at this pitch: the sound and
+    /// the haptic carry the cue. A check on the level look (#406's bug) kicks here and fails the step.
+    /// </summary>
+    IEnumerator KickLookDown(Character c, Character host)
+    {
+        var grabbing = c.refs.grabbing;
+        Face(host.Head);
+        yield return Wait(0.3f);
+        var eye = VRInput.HeadPosition;
+        var level = LevelNow();
+        yield return PitchHead(eye, level, 0f, KickLookDownPitch, 0.4f);
+        yield return ShoveReady();
+        // The character's look follows the headset a frame or more late.
+        yield return WaitFor(
+            () =>
+            {
+                KickGeometry(c, host, out float p, out _, out _);
+                return p > grabbing.kickAngle + KickConeMargin;
+            },
+            1f
+        );
+        KickGeometry(c, host, out float pitched, out float flat, out float distance);
+        string geo = KickGeometryNote(c, host);
+        if (
+            pitched <= grabbing.kickAngle + KickConeMargin
+            || flat >= grabbing.kickAngle - KickConeMargin
+            || distance >= grabbing.kickDistance - 0.05f
+        )
+        {
+            SetupFailed(
+                "looking down at the standing host does not tell the two looks apart: " + geo
+            );
+            yield break;
+        }
+        float stamina = c.data.currentStamina;
+        float mark = CueMark();
+        float fall = host.data.fallSeconds;
+        bool kicked = false;
+        bool fell = false;
+        yield return ShovePush(0f);
+        // Past the kick's delay (CharacterGrabbing.cs:27, :206), where a kick's fall would land.
+        for (float end = Now + grabbing.kickDelay + 0.6f; Now < end; )
+        {
+            kicked |= c.data.isKicking;
+            float f = host.data.fallSeconds;
+            fell |= f > fall + 0.01f;
+            fall = f;
+            yield return null;
+        }
+        if (kicked || fell)
+        {
+            Fail(
+                $"the shove looking {KickLookDownPitch:0} deg down at the standing host {(kicked ? "kicked" : "made them fall")}, where the game's kick misses: {geo}"
+            );
+            yield break;
+        }
+        yield return ExpectCue(
+            VRInput.LeftHanded,
+            DenyReason.WrongAngle,
+            mark,
+            within: 1.5f,
+            seen: false
+        );
+        if (!stepOk)
+        {
+            failNote += "; " + geo;
+            yield break;
+        }
+        if (c.data.currentStamina < stamina - 0.05f)
+        {
+            Fail(
+                F(
+                    $"the refused shove spent stamina: {stamina:0.00} to {c.data.currentStamina:0.00}; {geo}"
+                )
+            );
+            yield break;
+        }
+        kickNote = F(
+            $"looking {KickLookDownPitch:0} deg down at the standing host: WrongAngle, no kick, stamina {stamina:0.00} to {c.data.currentStamina:0.00} ({geo})"
+        );
+        yield return PitchHead(eye, level, KickLookDownPitch, 0f, 0.4f);
+        ReleaseHead();
+    }
+
+    /// <summary>
+    /// #406, a look down at a friend lying below: after the level kick, the host is asked to pass out
+    /// (<see cref="MpRequest.PassOut"/>), A stands beside the body (<see cref="BesideBody"/>), faces its torso and pitches
+    /// the head down along the line from its own centre to theirs, more than the game's cone under the level. The game
+    /// kicks along that pitched look (CharacterGrabbing.cs:212-219), so the shove, pushed down at them, must kick, and the
+    /// host must fall (RPCA_Fall) within the kick's delay. A check on the level look (#406's bug) refuses it WrongAngle,
+    /// and the step fails naming the refusal. The host stays passed out for <c>carry</c>.
+    /// </summary>
+    IEnumerator KickLowFriend(Character c, Character host)
+    {
+        var grabbing = c.refs.grabbing;
+        // isKicking clears 1 s after the level kick (CharacterGrabbing.cs:95-101).
+        yield return WaitFor(() => !c.data.isKicking, 1.5f);
+        if (!host.data.fullyPassedOut)
+        {
+            yield return Ask(MpRequest.PassOut);
+            if (AskFailed)
+                yield break;
+            yield return WaitFor(() => host.data.fullyPassedOut, 8f);
+        }
+        if (!host.data.fullyPassedOut || host.data.dead)
+        {
+            SetupFailed("the host did not pass out for the look down at a friend lying below");
+            yield break;
+        }
+        // The level kick's own fall over, so a new one shows.
+        yield return WaitFor(() => host.data.fallSeconds <= 0f, 2f);
+        yield return ToHost(0.6f);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        yield return BesideBody(host, _ => { });
+        // Beside the body the torsos can stand past the kick's reach, centre to centre: one bounded step in on the level
+        // to 0.1 m inside it.
+        var gap = host.Center - c.Center;
+        float reach = grabbing.kickDistance - 0.1f;
+        if (gap.magnitude > reach && -gap.y < reach)
+        {
+            float levelIn = LevelOf(gap) - Mathf.Sqrt(reach * reach - gap.y * gap.y);
+            var spot = c.Center + Flat(gap) * levelIn;
+            yield return MpWalkBounded(() => spot, 0.05f, 2f);
+        }
+        Face(HostPart(host, BodypartType.Torso));
+        yield return Wait(0.3f);
+        // The level kick spent the whole bar (CharacterGrabbing.cs:199-201), and a shove is refused without stamina
+        // (SocialIntent.Shove, the game's own press :104): the game regrows it 2 s after an empty bar (Character.cs:1328).
+        yield return WaitFor(() => c.infiniteStam || c.data.currentStamina > 0.1f, 6f);
+        if (!c.infiniteStam && c.data.currentStamina <= 0.1f)
+        {
+            SetupFailed(
+                F($"stamina did not come back after the level kick ({c.data.currentStamina:0.00})")
+            );
+            yield break;
+        }
+        var to = host.Center - c.Center;
+        float down = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
+        var eye = VRInput.HeadPosition;
+        var level = LevelNow();
+        yield return PitchHead(eye, level, 0f, down, 0.4f);
+        yield return ShoveReady();
+        yield return WaitFor(
+            () =>
+            {
+                KickGeometry(c, host, out float p, out _, out _);
+                return p < grabbing.kickAngle - KickConeMargin;
+            },
+            1f
+        );
+        KickGeometry(c, host, out float pitched, out float flat, out float distance);
+        string geo = F($"head {down:0} deg down; {KickGeometryNote(c, host)}");
+        if (
+            pitched >= grabbing.kickAngle - KickConeMargin
+            || flat <= grabbing.kickAngle + KickConeMargin
+            || distance >= grabbing.kickDistance - 0.02f
+        )
+        {
+            SetupFailed(
+                "looking down at the host lying beside A does not tell the two looks apart: " + geo
+            );
+            yield break;
+        }
+        float mark = CueMark();
+        float fall = host.data.fallSeconds;
+        yield return ShovePush(KickLowPush);
+        yield return WaitFor(() => c.data.isKicking, 1f);
+        if (!c.data.isKicking)
+        {
+            bool refused = CueLog.Capture.Fired(
+                VRInput.LeftHanded,
+                DenyReason.WrongAngle,
+                mark,
+                out _
+            );
+            Fail(
+                $"the shove looking down at the host lying below did not kick ({(refused ? "refused WrongAngle" : "no WrongAngle cue")}), where the game's kick lands: {geo}"
+            );
+            yield break;
+        }
+        bool fell = false;
+        for (float end = Now + grabbing.kickDelay + 1f; Now < end && !fell; )
+        {
+            float f = host.data.fallSeconds;
+            fell = f > fall + 0.01f;
+            fall = f;
+            yield return null;
+        }
+        if (!fell)
+        {
+            Fail(
+                "kicked looking down at the host lying below, but they never fell (no RPCA_Fall within the kick's delay): "
+                    + KickGeometryNote(c, host)
+            );
+            yield break;
+        }
+        kickNote = "looking down at the host lying below: kicked and they fell (" + geo + ")";
+        yield return PitchHead(eye, level, down, 0f, 0.4f);
+        ReleaseHead();
     }
 
     /// <summary>How long (s) A carries the host, grips open and standing, before putting them down: a player walks
@@ -6335,32 +6635,8 @@ internal sealed partial class SelfTestRunner
         yield return ToHost(0.6f);
         if (!stepOk || stepSkip != null)
             yield break;
-        // A lying body stretches out from its centre, and walking at its middle runs into the body itself (MP run 23:
-        // the steps in stalled and the hip lay 0.77 m out). Stand beside it instead: 0.4 m off the torso-hip line on
-        // A's side, facing the body, so a squat reaches both. Up to three tries, each bounded.
         int steps = 0;
-        for (int i = 0; i < 3; i++)
-        {
-            var eye = VRRig.Instance.Head.position;
-            var torso = HostPart(host, BodypartType.Torso);
-            var hip = HostPart(host, BodypartType.Hip);
-            var mid = (torso + hip) * 0.5f;
-            if (FlatDistance(eye, torso) <= 0.55f && FlatDistance(eye, hip) <= 0.55f)
-                break;
-            var axis = hip - torso;
-            axis.y = 0f;
-            var side =
-                axis.sqrMagnitude > 1e-4f
-                    ? Vector3.Cross(Vector3.up, axis.normalized)
-                    : Flat(c.Center - mid);
-            if (Vector3.Dot(side, c.Center - mid) < 0f)
-                side = -side;
-            var spot = mid + side * 0.4f;
-            steps++;
-            yield return MpWalkAround(() => spot, 0.15f, 4f, 1);
-            Face(mid);
-            yield return Wait(0.3f);
-        }
+        yield return BesideBody(host, n => steps = n);
         var eyeAt = VRRig.Instance.Head.position;
         var stand = F(
             $"{steps} step(s) beside the body; torso {FlatDistance(eyeAt, HostPart(host, BodypartType.Torso)):0.00} m and hip {FlatDistance(eyeAt, HostPart(host, BodypartType.Hip)):0.00} m from the eye on the level"
@@ -6441,6 +6717,192 @@ internal sealed partial class SelfTestRunner
             stepNote = F(
                 $"stooped, lifted{(pack ? ", pack dropped" : "")}, carried {MpCarryHold:0.#} s standing, put down"
             );
+    }
+
+    /// <summary>A lying body stretches out from its centre, and walking at its middle runs into the body itself (MP run 23:
+    /// the steps in stalled and the hip lay 0.77 m out). Stands beside it instead: 0.4 m off the torso-hip line on A's
+    /// side, facing the body, so a squat reaches both. Up to three tries, each bounded; <paramref name="steps"/> gets how
+    /// many were taken.</summary>
+    IEnumerator BesideBody(Character host, Action<int> steps)
+    {
+        var c = Character.localCharacter;
+        int taken = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            var eye = VRRig.Instance.Head.position;
+            var torso = HostPart(host, BodypartType.Torso);
+            var hip = HostPart(host, BodypartType.Hip);
+            var mid = (torso + hip) * 0.5f;
+            if (FlatDistance(eye, torso) <= 0.55f && FlatDistance(eye, hip) <= 0.55f)
+                break;
+            var axis = hip - torso;
+            axis.y = 0f;
+            var side =
+                axis.sqrMagnitude > 1e-4f
+                    ? Vector3.Cross(Vector3.up, axis.normalized)
+                    : Flat(c.Center - mid);
+            if (Vector3.Dot(side, c.Center - mid) < 0f)
+                side = -side;
+            var spot = mid + side * 0.4f;
+            taken++;
+            yield return MpWalkAround(() => spot, 0.15f, 4f, 1);
+            Face(mid);
+            yield return Wait(0.3f);
+        }
+        steps(taken);
+    }
+
+    /// <summary>
+    /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands beside
+    /// the body and puts both hands on it: the right on the hip, the left between the torso and the worn pack, behind
+    /// the host's last level look and within the pack pick's radius of the pack (SocialHands.NearestPack). That is the
+    /// hand a worn pack used to take: it became an Interact on the pack, the pack's hold opened its panel or A's wheel,
+    /// and nothing lifted. Now a passed-out wearer nobody carries is skipped there, so both hands are the body's Carry
+    /// and must lift the host (RPCA_StartCarry, CharacterInteractible.Interact :114-124), with no pack hold, no pointed
+    /// panel on the host and no backpack wheel on A from the grip to 1 s after the lift. Then a grip on the carried host
+    /// puts them down, and they still wear their pack. SKIP when the left hand's spot cannot sit behind the last look
+    /// within the pick's radius, where the old pick would not have taken the pack either. Two clients only: the dummy
+    /// shares the player's <c>Player</c>, so its back shows the player's pack (SocialHands.WearsPack). mp-check: B saw A
+    /// lift it, nothing went into its pack, and it still wears it.
+    /// </summary>
+    IEnumerator MpCarryPack()
+    {
+        var c = Character.localCharacter;
+        yield return HostWearsPack();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var host = Host();
+        if (host == null)
+        {
+            SetupSkip("no host");
+            yield break;
+        }
+        if (!host.data.fullyPassedOut && !host.data.dead)
+        {
+            yield return Ask(MpRequest.PassOut);
+            if (AskFailed)
+                yield break;
+            yield return WaitFor(() => host.data.fullyPassedOut, 8f);
+        }
+        if (!host.data.fullyPassedOut || host.data.dead || host.data.carrier != null)
+        {
+            Fail("setup failed: the host is not passed out (pass-out request had no effect)");
+            yield break;
+        }
+        // Under 1 the game wakes them 3 s after passing out (Character.HandlePassedOut :574-579), as in carry.
+        yield return WaitFor(() => host.refs.afflictions.statusSum >= 1f, 2f);
+        var visuals =
+            host.refs.backpackHandler != null
+                ? host.refs.backpackHandler.activeBackpackVisuals
+                : null;
+        if (visuals == null || !SocialHands.WearsPack(host))
+        {
+            SetupSkip("the host wears no pack");
+            yield break;
+        }
+        yield return ToHost(0.6f);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        yield return BesideBody(host, _ => { });
+        float reach = SocialConfig.Instance.Reach;
+        float packRadius = Mathf.Sqrt(reach * reach * 1.6f);
+        // Halfway from the torso to the pack, moved behind the last look until it is behind: still on the body (the
+        // Carry's pick, within reach of a body part) and within the pack pick's radius.
+        Vector3 PackSide()
+        {
+            var torso = HostPart(host, BodypartType.Torso);
+            var spot = (torso + visuals.transform.position) * 0.5f;
+            var look = host.data.lookDirection_Flat.normalized;
+            float ahead = Vector3.Dot(spot - host.Center, look);
+            return ahead >= -0.03f ? spot - look * (ahead + 0.03f) : spot;
+        }
+        var at = PackSide();
+        float toPack = Vector3.Distance(at, visuals.transform.position);
+        float toTorso = Vector3.Distance(at, HostPart(host, BodypartType.Torso));
+        string where = F(
+            $"the left hand's spot {toPack:0.00} m from the pack (pick radius {packRadius:0.00}), {toTorso:0.00} m from the torso, {Vector3.Dot(at - host.Center, host.data.lookDirection_Flat.normalized):0.00} m along the last look"
+        );
+        if (toPack >= packRadius - 0.02f || toTorso >= reach - 0.02f)
+        {
+            SetupSkip("no spot on the body behind the last look near the pack: " + where);
+            yield break;
+        }
+        yield return ReachDown(true, PackSide, 0.6f);
+        yield return ReachDown(false, () => HostPart(host, BodypartType.Hip), 0.5f);
+        var over = OverReach(true) ?? OverReach(false);
+        if (over != null)
+        {
+            SetupSkip("stooped to the lying host, " + over + "; " + where);
+            yield break;
+        }
+        var panel = Panels.Panel(Inventory.PackPanel.PointedPanel);
+        bool held = false;
+        bool opened = false;
+        bool wheel = false;
+        void Watch()
+        {
+            held |=
+                Interaction.instance != null
+                && Interaction.instance.currentHeldInteractible is BackpackOnBackVisuals;
+            opened |= panel.Open && panel.Wearer == host;
+            wheel |= c.data.usingBackpackWheel;
+        }
+        Script(true).Grip = Script(false).Grip = 1f;
+        float hold = GameTiming.InteractSeconds(host.refs.interactible, c);
+        for (
+            float end = Now + GameTiming.Budget(hold, 1f);
+            Now < end && c.data.carriedPlayer != host;
+
+        )
+        {
+            Watch();
+            yield return null;
+        }
+        bool lifted = c.data.carriedPlayer == host;
+        for (float end = Now + 1f; Now < end; )
+        {
+            Watch();
+            yield return null;
+        }
+        string seen = F(
+            $"pack hold {held}, panel on the host {opened}, A's wheel {wheel}; {where}"
+        );
+        if (!lifted)
+        {
+            Fail("the two hands on the passed-out pack wearer did not lift them: " + seen);
+            yield break;
+        }
+        if (held || opened || wheel)
+        {
+            Fail("the lift also took the host's pack: " + seen);
+            yield break;
+        }
+        // Put down as carry does: grips open, A stands, a grip on the carried host drops them (Interact :116-119).
+        Script(true).Grip = Script(false).Grip = 0f;
+        var rise = StandUp(true);
+        while (c.data.carriedPlayer == host && rise.MoveNext())
+            yield return rise.Current;
+        if (c.data.carriedPlayer == host)
+        {
+            yield return MoveTo(
+                false,
+                () => CapToReach(NearestPartTo(host, VRRig.Instance.Head.position)),
+                0.4f
+            );
+            Script(false).Grip = 1f;
+            yield return Until(
+                () => c.data.carriedPlayer == null,
+                GameTiming.Budget(hold, 1f),
+                "the host was not put down"
+            );
+            Script(false).Grip = 0f;
+        }
+        if (!stepOk)
+            yield break;
+        if (!SocialHands.WearsPack(host))
+            Fail("the host lost its pack to the lift: " + seen);
+        else
+            stepNote = "lifted the passed-out pack wearer with a hand at their pack; " + seen;
     }
 
     /// <summary>Why a carry ended early, from the game's own drop paths: the carried friend woke or died, or the carrier
