@@ -62,6 +62,15 @@ internal static class DummyFriend
                 PhotonNetwork.Destroy(go);
             return false;
         }
+        // Spawned from the runner's coroutine, after Update, the dummy meets this frame's LateUpdates before Unity starts
+        // its Character and CharacterInteractible (neither has a LateUpdate): its voice handler then reads a null
+        // refs.head (CharacterVoiceTransformProvider.GetTarget; set only in Character.Start, Character.cs:502) and A's
+        // interact ray reads a null CharacterInteractible.character (set only in its Start, CharacterInteractible.cs:14,
+        // read at :128). Both starts are idempotent (Character.cs:498 `started`; a plain assignment), so Unity's own
+        // later call changes nothing.
+        body.Start();
+        if (body.refs.interactible != null)
+            body.refs.interactible.character = body;
         // No rename: Character.Awake (:337) and Start (:503) both name it, and nothing reads the name.
         body.data.lookValues = new Vector2(yaw, 0f);
         Body = body;
