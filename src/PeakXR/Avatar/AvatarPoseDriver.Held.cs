@@ -158,7 +158,8 @@ public partial class AvatarPoseDriver
     /// the item for the hand the last item was in (<c>item.Move</c>, CharacterItems.cs:605, :618) and the pick then looks
     /// like a hand-over: the weld put the new hand on a Glider lying 1.03 m away, a metre off its arm, and that threw
     /// the body into the glide (#230). The pick is no hand-over: no ease, and the item's grip is put on the picked hand's
-    /// body first, where that body is. Not on its controller's pose: the weld's move of the hand onto the grip writes
+    /// body first, where that body is, only when that place is open: a hand change the place check refuses rides the gap
+    /// from the other hand's spot, as a plain equip's refusal does (#393). Not on its controller's pose: the weld's move of the hand onto the grip writes
     /// the transform only, and the ragdoll's next step sets it back from the rigidbody (CharacterRagdoll.cs:178-181,
     /// Bodypart.cs:138-141), so the locked joint closed the whole gap in one solve. A hand turned 145 degrees off its
     /// new grip spun the 5 kg RopeShooter about it at 127-473 m/s and threw the hip up 0.37 m (vr.321, #230).
@@ -176,10 +177,12 @@ public partial class AvatarPoseDriver
         // game's own attach would then pull both hands to the moved item) and with nothing of the map on the centre's
         // lines: the equip's own placement pushes off terrain (CharacterItems.cs:618), this move must not undo that
         // (#206). A move left undone says why (local, once per equip): the place check refused it silently (#295).
-        // Not picked, the item goes onto the hand only into the open: the equip put it short of a wall (pushOffTerrain), and the
-        // weld below rides the gap instead (#393).
+        // The item goes onto the hand only into the open: the equip put it short of a wall (pushOffTerrain), and the
+        // weld below rides the gap instead (#393). A pick too: put in the wall at its new hand's body, a hand change's
+        // RopeShooter was pushed out through the hand, which went 14.75 m/s and ended 0.87 m off its controller (vr.393).
         bool plain = !picked && !StrapCarried(item);
         bool mapRefusedAt = false;
+        bool placeRefused = false;
         bool turnedToHand = true;
         if ((picked || plain) && item != null && item.rig != null)
         {
@@ -190,12 +193,12 @@ public partial class AvatarPoseDriver
                 );
             else if (!GripOnHandBody(item, out var pos, out var rot))
                 why = "no hand pose";
-            else if (
-                EquipMoveClear(item, pos, rot, out why)
-                && (picked || PlaceOpenAt(item, pos, rot, out why))
-            )
+            else if (!EquipMoveClear(item, pos, rot, out why))
+                mapRefusedAt = true;
+            else if (!PlaceOpenAt(item, pos, rot, out why))
+                mapRefusedAt = placeRefused = true;
+            else
             {
-                var placeIn = Owner.IsLocal ? ColliderPath(PlaceBlocker(item, pos, rot)) : null;
                 float moved = Vector3.Distance(item.transform.position, pos);
                 float turned = Quaternion.Angle(item.transform.rotation, rot);
                 item.transform.SetPositionAndRotation(pos, rot);
@@ -206,12 +209,10 @@ public partial class AvatarPoseDriver
                 if (Owner.IsLocal)
                     Plugin.Log.LogInfo(
                         System.FormattableString.Invariant(
-                            $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's body first ({moved:0.00} m, {turned:0} deg), {(picked ? "the equip had placed it for the other hand" : "where the equip put it")}, its box at that pose in [{placeIn}], concave collider {AnyConcave(item)}"
+                            $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's body first ({moved:0.00} m, {turned:0} deg), {(picked ? "the equip had placed it for the other hand" : "where the equip put it")}, concave collider {AnyConcave(item)}"
                         )
                     );
             }
-            else
-                mapRefusedAt = true;
             // Arms blending or no pose is every plain equip outside VR play: only a pick's, or a refusal by the map, says why.
             if (why != null && Owner.IsLocal && (picked || mapRefusedAt))
                 Plugin.Log.LogInfo(
@@ -259,6 +260,8 @@ public partial class AvatarPoseDriver
             EquipWeldGap = weldGap;
             EquipWeldTurn = weldTurn;
             EquipWeldPicked = picked;
+            EquipWeldPlaceRefused = placeRefused;
+            EquipWeldMapRefused = mapRefusedAt;
             EquipWelds++;
             // Self-test: the hand's and item's fastest over the next ticks, which a joint closing a gap shows (#393).
             WatchEquipWeld();
@@ -546,7 +549,7 @@ public partial class AvatarPoseDriver
         // one solve (#393 review). A stale pose or arms blending back keep the turn owed.
         if (!WeldAllowed(item) || !TurnPose(item, out var pos, out var rot, out float off))
             return;
-        if (off >= 0.5f && PlaceBlocker(item, pos, rot) != null)
+        if (off >= OwedTurnFree && PlaceBlocker(item, pos, rot) != null)
             return;
         // The old joint goes before the item turns, not at the end of the frame.
         DestroyItemJoint(now: true);
@@ -563,6 +566,31 @@ public partial class AvatarPoseDriver
                 )
             );
     }
+
+    /// <summary>Self-test (#393): what keeps an owed turn from running now, as <see cref="TurnOwed"/> asks it; logs only.</summary>
+    internal string TurnOwedWhy()
+    {
+        var item = Owner.data.currentItem;
+        if (!turnOwed)
+            return "no turn owed";
+        if (item == null || item.rig == null || itemJoint == null)
+            return "no item or no joint of ours";
+        if (!WeldAllowed(item))
+            return "the weld is not allowed now";
+        if (!TurnPose(item, out var pos, out var rot, out float off))
+            return "no grip pose";
+        if (off < OwedTurnFree)
+            return System.FormattableString.Invariant(
+                $"turned {off:0.0} deg about its grip, under {OwedTurnFree} deg: it turns whatever its box meets"
+            );
+        var shut = PlaceBlocker(item, pos, rot);
+        return System.FormattableString.Invariant(
+            $"turned {off:0} deg about its grip, its box at {pos} {(shut == null ? "is clear" : "meets " + ColliderPath(shut))}"
+        );
+    }
+
+    /// <summary>An owed turn this small, degrees, runs without the place check (<see cref="TurnOwed"/>).</summary>
+    private const float OwedTurnFree = 0.5f;
 
     /// <summary>Self-test (#393): the holding hand's fastest, and the item's fastest against it
     /// (<see cref="GripMath.WeldSlip"/>), m/s, in the <see cref="EquipWatch"/> seconds after an equip's weld
@@ -720,6 +748,14 @@ public partial class AvatarPoseDriver
     internal float EquipWeldTurn { get; private set; } = -1f;
 
     internal bool EquipWeldPicked { get; private set; }
+
+    /// <summary>Self-test (vr.393): on that weld, the place check (<see cref="PlaceOpenAt"/>) refused the move onto the
+    /// hand's body, so the weld rode the gap.</summary>
+    internal bool EquipWeldPlaceRefused { get; private set; }
+
+    /// <summary>Self-test (vr.393): on that weld, the line check or the place check refused the move onto the hand's
+    /// body.</summary>
+    internal bool EquipWeldMapRefused { get; private set; }
 
     /// <summary>The game's attach runs for <see cref="HandBack"/>, not for an equip.</summary>
     private bool handingBack;
@@ -2418,8 +2454,8 @@ public partial class AvatarPoseDriver
     /// nothing of the map on the centre's line either way, the item's own colliders skipped (#295 gap 3), and
     /// <paramref name="why"/> names the line that refused. Not <see cref="SnapClear"/>'s box sweep: a Glider's
     /// 3.1 x 2.0 m box swept up to a metre met any rock beside the holder and left the hand welded to a glider a metre
-    /// off its arm (#230). Not the place check either: the Glider's hull lies in the beach ground at the hand's pose, and
-    /// that refusal left the weld to put the hand on it 1.03 m away (#230, b29). The game's own push off terrain is one
+    /// off its arm (#230). The place check is <see cref="PlaceOpenAt"/>'s: once a refusal welded the hand onto the Glider's
+    /// hull in the beach ground 1.03 m away (#230, b29), now the weld rides that gap. The game's own push off terrain is one
     /// ray (CharacterItems.cs:707-713), so lines both ways keep that push (#206).</summary>
     private bool EquipMoveClear(Item item, Vector3 target, Quaternion targetRot, out string why)
     {

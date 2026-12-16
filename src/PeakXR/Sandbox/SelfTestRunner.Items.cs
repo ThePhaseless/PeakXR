@@ -649,6 +649,16 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         var held = HeldItem();
         heldReleaseNote = "";
+        // Read now: a drop destroys the held item and spawns a copy on the ground (CharacterItems.cs:397-415).
+        bool had = held != null;
+        ushort heldId = had ? held.itemID : (ushort)0;
+        var heldAt = had ? held.transform.position : Vector3.zero;
+        // The ground copies there already: a pocketing release spawns none, and a staged one must stay.
+        var groundBefore = new HashSet<int>();
+        if (had)
+            foreach (var it in Item.ALL_ITEMS)
+                if (it != null && it.itemID == heldId && it.itemState == ItemState.Ground)
+                    groundBefore.Add(it.GetInstanceID());
         if (held != null && !held.TryGetComponent<StickyItemComponent>(out _))
         {
             float end = Now + 1.5f;
@@ -674,17 +684,44 @@ internal sealed partial class SelfTestRunner
         // What the release dropped stays in the world: a CactusBall cannot be pocketed (UIData.canPocket false), so
         // EquipSlot(None) drops it at the hand (CharacterItems.cs:497-502), where it sticks to its holder
         // (CactusBall.cs:15-20) and stays the hovered interactible, its "CACTUS" name prompt (GUIManager.cs:1045-1057)
-        // floating in every later shot. Remove it so the next hold starts clean.
-        if (heldReleased && held != null)
+        // floating in every later shot. Remove it so the next hold starts clean. Not the held item: the drop destroyed
+        // that, and the copy stayed at the hand, in the next give's place (vr.244: the next CactusBall's weld rode
+        // 0.3 m off the hand, or slipped 4.65 m/s against it).
+        if (heldReleased && had && DroppedCopy(heldId, heldAt, groundBefore) is { } dropped)
         {
-            var view = held.GetComponent<PhotonView>();
+            var view = dropped.GetComponent<PhotonView>();
             if (view != null && (view.IsMine || PhotonNetwork.IsMasterClient))
-                PhotonNetwork.Destroy(held.gameObject);
+                PhotonNetwork.Destroy(dropped.gameObject);
         }
         if (heldReleased)
             EmptyHotbar(c);
         else
             heldReleaseNote += "EquipSlot(None) left it in hand too";
+    }
+
+    /// <summary>The ground item with <paramref name="id"/> nearest <paramref name="at"/>, within 1.5 m, not in
+    /// <paramref name="before"/>, else null: the copy a drop spawned there (Item.cs:103 ALL_ITEMS).</summary>
+    static Item DroppedCopy(ushort id, Vector3 at, HashSet<int> before)
+    {
+        Item best = null;
+        float bestDist = 1.5f;
+        foreach (var it in Item.ALL_ITEMS)
+        {
+            if (
+                it == null
+                || it.itemID != id
+                || it.itemState != ItemState.Ground
+                || before.Contains(it.GetInstanceID())
+            )
+                continue;
+            float d = Vector3.Distance(it.transform.position, at);
+            if (d < bestDist)
+            {
+                best = it;
+                bestDist = d;
+            }
+        }
+        return best;
     }
 
     struct Hold

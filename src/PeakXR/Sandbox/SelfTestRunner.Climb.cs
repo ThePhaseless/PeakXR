@@ -3342,6 +3342,8 @@ internal sealed partial class SelfTestRunner
         yield return ToWall();
         if (!wallReady)
             yield break;
+        // The left hand's turn is held from the wall's give to the step's end.
+        OnRestore(() => FreeTurn(true));
         EmptyHotbar(c);
         var driver = AvatarPoseDriver.Of(c);
         var rig = VRRig.Instance;
@@ -3356,23 +3358,96 @@ internal sealed partial class SelfTestRunner
             }
         )
         {
+            if (!stepOk)
+                yield break;
             // The reviewer's case for the spike (#393): the left hand at the wall face, its fingers into the wall, then its
             // controller turned 145 degrees away in the frame the spike is given. The hand's body still faces the wall at
             // the attach, so the spike put on it would have its blade in the wall (the move is refused), and so would
             // the spike turned to it: the old weld turned the hand by the whole mismatch in one write.
-            if (left && rig != null)
-                yield return WallFacingTurn(c, rig);
-            yield return GiveAndHold(item, left);
-            if (left)
+            float shooterNearer = 0f;
+            float shooterOff = float.NaN;
+            for (int shooterTry = 0; ; shooterTry++)
             {
-                // The left hand goes back to rest, off the wall, turned or not: the RopeShooter's give is the right hand's.
-                FreeTurn(true);
-                HeadFrame(out var head, out var forward, out var right);
-                yield return MoveTrack(true, Rest(head, forward, -right).Position, 0.3f);
+                if (left && rig != null)
+                    yield return WallFacingTurn(c, rig);
+                else if (!left)
+                {
+                    // Both hands give from their rest, as the runs that found the RopeShooter's case had them: there, at the
+                    // wall, the place on the right hand's body lay in the wall while the lines to it were clear. With the left
+                    // hand still aimed up at the chest the equip put the item elsewhere and the case never came (b66 g41d).
+                    FreeTurn(true);
+                    FreeTurn(false);
+                    HeadFrame(out var head, out var forward, out var right);
+                    SetHand(true, Rest(head, forward, -right).Position);
+                    // A RopeShooter given again comes from nearer the wall (its place was open) or farther (the line refused).
+                    // Tracking space, as SetHand takes it: the wall's world normal turned into the rig's frame.
+                    var hand = Rest(head, forward, right).Position;
+                    if (rig != null)
+                    {
+                        var into = rig.Origin.InverseTransformDirection(-wallFace.normal);
+                        into.y = 0f;
+                        hand += into.normalized * shooterNearer;
+                        shooterOff = Vector3.Dot(
+                            rig.Origin.TransformPoint(hand) - wallFace.point,
+                            wallFace.normal
+                        );
+                    }
+                    SetHand(false, hand);
+                    yield return Wait(0.3f);
+                }
+                int weldsBefore = driver != null ? driver.EquipWelds : 0;
+                yield return GiveAndHold(item, left);
+                // The holding hand goes to the chest, aimed up and back over the shoulder as vr.267 holds the spike clear,
+                // so the item turned to it clears the wall: at the step's usual rest, 0.4 m ahead of the eyes, the controller
+                // itself was past the wall face, and beside the hip with the fingers out the spike's blade still reached past
+                // it; the RopeShooter's owed turn then never ran either (vr.393, b66 g41d).
+                FreeTurn(left);
+                if (rig != null)
+                {
+                    SetHand(
+                        left,
+                        rig.Origin.InverseTransformPoint(rig.Head.position + Vector3.down * 0.3f)
+                    );
+                    var away = rig.Head.position + (Vector3.up + Flat(wallFace.normal)) * 10f;
+                    for (float until = Now + 0.6f; Now < until; )
+                    {
+                        AimHand(rig, left, away);
+                        yield return null;
+                    }
+                }
+                // Judged before the step can end on another failure: the equip's slip check fails a RopeShooter put in the
+                // wall 0.3 s after its attach, and the step then stopped before saying why (b66 g41g).
+                yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
+                var seen = ReadShooterCase(driver, item, shooter, weldsBefore);
+                // Where the body stands after the steps before it varies, so one rest misses the case now and then (the
+                // place open at the wall, b66 g41i): the hand moves 0.1 m and the RopeShooter is given again.
+                if (
+                    stepOk
+                    && shooterTry < ShooterTries - 1
+                    && seen is ShooterCase.PlaceOpen or ShooterCase.LineRefused
+                )
+                {
+                    shooterNearer += seen == ShooterCase.PlaceOpen ? 0.1f : -0.1f;
+                    Plugin.Log.LogInfo(
+                        F(
+                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand {shooterOff:0.00} m off the wall face; given again with it {shooterNearer:+0.0;-0.0} m toward the wall"
+                        )
+                    );
+                    yield return ReleaseHeld();
+                    // The give was a hand change because the spike before it was in the left hand. With nothing held the
+                    // next give would be no hand change and never reach the case (blind review of 57f967d6), and setting
+                    // the hand flag is not enough: the item's arrival picks its hand again (g41k-miss-097). The Apple goes
+                    // into the left hand first, so the RopeShooter is taken over from it as it was from the spike.
+                    yield return GiveAndHold(apple, true);
+                    if (!stepOk)
+                        yield break;
+                    continue;
+                }
+                bool shooterOk = JudgeShooterCase(seen);
+                if (!stepOk || !shooterOk)
+                    yield break;
+                break;
             }
-            if (!stepOk)
-                yield break;
-            yield return WaitFor(() => c.data.sinceItemAttach > 0.6f, 1f);
             // An owed turn (the item welded as it lay about the hand, its turn meeting the wall) must run once the hand
             // is off the wall: kept owed, the game's hold torque fought the locked weld for the hold (#393 review).
             bool owedAtSettle = driver != null && driver.TurnStillOwed;
@@ -3395,11 +3470,20 @@ internal sealed partial class SelfTestRunner
                 )
             );
             if (owedAtSettle && !turnRan)
+            {
+                // Where the item and its place stand, and what its turned box meets: the hand's rest was taken to be
+                // off the wall (vr.393, b66 g41d).
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.393 {item.name} owed turn: {driver.TurnOwedWhy()}; {driver.WeldWhy()}"
+                    )
+                );
                 Fail(
                     F(
                         $"{item.name}: the owed turn to the hand never ran in {OwedTurnWait} s off the wall"
                     )
                 );
+            }
             // Off our weld is right while the wall keeps the item in the free carry: judged only when a weld is due.
             else if (off < 0f && (driver == null || !driver.CarriedFree))
                 Fail(F($"{item.name}: not on our weld 0.6 s after its attach, nor carried free"));
@@ -3416,15 +3500,99 @@ internal sealed partial class SelfTestRunner
                     )
                 );
         }
-        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn). The one-write move
-        // and turn guard only against a revert: every path now rides its gap and turns the item, not the hand, so they
-        // read 0 by construction; the old rejoin moved the hand 0.41 m and turned it 79 degrees (#393). The slip of the
-        // welds other than the equip's, each read after the solver's first step on it, is the real measure.
+        // Every weld of the step, whoever made it (equip, rejoin, retry, a grip change, an owed turn).
+        JudgeStepWelds("vr.393", driver);
+    }
+
+    /// <summary>What vr.393's RopeShooter give was (<see cref="ReadShooterCase"/>).</summary>
+    enum ShooterCase
+    {
+        NotShooter,
+        Refused,
+        NoPick,
+        LineRefused,
+        PlaceOpen,
+    }
+
+    /// <summary>Tries vr.393 gives the RopeShooter to come to its case, the right hand 0.1 m nearer the wall or farther
+    /// each time.</summary>
+    const int ShooterTries = 3;
+
+    /// <summary>vr.393's RopeShooter case: its give is a hand change whose move onto the right hand's body the place check
+    /// refuses (<see cref="AvatarPoseDriver.EquipWeldPlaceRefused"/>), since that place lies in the wall. A pick put there
+    /// unchecked was pushed out through the hand (9ba557f1). Logged for every give.</summary>
+    static ShooterCase ReadShooterCase(
+        AvatarPoseDriver driver,
+        Item item,
+        Item shooter,
+        int weldsBefore
+    )
+    {
+        if (driver == null || !ReferenceEquals(item, shooter))
+            return ShooterCase.NotShooter;
+        // Read only off this give's own weld: the spike's before it is a refused hand change too.
+        bool welded = driver.EquipWelds != weldsBefore;
+        bool picked = welded && driver.EquipWeldPicked;
+        bool refused = welded && driver.EquipWeldPlaceRefused;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.393 {item.name} attach: our equip weld {welded}, a hand change {picked}, its move onto the hand refused by the place check {refused}"
+            )
+        );
+        return picked && refused ? ShooterCase.Refused
+            : !picked ? ShooterCase.NoPick
+            : driver.EquipWeldMapRefused ? ShooterCase.LineRefused
+            : ShooterCase.PlaceOpen;
+    }
+
+    /// <summary>The RopeShooter's verdict once its tries are spent: false ends the step.</summary>
+    bool JudgeShooterCase(ShooterCase seen)
+    {
+        switch (seen)
+        {
+            case ShooterCase.NotShooter:
+            case ShooterCase.Refused:
+                return true;
+            case ShooterCase.NoPick:
+                SetupFailed(
+                    "the RopeShooter's give was no hand change on our equip weld: the case never came"
+                );
+                return false;
+            case ShooterCase.LineRefused:
+                // The line check refused first, so the place check this step guards never ran.
+                SetupFailed(
+                    "the RopeShooter's hand change was refused by the line check: the place check never ran"
+                );
+                return false;
+            default:
+            {
+                // A staging miss on every try (the place open at the wall) reads as the regression does: judged, never
+                // skipped. Added to an earlier failure's note, which Fail keeps: the equip's slip check fails such a
+                // RopeShooter first.
+                const string putOn =
+                    "the RopeShooter's hand change was put onto the hand's body: the place check did not refuse it at the wall";
+                if (stepOk)
+                    Fail(putOn);
+                else
+                    failNote += "; " + putOn;
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Every weld since <see cref="AvatarPoseDriver.ResetWeldMax"/>, whoever made it (equip, rejoin, retry, a grip
+    /// change, an owed turn): the hand moved at most 0.01 m and turned at most 1 degree in one write, which guards only
+    /// against a revert (every path now rides its gap and turns the item, not the hand, so they read 0; the old rejoin
+    /// moved the hand 0.41 m and turned it 79 degrees, #393), and the welds other than the equip's let the item slip
+    /// against the hand at most 2 m/s, each read after the solver's first step on it (logged only with
+    /// <paramref name="slip"/> false).</summary>
+    void JudgeStepWelds(string step, AvatarPoseDriver driver, bool slip = true)
+    {
         if (driver != null)
         {
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.393 welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'; the other welds' slip at most {driver.OtherWeldPeakSlip:0.00} m/s ('{driver.OtherWeldSlipCaller}')"
+                    $"[selftest] {step} welds: the largest one-write move {driver.WeldMaxGap:0.000} m and turn {driver.WeldMaxTurn:0.0} deg, last raised by '{driver.WeldMaxCaller}'; the other welds' slip at most {driver.OtherWeldPeakSlip:0.00} m/s ('{driver.OtherWeldSlipCaller}')"
                 )
             );
             if (driver.WeldMaxGap > EquipWeldGapMax || driver.WeldMaxTurn > EquipWeldTurnMax)
@@ -3433,7 +3601,7 @@ internal sealed partial class SelfTestRunner
                         $"a weld ('{driver.WeldMaxCaller}') moved the hand {driver.WeldMaxGap:0.000} m or turned it {driver.WeldMaxTurn:0.0} deg in one write (limits {EquipWeldGapMax} m, {EquipWeldTurnMax} deg)"
                     )
                 );
-            else if (driver.OtherWeldPeakSlip > EquipWeldSlipMax)
+            else if (slip && driver.OtherWeldPeakSlip > EquipWeldSlipMax)
                 Fail(
                     F(
                         $"a weld ('{driver.OtherWeldSlipCaller}') let the item slip against the hand at {driver.OtherWeldPeakSlip:0.00} m/s (limit {EquipWeldSlipMax} m/s)"
@@ -3444,7 +3612,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.393b-tracking-loss-weld</c>: the holding hand out of tracking. An Apple given to the right hand while it is
-    /// untracked for 1 s, then the same Apple carried free at a 1.3 m reach when the hand's tracking goes for 1 s. Our
+    /// untracked for 1 s, then the same Apple let go into the free carry (as vr.509 does) once the hand's tracking has
+    /// gone, for 1 s. Our
     /// weld waits for a tracked hand (AvatarPoseDriver.WeldAllowed), so the game's two-hand weld holds the item meanwhile;
     /// once the hand is tracked again our single-hand weld must be back and no game joint left on either hand. With the
     /// swap latched before it was made, a declined swap was never tried again and both hands stayed on the game's
@@ -3483,26 +3652,29 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
 
-        HeadFrame(out var head, out var forward, out var right);
-        SetHand(false, head + forward * 1.3f + Vector3.down * 0.2f);
-        yield return WaitFor(() => driver.CarriedFree, 3f);
-        if (!driver.CarriedFree)
+        // The free carry, then its way back with the hand untracked: the hand's tracking goes first, then the gate lets the
+        // item go as vr.509 does. A 1.3 m reach freed nothing: the gate reads a hand past the arm's reach as shortfall
+        // (vr.393b, b66 g41d).
+        Script(false).Tracked = false;
+        yield return WaitFor(() => !driver.Pose.HasRightHand, 1f);
+        if (driver.Pose.HasRightHand)
         {
-            Fail("harness: the Apple never went into the free carry at a 1.3 m reach");
+            SetupFailed("the right hand still tracked 1 s after its tracking went");
             yield break;
         }
-        Script(false).Tracked = false;
+        driver.LetGoForSelfTest();
+        yield return new WaitForFixedUpdate();
+        bool freed = driver.CarriedFree || driver.GameWeldHolds();
         yield return Wait(TrackingLost);
-        if (!driver.GameWeldHolds())
+        if (!freed || !driver.GameWeldHolds())
         {
             SetupFailed(
-                "no game weld after the hand-back from the free carry with the hand untracked"
+                F(
+                    $"no game weld after the hand-back from the free carry with the hand untracked (freed {freed})"
+                )
             );
             yield break;
         }
-        // Back at rest before it is tracked again: tracked out at the reach, the gate let the item go and the rejoin
-        // welded it, and the swap from the game's weld (ReconcileWeld) was never asked.
-        yield return MoveTrack(false, Rest(head, forward, right).Position, 0.3f);
         Script(false).Tracked = true;
         yield return Wait(TrackingBack);
         JudgeWeldBack("the hand-back from the free carry with the hand untracked", driver);
@@ -3559,6 +3731,11 @@ internal sealed partial class SelfTestRunner
         if (!wallReady)
             yield break;
         EmptyHotbar(c);
+        // Its welds are judged at the end as vr.393's: this step's spike rejoins its hand once, which the old rejoin did
+        // by moving the hand 0.05-0.06 m and turning it 21-29 degrees in one write (b66 g41d).
+        var weldDriver = AvatarPoseDriver.Of(c);
+        if (weldDriver != null)
+            weldDriver.ResetWeldMax();
         var spikeItem = spike.GetComponent<Item>();
         yield return GiveAndHold(spikeItem);
         if (!stepOk)
@@ -3656,6 +3833,7 @@ internal sealed partial class SelfTestRunner
             Fail("the piton did not go along the controller's aim: " + note);
         else
             Note(note);
+        JudgeStepWelds("vr.267", weldDriver);
         yield return LetGoAll(c);
     }
 
