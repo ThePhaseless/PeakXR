@@ -6452,6 +6452,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
+    /// <summary>How far (m, level) the friend laid at the look-down step's foot may settle from it before it is laid
+    /// again.</summary>
+    const float KickFootRoll = 0.5f;
+
     /// <summary>How far (m) the level floor at the look-down step's foot reaches out from it.</summary>
     const float KickFloorOut = 1f;
 
@@ -6702,21 +6706,27 @@ internal sealed partial class SelfTestRunner
                 if (host != null)
                     SandboxActions.Warp(host, hostHome);
             };
-        yield return HostTo(foot.point + Vector3.up * 0.3f, optional: false);
-        if (AskFailed)
-            yield break;
-        float settled = 0f;
-        yield return WaitFor(
-            () =>
-            {
-                settled =
-                    !host.warping && host.data.avarageVelocity.magnitude < 0.3f
-                        ? settled + Time.unscaledDeltaTime
-                        : 0f;
-                return settled >= 0.5f;
-            },
-            4f
-        );
+        // Laid again once if it rolled off the foot: one dummy run at 1.10 found the friend 2.2 m out after the settle.
+        for (int lay = 0; lay < 2; lay++)
+        {
+            yield return HostTo(foot.point + Vector3.up * 0.3f, optional: false);
+            if (AskFailed)
+                yield break;
+            float settled = 0f;
+            yield return WaitFor(
+                () =>
+                {
+                    settled =
+                        !host.warping && host.data.avarageVelocity.magnitude < 0.3f
+                            ? settled + Time.unscaledDeltaTime
+                            : 0f;
+                    return settled >= 0.5f;
+                },
+                4f
+            );
+            if (FlatDistance(host.Center, foot.point) <= KickFootRoll)
+                break;
+        }
         // To the lip's edge if the level look still meets the friend inside the cone and its margin: from 0.3 m behind it
         // the friend lay 1.1-1.3 m out on the level, 58 deg under A's level look (dummy runs at 0.97). Bounded by the lip's
         // top edge, probed ahead, so A stays on top: a fixed 0.5 m left A 1.2-1.4 m from a friend 1.8 m under it on the
