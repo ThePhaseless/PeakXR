@@ -734,8 +734,19 @@ internal sealed partial class SelfTestRunner
             }
             // Read at the end of a frame, once the drawn hand is on its grip and the item on its pose (#121).
             float from = Now;
-            do yield return endOfFrame;
-            while (
+            int settleFrames = 0,
+                groundFrames = 0;
+            do
+            {
+                yield return endOfFrame;
+                // The swinging wing can be off the ground in the one frame read (#230): count the frames it rested.
+                if (item != null)
+                {
+                    settleFrames++;
+                    if (SweepGrounded(driver, item))
+                        groundFrames++;
+                }
+            } while (
                 item != null && Now - from < SweepLand && !SweepLanded(c, driver, item, info, left)
             );
             if (item == null)
@@ -763,6 +774,8 @@ internal sealed partial class SelfTestRunner
                 info,
                 left,
                 Now - from,
+                groundFrames,
+                settleFrames,
                 // The left hold's game baselines are the right hold's: the game's own hold is a right one.
                 left && row.Right.Brief != null
                     ? row.Right.R
@@ -881,6 +894,13 @@ internal sealed partial class SelfTestRunner
         return false;
     }
 
+    /// <summary>This frame the ground holds the item up off a pose target within <see cref="SweepGroundedPose"/>
+    /// (<see cref="RestsOnMap"/>).</summary>
+    static bool SweepGrounded(AvatarPoseDriver driver, Item item) =>
+        driver.HeldTarget(out var pos, out var rot)
+        && Vector3.Distance(item.transform.position, pos) <= SweepGroundedPose
+        && RestsOnMap(item, pos, rot);
+
     static bool SweepLanded(
         Character c,
         AvatarPoseDriver driver,
@@ -910,6 +930,8 @@ internal sealed partial class SelfTestRunner
         ItemHoldInfo info,
         bool left,
         float landed,
+        int groundFrames,
+        int settleFrames,
         HoldReading? right,
         out Vector3 middle,
         out Vector3 fist
@@ -1070,17 +1092,26 @@ internal sealed partial class SelfTestRunner
             r.HandLag = Mathf.Max(0f, driver.HeldHandLag);
             // An item long enough to stand on the ground at the neutral pose is held off its pose by the ground, as
             // it should be: the Glider's 3 m wing at rig x1.03 read 0.06-0.10 m off with its tip on the terrain
-            // (#230). Its pose is noted, not judged, up to 0.15 m and only where the pose lies under the ground; the
-            // hand's lag still is.
-            if (r.PoseError <= SweepGroundedPose && RestsOnMap(item, pos, rot))
+            // (#230). Its pose is noted, not judged, up to 0.15 m and only where the pose lies under the ground in
+            // this frame or one of its settle (the wing swings and lifts off between); the hand's lag still is.
+            if (
+                r.PoseError <= SweepGroundedPose
+                && (groundFrames > 0 || RestsOnMap(item, pos, rot))
+            )
             {
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: its lowest point rests on the ground, {r.PoseError:0.000} m off its controller pose not judged"
+                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: its lowest point rests on the ground ({groundFrames} of {settleFrames} settle frames), {r.PoseError:0.000} m off its controller pose not judged"
                     )
                 );
                 r.PoseError = float.NaN;
             }
+            else if (groundFrames > 0)
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: rested on the ground in {groundFrames} of {settleFrames} settle frames, but {r.PoseError:0.000} m off its controller pose is judged"
+                    )
+                );
         }
         float poseAngle = Quaternion.Angle(t.rotation, rot);
 
