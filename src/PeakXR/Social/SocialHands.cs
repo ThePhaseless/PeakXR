@@ -1678,7 +1678,7 @@ internal sealed class SocialHands : IGripExtension
         float friendSpeed = LevelSpeed(who);
         float placeGap = PlaceGap(c, item, box, spot);
         bool onOwnSlot = Inventory.BodyInventory.Instance.TakesHeld(c, left);
-        bool putAway = HandOver.YieldsToOwnSlot(usable, trigger, onOwnSlot);
+        bool putAway = HandOver.YieldsToOwnSlot(usable, trigger, onOwnSlot, inZone);
         bool looking = LooksAt(who, part, spot);
         // Over their shoulder food comes to rest before their face as you walk into their back (b66, reaching for a pack):
         // from behind only the squeeze feeds (#119).
