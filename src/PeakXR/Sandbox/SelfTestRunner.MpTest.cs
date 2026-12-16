@@ -3859,10 +3859,14 @@ internal sealed partial class SelfTestRunner
             out float ahead,
             out float under
         );
-        // Before the mouth on A's side, and under it.
+        // Before the mouth on A's side, and under it; nearer while its place reads over DaggerPlaceAim. The host's body
+        // keeps the blade itself off on every try and the dwell runs on its place on the controller (#119), which the
+        // reds held 0.24-0.28 m off against the 0.22 m zone (dummy runs).
+        float inward = 0f;
         Vector3 Chin(float skew) =>
             Mouth()
-            + Flat(rig.Head.position - Mouth()) * (ahead + MouthTries.SkewAhead(skew))
+            + Flat(rig.Head.position - Mouth())
+                * Mathf.Max(0f, ahead + MouthTries.SkewAhead(skew) - inward)
             + Vector3.down * under;
         // Five times the mouth dwell, and well past HandOver.Grace.
         const float DaggerAfterDwell = 1.5f;
@@ -3929,6 +3933,13 @@ internal sealed partial class SelfTestRunner
                 || social.FeedState == HandOverState.Apply;
             // As feed-refuse drives it, but all the way to its place: that is clear of their body. The trigger and grip stay
             // as they are.
+            inward =
+                Social.SocialHands.FeedPlaceGap(item, Mouth()) > DaggerPlaceAim
+                    ? Mathf.Min(
+                        inward + DaggerInwardSpeed * Time.unscaledDeltaTime,
+                        DaggerInwardMost
+                    )
+                    : inward;
             OfferStep(
                 left,
                 grip,
@@ -4627,6 +4638,14 @@ internal sealed partial class SelfTestRunner
     /// half an arm from its shoulder.</summary>
     const float MpAcrossHold = 0.85f;
 
+    /// <summary>The dagger's place gap (m) feed-dagger-dwell brings the hold in toward: inside the 0.22 m zone with room.</summary>
+    const float DaggerPlaceAim = 0.18f;
+
+    /// <summary>How fast (m/s) and how far at most (m) feed-dagger-dwell brings the hold in toward the mouth.</summary>
+    const float DaggerInwardSpeed = 0.1f;
+
+    const float DaggerInwardMost = 0.15f;
+
     /// <summary>How far (m) from the mouth A's eye may stand with a blade laid across: the fist, a third of a metre to the
     /// side and as much before the mouth, is <see cref="MpAcrossHold"/> from the eye there.</summary>
     const float MpAcrossReach = 1f;
@@ -4914,9 +4933,6 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>How far round the host's front (deg) feed-bag-aside stands A, toward the side the bag goes out.</summary>
-    const float MpAsideRound = 40f;
-
     /// <summary>How near (degrees) the host's front <see cref="MpToHostFront"/> aims A's eye. The walk steers A's mass
     /// centre while the eye is judged, so the goal sits well inside <see cref="FeedZone.FrontDegrees"/>.</summary>
     const float MpFrontGoal = 35f;
@@ -4959,14 +4975,6 @@ internal sealed partial class SelfTestRunner
         for (int way = 0; way < 2; way++)
         {
             float side = way == 0 ? 1f : -1f;
-            // Round to the bag's side first: straight in front of the host (A 0-23 deg off) their shoulder kept the bag
-            // 40-59 deg round, inside their front, and it fed from there; the greens stood A 36-47 deg round, where the
-            // shoulder kept it 88-104 deg round (dummy runs).
-            var front = Flat(host.data.lookDirection_Flat);
-            float radius = FlatDistance(c.Center, host.Center);
-            var round =
-                host.Center + Quaternion.Euler(0f, side * MpAsideRound, 0f) * front * radius;
-            yield return MpWalkAround(() => round, 0.1f, 4f, 1);
             Face(HostPart(host, BodypartType.Head));
             LookAtPoint(HostPart(host, BodypartType.Head));
             yield return HoldingHandSettled();
@@ -6432,6 +6440,9 @@ internal sealed partial class SelfTestRunner
 
     const float KickStepMax = 1.5f;
 
+    /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
+    const float KickStepIn = 0.12f;
+
     /// <summary>How far (deg) under the level the palms push at a friend lying below: inside ShoveGesture's 60 deg of the
     /// level forward and within ShoveTarget's 60 deg of a friend 50-70 deg down.</summary>
     const float KickLowPush = 40f;
@@ -6625,9 +6636,11 @@ internal sealed partial class SelfTestRunner
         yield return LedgeSpot(c, KickStepMin, KickStepMax);
         if (!stepOk || stepSkip != null)
             yield break;
+        // Against the face, not the hang point's 0.3 m off it: from there the level look was 58 deg off a friend 1.74 m
+        // under A, short of the cone and its margin (dummy run at 1.10).
         if (
             !Physics.Raycast(
-                ledgeHang,
+                ledgeHang - ledgeOutward * KickStepIn,
                 Vector3.down,
                 out var foot,
                 KickStepMax + 1f,
