@@ -6460,7 +6460,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The step (m) the friend lies at the foot of for the look down at a friend lying below: deep enough that
     /// their centre is past the cone under A's level look, shallow enough to stay within the kick's 2.5 m.</summary>
-    const float KickStepMin = 1f;
+    // 1.25, not 1: on lips just over 1 m deep the friend lay 1.1 m out and 1.7 m under A's centre at 0.97, 57 deg under the
+    // level look, short of the 60 the step wants.
+    const float KickStepMin = 1.25f;
 
     const float KickStepMax = 1.5f;
 
@@ -6765,7 +6767,8 @@ internal sealed partial class SelfTestRunner
             room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
             want = Mathf.Clamp(LevelOf(under) - levelWant + KickEdgeSpare, 0f, Mathf.Max(0f, room));
             var edge = c.Center + dir * want;
-            yield return MpWalkBounded(() => edge, 0.05f, 2f);
+            // 3 s: the walk turns to face the friend first (WalkTo), and 2 s cut a 0.2 m step off at 0.09 m.
+            yield return MpWalkBounded(() => edge, 0.05f, 3f);
         }
         under = host.Center - c.Center;
         Note(
