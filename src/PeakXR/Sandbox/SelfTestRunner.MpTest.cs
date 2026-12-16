@@ -7522,11 +7522,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.321b-mp-drop-on-friend (#382): A gets a <see cref="MpPlainItem"/>, stands <see cref="MpFootStand"/> m from the
-    /// host's planted foot and lets it go from a squat <see cref="MpFootDropHeight"/> m over the foot's front. For 2 s after, the host must not be moved (at most
+    /// vr.321b-mp-drop-on-friend (#382): A gets a <see cref="MpPlainItem"/>, walks to 0.9 m from the host and lets it go
+    /// 0.45 m over the host's right foot. For 2 s after, the host must not be moved (at most
     /// <see cref="MpFootPush"/> on A's copy of them, which mp-check backs with B's own fall flag) and A's own ground must
     /// never read as moving (<see cref="LocomotionInput.SlideOrGround"/>, which lets go of A's view hold). SKIP when the
-    /// item landed more than 0.4 m from that foot, or hung off its drop point.
+    /// item landed more than 0.4 m from that foot.
     /// </summary>
     IEnumerator MpDropOnFriendFoot()
     {
@@ -7553,7 +7553,7 @@ internal sealed partial class SelfTestRunner
         // Read before the drop: the held item is destroyed and a new one spawned (CharacterItems.cs:400-415).
         string itemName = held.name;
         cpItemId = id;
-        yield return WalkTo(HostCenter, MpBodiesMeet + 0.4f, true);
+        yield return WalkTo(HostCenter, MpBodiesMeet, true);
         if (!stepOk)
             yield break;
         var host = Host();
@@ -7562,60 +7562,29 @@ internal sealed partial class SelfTestRunner
             Fail("no host to drop it on");
             yield break;
         }
-        var c = Character.localCharacter;
         var rig = VRRig.Instance;
         bool left = LocalHold.ItemInLeftHand;
-        // The foot on the ground: the dummy can stand with its right leg raised forward, that foot 1 m up (dummy runs).
-        var footPart =
-            HostPart(host, BodypartType.Foot_L).y < HostPart(host, BodypartType.Foot_R).y
-                ? BodypartType.Foot_L
-                : BodypartType.Foot_R;
-        Vector3 Foot() => HostPart(host, footPart);
-        // Let go from a squat, low over the foot's front on A's side. From A's standing reach the Compass fell 0.8-1.1 m
-        // and bounced 0.46-0.72 m off the foot (b66 c2b, dummy runs); lowered over the foot's middle it was kept by the
-        // host's hip, the hand 0.26-0.39 m short of its controller (dummy runs).
-        // Carried back at A's side, then down from there: held out in front between the bodies, the Compass was kept by
-        // the host's hip and torso from the walk's end on (dummy runs).
-        yield return CarryFoodBack(left);
-        var stand = Foot() + Flat(c.Center - Foot()) * MpFootStand;
-        yield return MpWalkAround(() => stand, 0.1f, 6f, 1);
-        Face(Foot());
-        yield return CarryFoodBack(left);
+        Face(host.Center);
         yield return HoldingHandSettled();
-        Vector3 Drop() =>
-            Foot() + Flat(c.Center - Foot()) * MpFootLead + Vector3.up * MpFootDropHeight;
-        var grip = HeldGrip.Of(rig, Script(left), held);
-        // Down to the drop height on A's side first, then in level under their knee: lowered straight at the drop point
-        // the Compass met the host's thigh and hip (dummy runs, Hip_L/Leg_L, Hip/Mid).
-        yield return ReachDown(
-            left,
-            () =>
-                CapToReach(
-                    Drop()
-                        + Flat(c.Center - Foot()) * MpFootApproach
-                        - grip.World(rig, Script(left))
-                ),
-            0.8f
+        // The item itself straight over the foot, as low as the arm gets there: aimed 0.45 m over it from 0.9 m away, the
+        // hand stopped at its reach on the line from the eye and the Compass fell 0.56 m short (b66 c2b).
+        var foot = HostPart(host, BodypartType.Foot_R);
+        var eye = rig.Head.position;
+        float level = LevelOf(foot - eye);
+        float arm = MaxHandFromEye * 0.9f;
+        var over = new Vector3(
+            foot.x,
+            Mathf.Max(foot.y + 0.3f, eye.y - Mathf.Sqrt(Mathf.Max(0f, arm * arm - level * level))),
+            foot.z
         );
-        yield return ReachDown(
+        var grip = HeldGrip.Of(rig, Script(left), held);
+        yield return MoveTrack(
             left,
-            () => CapToReach(Drop() - grip.World(rig, Script(left))),
+            rig.Origin.InverseTransformPoint(CapToReach(over - grip.World(rig, Script(left)))),
             0.5f
         );
         yield return Wait(0.4f);
-        float off = held != null ? Vector3.Distance(held.Center(), Drop()) : float.PositiveInfinity;
-        if (off > MpFootAim)
-        {
-            yield return StandUp(left);
-            SetupSkip(
-                F(
-                    $"the item hung {off:0.00} m from its drop point {MpFootDropHeight:0.00} m over the host's foot (limit {MpFootAim:0.00}), A's middle {FlatDistance(c.Center, Foot()):0.00} m from the foot"
-                )
-            );
-            yield break;
-        }
-        var foot = Foot();
-        var over = held != null ? held.Center() : foot;
+        foot = HostPart(host, BodypartType.Foot_R);
         float aimed = held != null ? LevelOf(held.Center() - foot) : float.PositiveInfinity;
         var host0 = host.Center;
         float pushed = 0f;
@@ -7629,47 +7598,28 @@ internal sealed partial class SelfTestRunner
                 let++;
         }
         yield return Sampled(DropHeld(), Look);
-        yield return Sampled(StandUp(left), Look);
         if (!stepOk)
             yield break;
-        yield return Sampled(Wait(1.5f), Look);
+        yield return Sampled(Wait(2f), Look);
         var dropped = NewItem(id);
         float gap = dropped != null ? LevelOf(dropped.Center() - foot) : float.PositiveInfinity;
         if (dropped != null)
             Extra("landing", dropped.Center());
         string seen = F(
-            $"{itemName} let go {aimed:0.00} m (level) from the host's {(footPart == BodypartType.Foot_L ? "left" : "right")} foot, {over.y - foot.y:0.00} m over it, landed {gap:0.00} m from it; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
+            $"{itemName} let go {aimed:0.00} m (level) from the host's right foot, {over.y - foot.y:0.00} m over it, landed {gap:0.00} m from it; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
         );
-        if (let > 0)
+        if (pushed > MpFootPush)
+            Fail(F($"the item on their foot moved the host (limit {MpFootPush:0.00} m): {seen}"));
+        else if (let > 0)
             Fail("A's ground read as moving after the drop on the host's foot: " + seen);
-        // The host's move is judged only for an item that came down on their foot: one that landed elsewhere did not
-        // push them.
         else if (gap > 0.4f)
             SetupSkip("the item did not land on the host's foot: " + seen);
-        else if (pushed > MpFootPush)
-            Fail(F($"the item on their foot moved the host (limit {MpFootPush:0.00} m): {seen}"));
         else
             stepNote = seen;
     }
 
     /// <summary>How far (m, level) the host may move while an item lands on their foot: their copy's own sway.</summary>
     const float MpFootPush = 0.15f;
-
-    /// <summary>Where (m, level) A's middle stands from the host's foot for the drop: in a squat's reach of it.</summary>
-    const float MpFootStand = 0.6f;
-
-    /// <summary>How far (m, level) toward A from the foot's middle the item is let go: over its front, clear of the
-    /// host's shin and hip.</summary>
-    const float MpFootLead = 0.2f;
-
-    /// <summary>How high (m) over the foot the item is let go: low enough to land on it.</summary>
-    const float MpFootDropHeight = 0.3f;
-
-    /// <summary>How near (m) the item must hang to its drop point to be let go there.</summary>
-    const float MpFootAim = 0.15f;
-
-    /// <summary>How far (m, level) toward A from its drop point the item first comes down.</summary>
-    const float MpFootApproach = 0.3f;
 
     /// <summary>A pack on A's own back for the carry steps: asked of B (or spawned by A under a-host) beside A and
     /// put on by the game's pickup (<c>Backpack.Wear</c>, Backpack.cs:51-54).</summary>
