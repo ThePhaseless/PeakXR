@@ -6289,6 +6289,9 @@ internal sealed partial class SelfTestRunner
     /// off with a friend, so a carry the game ends at once (MP run 13: 1 ms) fails.</summary>
     const float MpCarryHold = 2f;
 
+    /// <summary>Where (m, level) the carry's walk to the lying host stops: past half a body's length from its centre.</summary>
+    const float MpCarryWalkStop = 1.2f;
+
     /// <summary>
     /// carry: the host is passed out and stays out (statuses at 1 or more; under 1 the game wakes them 3 s after passing
     /// out, Character.HandlePassedOut :574-579, and a carried friend who wakes is dropped, CharacterCarrying.Update
@@ -6332,9 +6335,15 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ToHost(0.6f);
+        // Short of the body: the walk aims at its centre, and the stand beside it below does the rest.
+        yield return ToHost(MpCarryWalkStop);
         if (!stepOk || stepSkip != null)
             yield break;
+        Plugin.Log.LogInfo(
+            F(
+                $"[mptest] carry: A {c.Center}, the host's hip {HostPart(host, BodypartType.Hip)}, head {HostPart(host, BodypartType.Head)}"
+            )
+        );
         // A lying body stretches out from its centre, and walking at its middle runs into the body itself (MP run 23:
         // the steps in stalled and the hip lay 0.77 m out). Stand beside it instead: 0.4 m off the torso-hip line on
         // A's side, facing the body, so a squat reaches both. Up to three tries, each bounded.
