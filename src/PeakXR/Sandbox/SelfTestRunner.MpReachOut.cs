@@ -748,8 +748,11 @@ internal sealed partial class SelfTestRunner
                     );
                 else
                     yield return Wait(0.3f + 0.3f * go);
+                // The dummy casts for the face along the lip's own inward heading: toward A it cast at where A stood
+                // while A was still warping onto the lip, and met no face (dummy runs at 1.10). B's observer ignores it.
                 yield return Ask(
                     MpRequest.StartClimb,
+                    dir: -ledgeOutward,
                     refusalSkips: go == 1,
                     optional: go == 0,
                     afterWarp: !DummyFriend.Active
