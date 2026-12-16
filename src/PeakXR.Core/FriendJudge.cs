@@ -147,6 +147,17 @@ public static class FriendJudge
                         : Invariant($"the friend was carried {o.CarriedSeconds:0.00} s"),
                     out note
                 );
+            // mp-check.sh:667-669, the lift only: on the dummy the lift drops A's pack, which is also the dummy's
+            // (RPCA_StartCarry), so whether the friend still wears it is judged on a real B alone.
+            case "carry-pack":
+                return Verdict(
+                    o.CarriedSeconds > 0f && !o.WokeWhileCarried,
+                    o.WokeWhileCarried ? "the friend woke while carried"
+                        : o.CarriedSeconds > 0f
+                            ? Invariant($"the friend was lifted, carried {o.CarriedSeconds:0.00} s")
+                        : "the friend was never lifted",
+                    out note
+                );
             // mp-check.sh:665-671.
             case "pal-jump":
                 return Verdict(

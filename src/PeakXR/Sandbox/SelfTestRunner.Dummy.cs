@@ -212,8 +212,6 @@ internal sealed partial class SelfTestRunner
         yield return WarpHome();
         yield return DummyStep("dummy.carry", 90f, MpCarry);
         yield return HostWake();
-        yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
-        yield return HostWake();
         yield return DummyStep("dummy.feed-dagger-dwell", 120f, FeedDaggerDwell);
         yield return HostWake();
         yield return DummyStep("dummy.pal-jump", 90f, PalJump);
@@ -223,6 +221,9 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.vr.420-reach-out-ledge", 120f, MpReachOutLedge);
         // Outside the step, so a timeout or SKIP still brings A back from the lip.
         yield return WarpHome();
+        yield return HostWake();
+        // Last: A wears the dummy's pack for it (they share a Player), and a lift drops that pack at the body.
+        yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
         yield return HostWake();
     }
 

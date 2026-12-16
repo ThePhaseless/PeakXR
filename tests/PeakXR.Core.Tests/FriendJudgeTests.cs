@@ -180,6 +180,19 @@ public class FriendJudgeTests
     }
 
     [Fact]
+    public void CarryPack_NeedsALiftWithoutWaking()
+    {
+        Assert.True(Judge("carry-pack", new FriendObservation { CarriedSeconds = 0.1f }));
+        Assert.False(Judge("carry-pack", default));
+        Assert.False(
+            Judge(
+                "carry-pack",
+                new FriendObservation { CarriedSeconds = 2f, WokeWhileCarried = true }
+            )
+        );
+    }
+
+    [Fact]
     public void PalJump_NeedsTheFriendBoosted()
     {
         Assert.True(Judge("pal-jump", new FriendObservation { PalJumped = true }));
@@ -222,7 +235,7 @@ public class FriendJudgeTests
     public void DummySteps_AreTheTwoClientStepsTheyMirror()
     {
         var ids = DummyIds();
-        Assert.Equal(22, ids.Length);
+        Assert.Equal(23, ids.Length);
         foreach (var id in ids)
             Assert.Contains(MpSteps.MpId(id), MpSteps.All);
     }
