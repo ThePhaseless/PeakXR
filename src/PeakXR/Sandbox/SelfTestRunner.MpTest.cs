@@ -2978,6 +2978,9 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => HeldItem() == null, 1f);
         yield return MpRest();
         yield return FreeHandsSettled();
+        // MpRest's right hand ends just before the checkpoint, and B draws it a pose delay and an arm settle later
+        // (#145: 0.25 m mid-rise at B's checkpoint, 0.03 m 0.66 s on).
+        yield return Wait(PeerCopyLag);
     }
 
     /// <summary>
