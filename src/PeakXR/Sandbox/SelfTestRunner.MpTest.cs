@@ -5442,6 +5442,8 @@ internal sealed partial class SelfTestRunner
         yield return HostWake();
         // 75 s: #406's two look cases add a pass-out, a walk to the body and two head pitches.
         yield return MpStep("kick-mode", 75f, true, KickMode());
+        // Off the lip of the look-down's step before carry.
+        yield return WarpHome();
         yield return MpStep("carry", 90f, true, MpCarry());
         yield return HostWake();
         yield return MpStep("pack", MpPackBudget, true, MpPack());
@@ -6443,6 +6445,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
+    /// <summary>The most (m, level) A steps from its spot behind the lip toward the friend lying below.</summary>
+    const float KickEdgeStep = 0.5f;
+
     /// <summary>How far (deg) under the level the palms push at a friend lying below: inside ShoveGesture's 60 deg of the
     /// level forward and within ShoveTarget's 60 deg of a friend 50-70 deg down.</summary>
     const float KickLowPush = 40f;
@@ -6673,6 +6678,17 @@ internal sealed partial class SelfTestRunner
             },
             4f
         );
+        // To the lip's edge if the level look still meets the friend inside the cone and its margin: from 0.3 m behind it
+        // the friend lay 1.1-1.3 m out on the level, 58 deg under A's level look (dummy runs at 0.97). Bounded, so A stays
+        // on top.
+        var under = host.Center - c.Center;
+        float levelWant =
+            -under.y / Mathf.Tan((grabbing.kickAngle + KickConeMargin + 2f) * Mathf.Deg2Rad);
+        if (-under.y > 0f && LevelOf(under) > levelWant)
+        {
+            var edge = c.Center + Flat(under) * Mathf.Min(LevelOf(under) - levelWant, KickEdgeStep);
+            yield return MpWalkBounded(() => edge, 0.05f, 2f);
+        }
         Face(HostPart(host, BodypartType.Torso));
         yield return Wait(0.3f);
         // The level kick spent the whole bar (CharacterGrabbing.cs:199-201), and a shove is refused without stamina
