@@ -264,6 +264,17 @@ internal sealed partial class SelfTestRunner
             yield break;
         var host = Host();
         LookAtPoint(host.Center);
+        // From no pick: on a short learned arm (0.63 m) the hand at rest already reads as stretched at the host, and the
+        // lost pick's grace carried that pick into the half-bent hold below (armed on its first frame, ds3 dummy run).
+        yield return MoveTrack(false, CarriedBack(false), 0.3f);
+        yield return WaitFor(() => SocialHands.Instance.ReachOutFriend(false) == null, 2f);
+        if (SocialHands.Instance.ReachOutFriend(false) != null)
+        {
+            SetupFailed(
+                "the host stayed picked with the hand down at the side: " + ReachOutState(false)
+            );
+            yield break;
+        }
         // The scripted thumb stays off the buttons on purpose: a neutral reach reads as a lifted thumb, and a fist
         // stopped there, at any stretch, must not be the thumbs-up every peer sees (#146; mp-check fails on any).
         try
@@ -727,8 +738,22 @@ internal sealed partial class SelfTestRunner
                 yield return HostTo(ledgeHang, optional: false);
                 if (AskFailed)
                     yield break;
-                yield return Wait(0.3f + 0.3f * go);
-                yield return Ask(MpRequest.StartClimb, refusalSkips: go == 1, optional: go == 0);
+                // The game's warp lets the body fall for its last 0.5 s (Character.cs:1991-2012) and Ask waits that out: off
+                // the Wings.001 face the dummy dropped 0.9 m under its hang point and hung 4.1-4.2 m under A, past the
+                // game's 4 m reach (dummy runs). The dummy grabs the face the moment the warp has carried it there.
+                if (DummyFriend.Active)
+                    yield return WaitFor(
+                        () => Vector3.Distance(host.Center, ledgeHang) < 0.25f,
+                        2f
+                    );
+                else
+                    yield return Wait(0.3f + 0.3f * go);
+                yield return Ask(
+                    MpRequest.StartClimb,
+                    refusalSkips: go == 1,
+                    optional: go == 0,
+                    afterWarp: !DummyFriend.Active
+                );
                 if (!AskFailed)
                     break;
             }

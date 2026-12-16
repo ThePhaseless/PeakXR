@@ -3491,6 +3491,27 @@ internal sealed partial class SelfTestRunner
             var goal = mouth + Flat(mouth - rig.Head.position) * past + Vector3.down * under;
             return rig.Origin.InverseTransformPoint(goal - grip.World(rig, Script(left)));
         }
+        // In at A's chest, up on A's side of the host's head, then to the mouth's front: carried up from the walk-in's low
+        // carry, the food caught under the host's hip, leg or arm and stayed 0.3-0.7 m under the mouth (dummy runs), and
+        // every two-client round skipped here. The points hang off the mouth, not A's eye: A stands 0.4-0.6 m from it, and
+        // points ahead of the eye met the host's chest.
+        var mouthAt = HostPart(host, BodypartType.Head);
+        var toA = Flat(rig.Head.position - mouthAt);
+        var path = new[]
+        {
+            mouthAt + toA * FetchFrontClear + Vector3.down * FetchFrontChest,
+            mouthAt + toA * FetchFrontClear + Vector3.down * under,
+            mouthAt + toA * FetchFrontNear + Vector3.down * under,
+        };
+        foreach (var point in path)
+            yield return Sampled(
+                MoveTrack(
+                    left,
+                    rig.Origin.InverseTransformPoint(point - grip.World(rig, Script(left))),
+                    0.4f
+                ),
+                Sample
+            );
         // Past the mouth at a hand's speed, never resting on the way, on until its place is clear of the limit.
         for (float end = Now + 3f; Now < end && !Fed() && HeldItem() == item; )
         {
@@ -3560,6 +3581,20 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m) past the host's mouth feed-fetch-front first sends the food's place on the controller, and
     /// the most: the bag's box counts in the place's gap, so the first may read inside the limit.</summary>
     const float FetchFrontPast = 0.35f;
+
+    /// <summary>How far (m) before the host's mouth, on A's side, feed-fetch-front brings the food before it goes past.</summary>
+    const float FetchFrontNear = 0.25f;
+
+    /// <summary>How far (m, level) in front of A's own eyes feed-side raises the food before carrying it in, clear of the
+    /// host's body.</summary>
+    const float OwnFaceAhead = 0.3f;
+
+    /// <summary>How far (m, level) from the host's mouth on A's side feed-fetch-front raises the food: clear of their
+    /// chest.</summary>
+    const float FetchFrontClear = 0.5f;
+
+    /// <summary>How far (m) under the host's mouth feed-fetch-front first brings the food in.</summary>
+    const float FetchFrontChest = 0.4f;
 
     const float FetchFrontMostPast = 0.9f;
 
@@ -4001,7 +4036,9 @@ internal sealed partial class SelfTestRunner
                     MpFeedHold
                 );
             float speed = HandScript.BandSpeed(steer, MpBandLow, MpBandHigh);
-            if (kept && steer > MpBandLow + 0.01f)
+            // Kept off by their body: on in until the keep counts at the spot. Held back at the band's near end the place
+            // stopped at 0.30-0.32 m with the item kept 0.45 m off, and nothing was refused (1.10 dummy runs, Torso/Head).
+            if (kept)
                 speed = 0.15f;
             SetHand(
                 left,
@@ -5033,6 +5070,18 @@ internal sealed partial class SelfTestRunner
         LookAtPoint(HostPart(host, BodypartType.Head));
         yield return HoldingHandSettled();
         var grip = HeldGrip.Of(rig, Script(left), item);
+        // Raised in front of A's own face first, then in from a little under the mouth (MouthTries): carried straight up
+        // from the hip at the mouth itself, the food met the host's shoulder and head and stayed 0.23-0.54 m from the
+        // mouth, kept by their body, so the zone never counted it and no WrongAngle came (1.10 dummy runs,
+        // S_Shoulder_R/Arm_R).
+        var mouthAt = HostPart(host, BodypartType.Head);
+        var raise = rig.Head.position + Flat(mouthAt - rig.Head.position) * OwnFaceAhead;
+        raise.y = mouthAt.y - MouthTries.UnderFrom;
+        yield return MoveTrack(
+            left,
+            rig.Origin.InverseTransformPoint(raise - grip.World(rig, Script(left))),
+            0.4f
+        );
         Affordance.ResetGate();
         var gates = Social.SocialHands.Instance.offFrontGates;
         Array.Clear(gates, 0, gates.Length);
@@ -5050,7 +5099,11 @@ internal sealed partial class SelfTestRunner
                     .Approach(
                         Script(left).Position.N(),
                         rig.Origin.InverseTransformPoint(
-                                CapToReach(mouth - grip.World(rig, Script(left)))
+                                CapToReach(
+                                    mouth
+                                        + Vector3.down * MouthTries.UnderFrom
+                                        - grip.World(rig, Script(left))
+                                )
                             )
                             .N(),
                         1f,
@@ -5424,7 +5477,8 @@ internal sealed partial class SelfTestRunner
     /// a refusal, unless <paramref name="refusalSkips"/> says the refusal is the map's (no ground there): then the
     /// step SKIPs. With <paramref name="optional"/> none of that touches the verdict; it only logs. Callers test
     /// <see cref="AskFailed"/>. A non-zero <paramref name="dir"/> goes with the request as a level direction
-    /// (spawn-item's side of A), and <paramref name="item"/> as the prefab to spawn (spawn-item).
+    /// (spawn-item's side of A), and <paramref name="item"/> as the prefab to spawn (spawn-item). With
+    /// <paramref name="afterWarp"/> false the dummy answers without waiting for its warp's end.
     /// </summary>
     IEnumerator Ask(
         string what,
@@ -5433,7 +5487,8 @@ internal sealed partial class SelfTestRunner
         string item = null,
         Vector3? from = null,
         bool refusalSkips = false,
-        bool optional = false
+        bool optional = false,
+        bool afterWarp = true
     )
     {
         askResult = AskResult.Ok;
@@ -5443,7 +5498,11 @@ internal sealed partial class SelfTestRunner
             // B answers after its own warp ends; so does the dummy. An unregistered player body's warp waits up to 30
             // frames for a registration that never comes before it moves (Character.cs:1920-1928), and a start-climb
             // asked meanwhile finds no face; a second warp then restarts it (:1905-1909). 3 s covers 30 frames at 10 fps.
-            yield return WaitFor(() => DummyFriend.Body == null || !DummyFriend.Body.warping, 3f);
+            if (afterWarp)
+                yield return WaitFor(
+                    () => DummyFriend.Body == null || !DummyFriend.Body.warping,
+                    3f
+                );
             string said = "the dummy is gone";
             bool ok;
             // Outside a step (HostWake) a throw would end the run: answered as refused, as the observer does.
