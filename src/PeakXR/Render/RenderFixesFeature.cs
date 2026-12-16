@@ -354,6 +354,7 @@ public sealed class RenderFixesFeature : Feature
         Patch(typeof(RenderPatches.PostHandlerLateUpdate));
         Patch(typeof(RenderPatches.DisableIfPhotosensitiveStart));
         Patch(typeof(RenderPatches.DitherSameInBothEyes));
+        Patch(typeof(RenderPatches.ControllerSwapKeepsPose));
         // Optional: a URP signature change costs steady shadows, not the rest of render.fixes.
         try
         {
