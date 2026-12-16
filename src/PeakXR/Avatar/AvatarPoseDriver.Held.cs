@@ -181,6 +181,15 @@ public partial class AvatarPoseDriver
         // weld below rides the gap instead (#393). A pick too: put in the wall at its new hand's body, a hand change's
         // RopeShooter was pushed out through the hand, which went 14.75 m/s and ended 0.87 m off its controller (vr.393).
         bool plain = !picked && !StrapCarried(item);
+        // Self-test (vr.393): the place's own reading, taken before the move and whether or not the place check below
+        // runs, so a pick that skips the check reads apart from a staging miss. Off outside that step.
+        bool placeBlocked =
+            RecordEquipPlace
+            && picked
+            && item != null
+            && item.rig != null
+            && GripOnHandBody(item, out var recordPos, out var recordRot)
+            && PlaceBlocker(item, recordPos, recordRot) != null;
         bool mapRefusedAt = false;
         bool placeRefused = false;
         bool turnedToHand = true;
@@ -262,6 +271,7 @@ public partial class AvatarPoseDriver
             EquipWeldPicked = picked;
             EquipWeldPlaceRefused = placeRefused;
             EquipWeldMapRefused = mapRefusedAt;
+            EquipWeldPlaceBlocked = placeBlocked;
             EquipWelds++;
             // Self-test: the hand's and item's fastest over the next ticks, which a joint closing a gap shows (#393).
             WatchEquipWeld();
@@ -756,6 +766,13 @@ public partial class AvatarPoseDriver
     /// <summary>Self-test (vr.393): on that weld, the line check or the place check refused the move onto the hand's
     /// body.</summary>
     internal bool EquipWeldMapRefused { get; private set; }
+
+    /// <summary>Self-test (vr.393): set by the step for its gives. Off, the equip takes no extra reading.</summary>
+    internal static bool RecordEquipPlace;
+
+    /// <summary>Self-test (vr.393): on that weld, a hand change's place on the hand's body was blocked, read before the
+    /// move whether or not the place check ran (<see cref="RecordEquipPlace"/>).</summary>
+    internal bool EquipWeldPlaceBlocked { get; private set; }
 
     /// <summary>The game's attach runs for <see cref="HandBack"/>, not for an equip.</summary>
     private bool handingBack;
