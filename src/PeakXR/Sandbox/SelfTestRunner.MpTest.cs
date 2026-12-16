@@ -7028,23 +7028,82 @@ internal sealed partial class SelfTestRunner
         steps(taken);
     }
 
+    /// <summary>The HandReach (m) carry-pack stages at: the top of the setting's range (SocialConfig.cs:58-66). At the
+    /// default 0.2 the pack's pick and the body's are 0.07-0.13 m apart on a lying wearer (#407).</summary>
+    const float MpCarryPackReach = 0.4f;
+
+    /// <summary>How far (m) behind the host's centre along their last level look carry-pack puts the left hand's spot:
+    /// the hand lands up to about 0.1 m off its scripted spot, and a hand ahead of the centre is no pack pick (rig run:
+    /// a 0.03 m margin gripped 0.04 m ahead and the pick never saw the pack).</summary>
+    const float MpCarryPackBehind = 0.1f;
+
+    /// <summary>How far (m, level) from the left hand's spot carry-pack stands: a full stoop (<see cref="MaxStoop"/>)
+    /// reaches a spot on the ground this far out within a player's 1 m (scale 1.10 rig runs: the stand beside the body
+    /// left it 0.62-0.80 m out, past reach at the deepest stoop).</summary>
+    const float MpCarryPackStand = 0.4f;
+
+    /// <summary>How far (m) short of the pack's pivot carry-pack's spot lies on the line from the torso: inside the pick
+    /// radius at <see cref="MpCarryPackReach"/> (0.51 m) with room for the shift behind the look.</summary>
+    const float MpCarryPackFromPack = 0.36f;
+
+    /// <summary>The least room (m, level) between carry-pack's stand and any part of the lying body: a stand over the
+    /// body is shoved off it by the stoop (rig runs: the eye 0.01-0.18 m from the hip, A pushed 0.1-0.33 m back while
+    /// stooping, the spot left 0.7-1.1 m out).</summary>
+    const float MpCarryPackClear = 0.3f;
+
+    /// <summary>A stand <see cref="MpCarryPackStand"/> from <paramref name="spot"/> on the level, clear of every part of
+    /// the body by <see cref="MpCarryPackClear"/>, the one of 16 around it nearest <paramref name="from"/>; null when
+    /// none is clear.</summary>
+    static Vector3? PackStand(Character host, Vector3 spot, Vector3 from)
+    {
+        Vector3? best = null;
+        float bestSq = float.MaxValue;
+        for (int i = 0; i < 16; i++)
+        {
+            var p = spot + Quaternion.Euler(0f, i * 22.5f, 0f) * Vector3.forward * MpCarryPackStand;
+            float clear = float.MaxValue;
+            foreach (var part in host.refs.ragdoll.partList)
+                if (part != null)
+                    clear = Mathf.Min(clear, FlatDistance(p, part.transform.position));
+            float sq = Flat(p - from).sqrMagnitude;
+            if (clear >= MpCarryPackClear && sq < bestSq)
+            {
+                bestSq = sq;
+                best = p;
+            }
+        }
+        return best;
+    }
+
     /// <summary>
-    /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands beside
-    /// the body and puts both hands on it: the right on the hip, the left between the torso and the worn pack, behind
+    /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands clear of
+    /// the body and puts both hands on it: the right on the part nearest the eye, the left between the torso and the worn pack, behind
     /// the host's last level look and within the pack pick's radius of the pack (SocialHands.NearestPack). That is the
     /// hand a worn pack used to take: it became an Interact on the pack, the pack's hold opened its panel or A's wheel,
     /// and nothing lifted. Now a passed-out wearer nobody carries is skipped there, so both hands are the body's Carry
     /// and must lift the host (RPCA_StartCarry, CharacterInteractible.Interact :114-124), with no pack hold, no pointed
     /// panel on the host and no backpack wheel on A from the grip to 1 s after the lift. Then a grip on the carried host
     /// puts them down, and they still wear their pack. SKIP when the left hand's spot cannot sit behind the last look
-    /// within the pick's radius, where the old pick would not have taken the pack either. Two clients only: the dummy
-    /// shares the player's <c>Player</c>, so its back shows the player's pack (SocialHands.WearsPack). mp-check: B saw A
-    /// lift it, nothing went into its pack, and it still wears it.
+    /// within the pick's radius, where the old pick would not have taken the pack either. The pick measures to the pack's
+    /// pivot (BackpackPos, a child of the torso bone 0.69 m from it), which lies 0.5-0.6 m from every body part of a
+    /// lying wearer: at the default HandReach no hand on the body is in the pick, so the step stages at
+    /// <see cref="MpCarryPackReach"/> (#407), where it is. On the dummy,
+    /// which shares A's <c>Player</c>, A wears the pack, so the dummy's back carries it (SocialHands.WearsPack), and the
+    /// lift drops it (RPCA_StartCarry, CharacterCarrying.cs:59-67): whether the host still wears it is judged on B only.
+    /// mp-check: B saw A lift it, nothing went into its pack, and it still wears it.
     /// </summary>
     IEnumerator MpCarryPack()
     {
         var c = Character.localCharacter;
-        yield return HostWearsPack();
+        // The dummy shares A's Player (DummyFriend), so A's worn pack is the one on its back (SocialHands.WearsPack).
+        bool dummy = DummyFriend.Active;
+        if (dummy && c.player != null && c.player.backpackSlot.IsEmpty())
+            bodyRestore += () =>
+            {
+                if (c != null && c.player != null)
+                    c.player.EmptySlot(Optionable<byte>.Some(3));
+            };
+        yield return dummy ? MpWearOwnPack() : HostWearsPack();
         if (!stepOk || stepSkip != null)
             yield break;
         var host = Host();
@@ -7079,44 +7138,147 @@ internal sealed partial class SelfTestRunner
         yield return ToHost(0.6f);
         if (!stepOk || stepSkip != null)
             yield break;
-        yield return BesideBody(host, _ => { });
+        // The pick measures to the pack's pivot (BackpackPos, 0.69 m from the torso bone), 0.5-0.6 m from any part of a
+        // lying body and, face up, under the ground: only a HandReach near its top lets a hand on the body be in both picks.
+        if (!Plugin.Settings.TryGetEntry<float>("Social", "HandReach", out var reachEntry))
+        {
+            Fail("setup failed: no Social.HandReach setting");
+            yield break;
+        }
+        float reachWas = reachEntry.Value;
+        bodyRestore += () => reachEntry.Value = reachWas;
+        reachEntry.Value = MpCarryPackReach;
         float reach = SocialConfig.Instance.Reach;
+        // The body still falls or slides for a moment after passing out: the spot is taken once the torso keeps still.
+        var torsoWas = HostPart(host, BodypartType.Torso);
+        for (float settleEnd = Now + 4f; Now < settleEnd; )
+        {
+            yield return Wait(0.3f);
+            var torsoNow = HostPart(host, BodypartType.Torso);
+            if ((torsoNow - torsoWas).sqrMagnitude < 0.03f * 0.03f)
+                break;
+            torsoWas = torsoNow;
+        }
         float packRadius = Mathf.Sqrt(reach * reach * 1.6f);
-        // Halfway from the torso to the pack, moved behind the last look until it is behind: still on the body (the
-        // Carry's pick, within reach of a body part) and within the pack pick's radius.
+        // On the line from the torso to the pack, MpCarryPackFromPack short of the pack's pivot, moved behind the last
+        // look until it is behind: on the body (the Carry's pick, within reach of a body part) and within the pack pick's
+        // radius. As near the torso as the pick allows, so as high: the pivot lies under the ground on a body face up,
+        // and halfway sat on the ground, past a full stoop at world scale 1.10 (rig runs).
         Vector3 PackSide()
         {
             var torso = HostPart(host, BodypartType.Torso);
-            var spot = (torso + visuals.transform.position) * 0.5f;
+            var pivot = visuals.transform.position;
+            float span = Vector3.Distance(torso, pivot);
+            var spot = Vector3.Lerp(
+                torso,
+                pivot,
+                span > MpCarryPackFromPack ? 1f - MpCarryPackFromPack / span : 0.5f
+            );
             var look = host.data.lookDirection_Flat.normalized;
             float ahead = Vector3.Dot(spot - host.Center, look);
-            return ahead >= -0.03f ? spot - look * (ahead + 0.03f) : spot;
+            return ahead >= -MpCarryPackBehind ? spot - look * (ahead + MpCarryPackBehind) : spot;
         }
         var at = PackSide();
-        float toPack = Vector3.Distance(at, visuals.transform.position);
-        float toTorso = Vector3.Distance(at, HostPart(host, BodypartType.Torso));
-        string where = F(
-            $"the left hand's spot {toPack:0.00} m from the pack (pick radius {packRadius:0.00}), {toTorso:0.00} m from the torso, {Vector3.Dot(at - host.Center, host.data.lookDirection_Flat.normalized):0.00} m along the last look"
+        var vt = visuals.transform;
+        Plugin.Log.LogInfo(
+            F(
+                $"[mptest] carry-pack: pack {vt.position} (parent {(vt.parent != null ? vt.parent.name : "none")}, local {vt.localPosition}), view {visuals.view.transform.position}, host centre {host.Center}, torso {HostPart(host, BodypartType.Torso)}, hip {HostPart(host, BodypartType.Hip)}, head {HostPart(host, BodypartType.Head)}, nearest part to the pack {NearestPartTo(host, vt.position)}, look {host.data.lookDirection_Flat}"
+            )
         );
-        if (toPack >= packRadius - 0.02f || toTorso >= reach - 0.02f)
+        float toPack = Vector3.Distance(at, visuals.transform.position);
+        // The Carry's pick takes the nearest body part within reach (SocialHands.NearestBody), not only the torso.
+        float toBody = Vector3.Distance(at, NearestPartTo(host, at));
+        float pivotToBody = Vector3.Distance(vt.position, NearestPartTo(host, vt.position));
+        string where = F(
+            $"HandReach {reach:0.00}: the left hand's spot {toPack:0.00} m from the pack (pick radius {packRadius:0.00}), {toBody:0.00} m from the body, {Vector3.Dot(at - host.Center, host.data.lookDirection_Flat.normalized):0.00} m along the last look; the pack's pivot {pivotToBody:0.00} m from the nearest body part, so a hand in both picks needs it under {reach + packRadius:0.00} m"
+        );
+        if (toPack >= packRadius - 0.02f || toBody >= reach - 0.02f)
         {
             SetupSkip("no spot on the body behind the last look near the pack: " + where);
             yield break;
         }
+        // Its own stand, not carry's BesideBody: within a stoop of the spot and clear of the body. Up to three tries, from
+        // the live spot: the body can still slide after its fall or when A brushes it (rig runs: the spot moved 0.6 m).
+        for (
+            int i = 0;
+            i < 3
+                && FlatDistance(VRRig.Instance.Head.position, PackSide()) > MpCarryPackStand + 0.1f;
+            i++
+        )
+        {
+            var stand = PackStand(host, PackSide(), c.Center);
+            if (stand == null)
+            {
+                SetupSkip("no stand clear of the body within a stoop of the spot: " + where);
+                yield break;
+            }
+            var standAt = stand.Value;
+            yield return MpWalkAround(() => standAt, 0.1f, 6f, 2);
+            Face(PackSide());
+            yield return Wait(0.3f);
+            // The stand is the eye's, which rides up to 0.35 m off the body's centre (rig runs): once more by that offset.
+            var offset = Flat(VRRig.Instance.Head.position - c.Center);
+            if (FlatDistance(VRRig.Instance.Head.position, standAt) > 0.1f)
+            {
+                var centreAt = standAt - offset;
+                yield return MpWalkBounded(() => centreAt, 0.08f, 3f);
+                Face(PackSide());
+                yield return Wait(0.3f);
+            }
+        }
+        where += F(
+            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level"
+        );
+        // The right hand on the body part nearest the eye, then the left: the last ReachDown sets the stoop, and the
+        // spot by the pack is the lower one (rig runs: the hip's stoop after it raised the head and left that hand
+        // past reach).
+        var eyeAt = VRRig.Instance.Head.position;
+        Transform nearPart = null;
+        foreach (var part in host.refs.ragdoll.partList)
+            if (
+                part != null
+                && (
+                    nearPart == null
+                    || (part.transform.position - eyeAt).sqrMagnitude
+                        < (nearPart.position - eyeAt).sqrMagnitude
+                )
+            )
+                nearPart = part.transform;
+        yield return ReachDown(
+            false,
+            () => nearPart != null ? nearPart.position : host.Center,
+            0.5f
+        );
         yield return ReachDown(true, PackSide, 0.6f);
-        yield return ReachDown(false, () => HostPart(host, BodypartType.Hip), 0.5f);
         var over = OverReach(true) ?? OverReach(false);
         if (over != null)
         {
             SetupSkip("stooped to the lying host, " + over + "; " + where);
             yield break;
         }
+        // Where the grip reads the hand (PhysicalInteraction.OnGripPress, the rig's hand): only a hand the old pick
+        // would have taken for the pack (SocialHands.NearestPack) can show the fix, so any other is no case.
+        var hand = VRRig.Instance.LeftHand.position;
+        float handToPack = Vector3.Distance(hand, vt.position);
+        float handAhead = Vector3.Dot(hand - host.Center, host.data.lookDirection_Flat.normalized);
+        float handToBody = Vector3.Distance(hand, NearestPartTo(host, hand));
+        where += F(
+            $"; the left hand at the grip {handToPack:0.00} m from the pack, {handToBody:0.00} m from the body, {handAhead:0.00} m along the last look"
+        );
+        if (handToPack >= packRadius || handAhead >= 0f || handToBody >= reach)
+        {
+            SetupSkip("the left hand is not where both picks take it: " + where);
+            yield break;
+        }
         var panel = Panels.Panel(Inventory.PackPanel.PointedPanel);
         bool held = false;
         bool opened = false;
         bool wheel = false;
+        bool leftCarry = false;
         void Watch()
         {
+            // The fix itself: the hand by the pack is the body's Carry, not an Interact on the pack (SocialHands.Find).
+            leftCarry |= SocialHands.Instance.CarryGrip(true);
             held |=
                 Interaction.instance != null
                 && Interaction.instance.currentHeldInteractible is BackpackOnBackVisuals;
@@ -7143,6 +7305,16 @@ internal sealed partial class SelfTestRunner
         string seen = F(
             $"pack hold {held}, panel on the host {opened}, A's wheel {wheel}; {where}"
         );
+        if (!leftCarry)
+        {
+            // Before the fix the pack took this hand; the game's own head ray may still lift the body (a pack it finds
+            // past 110 deg of its facing is no interact, SocialPatches.Raycasts), so the lift alone does not show it.
+            Fail(
+                "the left hand by the pack never became the body's Carry, so the pack took it: "
+                    + seen
+            );
+            yield break;
+        }
         if (!lifted)
         {
             Fail("the two hands on the passed-out pack wearer did not lift them: " + seen);
@@ -7175,7 +7347,10 @@ internal sealed partial class SelfTestRunner
         }
         if (!stepOk)
             yield break;
-        if (!SocialHands.WearsPack(host))
+        // On the dummy the lift drops A's pack, which is also the dummy's (RPCA_StartCarry, CharacterCarrying.cs:59-67).
+        if (dummy)
+            stepNote = "lifted the passed-out dummy with a hand at the pack on its back; " + seen;
+        else if (!SocialHands.WearsPack(host))
             Fail("the host lost its pack to the lift: " + seen);
         else
             stepNote = "lifted the passed-out pack wearer with a hand at their pack; " + seen;

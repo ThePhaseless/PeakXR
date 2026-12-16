@@ -222,6 +222,9 @@ internal sealed partial class SelfTestRunner
         // Outside the step, so a timeout or SKIP still brings A back from the lip.
         yield return WarpHome();
         yield return HostWake();
+        // Last: A wears the dummy's pack for it (they share a Player), and a lift drops that pack at the body.
+        yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
+        yield return HostWake();
     }
 
     /// <summary>A two-client step on the dummy: the same body and checkpoint walk as on B (<see cref="MpStep"/>), with
