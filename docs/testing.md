@@ -202,7 +202,7 @@ A VR run also traces every vibration the mod sends. After a step that sent any, 
 
 ### Headset off and on
 
-`-force-vulkan -peakxr-selftest -peakxr-selftest-only vr.260-headset-off` runs `vr.260` live: on the beach it logs `[selftest] vr.260-headset-off: take the headset off now` and waits up to 120 s for the runtime to report it (focus lost, an OpenXR state other than FOCUSED, or the wear sensor off), logs `headset off seen (...); put it back on`, then waits up to 600 s for all of them back. The step line lists every focus source and wear sensor reading it saw, which is what the runtime reported. With SteamVrMcp driving the virtual headset:
+`-force-vulkan -peakxr-selftest -peakxr-selftest-only vr.260-headset-off` runs `vr.260` live: on the beach it logs `[selftest] vr.260-headset-off: take the headset off now` and waits up to 120 s for the runtime to report it (focus lost, an OpenXR state other than FOCUSED, or the wear sensor off), logs `headset off seen (...)`, judges the off state, then logs `put it back on` and waits up to 600 s for all of them back. The step line lists every focus source and wear sensor reading it saw, which is what the runtime reported. With SteamVrMcp driving the virtual headset:
 
 1. `launch_app` PEAK with the options above, then `wait_for_log` for `vr\.260-headset-off: take the headset off now` (timeout 600).
 2. `set_proximity` with `on_head: false`, then `wait_for_log` for `headset off seen` (timeout 120). A timeout here means the runtime reported nothing; the step fails saying so.

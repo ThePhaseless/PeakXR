@@ -110,11 +110,13 @@ internal sealed partial class SelfTestRunner
                     yield break;
                 }
                 Plugin.Log.LogInfo(
-                    $"[selftest] {HeadsetOffId}: headset off seen ({XRBootstrapDriver.FocusSource}, wear sensor {Worn()}); put it back on"
+                    $"[selftest] {HeadsetOffId}: headset off seen ({XRBootstrapDriver.FocusSource}, wear sensor {Worn()})"
                 );
-                // Off for as long as the driver keeps it off; judged once focus is gone (a runtime that reports only
-                // the wear sensor loses it once the sensor has read worn, XRBootstrapDriver.TakenOff).
+                // Judged while still off (a runtime that reports only the wear sensor loses focus once the sensor has
+                // read worn, XRBootstrapDriver.TakenOff), and only then asked back on: asked at once, the rig driver
+                // (tools/rig2-remote.py) put it back on during the off shot at 25 fps, before the pause was read.
                 yield return JudgeOff(fails, notes, Watch, "vr-260-off");
+                Plugin.Log.LogInfo($"[selftest] {HeadsetOffId}: put it back on");
                 yield return DrainShots(2f);
                 yield return JudgePacing(fails, notes);
                 end = Now + 600f;
