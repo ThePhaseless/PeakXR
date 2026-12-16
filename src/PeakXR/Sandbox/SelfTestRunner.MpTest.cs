@@ -6467,6 +6467,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
+    /// <summary>How far (m) under the lip's top the ground must lie to count as past its edge.</summary>
+    const float KickEdgeDrop = 0.6f;
+
     /// <summary>How far (m, level) the friend laid at the look-down step's foot may settle from it before it is laid
     /// again.</summary>
     const float KickFootRoll = 0.5f;
@@ -6482,7 +6485,9 @@ internal sealed partial class SelfTestRunner
     const float KickEdgeKeep = 0.35f;
 
     /// <summary>How far (m, level) along <paramref name="dir"/> from <paramref name="from"/> the ground stays within
-    /// 0.3 m of <paramref name="top"/>, probed every 5 cm up to 2 m: the lip's top edge.</summary>
+    /// <see cref="KickEdgeDrop"/> of <paramref name="top"/>, probed every 5 cm up to 2 m: the lip's top edge. A lip's top
+    /// can dip or rise a few tenths of a metre; a 0.3 m bound read a dip 0.5 m ahead as the edge, and 0.13 m later the
+    /// same probe found the edge 0.65 m on (dummy run at 0.97).</summary>
     static float EdgeAhead(Vector3 from, Vector3 dir, float top)
     {
         for (float s = 0f; s < 2f; s += 0.05f)
@@ -6490,14 +6495,14 @@ internal sealed partial class SelfTestRunner
             var at = new Vector3(from.x, top, from.z) + dir * s;
             if (
                 !Physics.Raycast(
-                    at + Vector3.up * 0.5f,
+                    at + Vector3.up,
                     Vector3.down,
                     out var hit,
-                    1f,
+                    1f + KickEdgeDrop,
                     HelperFunctions.terrainMapMask,
                     QueryTriggerInteraction.Ignore
                 )
-                || hit.point.y < top - 0.3f
+                || hit.point.y < top - KickEdgeDrop
             )
                 return s;
         }
