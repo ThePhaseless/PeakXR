@@ -6445,9 +6445,32 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
-    /// <summary>How near (m, level) A's centre comes to the step's face when it steps toward the friend lying below:
+    /// <summary>How near (m, level) A's centre comes to the lip's top edge when it steps toward the friend lying below:
     /// its body's half width and a margin, so A stays on top.</summary>
-    const float KickFaceKeep = 0.35f;
+    const float KickEdgeKeep = 0.35f;
+
+    /// <summary>How far (m, level) along <paramref name="dir"/> from <paramref name="from"/> the ground stays within
+    /// 0.3 m of <paramref name="top"/>, probed every 5 cm up to 2 m: the lip's top edge.</summary>
+    static float EdgeAhead(Vector3 from, Vector3 dir, float top)
+    {
+        for (float s = 0f; s < 2f; s += 0.05f)
+        {
+            var at = new Vector3(from.x, top, from.z) + dir * s;
+            if (
+                !Physics.Raycast(
+                    at + Vector3.up * 0.5f,
+                    Vector3.down,
+                    out var hit,
+                    1f,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+                || hit.point.y < top - 0.3f
+            )
+                return s;
+        }
+        return 2f;
+    }
 
     /// <summary>How far (deg) under the level the palms push at a friend lying below: inside ShoveGesture's 60 deg of the
     /// level forward and within ShoveTarget's 60 deg of a friend 50-70 deg down.</summary>
@@ -6680,28 +6703,23 @@ internal sealed partial class SelfTestRunner
             4f
         );
         // To the lip's edge if the level look still meets the friend inside the cone and its margin: from 0.3 m behind it
-        // the friend lay 1.1-1.3 m out on the level, 58 deg under A's level look (dummy runs at 0.97). Bounded by the
-        // face, so A stays on top: a fixed 0.5 m left A 1.2-1.4 m from a friend 1.8 m under it on the 1.1 m crate lid
-        // the 0.97 runs found, 53-58 deg under the level look.
+        // the friend lay 1.1-1.3 m out on the level, 58 deg under A's level look (dummy runs at 0.97). Bounded by the lip's
+        // top edge, probed ahead, so A stays on top: a fixed 0.5 m left A 1.2-1.4 m from a friend 1.8 m under it on the
+        // 1.1 m crate lid the 0.97 runs found, and the face half way down that lid stands further out than its top edge.
         var under = host.Center - c.Center;
         float levelWant =
             -under.y / Mathf.Tan((grabbing.kickAngle + KickConeMargin + 2f) * Mathf.Deg2Rad);
-        var face = ledgeHang - ledgeOutward * 0.3f;
+        var dir = Flat(under);
         if (-under.y > 0f && LevelOf(under) > levelWant)
         {
-            var dir = Flat(under);
-            float toward = Vector3.Dot(dir, ledgeOutward);
-            float room =
-                toward > 0.1f
-                    ? (Vector3.Dot(Flat(face - c.Center), ledgeOutward) - KickFaceKeep) / toward
-                    : 0f;
+            float room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
             var edge = c.Center + dir * Mathf.Clamp(LevelOf(under) - levelWant, 0f, room);
             yield return MpWalkBounded(() => edge, 0.05f, 2f);
         }
         under = host.Center - c.Center;
         Note(
             F(
-                $"A {Vector3.Dot(Flat(face - c.Center), ledgeOutward):0.00} m behind the face, the friend {LevelOf(under):0.00} m out and {-under.y:0.00} m under (wanted within {levelWant:0.00} m out)"
+                $"A {EdgeAhead(c.Center, dir, ledgeStand.y):0.00} m from the lip's edge, the friend {LevelOf(under):0.00} m out and {-under.y:0.00} m under (wanted within {levelWant:0.00} m out)"
             )
         );
         Face(HostPart(host, BodypartType.Torso));
