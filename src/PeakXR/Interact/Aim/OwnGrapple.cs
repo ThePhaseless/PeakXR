@@ -30,7 +30,8 @@ internal static class OwnGrapple
         && hook.item.holderCharacter.IsLocal;
 
     /// <summary>RescueHook.RPCA_RescueWall(bool, Vector3) (RescueHook.cs:398, [PunRPC] on every client): the
-    /// holder's pull toward the hit (or the air) starts, with <c>Fall(selfFallSeconds)</c> (:407).</summary>
+    /// holder's pull toward the hit (or the air) starts, with <c>Fall(selfFallSeconds)</c> (:407); FixedUpdate lets
+    /// go once <c>sinceFire &gt; maxWallHookTime</c> (:61, :201).</summary>
     [HarmonyPatch]
     internal static class RescueWall
     {
@@ -44,7 +45,7 @@ internal static class OwnGrapple
         private static void Postfix(RescueHook __instance)
         {
             if (Mine(__instance))
-                Pull.Shot(Time.time);
+                Pull.Shot(Time.time, __instance.maxWallHookTime);
         }
     }
 
