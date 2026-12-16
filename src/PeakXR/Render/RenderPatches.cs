@@ -370,9 +370,12 @@ internal static class RenderPatches
     {
         private const int Cascades = 4; // URP fits at most 4
 
-        // One point per eye and cascade, since a whole texel of one cascade is a part of a texel of another. With
-        // Render.SharedEyeCulling the eyes fit the same cascades and their points move alike; with each eye culling on
-        // its own their cascades differ, and one shared point would re-cut the other eye at every step.
+        // One point per eye and cascade, since a whole texel of one cascade is a part of a texel of another: with each
+        // eye culling on its own their cascades differ, and one shared point would re-cut the other eye at every step.
+        // While the eyes cull as one (EyeCulling.Active) they fit the same cascades and both read the left eye's point:
+        // one frame culled apart (the first VR frame of a restart, before RenderDriver.Update chains the culling again)
+        // moved each eye's own point by whole texels of a different size, so the right eye's grid stayed a part of a
+        // texel off the left's for good and the second eye never reused the shadow map again (#404, vr.588 then vr.261).
         private static readonly ShadowTexelAnchor[] anchors = NewAnchors();
 
         private static ShadowTexelAnchor[] NewAnchors()
@@ -412,7 +415,8 @@ internal static class RenderPatches
                 return;
             // Other cameras (binocular lens, backdrop probe) read the left eye's points.
             var anchor = anchors[
-                (XRShadowCull.Eye ? XRShadowCull.EyeIndex : 0) * Cascades + cascadeIndex
+                (XRShadowCull.Eye && !EyeCulling.Active ? XRShadowCull.EyeIndex : 0) * Cascades
+                    + cascadeIndex
             ];
             var toAtlas = shadowSliceData.shadowTransform;
             var r0 = toAtlas.GetRow(0);
