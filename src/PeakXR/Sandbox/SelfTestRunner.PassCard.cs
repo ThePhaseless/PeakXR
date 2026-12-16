@@ -130,6 +130,10 @@ internal sealed partial class SelfTestRunner
         bool free = !cardLeft;
         var rig = VRRig.Instance;
 
+        // The kiosk grip can leave the chest turned toward the card hand (44 deg in card3-110-1, read at 38): the free
+        // shoulder then comes forward under the line to the card's inner top corner (ShirtArm_R hid 3 samples) and the
+        // card arm's forearm swings in under the card. Squared first, as a player faces what they read.
+        yield return ChestToLook(Character.localCharacter, cardLeft, Flat(rig.Head.forward));
         // Otherwise the free hand rests where the kiosk open left it, in front of the card (run d1: 0.75 visible).
         yield return ParkFreeHand(cardLeft);
         yield return CardReadPose(cardLeft);
