@@ -2787,12 +2787,21 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator ArmsOnWall(Character c, VRRig rig, bool left, bool both)
     {
+        // The post's jump can land the body ahead of the head and leave it there (0.04 m in a full run, 0.084 m at 15 fps),
+        // and from that stance the arms pressed the wall at 1.8 to 3 m/s^2 against 6 to 7 (#378).
+        yield return SettleRecenter(rig);
+        if (!stepOk)
+            yield break;
         HeadFrame(out var head, out var forward, out var right);
         Vector3 At(bool l, float ahead, float down) =>
             head + forward * ahead + Vector3.down * down + (l ? -right : right) * 0.25f;
         yield return MoveTrack(left, At(left, 0f, 0.85f), 0.4f);
         if (both)
             yield return MoveTrack(!left, At(!left, 0f, 0.85f), 0.4f);
+        // The recentre turns the body to the view, and the hold holds through that turn (BodyHold.MaxAfterLean): the
+        // hands met the wall inside it and the body went 0.036 m off against 0.013 to 0.021 without the recentre.
+        var driver = AvatarPoseDriver.Of(c);
+        yield return WaitFor(() => !driver.BodyHeld, 4f);
         var ahead = Flat(rig.Origin.rotation * forward);
         var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
         bodyRestore += () =>
@@ -2808,7 +2817,6 @@ internal sealed partial class SelfTestRunner
         wall.transform.localScale = new Vector3(3f, 3f, 0.3f);
         Physics.SyncTransforms();
         yield return Wait(1f);
-        var driver = AvatarPoseDriver.Of(c);
         var start = RigDriver.ViewRoot(c);
         float most = 0f,
             push = 0f;
