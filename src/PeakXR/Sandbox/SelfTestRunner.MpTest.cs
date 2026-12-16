@@ -6951,10 +6951,43 @@ internal sealed partial class SelfTestRunner
     /// a 0.03 m margin gripped 0.04 m ahead and the pick never saw the pack).</summary>
     const float MpCarryPackBehind = 0.1f;
 
-    /// <summary>The farthest (m, level) carry-pack's eye may stand from the left hand's spot: a full stoop
-    /// (<see cref="MaxStoop"/>) reaches a spot on the ground about this far out within a player's 1 m (scale 1.10 rig
-    /// runs: the stand beside the body left it 0.62-0.80 m out, past reach at the deepest stoop).</summary>
-    const float MpCarryPackStand = 0.45f;
+    /// <summary>How far (m, level) from the left hand's spot carry-pack stands: a full stoop (<see cref="MaxStoop"/>)
+    /// reaches a spot on the ground this far out within a player's 1 m (scale 1.10 rig runs: the stand beside the body
+    /// left it 0.62-0.80 m out, past reach at the deepest stoop).</summary>
+    const float MpCarryPackStand = 0.4f;
+
+    /// <summary>How far (m) short of the pack's pivot carry-pack's spot lies on the line from the torso: inside the pick
+    /// radius at <see cref="MpCarryPackReach"/> (0.51 m) with room for the shift behind the look.</summary>
+    const float MpCarryPackFromPack = 0.36f;
+
+    /// <summary>The least room (m, level) between carry-pack's stand and any part of the lying body: a stand over the
+    /// body is shoved off it by the stoop (rig runs: the eye 0.01-0.18 m from the hip, A pushed 0.1-0.33 m back while
+    /// stooping, the spot left 0.7-1.1 m out).</summary>
+    const float MpCarryPackClear = 0.3f;
+
+    /// <summary>A stand <see cref="MpCarryPackStand"/> from <paramref name="spot"/> on the level, clear of every part of
+    /// the body by <see cref="MpCarryPackClear"/>, the one of 16 around it nearest <paramref name="from"/>; null when
+    /// none is clear.</summary>
+    static Vector3? PackStand(Character host, Vector3 spot, Vector3 from)
+    {
+        Vector3? best = null;
+        float bestSq = float.MaxValue;
+        for (int i = 0; i < 16; i++)
+        {
+            var p = spot + Quaternion.Euler(0f, i * 22.5f, 0f) * Vector3.forward * MpCarryPackStand;
+            float clear = float.MaxValue;
+            foreach (var part in host.refs.ragdoll.partList)
+                if (part != null)
+                    clear = Mathf.Min(clear, FlatDistance(p, part.transform.position));
+            float sq = Flat(p - from).sqrMagnitude;
+            if (clear >= MpCarryPackClear && sq < bestSq)
+            {
+                bestSq = sq;
+                best = p;
+            }
+        }
+        return best;
+    }
 
     /// <summary>
     /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands beside
@@ -7019,7 +7052,6 @@ internal sealed partial class SelfTestRunner
         yield return ToHost(0.6f);
         if (!stepOk || stepSkip != null)
             yield break;
-        yield return BesideBody(host, _ => { });
         // The pick measures to the pack's pivot (BackpackPos, 0.69 m from the torso bone), 0.5-0.6 m from any part of a
         // lying body and, face up, under the ground: only a HandReach near its top lets a hand on the body be in both picks.
         if (!Plugin.Settings.TryGetEntry<float>("Social", "HandReach", out var reachEntry))
@@ -7031,13 +7063,31 @@ internal sealed partial class SelfTestRunner
         bodyRestore += () => reachEntry.Value = reachWas;
         reachEntry.Value = MpCarryPackReach;
         float reach = SocialConfig.Instance.Reach;
+        // The body still falls or slides for a moment after passing out: the spot is taken once the torso keeps still.
+        var torsoWas = HostPart(host, BodypartType.Torso);
+        for (float settleEnd = Now + 4f; Now < settleEnd; )
+        {
+            yield return Wait(0.3f);
+            var torsoNow = HostPart(host, BodypartType.Torso);
+            if ((torsoNow - torsoWas).sqrMagnitude < 0.03f * 0.03f)
+                break;
+            torsoWas = torsoNow;
+        }
         float packRadius = Mathf.Sqrt(reach * reach * 1.6f);
-        // Halfway from the torso to the pack, moved behind the last look until it is behind: still on the body (the
-        // Carry's pick, within reach of a body part) and within the pack pick's radius.
+        // On the line from the torso to the pack, MpCarryPackFromPack short of the pack's pivot, moved behind the last
+        // look until it is behind: on the body (the Carry's pick, within reach of a body part) and within the pack pick's
+        // radius. As near the torso as the pick allows, so as high: the pivot lies under the ground on a body face up,
+        // and halfway sat on the ground, past a full stoop at world scale 1.10 (rig runs).
         Vector3 PackSide()
         {
             var torso = HostPart(host, BodypartType.Torso);
-            var spot = (torso + visuals.transform.position) * 0.5f;
+            var pivot = visuals.transform.position;
+            float span = Vector3.Distance(torso, pivot);
+            var spot = Vector3.Lerp(
+                torso,
+                pivot,
+                span > MpCarryPackFromPack ? 1f - MpCarryPackFromPack / span : 0.5f
+            );
             var look = host.data.lookDirection_Flat.normalized;
             float ahead = Vector3.Dot(spot - host.Center, look);
             return ahead >= -MpCarryPackBehind ? spot - look * (ahead + MpCarryPackBehind) : spot;
@@ -7061,21 +7111,58 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no spot on the body behind the last look near the pack: " + where);
             yield break;
         }
-        // A small step toward the spot when the stand beside the body leaves it out of a stoop's reach.
-        var eyeNow = VRRig.Instance.Head.position;
-        float level = FlatDistance(eyeNow, at);
-        if (level > MpCarryPackStand)
+        // Its own stand, not carry's BesideBody: within a stoop of the spot and clear of the body. Up to three tries, from
+        // the live spot: the body can still slide after its fall or when A brushes it (rig runs: the spot moved 0.6 m).
+        for (
+            int i = 0;
+            i < 3
+                && FlatDistance(VRRig.Instance.Head.position, PackSide()) > MpCarryPackStand + 0.1f;
+            i++
+        )
         {
-            var step = Flat(at - eyeNow).normalized * (level - MpCarryPackStand);
-            var to = c.Center + step;
-            yield return MpWalkBounded(() => to, 0.08f, 3f);
-            Face(at);
+            var stand = PackStand(host, PackSide(), c.Center);
+            if (stand == null)
+            {
+                SetupSkip("no stand clear of the body within a stoop of the spot: " + where);
+                yield break;
+            }
+            var standAt = stand.Value;
+            yield return MpWalkAround(() => standAt, 0.1f, 6f, 2);
+            Face(PackSide());
             yield return Wait(0.3f);
-            where += F($"; stepped {level - MpCarryPackStand:0.00} m in toward it");
+            // The stand is the eye's, which rides up to 0.35 m off the body's centre (rig runs): once more by that offset.
+            var offset = Flat(VRRig.Instance.Head.position - c.Center);
+            if (FlatDistance(VRRig.Instance.Head.position, standAt) > 0.1f)
+            {
+                var centreAt = standAt - offset;
+                yield return MpWalkBounded(() => centreAt, 0.08f, 3f);
+                Face(PackSide());
+                yield return Wait(0.3f);
+            }
         }
-        // The hip first: the last ReachDown sets the stoop, and the spot by the pack is the lower and farther one (rig
-        // runs: the hip's stoop after it raised the head and left that hand 0.54-0.63 m out, past reach).
-        yield return ReachDown(false, () => HostPart(host, BodypartType.Hip), 0.5f);
+        where += F(
+            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level"
+        );
+        // The right hand on the body part nearest the eye, then the left: the last ReachDown sets the stoop, and the
+        // spot by the pack is the lower one (rig runs: the hip's stoop after it raised the head and left that hand
+        // past reach).
+        var eyeAt = VRRig.Instance.Head.position;
+        Transform nearPart = null;
+        foreach (var part in host.refs.ragdoll.partList)
+            if (
+                part != null
+                && (
+                    nearPart == null
+                    || (part.transform.position - eyeAt).sqrMagnitude
+                        < (nearPart.position - eyeAt).sqrMagnitude
+                )
+            )
+                nearPart = part.transform;
+        yield return ReachDown(
+            false,
+            () => nearPart != null ? nearPart.position : host.Center,
+            0.5f
+        );
         yield return ReachDown(true, PackSide, 0.6f);
         var over = OverReach(true) ?? OverReach(false);
         if (over != null)
