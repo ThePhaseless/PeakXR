@@ -1402,6 +1402,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         ["vr.580c-menu-panels-snow"] = SnowTripIds,
         ["vr.90-soul-pillar"] = NadirTripIds,
         ["vr.91-portal"] = NadirTripIds,
+        [CinemaEndId] = CinemaTripIds,
     };
 
     HashSet<string> neededByFilter;
