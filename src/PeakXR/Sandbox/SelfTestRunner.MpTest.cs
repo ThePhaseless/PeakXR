@@ -7040,7 +7040,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>The level distances (m) carry-pack tries for its stand from the left hand's spot, nearest first: a full
     /// stoop (<see cref="MaxStoop"/>) at world scale 1.10 leaves the eye about 0.65 m over the floor, so a spot at the
     /// floor is within a player's 1 m only up to about 0.55 m out (rig runs: 0.62-0.80 m out was past reach).</summary>
-    static readonly float[] MpCarryPackStands = [0.3f, 0.4f, 0.5f, 0.6f];
+    static readonly float[] MpCarryPackStands = [0.3f, 0.4f, 0.5f, 0.6f, 0.7f];
 
     /// <summary>How far (m) inside both picks' radii carry-pack's spot stays: the rig's hand lands within about 0.01 m
     /// of its scripted spot once the stand holds still (rig runs), and the body settles a little more.</summary>
@@ -7111,8 +7111,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The least room (m, level) between carry-pack's stand and any part of the lying body: a stand over the
     /// body is shoved off it by the stoop (rig runs: the eye 0.01-0.18 m from the hip, A pushed 0.1-0.33 m back while
-    /// stooping, the spot left 0.7-1.1 m out).</summary>
-    const float MpCarryPackClear = 0.3f;
+    /// stooping, the spot left 0.7-1.1 m out). Not 0.3: none of 64 stands out to 0.6 m was that clear of a body face down
+    /// with its limbs spread (rig run).</summary>
+    const float MpCarryPackClear = 0.25f;
 
     /// <summary>
     /// A stand on the ground at one of <see cref="MpCarryPackStands"/> from <paramref name="spot"/> on the level (16
@@ -7177,7 +7178,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>), is moved onto open ground and is asked to
-    /// pass out (the dummy tipped onto its face, <see cref="TopplePassedOut"/>). A is warped to a stand clear of the body
+    /// pass out, tipped onto its face (<see cref="TopplePassedOut"/>). A is warped to a stand clear of the body
     /// (<see cref="PackStand"/>) and puts both hands on it: the right on the trunk part nearest the spot, the left on the spot
     /// <see cref="PackSpot"/> finds, behind the host's last level look and within the pack pick's radius of the pack
     /// (SocialHands.NearestPack). That is the
@@ -7194,34 +7195,41 @@ internal sealed partial class SelfTestRunner
     /// lift drops it (RPCA_StartCarry, CharacterCarrying.cs:59-67): whether the host still wears it is judged on B only.
     /// mp-check: B saw A lift it, nothing went into its pack, and it still wears it.
     /// </summary>
-    /// <summary>How hard (m/s², <c>ForceMode.Acceleration</c>) carry-pack tips the dummy's upper body forward as it passes
-    /// out, its feet back at half that, for <see cref="MpCarryPackToppleSeconds"/>.</summary>
-    const float MpCarryPackTopple = 40f;
+    /// <summary>How hard (m/s², <c>ForceMode.Acceleration</c>, applied for one physics step) each of carry-pack's pushes
+    /// tips the friend's upper body forward as it passes out, its feet back at half that.</summary>
+    const float MpCarryPackTopple = 200f;
 
-    const float MpCarryPackToppleSeconds = 0.4f;
+    /// <summary>How many pushes, <see cref="MpCarryPackToppleEvery"/> apart: 0.4 s of 40 m/s² in all.</summary>
+    const int MpCarryPackPushes = 4;
+
+    const float MpCarryPackToppleEvery = 0.1f;
 
     /// <summary>
-    /// The dummy falls on its face, the pack up: passed out it falls on its back, which buries the pack's pivot 0.45 m
-    /// in the ground, so every point of the old pick lies at the ground, past a full squat's reach at world scale 1.10
-    /// (rig runs: the best stand 0.93 m from the squatting eye against 0.86). The body parts' own forces
-    /// (Bodypart.AddForce, Bodypart.cs:262), on the dummy only: A owns it. A real B falls as it falls; the two-client
-    /// rounds run at 0.97, where a body on its back is within reach.
+    /// The friend falls on its face, the pack up. Passed out it falls on its back, which buries the pack's pivot 0.45 m
+    /// in the ground and leaves it ahead of the body's centre, so no point of the old pick lies behind the look within
+    /// reach of the trunk, or none within a full squat (rig runs with the dummy left on its back: three of three
+    /// SKIPped). The game's own push, <c>Character.AddForceToBodyPart</c> (Character.cs:2122-2134, an RPC to all): it
+    /// moves the body on the client that owns it, the dummy here or a real B.
     /// </summary>
     static IEnumerator TopplePassedOut(Character host)
     {
         var forward = host.data.lookDirection_Flat.normalized;
-        for (float end = Now + MpCarryPackToppleSeconds; Now < end && host != null; )
+        for (int i = 0; i < MpCarryPackPushes && host != null; i++)
         {
             foreach (var part in host.refs.ragdoll.partList)
             {
                 if (part == null)
                     continue;
                 if (part.partType is BodypartType.Head or BodypartType.Neck or BodypartType.Torso)
-                    part.AddForce(forward * MpCarryPackTopple, ForceMode.Acceleration);
+                    host.AddForceToBodyPart(part.Rig, forward * MpCarryPackTopple, Vector3.zero);
                 else if (part.partType is BodypartType.Foot_L or BodypartType.Foot_R)
-                    part.AddForce(-forward * (MpCarryPackTopple * 0.5f), ForceMode.Acceleration);
+                    host.AddForceToBodyPart(
+                        part.Rig,
+                        -forward * (MpCarryPackTopple * 0.5f),
+                        Vector3.zero
+                    );
             }
-            yield return new WaitForFixedUpdate();
+            yield return Wait(MpCarryPackToppleEvery);
         }
     }
 
@@ -7253,8 +7261,7 @@ internal sealed partial class SelfTestRunner
             yield return Ask(MpRequest.PassOut);
             if (AskFailed)
                 yield break;
-            if (dummy)
-                yield return TopplePassedOut(host);
+            yield return TopplePassedOut(host);
             yield return WaitFor(() => host.data.fullyPassedOut, 8f);
         }
         if (!host.data.fullyPassedOut || host.data.dead || host.data.carrier != null)
