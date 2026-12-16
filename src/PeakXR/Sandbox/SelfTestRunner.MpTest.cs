@@ -6479,9 +6479,6 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m) the level floor at the look-down step's foot reaches out from it.</summary>
     const float KickFloorOut = 1f;
 
-    /// <summary>How much further (m) than the cone needs A steps toward the lip's edge, for a friend that still settles.</summary>
-    const float KickEdgeSpare = 0.3f;
-
     /// <summary>How near (m, level) A's centre comes to the lip's top edge when it steps toward the friend lying below:
     /// its body's half width and a margin, so A stays on top.</summary>
     const float KickEdgeKeep = 0.35f;
@@ -6765,7 +6762,9 @@ internal sealed partial class SelfTestRunner
         if (-under.y > 0f)
         {
             room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
-            want = Mathf.Clamp(LevelOf(under) - levelWant + KickEdgeSpare, 0f, Mathf.Max(0f, room));
+            // All the way to the edge, not only to the cone: turning to face the friend and pitching the head down moved
+            // A's centre 0.28 m back, and a friend 0.97 m out at 63 deg read 1.25 m out at 57 deg at the look (1.10).
+            want = Mathf.Max(0f, room);
             var edge = c.Center + dir * want;
             // 3 s: the walk turns to face the friend first (WalkTo), and 2 s cut a 0.2 m step off at 0.09 m.
             yield return MpWalkBounded(() => edge, 0.05f, 3f);
