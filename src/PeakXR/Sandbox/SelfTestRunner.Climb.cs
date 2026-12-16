@@ -3343,6 +3343,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         // The left hand's turn is held from the wall's give to the step's end.
         OnRestore(() => FreeTurn(true));
+        // The equip reads its place for each hand change, so a pick that skips the place check fails apart from a miss.
+        AvatarPoseDriver.RecordEquipPlace = true;
+        OnRestore(() => AvatarPoseDriver.RecordEquipPlace = false);
         EmptyHotbar(c);
         var driver = AvatarPoseDriver.Of(c);
         var rig = VRRig.Instance;
@@ -3426,10 +3429,11 @@ internal sealed partial class SelfTestRunner
                 if (
                     stepOk
                     && shooterTry < ShooterTries - 1
-                    && seen is ShooterCase.PlaceOpen or ShooterCase.LineRefused
+                    && seen is { } missed
+                    && HandChangeCases.Missed(missed)
                 )
                 {
-                    if (seen == ShooterCase.PlaceOpen)
+                    if (seen == HandChangeCase.PlaceOpen)
                         openAt = shooterNearer;
                     else
                         lineAt = shooterNearer;
@@ -3437,7 +3441,7 @@ internal sealed partial class SelfTestRunner
                     // m, b66 rc): once both sides are seen, the next give goes halfway between them.
                     shooterNearer =
                         float.IsNaN(openAt) || float.IsNaN(lineAt)
-                            ? shooterNearer + (seen == ShooterCase.PlaceOpen ? 0.1f : -0.1f)
+                            ? shooterNearer + (seen == HandChangeCase.PlaceOpen ? 0.1f : -0.1f)
                             : (openAt + lineAt) * 0.5f;
                     Plugin.Log.LogInfo(
                         F(
@@ -3454,7 +3458,7 @@ internal sealed partial class SelfTestRunner
                         yield break;
                     continue;
                 }
-                bool shooterOk = JudgeShooterCase(seen);
+                bool shooterOk = JudgeShooterCase(seen, shooterTry + 1);
                 if (!stepOk || !shooterOk)
                     yield break;
                 break;
@@ -3515,24 +3519,16 @@ internal sealed partial class SelfTestRunner
         JudgeStepWelds("vr.393", driver);
     }
 
-    /// <summary>What vr.393's RopeShooter give was (<see cref="ReadShooterCase"/>).</summary>
-    enum ShooterCase
-    {
-        NotShooter,
-        Refused,
-        NoPick,
-        LineRefused,
-        PlaceOpen,
-    }
-
     /// <summary>Tries vr.393 gives the RopeShooter to come to its case: the right hand 0.1 m nearer the wall or farther
     /// each time, then halfway between the last open place and the last line refusal.</summary>
     const int ShooterTries = 4;
 
-    /// <summary>vr.393's RopeShooter case: its give is a hand change whose move onto the right hand's body the place check
-    /// refuses (<see cref="AvatarPoseDriver.EquipWeldPlaceRefused"/>), since that place lies in the wall. A pick put there
-    /// unchecked was pushed out through the hand (9ba557f1). Logged for every give.</summary>
-    static ShooterCase ReadShooterCase(
+    /// <summary>vr.393's RopeShooter give, null for another item: the case is a hand change whose move onto the right
+    /// hand's body the place check refuses (<see cref="AvatarPoseDriver.EquipWeldPlaceRefused"/>), since that place lies
+    /// in the wall. The place's own reading (<see cref="AvatarPoseDriver.EquipWeldPlaceBlocked"/>) tells a pick that
+    /// skipped the check (9ba557f1: the RopeShooter was pushed out through the hand) from a staging miss. Logged for
+    /// every give.</summary>
+    static HandChangeCase? ReadShooterCase(
         AvatarPoseDriver driver,
         Item item,
         Item shooter,
@@ -3540,48 +3536,60 @@ internal sealed partial class SelfTestRunner
     )
     {
         if (driver == null || !ReferenceEquals(item, shooter))
-            return ShooterCase.NotShooter;
+            return null;
         // Read only off this give's own weld: the spike's before it is a refused hand change too.
         bool welded = driver.EquipWelds != weldsBefore;
         bool picked = welded && driver.EquipWeldPicked;
         bool refused = welded && driver.EquipWeldPlaceRefused;
+        bool placeBlocked = welded && driver.EquipWeldPlaceBlocked;
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.393 {item.name} attach: our equip weld {welded}, a hand change {picked}, its move onto the hand refused by the place check {refused}"
+                $"[selftest] vr.393 {item.name} attach: our equip weld {welded}, a hand change {picked}, its place on the hand blocked {placeBlocked}, its move onto the hand refused by the place check {refused}"
             )
         );
-        return picked && refused ? ShooterCase.Refused
-            : !picked ? ShooterCase.NoPick
-            : driver.EquipWeldMapRefused ? ShooterCase.LineRefused
-            : ShooterCase.PlaceOpen;
+        return HandChangeCases.Read(
+            picked,
+            refused,
+            welded && driver.EquipWeldMapRefused,
+            placeBlocked
+        );
     }
 
-    /// <summary>The RopeShooter's verdict once its tries are spent: false ends the step.</summary>
-    bool JudgeShooterCase(ShooterCase seen)
+    /// <summary>The RopeShooter's verdict once its tries are spent: false ends the step. A blocked place put on the hand
+    /// fails; a case the staging never reached is a setup failure, never a pass.</summary>
+    bool JudgeShooterCase(HandChangeCase? seen, int gives)
     {
         switch (seen)
         {
-            case ShooterCase.NotShooter:
-            case ShooterCase.Refused:
+            case null:
+            case HandChangeCase.Refused:
                 return true;
-            case ShooterCase.NoPick:
+            case HandChangeCase.NoPick:
                 SetupFailed(
                     "the RopeShooter's give was no hand change on our equip weld: the case never came"
                 );
                 return false;
-            case ShooterCase.LineRefused:
+            case HandChangeCase.LineRefused:
                 // The line check refused first, so the place check this step guards never ran.
                 SetupFailed(
-                    "the RopeShooter's hand change was refused by the line check: the place check never ran"
+                    F(
+                        $"the RopeShooter's hand change was refused by the line check on the last of {gives} gives: the place check never ran"
+                    )
+                );
+                return false;
+            case HandChangeCase.PlaceOpen:
+                SetupFailed(
+                    F(
+                        $"the RopeShooter's place on the hand was open at the wall on the last of {gives} gives: the case never came"
+                    )
                 );
                 return false;
             default:
             {
-                // A staging miss on every try (the place open at the wall) reads as the regression does: judged, never
-                // skipped. Added to an earlier failure's note, which Fail keeps: the equip's slip check fails such a
-                // RopeShooter first.
+                // Added to an earlier failure's note, which Fail keeps: the equip's slip check fails such a RopeShooter
+                // first.
                 const string putOn =
-                    "the RopeShooter's hand change was put onto the hand's body: the place check did not refuse it at the wall";
+                    "the RopeShooter's hand change was put onto the hand's body: its place there was blocked and the place check did not refuse it";
                 if (stepOk)
                     Fail(putOn);
                 else
