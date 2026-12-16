@@ -6990,8 +6990,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands beside
-    /// the body and puts both hands on it: the right on the hip, the left between the torso and the worn pack, behind
+    /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>) and is asked to pass out. A stands clear of
+    /// the body and puts both hands on it: the right on the part nearest the eye, the left between the torso and the worn pack, behind
     /// the host's last level look and within the pack pick's radius of the pack (SocialHands.NearestPack). That is the
     /// hand a worn pack used to take: it became an Interact on the pack, the pack's hold opened its panel or A's wheel,
     /// and nothing lifted. Now a passed-out wearer nobody carries is skipped there, so both hands are the body's Carry
