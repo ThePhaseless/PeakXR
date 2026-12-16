@@ -399,7 +399,20 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         bodyRestore += SandboxActions.RestoreRunSettings;
+        // Also when the step ends mid-kick: a kick left set stops A walking for the rest of the run.
+        bodyRestore += () =>
+        {
+            if (Character.localCharacter != null)
+                Character.localCharacter.data.isKicking = false;
+        };
         yield return KickMode();
+        // The game ends a kick only while kick mode is on (CharacterGrabbing.cs:93-101), and a kick stops all walking
+        // (Character.CheckMovement, Character.cs:1508). The restore turns the mode off right after the shove, so the kick
+        // never ended and A crawled at 0.12 m/s through every later step (carry, feed-dagger-dwell, pal-jump stuck short).
+        var c = Character.localCharacter;
+        yield return WaitFor(() => c == null || !c.data.isKicking, 2f);
+        if (c != null && c.data.isKicking)
+            Fail("the kick never ended with kick mode on, so A could not walk after it");
     }
 
     /// <summary>
