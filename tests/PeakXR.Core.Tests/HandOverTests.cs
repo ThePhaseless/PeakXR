@@ -422,9 +422,16 @@ public class HandOverTests
     /// friend still, the hand stopped.</summary>
     private static HandOverState RestOnBelt(HandOver h, bool usable, float gap, float placeGap)
     {
-        bool putAway = HandOver.YieldsToOwnSlot(usable, trigger: false, slotTakes: true);
+        bool inZone = gap <= HandOver.PlaceRadius;
+        bool putAway = HandOver.YieldsToOwnSlot(
+            usable,
+            trigger: false,
+            slotTakes: true,
+            inZone,
+            packTakes: false
+        );
         return h.Update(
-            gap <= HandOver.PlaceRadius && !putAway,
+            inZone && !putAway,
             false,
             usable,
             false,
@@ -434,6 +441,86 @@ public class HandOverTests
             gap,
             true
         );
+    }
+
+    /// <summary>One frame of food the friend can take, the hand in your own slot's reach, as SocialHands.UpdateFeed calls
+    /// it: still, the place at the spot, the look on them.</summary>
+    private static HandOverState FoodOnBelt(HandOver h, bool inZone, bool trigger, float dt)
+    {
+        bool putAway = HandOver.YieldsToOwnSlot(
+            true,
+            trigger,
+            slotTakes: true,
+            inZone,
+            packTakes: false
+        );
+        if (putAway)
+            h.EndZone();
+        return h.Update(
+            inZone && !putAway,
+            trigger,
+            true,
+            true,
+            dt,
+            !putAway && HandOver.Still(0.02f, 0f),
+            0.05f,
+            0.1f,
+            true
+        );
+    }
+
+    [Fact]
+    public void YieldsToOwnSlot_AFriendsZoneWins_ElsewhereTheSlotStillDoes()
+    {
+        // Rig 2 at 1.10: food at a friend's mouth from their side, inside the front slot's reach, 3 s still with the look
+        // on them, and no feed and no word. In their zone the hand-over wins.
+        Assert.False(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: true, false));
+        // #147: carried to your own belt with no friend's zone there, the slot still wins, so nothing starts.
+        Assert.True(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: false, false));
+        Assert.False(HandOver.YieldsToOwnSlot(true, true, true, inFriendZone: false, false));
+        Assert.False(HandOver.YieldsToOwnSlot(false, false, true, inFriendZone: false, false));
+        Assert.False(HandOver.YieldsToOwnSlot(true, false, false, inFriendZone: false, false));
+    }
+
+    [Fact]
+    public void YieldsToOwnSlot_APackSliceThatTakesIt_WinsEvenInAFriendsZone()
+    {
+        // Stashing into a pack at a friend's side brings food past their face (c935030b: reaching for their pack fed
+        // them): the wheel slice under the laser still wins there, as the trigger still wins over it.
+        Assert.True(
+            HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: true, packTakes: true)
+        );
+        Assert.False(
+            HandOver.YieldsToOwnSlot(true, true, true, inFriendZone: true, packTakes: true)
+        );
+    }
+
+    [Fact]
+    public void FoodAtAFriendsMouthInYourSlotsReach_FeedsAtRestAndOnTheSqueeze()
+    {
+        var rest = Mouth();
+        HandOverState last = HandOverState.None;
+        for (float t = 0f; t < 0.5f && last != HandOverState.Apply; t += 0.02f)
+            last = FoodOnBelt(rest, true, false, 0.02f);
+        Assert.Equal(HandOverState.Apply, last);
+        // The squeeze: the trigger seen up in their zone, then down.
+        var squeeze = Mouth();
+        Assert.Equal(HandOverState.Hint, FoodOnBelt(squeeze, true, false, 0.02f));
+        Assert.Equal(HandOverState.Apply, FoodOnBelt(squeeze, true, true, 0.02f));
+    }
+
+    [Fact]
+    public void FoodRestingOnYourBeltOutsideAFriendsZone_EndsTheFeedAtOnce()
+    {
+        // #147: a feed under way does not ride its grace onto your own slot, so the release there is not refused as
+        // mid-use, and a rest there starts nothing.
+        var h = Mouth();
+        HandOverState last = HandOverState.None;
+        for (float t = 0f; t < 0.5f && last != HandOverState.Apply; t += 0.02f)
+            last = FoodOnBelt(h, true, false, 0.02f);
+        Assert.Equal(HandOverState.Apply, last);
+        for (float t = 0f; t < 2f; t += 0.02f)
+            Assert.NotEqual(HandOverState.Apply, FoodOnBelt(h, false, false, 0.02f));
     }
 
     [Fact]
@@ -466,15 +553,6 @@ public class HandOverTests
         }
         Assert.Equal(1, cues);
         Assert.Equal(HandOverState.Refused, last);
-    }
-
-    [Fact]
-    public void FoodAtTheMouthWithTheHandOnYourOwnBeltIsNotSpent()
-    {
-        // #147: stowing it next to a friend must not feed them.
-        var h = Mouth();
-        for (float t = 0f; t < 1f; t += 0.024f)
-            Assert.NotEqual(HandOverState.Apply, RestOnBelt(h, true, 0.16f, 0.00f));
     }
 
     [Fact]
@@ -1104,7 +1182,15 @@ public class HandOverTests
         );
         Assert.Equal(1, slot);
         // A feed gives way to the slot; its refusal does not.
-        Assert.True(HandOver.YieldsToOwnSlot(usable: true, trigger: false, slotTakes: slot >= 0));
+        Assert.True(
+            HandOver.YieldsToOwnSlot(
+                usable: true,
+                trigger: false,
+                slotTakes: slot >= 0,
+                inFriendZone: false,
+                packTakes: false
+            )
+        );
         var p = new FrontPress();
         bool told = false;
         for (float t = 0f; t < 1f; t += 0.02f)
