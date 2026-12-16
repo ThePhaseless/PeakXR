@@ -11,8 +11,9 @@ using UnityEngine;
 namespace PeakXR.UI.Menu;
 
 /// <summary>
-/// Menu presses the game ignores while it connects or loads get the wait cue at the pressing hand, with the pressed
-/// control turned red, instead of nothing. A fingertip poke this frame wins over the laser's last press.
+/// Menu presses the game ignores while it connects or loads get the wait cue at the pressing hand instead of nothing:
+/// a buzz only (NotNow is haptic only, cue audit R37b: the game shows its own loading state). A fingertip poke this
+/// frame wins over the laser's last press.
 /// </summary>
 internal static class MenuWait
 {
