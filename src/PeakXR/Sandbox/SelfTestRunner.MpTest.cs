@@ -6460,9 +6460,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The step (m) the friend lies at the foot of for the look down at a friend lying below: deep enough that
     /// their centre is past the cone under A's level look, shallow enough to stay within the kick's 2.5 m.</summary>
-    // 1.25, not 1: on lips just over 1 m deep the friend lay 1.1 m out and 1.7 m under A's centre at 0.97, 57 deg under the
-    // level look, short of the 60 the step wants.
-    const float KickStepMin = 1.25f;
+    // 1, not 1.25: at 0.97 no lip within 60 m was 1.25-1.5 m deep with a level floor at its foot (dummy run).
+    const float KickStepMin = 1f;
 
     const float KickStepMax = 1.5f;
 
