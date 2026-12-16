@@ -67,9 +67,6 @@ public static class VoiceKeys
     /// modes that send without a key the glyph shows only while you speak.</summary>
     public static MicGlyph Glyph(MicMode mode, bool key, bool mute, bool speaking)
     {
-        // A key that still sends in Push To Talk (a bound action under the palm) shows open: the glyph shows what is sent.
-        if (mode == MicMode.PushToTalk && key)
-            return MicGlyph.Open;
         if (mute || (mode == MicMode.PushToMute && key))
             return MicGlyph.Muted;
         bool open = mode == MicMode.PushToTalk ? key : speaking;

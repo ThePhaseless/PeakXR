@@ -1322,6 +1322,108 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
+    // ---------------------------------------------------------------- vr.310b
+
+    /// <summary>
+    /// <c>vr.310b-paused-recenter</c> (#405): a solo pause stops scaled time (PauseMenuHandler.cs:21-24), so a recenter
+    /// fade begun under the pause menu could never finish and would hold black over it. With the body held still and the
+    /// pause menu open, the head 1.25 m out for 1 s (as <c>vr.310-far-fade</c>: the body carries up to 0.15 m of it):
+    /// <see cref="VRFade.Target"/> stays 0 while the head is past the recenter distance (<c>vr.310b-paused-no-fade</c>;
+    /// without the pause the fade starts on the first such frame, so a head never past it fails the clause). The menu closed with the head still there: one recenter fade within 3 s and the
+    /// head back within 0.5 m of the body (<c>vr.310b-recenter-after</c>).
+    /// </summary>
+    IEnumerator PausedRecenterStep()
+    {
+        if (!Photon.Pun.PhotonNetwork.OfflineMode)
+        {
+            stepSkip = "online: the pause menu does not stop time";
+            yield break;
+        }
+        Character c = null;
+        yield return CaseSetup(x => c = x);
+        if (c == null)
+            yield break;
+        HoldBodyStill();
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var forward = level * Vector3.forward;
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        OnRestore(ClosePause);
+        var fails = new List<string>();
+        var notes = new List<string>();
+
+        c.input.pauseWasPressed = true;
+        GUIManager.instance.UpdatePaused();
+        yield return Until(
+            () => GUIManager.InPauseMenu && Time.timeScale == 0f,
+            5f,
+            "the pause menu did not open and stop time"
+        );
+        if (!stepOk)
+            yield break;
+        // The head out 1.25 m (CaseSetup cleared 1.3 m ahead) and held 1 s under the menu.
+        var at = forward * 1.25f;
+        float recenterAt = new RoomAnchorMath().RecenterDistance;
+        float most = 0f;
+        float pausedOff = 0f;
+        string holder = null;
+        float t0 = Now;
+        while (Now - t0 < 1.3f)
+        {
+            var step = at * Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.3f);
+            ScriptHead(home + step, level);
+            PlaceHands(hands, home, Quaternion.identity, step);
+            pausedOff = Mathf.Max(pausedOff, RigDriver.HeadOffBodyDebt);
+            if (VRFade.Target > most)
+            {
+                most = VRFade.Target;
+                holder = VRFade.Holder;
+            }
+            yield return null;
+        }
+        StanceJudges.Judge(
+            "vr.310b-paused-no-fade",
+            pausedOff > recenterAt && most <= 0.01f,
+            F(
+                $"the head at most {pausedOff:0.00} m off under the pause menu (recenter at {recenterAt:0.00} m): fade at most {most:0.00}"
+            ) + (holder != null ? " (" + holder + ")" : ""),
+            "past the recenter distance, fade 0",
+            fails,
+            notes
+        );
+
+        ClosePause();
+        int fades = 0;
+        bool dark = false;
+        t0 = Now;
+        while (Now - t0 < 3f)
+        {
+            ScriptHead(home + at, level);
+            PlaceHands(hands, home, Quaternion.identity, at);
+            bool d = VRFade.Target > 0.5f;
+            if (d && !dark)
+                fades++;
+            dark = d;
+            yield return null;
+        }
+        float left = RigDriver.HeadOffBodyDebt;
+        StanceJudges.Judge(
+            "vr.310b-recenter-after",
+            fades == 1 && left <= 0.5f,
+            F($"menu closed: {fades} recenter fades, the head {left:0.00} m off the body after"),
+            "1 fade, 0.5 m",
+            fails,
+            notes
+        );
+        // Home again and recentered there, so the next step starts from a head on the anchor.
+        ScriptHead(home, level);
+        PlaceHands(hands, home, Quaternion.identity, Vector3.zero);
+        yield return RecenterHead(rig);
+        Conclude(fails, notes);
+    }
+
     // ---------------------------------------------------------------- vr.311
 
     /// <summary>Counts PeakXR's "left the hand weld" lines (<c>AvatarPoseDriver.Held</c>) while added to the log.</summary>

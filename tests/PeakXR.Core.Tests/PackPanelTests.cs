@@ -665,9 +665,30 @@ public class PackPanelTests
     [Fact]
     public void Fuel_NeedsOnlyAHeldItemInASelectedSlot()
     {
-        Assert.Equal(DenyReason.None, PackPanelRules.Fuel(true, true));
-        Assert.Equal(DenyReason.CantHolster, PackPanelRules.Fuel(true, false));
-        Assert.Equal(DenyReason.CantHolster, PackPanelRules.Fuel(false, true));
+        Assert.Equal(DenyReason.None, PackPanelRules.Fuel(true, true, false, DenyReason.None));
+        Assert.Equal(
+            DenyReason.CantHolster,
+            PackPanelRules.Fuel(true, false, false, DenyReason.None)
+        );
+        Assert.Equal(
+            DenyReason.CantHolster,
+            PackPanelRules.Fuel(false, true, false, DenyReason.None)
+        );
+    }
+
+    [Fact]
+    public void Fuel_SwitchBlocked_RefusesWithTheBlockReasonFirst()
+    {
+        // A fuel attempt during a climb: the slot switch gate wins, as it does for Put.
+        Assert.Equal(
+            DenyReason.NotWhileClimbing,
+            PackPanelRules.Fuel(true, false, true, DenyReason.NotWhileClimbing)
+        );
+        // Mid-cast past the cast point.
+        Assert.Equal(
+            DenyReason.CantSwitch,
+            PackPanelRules.Fuel(true, true, true, DenyReason.CantSwitch)
+        );
     }
 
     [Fact]

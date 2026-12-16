@@ -1052,8 +1052,7 @@ internal sealed class PackPanel : IGripExtension
             if (!holds)
                 return DenyReason.None;
             act = RowAct.Fuel;
-            // Fueling empties the slot outside CharacterItems.DoSwitching: its gates apply as they do to Put.
-            return blocked ? blockReason : PackPanelRules.Fuel(true, selected.IsSome);
+            return PackPanelRules.Fuel(true, selected.IsSome, blocked, blockReason);
         }
         var data = p.Data;
         if (data == null || row >= data.itemSlots.Length)

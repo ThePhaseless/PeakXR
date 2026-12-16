@@ -406,9 +406,18 @@ public static class PackPanelRules
         : DenyReason.None;
 
     /// <summary>The jetpack's Fuel row takes any held item in a selected slot, as the wheel's Fuel slice does
-    /// (BackpackWheel.cs:203-216); the game works out how much.</summary>
-    public static DenyReason Fuel(bool hasItem, bool slotSelected) =>
-        hasItem && slotSelected ? DenyReason.None : DenyReason.CantHolster;
+    /// (BackpackWheel.cs:203-216); the game works out how much. Fueling empties the slot outside
+    /// <c>CharacterItems.DoSwitching</c>, so its switch gate (<paramref name="switchBlocked"/>) refuses first with
+    /// <paramref name="blockReason"/>, as in <see cref="Put"/>.</summary>
+    public static DenyReason Fuel(
+        bool hasItem,
+        bool slotSelected,
+        bool switchBlocked,
+        DenyReason blockReason
+    ) =>
+        switchBlocked ? blockReason
+        : hasItem && slotSelected ? DenyReason.None
+        : DenyReason.CantHolster;
 
     /// <summary>First empty pocket among the pack's first <paramref name="count"/> (its <c>slotCount</c>), or -1.</summary>
     public static int FreePocket(ReadOnlySpan<bool> filled, int count)

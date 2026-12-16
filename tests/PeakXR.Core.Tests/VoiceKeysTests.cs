@@ -36,8 +36,6 @@ public class VoiceKeysTests
     [InlineData(MicMode.PushToTalk, true, false, false, MicGlyph.Open)]
     [InlineData(MicMode.PushToTalk, false, false, true, MicGlyph.Off)]
     [InlineData(MicMode.PushToTalk, false, true, false, MicGlyph.Muted)]
-    // A bound push-to-talk action still sends under the palm: the glyph shows what is sent.
-    [InlineData(MicMode.PushToTalk, true, true, false, MicGlyph.Open)]
     [InlineData(MicMode.PushToMute, true, false, true, MicGlyph.Muted)]
     [InlineData(MicMode.PushToMute, false, false, true, MicGlyph.Open)]
     [InlineData(MicMode.PushToMute, false, false, false, MicGlyph.Off)]
