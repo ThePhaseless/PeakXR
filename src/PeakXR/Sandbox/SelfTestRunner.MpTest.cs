@@ -2004,7 +2004,7 @@ internal sealed partial class SelfTestRunner
                 failed("the boarding card did not reach the kiosk slot: " + cardMiss);
                 yield break;
             }
-            yield return WaitFor(Started, 3f);
+            yield return WaitFor(Started, StartWait());
             if (!Started())
                 failed(
                     F(
@@ -2016,12 +2016,19 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return LaserPress(pass.startGameButton);
-        yield return WaitFor(Started, 3f);
+        yield return WaitFor(Started, StartWait());
         if (!Started())
             failed("the laser press on Start did not start the load");
         else
             Note("boarded by hand: grip opened the pass, laser pressed Start");
     }
+
+    /// <summary>How long (s) the kiosk's start may take to show: a guest's StartGame goes to the host and the load
+    /// begins when the host's BeginIslandLoadRPC comes back (AirportCheckInKiosk.cs:117-147), 4.5 s at 12 fps in
+    /// MP round c2u (B hosting), so a guest waits <see cref="KioskGuestStart"/>; the host starts at once.</summary>
+    static float StartWait() => PhotonNetwork.IsMasterClient ? 3f : KioskGuestStart;
+
+    const float KioskGuestStart = 10f;
 
     /// <summary>
     /// Walks to the nearest clear spot around the kiosk at the solo steps' stand-off (<see cref="KioskStandOff"/>
@@ -6445,8 +6452,42 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
-    /// <summary>The most (m, level) A steps from its spot behind the lip toward the friend lying below.</summary>
-    const float KickEdgeStep = 0.5f;
+    /// <summary>How far (m, level) the friend laid at the look-down step's foot may settle from it before it is laid
+    /// again.</summary>
+    const float KickFootRoll = 0.5f;
+
+    /// <summary>How far (m) the level floor at the look-down step's foot reaches out from it.</summary>
+    const float KickFloorOut = 1f;
+
+    /// <summary>How much further (m) than the cone needs A steps toward the lip's edge, for a friend that still settles.</summary>
+    const float KickEdgeSpare = 0.3f;
+
+    /// <summary>How near (m, level) A's centre comes to the lip's top edge when it steps toward the friend lying below:
+    /// its body's half width and a margin, so A stays on top.</summary>
+    const float KickEdgeKeep = 0.35f;
+
+    /// <summary>How far (m, level) along <paramref name="dir"/> from <paramref name="from"/> the ground stays within
+    /// 0.3 m of <paramref name="top"/>, probed every 5 cm up to 2 m: the lip's top edge.</summary>
+    static float EdgeAhead(Vector3 from, Vector3 dir, float top)
+    {
+        for (float s = 0f; s < 2f; s += 0.05f)
+        {
+            var at = new Vector3(from.x, top, from.z) + dir * s;
+            if (
+                !Physics.Raycast(
+                    at + Vector3.up * 0.5f,
+                    Vector3.down,
+                    out var hit,
+                    1f,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+                || hit.point.y < top - 0.3f
+            )
+                return s;
+        }
+        return 2f;
+    }
 
     /// <summary>How far (deg) under the level the palms push at a friend lying below: inside ShoveGesture's 60 deg of the
     /// level forward and within ShoveTarget's 60 deg of a friend 50-70 deg down.</summary>
@@ -6638,7 +6679,9 @@ internal sealed partial class SelfTestRunner
         // and the host to where it lay, for carry.
         var hostHome = host.Center;
         warpHome = c.Center;
-        yield return LedgeSpot(c, KickStepMin, KickStepMax);
+        // A level floor 1 m out at its foot: on the 1.1 m crate lid the 0.97 runs found, a friend laid at the foot rolled
+        // on to 1.2-4.7 m out and up to 2.8 m down (dummy runs).
+        yield return LedgeSpot(c, KickStepMin, KickStepMax, KickFloorOut);
         if (!stepOk || stepSkip != null)
             yield break;
         // Against the face, not the hang point's 0.3 m off it: from there the level look was 58 deg off a friend 1.74 m
@@ -6663,32 +6706,48 @@ internal sealed partial class SelfTestRunner
                 if (host != null)
                     SandboxActions.Warp(host, hostHome);
             };
-        yield return HostTo(foot.point + Vector3.up * 0.3f, optional: false);
-        if (AskFailed)
-            yield break;
-        float settled = 0f;
-        yield return WaitFor(
-            () =>
-            {
-                settled =
-                    !host.warping && host.data.avarageVelocity.magnitude < 0.3f
-                        ? settled + Time.unscaledDeltaTime
-                        : 0f;
-                return settled >= 0.5f;
-            },
-            4f
-        );
+        // Laid again once if it rolled off the foot: one dummy run at 1.10 found the friend 2.2 m out after the settle.
+        for (int lay = 0; lay < 2; lay++)
+        {
+            yield return HostTo(foot.point + Vector3.up * 0.3f, optional: false);
+            if (AskFailed)
+                yield break;
+            float settled = 0f;
+            yield return WaitFor(
+                () =>
+                {
+                    settled =
+                        !host.warping && host.data.avarageVelocity.magnitude < 0.3f
+                            ? settled + Time.unscaledDeltaTime
+                            : 0f;
+                    return settled >= 0.5f;
+                },
+                4f
+            );
+            if (FlatDistance(host.Center, foot.point) <= KickFootRoll)
+                break;
+        }
         // To the lip's edge if the level look still meets the friend inside the cone and its margin: from 0.3 m behind it
-        // the friend lay 1.1-1.3 m out on the level, 58 deg under A's level look (dummy runs at 0.97). Bounded, so A stays
-        // on top.
+        // the friend lay 1.1-1.3 m out on the level, 58 deg under A's level look (dummy runs at 0.97). Bounded by the lip's
+        // top edge, probed ahead, so A stays on top: a fixed 0.5 m left A 1.2-1.4 m from a friend 1.8 m under it on the
+        // 1.1 m crate lid the 0.97 runs found, and the face half way down that lid stands further out than its top edge.
         var under = host.Center - c.Center;
         float levelWant =
             -under.y / Mathf.Tan((grabbing.kickAngle + KickConeMargin + 2f) * Mathf.Deg2Rad);
+        var dir = Flat(under);
         if (-under.y > 0f && LevelOf(under) > levelWant)
         {
-            var edge = c.Center + Flat(under) * Mathf.Min(LevelOf(under) - levelWant, KickEdgeStep);
+            float room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
+            var edge =
+                c.Center + dir * Mathf.Clamp(LevelOf(under) - levelWant + KickEdgeSpare, 0f, room);
             yield return MpWalkBounded(() => edge, 0.05f, 2f);
         }
+        under = host.Center - c.Center;
+        Note(
+            F(
+                $"A {EdgeAhead(c.Center, dir, ledgeStand.y):0.00} m from the lip's edge, the friend {LevelOf(under):0.00} m out and {-under.y:0.00} m under (wanted within {levelWant:0.00} m out)"
+            )
+        );
         Face(HostPart(host, BodypartType.Torso));
         yield return Wait(0.3f);
         // The level kick spent the whole bar (CharacterGrabbing.cs:199-201), and a shove is refused without stamina
@@ -6909,6 +6968,9 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>How near (m, level) the eye may stand to the lying body's torso or hip in <see cref="BesideBody"/>.</summary>
+    const float BesideBodyClear = 0.3f;
+
     /// <summary>A lying body stretches out from its centre, and walking at its middle runs into the body itself (MP run 23:
     /// the steps in stalled and the hip lay 0.77 m out). Stands beside it instead: 0.4 m off the torso-hip line on A's
     /// side, facing the body, so a squat reaches both. Up to three tries, each bounded; <paramref name="steps"/> gets how
@@ -6923,7 +6985,16 @@ internal sealed partial class SelfTestRunner
             var torso = HostPart(host, BodypartType.Torso);
             var hip = HostPart(host, BodypartType.Hip);
             var mid = (torso + hip) * 0.5f;
-            if (FlatDistance(eye, torso) <= 0.55f && FlatDistance(eye, hip) <= 0.55f)
+            // Beside the body, not over it: in MP round c1u the stand ended with the eye 0.13 m from the hip, and the
+            // torso moved 0.5 m from under the stoop while the hand followed it, 1.04 m from the eye.
+            float toTorso = FlatDistance(eye, torso);
+            float toHip = FlatDistance(eye, hip);
+            if (
+                toTorso <= 0.55f
+                && toHip <= 0.55f
+                && toTorso >= BesideBodyClear
+                && toHip >= BesideBodyClear
+            )
                 break;
             var axis = hip - torso;
             axis.y = 0f;
