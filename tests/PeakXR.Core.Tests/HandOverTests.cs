@@ -1051,6 +1051,26 @@ public class HandOverTests
     }
 
     [Fact]
+    public void FrontPress_FromBehind_TheRestIsRefusedOnce_TheSqueezeIsLeftToFeed()
+    {
+        // Rig 2 at 1.10: A 114 deg round the host, the food 0.21 m from their mouth in front of their face, 3 s at rest,
+        // no feed and no word. From there the squeeze feeds (#119), so only the rest is refused.
+        var p = new FrontPress();
+        Assert.False(p.Update(true, false, true, 0.4f, squeezeFeeds: true));
+        Assert.True(p.Update(true, false, true, 0.3f, squeezeFeeds: true));
+        Assert.False(p.OwnsTrigger);
+        // The squeeze is the feed's: no cue and no claim on the trigger, and the rest after it is the same visit.
+        Assert.False(p.Update(true, true, true, 0.02f, squeezeFeeds: true));
+        Assert.False(p.OwnsTrigger);
+        Assert.False(p.Update(true, false, true, 0.7f, squeezeFeeds: true));
+        // A squeeze before the rest earns its word does not cue either.
+        var q = new FrontPress();
+        Assert.False(q.Update(true, false, true, 0.5f, squeezeFeeds: true));
+        Assert.False(q.Update(true, true, true, 0.3f, squeezeFeeds: true));
+        Assert.False(q.OwnsTrigger);
+    }
+
+    [Fact]
     public void FrontPress_ATry_NeedsStillHandsAndPlayersThePlaceTheLookAndNoWheel()
     {
         Assert.Equal(0, FrontPress.Shut(true, true, HandOver.PlaceRadius, true, false));
