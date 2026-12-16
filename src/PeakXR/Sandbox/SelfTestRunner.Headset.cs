@@ -493,7 +493,7 @@ internal sealed partial class SelfTestRunner
                 ? $"kept shadow map while flat {(mapFlat ? "held" : "released")}, "
                     + (
                         reused + drawn > 0
-                            ? $"after the restart {reused} of {reused + drawn} second-eye passes reused it"
+                            ? $"after the restart {reused} of {reused + drawn} second-eye passes reused it{(drawn > 0 ? $" (last drawn: {share.LastMiss})" : "")}"
                             : "reuse after the restart not judged (no second-eye sun shadow pass)"
                     )
                 : "kept shadow map not judged (Render.SharedShadowMap off, unavailable or no map held before the stop)"
