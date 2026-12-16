@@ -6468,6 +6468,18 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
+    /// <summary>The band (deg under the level, A's centre to the friend's) the look-down stands in: past the 55 deg
+    /// cone and its margin, and inside the shove's 50-70 deg of the palms pushed down (<see cref="KickLowPush"/>) with
+    /// the head's 80 deg pitch.</summary>
+    const float KickDownLow = 63f;
+
+    const float KickDownHigh = 76f;
+
+    const float KickDownMid = 69f;
+
+    /// <summary>How far out (m, level) a friend <paramref name="under"/> m below lies at <see cref="KickDownMid"/>.</summary>
+    static float KickLevelFor(float under) => under / Mathf.Tan(KickDownMid * Mathf.Deg2Rad);
+
     /// <summary>How far (m) under the lip's top the ground must lie to count as past its edge.</summary>
     const float KickEdgeDrop = 0.6f;
 
@@ -6761,9 +6773,8 @@ internal sealed partial class SelfTestRunner
         if (-under.y > 0f)
         {
             room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
-            // All the way to the edge, not only to the cone: turning to face the friend and pitching the head down moved
-            // A's centre 0.28 m back, and a friend 0.97 m out at 63 deg read 1.25 m out at 57 deg at the look (1.10).
-            want = Mathf.Max(0f, room);
+            // Toward the band's middle, bounded by the edge; the look's own correction below takes up the drift.
+            want = Mathf.Clamp(LevelOf(under) - KickLevelFor(-under.y), 0f, Mathf.Max(0f, room));
             var edge = c.Center + dir * want;
             // 3 s: the walk turns to face the friend first (WalkTo), and 2 s cut a 0.2 m step off at 0.09 m.
             yield return MpWalkBounded(() => edge, 0.05f, 3f);
@@ -6786,20 +6797,45 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        var to = host.Center - c.Center;
-        float down = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
-        var eye = VRInput.HeadPosition;
-        var level = LevelNow();
-        yield return PitchHead(eye, level, 0f, down, 0.4f);
-        yield return ShoveReady();
-        yield return WaitFor(
-            () =>
-            {
-                KickGeometry(c, host, out float p, out _, out _);
-                return p < grabbing.kickAngle - KickConeMargin;
-            },
-            1f
-        );
+        float down = 0f;
+        // Pitched, then measured and stepped once toward the band if it moved out: turning to face the friend and
+        // pitching the head moved A's centre 0.28 m, so a friend at 63 deg read 57 at the look (1.10), and walking to
+        // the edge put another 78-95 deg under A, past the shove's 50-70 deg (no kick).
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var to = host.Center - c.Center;
+            down = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
+            var eye = VRInput.HeadPosition;
+            var level = LevelNow();
+            yield return PitchHead(eye, level, 0f, down, 0.4f);
+            yield return ShoveReady();
+            yield return WaitFor(
+                () =>
+                {
+                    KickGeometry(c, host, out float p, out _, out _);
+                    return p < grabbing.kickAngle - KickConeMargin;
+                },
+                1f
+            );
+            to = host.Center - c.Center;
+            float now = Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg;
+            if (pass > 0 || (now >= KickDownLow && now <= KickDownHigh))
+                break;
+            float move = LevelOf(to) - KickLevelFor(-to.y);
+            var way = Flat(to);
+            if (move > 0f)
+                move = Mathf.Min(
+                    move,
+                    Mathf.Max(0f, EdgeAhead(c.Center, way, ledgeStand.y) - KickEdgeKeep)
+                );
+            if (Mathf.Abs(move) < 0.05f)
+                break;
+            ReleaseHead();
+            var dest = c.Center + way * move;
+            yield return MpWalkBounded(() => dest, 0.05f, 3f);
+            Face(HostPart(host, BodypartType.Torso));
+            yield return Wait(0.3f);
+        }
         KickGeometry(c, host, out float pitched, out float flat, out float distance);
         string geo = F($"head {down:0} deg down; {KickGeometryNote(c, host)}");
         if (
