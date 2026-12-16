@@ -2110,6 +2110,7 @@ internal sealed partial class SelfTestRunner
         }
         int tugs = EnvironmentCues.Tugs;
         float since = CueMark();
+        yield return Wait(EquipWeldSettle);
         warpedForProp = true;
         SandboxActions.Warp(c, c.Center + Vector3.up * 40f);
         yield return WaitFor(() => !c.warping && !c.data.isGrounded, 2f);

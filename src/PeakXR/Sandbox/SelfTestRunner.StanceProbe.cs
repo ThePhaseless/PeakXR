@@ -415,6 +415,7 @@ internal sealed partial class SelfTestRunner
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
         if (!stepOk)
             yield break;
+        yield return Wait(EquipWeldSettle);
         yield return WarpStand(c, start);
         yield return RealSnaps(c, rig, "with an item", null, false, fails, notes);
         yield return DropHeld();

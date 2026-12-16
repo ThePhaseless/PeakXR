@@ -2658,6 +2658,12 @@ internal sealed partial class SelfTestRunner
     /// frame to spare.</summary>
     const float EquipWeldWatch = 0.3f;
 
+    /// <summary>Seconds a step waits after <see cref="GiveAndHold"/> before it warps the body: the equip attaches up to
+    /// three physics ticks after the give, then the <see cref="EquipWeldWatch"/>. A warp inside the watch moves the body
+    /// and the item each its own way (Character.cs:1954-1972), and the item read 2-10 m/s against the hand with no gap
+    /// to close (vr.215, vr.315); waited out, 0.01-0.02 m/s.</summary>
+    const float EquipWeldSettle = 0.5f;
+
     /// <summary>Fastest a just-welded item may slip against its hand, m/s: the weld's anchor rides at most 0.6 m/s
     /// (Core AnchorRideOut.Step a tick), a joint closing a gap read 127-473 (#230).</summary>
     const float EquipWeldSlipMax = 2f;

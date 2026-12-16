@@ -1768,6 +1768,10 @@ internal sealed partial class SelfTestRunner
         bool panels = cfg.MenuPanels.Value;
         bool plate = cfg.MenuBackplate.Value;
         bool adaptive = cfg.MenuBackplateAdaptive.Value;
+        // Sunlit snow needs the day: a full run reached the Alpine at 22.2 h, where the plate over the night snow needed
+        // only its 0.40 floor (BackdropContrast.MinOpacity); the same step at 12 h needed 0.87. The clock goes back after.
+        float hours = DayNightManager.instance != null ? DayNightManager.instance.timeOfDay : -1f;
+        SandboxActions.SetTimeOfDay(12f);
         // The probe runs only with both plate settings on (BackdropProbe.Ease holds the measure at -1 otherwise).
         cfg.MenuPanels.Value = true;
         cfg.MenuBackplate.Value = true;
@@ -1822,6 +1826,8 @@ internal sealed partial class SelfTestRunner
             cfg.MenuPanels.Value = panels;
             cfg.MenuBackplate.Value = plate;
             cfg.MenuBackplateAdaptive.Value = adaptive;
+            if (hours >= 0f)
+                SandboxActions.SetTimeOfDay(hours);
             ClosePause();
         }
     }

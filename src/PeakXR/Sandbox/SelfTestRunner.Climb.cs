@@ -3373,6 +3373,7 @@ internal sealed partial class SelfTestRunner
             float openAt = float.NaN;
             float lineAt = float.NaN;
             float shooterOff = float.NaN;
+            float handBodyOff = float.NaN;
             for (int shooterTry = 0; ; shooterTry++)
             {
                 if (left && rig != null)
@@ -3401,6 +3402,12 @@ internal sealed partial class SelfTestRunner
                     }
                     SetHand(false, hand);
                     yield return Wait(0.3f);
+                    // The hand's body stops at the face while its controller goes past it: in a full run the controller
+                    // went 0.1-0.3 m past and the place stayed open; the body's offset is what the place is read from.
+                    handBodyOff = Vector3.Dot(
+                        c.refs.ragdoll.partDict[BodypartType.Hand_R].Rig.position - wallFace.point,
+                        wallFace.normal
+                    );
                 }
                 int weldsBefore = driver != null ? driver.EquipWelds : 0;
                 yield return GiveAndHold(item, left);
@@ -3447,7 +3454,7 @@ internal sealed partial class SelfTestRunner
                             : (openAt + lineAt) * 0.5f;
                     Plugin.Log.LogInfo(
                         F(
-                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand {shooterOff:0.00} m off the wall face; given again with it {shooterNearer:+0.00;-0.00} m toward the wall"
+                            $"[selftest] vr.393 RopeShooter case missed ({seen}): the right hand's controller {shooterOff:0.00} m off the wall face, its body {handBodyOff:0.00} m; given again with it {shooterNearer:+0.00;-0.00} m toward the wall"
                         )
                     );
                     yield return ReleaseHeld();
