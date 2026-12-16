@@ -32,6 +32,11 @@ internal static class RespawnStatue
         Dwell = 0.15f,
     };
 
+    /// <summary>Real seconds a touch rides out with the palm off: the contact is a yes or no, so Touch's exit band never
+    /// applies, and one frame of a drifting palm would cancel the vanilla hold and restart the cast.</summary>
+    private const float OffGrace = 0.1f;
+    private static float lastOn = float.NegativeInfinity;
+
     private static RespawnChest statue;
     private static Collider[] colliders = System.Array.Empty<Collider>();
     private static float nextLook;
@@ -70,7 +75,11 @@ internal static class RespawnStatue
             : -1;
         bool was = Touch.Active;
         // The touch's dwell is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
-        if (!Touch.Update(hand >= 0 ? 0f : 1f, Time.unscaledDeltaTime))
+        float now = Time.unscaledTime;
+        if (hand >= 0)
+            lastOn = now;
+        bool on = hand >= 0 || (was && statue != null && now - lastOn <= OffGrace);
+        if (!Touch.Update(on ? 0f : 1f, Time.unscaledDeltaTime))
             return;
         if (hand >= 0)
             touchLeft = hand == 0;
@@ -100,8 +109,11 @@ internal static class RespawnStatue
     /// beach (#6).</summary>
     public static void Woke(Luggage luggage)
     {
-        if (luggage is RespawnChest chest)
-            all.Add(chest);
+        if (luggage is not RespawnChest chest)
+            return;
+        // Statues of scenes left behind: pruned here too, as Look runs only in VR with the touch on.
+        all.RemoveAll(static s => s == null);
+        all.Add(chest);
     }
 
     /// <summary>The nearest active statue within <see cref="Near"/> of the body, picked once a second from the

@@ -934,7 +934,11 @@ internal static class LocomotionInput
         // The ride's head-body gap is the game's camera takeover, nothing to come back to.
         WarnFar(c, canFollow || ride, stickIdle, stalled);
         Fade.DrawnFade = UI.Common.FadeView.Alpha;
-        if (Fade.Update(stalled || HeadOffBody > RecenterDistance, dt))
+        // A solo pause stops scaled time (PauseMenuHandler.cs:21-24): a fade begun then could never finish and would
+        // hold black over the pause menu. No fade until the clock runs again.
+        if (dt <= 0f)
+            Fade.Reset();
+        else if (Fade.Update(stalled || HeadOffBody > RecenterDistance, dt))
         {
             RigDriver.RequestPlacement(cut: true);
             Stance.Placed();

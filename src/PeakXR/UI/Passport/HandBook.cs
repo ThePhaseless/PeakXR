@@ -43,6 +43,14 @@ internal static class HandBook
     private static readonly List<(Renderer, Material, int)> pageParts = new();
     private static readonly List<Renderer> pageDepth = new();
 
+    /// <summary>The depth copies' own materials, freed apart from the copies: a destroyed book takes its copies with
+    /// it, and nothing else frees what <c>new Material</c> made.</summary>
+    private static readonly List<Material> pageDepthMaterials = new();
+
+    /// <summary>Material instances <c>Renderer.materials</c> made for a book's renderers: they stay on a live
+    /// renderer (and are reused at the next open), and are freed once their renderer is destroyed.</summary>
+    private static readonly List<(Renderer, Material)> pageInstances = new();
+
     /// <summary>The last render queue URP draws with the opaques.</summary>
     private const int LastOpaque = 2500;
 
@@ -259,7 +267,8 @@ internal static class HandBook
     /// everything else, and would treat the page as the mountain behind it.</summary>
     internal static void DrawAsPage(Transform book)
     {
-        if (book == pageBook)
+        // ReferenceEquals: Unity's == calls a destroyed book null, which skipped the cleanup below.
+        if (ReferenceEquals(book, pageBook))
             return;
         pageBook = book;
         foreach (var (renderer, material, queue) in pageParts)
@@ -272,20 +281,37 @@ internal static class HandBook
         pageParts.Clear();
         foreach (var copy in pageDepth)
         {
-            if (copy == null)
-                continue;
-            foreach (var material in copy.sharedMaterials)
-                UnityEngine.Object.Destroy(material);
-            UnityEngine.Object.Destroy(copy.gameObject);
+            if (copy != null)
+                UnityEngine.Object.Destroy(copy.gameObject);
         }
         pageDepth.Clear();
+        foreach (var material in pageDepthMaterials)
+            UnityEngine.Object.Destroy(material);
+        pageDepthMaterials.Clear();
+        for (int i = pageInstances.Count - 1; i >= 0; i--)
+        {
+            if (pageInstances[i].Item1 != null)
+                continue;
+            UnityEngine.Object.Destroy(pageInstances[i].Item2);
+            pageInstances.RemoveAt(i);
+        }
         if (book == null)
             return;
         foreach (var renderer in book.GetComponentsInChildren<Renderer>(true))
         {
             bool solid = false;
-            foreach (var material in renderer.materials)
+            var shared = renderer.sharedMaterials;
+            // Instances only where a queue moves: Renderer.materials copies every material not yet this renderer's own.
+            var materials = HasOpaque(shared) ? renderer.materials : shared;
+            for (int i = 0; i < materials.Length; i++)
             {
+                if (!ReferenceEquals(materials[i], shared[i]))
+                    pageInstances.Add((renderer, materials[i]));
+            }
+            foreach (var material in materials)
+            {
+                if (material == null)
+                    continue;
                 pageParts.Add((renderer, material, material.renderQueue));
                 if (material.renderQueue > LastOpaque)
                     continue;
@@ -297,6 +323,16 @@ internal static class HandBook
             }
             renderer.sortingOrder = DrawOrder.HeldPage(0);
         }
+    }
+
+    private static bool HasOpaque(Material[] materials)
+    {
+        foreach (var material in materials)
+        {
+            if (material != null && material.renderQueue <= LastOpaque)
+                return true;
+        }
+        return false;
     }
 
     /// <summary><paramref name="of"/>'s mesh again, in the depth prepass alone: the passes that colour are off.</summary>
@@ -326,6 +362,7 @@ internal static class HandBook
             if (materials[i] == null)
                 continue;
             materials[i] = new Material(materials[i]);
+            pageDepthMaterials.Add(materials[i]);
             foreach (var pass in ColourPasses)
                 materials[i].SetShaderPassEnabled(pass, false);
         }

@@ -486,7 +486,14 @@ public sealed class HandOver
     )
     {
         RefusedBy = HandOverRefusal.None;
-        if (!inZone && applying && usable && (trigger || dwelt) && (outFor += dt) < Grace)
+        if (
+            !inZone
+            && applying
+            && usable
+            && (trigger || dwelt)
+            && dt > 0f
+            && (outFor += dt) < Grace
+        )
             return HandOverState.Apply;
         outFor = 0f;
         if (!inZone || (!usable && ownUse))

@@ -63,6 +63,11 @@ internal sealed class TitleMenuDepth
     private readonly Vector3[] corners = new Vector3[4];
     private readonly StringBuilder log = new();
 
+    // The page's top-level groups as last scanned, so the log line is built only when they change.
+    private readonly List<(RectTransform Rect, bool Near, float W, float H, float Grow)> scanned =
+        new();
+    private int lastScanSig;
+
     private Canvas canvas;
     private RectTransform canvasRect;
     private UIPageHandler pages;
@@ -147,6 +152,7 @@ internal sealed class TitleMenuDepth
         page = null;
         intro = null;
         lastLog = null;
+        lastScanSig = 0;
     }
 
     private void Acquire(Canvas target)
@@ -249,13 +255,13 @@ internal sealed class TitleMenuDepth
         silhouettes.Apply(canvas);
         if (page == null || page.transform.parent == null)
         {
+            lastScanSig = 0;
             Report("no UIPage on the title canvas: plain panel");
             return;
         }
 
-        log.Clear();
-        log.Append("[ui.menu] title page '").Append(page.name).Append("': near");
-        var kept = new StringBuilder(" | on panel");
+        scanned.Clear();
+        int sig = page.GetInstanceID();
         var t = page.transform;
         var layout = t.GetComponent<LayoutGroup>() != null;
         for (int i = 0; i < t.childCount; i++)
@@ -272,27 +278,53 @@ internal sealed class TitleMenuDepth
                 && TitleLayout.IsHandSized(w, h, Vector3.Distance(eye, center));
             if (!near)
             {
-                kept.Append(' ').Append(child.name);
                 var grow = TextGrowth(child, eye);
                 if (grow > 1.01f)
-                {
                     groups.Add(NewGroup(child, grow));
-                    kept.Append($" (text x{grow:0.0})");
-                }
+                scanned.Add((child, false, 0f, 0f, grow));
+                sig = Mix(Mix(sig, child.GetInstanceID()), Mathf.RoundToInt(grow * 10f));
                 continue;
             }
             groups.Add(NewGroup(child, 0f));
             NearGroups++;
             buttons.AddRange(selectables);
-            log.Append(' ').Append(child.name).Append($" ({w:0.00}x{h:0.00} m)");
+            scanned.Add((child, true, w, h, 0f));
+            sig = Mix(Mix(sig, ~child.GetInstanceID()), Mathf.RoundToInt(w * 100f));
+            sig = Mix(sig, Mathf.RoundToInt(h * 100f));
         }
         selectables.Clear();
-        log.Append(kept)
-            .Append(" | silhouettes hidden ")
+        sig = Mix(Mix(sig, silhouettes.Hidden), ownFade ? 1 : 0);
+        // Built only when the page changed: the 2 s rescan of an unchanged page allocates nothing.
+        if (sig != lastScanSig)
+        {
+            lastScanSig = sig;
+            Report(ScanLine());
+        }
+    }
+
+    private static int Mix(int hash, int value) => unchecked(hash * 31 + value);
+
+    private string ScanLine()
+    {
+        log.Clear();
+        log.Append("[ui.menu] title page '").Append(page.name).Append("': near");
+        foreach (var (rect, near, w, h, _) in scanned)
+            if (near)
+                log.Append(' ').Append(rect.name).Append($" ({w:0.00}x{h:0.00} m)");
+        log.Append(" | on panel");
+        foreach (var (rect, near, _, _, grow) in scanned)
+        {
+            if (near)
+                continue;
+            log.Append(' ').Append(rect.name);
+            if (grow > 1.01f)
+                log.Append($" (text x{grow:0.0})");
+        }
+        return log.Append(" | silhouettes hidden ")
             .Append(silhouettes.Hidden)
             .Append(", fade ")
-            .Append(ownFade ? "on" : "off (game CanvasGroup)");
-        Report(log.ToString());
+            .Append(ownFade ? "on" : "off (game CanvasGroup)")
+            .ToString();
     }
 
     private static Group NewGroup(RectTransform child, float grow) =>

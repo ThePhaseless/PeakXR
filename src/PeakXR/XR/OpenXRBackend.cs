@@ -111,7 +111,12 @@ sealed class OpenXRBackend : ManagedXRBackend
         var priority = 0;
         foreach (var (type, name, extension) in Profiles)
         {
-            if (forced != null && name != forced.OpenXRFeature)
+            // The forced profile replaces only the controllers: eye gaze (#303) stays.
+            if (
+                forced != null
+                && name != forced.OpenXRFeature
+                && type != typeof(EyeGazeInteraction)
+            )
                 continue;
             features.Add(
                 MakeFeature(

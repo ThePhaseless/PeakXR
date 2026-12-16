@@ -2169,7 +2169,7 @@ public partial class AvatarPoseDriver
             SnapCount++;
             body.position = exit;
             body.rotation = targetRot;
-            body.linearVelocity = handVelocity;
+            body.linearVelocity = ItemFollow.SnapVelocity(handVelocity.N(), dt).U();
             body.angularVelocity = Vector3.zero;
         }
         else

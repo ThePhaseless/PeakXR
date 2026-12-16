@@ -535,6 +535,9 @@ internal sealed class SocialHands : IGripExtension
                 || !ch.gameObject.activeInHierarchy
                 || ch.refs.backpackHandler == null
                 || !WearsPack(ch)
+                // A passed-out wearer nobody carries: a grip at their back is the lift (the body's Carry), not their
+                // pack, or one hand of a two-hand carry opened the pack and nothing lifted.
+                || (ch.data.fullyPassedOut && !ch.data.dead && ch.data.carrier == null)
             )
                 continue;
             var pack = ch.refs.backpackHandler.activeBackpackVisuals;
@@ -1312,9 +1315,10 @@ internal sealed class SocialHands : IGripExtension
         if (carryAlone[h] < 0.6f || rig == null || rig.Head == null)
             return;
         var spot = who.Center + rig.Head.right * (h == 0 ? 0.22f : -0.22f);
-        Affordance.Inform(h != 0, spot, DenyReason.Coach, DenyHint.At(spot));
-        // Once per grip: latched until this hand stops being the only one on them.
-        carryAlone[h] = float.NegativeInfinity;
+        // Once per grip, once shown: latched until this hand stops being the only one on them. A ring the cue budget
+        // held back (another hand's refusal, a recent coach) is asked again next frame.
+        if (Affordance.Inform(h != 0, spot, DenyReason.Coach, DenyHint.At(spot)))
+            carryAlone[h] = float.NegativeInfinity;
     }
 
     private IInteractible ActiveInteract(SocialConfig cfg, int h)
@@ -1402,11 +1406,26 @@ internal sealed class SocialHands : IGripExtension
             Affordance.DenyStamina(left, friend.Center);
         else if (why != DenyReason.None)
             Affordance.Deny(left, friend.Center, why);
-        // The game kicks along the head's look (CharacterGrabbing.cs:212-218): a friend outside that cone is missed.
-        else if (Vector3.Angle(d.lookDirection_Flat, friend.Center - c.Center) > grabbing.kickAngle)
+        // The game kicks along the head's look, levelled only when it points up (CharacterGrabbing.cs:212-218): a
+        // friend outside that cone is missed, so a look down at a friend on the level misses them.
+        else if (
+            Vector3.Angle(KickLook(d.lookDirection), friend.Center - c.Center) > grabbing.kickAngle
+        )
             Affordance.Deny(left, friend.Center, DenyReason.WrongAngle);
         else
             shoveHold = ShoveTap;
+    }
+
+    /// <summary>The game's kick direction from the look (CharacterGrabbing.cs:212-217): flattened only when it points
+    /// up.</summary>
+    private static Vector3 KickLook(Vector3 look)
+    {
+        if (look.y > 0f)
+        {
+            look.y = 0f;
+            look.Normalize();
+        }
+        return look;
     }
 
     /// <summary>The nearest other character within the game's kick distance roughly where the palms went.</summary>
@@ -2220,9 +2239,20 @@ internal sealed class SocialHands : IGripExtension
     /// reaching hand, or the off hand when we are the one pulled. Folded into <c>Interaction.HapticDetail</c> Full.</summary>
     public void OnGrasp()
     {
+        // Grasp also runs when someone else's reach pulls us (CharacterGrabbing.cs:271-276): a hand's reach counts as
+        // caught only when our own reach takes its friend, by the game's test (:252-253).
+        var c = Character.localCharacter;
         for (int h = 0; h < 2; h++)
         {
-            if (kinds[h] == SocialKind.Reach)
+            var who = characters[h];
+            if (
+                kinds[h] == SocialKind.Reach
+                && c != null
+                && who != null
+                && c.data.isReaching
+                && SocialIntent.ReachSees(c.data.lookDirection.N(), (who.Center - c.Center).N())
+                && CharacterGrabbing.TargetCanBeHelped(who, c)
+            )
                 grasped[h] = true;
         }
         // Fed every call, so a hold that started with the cue off is not felt later as a new one.

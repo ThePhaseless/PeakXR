@@ -195,10 +195,17 @@ internal static class AvatarPatches
 
         private static void Postfix(CharacterItems __instance, ref Vector3 __result)
         {
-            var c = itemsCharacter(__instance);
-            var d = Driver(c);
-            if (d != null && d.ItemFrameOverridden)
-                __result = c.refs.animationItemTransform.forward;
+            try
+            {
+                var c = itemsCharacter(__instance);
+                var d = Driver(c);
+                if (d != null && d.ItemFrameOverridden)
+                    __result = c.refs.animationItemTransform.forward;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
         }
     }
 
@@ -211,10 +218,17 @@ internal static class AvatarPatches
 
         private static void Postfix(CharacterItems __instance, ref Vector3 __result)
         {
-            var c = itemsCharacter(__instance);
-            var d = Driver(c);
-            if (d != null && d.ItemFrameOverridden)
-                __result = c.refs.animationItemTransform.up;
+            try
+            {
+                var c = itemsCharacter(__instance);
+                var d = Driver(c);
+                if (d != null && d.ItemFrameOverridden)
+                    __result = c.refs.animationItemTransform.up;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
         }
     }
 
@@ -490,46 +504,57 @@ internal static class AvatarPatches
 
         private static void Postfix(HideTheBody __instance, bool show)
         {
-            var c = hideCharacter(__instance);
-            if (c == null || !c.IsLocal)
-                return;
-            var mode = AvatarConfig.Instance.OwnBody;
-            bool vanilla = string.Equals(
-                mode,
-                AvatarConfig.ShowVanilla,
-                System.StringComparison.Ordinal
-            );
-            bool all = string.Equals(mode, AvatarConfig.ShowAll, System.StringComparison.Ordinal);
-            // The ghost hides only red-painted vertices within 1 m of the camera measured flat (BodyGhost), and the
-            // face cards' shader has no ghost at all (GD/Face Cards), so the eyes, face and hat brims stayed drawn
-            // whenever the head was not exactly round the eye (looking down, a lean): the eyes skip the head, face
-            // and hats while the view is in the head (OwnHead). Anything else gives back what OwnHead hid, and only
-            // that, so flat play keeps the game's own head.
-            OwnHead.Set(__instance, !show && VRSession.Active && !vanilla && !all);
-            if (show || !VRSession.Active || vanilla)
-                return;
+            try
+            {
+                var c = hideCharacter(__instance);
+                if (c == null || !c.IsLocal)
+                    return;
+                var mode = AvatarConfig.Instance.OwnBody;
+                bool vanilla = string.Equals(
+                    mode,
+                    AvatarConfig.ShowVanilla,
+                    System.StringComparison.Ordinal
+                );
+                bool all = string.Equals(
+                    mode,
+                    AvatarConfig.ShowAll,
+                    System.StringComparison.Ordinal
+                );
+                // The ghost hides only red-painted vertices within 1 m of the camera measured flat (BodyGhost), and the
+                // face cards' shader has no ghost at all (GD/Face Cards), so the eyes, face and hat brims stayed drawn
+                // whenever the head was not exactly round the eye (looking down, a lean): the eyes skip the head, face
+                // and hats while the view is in the head (OwnHead). Anything else gives back what OwnHead hid, and only
+                // that, so flat play keeps the game's own head.
+                OwnHead.Set(__instance, !show && VRSession.Active && !vanilla && !all);
+                if (show || !VRSession.Active || vanilla)
+                    return;
 
-            __instance.SetShowing(__instance.body, 0f);
-            for (int i = 0; i < __instance.costumes.Length; i++)
-                __instance.SetShowing(__instance.costumes[i], 0f);
-            if (__instance.sash != null)
-                __instance.SetShowing(__instance.sash, 0f);
-            if (__instance.medal != null)
-                __instance.SetShowing(__instance.medal, 0f);
-            // The visible body casts its own shadow now; the shadow-only copy would double it.
-            if (__instance.shadowCaster != null)
-                __instance.shadowCaster.SetActive(false);
-            // The hats cast their own shadow as well (OwnHead), so their shadow-only copy would double it too.
-            if (__instance.shadowCasterHat != null)
-                __instance.shadowCasterHat.SetActive(false);
+                __instance.SetShowing(__instance.body, 0f);
+                for (int i = 0; i < __instance.costumes.Length; i++)
+                    __instance.SetShowing(__instance.costumes[i], 0f);
+                if (__instance.sash != null)
+                    __instance.SetShowing(__instance.sash, 0f);
+                if (__instance.medal != null)
+                    __instance.SetShowing(__instance.medal, 0f);
+                // The visible body casts its own shadow now; the shadow-only copy would double it.
+                if (__instance.shadowCaster != null)
+                    __instance.shadowCaster.SetActive(false);
+                // The hats cast their own shadow as well (OwnHead), so their shadow-only copy would double it too.
+                if (__instance.shadowCasterHat != null)
+                    __instance.shadowCasterHat.SetActive(false);
 
-            if (!all)
-                return;
-            __instance.SetShowing(__instance.headRend, 0f);
-            foreach (var r in __instance.face.GetComponentsInChildren<Renderer>())
-                __instance.SetShowing(r, 0f);
-            foreach (var hat in __instance.refs.playerHats)
-                __instance.SetShowing(hat, 0f);
+                if (!all)
+                    return;
+                __instance.SetShowing(__instance.headRend, 0f);
+                foreach (var r in __instance.face.GetComponentsInChildren<Renderer>())
+                    __instance.SetShowing(r, 0f);
+                foreach (var hat in __instance.refs.playerHats)
+                    __instance.SetShowing(hat, 0f);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
         }
     }
 
@@ -553,23 +578,30 @@ internal static class AvatarPatches
 
         private static void Postfix(CharacterAnimations __instance)
         {
-            var c = animationsCharacter(__instance);
-            var d = AvatarPoseDriver.Of(c);
-            if (d == null)
-                return;
-            // The local body levels in VR with the view on it; a copy levels wherever it is watched, but only when its
-            // head bone puts the pitch back (AvatarPoseDriver.OnConfigureIK), or it would never look up or down.
-            d.LookLevelled =
-                d.HasFreshPose
-                && Rig.RigDriver.Upright(c)
-                && (
-                    c.IsLocal
-                        ? VRSession.Active && Rig.RigDriver.ViewOnBody
-                        : AvatarConfig.Instance.HeadLook && d.Pose.HasHead && d.HeadReady
-                );
-            var animator = c.refs.animator;
-            if (d.LookLevelled && animator != null)
-                animator.SetFloat(LookY, 0f);
+            try
+            {
+                var c = animationsCharacter(__instance);
+                var d = AvatarPoseDriver.Of(c);
+                if (d == null)
+                    return;
+                // The local body levels in VR with the view on it; a copy levels wherever it is watched, but only when its
+                // head bone puts the pitch back (AvatarPoseDriver.OnConfigureIK), or it would never look up or down.
+                d.LookLevelled =
+                    d.HasFreshPose
+                    && Rig.RigDriver.Upright(c)
+                    && (
+                        c.IsLocal
+                            ? VRSession.Active && Rig.RigDriver.ViewOnBody
+                            : AvatarConfig.Instance.HeadLook && d.Pose.HasHead && d.HeadReady
+                    );
+                var animator = c.refs.animator;
+                if (d.LookLevelled && animator != null)
+                    animator.SetFloat(LookY, 0f);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
         }
     }
 
@@ -2487,14 +2519,22 @@ internal static class AvatarPatches
 
         private static bool Prefix(HideTheBody __instance)
         {
-            if (!VRSession.Active || !Rig.RigDriver.ViewDetached)
+            try
+            {
+                if (!VRSession.Active || !Rig.RigDriver.ViewDetached)
+                    return true;
+                var c = hideCharacter(__instance);
+                if (c == null || !c.IsLocal)
+                    return true;
+                if (!hideShowing(__instance))
+                    hideToggle(__instance, true);
+                return false;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
                 return true;
-            var c = hideCharacter(__instance);
-            if (c == null || !c.IsLocal)
-                return true;
-            if (!hideShowing(__instance))
-                hideToggle(__instance, true);
-            return false;
+            }
         }
     }
 
@@ -2516,26 +2556,44 @@ internal static class AvatarPatches
 
         private static bool Prefix(CharacterCustomization __instance)
         {
-            var c = Character.localCharacter;
-            // Active only: flat play keeps the vanilla random idle. A Start that runs before VR is up gets idle 7
-            // from Send on VRSession.Started instead.
-            if (!VRSession.Active || c == null || c.refs.customization != __instance)
+            try
+            {
+                var c = Character.localCharacter;
+                // Active only: flat play keeps the vanilla random idle. A Start that runs before VR is up gets idle 7
+                // from Send on VRSession.Started instead.
+                if (!VRSession.Active || c == null || c.refs.customization != __instance)
+                    return true;
+                Send();
+                return false;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
                 return true;
-            Send();
-            return false;
+            }
         }
 
         /// <summary>How many fixed idles this process sent; the flat self-test expects 0.</summary>
         internal static int Sends;
+
+        /// <summary>The character the buffered idle went out for: each VR restart raises Started again, and every
+        /// AllBuffered send stays in the room cache for late joiners to replay.</summary>
+        private static Character sentFor;
 
         internal static void Send()
         {
             try
             {
                 var c = Character.localCharacter;
-                if (c != null && c.refs.view != null && c.refs.view.IsMine)
+                if (
+                    c != null
+                    && !ReferenceEquals(c, sentFor)
+                    && c.refs.view != null
+                    && c.refs.view.IsMine
+                )
                 {
                     c.refs.view.RPC("SetCharacterIdle_RPC", RpcTarget.AllBuffered, Index);
+                    sentFor = c;
                     Sends++;
                 }
             }
@@ -2718,8 +2776,15 @@ internal static class AvatarPatches
 
         private static void Postfix(Character __instance)
         {
-            if (VRSession.Active && __instance.IsLocal)
-                Add(__instance);
+            try
+            {
+                if (VRSession.Active && __instance.IsLocal)
+                    Add(__instance);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
         }
 
         /// <summary>Adds the pose builder and drawn hands to <see cref="Character.localCharacter"/> when it has none.</summary>

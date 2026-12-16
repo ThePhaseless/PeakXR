@@ -573,6 +573,29 @@ public class ItemFollowTests
                 <= ItemFollow.MaxSpeed + 1e-3f
         );
 
+    [Theory]
+    [InlineData(0.38f, 0.02f)] // F2: a 45 degree snap turn with the arm 0.5 m out, at 50 Hz
+    [InlineData(0.31f, 0.02f)]
+    [InlineData(1.5f, 0.01f)] // a recentre
+    [InlineData(0.29f, 0.01f)] // under SnapGap but past MaxSpeed
+    public void ASnapAfterAJumpLeavesTheItemAtMostOneCappedStepPastItsPlace(float jump, float dt)
+    {
+        // The target jumped by `jump` in one tick, so the hand's velocity reads jump/dt; the snap puts the item on it.
+        var v = ItemFollow.SnapVelocity(new Vector3(jump / dt, 0f, 0f), dt);
+        Assert.True(
+            v.Length() * dt <= ItemFollow.MaxSpeed * dt + 1e-5f,
+            $"{v.Length() * dt} m past its place"
+        );
+        Assert.True(v.Length() * dt < jump, "the jump is carried on as velocity");
+    }
+
+    [Fact]
+    public void ASnapKeepsTheHandsOwnMotion()
+    {
+        var hand = new Vector3(2f, 0f, -1f);
+        Assert.Equal(hand, ItemFollow.SnapVelocity(hand, 0.02f));
+    }
+
     [Fact]
     public void SpinTurnsTowardTheTargetRotation()
     {

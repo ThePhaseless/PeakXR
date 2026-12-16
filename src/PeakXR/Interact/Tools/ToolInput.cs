@@ -165,7 +165,9 @@ internal static class ToolInput
                     : scroll < 0f ? -1
                     : 0
             );
-        if (ticks != 0 && !SpoolStop.Pressing)
+        // A twist holds a scroll button, and RopeSpool.Update then ignores scrollInput (RopeSpool.cs:113-124): the
+        // rope follows the twist, so the pull gets no ticks for a length it does not change.
+        if (ticks != 0 && dir == 0 && !SpoolStop.Pressing)
             Haptics.Play(freeLeft, HapticVocabulary.Tick);
     }
 

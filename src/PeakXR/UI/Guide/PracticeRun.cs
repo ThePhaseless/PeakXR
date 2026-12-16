@@ -91,6 +91,7 @@ internal sealed class PracticeRun : MonoBehaviour
     private Vector3 goal;
     private bool hasGoal;
     private bool seenHeld;
+    private ushort heldId;
     private bool wheelSeen;
     private float consumedBefore;
     private int throwsBefore;
@@ -473,7 +474,9 @@ internal sealed class PracticeRun : MonoBehaviour
             case PracticeStation.Holster:
                 if (held != null)
                 {
+                    // Whatever the player arrived holding counts once holstered, not only the apple.
                     seenHeld = true;
+                    heldId = held.itemID;
                     var selected = c.refs.items.currentSelectedSlot;
                     hasGoal =
                         selected.IsSome
@@ -527,7 +530,7 @@ internal sealed class PracticeRun : MonoBehaviour
 
     private bool HotbarHolds(Character c)
     {
-        if (c.player == null || apple == null)
+        if (c.player == null)
             return false;
         for (byte i = 0; i < 3; i++)
         {
@@ -536,7 +539,7 @@ internal sealed class PracticeRun : MonoBehaviour
                 slot != null
                 && !slot.IsEmpty()
                 && slot.prefab != null
-                && slot.prefab.itemID == apple.itemID
+                && slot.prefab.itemID == heldId
             )
                 return true;
         }

@@ -1,4 +1,5 @@
 using PeakXR.Core;
+using PeakXR.UI.Menu;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
@@ -54,7 +55,12 @@ internal sealed class CinemaScreen
             return;
         var now = Time.unscaledTime;
         var lost = current == null || !current.isActiveAndEnabled;
-        if (now - lastScan >= ScanInterval || (lost && now - lastScan >= LostRescanInterval))
+        // ui.menu's loading room (the airport load after the credits) brings its own headset camera: keep the cutscene
+        // camera on the screen and never take that one or a new scene's camera over.
+        if (
+            !LoadingSpace.RoomUp
+            && (now - lastScan >= ScanInterval || (lost && now - lastScan >= LostRescanInterval))
+        )
         {
             lastScan = now;
             var best = FindCutsceneCamera(rig);

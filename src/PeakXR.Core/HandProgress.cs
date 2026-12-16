@@ -57,8 +57,9 @@ public static class ProgressHand
 
 /// <summary>
 /// Haptic cues for a hold-to-use fill: a light tick at each step and a stronger one on completion, so
-/// a long hold can be timed without looking at the ring. A hide right after the fill was nearly full
-/// counts as completion because the game resets progress in the frame the cast finishes.
+/// a long hold can be timed without looking at the ring. When the caller cannot tell whether the cast
+/// finished, a hide right after the fill was nearly full counts as completion, because the game resets
+/// progress in the frame the cast finishes.
 /// </summary>
 public sealed class ProgressPulseTracker
 {
@@ -69,11 +70,13 @@ public sealed class ProgressPulseTracker
     private bool visible;
     private bool completed;
 
-    public ProgressPulse Update(bool shown, float progress)
+    /// <param name="finished">On a hide: whether the cast finished (an item's <c>finishedCast</c>, Item.cs:909; a let-go
+    /// clears it, :926), or null when the source cannot say (an interactable), to judge by the fill.</param>
+    public ProgressPulse Update(bool shown, float progress, bool? finished = null)
     {
         if (!shown)
         {
-            var done = visible && !completed && last >= CompleteAt;
+            var done = visible && !completed && (finished ?? last >= CompleteAt);
             visible = false;
             completed = false;
             last = 0f;

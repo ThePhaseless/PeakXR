@@ -72,6 +72,9 @@ internal static class HeldGestures
     private const float CommuneExit = 0.03f;
 
     private static bool tooting;
+
+    // The holding hand or head lost tracking since the last tracked frame (see Tick).
+    private static bool dropped;
     private static bool facing;
 
     public static void Reset()
@@ -216,6 +219,7 @@ internal static class HeldGestures
             ResetBody();
             ResetFace();
             tooting = false;
+            dropped = true;
             // No face to hold it to: a trigger refused for a face-only item (TriggerRefused) says so at the hand.
             bool left = ItemGestures.HoldLeft;
             if (TriggerPressed(left) && ItemGestures.TriggerRefused(ItemGestures.Held))
@@ -224,6 +228,13 @@ internal static class HeldGestures
                     ItemGestures.WouldPetrify ? DenyReason.WouldPetrify : DenyReason.NotNow
                 );
             return;
+        }
+        // The resets above also cleared an arrival's wait for a move, and no ItemChanged brings it back: a bandage
+        // drawn at the hip whose controller blinked would start on the next rest. After a dropout the hand moves first.
+        if (dropped)
+        {
+            dropped = false;
+            Arrive(ItemGestures.HoldLeft);
         }
         UpdateBugle(rig, cfg, hand, dt);
         UpdateBody(rig, cfg, hand, dt);

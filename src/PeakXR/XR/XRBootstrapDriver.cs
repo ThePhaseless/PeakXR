@@ -68,7 +68,6 @@ sealed class XRBootstrapDriver : MonoBehaviour
     IEnumerator Start()
     {
         yield return null;
-        XRSessionState.Reset();
         LogDescriptors();
         WarnGraphicsApi();
 
@@ -86,6 +85,8 @@ sealed class XRBootstrapDriver : MonoBehaviour
         var failures = new List<KeyValuePair<string, string>>();
         foreach (var runtime in order)
         {
+            // Flags a failed runtime set (an exit request) must not carry into the next one.
+            XRSessionState.Reset();
             Plugin.Log.LogInfo($"{Tag} Trying {runtime}");
             var candidate = Prepare(runtime);
             if (candidate == null)

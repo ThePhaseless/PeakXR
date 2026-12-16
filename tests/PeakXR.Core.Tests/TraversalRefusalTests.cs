@@ -106,6 +106,33 @@ public class TraversalRefusalTests
         );
 
     [Fact]
+    public void Pull_UpRightAfterAClimbJump_IsTooSoon()
+    {
+        // F18: CharacterClimbing.cs:316 ignores climb input until sinceClimbJump > 0.5.
+        Assert.Equal(
+            DenyReason.TooSoon,
+            TraversalRefusal.Pull(1f, slideOnly: false, outOfStamina: false, sinceClimbJump: 0.3f)
+        );
+        Assert.Equal(
+            DenyReason.TooSoon,
+            TraversalRefusal.Pull(1f, slideOnly: false, outOfStamina: false, sinceClimbJump: 0.5f)
+        );
+        Assert.Equal(
+            DenyReason.None,
+            TraversalRefusal.Pull(1f, slideOnly: false, outOfStamina: false, sinceClimbJump: 0.51f)
+        );
+        // Stamina wins, as for the lunge: the jump gate ends by itself.
+        Assert.Equal(
+            DenyReason.NoStamina,
+            TraversalRefusal.Pull(1f, slideOnly: false, outOfStamina: true, sinceClimbJump: 0.3f)
+        );
+        Assert.Equal(
+            DenyReason.TooSteep,
+            TraversalRefusal.Pull(1f, slideOnly: true, outOfStamina: false, sinceClimbJump: 0.3f)
+        );
+    }
+
+    [Fact]
     public void Pull_UpWithStamina_IsNone() =>
         Assert.Equal(
             DenyReason.None,

@@ -292,12 +292,14 @@ internal static class VRTab
     /// <summary>The current page, its section header repeated when it starts mid-section, then the page buttons.</summary>
     private static List<Setting> OnePage(List<Setting> all)
     {
-        int pages = SettingsRows.PageCount(all.Count, PageRows);
-        if (pages == 1)
+        if (SettingsRows.PageCount(all.Count, PageRows) == 1)
             return all;
-        Page = SettingsRows.ClampPage(Page, all.Count, PageRows);
-        SettingsRows.PageSlice(all.Count, PageRows, Page, out int start, out int count);
-        var page = new List<Setting>(count + 3);
+        // Listed demos repeat their Expand row on pages that do not hold it: one row more than FallbackRows reserves.
+        int perPage = Guide.GuideRows.Expanded ? PageRows - 1 : PageRows;
+        int pages = SettingsRows.PageCount(all.Count, perPage);
+        Page = SettingsRows.ClampPage(Page, all.Count, perPage);
+        SettingsRows.PageSlice(all.Count, perPage, Page, out int start, out int count);
+        var page = new List<Setting>(count + 4);
         if (all[start] is not InfoRow { IsHeader: true })
             for (int i = start - 1; i >= 0; i--)
                 if (all[i] is InfoRow { IsHeader: true } header)

@@ -395,20 +395,29 @@ public static class PackPanelRules
     }
 
     /// <summary>A grip on a ground pack's Wear slice (#257, D3), checked before the pickup is sent: the back slot is
-    /// filled (<paramref name="backFull"/>), then climbing with a pack that cannot be pocketed
+    /// filled (<paramref name="backFull"/>, <see cref="DenyReason.BackTaken"/>), then climbing with a pack that cannot be pocketed
     /// (<paramref name="climbingNoPocket"/>), then the 0.25 s equip cooldown (<paramref name="cooling"/>). This is
     /// <c>BeginPickup</c>'s order (PhysicalInteraction.cs:1665-1668) and <see cref="Take"/>'s; vanilla
     /// <c>Item.Interact</c> checks the cooldown with the slot, before climbing, and refuses silently (Item.cs:580-588).</summary>
     public static DenyReason Wear(bool backFull, bool climbingNoPocket, bool cooling) =>
-        backFull ? DenyReason.PocketsFull
+        backFull ? DenyReason.BackTaken
         : climbingNoPocket ? DenyReason.NotWhileClimbing
         : cooling ? DenyReason.TooSoon
         : DenyReason.None;
 
     /// <summary>The jetpack's Fuel row takes any held item in a selected slot, as the wheel's Fuel slice does
-    /// (BackpackWheel.cs:203-216); the game works out how much.</summary>
-    public static DenyReason Fuel(bool hasItem, bool slotSelected) =>
-        hasItem && slotSelected ? DenyReason.None : DenyReason.CantHolster;
+    /// (BackpackWheel.cs:203-216); the game works out how much. Fueling empties the slot outside
+    /// <c>CharacterItems.DoSwitching</c>, so its switch gate (<paramref name="switchBlocked"/>) refuses first with
+    /// <paramref name="blockReason"/>, as in <see cref="Put"/>.</summary>
+    public static DenyReason Fuel(
+        bool hasItem,
+        bool slotSelected,
+        bool switchBlocked,
+        DenyReason blockReason
+    ) =>
+        switchBlocked ? blockReason
+        : hasItem && slotSelected ? DenyReason.None
+        : DenyReason.CantHolster;
 
     /// <summary>First empty pocket among the pack's first <paramref name="count"/> (its <c>slotCount</c>), or -1.</summary>
     public static int FreePocket(ReadOnlySpan<bool> filled, int count)

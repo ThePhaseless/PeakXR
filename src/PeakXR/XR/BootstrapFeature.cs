@@ -126,7 +126,7 @@ public sealed class BootstrapFeature : Feature
 
 /// <summary>
 /// Blocks the local character's input while the runtime has focus (dashboard open) or the headset is off.
-/// Target: <c>Character.CanDoInput()</c> (internal, bool), decomp Assembly-CSharp/Character.cs:1711;
+/// Target: <c>Character.CanDoInput()</c> (internal, bool), decomp Assembly-CSharp/Character.cs:1754;
 /// it gates <c>character.input.Sample(...)</c> at CharacterMovement.cs:198.
 /// </summary>
 [HarmonyPatch]

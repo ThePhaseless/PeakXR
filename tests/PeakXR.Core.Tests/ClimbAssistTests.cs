@@ -83,10 +83,26 @@ public class ClimbAssistTests
     [Fact]
     public void SlideSpeed_CountsDownwardSlideAndSlipperySurfaces()
     {
-        TestUtil.Near(3f, ClimbRules.SlideSpeed(-2f, false, 1f, 1.5f));
-        TestUtil.Near(6f, ClimbRules.SlideSpeed(0f, true, 0.5f, 2f));
-        TestUtil.Near(8f, ClimbRules.SlideSpeed(-2f, true, 0.5f, 2f));
+        // Only 0.4/1.4 of each requested step lands on a flat wall (F8, as ClimbInput.WallSpeed).
+        const float Landed = 0.4f / 1.4f;
+        TestUtil.Near(3f * Landed, ClimbRules.SlideSpeed(-2f, false, 1f, 1.5f));
+        TestUtil.Near(6f * Landed, ClimbRules.SlideSpeed(0f, true, 0.5f, 2f));
+        TestUtil.Near(8f * Landed, ClimbRules.SlideSpeed(-2f, true, 0.5f, 2f));
         TestUtil.Near(0f, ClimbRules.SlideSpeed(3f, false, 1f, 1f));
+        TestUtil.Near(ClimbInput.WallSpeed(4f, 1f) * 3f, ClimbRules.SlideSpeed(0f, true, 1f, 4f));
+    }
+
+    [Fact]
+    public void SlideSpeed_AddsTheSlippyPull()
+    {
+        // F8: CharacterClimbing.cs:329 pulls 0.5 x Clamp01(slippy) down, without the surface multiplier.
+        const float Landed = 0.4f / 1.4f;
+        TestUtil.Near(0.5f * 4f * Landed, ClimbRules.SlideSpeed(0f, false, 2f, 4f, slippy: 1f));
+        TestUtil.Near(0.5f * 4f * Landed, ClimbRules.SlideSpeed(0f, false, 2f, 4f, slippy: 3f));
+        TestUtil.Near(
+            (1f * 2f + 0.25f) * 4f * Landed,
+            ClimbRules.SlideSpeed(-1f, false, 2f, 4f, slippy: 0.5f)
+        );
     }
 
     [Theory]

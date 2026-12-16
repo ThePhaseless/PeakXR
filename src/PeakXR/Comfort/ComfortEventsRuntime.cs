@@ -512,6 +512,8 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
         RunFlowFeature.CutsceneViewHandled = false;
         pulses.Reset();
         launch.Cancel();
+        // The body moves on in flat play: the first VR frame after a runtime drop re-seeds its centre, no teleport.
+        tracked = null;
         VRFade.Clear(fadeOwner);
         VRFade.Clear(cutOwner);
     }

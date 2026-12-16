@@ -24,8 +24,12 @@ internal static class StatusOverlays
 
     /// <summary>Quads that carry an <see cref="EyeOnly"/> gate, so a frame needs no <c>GetComponent</c>. The gate also
     /// keeps the quad out of the GPU Resident Drawer, which takes a transform once a frame (GPUResidentDrawer.cs:458,
-    /// :583-586) and so would hold one pose for both eyes. Quads that died with their scene stay in here, a few a load.</summary>
+    /// :583-586) and so would hold one pose for both eyes. Quads that died with their scene leave at the next load
+    /// (<see cref="ForgetDead"/>).</summary>
     private static readonly HashSet<Transform> gated = new();
+
+    /// <summary>Drops the quads that died with the last scene; on each scene load.</summary>
+    public static void ForgetDead() => gated.RemoveWhere(static quad => quad == null);
 
     private static int placedFrame = -1;
 

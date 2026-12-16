@@ -232,8 +232,11 @@ internal sealed class GestureEmotes : MonoBehaviour
         Coach(false, poseRight, rightThumb.Dwell, rig.RightHand.position);
         if (Time.time < nextAt)
         {
-            // A dwell gesture fires once per hold: one buzz that the cooldown held it back, never silence.
-            if (thumbLeft || thumbRight)
+            // A dwell gesture fires once per hold and a wave once per three swings: one buzz that the cooldown held
+            // it back, never silence. On the hand that would have played (the wave first, as below).
+            if (wavedLeft || wavedRight)
+                Affordance.DenyAtHand(wavedLeft, DenyReason.TooSoon);
+            else if (thumbLeft || thumbRight)
                 Affordance.DenyAtHand(thumbLeft, DenyReason.TooSoon);
             return;
         }

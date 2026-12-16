@@ -51,11 +51,11 @@ public enum MicGlyph : byte
 public static class VoiceKeys
 {
     /// <summary>The game's <c>pushToTalkPressed</c> from the VR controls. <paramref name="button"/> keeps the raw key
-    /// meaning (Voice.PushToTalkButton).</summary>
+    /// meaning (Voice.PushToTalkButton), except that the palm over the mouth wins over it in Push To Talk.</summary>
     public static bool Key(MicMode mode, bool button, bool talk, bool mute) =>
         mode switch
         {
-            MicMode.PushToTalk => button || (talk && !mute),
+            MicMode.PushToTalk => (button || talk) && !mute,
             MicMode.PushToMute => button || mute,
             _ => button,
         };

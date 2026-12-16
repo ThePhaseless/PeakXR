@@ -117,7 +117,8 @@ namespace PeakXR.Core
             }
         }
 
-        /// <summary>Events the body feels: they also rumble when haptics are on, whatever the treatment.</summary>
+        /// <summary>Events the body feels: they also rumble when haptics are on, whatever the treatment (a shake
+        /// set to None stays still).</summary>
         public static bool IsPhysical(ComfortEvent e) =>
             e == ComfortEvent.Knockback
             || e == ComfortEvent.Launch
@@ -137,7 +138,8 @@ namespace PeakXR.Core
         {
             var r = new ComfortResponse();
             float k = Clamp01(intensity);
-            if (k <= 0f || treatment == ComfortTreatment.None)
+            // A shake's treatment is its rumble: None turns that off.
+            if (k <= 0f || (treatment == ComfortTreatment.None && e == ComfortEvent.Shake))
                 return r;
             float m = float.IsNaN(magnitude) ? 1f : Clamp01(magnitude);
             // A weak event still shows a little, so the cue never vanishes entirely.

@@ -316,6 +316,10 @@ public sealed class ActionMapper
     readonly AnalogButton[] _analog = new AnalogButton[4];
     readonly ButtonEdge[] _controls = new ButtonEdge[2 * ControlCount];
     readonly bool[] _reserved = new bool[2 * ControlCount];
+
+    // Controls down on the first update after a Reset, ignored until let go.
+    readonly bool[] _swallowed = new bool[2 * ControlCount];
+    bool _seed;
     readonly ButtonEdge[] _actions = new ButtonEdge[ActionCount];
     readonly bool[] _disabled = new bool[ActionCount];
     readonly bool[] _down = new bool[ActionCount];
@@ -349,6 +353,7 @@ public sealed class ActionMapper
     {
         UpdateControls(true, left, dt);
         UpdateControls(false, right, dt);
+        _seed = false;
 
         Array.Clear(_down, 0, _down.Length);
         foreach (var b in Bindings)
@@ -364,8 +369,11 @@ public sealed class ActionMapper
             _actions[a].Update(_down[a], dt);
     }
 
+    /// <summary>Drops all held state (the game stopped sampling). A control still down on the next
+    /// <see cref="Update"/> counts only after it is let go, as a flat key held across the gap gives no new press.</summary>
     public void Reset()
     {
+        _seed = true;
         foreach (var a in _analog)
             a.Reset();
         foreach (var c in _controls)
@@ -412,8 +420,15 @@ public sealed class ActionMapper
         return y >= FlickActivate && y > MathF.Abs(stick.X);
     }
 
-    void Set(bool left, VRControl control, bool down, float dt) =>
-        _controls[Index(left, control)].Update(down, dt);
+    void Set(bool left, VRControl control, bool down, float dt)
+    {
+        int i = Index(left, control);
+        if (_seed)
+            _swallowed[i] = down;
+        else if (!down)
+            _swallowed[i] = false;
+        _controls[i].Update(down && !_swallowed[i], dt);
+    }
 
     static int Index(bool left, VRControl control) => (left ? 0 : ControlCount) + (int)control;
 }

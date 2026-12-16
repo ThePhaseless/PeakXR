@@ -65,10 +65,11 @@ Climbing, items and the world:
 - You can pick up an item lying at a friend's feet or beside their arm. The grip used to answer "Nobody needs help".
 - You can light your own worn rocket pack whatever your height, and walking in the room no longer steers the burn. (#352, #300)
 - You can pull a thorn out of your own arm without your chest turning away from the hand. (#350)
+- On a wall, a belt slot no longer ticks under your free hand as if you could draw from it there; the grip takes the wall. (#398)
 - A piton pressed while you fall is refused with "Not now" at your hand, where it used to blame a wall or a belt slot. (#129)
 - The soul pillar takes your palms on the statue, at a height you can reach. (#348)
 - The hand holding the boarding card no longer covers START. (#360)
-- The glove that holds the open guidebook or passport no longer covers the end of the page. The page hangs a little further to the side, at the same size, and the glove keeps clear of it while your body turns. Turning a page no longer shrinks the guidebook's text. (#377)
+- The glove that holds the open guidebook or passport no longer covers the end of the page. The page hangs a little further to the side, at the same size, and the glove keeps clear of it while your body turns. Turning a page no longer shrinks the guidebook's text. Pulled in close to your face, the book stays in front of you. (#377, #394)
 - Belt slots, the stamina bar and the other displays at your hands no longer show through the boarding card, the open passport or the open guidebook you hold in front of them. (#371, #374, #375)
 - A grip just after the reach-out ring goes out no longer catches the friend. (#79)
 

@@ -32,8 +32,13 @@ internal sealed class SpatialRuntime : MonoBehaviour
     private readonly SpectateView spectate = new();
     private readonly StatusAlerts alerts = new();
     private readonly WristExtras wristExtras = new();
+
+    /// <summary>What a free hand would grab glows on its own switch-free path: the prompt's setting or a failed
+    /// prompt grab must not take away the only preview of the grip (#13).</summary>
+    private readonly GripGlow glow = new();
     private GUIManager gui;
     private bool ready,
+        wantGlow,
         wantTarget,
         wantLabels,
         wantBanners,
@@ -92,6 +97,7 @@ internal sealed class SpatialRuntime : MonoBehaviour
         var observingSelf = c != null && Character.observedCharacter == c;
         var spec = MainCameraMovement.specCharacter;
 
+        wantGlow = ready && VRSession.Active && c != null;
         wantTarget = ready && cfg.TargetPrompt.Value && c != null;
         wantLabels = ready && cfg.ButtonLabels.Value && observingSelf;
         wantBanners = ready && cfg.WorldBanners.Value;
@@ -111,6 +117,8 @@ internal sealed class SpatialRuntime : MonoBehaviour
         // Your own status bar stays on your wrist; only a friend's goes on their nameplate.
         SpectateView.ClaimsStatus = friend;
 
+        if (!wantGlow)
+            glow.Release();
         if (!wantTarget)
             target.Release();
         if (!wantLabels)
@@ -152,6 +160,8 @@ internal sealed class SpatialRuntime : MonoBehaviour
         var rig = VRRig.Instance;
         var hudRoot = (RectTransform)gui.hudCanvas.transform;
         var dt = Time.unscaledDeltaTime;
+        if (wantGlow)
+            glow.Tick();
         if (wantTarget)
             target.Tick(gui, hudRoot, rig);
         if (wantLabels)
@@ -191,6 +201,7 @@ internal sealed class SpatialRuntime : MonoBehaviour
 
     private void ReleaseAll()
     {
+        glow.Release();
         target.Release();
         labels.Release();
         banners.Release();

@@ -467,7 +467,7 @@ public static class GuideTable
             new GuideDemo(
                 GuideTopic.Grab,
                 "Grab and drop",
-                "Grip to pick up. The upper button on that hand drops it.",
+                "Grip to pick up. Your main hand's upper button drops it.",
                 3f,
                 null,
                 restLeft,
@@ -1736,10 +1736,19 @@ public static class GuideTable
             new GuideDemo(
                 GuideTopic.Hammer,
                 "Hammer a piton",
-                "Strike the piton with the hammer to set it.",
+                "Hold the trigger, strike the piton with the hammer.",
                 3f,
                 null,
-                T(K(0f, spike + V(0f, -0.05f, -0.05f), grip: 1f)),
+                // The spike cast runs only while use is held (SpikeHammer.BeforeUpdate).
+                T(
+                    K(
+                        0f,
+                        spike + V(0f, -0.05f, -0.05f),
+                        grip: 1f,
+                        trigger: 1f,
+                        button: GuideButton.Trigger
+                    )
+                ),
                 T(
                     K(0f, back, grip: 1f),
                     K(0.4f, hit, grip: 1f),

@@ -8,6 +8,8 @@ public class VoiceKeysTests
     [InlineData(MicMode.PushToTalk, true, false, false, true)]
     [InlineData(MicMode.PushToTalk, false, true, true, false)]
     [InlineData(MicMode.PushToTalk, false, false, false, false)]
+    [InlineData(MicMode.PushToTalk, true, false, true, false)]
+    [InlineData(MicMode.PushToTalk, true, true, true, false)]
     // Push To Mute: the key mutes, so only the palm (or the button) presses it; a walkie-talkie hand never mutes.
     [InlineData(MicMode.PushToMute, false, true, false, false)]
     [InlineData(MicMode.PushToMute, false, false, true, true)]

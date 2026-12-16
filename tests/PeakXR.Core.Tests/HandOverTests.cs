@@ -79,6 +79,16 @@ public class HandOverTests
     }
 
     [Fact]
+    public void NoDt_GivesNoGrace()
+    {
+        // F14: the doc says dt = 0 gives no grace; it latched Apply out of the zone for good.
+        var h = new HandOver();
+        h.Update(true, false, true);
+        Assert.Equal(HandOverState.Apply, h.Update(true, true, true));
+        Assert.NotEqual(HandOverState.Apply, h.Update(false, true, true));
+    }
+
+    [Fact]
     public void ApplyingHand_GivesUpAfterTheGrace()
     {
         var h = new HandOver();

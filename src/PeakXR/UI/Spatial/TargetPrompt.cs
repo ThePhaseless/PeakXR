@@ -27,7 +27,8 @@ namespace PeakXR.UI.Spatial;
 /// D10 (cue audit): in VR the game's own prompt text shows, as on a flat screen; a hand prompt that appears gives its
 /// hand a contact tick (lunge and struggle also a notice). The item or object name shows only with
 /// <c>UI.TargetNames</c> (or an item in colour-blind mode, <c>UI.ColorBlindNames</c>); without it a plain pickup shows
-/// no PICKUP text either, only the game's glow on what the hand would grab (<see cref="GripGlow"/>). A target that
+/// no PICKUP text either, only the game's glow on what the hand would grab (<see cref="GripGlow"/>, ticked by
+/// <see cref="SpatialRuntime"/> apart from this prompt, so <c>UI.TargetPrompt</c> off keeps it). A target that
 /// takes a held interaction gets the game's hold ring beside its prompt (<see cref="PoseHold"/>).
 /// P2-6: the label draws over smoke and particles, but when rock (<c>HelperFunctions.terrainMapMask</c>,
 /// A/HelperFunctions.cs:27) stands between the eye and it, short of the target's own surface
@@ -83,7 +84,6 @@ internal sealed class TargetPrompt
 
     /// <summary>The target's name (<c>interactName</c>), hidden in VR unless <c>UI.TargetNames</c>.</summary>
     private readonly List<CanvasRenderer> nameTexts = new();
-    private readonly GripGlow glow = new();
 
     /// <summary>Box-local right end of the primary prompt's text, where the hold ring goes.</summary>
     private Vector2 primaryEnd;
@@ -171,7 +171,6 @@ internal sealed class TargetPrompt
         occluded = false;
         box.SetAlpha(1f);
         SetAlpha(nameTexts, 1f);
-        glow.Release();
         primaryTexts.Clear();
         nameTexts.Clear();
         ClearGlyphs();
@@ -183,7 +182,6 @@ internal sealed class TargetPrompt
 
     public void Forget()
     {
-        glow.Release();
         primaryTexts.Clear();
         nameTexts.Clear();
         ClearGlyphs();
@@ -245,7 +243,6 @@ internal sealed class TargetPrompt
                 ? 0f
                 : 1f
         );
-        glow.Tick();
         PickCues(rig);
         Pose(rig);
         Occlusion(rig);

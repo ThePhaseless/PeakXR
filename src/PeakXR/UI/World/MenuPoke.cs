@@ -39,6 +39,12 @@ internal sealed class MenuPoke
 
     public static bool LastLeft { get; private set; }
 
+    /// <summary>The frame of the last poke click and the control it poked, set before the click runs: a press the
+    /// game refuses inside it (<c>MenuWait</c>) cues this hand and tints this control, not the laser's.</summary>
+    public static int ClickFrame { get; private set; } = -1;
+
+    public static Selectable ClickedControl { get; private set; }
+
     private sealed class Hand
     {
         public readonly PokeButton Poke = new();
@@ -189,7 +195,7 @@ internal sealed class MenuPoke
             // Where GraphicRaycaster sends the laser's click: an open dropdown's click-outside blocker closes the list.
             var coverClick = ExecuteEvents.GetEventHandler<IPointerClickHandler>(cover);
             if (coverClick != null)
-                Click(coverClick, null, left);
+                Click(coverClick, null, null, left);
             else if (coverVisible)
                 Affordance.DenyKept(
                     left,
@@ -214,12 +220,13 @@ internal sealed class MenuPoke
             Affordance.DenyKept(left, tip, DenyReason.CantUse, default, "Drag it with the laser");
             return;
         }
-        Click(click, click == target.gameObject ? target : null, left);
+        Click(click, click == target.gameObject ? target : null, target, left);
     }
 
     /// <summary>A vanilla pointer click on <paramref name="click"/>; <paramref name="control"/> is the poked control
-    /// when the click is its own, so an input field gets selected first and the VR keyboard opens as on a laser press.</summary>
-    private void Click(GameObject click, Selectable control, bool left)
+    /// when the click is its own, so an input field gets selected first and the VR keyboard opens as on a laser press.
+    /// <paramref name="poked"/> is the control the fingertip touched, null for a cover.</summary>
+    private void Click(GameObject click, Selectable control, Selectable poked, bool left)
     {
         var system = EventSystem.current;
         if (system == null)
@@ -233,11 +240,13 @@ internal sealed class MenuPoke
         data.button = PointerEventData.InputButton.Left;
         if (control is TMP_InputField)
             system.SetSelectedGameObject(control.gameObject, data);
+        LastLeft = left;
+        ClickedControl = poked;
+        ClickFrame = Time.frameCount;
         ExecuteEvents.Execute(click, data, ExecuteEvents.pointerClickHandler);
         UIHaptics.Play(left, HapticVocabulary.Thunk());
         Clicks++;
         LastClicked = click;
-        LastLeft = left;
         Plugin.Log.LogInfo(
             $"[ui.world] poke click on '{click.name}' ({(left ? "left" : "right")} hand)"
         );

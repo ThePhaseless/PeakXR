@@ -25,6 +25,9 @@ internal sealed class HeadsetMic
 
     public void Tick(bool enabled)
     {
+        // Voice.PreferHeadsetMic turned off mid-session: give the player's microphone back now, not at VR stop.
+        if (!enabled && Chosen != null)
+            Restore();
         if (done || !enabled || Time.unscaledTime < nextAt)
             return;
         nextAt = Time.unscaledTime + RetrySeconds;
@@ -52,8 +55,8 @@ internal sealed class HeadsetMic
             done = true;
     }
 
-    /// <summary>VR stopped: back to the microphone from before the switch, unless the player picked another since;
-    /// a restart picks again.</summary>
+    /// <summary>VR stopped or Voice.PreferHeadsetMic off: back to the microphone from before the switch, unless the
+    /// player picked another since; a restart picks again.</summary>
     public void Restore()
     {
         var setting = Chosen != null ? Setting() : null;
@@ -64,7 +67,7 @@ internal sealed class HeadsetMic
             var devices = Microphone.devices;
             if (string.IsNullOrEmpty(back.id) && devices.Length > 0)
                 back = new MicrophoneSetting.MicrophoneInfo { id = devices[0], name = devices[0] };
-            Plugin.Log.LogInfo($"[voice] microphone back to '{back.id}' (VR stopped)");
+            Plugin.Log.LogInfo($"[voice] microphone back to '{back.id}'");
             setting.Value = back;
         }
         Chosen = null;

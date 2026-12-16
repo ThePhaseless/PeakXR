@@ -170,8 +170,9 @@ public static class BookPose
     /// eyes, drawn <paramref name="scale"/> times its size (<see cref="OpenScale"/>), its outer edge
     /// <see cref="OpenEdgeGap"/> inside the hand bone, the hand <see cref="OpenEdgeDrop"/> of the half height below
     /// the centre: the centre lies toward the free hand and a little above the hand. Solved exactly, the hand on the
-    /// edge and the page square to the line of sight, then turned aside about the eye off the <paramref name="wrist"/>, wherever the drawn page is larger than its smallest
-    /// (<see cref="MinOpenScale"/>), from a hand at the waist to one above the eyes. Where the page is at its smallest
+    /// edge and the page square to the line of sight, wherever the drawn page is larger than its smallest
+    /// (<see cref="MinOpenScale"/>), from a hand at the waist to one above the eyes; then turned aside about the eye off
+    /// the <paramref name="wrist"/>, a hand that has left the edge counting as on it. Where the page is at its smallest
     /// the hand may leave the edge, the page staying <see cref="OpenNearest"/> out facing the eyes: a hand nearer the
     /// eyes than the smallest page needs (about 0.3 m), and a hand almost straight below the eyes, even 0.35 m or more
     /// away, whose level distance leaves no room for a wider page (<see cref="OpenScale"/>'s level limit). On the tray it is <see cref="Compute"/> with side 0, lifted at least half the height plus
@@ -255,9 +256,14 @@ public static class BookPose
         // The glove is far thicker than the gap and nearer the eye than the rim, so it hid the page's end. A wider gap
         // would shrink the page (OpenScale); turned further about the eye it keeps its size, the edge on the glove's
         // outline. A hand almost straight below the eyes counts as half its reach ahead, or the page would swing round.
+        // A hand that has left the edge (nearer than the smallest page needs) counts as on it, k ahead and w aside: a book
+        // pulled in to the chin swung 60-110 degrees aside, out of view. On the edge that is the hand's own level reach.
         if (wrist > 0f)
         {
-            float ahead = MathF.Max(new Vector2(a.X, a.Z).Length(), 0.5f * reach);
+            float ahead = MathF.Max(
+                MathF.Max(new Vector2(a.X, a.Z).Length(), 0.5f * reach),
+                MathF.Sqrt(k * k + w * w)
+            );
             turn = MathF.Max(
                 turn,
                 MathF.Atan2(halfSize.X * scale, k)

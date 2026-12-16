@@ -266,8 +266,10 @@ internal sealed class BodyInventory : IGripExtension
         {
             // Tick on entering a slot this free hand can draw from; the holding hand ticks only where a release would
             // stow (UpdateStow), so a refused slot or a fast pass stays quiet (#172, #271).
+            // A wall climb refuses a belt draw (ClaimPress), so that slot stays quiet: the grip catches the wall.
             var look = Look(c, near);
-            if (!holds && look is SlotLook.Filled or SlotLook.Full)
+            bool climbRefuses = c.data.isClimbing && slots[near].GameSlot != PackSlot;
+            if (!holds && !climbRefuses && look is SlotLook.Filled or SlotLook.Full)
                 Haptics.Play(hand == 0, HapticVocabulary.Tick);
         }
         // Only a hand that reached in, or closes its grip, holds the chest: the slots step back for a look down and

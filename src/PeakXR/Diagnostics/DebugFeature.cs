@@ -59,8 +59,18 @@ public sealed class DebugFeature : Feature
             || Array.IndexOf(args, Sandbox.SelfTestFeature.LaunchFlag) >= 0
         )
         {
-            PingProbe.Begin();
-            Patch(typeof(PingProbe.Receive));
+            // An opt-in probe must not take the bug report down when the game renames its target.
+            try
+            {
+                Patch(typeof(PingProbe.Receive));
+                PingProbe.Begin();
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning(
+                    $"[debug] ping probe skipped: {e.GetBaseException().Message}"
+                );
+            }
         }
         DebugLog.SetVerbose(Mode.Value);
         Mode.SettingChanged += (_, _) =>

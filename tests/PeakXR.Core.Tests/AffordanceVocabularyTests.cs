@@ -83,7 +83,8 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.InTheWay + 1, DenyReason.Coach);
         Assert.Equal(DenyReason.Coach + 1, DenyReason.PocketFull);
         Assert.Equal(DenyReason.PocketFull + 1, DenyReason.OutOfSight);
-        Assert.Equal(DenyReason.OutOfSight + 1, DenyReason.Count);
+        Assert.Equal(DenyReason.OutOfSight + 1, DenyReason.BackTaken);
+        Assert.Equal(DenyReason.BackTaken + 1, DenyReason.Count);
     }
 
     [Fact]

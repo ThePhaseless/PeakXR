@@ -52,7 +52,10 @@ internal sealed partial class SelfTestRunner
         );
 
         // The feed hand out in front, clear of the face, where the feed rides on it rather than parked low in view.
-        bool left = cfg.Feed.Value == FeedPlacement.LeftHand;
+        var feedAt = cfg.Feed.Value;
+        bool left =
+            feedAt == FeedPlacement.LeftHand
+            || (feedAt == FeedPlacement.OffHand && VRInput.OffHandLeft);
         var rig = VRRig.Instance;
         HeadFrame(out var head, out var forward, out var right);
         SetHand(

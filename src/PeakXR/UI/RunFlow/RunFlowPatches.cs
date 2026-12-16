@@ -304,6 +304,8 @@ internal static class EyeBlinkPatch
             return true;
         try
         {
+            // Skipped, the eye would stay shut: a VR stop mid-run would replay the eyelid in flat (L68-69).
+            __instance.eyeOpenValue = 1f;
             var f = feature(__instance);
             if (f != null && f.isActive)
             {

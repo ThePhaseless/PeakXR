@@ -11,8 +11,8 @@ using UnityEngine;
 namespace PeakXR.UI.Menu;
 
 /// <summary>
-/// Menu presses the game ignores while it connects or loads get the wait cue at the laser hand, with the pressed
-/// control turned red, instead of nothing.
+/// Menu presses the game ignores while it connects or loads get the wait cue at the pressing hand, with the pressed
+/// control turned red, instead of nothing. A fingertip poke this frame wins over the laser's last press.
 /// </summary>
 internal static class MenuWait
 {
@@ -20,15 +20,17 @@ internal static class MenuWait
     {
         if (!VRSession.Active)
             return;
-        var control = LaserPointer.PressedControl;
+        bool poked = MenuPoke.ClickFrame == Time.frameCount;
+        bool left = poked ? MenuPoke.LastLeft : LaserPointer.PressLeft;
+        var control = poked ? MenuPoke.ClickedControl : LaserPointer.PressedControl;
         var rig = VRRig.Instance;
-        var hand = rig != null ? rig.Hand(LaserPointer.PressLeft) : null;
+        var hand = rig != null ? rig.Hand(left) : null;
         var at =
             control != null ? control.transform.position
             : hand != null ? hand.position
             : Vector3.zero;
         Affordance.Deny(
-            LaserPointer.PressLeft,
+            left,
             at,
             DenyReason.NotNow,
             default,

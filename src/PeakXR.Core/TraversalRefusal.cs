@@ -49,15 +49,23 @@ public static class TraversalRefusal
 
     /// <summary>
     /// An upward arm pull the game drops (CharacterClimbing.cs:312-325): a slide-only surface slides the climber down,
-    /// and with no stamina the up input is ignored. Downward pulls always work.
+    /// and with no stamina, or within 0.5 s of a climb jump (:316), the climb input is ignored. Stamina wins, since
+    /// the jump gate ends by itself. Downward pulls get no cue, though the same gate drops them.
     /// </summary>
-    public static DenyReason Pull(float wantedStickY, bool slideOnly, bool outOfStamina)
+    public static DenyReason Pull(
+        float wantedStickY,
+        bool slideOnly,
+        bool outOfStamina,
+        float sinceClimbJump = float.PositiveInfinity
+    )
     {
         if (wantedStickY < PullThreshold)
             return DenyReason.None;
         if (slideOnly)
             return DenyReason.TooSteep;
-        return outOfStamina ? DenyReason.NoStamina : DenyReason.None;
+        if (outOfStamina)
+            return DenyReason.NoStamina;
+        return sinceClimbJump > 0.5f ? DenyReason.None : DenyReason.TooSoon;
     }
 
     /// <summary>

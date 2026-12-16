@@ -63,6 +63,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
     {
         WorldCanvases.OnSceneLoaded();
         WorldCanvases.Scan(includeInactive: true);
+        StatusOverlays.ForgetDead();
     }
 
     private void LateUpdate()

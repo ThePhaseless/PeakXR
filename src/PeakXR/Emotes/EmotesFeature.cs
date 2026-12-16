@@ -60,6 +60,7 @@ public sealed class EmotesFeature : Feature
                 + "or hold a fist out in front with the thumb up for a thumbs-up. "
                 + "They are the game's own emotes, so every player sees them, modded or not."
         );
+        PlayEmote.Emoting = GameMember.Field<CharacterAnimations, bool>("emoting");
         Patch(typeof(PlayEmote));
         GestureEmotes.Resolve();
         // Gestures are the VR player's: a flat launch never creates them (#260).
@@ -70,7 +71,9 @@ public sealed class EmotesFeature : Feature
     }
 
     /// <summary>CharacterAnimations.RPCA_PlayRemove(string, bool) (CharacterAnimations.cs:417, private RPC): the
-    /// emote starts on every client. PlayDead only ragdolls (:419) and needs no arm handling.</summary>
+    /// emote starts on every client. PlayDead only ragdolls (:419) and needs no arm handling. The backflip flips only
+    /// when not already emoting, not falling and fully conscious (:425-428); the prefix reads that before the original
+    /// sets <c>emoting</c> (:432).</summary>
     [HarmonyPatch]
     internal static class PlayEmote
     {
@@ -84,12 +87,27 @@ public sealed class EmotesFeature : Feature
                 new[] { typeof(string), typeof(bool) }
             );
 
-        private static void Postfix(CharacterAnimations __instance, string emoteName)
+        /// <summary>CharacterAnimations.emoting (CharacterAnimations.cs:117, private).</summary>
+        internal static AccessTools.FieldRef<CharacterAnimations, bool> Emoting;
+
+        /// <summary>Whether the game will start its BackflipRoutine for this call (CharacterAnimations.cs:425).</summary>
+        private static void Prefix(
+            CharacterAnimations __instance,
+            string emoteName,
+            out bool __state
+        )
         {
-            // Runs on a peer's RPC, for flat clients too: a throw would reach Photon's RPC dispatch.
+            __state = false;
             try
             {
-                Apply(__instance, emoteName);
+                if (emoteName != BackFlip)
+                    return;
+                var c = __instance.GetComponent<Character>();
+                __state =
+                    c != null
+                    && !Emoting(__instance)
+                    && c.data.fallSeconds <= 0f
+                    && c.data.fullyConscious;
             }
             catch (System.Exception e)
             {
@@ -97,7 +115,20 @@ public sealed class EmotesFeature : Feature
             }
         }
 
-        private static void Apply(CharacterAnimations __instance, string emoteName)
+        private static void Postfix(CharacterAnimations __instance, string emoteName, bool __state)
+        {
+            // Runs on a peer's RPC, for flat clients too: a throw would reach Photon's RPC dispatch.
+            try
+            {
+                Apply(__instance, emoteName, __state);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<EmotesFeature>(e);
+            }
+        }
+
+        private static void Apply(CharacterAnimations __instance, string emoteName, bool flips)
         {
             if (emoteName == PlayDead)
                 return;
@@ -112,8 +143,10 @@ public sealed class EmotesFeature : Feature
                     emoteName,
                     FullBody.Value
                 );
+            // Only a flip that happens: a backflip picked mid-emote plays with no flip, and the fade blacked out the
+            // view for nothing.
             bool fade =
-                emoteName == BackFlip
+                flips
                 && FadeBackflip.Value
                 && VRSession.Active
                 && character == Character.localCharacter;

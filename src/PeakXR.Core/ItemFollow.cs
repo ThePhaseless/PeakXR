@@ -617,6 +617,17 @@ public static class ItemFollow
         return len > HeldBackPress ? hand + d * (HeldBackPress / len) : target;
     }
 
+    /// <summary>Velocity a free item keeps after <see cref="SnapGap"/> put it on its place. A target that moved more than
+    /// SnapGap in this tick jumped (a snap turn, a recentre, a peer's pose jump): kept as velocity, it would fly the item
+    /// the whole jump past its place for a step, so it is dropped. A hand's own motion stays, at the chase's limit.</summary>
+    public static Vector3 SnapVelocity(Vector3 handVelocity, float dt)
+    {
+        if ((handVelocity * dt).LengthSquared() > SnapGap * SnapGap)
+            return Vector3.Zero;
+        float speed = handVelocity.Length();
+        return speed > MaxSpeed ? handVelocity * (MaxSpeed / speed) : handVelocity;
+    }
+
     public static Vector3 Velocity(Vector3 position, Vector3 target, Vector3 handVelocity, float dt)
     {
         var v = handVelocity + (target - position) * Gain(dt);

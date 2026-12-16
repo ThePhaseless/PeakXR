@@ -80,6 +80,10 @@ internal static class FireGestures
 
     private static Campfire cookFire;
     private static IInteractible touchTarget;
+
+    // The contact tick played for touchTarget: only once the flame is at it, not when an unlit campfire 1.5 m off
+    // becomes the target.
+    private static bool touchContacted;
     private static IInteractible refusedTouch;
     private static Campfire farFire;
 
@@ -256,13 +260,17 @@ internal static class FireGestures
         }
         var flame = flamePoint != null ? flamePoint.position : HeldItemPoints.Tip(item);
         var target = FindLightable(c, flame, out float distance, out var refused);
-        RefuseTouch(c, flame, refused);
+        RefuseTouch(flame, refused);
         if (!ReferenceEquals(target, touchTarget))
         {
             Touch.Reset();
             touchTarget = target;
-            if (target != null)
-                Affordance.Contact(ItemGestures.HoldLeft);
+            touchContacted = false;
+        }
+        if (target != null && !touchContacted && distance <= TouchExit)
+        {
+            touchContacted = true;
+            Affordance.Contact(ItemGestures.HoldLeft);
         }
         if (target is Campfire near && distance > TouchEnter && distance <= LightHintRange)
             Affordance.Hover(
@@ -298,9 +306,10 @@ internal static class FireGestures
 
     /// <summary>
     /// A flame touched to a fuse or ghost fire that no longer takes one (WS-W17): lit or burning (UsedUp), or a
-    /// rocket pack someone holds (Occupied, RocketFuse.cs:134-139). Refused once per touch.
+    /// ground rocket pack someone holds (Occupied, RocketFuse.cs:134-139). A worn pack refuses only lit or flying
+    /// (RocketFuse.cs:140-145): UsedUp. Refused once per touch.
     /// </summary>
-    private static void RefuseTouch(Character c, Vector3 flame, IInteractible refused)
+    private static void RefuseTouch(Vector3 flame, IInteractible refused)
     {
         if (ReferenceEquals(refused, refusedTouch))
             return;
@@ -308,9 +317,12 @@ internal static class FireGestures
         if (refused == null)
             return;
         var reason =
-            refused is GhostFire || refused.IsInteractible(c)
-                ? DenyReason.UsedUp
-                : DenyReason.Occupied;
+            refused is RocketFuse fuse
+            && fuse.rocketPack != null
+            && fuse.rocketPack.backpack != null
+            && fuse.rocketPack.backpack.itemState == ItemState.Held
+                ? DenyReason.Occupied
+                : DenyReason.UsedUp;
         Affordance.Deny(ItemGestures.HoldLeft, flame, reason);
     }
 
