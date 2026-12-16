@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace PeakXR.Core.Tests;
 
 public class FriendJudgeTests
@@ -205,5 +207,37 @@ public class FriendJudgeTests
         Assert.False(
             string.IsNullOrEmpty(FriendJudge.Judge("feed", Fed, out var pass) is true ? pass : null)
         );
+    }
+
+    /// <summary>The runner's dummy steps (<c>DummyStep("dummy.&lt;id&gt;", ...)</c>, listed in SelfTestIds.Known by
+    /// KnownIds_MatchTheRunnerSource), less the setup check dummy.spawn, which has no two-client twin.</summary>
+    static string[] DummyIds() =>
+        SelfTestIds
+            .Known.Where(id =>
+                id.StartsWith(MpSteps.DummyPrefix, StringComparison.Ordinal) && id != "dummy.spawn"
+            )
+            .ToArray();
+
+    [Fact]
+    public void DummySteps_AreTheTwoClientStepsTheyMirror()
+    {
+        var ids = DummyIds();
+        Assert.Equal(22, ids.Length);
+        foreach (var id in ids)
+            Assert.Contains(MpSteps.MpId(id), MpSteps.All);
+    }
+
+    [Fact]
+    public void DummySteps_HaveAFriendClause_ExceptTheTwoWithout()
+    {
+        foreach (var id in DummyIds())
+        {
+            var mpId = MpSteps.MpId(id);
+            bool? verdict = FriendJudge.Judge(mpId, default, out _);
+            if (mpId is "walk-to-host" or "reach-look")
+                Assert.Null(verdict);
+            else
+                Assert.True(verdict != null, id + " has no friend-side clause");
+        }
     }
 }

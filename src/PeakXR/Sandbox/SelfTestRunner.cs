@@ -36,8 +36,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 {
     const int RowSize = 8;
 
-    // A hung run's backstop, past a full VR run (~683 steps, 110-115 min on the rig on 2026-11-28).
-    const float ScriptMinutes = 150f;
+    // A hung run's backstop, past a full VR run (about 128 min on 2026-12-02, plus about 9 min of the dummy block,
+    // whose step budgets sum to about 32 min when its steps time out).
+    const float ScriptMinutes = 170f;
     const float HoldMinutes = 20f;
 
     // One name fragment per category to give to the hand and use: food, tools, rope, lights, launchers.
