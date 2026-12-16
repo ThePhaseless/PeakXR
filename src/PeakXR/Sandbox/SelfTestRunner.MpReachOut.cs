@@ -738,11 +738,22 @@ internal sealed partial class SelfTestRunner
                 yield return HostTo(ledgeHang, optional: false);
                 if (AskFailed)
                     yield break;
-                // The dummy falls as soon as its warp ends, and Ask answers for it the frame the warp is over: a wait here
-                // dropped it 2 m to the foot of the face, 4.2 m under A, past the game's 4 m reach (OutOfReach).
-                if (!DummyFriend.Active)
+                // The game's warp lets the body fall for its last 0.5 s (Character.cs:1991-2012) and Ask waits that out: off
+                // the Wings.001 face the dummy dropped 0.9 m under its hang point and hung 4.1-4.2 m under A, past the
+                // game's 4 m reach (dummy runs). The dummy grabs the face the moment the warp has carried it there.
+                if (DummyFriend.Active)
+                    yield return WaitFor(
+                        () => Vector3.Distance(host.Center, ledgeHang) < 0.25f,
+                        2f
+                    );
+                else
                     yield return Wait(0.3f + 0.3f * go);
-                yield return Ask(MpRequest.StartClimb, refusalSkips: go == 1, optional: go == 0);
+                yield return Ask(
+                    MpRequest.StartClimb,
+                    refusalSkips: go == 1,
+                    optional: go == 0,
+                    afterWarp: !DummyFriend.Active
+                );
                 if (!AskFailed)
                     break;
             }

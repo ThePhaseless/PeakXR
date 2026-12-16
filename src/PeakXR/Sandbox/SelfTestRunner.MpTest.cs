@@ -3495,18 +3495,17 @@ internal sealed partial class SelfTestRunner
             var goal = mouth + Flat(mouth - rig.Head.position) * past + Vector3.down * under;
             return rig.Origin.InverseTransformPoint(goal - grip.World(rig, Script(left)));
         }
-        // Back to A's own chest, up in front of A's own face, then out to the mouth's front: carried up from the walk-in's
-        // low carry, the food caught under the host's hip, leg or arm and stayed 0.3-0.7 m under the mouth (dummy runs),
-        // and every two-client round skipped here.
+        // In at A's chest, up on A's side of the host's head, then to the mouth's front: carried up from the walk-in's low
+        // carry, the food caught under the host's hip, leg or arm and stayed 0.3-0.7 m under the mouth (dummy runs), and
+        // every two-client round skipped here. The points hang off the mouth, not A's eye: A stands 0.4-0.6 m from it, and
+        // points ahead of the eye met the host's chest.
         var mouthAt = HostPart(host, BodypartType.Head);
-        var toHost = Flat(mouthAt - rig.Head.position);
+        var toA = Flat(rig.Head.position - mouthAt);
         var path = new[]
         {
-            rig.Head.position + toHost * OwnFaceAhead + Vector3.down * FetchFrontChest,
-            rig.Head.position
-                + toHost * OwnFaceAhead
-                + Vector3.down * (rig.Head.position.y - mouthAt.y + under),
-            mouthAt - toHost * FetchFrontNear + Vector3.down * under,
+            mouthAt + toA * FetchFrontClear + Vector3.down * FetchFrontChest,
+            mouthAt + toA * FetchFrontClear + Vector3.down * under,
+            mouthAt + toA * FetchFrontNear + Vector3.down * under,
         };
         foreach (var point in path)
             yield return Sampled(
@@ -3590,12 +3589,16 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m) before the host's mouth, on A's side, feed-fetch-front brings the food before it goes past.</summary>
     const float FetchFrontNear = 0.25f;
 
-    /// <summary>How far (m, level) in front of A's own eyes feed-fetch-front and feed-side raise the food before carrying it
-    /// in, clear of the host's body.</summary>
+    /// <summary>How far (m, level) in front of A's own eyes feed-side raises the food before carrying it in, clear of the
+    /// host's body.</summary>
     const float OwnFaceAhead = 0.3f;
 
-    /// <summary>How far (m) under A's eyes feed-fetch-front first pulls the food in, at A's chest.</summary>
-    const float FetchFrontChest = 0.5f;
+    /// <summary>How far (m, level) from the host's mouth on A's side feed-fetch-front raises the food: clear of their
+    /// chest.</summary>
+    const float FetchFrontClear = 0.5f;
+
+    /// <summary>How far (m) under the host's mouth feed-fetch-front first brings the food in.</summary>
+    const float FetchFrontChest = 0.4f;
 
     const float FetchFrontMostPast = 0.9f;
 
@@ -4037,7 +4040,9 @@ internal sealed partial class SelfTestRunner
                     MpFeedHold
                 );
             float speed = HandScript.BandSpeed(steer, MpBandLow, MpBandHigh);
-            if (kept && steer > MpBandLow + 0.01f)
+            // Kept off by their body: on in until the keep counts at the spot. Held back at the band's near end the place
+            // stopped at 0.30-0.32 m with the item kept 0.45 m off, and nothing was refused (1.10 dummy runs, Torso/Head).
+            if (kept)
                 speed = 0.15f;
             SetHand(
                 left,
@@ -5476,7 +5481,8 @@ internal sealed partial class SelfTestRunner
     /// a refusal, unless <paramref name="refusalSkips"/> says the refusal is the map's (no ground there): then the
     /// step SKIPs. With <paramref name="optional"/> none of that touches the verdict; it only logs. Callers test
     /// <see cref="AskFailed"/>. A non-zero <paramref name="dir"/> goes with the request as a level direction
-    /// (spawn-item's side of A), and <paramref name="item"/> as the prefab to spawn (spawn-item).
+    /// (spawn-item's side of A), and <paramref name="item"/> as the prefab to spawn (spawn-item). With
+    /// <paramref name="afterWarp"/> false the dummy answers without waiting for its warp's end.
     /// </summary>
     IEnumerator Ask(
         string what,
@@ -5485,7 +5491,8 @@ internal sealed partial class SelfTestRunner
         string item = null,
         Vector3? from = null,
         bool refusalSkips = false,
-        bool optional = false
+        bool optional = false,
+        bool afterWarp = true
     )
     {
         askResult = AskResult.Ok;
@@ -5495,7 +5502,11 @@ internal sealed partial class SelfTestRunner
             // B answers after its own warp ends; so does the dummy. An unregistered player body's warp waits up to 30
             // frames for a registration that never comes before it moves (Character.cs:1920-1928), and a start-climb
             // asked meanwhile finds no face; a second warp then restarts it (:1905-1909). 3 s covers 30 frames at 10 fps.
-            yield return WaitFor(() => DummyFriend.Body == null || !DummyFriend.Body.warping, 3f);
+            if (afterWarp)
+                yield return WaitFor(
+                    () => DummyFriend.Body == null || !DummyFriend.Body.warping,
+                    3f
+                );
             string said = "the dummy is gone";
             bool ok;
             // Outside a step (HostWake) a throw would end the run: answered as refused, as the observer does.
@@ -7504,7 +7515,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.321b-mp-drop-on-friend (#382): A gets a <see cref="MpPlainItem"/>, stands <see cref="MpFootStand"/> m from the
-    /// host's right foot, stoops and lets it go <see cref="MpFootDropHeight"/> m over the foot's front. For 2 s after, the host must not be moved (at most
+    /// host's lower foot, stoops and lets it go <see cref="MpFootDropHeight"/> m over the foot's front. For 2 s after, the host must not be moved (at most
     /// <see cref="MpFootPush"/> on A's copy of them, which mp-check backs with B's own fall flag) and A's own ground must
     /// never read as moving (<see cref="LocomotionInput.SlideOrGround"/>, which lets go of A's view hold). SKIP when the
     /// item landed more than 0.4 m from that foot.
@@ -7546,7 +7557,12 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
         bool left = LocalHold.ItemInLeftHand;
-        Vector3 Foot() => HostPart(host, BodypartType.Foot_R);
+        // The foot on the ground: the dummy can stand with its right leg raised forward, that foot 1 m up (ds6 runs).
+        var footPart =
+            HostPart(host, BodypartType.Foot_L).y < HostPart(host, BodypartType.Foot_R).y
+                ? BodypartType.Foot_L
+                : BodypartType.Foot_R;
+        Vector3 Foot() => HostPart(host, footPart);
         // The foot ahead of A's toes, not under A's own body: standing at the bodies' meeting distance the hand stopped
         // at its reach and the Compass fell 0.56 m short (b66 c2b), and a squat there let it go into A's own foot.
         var stand = Foot() + Flat(c.Center - Foot()) * MpFootStand;
@@ -7558,7 +7574,8 @@ internal sealed partial class SelfTestRunner
         // something down. Let go at A's standing reach, 0.8-1.1 m over the foot, the Compass bounced 0.46-0.72 m off it;
         // steered on the item itself, the loop chased an item the host's hip or shoulder held back and drove the controller
         // 1.5-2.3 m out (dummy runs).
-        Vector3 Over() => Foot() + Flat(c.Center - Foot()) * MpFootLead + Vector3.up * MpFootDropHeight;
+        Vector3 Over() =>
+            Foot() + Flat(c.Center - Foot()) * MpFootLead + Vector3.up * MpFootDropHeight;
         var grip = HeldGrip.Of(rig, Script(left), held);
         yield return ReachDown(left, () => Over() - grip.World(rig, Script(left)), 0.6f);
         yield return Wait(0.4f);
@@ -7566,7 +7583,11 @@ internal sealed partial class SelfTestRunner
         if (off > MpFootAim)
         {
             yield return StandUp(left);
-            SetupSkip(F($"the item hung {off:0.00} m from its drop point over the host's foot (limit {MpFootAim:0.00})"));
+            SetupSkip(
+                F(
+                    $"the item hung {off:0.00} m from its drop point over the host's foot (limit {MpFootAim:0.00})"
+                )
+            );
             yield break;
         }
         var foot = Foot();
@@ -7593,7 +7614,7 @@ internal sealed partial class SelfTestRunner
         if (dropped != null)
             Extra("landing", dropped.Center());
         string seen = F(
-            $"{itemName} let go {aimed:0.00} m (level) from the host's right foot, {over.y - foot.y:0.00} m over it, landed {gap:0.00} m from it, A's middle {standOff:0.00} m from the foot; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
+            $"{itemName} let go {aimed:0.00} m (level) from the host's {(footPart == BodypartType.Foot_L ? "left" : "right")} foot, {over.y - foot.y:0.00} m over it, landed {gap:0.00} m from it, A's middle {standOff:0.00} m from the foot; the host moved {pushed:0.00} m in the 2 s after, A's ground read as moving on {let} frames"
         );
         if (pushed > MpFootPush)
             Fail(F($"the item on their foot moved the host (limit {MpFootPush:0.00} m): {seen}"));
