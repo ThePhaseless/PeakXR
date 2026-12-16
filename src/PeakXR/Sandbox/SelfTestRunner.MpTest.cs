@@ -7061,14 +7061,11 @@ internal sealed partial class SelfTestRunner
             );
     }
 
-    /// <summary>How far (m, level) off the lying body's torso-hip line A walks to in <see cref="BesideBody"/>.</summary>
-    const float BesideBodyOff = 0.6f;
-
     /// <summary>How near (m, level) the eye may stand to the lying body's torso or hip in <see cref="BesideBody"/>.</summary>
     const float BesideBodyClear = 0.3f;
 
     /// <summary>A lying body stretches out from its centre, and walking at its middle runs into the body itself (MP run 23:
-    /// the steps in stalled and the hip lay 0.77 m out). Stands beside it instead: <see cref="BesideBodyOff"/> off the torso-hip line on A's
+    /// the steps in stalled and the hip lay 0.77 m out). Stands beside it instead: 0.4 m off the torso-hip line on A's
     /// side, facing the body, so a squat reaches both. Up to three tries, each bounded; <paramref name="steps"/> gets how
     /// many were taken.</summary>
     IEnumerator BesideBody(Character host, Action<int> steps)
@@ -7100,9 +7097,7 @@ internal sealed partial class SelfTestRunner
                     : Flat(c.Center - mid);
             if (Vector3.Dot(side, c.Center - mid) < 0f)
                 side = -side;
-            // 0.6 m off the line, not 0.4: walking to 0.4 m A stopped 0.3 m short against the body's limbs and pushed the
-            // body 0.2 m away (dummy run at 1.10); the eye, 0.25 m ahead of A's centre once facing it, ends about 0.35 m off.
-            var spot = mid + side * BesideBodyOff;
+            var spot = mid + side * 0.4f;
             taken++;
             // A straight walk: the spot is within a step or two, and a 3 m detour round the body (MpWalkAround) carried A
             // away from it, at 2.3 m/s three times over, and left the eye 0.7-0.8 m off (dummy run at 1.10).
