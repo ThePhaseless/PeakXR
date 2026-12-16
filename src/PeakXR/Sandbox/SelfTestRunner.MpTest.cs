@@ -7385,8 +7385,17 @@ internal sealed partial class SelfTestRunner
             if (AskFailed)
                 yield break;
             yield return WaitStanceQuiet();
+            // A warp leaves the eye 0.5-0.75 m off where it aimed (rig run: the view settles back over the body), while a
+            // short walk carries the view with the body: the rest is walked on the open ground.
+            float off = FlatDistance(VRRig.Instance.Head.position, standAt);
+            if (off > 0.1f)
+            {
+                var walkTo = c.Center + Flat(standAt - VRRig.Instance.Head.position);
+                yield return MpWalkBounded(() => walkTo, 0.06f, 3f);
+                yield return WaitStanceQuiet();
+            }
             warps += F(
-                $"{(warps.Length > 0 ? ", " : "")}{FlatDistance(VRRig.Instance.Head.position, standAt):0.00}"
+                $"{(warps.Length > 0 ? ", " : "")}{off:0.00} then {FlatDistance(VRRig.Instance.Head.position, standAt):0.00}"
             );
         }
         float spotOverGround = Physics.Raycast(
@@ -7400,7 +7409,7 @@ internal sealed partial class SelfTestRunner
             ? PackSide().y - underSpot.point.y
             : float.NaN;
         where += F(
-            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level (stand ring {standRing:0.00}, the eye off the stand after each warp {(warps.Length > 0 ? warps : "none")} m), the spot {spotOverGround:0.00} m over the ground"
+            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level (stand ring {standRing:0.00}, the eye off the stand after each warp, then its walk, {(warps.Length > 0 ? warps : "none")} m), the spot {spotOverGround:0.00} m over the ground"
         );
         // The right hand goes on the trunk part nearest the spot, so both hands share one stoop (rig run: the body part
         // nearest the eye lay 1.21 m out once the stoop had moved the eye).
