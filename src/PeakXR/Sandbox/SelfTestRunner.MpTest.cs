@@ -6477,6 +6477,16 @@ internal sealed partial class SelfTestRunner
 
     const float KickDownMid = 69f;
 
+    /// <summary>A moved on the lip so its centre stands over <paramref name="centre"/>, by a warp (<see cref="MpWarp"/>)
+    /// as LedgeSpot put it there: a walk turned A about its eyes, 0.25 m ahead of its centre, so a 0.4 m step back moved
+    /// the centre 0.9 m (dummy run at 1.10), and a short step forward overshot to 0.5 m.</summary>
+    IEnumerator KickStandAt(Character c, Vector3 centre) =>
+        MpWarp(
+            c,
+            CentreOver(c, new Vector3(centre.x, ledgeStand.y + 0.1f, centre.z)),
+            "the look-down's stand on the lip"
+        );
+
     /// <summary>How far out (m, level) a friend <paramref name="under"/> m below lies at <see cref="KickDownMid"/>.</summary>
     static float KickLevelFor(float under) => under / Mathf.Tan(KickDownMid * Mathf.Deg2Rad);
 
@@ -6775,9 +6785,9 @@ internal sealed partial class SelfTestRunner
             room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
             // Toward the band's middle, bounded by the edge; the look's own correction below takes up the drift.
             want = Mathf.Clamp(LevelOf(under) - KickLevelFor(-under.y), 0f, Mathf.Max(0f, room));
-            var edge = c.Center + dir * want;
-            // 3 s: the walk turns to face the friend first (WalkTo), and 2 s cut a 0.2 m step off at 0.09 m.
-            yield return MpWalkBounded(() => edge, 0.05f, 3f);
+            yield return KickStandAt(c, c.Center + dir * want);
+            if (!stepOk || stepSkip != null)
+                yield break;
         }
         under = host.Center - c.Center;
         Note(
@@ -6833,8 +6843,9 @@ internal sealed partial class SelfTestRunner
             if (Mathf.Abs(move) < 0.05f)
                 break;
             ReleaseHead();
-            var dest = c.Center + way * move;
-            yield return MpWalkBounded(() => dest, 0.05f, 3f);
+            yield return KickStandAt(c, c.Center + way * move);
+            if (!stepOk || stepSkip != null)
+                yield break;
             Face(HostPart(host, BodypartType.Torso));
             yield return Wait(0.3f);
         }
