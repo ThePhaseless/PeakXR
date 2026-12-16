@@ -126,22 +126,22 @@ public class WitnessSightTests
     [Fact]
     public void TheColumn_IsMpChecksLine()
     {
-        Assert.Equal(-0.082f, WitnessSight.ColumnOff(C1sEye, Ball(C1sHead), C1sTorso, 0f), 3);
+        Assert.Equal(-0.082f, WitnessSight.ColumnOff(C1sEye, Ball(C1sHead), C1sTorso), 3);
         // Straight ahead, the point level with the line halfway there: 0.38 m plus 0.266 m for half the way.
         var face = new Vector3(0f, 0f, 2f);
         Assert.Equal(
             0.6f - 0.38f - 0.133f,
-            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 1f), 0f),
+            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 1f)),
             3
         );
         // Every point beyond the face, or within the tenth of the way next to the camera, is outside the check.
         Assert.Equal(
             float.PositiveInfinity,
-            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 2.1f), 0f)
+            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 2.1f))
         );
         Assert.Equal(
             float.PositiveInfinity,
-            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 0.1f), 0f)
+            WitnessSight.ColumnOff(Vector3.Zero, face, new Vector3(0.6f, -0.3f, 0.1f))
         );
     }
 
@@ -150,7 +150,7 @@ public class WitnessSightTests
         Assert.True(WitnessSight.ColumnCovers(C1sEye, C1sHead, C1sTorso));
 
     [Theory]
-    [InlineData(0.6f, true)] // mp-check passes it by 0.09 m, less than the friend's copy can stand off
+    [InlineData(0.6f, true)] // mp-check passes it by 0.09 m, less than the friend's copy often stands off
     [InlineData(1f, false)]
     public void ACopyGapFromTheLimit_IsNotClear(float beside, bool covers) =>
         Assert.Equal(
@@ -165,8 +165,8 @@ public class WitnessSightTests
     [Fact]
     public void BesideThatFriend_SomeHeadingIsClear()
     {
-        // The camera's places about A's torso in the c1s picture, 0.25 m up: the three headings away from the friend stay
-        // free at both distances; the two beside them fall within the copy gap of mp-check's limit.
+        // The camera's places about A's torso in the c1s picture, 0.25 m up: the four headings away from the friend stay free
+        // at both distances, and one more from afar; from 1.6 m it stands within the copy gap of mp-check's limit.
         var torso = new Vector3(16.405f, 2.959f, -373.007f);
         int clear = 0;
         for (int h = 0; h < 8; h++)
@@ -177,7 +177,7 @@ public class WitnessSightTests
                 if (!WitnessSight.ColumnCovers(eye, C1sHead, C1sTorso))
                     clear++;
             }
-        Assert.Equal(6, clear);
+        Assert.Equal(9, clear);
     }
 
     [Fact]
