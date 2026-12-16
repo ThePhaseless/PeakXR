@@ -7328,7 +7328,7 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no spot on the body behind the last look near the pack: " + where);
             yield break;
         }
-        // Its own stand, not carry's BesideBody: within a stoop of the spot and clear of the body. Up to three tries, from
+        // Its own stand, not carry's BesideBody: within a stoop of the spot and clear of the body. Up to five tries, from
         // the live spot: the body can still slide after its fall or when A brushes it (rig runs: the spot moved 0.6 m).
         // The squat in world metres: the rig's tracking-to-world factor from the standing eye, then a full squat
         // (MaxStoop) and a player's reach (MaxHandFromEye), with a 5% margin for the shove a squat beside a body gives.
@@ -7340,9 +7340,10 @@ internal sealed partial class SelfTestRunner
         float squatEye = (VRInput.HeadPosition.y - MaxStoop) * perTracking;
         float squatReach = MaxHandFromEye * 0.95f * perTracking;
         float standRing = MpCarryPackStands[0];
+        string warps = "";
         for (
             int i = 0;
-            i < 3
+            i < 5
                 && Mathf.Abs(FlatDistance(VRRig.Instance.Head.position, PackSide()) - standRing)
                     > 0.15f;
             i++
@@ -7384,6 +7385,9 @@ internal sealed partial class SelfTestRunner
             if (AskFailed)
                 yield break;
             yield return WaitStanceQuiet();
+            warps += F(
+                $"{(warps.Length > 0 ? ", " : "")}{FlatDistance(VRRig.Instance.Head.position, standAt):0.00}"
+            );
         }
         float spotOverGround = Physics.Raycast(
             PackSide() + Vector3.up * 1.5f,
@@ -7396,7 +7400,7 @@ internal sealed partial class SelfTestRunner
             ? PackSide().y - underSpot.point.y
             : float.NaN;
         where += F(
-            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level (stand ring {standRing:0.00}), the spot {spotOverGround:0.00} m over the ground"
+            $"; the eye {FlatDistance(VRRig.Instance.Head.position, PackSide()):0.00} m from the spot on the level (stand ring {standRing:0.00}, the eye off the stand after each warp {(warps.Length > 0 ? warps : "none")} m), the spot {spotOverGround:0.00} m over the ground"
         );
         // The right hand goes on the trunk part nearest the spot, so both hands share one stoop (rig run: the body part
         // nearest the eye lay 1.21 m out once the stoop had moved the eye).
