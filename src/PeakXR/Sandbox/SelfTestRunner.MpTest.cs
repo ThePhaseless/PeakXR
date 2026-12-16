@@ -6460,6 +6460,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The step (m) the friend lies at the foot of for the look down at a friend lying below: deep enough that
     /// their centre is past the cone under A's level look, shallow enough to stay within the kick's 2.5 m.</summary>
+    // 1, not 1.25: at 0.97 no lip within 60 m was 1.25-1.5 m deep with a level floor at its foot (dummy run).
     const float KickStepMin = 1f;
 
     const float KickStepMax = 1.5f;
@@ -6467,22 +6468,49 @@ internal sealed partial class SelfTestRunner
     /// <summary>How much nearer the face (m) than the lip's hang point the friend lies at its foot.</summary>
     const float KickStepIn = 0.12f;
 
+    /// <summary>The band (deg under the level, A's centre to the friend's) the look-down stands in: past the 55 deg
+    /// cone and its margin, and inside the shove's 50-70 deg of the palms pushed down (<see cref="KickLowPush"/>) with
+    /// the head's 80 deg pitch.</summary>
+    const float KickDownLow = 63f;
+
+    const float KickDownHigh = 76f;
+
+    const float KickDownMid = 69f;
+
+    /// <summary>A moved on the lip so its centre stands over <paramref name="centre"/>, by a warp (<see cref="MpWarp"/>)
+    /// as LedgeSpot put it there: a walk turned A about its eyes, 0.25 m ahead of its centre, so a 0.4 m step back moved
+    /// the centre 0.9 m (dummy run at 1.10), and a short step forward overshot to 0.5 m.</summary>
+    IEnumerator KickStandAt(Character c, Vector3 centre) =>
+        MpWarp(
+            c,
+            CentreOver(c, new Vector3(centre.x, ledgeStand.y + 0.1f, centre.z)),
+            "the look-down's stand on the lip"
+        );
+
+    /// <summary>How far out (m, level) a friend <paramref name="under"/> m below lies at <see cref="KickDownMid"/>.</summary>
+    static float KickLevelFor(float under) => under / Mathf.Tan(KickDownMid * Mathf.Deg2Rad);
+
+    /// <summary>How far (m) under the lip's top the ground must lie to count as past its edge.</summary>
+    const float KickEdgeDrop = 0.6f;
+
     /// <summary>How far (m, level) the friend laid at the look-down step's foot may settle from it before it is laid
     /// again.</summary>
     const float KickFootRoll = 0.5f;
 
+    /// <summary>How far (m) the look-down looks for its lip when none is within <see cref="LedgeRadius"/>.</summary>
+    const float KickFarRadius = 120f;
+
     /// <summary>How far (m) the level floor at the look-down step's foot reaches out from it.</summary>
     const float KickFloorOut = 1f;
-
-    /// <summary>How much further (m) than the cone needs A steps toward the lip's edge, for a friend that still settles.</summary>
-    const float KickEdgeSpare = 0.3f;
 
     /// <summary>How near (m, level) A's centre comes to the lip's top edge when it steps toward the friend lying below:
     /// its body's half width and a margin, so A stays on top.</summary>
     const float KickEdgeKeep = 0.35f;
 
     /// <summary>How far (m, level) along <paramref name="dir"/> from <paramref name="from"/> the ground stays within
-    /// 0.3 m of <paramref name="top"/>, probed every 5 cm up to 2 m: the lip's top edge.</summary>
+    /// <see cref="KickEdgeDrop"/> of <paramref name="top"/>, probed every 5 cm up to 2 m: the lip's top edge. A lip's top
+    /// can dip or rise a few tenths of a metre; a 0.3 m bound read a dip 0.5 m ahead as the edge, and 0.13 m later the
+    /// same probe found the edge 0.65 m on (dummy run at 0.97).</summary>
     static float EdgeAhead(Vector3 from, Vector3 dir, float top)
     {
         for (float s = 0f; s < 2f; s += 0.05f)
@@ -6490,14 +6518,14 @@ internal sealed partial class SelfTestRunner
             var at = new Vector3(from.x, top, from.z) + dir * s;
             if (
                 !Physics.Raycast(
-                    at + Vector3.up * 0.5f,
+                    at + Vector3.up,
                     Vector3.down,
                     out var hit,
-                    1f,
+                    1f + KickEdgeDrop,
                     HelperFunctions.terrainMapMask,
                     QueryTriggerInteraction.Ignore
                 )
-                || hit.point.y < top - 0.3f
+                || hit.point.y < top - KickEdgeDrop
             )
                 return s;
         }
@@ -6696,7 +6724,22 @@ internal sealed partial class SelfTestRunner
         warpHome = c.Center;
         // A level floor 1 m out at its foot: on the 1.1 m crate lid the 0.97 runs found, a friend laid at the foot rolled
         // on to 1.2-4.7 m out and up to 2.8 m down (dummy runs).
-        yield return LedgeSpot(c, KickStepMin, KickStepMax, KickFloorOut);
+        // Farther, then without the level floor, before a skip: the nearest such lip by the beach spawn was a luggage
+        // lid, and the full run's luggage steps (vr.24, vr.82, vr.82b) had opened it, leaving none within 60 m.
+        float floorOut = KickFloorOut,
+            radius = LedgeRadius;
+        yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
+        if (!ledgeFound)
+        {
+            radius = KickFarRadius;
+            yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
+        }
+        if (!ledgeFound)
+        {
+            floorOut = 0f;
+            radius = LedgeRadius;
+        }
+        yield return LedgeSpot(c, KickStepMin, KickStepMax, floorOut, radius);
         if (!stepOk || stepSkip != null)
             yield break;
         // Against the face, not the hang point's 0.3 m off it: from there the level look was 58 deg off a friend 1.74 m
@@ -6750,17 +6793,24 @@ internal sealed partial class SelfTestRunner
         float levelWant =
             -under.y / Mathf.Tan((grabbing.kickAngle + KickConeMargin + 2f) * Mathf.Deg2Rad);
         var dir = Flat(under);
-        if (-under.y > 0f && LevelOf(under) > levelWant)
+        // Taken whenever the friend lies below, not only past the cone: a friend on the cone's own edge (0.86 m out,
+        // 0.86 m wanted) got no step, and the turn to face them moved A's centre so the level look read 59 deg.
+        float room = 0f,
+            want = 0f;
+        var before = c.Center;
+        if (-under.y > 0f)
         {
-            float room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
-            var edge =
-                c.Center + dir * Mathf.Clamp(LevelOf(under) - levelWant + KickEdgeSpare, 0f, room);
-            yield return MpWalkBounded(() => edge, 0.05f, 2f);
+            room = EdgeAhead(c.Center, dir, ledgeStand.y) - KickEdgeKeep;
+            // Toward the band's middle, bounded by the edge; the look's own correction below takes up the drift.
+            want = Mathf.Clamp(LevelOf(under) - KickLevelFor(-under.y), 0f, Mathf.Max(0f, room));
+            yield return KickStandAt(c, c.Center + dir * want);
+            if (!stepOk || stepSkip != null)
+                yield break;
         }
         under = host.Center - c.Center;
         Note(
             F(
-                $"A {EdgeAhead(c.Center, dir, ledgeStand.y):0.00} m from the lip's edge, the friend {LevelOf(under):0.00} m out and {-under.y:0.00} m under (wanted within {levelWant:0.00} m out)"
+                $"edge step {want:0.00} m of {room:0.00} m room, moved {FlatDistance(before, c.Center):0.00} m; A {EdgeAhead(c.Center, dir, ledgeStand.y):0.00} m from the lip's edge, the friend {LevelOf(under):0.00} m out and {-under.y:0.00} m under (wanted within {levelWant:0.00} m out)"
             )
         );
         Face(HostPart(host, BodypartType.Torso));
@@ -6775,20 +6825,48 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        var to = host.Center - c.Center;
-        float down = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
+        float down = 0f;
         var eye = VRInput.HeadPosition;
         var level = LevelNow();
-        yield return PitchHead(eye, level, 0f, down, 0.4f);
-        yield return ShoveReady();
-        yield return WaitFor(
-            () =>
-            {
-                KickGeometry(c, host, out float p, out _, out _);
-                return p < grabbing.kickAngle - KickConeMargin;
-            },
-            1f
-        );
+        // Pitched, then measured and stepped once toward the band if it moved out: turning to face the friend and
+        // pitching the head moved A's centre 0.28 m, so a friend at 63 deg read 57 at the look (1.10), and walking to
+        // the edge put another 78-95 deg under A, past the shove's 50-70 deg (no kick).
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var to = host.Center - c.Center;
+            down = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
+            eye = VRInput.HeadPosition;
+            level = LevelNow();
+            yield return PitchHead(eye, level, 0f, down, 0.4f);
+            yield return ShoveReady();
+            yield return WaitFor(
+                () =>
+                {
+                    KickGeometry(c, host, out float p, out _, out _);
+                    return p < grabbing.kickAngle - KickConeMargin;
+                },
+                1f
+            );
+            to = host.Center - c.Center;
+            float now = Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg;
+            if (pass > 0 || (now >= KickDownLow && now <= KickDownHigh))
+                break;
+            float move = LevelOf(to) - KickLevelFor(-to.y);
+            var way = Flat(to);
+            if (move > 0f)
+                move = Mathf.Min(
+                    move,
+                    Mathf.Max(0f, EdgeAhead(c.Center, way, ledgeStand.y) - KickEdgeKeep)
+                );
+            if (Mathf.Abs(move) < 0.05f)
+                break;
+            ReleaseHead();
+            yield return KickStandAt(c, c.Center + way * move);
+            if (!stepOk || stepSkip != null)
+                yield break;
+            Face(HostPart(host, BodypartType.Torso));
+            yield return Wait(0.3f);
+        }
         KickGeometry(c, host, out float pitched, out float flat, out float distance);
         string geo = F($"head {down:0} deg down; {KickGeometryNote(c, host)}");
         if (
@@ -7021,9 +7099,17 @@ internal sealed partial class SelfTestRunner
                 side = -side;
             var spot = mid + side * 0.4f;
             taken++;
-            yield return MpWalkAround(() => spot, 0.15f, 4f, 1);
+            // A straight walk: the spot is within a step or two, and a 3 m detour round the body (MpWalkAround) carried A
+            // away from it, at 2.3 m/s three times over, and left the eye 0.7-0.8 m off (dummy run at 1.10).
+            var from = c.Center;
+            yield return MpWalkBounded(() => spot, 0.15f, 4f);
             Face(mid);
             yield return Wait(0.3f);
+            Plugin.Log.LogInfo(
+                F(
+                    $"[mptest] beside the body, try {taken}: spot {FlatDistance(from, spot):0.00} m off, ended {FlatDistance(c.Center, spot):0.00} m from it; eye {FlatDistance(VRRig.Instance.Head.position, torso):0.00} m from the torso, {FlatDistance(VRRig.Instance.Head.position, hip):0.00} m from the hip"
+                )
+            );
         }
         steps(taken);
     }
