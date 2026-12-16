@@ -6497,6 +6497,9 @@ internal sealed partial class SelfTestRunner
     /// again.</summary>
     const float KickFootRoll = 0.5f;
 
+    /// <summary>How far (m) the look-down looks for its lip when none is within <see cref="LedgeRadius"/>.</summary>
+    const float KickFarRadius = 120f;
+
     /// <summary>How far (m) the level floor at the look-down step's foot reaches out from it.</summary>
     const float KickFloorOut = 1f;
 
@@ -6721,7 +6724,22 @@ internal sealed partial class SelfTestRunner
         warpHome = c.Center;
         // A level floor 1 m out at its foot: on the 1.1 m crate lid the 0.97 runs found, a friend laid at the foot rolled
         // on to 1.2-4.7 m out and up to 2.8 m down (dummy runs).
-        yield return LedgeSpot(c, KickStepMin, KickStepMax, KickFloorOut);
+        // Farther, then without the level floor, before a skip: the nearest such lip by the beach spawn was a luggage
+        // lid, and the full run's luggage steps (vr.24, vr.82, vr.82b) had opened it, leaving none within 60 m.
+        float floorOut = KickFloorOut,
+            radius = LedgeRadius;
+        yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
+        if (!ledgeFound)
+        {
+            radius = KickFarRadius;
+            yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
+        }
+        if (!ledgeFound)
+        {
+            floorOut = 0f;
+            radius = LedgeRadius;
+        }
+        yield return LedgeSpot(c, KickStepMin, KickStepMax, floorOut, radius);
         if (!stepOk || stepSkip != null)
             yield break;
         // Against the face, not the hang point's 0.3 m off it: from there the level look was 58 deg off a friend 1.74 m

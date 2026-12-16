@@ -804,15 +804,16 @@ internal sealed partial class SelfTestRunner
         Character c,
         float minDrop = LedgeDropMin,
         float maxDrop = LedgeDropMax,
-        float floorOut = 0f
+        float floorOut = 0f,
+        float radius = LedgeRadius
     )
     {
-        yield return FindLedge(c, minDrop, maxDrop, floorOut);
+        yield return FindLedge(c, minDrop, maxDrop, floorOut, radius);
         if (!ledgeFound)
         {
             SetupSkip(
                 F(
-                    $"no lip over a {minDrop:0.0}-{maxDrop:0.0} m steep drop within {LedgeRadius:0} m (1 m grid)"
+                    $"no lip over a {minDrop:0.0}-{maxDrop:0.0} m steep drop within {radius:0} m (1 m grid)"
                 )
             );
             yield break;
@@ -1038,7 +1039,8 @@ internal sealed partial class SelfTestRunner
         Character c,
         float minDrop = LedgeDropMin,
         float maxDrop = LedgeDropMax,
-        float floorOut = 0f
+        float floorOut = 0f,
+        float radius = LedgeRadius
     )
     {
         ledgeFound = false;
@@ -1047,12 +1049,12 @@ internal sealed partial class SelfTestRunner
         var home = c.Center;
         int mask = HelperFunctions.terrainMapMask;
         float best = float.MaxValue;
-        for (float x = -LedgeRadius; x <= LedgeRadius; x += 1f)
+        for (float x = -radius; x <= radius; x += 1f)
         {
-            for (float z = -LedgeRadius; z <= LedgeRadius; z += 1f)
+            for (float z = -radius; z <= radius; z += 1f)
             {
                 float sq = x * x + z * z;
-                if (sq > LedgeRadius * LedgeRadius || sq >= best)
+                if (sq > radius * radius || sq >= best)
                     continue;
                 if (
                     !Physics.Raycast(
