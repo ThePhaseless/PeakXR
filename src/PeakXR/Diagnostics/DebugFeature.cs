@@ -72,12 +72,6 @@ public sealed class DebugFeature : Feature
                 );
             }
         }
-        // LAB ONLY (#404 F4): remove with RestartCentreProbe.
-        if (Array.IndexOf(args, Sandbox.SelfTestFeature.LaunchFlag) >= 0)
-        {
-            Patch(typeof(RestartCentreProbe.RagdollStep));
-            RestartCentreProbe.Install();
-        }
         DebugLog.SetVerbose(Mode.Value);
         Mode.SettingChanged += (_, _) =>
         {

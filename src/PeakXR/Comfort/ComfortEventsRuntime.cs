@@ -418,15 +418,7 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
         // flight also moves the body far: allow twice what its speed covers.
         float jump = Mathf.Max(TeleportDistance, v.magnitude * dt * 2f);
         if ((center - lastCenter).sqrMagnitude > jump * jump && !c.warping)
-        {
-            // LAB ONLY (#404 F4): remove with RestartCentreProbe.
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"[lab] teleport raise: centre {center:F2} last {lastCenter:F2} jump {jump:0.00} frame {Time.frameCount}"
-                )
-            );
             Raise(ComfortEvent.Teleport, 1f);
-        }
         lastCenter = center;
 
         // A scripted look (frog tongue, rescue hook, scoutmaster, grabs) took the body's heading.
