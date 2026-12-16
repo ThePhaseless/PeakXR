@@ -598,7 +598,8 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => !c.warping && c.data.isGrounded, 3f);
         // Still warping, the first VR frame would skip the jump test (ComfortEventsRuntime.Poll) and prove nothing.
         bool settled = !c.warping && c.data.isGrounded;
-        float moved = Vector3.Distance(Flat(c.Center), Flat(from));
+        // Level metres: Flat gives a unit direction, so the distance of two Flats read 0.0 m for a 7 m move (rel runs).
+        float moved = FlatDistance(c.Center, from);
         bool pulse = false;
         void Watch() =>
             pulse |= VRFade.Holder.Contains(

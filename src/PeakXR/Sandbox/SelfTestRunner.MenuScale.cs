@@ -10,6 +10,10 @@ namespace PeakXR.Sandbox;
 
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>How much open space (m) vr.222b faces before opening the menu: past its 4.2 world units and the panel's
+    /// half width.</summary>
+    const float MenuFarClear = 5f;
+
     /// <summary>
     /// vr.222b (#410): at <c>Camera.WorldScale</c> 0.6 Manual and <c>UI.MenuDistance</c> 2.5 the pause menu opens
     /// 2.5 real m = 4.2 world units from the head, past the old fixed 4 m re-spawn radius, so PlaceMenu re-spawned it
@@ -54,6 +58,19 @@ internal sealed partial class SelfTestRunner
                 Fail(F($"setup: rig scale {rig.Scale:0.000}, not {want:0.000} (world scale 0.6)"));
                 yield break;
             }
+            // Toward open ground: a wall ahead pulls the menu in (run on the beach at 1.10: 3.09 world units at wall scale
+            // 0.74), short of the old radius the step needs it past.
+            if (!ClearHeading(c, rig, out float turn, out string obstacle, MenuFarClear))
+            {
+                Fail(
+                    F(
+                        $"setup: no {MenuFarClear:0} m of open space in any heading for the menu: {obstacle}"
+                    )
+                );
+                yield break;
+            }
+            rig.RotateYaw(turn);
+            yield return Wait(0.5f);
             c.input.pauseWasPressed = true;
             gui.UpdatePaused();
             yield return Until(() => GUIManager.InPauseMenu, 5f, "pause menu did not open");

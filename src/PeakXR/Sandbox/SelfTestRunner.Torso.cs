@@ -462,8 +462,9 @@ internal sealed partial class SelfTestRunner
         TorsoHome(rig);
         StartCoroutine(WatchTorso(watch));
         // vr.45b leaves the hips up to the twist limit off the chest. A short stick push is not standing, so both
-        // headings catch up to the look: the hips-sensitive cases start untwisted.
-        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > 3f)
+        // headings catch up to the look: the hips-sensitive cases start untwisted. Any twist: glance 100 drags the chest
+        // 25 deg, the twist limit itself, so the 2.6 deg vr.501 left stepped the feet 4 times (rel runs).
+        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > TorsoStartTwist)
         {
             Plugin.Log.LogInfo(
                 F(
@@ -479,7 +480,7 @@ internal sealed partial class SelfTestRunner
         yield return StanceJudges.Baseline();
         var fails = new List<string>();
         var notes = new List<string>();
-        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > 3f)
+        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > TorsoStartTwist)
             notes.Add(
                 F(
                     $"vr.45c: twist {AvatarPatches.BodyFacing.Twist:0.0} deg at the baseline, the hips-sensitive cases start twisted"
@@ -942,6 +943,10 @@ internal sealed partial class SelfTestRunner
     /// 0.039 m at 1.10 (the player's neck sits nearer the eyes in the world there, so the chest's lever is longer);
     /// every centimetre the body stands off the head takes about another from the cap (#318: 0.048-0.058 m).</summary>
     const float ChestSwingMost = 0.045f;
+
+    /// <summary>The twist (deg) vr.45c clears before its hips-sensitive cases: near none, since glance 100 already takes
+    /// the chest to the twist limit.</summary>
+    const float TorsoStartTwist = 0.1f;
 
     /// <summary>How far the drawn chest's neck stands off the hips' one now (world, level).</summary>
     static Vector3 ChestOffHips() => RigDriver.ChestFromView - RigDriver.BodyFromView;
