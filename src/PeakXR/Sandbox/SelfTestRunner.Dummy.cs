@@ -212,6 +212,8 @@ internal sealed partial class SelfTestRunner
         yield return WarpHome();
         yield return DummyStep("dummy.carry", 90f, MpCarry);
         yield return HostWake();
+        yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
+        yield return HostWake();
         yield return DummyStep("dummy.feed-dagger-dwell", 120f, FeedDaggerDwell);
         yield return HostWake();
         yield return DummyStep("dummy.pal-jump", 90f, PalJump);

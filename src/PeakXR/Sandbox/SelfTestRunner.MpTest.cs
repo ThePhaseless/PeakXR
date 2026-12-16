@@ -6958,7 +6958,9 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpCarryPack()
     {
         var c = Character.localCharacter;
-        yield return HostWearsPack();
+        // The dummy shares A's Player (DummyFriend), so A's worn pack is the one on its back (SocialHands.WearsPack).
+        bool dummy = DummyFriend.Active;
+        yield return dummy ? MpWearOwnPack() : HostWearsPack();
         if (!stepOk || stepSkip != null)
             yield break;
         var host = Host();
@@ -7007,6 +7009,12 @@ internal sealed partial class SelfTestRunner
             return ahead >= -0.03f ? spot - look * (ahead + 0.03f) : spot;
         }
         var at = PackSide();
+        var vt = visuals.transform;
+        Plugin.Log.LogInfo(
+            F(
+                $"[mptest] carry-pack: pack {vt.position} (parent {(vt.parent != null ? vt.parent.name : "none")}, local {vt.localPosition}), view {visuals.view.transform.position}, host centre {host.Center}, torso {HostPart(host, BodypartType.Torso)}, hip {HostPart(host, BodypartType.Hip)}, head {HostPart(host, BodypartType.Head)}, nearest part to the pack {NearestPartTo(host, vt.position)}, look {host.data.lookDirection_Flat}"
+            )
+        );
         float toPack = Vector3.Distance(at, visuals.transform.position);
         float toTorso = Vector3.Distance(at, HostPart(host, BodypartType.Torso));
         string where = F(
@@ -7089,7 +7097,10 @@ internal sealed partial class SelfTestRunner
         }
         if (!stepOk)
             yield break;
-        if (!SocialHands.WearsPack(host))
+        // On the dummy the lift drops A's pack, which is also the dummy's (RPCA_StartCarry, CharacterCarrying.cs:59-67).
+        if (dummy)
+            stepNote = "lifted the passed-out dummy with a hand at the pack on its back; " + seen;
+        else if (!SocialHands.WearsPack(host))
             Fail("the host lost its pack to the lift: " + seen);
         else
             stepNote = "lifted the passed-out pack wearer with a hand at their pack; " + seen;

@@ -61,6 +61,7 @@ public static class SelfTestIds
         "climb",
         "drop",
         "dummy.carry",
+        "dummy.carry-pack",
         "dummy.feed",
         "dummy.feed-bag-aside",
         "dummy.feed-dagger-dwell",
