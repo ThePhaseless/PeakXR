@@ -24,6 +24,31 @@ public class HoldGateTests
         Assert.Equal("outside", HoldGate.Why(i));
     }
 
+    [Theory]
+    // #378: a hard landing reads as a shove and shuts the gate for about 3 s, then the hold's 1 s cooldown follows; the
+    // arms on a wall pushed the unheld body 0.06-0.11 m off. Their push is answered there, and only there.
+    [InlineData("shove", "gate", true)]
+    [InlineData("outside", "gate", true)]
+    [InlineData(null, "cooldown", true)]
+    // The hold answers it itself while it holds, and arms it from idle on the next step.
+    [InlineData(null, null, false)]
+    [InlineData(null, "no lean", false)]
+    // In the air the landing stays the game's own; a walk, a carry or water are not this window.
+    [InlineData("airborne", "gate", false)]
+    [InlineData(HoldGate.MoveInputReason, "gate", false)]
+    [InlineData("carried", "gate", false)]
+    [InlineData("water", "gate", false)]
+    public void TheArmsWallPush_IsAnsweredOnlyWhileTheGateIsShutOrCoolingDown(
+        string gateWhy,
+        string holdWhy,
+        bool answered
+    )
+    {
+        var arms = new System.Numerics.Vector2(0f, -3f);
+        var counter = HoldGate.ArmsCounter(gateWhy, holdWhy, arms);
+        Assert.Equal(answered ? -arms : System.Numerics.Vector2.Zero, counter);
+    }
+
     static HoldInputs Calm() =>
         new()
         {
