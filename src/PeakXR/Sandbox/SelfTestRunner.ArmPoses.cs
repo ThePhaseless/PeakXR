@@ -500,6 +500,9 @@ internal sealed partial class SelfTestRunner
                 ReleaseHead();
             armLeanHead = false;
             armLean = 0f;
+            // The other steps that sweep (WristSkin, ArmDiag) keep the eye's frame.
+            armCentred = false;
+            armAside = Vector3.zero;
         }
         notes.Add(
             F(
