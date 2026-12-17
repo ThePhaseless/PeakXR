@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.Inventory;
+using PeakXR.UI.Common;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -19,12 +20,6 @@ internal sealed partial class SelfTestRunner
     /// <summary>The page's outermost share left out: the card's rounded rim is see-through in its last 1 %.</summary>
     const float FaceRim = 0.02f;
 
-    /// <summary>Pixels round a sample, each way, that the page must cover too. Below render scale 1 the picture is drawn
-    /// smaller and stretched, so a pixel at the edge of a hole in the page, such as the gap between the guidebook's pages
-    /// at its rings, takes some colour from what shows through the hole: at 0.7 a belt slot behind the gap tinted 8 to 11
-    /// samples on the rings' edges, each within 2 pixels of the gap (#371).</summary>
-    const int FaceSolid = 2;
-
     /// <summary>Why <see cref="PageFace"/> is red, or null, and what it read.</summary>
     string faceWhy;
     string faceNote = "";
@@ -32,7 +27,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The page at <paramref name="corners"/> drawn from each eye with our UI and without it, in one frame: a sample of
     /// its face that changes has UI over it. A third render, without the page, leaves out the samples where a glove hides
-    /// the page anyway: the UI on that glove is in its place. The UI is everything that sorts over the world (the belt slots, rings,
+    /// the page anyway: the UI on that glove is in its place. Two more, with a black and then a white plate behind the
+    /// page, leave out the samples the page does not fill (<see cref="FaceSeen"/>). The UI is everything that sorts over the world (the belt slots, rings,
     /// labels and wrist display are meshes and canvases at <see cref="DrawOrder.HandUi"/>), less the page itself
     /// (<paramref name="page"/>) and the laser and comfort overlays over <see cref="DrawOrder.Keyboard"/>. Sets
     /// <see cref="faceWhy"/> and <see cref="faceNote"/>, naming what lies there.
@@ -58,6 +54,8 @@ internal sealed partial class SelfTestRunner
         probe.cullingMask = cam.cullingMask;
         probe.nearClipPlane = cam.nearClipPlane;
         var texture = new RenderTexture(FaceProbeSize, FaceProbeSize, 24);
+        var plate = UIMaterials.Create(Color.black, drawOnTop: true, renderQueue: 3000);
+        var behind = PlateBehindPage(probe, plate);
         probe.targetTexture = texture;
         var all = new RectInt(0, 0, FaceProbeSize, FaceProbeSize);
         try
@@ -90,6 +88,14 @@ internal sealed partial class SelfTestRunner
                     Enable(one, false);
                 probe.Render();
                 var bare = ReadRect(texture, all);
+                behind.enabled = true;
+                plate.color = Color.black;
+                probe.Render();
+                var onBlack = ReadRect(texture, all);
+                plate.color = Color.white;
+                probe.Render();
+                var onWhite = ReadRect(texture, all);
+                behind.enabled = false;
                 foreach (var one in paper)
                     Enable(one, false);
                 probe.Render();
@@ -98,7 +104,7 @@ internal sealed partial class SelfTestRunner
                     Enable(one, true);
                 foreach (var one in ui)
                     Enable(one, true);
-                var face = FaceSeen(probe, at, bare, gone);
+                var face = FaceSeen(probe, at, bare, gone, onBlack, onWhite);
                 least = Mathf.Min(least, face.Count);
                 noise = Mathf.Max(noise, FaceChanged(face, first, shown, out _));
                 int changed = FaceChanged(face, shown, bare, out _);
@@ -136,9 +142,27 @@ internal sealed partial class SelfTestRunner
             foreach (var one in paper)
                 Enable(one, true);
             Destroy(go);
+            Destroy(plate);
             texture.Release();
             Destroy(texture);
         }
+    }
+
+    /// <summary>A plate that fills <paramref name="probe"/>'s picture behind the page: over the world and the gloves, as
+    /// our UI draws, and under every canvas and page (<see cref="DrawOrder"/>). Off until used.</summary>
+    static Renderer PlateBehindPage(Camera probe, Material material)
+    {
+        var primitive = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        var mesh = primitive.GetComponent<MeshFilter>().sharedMesh;
+        DestroyImmediate(primitive);
+        var plate = UIMaterials
+            .MeshObject("Plate", mesh, material, probe.transform)
+            .GetComponent<Renderer>();
+        plate.transform.localPosition = Vector3.forward;
+        plate.transform.localScale = new Vector3(100f, 100f, 1f);
+        plate.sortingOrder = 1;
+        plate.enabled = false;
+        return plate;
     }
 
     static List<Component> UiOffPage(Transform page)
@@ -186,14 +210,19 @@ internal sealed partial class SelfTestRunner
         return paper;
     }
 
-    /// <summary>The samples of the page the eye sees, where it is drawn without our UI (<paramref name="bare"/>) and not
-    /// once the page is <paramref name="gone"/>, all round them (<see cref="Solid"/>): each one's place on the page (0 to
-    /// 1) and its pixel.</summary>
+    /// <summary>The samples of the page the eye sees: each one's place on the page (0 to 1) and its pixel. The page is
+    /// drawn there (<paramref name="bare"/> is not what shows once it is <paramref name="gone"/>) and fills the pixel: a
+    /// plate behind it shows the same black (<paramref name="onBlack"/>) as white (<paramref name="onWhite"/>), so nothing
+    /// behind the page can change it. A belt slot shows, as it should, through the gap between the guidebook's pages and
+    /// on a glove in front of the page (#371), and below render scale 1 the stretched picture mixes both into the page's
+    /// edge: without the plates 1 of 5800 samples went red there in half of the launches (vr.587).</summary>
     static List<(Vector2 On, int Pixel)> FaceSeen(
         Camera probe,
         Vector3[] at,
         byte[] bare,
-        byte[] gone
+        byte[] gone,
+        byte[] onBlack,
+        byte[] onWhite
     )
     {
         var face = new List<(Vector2, int)>(FaceAcross * FaceUp);
@@ -213,33 +242,11 @@ internal sealed partial class SelfTestRunner
                 if (x < 0 || y < 0 || x >= FaceProbeSize || y >= FaceProbeSize)
                     continue;
                 int pixel = 4 * (y * FaceProbeSize + x);
-                if (Solid(bare, gone, x, y))
+                if (Differs(bare, gone, pixel) && !Differs(onBlack, onWhite, pixel))
                     face.Add((on, pixel));
             }
         }
         return face;
-    }
-
-    /// <summary>The page is drawn at pixel <paramref name="x"/>, <paramref name="y"/> and every pixel
-    /// <see cref="FaceSolid"/> round it.</summary>
-    static bool Solid(byte[] bare, byte[] gone, int x, int y)
-    {
-        if (
-            x < FaceSolid
-            || y < FaceSolid
-            || x >= FaceProbeSize - FaceSolid
-            || y >= FaceProbeSize - FaceSolid
-        )
-            return false;
-        for (int dy = -FaceSolid; dy <= FaceSolid; dy++)
-        {
-            for (int dx = -FaceSolid; dx <= FaceSolid; dx++)
-            {
-                if (!Differs(bare, gone, 4 * ((y + dy) * FaceProbeSize + x + dx)))
-                    return false;
-            }
-        }
-        return true;
     }
 
     static bool Differs(byte[] a, byte[] b, int pixel) =>
