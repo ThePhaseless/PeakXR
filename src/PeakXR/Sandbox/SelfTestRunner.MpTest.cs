@@ -5197,6 +5197,14 @@ internal sealed partial class SelfTestRunner
     /// <summary>How many foods feed-bag-aside gives before it skips.</summary>
     const int BagAsideGoes = 3;
 
+    /// <summary>How far (deg) round the host's front feed-bag-aside stands at least.</summary>
+    const float BagAsideStand = 32f;
+
+    /// <summary>How far (m) to the bag's side of the mouth its place comes to rest: well inside the 0.22 m that counts as at
+    /// the mouth. Put on the mouth itself, with A straight in front, it drew the bag round to 46-51 degrees, three foods in a
+    /// row (1.10).</summary>
+    const float BagAsideIn = 0.12f;
+
     /// <summary>Set when the last <see cref="BagAsideOnce"/> fed with the bag at their front, which proves nothing.</summary>
     string bagSwung;
 
@@ -5222,6 +5230,26 @@ internal sealed partial class SelfTestRunner
         yield return MpToHostFront(host);
         if (!stepOk || stepSkip != null)
             yield break;
+        // A little round, on the side A came from: straight in front the hand draws the bag round their head to A, and it
+        // hung aside in 7 of 25 dummy feeds with A within 15 degrees of their front, in 72 of 77 from 30 on. Not past
+        // MpFrontGoal, where the step-in walks back round.
+        var face = HostPart(host, BodypartType.Head);
+        var lookFlat = Flat(host.data.lookDirection_Flat);
+        if (Social.SocialHands.OffFront(host, rig.Head.position) < BagAsideStand - 5f)
+        {
+            var across = Vector3.Cross(Vector3.up, lookFlat);
+            float turn =
+                Vector3.Dot(rig.Head.position - face, across) < 0f ? -BagAsideStand : BagAsideStand;
+            var stand =
+                face
+                + Quaternion.Euler(0f, turn, 0f)
+                    * lookFlat
+                    * Mathf.Max(FlatDistance(c.Center, face), 1f);
+            stand.y = c.Center.y;
+            yield return MpWalkBounded(() => stand, 0.1f, 3f);
+            Face(HostPart(host, BodypartType.Head));
+            yield return Wait(0.3f);
+        }
         yield return MpStepInFront(host);
         if (!stepOk || stepSkip != null)
             yield break;
@@ -5249,6 +5277,10 @@ internal sealed partial class SelfTestRunner
             Fail("not in reach of the host's mouth: " + reachNote);
             yield break;
         }
+        // The side A stands toward first: the bag is drawn round their head to A's line, which keeps it farther aside there.
+        var line = Vector3.Cross(Vector3.up, Flat(host.data.lookDirection_Flat));
+        if (Vector3.Dot(rig.Head.position - HostPart(host, BodypartType.Head), line) < 0f)
+            firstSide = -firstSide;
         var tried = new List<string>();
         for (int way = 0; way < 2; way++)
         {
@@ -5273,7 +5305,7 @@ internal sealed partial class SelfTestRunner
                 var goal =
                     t < 0.8f ? mouth + beside * 0.6f + look * 0.25f
                     : t < 1.4f ? mouth + beside * 0.55f
-                    : mouth;
+                    : mouth + beside * BagAsideIn;
                 SetHand(
                     left,
                     HandScript
