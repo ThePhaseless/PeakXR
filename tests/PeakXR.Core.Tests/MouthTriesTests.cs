@@ -289,4 +289,20 @@ public class MouthTriesTests
         var to = MouthTries.FromAbove(default, Eye, new(0f, -0.1f, 0.5f), -0.12f);
         Assert.Equal(new System.Numerics.Vector3(0f, -0.12f, 0f), to);
     }
+
+    [Fact]
+    public void FromAbove_EndsAtItsSpotBeforeTheMouth()
+    {
+        // Across's spot for a Compass: its middle before the mouth and under it, clear of the chest and the head's ball.
+        var to = MouthTries.FromAbove(default, Eye, new(0f, -0.06f, 0.5f), -0.05f, 0.2f);
+        Assert.Equal(new System.Numerics.Vector3(0f, -0.05f, 0.2f), to);
+    }
+
+    [Fact]
+    public void FromAbove_GoesDownNoNearerThanItsSpot()
+    {
+        var to = MouthTries.FromAbove(default, Eye, new(0f, 0.3f, 0.2f), -0.05f, 0.5f);
+        Assert.Equal(0.5f, to.Z, 3);
+        Assert.Equal(-0.05f, to.Y, 3);
+    }
 }

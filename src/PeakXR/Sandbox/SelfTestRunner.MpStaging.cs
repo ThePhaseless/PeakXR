@@ -312,8 +312,16 @@ internal sealed partial class SelfTestRunner
         }
         Face(HostPart(host, BodypartType.Head));
         yield return WaitStanceQuiet();
+        // A host who slid on down once A stood (worn-pack: 0.18 m, the eye 0.85 m from the mouth) is followed one step.
+        float far = FlatDistance(c.Center, host.Center) - MpSlopeHold;
+        if (far > 0.08f)
+        {
+            yield return MpStepWalk(c.Center + Flat(host.Center - c.Center) * far);
+            Face(HostPart(host, BodypartType.Head));
+            yield return WaitStanceQuiet();
+        }
         mouthStepNote = F(
-            $"back on the slope for the hold, {MpSlopeHold:0.00} m up from the host: A was {off:0.00} m off its spot, now {FlatDistance(c.Center, stand):0.00} m, the host {FlatDistance(host.Center, slopeLower):0.00} m off theirs"
+            $"back on the slope for the hold, {MpSlopeHold:0.00} m up from the host: A was {off:0.00} m off its spot, now {FlatDistance(c.Center, stand):0.00} m, the host {FlatDistance(host.Center, slopeLower):0.00} m off theirs, {FlatDistance(c.Center, host.Center):0.00} m apart level{(far > 0.08f ? F($" after a step after the host, {far:0.00} m") : "")}"
         );
     }
 

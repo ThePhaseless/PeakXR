@@ -5996,16 +5996,19 @@ internal sealed partial class SelfTestRunner
         // item's offset, which moved the aim, which turned the hand again (MP run 17: the hand swung 0.15 m every other
         // frame).
         yield return OfferFromBelow(left, host);
-        // The item's place on the controller, read once: read every frame it fed the weld's lag back into the aim (MP run
-        // 25: the hand jumped 0.9 m as the weld let go and rejoined, and the item left the mouth).
-        yield return HoldingHandSettled();
-        var grip = HeldGrip.Of(rig, Script(left), item);
         // The host's mouth must be within arm's reach of the head, not on a ledge below (MP run 7: the hand was driven
         // 1.4 m under the floor toward a host down the slope). No step-ins on the slope: they shoved the host and slid A
         // round them onto level ground (guard pass, worn-pack); from the stage's own spot the offer from above reaches.
+        // The item carried back first, so neither the warp nor the turn presses it on the host.
+        yield return CarryFoodBack(left);
         yield return SlopeHoldStand();
         if (!stepOk || stepSkip != null)
             yield break;
+        // The item's place on the controller, read once and clear of the host: read every frame it fed the weld's lag back
+        // into the aim (MP run 25: the hand jumped 0.9 m as the weld let go and rejoined, and the item left the mouth), and
+        // read with their body keeping the item it turned the hand by a wrong offset (worn-pack, rig runs).
+        yield return HoldingHandSettled();
+        var grip = HeldGrip.Of(rig, Script(left), item);
         // Pointed at the host, the hand held the Compass 0.17 m behind it and 0.22 m over it (rig runs): to put it at a
         // lower mouth the hand had to pass the mouth and go under it, past an arm's length. Turned so the item lies level
         // ahead of the hand, toward the host; the turn then holds through the hold.
@@ -6018,12 +6021,26 @@ internal sealed partial class SelfTestRunner
         );
         yield return HoldingHandSettled();
         grip = HeldGrip.Of(rig, Script(left), item);
+        // Where the place ends: before the mouth and under it, clear of their chest and the head's ball (MouthTries.Across,
+        // the item's box as it lies now). Straight at the mouth's spot the chest kept a Compass 0.25 m off (rig runs).
+        var toHost = Flat(Mouth() - rig.Head.position);
+        var solid = SolidCollider(item);
+        var box = solid != null ? solid.bounds.extents : Vector3.one * 0.05f;
+        float spotGap = MouthTries.Across(
+            Mathf.Abs(box.x * toHost.x) + Mathf.Abs(box.z * toHost.z),
+            box.y,
+            HeldItemScale.Factor(item),
+            out float spotAhead,
+            out float spotUnder
+        );
+        // Each try's height off that spot: the first on it, the others lower (MouthTries' heights, from -0.12 m).
+        float TryHeight(MouthTries t) => -spotUnder + t.Height - MouthTries.FirstHeight;
         // Where each approach starts and draws back to: down before their face at its height (MouthTries.FromAbove).
         Vector3 OutTrack(float height)
         {
             var m = Mouth();
             var outAt = MouthTries
-                .FromAbove(m.N(), rig.Head.position.N(), (m + Vector3.up).N(), height)
+                .FromAbove(m.N(), rig.Head.position.N(), (m + Vector3.up).N(), height, spotAhead)
                 .U();
             return VRInput.HeadPosition
                 + Vector3.ClampMagnitude(
@@ -6032,7 +6049,7 @@ internal sealed partial class SelfTestRunner
                     MpArmReach
                 );
         }
-        yield return MoveTrack(left, OutTrack(new MouthTries().Height), 0.5f);
+        yield return MoveTrack(left, OutTrack(TryHeight(new MouthTries())), 0.5f);
         var c = Character.localCharacter;
         float gap = Vector3.Distance(rig.Head.position, Mouth());
         // The feed reach, as feed: the hand held out MpFeedHold and the zone around the item. Farther, the clamped
@@ -6200,7 +6217,13 @@ internal sealed partial class SelfTestRunner
             var placeWorld =
                 rig.Origin.TransformPoint(Script(left).Position) + grip.World(rig, Script(left));
             var aim = MouthTries
-                .FromAbove(mouth.N(), rig.Head.position.N(), placeWorld.N(), tries.Height)
+                .FromAbove(
+                    mouth.N(),
+                    rig.Head.position.N(),
+                    placeWorld.N(),
+                    TryHeight(tries),
+                    spotAhead
+                )
                 .U();
             OfferStep(
                 left,
@@ -6208,7 +6231,7 @@ internal sealed partial class SelfTestRunner
                 mouth,
                 placeNow,
                 tries,
-                back: OutTrack(tries.Height),
+                back: OutTrack(TryHeight(tries)),
                 hold: MpArmReach,
                 itemOut: !inZone,
                 at: aim
@@ -6265,7 +6288,7 @@ internal sealed partial class SelfTestRunner
         }
         string itemName = item != null ? item.name : "the item";
         string held = F(
-            $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s, held off with nothing said up to {silentMost:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, {tries.Try + 1} approach(es) from above, the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller; downhill: {slope}"
+            $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s, held off with nothing said up to {silentMost:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, {tries.Try + 1} approach(es) from above to {spotAhead:0.00} m before the mouth and {spotUnder:0.00} m under it (a box {spotGap:0.00} m off it at best), the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller; downhill: {slope}"
         );
         string counts = F(
             $"refusals in the hold: near {social.FeedRefusals(HandOverRefusal.Near) - nearBefore}, dwell {social.FeedRefusals(HandOverRefusal.Dwell) - dwellStart}; last hand-over state {social.FeedState}"

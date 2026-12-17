@@ -24,7 +24,11 @@ public sealed class MouthTries
     /// <summary>Where each try aims off the mouth's height (m): all from below. On it or over it the head's ball keeps an
     /// item as big as a Compass off, 0.28 and 0.36 m away, so the second and third try of b66 could not get in (#112). Less
     /// than the zone's radius, so the place on the controller still counts as at the mouth.</summary>
-    static readonly float[] Heights = { -0.12f, -0.2f, -0.16f };
+    static readonly float[] Heights = { FirstHeight, -0.2f, -0.16f };
+
+    /// <summary>The first try's height (m): the others' heights off it move a spot found another way
+    /// (<see cref="Across"/>) as they move the mouth's.</summary>
+    public const float FirstHeight = -0.12f;
 
     /// <summary>How each try turns a blade laid across (<see cref="Across"/>) off the level line across the view (deg). The
     /// feed zone measures a box along the world's axes, which grows round a blade that lies askew to them: of two turns
@@ -187,14 +191,23 @@ public sealed class MouthTries
     /// 0.38 m out over the mouth, and the friend's head held it 0.26-0.42 m off (dummy runs). Under the ball the way in is
     /// open.
     /// </summary>
-    public static Vector3 FromAbove(Vector3 mouth, Vector3 eye, Vector3 place, float height)
+    /// <param name="ahead">How far before the mouth (m, toward the feeder) the place ends: <see cref="Across"/>'s spot,
+    /// clear of the chest, which kept a Compass 0.25 m off when its place went to the mouth's spot itself (rig runs).</param>
+    public static Vector3 FromAbove(
+        Vector3 mouth,
+        Vector3 eye,
+        Vector3 place,
+        float height,
+        float ahead = 0f
+    )
     {
-        var target = mouth + new Vector3(0f, height, 0f);
         var toEye = new Vector3(eye.X - mouth.X, 0f, eye.Z - mouth.Z);
-        if (place.Y - target.Y <= AboveSlack || toEye.LengthSquared() < 1e-6f)
-            return target;
-        toEye = Vector3.Normalize(toEye);
-        return target + toEye * Math.Max(Vector3.Dot(place - mouth, toEye), AboveOut);
+        toEye = toEye.LengthSquared() < 1e-6f ? Vector3.Zero : Vector3.Normalize(toEye);
+        var target = mouth + new Vector3(0f, height, 0f);
+        if (place.Y - target.Y <= AboveSlack)
+            return target + toEye * ahead;
+        return target
+            + toEye * Math.Max(Math.Max(Vector3.Dot(place - mouth, toEye), AboveOut), ahead);
     }
 
     /// <summary>The zone's exit radius (m, <c>SocialHands.FeedExitRadius</c>).</summary>
