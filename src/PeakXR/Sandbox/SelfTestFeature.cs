@@ -112,6 +112,7 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(DummyVoicePatch));
         Patch(typeof(DummyDataPatch));
         Patch(typeof(DummyConsumePatch));
+        Patch(typeof(DummyPackViewPatch));
         SelfTestProgressGuard.PatchOnce();
         SelfTestProgressGuard.Arm(Id);
         SelfTestRunner.BingBongRef = GameMember.Field<BingBongForceAbilities, Transform>(

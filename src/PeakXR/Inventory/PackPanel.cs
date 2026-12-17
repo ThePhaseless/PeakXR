@@ -165,8 +165,9 @@ internal sealed class PackPanel : IGripExtension
 
     private const byte PackSlot = 3;
 
-    /// <summary>A pack's top above its pivot (m): under the Backpack box's 0.45 m from centre to top
-    /// (Core <see cref="ItemDrawnBox"/>), so it stays on the pack as it lies or is worn.</summary>
+    /// <summary>A pack's top above the point a pick aims at (m), a ground pack's centre or a worn pack's middle as
+    /// drawn (#411): under the Backpack box's 0.45 m from centre to top (Core <see cref="ItemDrawnBox"/>), so it stays
+    /// on the pack as it lies or is worn.</summary>
     internal const float PackTopRise = 0.4f;
 
     private readonly PackPanelState[] panels =
@@ -346,7 +347,7 @@ internal sealed class PackPanel : IGripExtension
         var wearer = visuals != null ? visuals.character : null;
         if (wearer == null || interactor == null || wearer == interactor)
             return;
-        bool left = NearerHand(visuals.transform.position);
+        bool left = NearerHand(SocialHands.PackMiddle(visuals));
         if (visuals.view == null || !visuals.view.activeSelf)
         {
             LastRefusal = DenyReason.Occupied;
@@ -357,7 +358,7 @@ internal sealed class PackPanel : IGripExtension
         forcedPick = new Pick
         {
             Wearer = wearer,
-            At = visuals.transform.position,
+            At = SocialHands.PackMiddle(visuals),
             Id = wearer.refs.view.ViewID,
         };
         forcedUntil = Time.unscaledTime + ForcedHold;
@@ -1159,9 +1160,10 @@ internal sealed class PackPanel : IGripExtension
         if (p.Wearer == null)
             return true;
         var visuals = p.Wearer.refs.backpackHandler.activeBackpackVisuals;
+        // From the head to the pack's middle, as the grip's pick and SocialPatches.PackPick measure (#411).
         return PackDrop.FromBehind(
             c.Head.N(),
-            visuals.transform.position.N(),
+            SocialHands.PackMiddle(visuals).N(),
             visuals.transform.forward.N()
         );
     }
@@ -1190,7 +1192,7 @@ internal sealed class PackPanel : IGripExtension
     private static Vector3 PickAt(Pick p) =>
         p.Ground != null
             ? p.Ground.Center()
-            : p.Wearer.refs.backpackHandler.activeBackpackVisuals.transform.position;
+            : SocialHands.PackMiddle(p.Wearer.refs.backpackHandler.activeBackpackVisuals);
 
     /// <summary>Offers every pack within <see cref="PackDrop.PointSearch"/> of the eye and the hold angle of the aim,
     /// not hidden behind terrain, to <paramref name="t"/>; keeps the smallest-angle one and the tracker's current
@@ -1255,7 +1257,8 @@ internal sealed class PackPanel : IGripExtension
                 new Pick
                 {
                     Wearer = ch,
-                    At = visuals.transform.position,
+                    // Its middle as drawn, not its pivot at the lower rear edge (#411).
+                    At = SocialHands.PackMiddle(visuals),
                     Id = ch.refs.view.ViewID,
                 }
             );
@@ -1347,7 +1350,7 @@ internal sealed class PackPanel : IGripExtension
         float angle = onRay ? 0f : ReachOut.AimDegrees(from.N(), (from + dir).N(), pick.At.N());
         if (angle > PackDrop.PointHold)
             return;
-        // A pack with the way open beats one behind rock; one the eye cannot see by its pivot or its top is no pick.
+        // A pack with the way open beats one behind rock; one the eye cannot see by its middle or its top is no pick.
         pick.Blocked = !onRay && Occluded(from, pick.At, target);
         if (
             pick.Blocked

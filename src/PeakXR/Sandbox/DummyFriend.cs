@@ -175,3 +175,29 @@ static class DummyConsumePatch
         __instance.overrideHolderCharacter = null;
     }
 }
+
+/// <summary>
+/// Shows the dummy's worn pack as a second client shows a friend's: <c>CharacterBackpackHandler.LateUpdate</c> hides
+/// it on a body this client owns (<c>photonView.IsMine</c>, CharacterBackpackHandler.cs:66-77), and the dummy is owned
+/// here, so a grip or a laser on its pack found nothing drawn (dummy.pack: the hold ended Occupied, #411). That hide of
+/// the dummy's worn pack becomes the show the game makes for a friend's body; <c>SetViewActive</c> does nothing while
+/// the view already is as asked (BackpackOnBackVisuals.cs:40-50), so the pack is shown once, not every frame.
+/// </summary>
+[HarmonyPatch]
+static class DummyPackViewPatch
+{
+    static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(BackpackOnBackVisuals), "SetViewActive", new[] { typeof(bool) });
+
+    static void Prefix(BackpackOnBackVisuals __instance, ref bool active)
+    {
+        var body = DummyFriend.Body;
+        if (
+            !active
+            && body != null
+            && Social.SocialHands.WearsPack(body)
+            && ReferenceEquals(body.refs.backpackHandler.activeBackpackVisuals, __instance)
+        )
+            active = true;
+    }
+}

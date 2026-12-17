@@ -74,9 +74,21 @@ public static class MpSteps
     /// <summary>The id prefix of the self-test's steps run on the dummy friend instead of a second client.</summary>
     public const string DummyPrefix = "dummy.";
 
-    /// <summary>The two-client id of a step: <paramref name="id"/> without <see cref="DummyPrefix"/>.</summary>
-    public static string MpId(string id) =>
-        id.StartsWith(DummyPrefix, StringComparison.Ordinal) ? id[DummyPrefix.Length..] : id;
+    /// <summary>The suffix of a dummy step run with the friend wearing a pack, which no two-client step does at that
+    /// point of the script (the feed steps run before B puts one on, #411).</summary>
+    public const string WornPackSuffix = ".worn-pack";
+
+    /// <summary>The two-client id of a step: <paramref name="id"/> without <see cref="DummyPrefix"/>, and a dummy step's
+    /// <see cref="WornPackSuffix"/>.</summary>
+    public static string MpId(string id)
+    {
+        if (!id.StartsWith(DummyPrefix, StringComparison.Ordinal))
+            return id;
+        var mp = id[DummyPrefix.Length..];
+        return mp.EndsWith(WornPackSuffix, StringComparison.Ordinal)
+            ? mp[..^WornPackSuffix.Length]
+            : mp;
+    }
 
     /// <summary>What every run does: meet, learn the eyes on each scene's new body (#346), reach the beach and the host, and
     /// prove the save untouched.</summary>
