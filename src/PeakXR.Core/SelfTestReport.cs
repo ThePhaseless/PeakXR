@@ -104,6 +104,11 @@ public sealed class SelfTestReport
     /// <summary>Exceptions logged, in a step or between steps, whose stack has no PeakXR frame beyond the harness.</summary>
     public int VanillaExceptions { get; private set; }
 
+    /// <summary>The game's Steam ticket request failing while Steam is offline: it retries every frame
+    /// (SteamAuthTicketService.cs:42, :97-98), so counting it as a vanilla exception would flood the steps that
+    /// check for new ones. Kept apart, not dropped.</summary>
+    public int OfflineTicketExceptions { get; private set; }
+
     /// <summary>PeakXR warnings logged while a step ran.</summary>
     public int ModWarnings { get; private set; }
 
@@ -182,6 +187,11 @@ public sealed class SelfTestReport
     {
         if (IsVanilla(stackTrace))
         {
+            if (stackTrace.Contains("GetSteamAuthTicket"))
+            {
+                OfflineTicketExceptions++;
+                return;
+            }
             VanillaExceptions++;
             if (current != null)
                 current.Vanilla ??= FirstLine(message);
