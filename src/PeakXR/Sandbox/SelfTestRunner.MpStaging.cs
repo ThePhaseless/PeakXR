@@ -175,6 +175,10 @@ internal sealed partial class SelfTestRunner
     /// (CharacterMovement.cs:132).</summary>
     const float MpSlopeSteep = 30f;
 
+    /// <summary>How far (m) from A <see cref="HostDownSlope"/> looks: the beach round the spawn is level near the plane
+    /// wreck, whose slanting wings were the only slopes within 14 m (dummy runs, A slid on Wings.003).</summary>
+    const float MpSlopeSearch = 30f;
+
     /// <summary>
     /// feed-refuse's stage (#112): B down a slope from A, as in MP run 17, where the item never reached the mouth of a
     /// host 0.2 m lower. The open level ground every feed starts on (<see cref="HostOnOpenGround"/>) never showed that.
@@ -194,10 +198,10 @@ internal sealed partial class SelfTestRunner
         var down = default(Vector3);
         float drop = 0f;
         float nearest = float.NegativeInfinity;
-        float bestSq = MpOpenSearch * MpOpenSearch;
-        for (float x = -MpOpenSearch; x <= MpOpenSearch; x++)
+        float bestSq = MpSlopeSearch * MpSlopeSearch;
+        for (float x = -MpSlopeSearch; x <= MpSlopeSearch; x++)
         {
-            for (float z = -MpOpenSearch; z <= MpOpenSearch; z++)
+            for (float z = -MpSlopeSearch; z <= MpSlopeSearch; z++)
             {
                 float sq = x * x + z * z;
                 if (sq >= bestSq)
@@ -210,7 +214,7 @@ internal sealed partial class SelfTestRunner
                     float d = a.y - b.y;
                     if (!SelfTestChecks.DownhillSpot(d))
                     {
-                        if (d < 0.25f)
+                        if (d < SelfTestChecks.DownhillLeast)
                             nearest = Mathf.Max(nearest, d);
                         continue;
                     }
@@ -228,7 +232,7 @@ internal sealed partial class SelfTestRunner
         {
             SetupSkip(
                 F(
-                    $"no slope within {MpOpenSearch:0} m of A with the ground 0.25-0.45 m lower {MpSlopeApart:0.0} m along one of 8 headings, both standable (1 m grid; the largest drop under that {(float.IsNegativeInfinity(nearest) ? "none" : F($"{nearest:0.00} m"))})"
+                    $"no slope within {MpSlopeSearch:0} m of A with the ground {SelfTestChecks.DownhillLeast:0.00}-{SelfTestChecks.DownhillMost:0.00} m lower {MpSlopeApart:0.0} m along one of 8 headings, both spots standable and open round about (1 m grid; the largest drop under that {(float.IsNegativeInfinity(nearest) ? "none" : F($"{nearest:0.00} m"))})"
                 )
             );
             yield break;
@@ -236,7 +240,7 @@ internal sealed partial class SelfTestRunner
         slopeLower = lower;
         slopeDown = down;
         string place = F(
-            $"the slope at ({spot.x:0.0}, {spot.y:0.0}, {spot.z:0.0}), the ground {drop:0.00} m lower {MpSlopeApart:0.0} m along ({down.x:0.00}, {down.z:0.00})"
+            $"the slope at ({spot.x:0.0}, {spot.y:0.0}, {spot.z:0.0}) on {GroundName(spot)}, the ground {drop:0.00} m lower {MpSlopeApart:0.0} m along ({down.x:0.00}, {down.z:0.00}) on {GroundName(lower)}, {FlatDistance(from, spot):0.0} m from A"
         );
         Face(VRRig.Instance.Head.position + down * 3f);
         yield return Wait(0.5f);
@@ -279,10 +283,18 @@ internal sealed partial class SelfTestRunner
             ? a.point.y - b.point.y
             : float.NaN;
 
+    /// <summary>The collider under <paramref name="feet"/>, for the note: the slope of a wreck's wing is no hillside.</summary>
+    static string GroundName(Vector3 feet) =>
+        Terrain(feet + Vector3.up * 0.5f, Vector3.down, 1f, out var on)
+            ? on.collider.name
+            : "nothing";
+
     /// <summary>A's spot on standable ground under <paramref name="centre"/>, and B's <see cref="MpSlopeApart"/> along
     /// <paramref name="down"/>, both no steeper than <see cref="MpSlopeSteep"/> with room for a body. Between them the
     /// ground keeps falling (A's hold after the step-ins, 0.3 m down, still <see cref="SelfTestChecks.DownhillAtHold"/>
-    /// over B's), behind A it holds for the stand-off back, and the two heads see each other.</summary>
+    /// over B's), behind A it holds for the stand-off back, and the two heads see each other. Round both spots the ground
+    /// goes on, no steeper than the slope itself (<c>OpenSlope</c>): off the edge of a wreck's slanting wing it fell
+    /// away 1.5 m, and A slid on it (dummy runs).</summary>
     static bool DownSlope(Vector3 centre, Vector3 down, out Vector3 a, out Vector3 b)
     {
         a = b = default;
@@ -299,11 +311,31 @@ internal sealed partial class SelfTestRunner
         )
             return false;
         return !Physics.Linecast(
-            a + Vector3.up * 1.5f,
-            b + Vector3.up * 1.4f,
-            HelperFunctions.terrainMapMask,
-            QueryTriggerInteraction.Ignore
-        );
+                a + Vector3.up * 1.5f,
+                b + Vector3.up * 1.4f,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+            && OpenSlope(a)
+            && OpenSlope(b);
+
+        // 8 points 0.75 m round, each standable and within the steepest slope's rise of the spot.
+        static bool OpenSlope(Vector3 feet)
+        {
+            float rise = 0.75f * Mathf.Tan(MpSlopeSteep * Mathf.Deg2Rad) + 0.05f;
+            for (int i = 0; i < 8; i++)
+            {
+                if (
+                    !Ground(
+                        feet + Quaternion.Euler(0f, i * 45f, 0f) * Vector3.forward * 0.75f,
+                        out var round
+                    )
+                    || Mathf.Abs(round.y - feet.y) > rise
+                )
+                    return false;
+            }
+            return true;
+        }
 
         static bool Ground(Vector3 at, out Vector3 feet)
         {
