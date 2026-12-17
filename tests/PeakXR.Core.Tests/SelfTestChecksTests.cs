@@ -57,6 +57,29 @@ public class SelfTestChecksTests
         Assert.Equal(expected, SelfTestChecks.OnLip(over));
 
     [Theory]
+    // #112's title case, MP run 17: the host 0.2 m lower about 1 m away; a little steeper is still a stand.
+    [InlineData(0.3f, true)]
+    [InlineData(0.2f, true)]
+    [InlineData(0.45f, true)]
+    // Level ground (the open ground of #119) is not the case; nor a drop the feed reach cannot get down to.
+    [InlineData(0.15f, false)]
+    [InlineData(0.6f, false)]
+    [InlineData(float.NaN, false)]
+    public void DownhillSpot_TakesASlopeAFeederCanStillReachDown(float drop, bool expected) =>
+        Assert.Equal(expected, SelfTestChecks.DownhillSpot(drop));
+
+    [Theory]
+    // After the step-ins down the slope the two stand about 0.7 m apart: most of the staged drop is left.
+    [InlineData(0.16f, true)]
+    [InlineData(0.1f, true)]
+    // A walked round to level ground, or below the host: the case was not played.
+    [InlineData(0.05f, false)]
+    [InlineData(-0.2f, false)]
+    [InlineData(float.NaN, false)]
+    public void DownhillAtHold_NeedsTheHostStillLower(float drop, bool expected) =>
+        Assert.Equal(expected, SelfTestChecks.DownhillAtHold(drop));
+
+    [Theory]
     // A ground item: level, on the ground.
     [InlineData(14f, 0.2f, false, false, true)]
     // MP run 33: an apple in a berry bush, or on a 48 degree slope.

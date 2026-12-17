@@ -5957,6 +5957,10 @@ internal sealed partial class SelfTestRunner
         yield return WalkTo(HostCenter, MpSqueezeEye + 0.3f, true);
         if (!stepOk)
             yield break;
+        // #112's own case: the host down a slope from A, not on the open level ground the feeds start on.
+        yield return HostDownSlope();
+        if (!stepOk || stepSkip != null)
+            yield break;
         yield return MpStandOff(Host());
         // The near band's refusal comes only with the view on them (HandOver.Watches).
         LookAtPoint(HostPart(Host(), BodypartType.Head));
@@ -6004,9 +6008,19 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"not in reach of the host's mouth after stepping in: A's eye {gap:0.00} m from it ({FlatDistance(c.Center, host.Center):0.00} m level, the mouth {Mouth().y - rig.Head.position.y:+0.00;-0.00} m from the eye's height), reach {MpFeedReach:0.00} m; {mouthStepNote}"
+                    $"not in reach of the host's mouth after stepping in: A's eye {gap:0.00} m from it ({FlatDistance(c.Center, host.Center):0.00} m level, the mouth {Mouth().y - rig.Head.position.y:+0.00;-0.00} m from the eye's height), reach {MpFeedReach:0.00} m; {mouthStepNote}; {slopeNote}"
                 )
             );
+            yield break;
+        }
+        // Still down the slope at the hold, after the step-ins came down it (#112): else the case was not played.
+        float holdDrop = DownhillDrop(c, host);
+        string slope = F(
+            $"the host's ground {holdDrop:0.00} m under A's, their mouth {rig.Head.position.y - Mouth().y:0.00} m under A's eye at the hold (middles {c.Center.y - host.Center.y:0.00} m, game ground {c.data.groundPos.y - host.data.groundPos.y:0.00} m apart in height, {FlatDistance(c.Center, host.Center):0.00} m level, A {Vector3.Angle(Flat(c.Center - host.Center), -slopeDown):0} deg off the uphill line, the host {FlatDistance(host.Center, slopeLower):0.00} m off their spot); {slopeNote}"
+        );
+        if (!SelfTestChecks.DownhillAtHold(holdDrop))
+        {
+            SetupSkip("the host is no longer down the slope at the hold: " + slope);
             yield break;
         }
         Face(Mouth());
@@ -6140,7 +6154,7 @@ internal sealed partial class SelfTestRunner
         }
         string itemName = item != null ? item.name : "the item";
         string held = F(
-            $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, {tries.Try + 1} approach(es), the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller"
+            $"{itemName} came within {GapNote(best)} of the host's mouth (nearest point, zone {Social.SocialHands.FeedRadius:0.00}), {atMouth:0.0} s at the mouth, its place {GapNote(mouthPlace)} off there, the refusal standing {standsFor:0.0} s; A's eye {gap:0.00} m from it at the start, the body moved {FlatDistance(c.Center, standAt):0.00} m during the hold, {tries.Try + 1} approach(es), the drawn hand up to {shortMax:0.00} m short of its controller, the item {grip.Length:0.00} m from the controller; downhill: {slope}"
         );
         // Only the mouth dwell's own refusal passes (#112): a near band's, a standing ring or silence fails by name.
         string counts = F(
