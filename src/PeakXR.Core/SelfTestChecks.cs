@@ -86,6 +86,16 @@ public static class SelfTestChecks
     /// about 1 m over the feet. Under it is A at the foot of the face (#95); well above is A on something next to it.</summary>
     public static bool OnLip(float over) => over is >= 0f and <= 1.4f;
 
+    /// <summary>feed-refuse's slope (#112, MP run 17: the host 0.2 m lower about 1 m away): B's ground
+    /// <paramref name="drop"/> m under A's, 1 m apart. Steeper than 0.45 m the feed reach (0.82 m from the eye) cannot get
+    /// the item down to the mouth.</summary>
+    public static bool DownhillSpot(float drop) => drop is >= 0.25f and <= 0.45f;
+
+    /// <summary>At feed-refuse's hold B's ground is still <paramref name="drop"/> m under A's: after the step-ins down the
+    /// slope the two stand about 0.7 m apart, so of <see cref="DownhillSpot"/>'s least 0.25 m some 0.17 m is left. Less is
+    /// A walked round onto level ground, and the slope case was not played.</summary>
+    public static bool DownhillAtHold(float drop) => drop >= 0.12f;
+
     /// <summary>A ground item a player can walk up to and pick up: terrain under it no steeper than
     /// <see cref="FetchSlope"/>, not a bush (MP run 33: an apple in a berry bush on a 48 degree slope), and its centre at
     /// most <see cref="FetchAboveGround"/> over that ground (one caught in a bush or on a ledge). An item the step spawned

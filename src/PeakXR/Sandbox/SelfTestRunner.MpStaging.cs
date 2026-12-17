@@ -168,6 +168,150 @@ internal sealed partial class SelfTestRunner
             Vector3.Angle(on.normal, Vector3.up) <= MpFlatSlope && RoomForBody(on.point);
     }
 
+    /// <summary>How far apart (m, level) A and B stand on <see cref="HostDownSlope"/>'s slope: the stand-off A offers from.</summary>
+    const float MpSlopeApart = 1f;
+
+    /// <summary>The steepest ground (degrees) <see cref="HostDownSlope"/> stands either on; the game slides past 50
+    /// (CharacterMovement.cs:132).</summary>
+    const float MpSlopeSteep = 30f;
+
+    /// <summary>
+    /// feed-refuse's stage (#112): B down a slope from A, as in MP run 17, where the item never reached the mouth of a
+    /// host 0.2 m lower. The open level ground every feed starts on (<see cref="HostOnOpenGround"/>) never showed that.
+    /// Looks on a 1 m grid round A for a spot with ground <see cref="SelfTestChecks.DownhillSpot"/> lower
+    /// <see cref="MpSlopeApart"/> along one of 8 headings (<see cref="DownSlope"/>), nearest first. A is warped onto the
+    /// upper spot (the game's warp carries the held item, Character.cs:1934-1937 and 1961-1976), turned downhill first as
+    /// at the lip (<see cref="LedgeSpot"/>), and B onto the lower (<see cref="HostTo"/>), so with either side hosting.
+    /// SKIP by name with no slope, or with B not lower once both stand.
+    /// </summary>
+    IEnumerator HostDownSlope()
+    {
+        var c = Character.localCharacter;
+        var host = Host();
+        var from = c.Center;
+        Vector3? upper = null;
+        var lower = default(Vector3);
+        var down = default(Vector3);
+        float drop = 0f;
+        float nearest = float.NegativeInfinity;
+        float bestSq = MpOpenSearch * MpOpenSearch;
+        for (float x = -MpOpenSearch; x <= MpOpenSearch; x++)
+        {
+            for (float z = -MpOpenSearch; z <= MpOpenSearch; z++)
+            {
+                float sq = x * x + z * z;
+                if (sq >= bestSq)
+                    continue;
+                for (int o = 0; o < 8; o++)
+                {
+                    var dir = Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward;
+                    if (!DownSlope(from + new Vector3(x, 0f, z), dir, out var a, out var b))
+                        continue;
+                    float d = a.y - b.y;
+                    if (!SelfTestChecks.DownhillSpot(d))
+                    {
+                        if (d < 0.25f)
+                            nearest = Mathf.Max(nearest, d);
+                        continue;
+                    }
+                    bestSq = sq;
+                    upper = a;
+                    lower = b;
+                    down = dir;
+                    drop = d;
+                    break;
+                }
+            }
+            yield return null;
+        }
+        if (upper is not { } spot)
+        {
+            SetupSkip(
+                F(
+                    $"no slope within {MpOpenSearch:0} m of A with the ground 0.25-0.45 m lower {MpSlopeApart:0.0} m along one of 8 headings, both standable (1 m grid; the largest drop under that {(float.IsNegativeInfinity(nearest) ? "none" : F($"{nearest:0.00} m"))})"
+                )
+            );
+            yield break;
+        }
+        string place = F(
+            $"the slope at ({spot.x:0.0}, {spot.y:0.0}, {spot.z:0.0}), the ground {drop:0.00} m lower {MpSlopeApart:0.0} m along ({down.x:0.00}, {down.z:0.00})"
+        );
+        Face(VRRig.Instance.Head.position + down * 3f);
+        yield return Wait(0.5f);
+        yield return WaitStanceQuiet();
+        if (FlatDistance(c.Center, spot) > 0.3f)
+        {
+            yield return MpWarp(c, CentreOver(c, spot + Vector3.up * 0.1f), place);
+            if (!stepOk || stepSkip != null)
+                yield break;
+        }
+        yield return HostTo(CentreOver(host, lower + Vector3.up * 0.1f), optional: false);
+        if (AskFailed)
+            yield break;
+        yield return WaitFor(() => FlatDistance(host.Center, lower) < 0.5f, 5f);
+        yield return Wait(1f);
+        Face(HostPart(host, BodypartType.Head));
+        yield return WaitStanceQuiet();
+        float now = DownhillDrop(c, host);
+        slopeNote = F(
+            $"staged on {place}: A {FlatDistance(c.Center, spot):0.00} m off its spot, the host {FlatDistance(host.Center, lower):0.00} m off theirs, their ground {now:0.00} m under A's"
+        );
+        Plugin.Log.LogInfo("[mptest] feed-refuse " + slopeNote);
+        if (!SelfTestChecks.DownhillAtHold(now))
+            SetupSkip("the host is not down the slope from A once both stand: " + slopeNote);
+    }
+
+    /// <summary>What <see cref="HostDownSlope"/> found, for feed-refuse's note.</summary>
+    string slopeNote;
+
+    /// <summary>How far (m) the ground under the host's middle lies under the ground under A's; NaN with either over no
+    /// ground.</summary>
+    static float DownhillDrop(Character c, Character host) =>
+        Terrain(c.Center, Vector3.down, 3f, out var a)
+        && Terrain(host.Center, Vector3.down, 3f, out var b)
+            ? a.point.y - b.point.y
+            : float.NaN;
+
+    /// <summary>A's spot on standable ground under <paramref name="centre"/>, and B's <see cref="MpSlopeApart"/> along
+    /// <paramref name="down"/>, both no steeper than <see cref="MpSlopeSteep"/> with room for a body. Between them the
+    /// ground keeps falling (A's hold after the step-ins, 0.3 m down, still <see cref="SelfTestChecks.DownhillAtHold"/>
+    /// over B's), behind A it holds for the stand-off back, and the two heads see each other.</summary>
+    static bool DownSlope(Vector3 centre, Vector3 down, out Vector3 a, out Vector3 b)
+    {
+        a = b = default;
+        if (!Ground(centre, out var top))
+            return false;
+        a = top;
+        if (
+            !Ground(a + down * MpSlopeApart, out b)
+            || !Ground(a + down * (MpSlopeApart * 0.3f), out var hold)
+            || hold.y > a.y + 0.05f
+            || !SelfTestChecks.DownhillAtHold(hold.y - b.y)
+            || !Ground(a - down * 0.4f, out var back)
+            || back.y < a.y - 0.15f
+        )
+            return false;
+        return !Physics.Linecast(
+            a + Vector3.up * 1.5f,
+            b + Vector3.up * 1.4f,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+
+        static bool Ground(Vector3 at, out Vector3 feet)
+        {
+            feet = default;
+            if (
+                !Terrain(at + Vector3.up * 1.5f, Vector3.down, 4f, out var hit)
+                || Vector3.Angle(hit.normal, Vector3.up) > MpSlopeSteep
+                || !RoomForBody(hit.point)
+            )
+                return false;
+            feet = hit.point;
+            return true;
+        }
+    }
+
     /// <summary>Nothing solid but characters where a body standing at <paramref name="feet"/> would be, from over a
     /// step's height to the head.</summary>
     static bool RoomForBody(Vector3 feet) =>
