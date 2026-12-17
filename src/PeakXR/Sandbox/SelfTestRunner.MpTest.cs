@@ -6006,6 +6006,33 @@ internal sealed partial class SelfTestRunner
         yield return SlopeHoldStand();
         if (!stepOk || stepSkip != null)
             yield break;
+        // Pointed at the host, the hand held the Compass 0.17 m behind it and 0.22 m over it (rig runs): to put it at a
+        // lower mouth the hand had to pass the mouth and go under it, past an arm's length. Turned so the item lies level
+        // ahead of the hand, toward the host; the turn then holds through the hold.
+        HoldTurn(
+            left,
+            Quaternion.FromToRotation(
+                Quaternion.Inverse(rig.Origin.rotation) * grip.World(rig, Script(left)),
+                rig.Origin.InverseTransformDirection(Flat(Mouth() - rig.Head.position))
+            ) * Script(left).Rotation
+        );
+        yield return HoldingHandSettled();
+        grip = HeldGrip.Of(rig, Script(left), item);
+        // Where each approach starts and draws back to: down before their face at its height (MouthTries.FromAbove).
+        Vector3 OutTrack(float height)
+        {
+            var m = Mouth();
+            var outAt = MouthTries
+                .FromAbove(m.N(), rig.Head.position.N(), (m + Vector3.up).N(), height)
+                .U();
+            return VRInput.HeadPosition
+                + Vector3.ClampMagnitude(
+                    rig.Origin.InverseTransformPoint(outAt - grip.World(rig, Script(left)))
+                        - VRInput.HeadPosition,
+                    MpArmReach
+                );
+        }
+        yield return MoveTrack(left, OutTrack(new MouthTries().Height), 0.5f);
         var c = Character.localCharacter;
         float gap = Vector3.Distance(rig.Head.position, Mouth());
         // The feed reach, as feed: the hand held out MpFeedHold and the zone around the item. Farther, the clamped
@@ -6175,21 +6202,13 @@ internal sealed partial class SelfTestRunner
             var aim = MouthTries
                 .FromAbove(mouth.N(), rig.Head.position.N(), placeWorld.N(), tries.Height)
                 .U();
-            var backAim = MouthTries
-                .FromAbove(mouth.N(), rig.Head.position.N(), (mouth + Vector3.up).N(), tries.Height)
-                .U();
             OfferStep(
                 left,
                 grip,
                 mouth,
                 placeNow,
                 tries,
-                back: VRInput.HeadPosition
-                    + Vector3.ClampMagnitude(
-                        rig.Origin.InverseTransformPoint(backAim - grip.World(rig, Script(left)))
-                            - VRInput.HeadPosition,
-                        MpArmReach
-                    ),
+                back: OutTrack(tries.Height),
                 hold: MpArmReach,
                 itemOut: !inZone,
                 at: aim

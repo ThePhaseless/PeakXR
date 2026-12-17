@@ -286,10 +286,10 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => FlatDistance(host.Center, slopeLower) < 0.3f, 5f);
             yield return Wait(1f);
         }
-        // Down the slope from A's spot to MpSlopeHold from the host's: from the stage's 1 m A's eye stood 0.83-0.95 m from
-        // their mouth, past the 0.82 m feed reach (rig runs).
+        // MpSlopeHold up the slope from where the host stands now: from the stage's 1 m A's eye stood 0.83-0.95 m from
+        // their mouth, past the 0.82 m feed reach, and a host settled 0.17 m further down left it 0.84 m (rig runs).
         var stand = Terrain(
-            slopeLower - slopeDown * MpSlopeHold + Vector3.up * 1.5f,
+            host.Center - slopeDown * MpSlopeHold + Vector3.up * 1.5f,
             Vector3.down,
             3f,
             out var on
