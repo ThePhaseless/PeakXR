@@ -679,6 +679,10 @@ public static partial class SandboxActions
             );
             return false;
         }
+        // WarpPlayer ends a climb only on its owner's local character (Character.cs:1901-1904), as a real friend's own game
+        // does. The self-test's dummy is owned here but never local: still climbing, it was pulled back to the wall (#411).
+        if (!c.IsLocal && c.photonView.IsMine)
+            c.refs.climbing.StopAnyClimbing();
         c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, to, poof);
         return true;
     }

@@ -8292,9 +8292,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The pack step's budget from its parts: the host asked to wear a pack (an ack within 5 s, the slot within
     /// 3 s), the settle (recentre about 4 s, stillness up to 6 s, a slope
-    /// walk), freeing the hands (about 3 s), three bounded walks, turning and reaching (about 1 s) and the hold check
-    /// (2 s), with a margin.</summary>
-    const float MpPackBudget = 8f + 14f + 3f + 3 * (MpPackWalkSeconds + 0.3f) + 1f + 2f + 8f;
+    /// walk), freeing the hands (about 3 s), three bounded walks, turning and reaching (about 1 s), the hold check
+    /// (2 s) and a step back from the pack (a warp about 4 s, the settle up to 6 s), with a margin.</summary>
+    const float MpPackBudget = 8f + 14f + 3f + 3 * (MpPackWalkSeconds + 0.3f) + 1f + 2f + 10f + 8f;
 
     /// <summary>A vanilla host never wears a pack (MP run 12, #94): ask B to put one on (<see cref="MpRequest.WearPack"/>)
     /// and wait until A's copy of B's backpack slot shows it (Player.AddItem syncs it, Player.cs:113-114). Under
@@ -8403,6 +8403,31 @@ internal sealed partial class SelfTestRunner
         bool left = side >= 0f;
         // MP run 13: the spot behind left the pack 0.06 m past reach (vr.330); step in before turning away.
         yield return StepInToReach(left, Middle, Middle);
+        // Not with the pack at A's own waist either: a hand in A's own belt slot, an empty one too, is A's and never the
+        // friend's pack (Core WornPackPick.Yields). With the eye 0.2-0.3 m from the pack's middle the hand there was in one,
+        // and the grip opened a suitcase (rig runs, #411).
+        float eyeOff = FlatDistance(VRRig.Instance.Head.position, Middle());
+        var away = Flat(VRRig.Instance.Head.position - Middle());
+        if (
+            eyeOff < MpPackEyeClear
+            && Terrain(
+                c.Center + away * (MpPackEyeClear - eyeOff) + Vector3.up * 0.5f,
+                Vector3.down,
+                3f,
+                out var ground
+            )
+        )
+        {
+            yield return MpWarp(
+                c,
+                CentreOver(c, ground.point + Vector3.up * MpShortWarpLift),
+                "a step back from the host's pack"
+            );
+            if (!stepOk || stepSkip != null)
+                yield break;
+            Face(Middle());
+            yield return WaitStanceQuiet();
+        }
         // Read again: a step in can cross behind the pack, and turned by the side read before it the look came back toward
         // the pack's facing (b62: 96 and 69 degrees off it, 173 and 147 expected).
         side = Side();
@@ -8451,8 +8476,15 @@ internal sealed partial class SelfTestRunner
                 HelperFunctions.ZeroY(visuals.transform.forward)
             );
             string handNote = F(
-                $"the head {headOff:0}° round from behind the pack's middle (the game's limit 110°), the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00}), the drawn middle {Vector3.Distance(Middle(), visuals.transform.position):0.00} m from the pivot"
+                $"the head {headOff:0}° round from behind the pack's middle (the game's limit 110°), the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00}), the drawn middle {Vector3.Distance(Middle(), visuals.transform.position):0.00} m from the pivot, the eye {FlatDistance(VRRig.Instance.Head.position, Middle()):0.00} m from it level ({eyeOff:0.00} before any step back), {WornPackPick.BehindRoom(hand.N(), host.Center.N(), visuals.transform.forward.N()):0.00} m inside the cone behind the pack, A grounded {c.data.isGrounded}"
             );
+            if (Inventory.BodyInventory.Instance.HandInSlot(left))
+            {
+                SetupSkip(
+                    "the pack's middle is in A's own slot, which keeps the hand: " + handNote
+                );
+                yield break;
+            }
             if (gap >= SocialHands.PackMargin || toPivot < oldRadius)
             {
                 SetupSkip(
@@ -8518,6 +8550,10 @@ internal sealed partial class SelfTestRunner
             VRInput.TestOverride = hands;
         }
     }
+
+    /// <summary>The least level distance (m) from A's eye to the host's pack for dummy.pack's grip: past A's own belt slots
+    /// (0.32 m round the hips and 0.13 m wide, Core BodySlotLayout), and within a real arm's reach.</summary>
+    const float MpPackEyeClear = 0.65f;
 
     /// <summary>What <see cref="WatchPackHold"/> saw from the grip on: the game's hold on a worn pack, the pointed panel open
     /// on the host's pack, A's own wheel, and the first frame of each.</summary>

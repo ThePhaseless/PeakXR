@@ -118,6 +118,15 @@ internal sealed partial class SelfTestRunner
         yield return HostTo(CentreOver(host, spot + Vector3.up * 0.1f), optional: true);
         yield return WaitFor(() => FlatDistance(host.Center, spot) < 0.5f, 5f);
         yield return Wait(1f);
+        if (FlatDistance(host.Center, spot) > MpOpenRadius)
+        {
+            Plugin.Log.LogWarning(
+                F(
+                    $"[mptest] before {before}: the host did NOT reach the open ground at {spot:F1}: asked from {from:F1}, now at {host.Center:F1} (climbing {host.data.isClimbing}, warping {host.warping}, asked {!AskFailed}); the step runs where they are"
+                )
+            );
+            yield break;
+        }
         // A beside them on the same ground: what kept the two apart may lie in between, and the steps fail on a walk that
         // sticks.
         var c = Character.localCharacter;
