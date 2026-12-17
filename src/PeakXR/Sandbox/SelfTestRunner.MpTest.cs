@@ -7137,13 +7137,113 @@ internal sealed partial class SelfTestRunner
         // and the host to where it lay, for carry.
         var hostHome = host.Center;
         warpHome = c.Center;
+        if (PhotonNetwork.IsMasterClient)
+            bodyRestore += () =>
+            {
+                if (host != null)
+                    SandboxActions.Warp(host, hostHome);
+            };
+        // Once more at another lip when A does not stand over the friend: the game's warps landed A 0.2-0.3 m off their
+        // mark, at the lip's edge, and A went over it (2 of 43 dummy runs at 1.10). Where the two bodies are decides it,
+        // never the look or the shove.
+        Vector3? tried = null;
+        string retried = "";
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            yield return KickLowStand(c, host, tried);
+            if (!stepOk || stepSkip != null)
+                yield break;
+            if (kickStandBad == null || attempt > 0)
+                break;
+            tried = ledgeStand;
+            retried = $"second lip, at the first {kickStandBad}; ";
+            Plugin.Log.LogInfo("[mptest] kick-mode: " + retried + stepNote);
+            ReleaseHead();
+        }
+        Note(retried + stepNote);
+        float down = kickDown;
+        KickGeometry(c, host, out float pitched, out float flat, out float distance);
+        string geo = retried + F($"head {down:0} deg down; {KickGeometryNote(c, host)}");
+        if (
+            kickStandBad != null
+            || pitched >= grabbing.kickAngle - KickConeMargin
+            || flat <= grabbing.kickAngle + KickConeMargin
+            || distance >= grabbing.kickDistance - 0.02f
+        )
+        {
+            SetupFailed(
+                "looking down at the host lying beside A does not tell the two looks apart: "
+                    + (kickStandBad is { } bad ? bad + "; " : "")
+                    + geo
+            );
+            yield break;
+        }
+        float mark = CueMark();
+        float fall = host.data.fallSeconds;
+        yield return ShovePush(KickLowPush);
+        yield return WaitFor(() => c.data.isKicking, 1f);
+        if (!c.data.isKicking)
+        {
+            bool refused = CueLog.Capture.Fired(
+                VRInput.LeftHanded,
+                DenyReason.WrongAngle,
+                mark,
+                out _
+            );
+            Fail(
+                $"the shove looking down at the host lying below did not kick ({(refused ? "refused WrongAngle" : "no WrongAngle cue")}), where the game's kick lands: {geo}"
+            );
+            yield break;
+        }
+        bool fell = false;
+        for (float end = Now + grabbing.kickDelay + 1f; Now < end && !fell; )
+        {
+            float f = host.data.fallSeconds;
+            fell = f > fall + 0.01f;
+            fall = f;
+            yield return null;
+        }
+        if (!fell)
+        {
+            Fail(
+                "kicked looking down at the host lying below, but they never fell (no RPCA_Fall within the kick's delay): "
+                    + KickGeometryNote(c, host)
+            );
+            yield break;
+        }
+        kickNote = "looking down at the host lying below: kicked and they fell (" + geo + ")";
+        yield return PitchHead(kickEye, kickLevel, down, 0f, 0.4f);
+        ReleaseHead();
+    }
+
+    /// <summary>Why <see cref="KickLowStand"/> left A where the two looks cannot be told apart; null when it did not.</summary>
+    string kickStandBad;
+
+    /// <summary>The look <see cref="KickLowStand"/> ended in: the head's pitch (deg), and the eye and level view it is
+    /// pitched from.</summary>
+    float kickDown;
+    Vector3 kickEye;
+    Quaternion kickLevel;
+
+    /// <summary><see cref="KickLowFriend"/>'s stand: A on a lip, not the one at <paramref name="tried"/>, the passed-out
+    /// host at its foot, and A's head pitched down at them. Sets <see cref="kickStandBad"/>.</summary>
+    IEnumerator KickLowStand(Character c, Character host, Vector3? tried)
+    {
+        var grabbing = c.refs.grabbing;
+        kickStandBad = null;
         // A level floor 1 m out at its foot: on the 1.1 m crate lid the 0.97 runs found, a friend laid at the foot rolled
         // on to 1.2-4.7 m out and up to 2.8 m down (dummy runs).
         // Farther, then without the level floor, before a skip: the nearest such lip by the beach spawn was a luggage
         // lid, and the full run's luggage steps (vr.24, vr.82, vr.82b) had opened it, leaving none within 60 m.
         float floorOut = KickFloorOut,
             radius = LedgeRadius;
-        yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
+        yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius, tried);
+        if (!ledgeFound && tried != null)
+        {
+            // No other near: the same lip again, the warp may land better.
+            tried = null;
+            yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
+        }
         if (!ledgeFound)
         {
             radius = KickFarRadius;
@@ -7154,7 +7254,7 @@ internal sealed partial class SelfTestRunner
             floorOut = 0f;
             radius = LedgeRadius;
         }
-        yield return LedgeSpot(c, KickStepMin, KickStepMax, floorOut, radius);
+        yield return LedgeSpot(c, KickStepMin, KickStepMax, floorOut, radius, tried);
         if (!stepOk || stepSkip != null)
             yield break;
         // Against the face, not the hang point's 0.3 m off it: from there the level look was 58 deg off a friend 1.74 m
@@ -7173,12 +7273,6 @@ internal sealed partial class SelfTestRunner
             SetupFailed("no ground at the foot of the step under its face");
             yield break;
         }
-        if (PhotonNetwork.IsMasterClient)
-            bodyRestore += () =>
-            {
-                if (host != null)
-                    SandboxActions.Warp(host, hostHome);
-            };
         // Laid again once if it rolled off the foot: one dummy run at 1.10 found the friend 2.2 m out after the settle.
         for (int lay = 0; lay < 2; lay++)
         {
@@ -7240,19 +7334,16 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        float down = 0f;
-        var eye = VRInput.HeadPosition;
-        var level = LevelNow();
         // Pitched, then measured and stepped once toward the band if it moved out: turning to face the friend and
         // pitching the head moved A's centre 0.28 m, so a friend at 63 deg read 57 at the look (1.10), and walking to
         // the edge put another 78-95 deg under A, past the shove's 50-70 deg (no kick).
         for (int pass = 0; pass < 2; pass++)
         {
             var to = host.Center - c.Center;
-            down = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
-            eye = VRInput.HeadPosition;
-            level = LevelNow();
-            yield return PitchHead(eye, level, 0f, down, 0.4f);
+            kickDown = Mathf.Min(80f, Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg);
+            kickEye = VRInput.HeadPosition;
+            kickLevel = LevelNow();
+            yield return PitchHead(kickEye, kickLevel, 0f, kickDown, 0.4f);
             yield return ShoveReady();
             yield return WaitFor(
                 () =>
@@ -7264,6 +7355,12 @@ internal sealed partial class SelfTestRunner
             );
             to = host.Center - c.Center;
             float now = Mathf.Atan2(-to.y, LevelOf(to)) * Mathf.Rad2Deg;
+            if (now <= grabbing.kickAngle + KickConeMargin)
+                kickStandBad = F($"the friend lay {now:0} deg under A");
+            else if (to.magnitude >= grabbing.kickDistance - 0.02f)
+                kickStandBad = F($"the friend lay {to.magnitude:0.00} m from A");
+            else
+                kickStandBad = null;
             if (pass > 0 || (now >= KickDownLow && now <= KickDownHigh))
                 break;
             float move = LevelOf(to) - KickLevelFor(-to.y);
@@ -7275,6 +7372,12 @@ internal sealed partial class SelfTestRunner
                 );
             if (Mathf.Abs(move) < 0.05f)
                 break;
+            // With A's centre past the friend's, the step back from them led out over the drop (dummy run at 1.10).
+            if (EdgeAhead(c.Center + way * move, way, ledgeStand.y) <= 0f)
+            {
+                kickStandBad = "A's step to the friend led off the lip";
+                break;
+            }
             ReleaseHead();
             yield return KickStandAt(c, c.Center + way * move);
             if (!stepOk || stepSkip != null)
@@ -7282,55 +7385,6 @@ internal sealed partial class SelfTestRunner
             Face(HostPart(host, BodypartType.Torso));
             yield return Wait(0.3f);
         }
-        KickGeometry(c, host, out float pitched, out float flat, out float distance);
-        string geo = F($"head {down:0} deg down; {KickGeometryNote(c, host)}");
-        if (
-            pitched >= grabbing.kickAngle - KickConeMargin
-            || flat <= grabbing.kickAngle + KickConeMargin
-            || distance >= grabbing.kickDistance - 0.02f
-        )
-        {
-            SetupFailed(
-                "looking down at the host lying beside A does not tell the two looks apart: " + geo
-            );
-            yield break;
-        }
-        float mark = CueMark();
-        float fall = host.data.fallSeconds;
-        yield return ShovePush(KickLowPush);
-        yield return WaitFor(() => c.data.isKicking, 1f);
-        if (!c.data.isKicking)
-        {
-            bool refused = CueLog.Capture.Fired(
-                VRInput.LeftHanded,
-                DenyReason.WrongAngle,
-                mark,
-                out _
-            );
-            Fail(
-                $"the shove looking down at the host lying below did not kick ({(refused ? "refused WrongAngle" : "no WrongAngle cue")}), where the game's kick lands: {geo}"
-            );
-            yield break;
-        }
-        bool fell = false;
-        for (float end = Now + grabbing.kickDelay + 1f; Now < end && !fell; )
-        {
-            float f = host.data.fallSeconds;
-            fell = f > fall + 0.01f;
-            fall = f;
-            yield return null;
-        }
-        if (!fell)
-        {
-            Fail(
-                "kicked looking down at the host lying below, but they never fell (no RPCA_Fall within the kick's delay): "
-                    + KickGeometryNote(c, host)
-            );
-            yield break;
-        }
-        kickNote = "looking down at the host lying below: kicked and they fell (" + geo + ")";
-        yield return PitchHead(eye, level, down, 0f, 0.4f);
-        ReleaseHead();
     }
 
     /// <summary>How long (s) A carries the host, grips open and standing, before putting them down: a player walks
