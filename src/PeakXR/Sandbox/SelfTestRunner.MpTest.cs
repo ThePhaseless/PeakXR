@@ -6016,7 +6016,7 @@ internal sealed partial class SelfTestRunner
         // Still down the slope at the hold, after the step-ins came down it (#112): else the case was not played.
         float holdDrop = DownhillDrop(c, host);
         string slope = F(
-            $"the host's ground {holdDrop:0.00} m under A's, their mouth {rig.Head.position.y - Mouth().y:0.00} m under A's eye at the hold; {slopeNote}"
+            $"the host's ground {holdDrop:0.00} m under A's, their mouth {rig.Head.position.y - Mouth().y:0.00} m under A's eye at the hold (middles {c.Center.y - host.Center.y:0.00} m, game ground {c.data.groundPos.y - host.data.groundPos.y:0.00} m apart in height, {FlatDistance(c.Center, host.Center):0.00} m level, A {Vector3.Angle(Flat(c.Center - host.Center), -slopeDown):0} deg off the uphill line, the host {FlatDistance(host.Center, slopeLower):0.00} m off their spot); {slopeNote}"
         );
         if (!SelfTestChecks.DownhillAtHold(holdDrop))
         {

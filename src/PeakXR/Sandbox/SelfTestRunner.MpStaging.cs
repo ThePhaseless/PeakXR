@@ -233,6 +233,8 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        slopeLower = lower;
+        slopeDown = down;
         string place = F(
             $"the slope at ({spot.x:0.0}, {spot.y:0.0}, {spot.z:0.0}), the ground {drop:0.00} m lower {MpSlopeApart:0.0} m along ({down.x:0.00}, {down.z:0.00})"
         );
@@ -263,6 +265,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>What <see cref="HostDownSlope"/> found, for feed-refuse's note.</summary>
     string slopeNote;
+
+    /// <summary><see cref="HostDownSlope"/>'s spot for the host, and the level heading down to it from A's.</summary>
+    Vector3 slopeLower;
+
+    Vector3 slopeDown;
 
     /// <summary>How far (m) the ground under the host's middle lies under the ground under A's; NaN with either over no
     /// ground.</summary>
