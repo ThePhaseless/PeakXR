@@ -6137,6 +6137,11 @@ internal sealed partial class SelfTestRunner
         // Out of the band's visit, to the side, then to where the first try starts.
         yield return MoveTrack(left, ClearOfHost(left), 0.4f);
         yield return WaitFor(() => Social.SocialHands.Instance.FeedState == HandOverState.None, 2f);
+        // Back on the slope's spots: the rest in the band can shove the host down it (worn-pack: 1.04 m apart after it,
+        // the eye 0.89 m from the mouth, past the reach).
+        yield return SlopeHoldStand();
+        if (!stepOk || stepSkip != null)
+            yield break;
         yield return MoveTrack(left, OutTrack(new MouthTries()), 0.5f);
         var c = Character.localCharacter;
         float gap = Vector3.Distance(rig.Head.position, Mouth());
