@@ -4108,6 +4108,75 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>
+    /// <see cref="MpRestInBand"/> for a host lower down the slope (feed-refuse, #112): the item, turned to lie level ahead
+    /// of the hand, comes down before their face first (<see cref="MouthTries.FromAbove"/>) and rests under the head's
+    /// ball with its nearest point in the band, the hand still. How far before the mouth it stops is steered by the nearer
+    /// of the item and its place, as there. Brought along the old way from a lower host's side the item went into the
+    /// zone, then rested 0.73 m off (worn-pack, rig runs).
+    /// </summary>
+    IEnumerator MpRestInBandFromAbove(
+        bool left,
+        Item item,
+        Character host,
+        HeldGrip grip,
+        Func<bool> done
+    )
+    {
+        var rig = VRRig.Instance;
+        float ahead = MpBandAboveStart;
+        const float mid = (MpBandLow + MpBandHigh) * 0.5f;
+        for (
+            float end = Now + MpBandBudget;
+            Now < end && item != null && HeldItem() == item && !done();
+
+        )
+        {
+            var mouth = HostPart(host, BodypartType.Head);
+            bandGap = Social.SocialHands.FeedGap(item, mouth);
+            float place = bandPlace = Social.SocialHands.FeedPlaceGap(item, mouth);
+            float steer = float.IsInfinity(place) ? bandGap : HandScript.BandGap(bandGap, place);
+            // Still once in the band (the near dwell wants the hand still); else in or out at 0.1 m/s.
+            if (steer < MpBandLow + 0.01f || steer > MpBandHigh - 0.01f)
+                ahead = Mathf.Clamp(
+                    ahead + Mathf.Sign(mid - steer) * 0.1f * Time.unscaledDeltaTime,
+                    0f,
+                    0.9f
+                );
+            var placeWorld =
+                rig.Origin.TransformPoint(Script(left).Position) + grip.World(rig, Script(left));
+            var at = MouthTries
+                .FromAbove(
+                    mouth.N(),
+                    rig.Head.position.N(),
+                    placeWorld.N(),
+                    MouthTries.FirstHeight,
+                    ahead
+                )
+                .U();
+            var goal =
+                VRInput.HeadPosition
+                + Vector3.ClampMagnitude(
+                    rig.Origin.InverseTransformPoint(at - grip.World(rig, Script(left)))
+                        - VRInput.HeadPosition,
+                    MpFeedHold
+                );
+            SetHand(
+                left,
+                Vector3.Distance(goal, Script(left).Position) > 0.01f
+                    ? HandScript
+                        .Approach(Script(left).Position.N(), goal.N(), 0.4f, Time.unscaledDeltaTime)
+                        .U()
+                    : goal
+            );
+            yield return null;
+        }
+    }
+
+    /// <summary>Where <see cref="MpRestInBandFromAbove"/> first stops the item's place before the mouth (m): the band's
+    /// middle plus about half a Compass.</summary>
+    const float MpBandAboveStart = 0.45f;
+
     /// <summary>The lowest (m) under the host's mouth <see cref="MpRestInBand"/> brings the item: less than the band's near
     /// end, so its place can still go through the band.</summary>
     const float MpBandUnder = 0.25f;
@@ -5968,38 +6037,11 @@ internal sealed partial class SelfTestRunner
         yield return HostDownSlope();
         if (!stepOk || stepSkip != null)
             yield break;
-        yield return MpStandOff(Host());
-        // The near band's refusal comes only with the view on them (HandOver.Watches).
-        LookAtPoint(HostPart(Host(), BodypartType.Head));
-        Affordance.ResetGate();
-        float nearMark = CueMark();
-        yield return MpRestInBand(
-            nearLeft,
-            item,
-            Host(),
-            () => CueLog.Capture.Buzzed(nearLeft, DenyReason.CantUse, nearMark, out _)
-        );
-        yield return ExpectBuzz(nearLeft, DenyReason.CantUse, nearMark, 0.5f);
-        if (!stepOk)
-        {
-            var keeper = AvatarPoseDriver.Of(Character.localCharacter);
-            failNote += F(
-                $"; the item rested {bandGap:0.00} m from the host's mouth with the trigger up, its place {bandPlace:0.00} m (band {MpBandLow:0.00}-{MpBandHigh:0.00}){(keeper != null && keeper.HeldBackBody == Host() ? ", the host's body holding it off: silence (case held off)" : "")}"
-            );
-            yield break;
-        }
-        var nearCue = cueNote;
-        EndGlance();
-        Affordance.ResetGate();
         var host = Host();
         var rig = VRRig.Instance;
         // The zone SocialHands.UpdateFeed tests: the item's nearest point within FeedRadius of the Head bodypart.
         Vector3 Mouth() => HostPart(host, BodypartType.Head);
-        bool left = LocalHold.ItemInLeftHand;
-        // The hand keeps its turn from here through the hold: re-aimed from the head every frame, the turn moved the
-        // item's offset, which moved the aim, which turned the hand again (MP run 17: the hand swung 0.15 m every other
-        // frame).
-        yield return OfferFromBelow(left, host);
+        bool left = nearLeft;
         // The host's mouth must be within arm's reach of the head, not on a ledge below (MP run 7: the hand was driven
         // 1.4 m under the floor toward a host down the slope). No step-ins on the slope: they shoved the host and slid A
         // round them onto level ground (guard pass, worn-pack); from the stage's own spot the offer from above reaches.
@@ -6062,6 +6104,32 @@ internal sealed partial class SelfTestRunner
                     MpFeedHold
                 );
         }
+        // The near band's refusal comes only with the view on them (HandOver.Watches).
+        LookAtPoint(Mouth());
+        Affordance.ResetGate();
+        float nearMark = CueMark();
+        yield return MpRestInBandFromAbove(
+            left,
+            item,
+            host,
+            grip,
+            () => CueLog.Capture.Buzzed(left, DenyReason.CantUse, nearMark, out _)
+        );
+        yield return ExpectBuzz(left, DenyReason.CantUse, nearMark, 0.5f);
+        if (!stepOk)
+        {
+            var keeper = AvatarPoseDriver.Of(Character.localCharacter);
+            failNote += F(
+                $"; the item rested {bandGap:0.00} m from the host's mouth with the trigger up, its place {bandPlace:0.00} m (band {MpBandLow:0.00}-{MpBandHigh:0.00}){(keeper != null && keeper.HeldBackBody == host ? ", the host's body holding it off: silence (case held off)" : "")}"
+            );
+            yield break;
+        }
+        var nearCue = cueNote;
+        EndGlance();
+        Affordance.ResetGate();
+        // Out of the band's visit, to the side, then to where the first try starts.
+        yield return CarryFoodBack(left);
+        yield return WaitFor(() => Social.SocialHands.Instance.FeedState == HandOverState.None, 2f);
         yield return MoveTrack(left, OutTrack(new MouthTries()), 0.5f);
         var c = Character.localCharacter;
         float gap = Vector3.Distance(rig.Head.position, Mouth());

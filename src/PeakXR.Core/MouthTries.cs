@@ -176,12 +176,14 @@ public sealed class MouthTries
         return MathF.Sqrt(dz * dz + dh * dh);
     }
 
-    /// <summary>How far before the mouth's spot (m, level toward the feeder) <see cref="FromAbove"/> brings an item down:
-    /// clear of the head's ball (<see cref="WitnessSight.HeadRadius"/>) by about the half width of a Compass.</summary>
-    public const float AboveOut = 0.45f;
+    /// <summary>How far before the mouth's spot (m, level toward the feeder) <see cref="FromAbove"/> brings an item's place
+    /// down: past the head's ball at the mouth's height (0.21 m out). At 0.45 m the hand, 0.34 m behind a Compass lying
+    /// ahead of it, had to go behind the feeder's eye, past their reach (rig runs).</summary>
+    public const float AboveOut = 0.3f;
 
-    /// <summary>How far over a try's height (m) an item's place may be and still go straight in.</summary>
-    public const float AboveSlack = 0.06f;
+    /// <summary>How far over a try's height (m) an item's place may be and still go straight in: a hand at its reach left
+    /// the place 0.07 m over it, and the item never went in (rig runs).</summary>
+    public const float AboveSlack = 0.08f;
 
     /// <summary>
     /// Where an item's place goes next when it is offered from above, to a friend who stands lower (#112, on a slope):
