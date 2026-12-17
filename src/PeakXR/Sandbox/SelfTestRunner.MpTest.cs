@@ -219,7 +219,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("feed", 180f, true, Feed());
         yield return MpStep("feed-fetch-front", 90f, true, FeedFetchFront());
         yield return MpStep("feed-held-ahead", 120f, true, FeedHeldAhead());
-        yield return MpStep("feed-bag-aside", 120f, true, FeedBagAside());
+        yield return MpStep("feed-bag-aside", 180f, true, FeedBagAside());
         yield return MpStep("feed-side", 120f, true, FeedFromSide());
         yield return MpSocialSteps();
         MpFinish("script done");
@@ -3554,68 +3554,90 @@ internal sealed partial class SelfTestRunner
         // carry, the food caught under the host's hip, leg or arm and stayed 0.3-0.7 m under the mouth (dummy runs), and
         // every two-client round skipped here. The points hang off the mouth, not A's eye: A stands 0.4-0.6 m from it, and
         // points ahead of the eye met the host's chest.
-        var mouthAt = HostPart(host, BodypartType.Head);
-        var toA = Flat(rig.Head.position - mouthAt);
-        var path = new[]
+        // Up to three ways in, as a player draws back and tries again: straight, then from either side. When their shoulder,
+        // arm or chest catches the bag on the way, lowering only slides it along them, 0.22-0.28 m off (2 of 8 dummy runs,
+        // five of six two-client rounds).
+        int tries = 0;
+        foreach (float from in FetchFrontFrom)
         {
-            mouthAt + toA * FetchFrontClear + Vector3.down * FetchFrontChest,
-            mouthAt + toA * FetchFrontClear + Vector3.down * under,
-            mouthAt + toA * FetchFrontNear + Vector3.down * under,
-        };
-        foreach (var point in path)
-            yield return Sampled(
-                MoveTrack(
+            tries++;
+            under = MouthTries.UnderFrom;
+            past = FetchFrontPast;
+            side = from;
+            if (tries > 1)
+                yield return Sampled(MoveTrack(left, FetchFrontLow(left), 0.4f), Sample);
+            var mouthAt = HostPart(host, BodypartType.Head);
+            var toA = Flat(rig.Head.position - mouthAt);
+            var path = new[]
+            {
+                mouthAt + toA * FetchFrontClear + Across() * from + Vector3.down * FetchFrontChest,
+                mouthAt + toA * FetchFrontClear + Across() * from + Vector3.down * under,
+                mouthAt + toA * FetchFrontNear + Across() * from + Vector3.down * under,
+            };
+            foreach (var point in path)
+                yield return Sampled(
+                    MoveTrack(
+                        left,
+                        rig.Origin.InverseTransformPoint(point - grip.World(rig, Script(left))),
+                        0.4f
+                    ),
+                    Sample
+                );
+            // Past the mouth at a hand's speed, never resting on the way, on until its place is clear of the limit.
+            for (float end = Now + 3f; Now < end && !Fed() && HeldItem() == item; )
+            {
+                var goal = PastHead();
+                bool clear =
+                    Social.SocialHands.FeedPlaceGap(item, HostPart(host, BodypartType.Head))
+                    >= HandOver.PlaceRadius + 0.08f;
+                if (clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
+                    break;
+                if (!clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
+                    past = Mathf.Min(past + 0.5f * Time.unscaledDeltaTime, FetchFrontMostPast);
+                Centre();
+                Sample();
+                SetHand(
                     left,
-                    rig.Origin.InverseTransformPoint(point - grip.World(rig, Script(left))),
-                    0.4f
-                ),
-                Sample
-            );
-        // Past the mouth at a hand's speed, never resting on the way, on until its place is clear of the limit.
-        for (float end = Now + 3f; Now < end && !Fed() && HeldItem() == item; )
-        {
-            var goal = PastHead();
-            bool clear =
-                Social.SocialHands.FeedPlaceGap(item, HostPart(host, BodypartType.Head))
-                >= HandOver.PlaceRadius + 0.08f;
-            if (clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
+                    HandScript
+                        .Approach(Script(left).Position.N(), goal.N(), 1.5f, Time.unscaledDeltaTime)
+                        .U()
+                );
+                yield return null;
+            }
+            // A use that began on the way past is judged with the place it had then: at the mouth that is a fair feed.
+            if (Fed() || used)
                 break;
-            if (!clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
-                past = Mathf.Min(past + 0.5f * Time.unscaledDeltaTime, FetchFrontMostPast);
-            Centre();
-            SetHand(
-                left,
-                HandScript
-                    .Approach(Script(left).Position.N(), goal.N(), 1.5f, Time.unscaledDeltaTime)
-                    .U()
-            );
-            yield return null;
-        }
-        closest = place = float.MaxValue;
-        inZone = 0f;
-        used = false;
-        // Lower until the food is in the zone, then held there past what the dwell and the cast took in #119's run (0.3 s,
-        // then 1.15 s in all).
-        for (
-            float end = Now + 6f;
-            Now < end && inZone < FetchFrontRest && !Fed() && HeldItem() == item;
+            closest = place = float.MaxValue;
+            inZone = 0f;
+            // Lower until the food is in the zone, then held there past what the dwell and the cast took in #119's run (0.3 s,
+            // then 1.15 s in all).
+            for (
+                float end = Now + 6f;
+                Now < end && inZone < FetchFrontRest && !Fed() && HeldItem() == item;
 
-        )
-        {
-            under = MouthTries.Lower(
-                under,
-                Social.SocialHands.FeedGap(item, HostPart(host, BodypartType.Head))
-                    <= Social.SocialHands.FeedRadius,
-                Time.unscaledDeltaTime
+            )
+            {
+                under = MouthTries.Lower(
+                    under,
+                    Social.SocialHands.FeedGap(item, HostPart(host, BodypartType.Head))
+                        <= Social.SocialHands.FeedRadius,
+                    Time.unscaledDeltaTime
+                );
+                Centre();
+                SetHand(left, PastHead());
+                Sample();
+                yield return null;
+            }
+            if (inZone >= HandOver.MouthDwell || Fed() || used || HeldItem() != item)
+                break;
+            Plugin.Log.LogInfo(
+                F($"[mptest] feed-fetch-front: way in {tries} from {from:+0.00;-0.00} m across: ")
+                    + Seen()
             );
-            Centre();
-            SetHand(left, PastHead());
-            Sample();
-            yield return null;
         }
         var note =
             Seen()
-            + F($", aimed {under:0.00} m under it, {side:+0.00;-0.00} m across; ")
+            + F($", aimed {under:0.00} m under it, {side:+0.00;-0.00} m across, way in {tries}; ")
             + mpFrontNote;
         bool fed = Fed();
         if (!fed && HeldItem() == item)
@@ -3661,6 +3683,9 @@ internal sealed partial class SelfTestRunner
     const float FetchFrontChest = 0.4f;
 
     const float FetchFrontMostPast = 0.9f;
+
+    /// <summary>How far (m) across the line from A, toward the host's side on A's right, each way in starts.</summary>
+    static readonly float[] FetchFrontFrom = { 0f, 0.25f, -0.25f };
 
     /// <summary>How fast feed-fetch-front's aim moves across the line against the bag's drift (per second, of the drift),
     /// and the most it moves (m).</summary>
@@ -5147,6 +5172,36 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator FeedBagAside()
     {
+        // A bag that swings to their front feeds there, rightly, and shows nothing about one that hangs aside (30 of 108
+        // dummy runs): fresh food then, and their other side first.
+        var swung = new List<string>();
+        for (int go = 0; go < BagAsideGoes; go++)
+        {
+            bagSwung = null;
+            yield return BagAsideOnce(go % 2 == 0 ? 1f : -1f);
+            if (bagSwung == null)
+            {
+                if (swung.Count > 0 && stepNote != null)
+                    stepNote +=
+                        $" (after the bag swung to their front {swung.Count} time(s): {string.Join(" | ", swung)})";
+                yield break;
+            }
+            swung.Add(bagSwung);
+            Plugin.Log.LogInfo(
+                "[mptest] feed-bag-aside: the bag swung to their front: " + bagSwung
+            );
+        }
+        SetupSkip("the bag swung to their front before the feed: " + string.Join(" | ", swung));
+    }
+
+    /// <summary>How many foods feed-bag-aside gives before it skips.</summary>
+    const int BagAsideGoes = 3;
+
+    /// <summary>Set when the last <see cref="BagAsideOnce"/> fed with the bag at their front, which proves nothing.</summary>
+    string bagSwung;
+
+    IEnumerator BagAsideOnce(float firstSide)
+    {
         yield return FreeHands();
         if (!stepOk)
             yield break;
@@ -5197,7 +5252,7 @@ internal sealed partial class SelfTestRunner
         var tried = new List<string>();
         for (int way = 0; way < 2; way++)
         {
-            float side = way == 0 ? 1f : -1f;
+            float side = way == 0 ? firstSide : -firstSide;
             Face(HostPart(host, BodypartType.Head));
             LookAtPoint(HostPart(host, BodypartType.Head));
             yield return HoldingHandSettled();
@@ -5261,7 +5316,9 @@ internal sealed partial class SelfTestRunner
             }
             if (fed)
             {
-                SetupSkip("the bag swung to their front before the feed: " + note);
+                bagSwung = note;
+                // The friend's Consume empties the hand a moment later.
+                yield return WaitFor(() => HeldItem() != item, 2f);
                 yield break;
             }
             if (rested >= 1.5f && feeder <= FeedZone.FrontDegrees)
