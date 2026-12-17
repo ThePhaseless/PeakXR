@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 namespace PeakXR.Core;
 
@@ -169,6 +170,31 @@ public sealed class MouthTries
         float dz = Math.Max(Math.Abs(z) - wide, 0f);
         float dh = Math.Max(Math.Abs(h) - thin, 0f);
         return MathF.Sqrt(dz * dz + dh * dh);
+    }
+
+    /// <summary>How far before the mouth's spot (m, level toward the feeder) <see cref="FromAbove"/> brings an item down:
+    /// clear of the head's ball (<see cref="WitnessSight.HeadRadius"/>) by about the half width of a Compass.</summary>
+    public const float AboveOut = 0.45f;
+
+    /// <summary>How far over a try's height (m) an item's place may be and still go straight in.</summary>
+    public const float AboveSlack = 0.06f;
+
+    /// <summary>
+    /// Where an item's place goes next when it is offered from above, to a friend who stands lower (#112, on a slope):
+    /// over its try's height (<paramref name="height"/> off the mouth's spot), it goes down at
+    /// least <see cref="AboveOut"/> before the mouth, toward the feeder's <paramref name="eye"/>; at that height it goes
+    /// straight in. Brought straight to the mouth from above, it met the front of the head's ball, which reaches
+    /// 0.38 m out over the mouth, and the friend's head held it 0.26-0.42 m off (dummy runs). Under the ball the way in is
+    /// open.
+    /// </summary>
+    public static Vector3 FromAbove(Vector3 mouth, Vector3 eye, Vector3 place, float height)
+    {
+        var target = mouth + new Vector3(0f, height, 0f);
+        var toEye = new Vector3(eye.X - mouth.X, 0f, eye.Z - mouth.Z);
+        if (place.Y - target.Y <= AboveSlack || toEye.LengthSquared() < 1e-6f)
+            return target;
+        toEye = Vector3.Normalize(toEye);
+        return target + toEye * Math.Max(Vector3.Dot(place - mouth, toEye), AboveOut);
     }
 
     /// <summary>The zone's exit radius (m, <c>SocialHands.FeedExitRadius</c>).</summary>

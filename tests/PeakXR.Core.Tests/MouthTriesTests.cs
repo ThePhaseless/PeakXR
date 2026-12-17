@@ -263,4 +263,30 @@ public class MouthTriesTests
         Assert.Equal(0, plain.Try);
         Assert.Equal(0f, plain.Skew);
     }
+
+    // A friend 0.4 m lower on a slope (#112): their mouth at the origin, A's eye up the slope along +z.
+    static readonly System.Numerics.Vector3 Eye = new(0f, 0.4f, 0.5f);
+
+    [Fact]
+    public void FromAbove_AnItemOverTheMouthGoesOutBeforeTheHeadAndDown()
+    {
+        // 0.2 m out and 0.3 m up: inside the reach of the head's ball (0.38 m round a point 0.32 m up).
+        var to = MouthTries.FromAbove(default, Eye, new(0f, 0.3f, 0.2f), -0.12f);
+        Assert.Equal(new System.Numerics.Vector3(0f, -0.12f, MouthTries.AboveOut), to);
+    }
+
+    [Fact]
+    public void FromAbove_FarOutItGoesStraightDown()
+    {
+        var to = MouthTries.FromAbove(default, Eye, new(0f, 0.3f, 0.6f), -0.12f);
+        Assert.Equal(0.6f, to.Z, 3);
+        Assert.Equal(-0.12f, to.Y, 3);
+    }
+
+    [Fact]
+    public void FromAbove_DownAtItsHeightItGoesIn()
+    {
+        var to = MouthTries.FromAbove(default, Eye, new(0f, -0.1f, 0.5f), -0.12f);
+        Assert.Equal(new System.Numerics.Vector3(0f, -0.12f, 0f), to);
+    }
 }
