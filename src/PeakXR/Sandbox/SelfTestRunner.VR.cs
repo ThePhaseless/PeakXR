@@ -1732,20 +1732,19 @@ internal sealed partial class SelfTestRunner
             || SnowSlope(c.Center, seen, out snow)
         )
             yield return WarpFacing(snow.point, 0.7f);
-        // The menu opens along the view, so turn until snow lies ahead to sit behind it.
+        // The menu opens along the view, so turn until snow lies ahead to sit behind it. It hangs at eye height, so the
+        // first turn asks for snow or open sky both level and 10 deg down: snow under the feet with a cliff beyond left
+        // the plate over the cliff (rel2-s6, relr-trip-1/2: needed 0.40 on the same map every time). The second turn
+        // takes snow 10 or 25 deg down, as before.
         var rig = VRRig.Instance;
         bool ahead = false;
-        for (int i = 0; i < 24 && !ahead; i++)
+        for (int i = 0; i < 36 && !ahead; i++)
         {
-            var dir = Vector3.RotateTowards(
-                Flat(rig.Head.forward),
-                Vector3.down,
-                (i < 12 ? 10f : 25f) * Mathf.Deg2Rad,
-                0f
-            );
             ahead =
-                Terrain(rig.Head.position, dir, 40f, out var hit)
-                && SnowMaterial(hit.collider) != null;
+                i < 12
+                    ? SnowOrSky(rig.Head.position, Flat(rig.Head.forward), 0f)
+                        && SnowOrSky(rig.Head.position, Flat(rig.Head.forward), 10f)
+                    : SnowAt(rig.Head.position, Flat(rig.Head.forward), i < 24 ? 10f : 25f);
             if (!ahead)
             {
                 rig.RotateYaw(30f);
@@ -1870,6 +1869,27 @@ internal sealed partial class SelfTestRunner
                     return true;
         return false;
     }
+
+    /// <summary>vr.580c: snow <paramref name="down"/> degrees under the level <paramref name="flat"/> within 40 m of
+    /// <paramref name="eye"/>.</summary>
+    static bool SnowAt(Vector3 eye, Vector3 flat, float down) =>
+        Terrain(
+            eye,
+            Vector3.RotateTowards(flat, Vector3.down, down * Mathf.Deg2Rad, 0f),
+            40f,
+            out var hit
+        )
+        && SnowMaterial(hit.collider) != null;
+
+    /// <summary>vr.580c: <see cref="SnowAt"/>, or nothing of the map within 60 m that way (sky).</summary>
+    static bool SnowOrSky(Vector3 eye, Vector3 flat, float down) =>
+        !Terrain(
+            eye,
+            Vector3.RotateTowards(flat, Vector3.down, down * Mathf.Deg2Rad, 0f),
+            60f,
+            out var hit
+        )
+        || SnowMaterial(hit.collider) != null;
 
     /// <summary>vr.580c: the nearest walkable (up to about 45 deg) snow or ice ground within 150 m of
     /// <paramref name="from"/> on a 10 m grid, by the game's snow test; <paramref name="seen"/> counts every ground
