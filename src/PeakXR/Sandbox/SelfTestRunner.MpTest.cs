@@ -8301,7 +8301,7 @@ internal sealed partial class SelfTestRunner
                 HelperFunctions.ZeroY(visuals.transform.forward)
             );
             string handNote = F(
-                $"the head {headOff:0}° round from behind the pack's middle (the game's limit 110°), the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00}), the drawn middle {Vector3.Distance(Middle(), visuals.transform.position):0.00} m from the pivot"
+                $"the head {headOff:0}° round from behind the pack's middle (the game's limit 110°), the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00}), the drawn middle {Vector3.Distance(Middle(), visuals.transform.position):0.00} m from the pivot, the eye {FlatDistance(VRRig.Instance.Head.position, Middle()):0.00} m from it level, in A's own slot {Inventory.BodyInventory.Instance.HandInSlot(left)}, {WornPackPick.BehindRoom(hand.N(), host.Center.N(), visuals.transform.forward.N()):0.00} m inside the cone behind the pack, A grounded {c.data.isGrounded}"
             );
             if (gap >= SocialHands.PackMargin || toPivot < oldRadius)
             {
