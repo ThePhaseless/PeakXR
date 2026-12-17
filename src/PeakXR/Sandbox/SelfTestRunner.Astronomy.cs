@@ -242,6 +242,14 @@ internal sealed partial class SelfTestRunner
 
         // Leg 1: the head on the sun, the lens 30 degrees below the horizon on the sun's side.
         Vector3 Below() => (Flat(SunWay()) - Vector3.up * 0.58f).normalized;
+        // The hand low at its side, under the body's centre: the sight line rises from there, so the binoculars are off
+        // it and the game's own look (which they would block as well) is what is tested.
+        var side = Flat(rig.Head.right) * (left ? -1f : 1f);
+        yield return MoveTo(
+            left,
+            () => c.Center + side * 0.3f + Flat(SunWay()) * 0.2f + Vector3.down * 0.25f,
+            0.4f
+        );
         var one = new AstronomyLeg();
         yield return AstronomyWatch(left, () => SunWay(), Below, one);
         // Leg 2: the lens on the sun, the head 30 degrees down, and the hand up on the sight line from the sun to the
@@ -260,6 +268,11 @@ internal sealed partial class SelfTestRunner
             SetupSkip("the sight line from the sun to the body was blocked during a leg: " + note);
         else if (one.HeadMax > SunCone * 0.5f || one.LensMin < 20f)
             SetupSkip("leg 1 never had the head on the sun and the lens off it: " + note);
+        else if (one.OnLine > 0)
+            SetupSkip(
+                "leg 1 had the binoculars on the sight line, which blocks the game's own look too: "
+                    + note
+            );
         else if (two.LensMax > SunCone - 2f || two.HeadMin < 20f)
             SetupSkip("leg 2 never had the lens on the sun and the head off it: " + note);
         else if (two.OnLine == 0)
