@@ -804,6 +804,17 @@ public class HandOverTests
     }
 
     [Fact]
+    public void InTheZonesExitRingWithThePlaceOff_FoodsNearBandDwellStartsOverAsBefore()
+    {
+        // The exit-ring rule is for an item they cannot take: food passing through the zone with its place off restarts
+        // the near band's dwell, as it did before the rule.
+        var h = Mouth();
+        Assert.Equal(HandOverState.None, Near(h, dt: 0.2f));
+        h.Update(true, false, true, false, 0.05f, true, placeGap: 0.25f, nearGap: 0.27f);
+        Assert.Equal(HandOverState.None, Near(h, dt: 0.15f));
+    }
+
+    [Fact]
     public void InTheZonesExitRingWithThePlaceOff_TheDwellStillRefusesOnceThePlaceComesIn()
     {
         var h = Mouth();

@@ -532,10 +532,10 @@ public sealed class HandOver
             nearFor = 0f;
             return HandOverState.None;
         }
-        // In the zone's stay ring with the place off it the dwell cannot count: the near band speaks there instead (#112:
-        // kept 0.27 m off, its place 0.25 m, 3 s with nothing said).
+        // In the zone's stay ring with the place off it the dwell cannot count: for an item they cannot take the near band
+        // speaks there instead (#112: kept 0.27 m off, its place 0.25 m, 3 s with nothing said). Food keeps its old path.
         bool placeOff = placeGap > PlaceRadius;
-        if (!placeOff)
+        if (usable || !placeOff)
             nearFor = 0f;
         var state = Step(trigger, usable);
         if (Dwell > 0f && state is HandOverState.None or HandOverState.Hint)
