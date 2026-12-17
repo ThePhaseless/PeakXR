@@ -2059,7 +2059,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             // After the drain, so exceptions logged while the shots finished are in the count.
             File.AppendAllText(
                 logPath,
-                $"{shotLine}\n{report.SummaryModLine()}\nvanilla-exceptions: {report.VanillaExceptions}\n"
+                $"{shotLine}\n{report.SummaryModLine()}\nvanilla-exceptions: {report.VanillaExceptions}\noffline-ticket-exceptions: {report.OfflineTicketExceptions}\n"
             );
         }
         catch (IOException e)

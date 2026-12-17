@@ -231,6 +231,32 @@ public class SelfTestReportTests
     }
 
     [Fact]
+    public void OfflineSteamTicketException_IsCountedApartFromVanillaExceptions()
+    {
+        // Verbatim shape from a rig run with Steam logged off: the game asks for a new ticket every frame.
+        var r = new SelfTestReport();
+        r.Begin("dummy.spawn", 0f);
+        r.Exception(
+            "ArgumentOutOfRangeException: Non-negative number required.",
+            "System.Array.Resize[T] (T[]& array, System.Int32 newSize)\n"
+                + "SteamAuthTicketService.GetSteamAuthTicket ()\n"
+                + "SteamAuthTicketService.GenerateNewTicket ()\n"
+                + "SteamAuthTicketService.Update ()\n"
+                + "GameHandler.Update ()"
+        );
+        r.Exception(
+            "ArgumentOutOfRangeException: Non-negative number required.",
+            "System.Array.Resize[T] (T[]& array, System.Int32 newSize)\n"
+                + "Portningsbolaget.Photon.SteamPhotonAuthManager.GetSteamAuthTicket (Steamworks.HAuthTicket& ticket)"
+        );
+        r.End(true, 1f, null);
+
+        Assert.Equal(0, r.VanillaExceptions);
+        Assert.Equal(2, r.OfflineTicketExceptions);
+        Assert.Equal("dummy.spawn PASS 1.00s", r.Line(0));
+    }
+
+    [Fact]
     public void ExceptionWithOtherPeakXRFrame_StillFails()
     {
         var r = new SelfTestReport();
