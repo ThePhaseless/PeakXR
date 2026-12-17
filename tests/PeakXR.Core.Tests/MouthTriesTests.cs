@@ -267,6 +267,22 @@ public class MouthTriesTests
     // A friend 0.4 m lower on a slope (#112): their mouth at the origin, A's eye up the slope along +z.
     static readonly System.Numerics.Vector3 Eye = new(0f, 0.4f, 0.5f);
 
+    [Theory]
+    // A usual slope: the hand reaches with the item level, at either world scale's reach.
+    [InlineData(0.45f, 0.55f, 0.754f, 0f)]
+    [InlineData(0.45f, 0.55f, 0.662f, 0f)]
+    // #418 at 1.10: the mouth 0.57 m under the eye, 0.47 m out; level the hand needed 0.8 m of its 0.66 m.
+    [InlineData(0.57f, 0.47f, 0.662f, 28f)]
+    [InlineData(0.51f, 0.44f, 0.662f, 25f)]
+    // Out of reach even tipped: as far as it goes.
+    [InlineData(0.9f, 0.4f, 0.662f, MouthTries.MostTip)]
+    public void TipToReach_TipsTheItemOnlyAsFarAsTheHandNeeds(
+        float drop,
+        float level,
+        float reach,
+        float expected
+    ) => Assert.Equal(expected, MouthTries.TipToReach(drop, level, 0.34f, reach));
+
     [Fact]
     public void FromAbove_AnItemOverTheMouthGoesOutBeforeTheHeadAndDown()
     {
