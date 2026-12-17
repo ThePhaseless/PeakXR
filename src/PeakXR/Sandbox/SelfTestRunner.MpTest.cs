@@ -3520,10 +3520,34 @@ internal sealed partial class SelfTestRunner
         // Under the mouth: level with it the host's head, a ball of 0.38 m, keeps a TrailMix out of the zone, and only the
         // way the box happened to lie let it in (b62: 0.15 and 0.17 m from the mouth, then 0.23 and 0.40 m).
         float under = MouthTries.UnderFrom;
+        // Across the line from A, against the bag's own drift: pushed past the mouth, a real friend's chest and arms took
+        // it 0.3 m to their side, where it stayed 0.22-0.24 m off the mouth (c3r2: the box 0.34 m across, kept by
+        // AimJoint/Torso; c4r and c1r2 by a shoulder or arm), five of six two-client rounds.
+        float side = 0f;
+        Vector3 Across()
+        {
+            var mouth = HostPart(host, BodypartType.Head);
+            return Vector3.Cross(Vector3.up, Flat(mouth - rig.Head.position)).normalized;
+        }
+        void Centre()
+        {
+            if (item == null || host == null)
+                return;
+            float drift = Vector3.Dot(item.Center() - HostPart(host, BodypartType.Head), Across());
+            side = Mathf.Clamp(
+                side - drift * FetchFrontCentring * Time.unscaledDeltaTime,
+                -FetchFrontMostAcross,
+                FetchFrontMostAcross
+            );
+        }
         Vector3 PastHead()
         {
             var mouth = HostPart(host, BodypartType.Head);
-            var goal = mouth + Flat(mouth - rig.Head.position) * past + Vector3.down * under;
+            var goal =
+                mouth
+                + Flat(mouth - rig.Head.position) * past
+                + Vector3.down * under
+                + Across() * side;
             return rig.Origin.InverseTransformPoint(goal - grip.World(rig, Script(left)));
         }
         // In at A's chest, up on A's side of the host's head, then to the mouth's front: carried up from the walk-in's low
@@ -3558,6 +3582,7 @@ internal sealed partial class SelfTestRunner
                 break;
             if (!clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
                 past = Mathf.Min(past + 0.5f * Time.unscaledDeltaTime, FetchFrontMostPast);
+            Centre();
             SetHand(
                 left,
                 HandScript
@@ -3583,73 +3608,15 @@ internal sealed partial class SelfTestRunner
                     <= Social.SocialHands.FeedRadius,
                 Time.unscaledDeltaTime
             );
+            Centre();
             SetHand(left, PastHead());
             Sample();
             yield return null;
         }
-        // Pushed in past the mouth, a real friend's chest held the bag 0.22-0.24 m off for the whole 6 s, outside the
-        // 0.22 m zone, however far under it was aimed (five of six two-client rounds). #119's own run got there from
-        // below: a bag fetched at their feet came up their front and stuck under the chin with the controller past the
-        // mouth. So the second try lifts it up their chest, fast past the mouth so no dwell starts on the way, until its
-        // place is clear above.
-        string liftNote = "";
-        if (inZone < FetchFrontRest && !Fed() && !used && HeldItem() == item)
-        {
-            yield return MoveTrack(left, FetchFrontLow(left), 0.3f);
-            var at = HostPart(host, BodypartType.Head);
-            var front = Flat(rig.Head.position - at);
-            Vector3 Lift(float rise) =>
-                rig.Origin.InverseTransformPoint(
-                    HostPart(host, BodypartType.Head)
-                        + front * FetchFrontLiftIn
-                        + Vector3.up * rise
-                        - grip.World(rig, Script(left))
-                );
-            yield return MoveTrack(
-                left,
-                rig.Origin.InverseTransformPoint(
-                    at
-                        + front * FetchFrontClear
-                        + Vector3.down * FetchFrontLiftFrom
-                        - grip.World(rig, Script(left))
-                ),
-                0.4f
-            );
-            yield return MoveTrack(left, Lift(-FetchFrontLiftFrom), 0.3f);
-            float rise = -FetchFrontLiftFrom;
-            for (
-                float end = Now + 3f;
-                Now < end && rise < FetchFrontLiftTo && !Fed() && HeldItem() == item;
-
-            )
-            {
-                rise = Mathf.Min(
-                    FetchFrontLiftTo,
-                    rise + FetchFrontLiftSpeed * Time.unscaledDeltaTime
-                );
-                SetHand(left, Lift(rise));
-                Sample();
-                yield return null;
-            }
-            // A use on the way up is judged with the place it had then.
-            if (!Fed() && !used)
-            {
-                closest = place = float.MaxValue;
-                inZone = 0f;
-            }
-            for (
-                float end = Now + 6f;
-                Now < end && inZone < FetchFrontRest && !Fed() && !used && HeldItem() == item;
-
-            )
-            {
-                SetHand(left, Lift(rise));
-                Sample();
-                yield return null;
-            }
-            liftNote = F($"; lifted up their front to {rise:0.00} m over the mouth: ") + Seen();
-        }
-        var note = Seen() + F($", aimed {under:0.00} m under it{liftNote}; ") + mpFrontNote;
+        var note =
+            Seen()
+            + F($", aimed {under:0.00} m under it, {side:+0.00;-0.00} m across; ")
+            + mpFrontNote;
         bool fed = Fed();
         if (!fed && HeldItem() == item)
             yield return MoveTrack(left, FetchFrontLow(left), 0.3f);
@@ -3695,14 +3662,10 @@ internal sealed partial class SelfTestRunner
 
     const float FetchFrontMostPast = 0.9f;
 
-    /// <summary>feed-fetch-front's lift (m): how far before the host's mouth, on A's side, the food's place goes up (inside
-    /// their chest's front, so the chest carries the food), how far under the mouth it starts, how far over the mouth it
-    /// ends (its place then clear of <see cref="HandOver.PlaceRadius"/>), and how fast it rises (m/s): past the mouth at a
-    /// hand's speed, never still there.</summary>
-    const float FetchFrontLiftIn = 0.08f,
-        FetchFrontLiftFrom = 0.45f,
-        FetchFrontLiftTo = 0.35f,
-        FetchFrontLiftSpeed = 1f;
+    /// <summary>How fast feed-fetch-front's aim moves across the line against the bag's drift (per second, of the drift),
+    /// and the most it moves (m).</summary>
+    const float FetchFrontCentring = 2f,
+        FetchFrontMostAcross = 0.25f;
 
     /// <summary>How long (s) feed-fetch-front keeps the food in the feed zone with the controller away.</summary>
     const float FetchFrontRest = 2f;
