@@ -33,7 +33,6 @@ public class HoldGateTests
     [InlineData("outside")]
     [InlineData("airborne")]
     [InlineData("not upright")]
-    [InlineData(HoldGate.MoveInputReason)]
     [InlineData("water")]
     [InlineData("slide")]
     [InlineData("slope")]
@@ -41,6 +40,19 @@ public class HoldGateTests
     {
         var arms = new System.Numerics.Vector2(0f, -3f);
         Assert.Equal(-arms, HoldGate.ArmsCounter(gateWhy, arms));
+    }
+
+    [Fact]
+    public void TheArmsWallPush_OfTheOwnWalk_IsTheWallsToAnswer()
+    {
+        // A walk into a wall with the arms in front: the wall stops the walk through them, as in vanilla. Answered, the
+        // counter drove the body on into the wall (vr.309d: arms' push 27-40 m/s^2 against 14-21, stick share 0.03 m
+        // against 0.15-0.18).
+        var arms = new System.Numerics.Vector2(0f, -3f);
+        Assert.Equal(
+            System.Numerics.Vector2.Zero,
+            HoldGate.ArmsCounter(HoldGate.MoveInputReason, arms)
+        );
     }
 
     [Fact]
