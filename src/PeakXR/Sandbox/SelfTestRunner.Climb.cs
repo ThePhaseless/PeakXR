@@ -37,6 +37,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.45b-head-turn", 130f, HeadTurnStep());
         yield return Restoring("vr.45c-torso-cases", 320f, TorsoCasesStep());
         yield return Restoring("vr.45d-straight-again", 90f, StraightAgainStep());
+        yield return Restoring("vr.45e-fast-spin", 90f, FastSpinStep());
         yield return Restoring("vr.273-look-down-step-back", 100f, LookDownStep());
         yield return Restoring("vr.300-snap-turn-step", 130f, SnapTurnStepStep());
         yield return Restoring("vr.301-room-step", 120f, RoomStepStep());

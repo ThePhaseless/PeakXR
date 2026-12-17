@@ -39,6 +39,7 @@ Hands and arms:
 - Your arm no longer stays folded the wrong way when you move a hand quickly past your shoulder. (#289)
 - With your arms held out to the sides, a hand no longer jumps back behind you. (#381)
 - With both arms straight out to the sides, your body no longer turns to one side. (#387)
+- When you spin round fast with both hands in front of you, your chest follows your head. It could stay turned away until you moved a hand. (#183)
 - With your arms held out to the sides, your elbows hang under your arms. They used to end up on top. (#199)
 - With your hands out to the sides close to your shoulders, the elbow rises a little so the wrist no longer bends further than a wrist can. (#199)
 - Your arm stays round at the elbow when you roll your hand. It used to look wrung at the strap, worst with the palm down or the arms out. Friends with PeakXR see the same. (#388)
