@@ -6001,8 +6001,11 @@ internal sealed partial class SelfTestRunner
         yield return HoldingHandSettled();
         var grip = HeldGrip.Of(rig, Script(left), item);
         // The host's mouth must be within arm's reach of the head, not on a ledge below (MP run 7: the hand was driven
-        // 1.4 m under the floor toward a host down the slope).
-        yield return MpStepToMouth(host, MpOfferEye);
+        // 1.4 m under the floor toward a host down the slope). No step-ins on the slope: they shoved the host and slid A
+        // round them onto level ground (guard pass, worn-pack); from the stage's own spot the offer from above reaches.
+        yield return SlopeHoldStand();
+        if (!stepOk || stepSkip != null)
+            yield break;
         var c = Character.localCharacter;
         float gap = Vector3.Distance(rig.Head.position, Mouth());
         // The feed reach, as feed: the hand held out MpFeedHold and the zone around the item. Farther, the clamped
@@ -6185,8 +6188,9 @@ internal sealed partial class SelfTestRunner
                     + Vector3.ClampMagnitude(
                         rig.Origin.InverseTransformPoint(backAim - grip.World(rig, Script(left)))
                             - VRInput.HeadPosition,
-                        MpFeedHold
+                        MpArmReach
                     ),
+                hold: MpArmReach,
                 itemOut: !inZone,
                 at: aim
             );
@@ -6196,7 +6200,7 @@ internal sealed partial class SelfTestRunner
                 var toEye = Flat(rig.Head.position - mouth);
                 Plugin.Log.LogInfo(
                     F(
-                        $"[mptest] feed-refuse hold: try {tries.Try}{(tries.Back ? " back" : "")}, item {gapNow:0.00} m, place {placeNow:0.00} m off the mouth (ahead {Vector3.Dot(placeWorld - mouth, toEye):0.00}, up {placeWorld.y - mouth.y:+0.00;-0.00}), aim ahead {Vector3.Dot(aim - mouth, toEye):0.00} up {aim.y - mouth.y:+0.00;-0.00}, hand {Vector3.Distance(Script(left).Position, VRInput.HeadPosition):0.00} m from the eye, kept {keptNow}, state {social.FeedState}"
+                        $"[mptest] feed-refuse hold: try {tries.Try}{(tries.Back ? " back" : "")}, item {gapNow:0.00} m, place {placeNow:0.00} m off the mouth (ahead {Vector3.Dot(placeWorld - mouth, toEye):0.00}, up {placeWorld.y - mouth.y:+0.00;-0.00}), aim ahead {Vector3.Dot(aim - mouth, toEye):0.00} up {aim.y - mouth.y:+0.00;-0.00}, hand {Vector3.Distance(Script(left).Position, VRInput.HeadPosition):0.00} m from the eye (ahead {Vector3.Dot(rig.Origin.TransformPoint(Script(left).Position) - rig.Head.position, -toEye):0.00}, up {rig.Origin.TransformPoint(Script(left).Position).y - rig.Head.position.y:+0.00;-0.00}), item off the hand ahead {Vector3.Dot(grip.World(rig, Script(left)), -toEye):0.00} up {grip.World(rig, Script(left)).y:+0.00;-0.00}, kept {keptNow}, state {social.FeedState}"
                     )
                 );
             }
