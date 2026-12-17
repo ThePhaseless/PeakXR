@@ -237,7 +237,7 @@ internal sealed partial class SelfTestRunner
             Fail("could not set up: no other emote played before the mid-emote backflip: " + note);
         else if (!mid.Reached)
             Fail("could not set up: the mid-emote backflip never reached the game: " + note);
-        else if (mid.Airborne)
+        else if (mid.Flipped)
             Fail(
                 "could not set up: the mid-emote backflip flipped, so no emote window held it: "
                     + note
@@ -266,13 +266,17 @@ internal sealed partial class SelfTestRunner
         public float SinceAfter = -1f;
         public bool Faded;
         public bool Airborne;
+
+        /// <summary>The game started its BackflipRoutine for the pick (<see cref="SelfTestBackflipProbe"/>). Leaving
+        /// the ground is no sign of it: the backflip animation alone lifts the body about a metre with no flip.</summary>
+        public bool Flipped;
         public float Peak;
 
         public bool Reached => SinceBefore >= 0f && SinceAfter >= 0f && SinceAfter < SinceBefore;
 
         public string Note() =>
             FormattableString.Invariant(
-                $"mid-emote: '{Other ?? "none"}' first, emoting at the release {Emoting}, sinceEmoteStart {SinceBefore:0.00} -> {SinceAfter:0.00} s, left the ground {Airborne}, the emote's own fade {(Faded ? "held" : "never held")}, peak {Peak:0.00} (all fade owners)"
+                $"mid-emote: '{Other ?? "none"}' first, emoting at the release {Emoting}, sinceEmoteStart {SinceBefore:0.00} -> {SinceAfter:0.00} s, the game's flip {(Flipped ? "ran" : "never ran")}, left the ground {Airborne}, the emote's own fade {(Faded ? "held" : "never held")}, peak {Peak:0.00} (all fade owners)"
             );
     }
 
@@ -300,6 +304,7 @@ internal sealed partial class SelfTestRunner
             mid.Emoting = emoting(c.refs.animations);
             mid.SinceBefore = since(c.refs.animations);
         }
+        int flips = SelfTestBackflipProbe.Count;
         yield return EmotePlayPick(hand, EmotesFeature.PlayEmote.BackFlip, First);
         if (!stepOk)
             yield break;
@@ -312,6 +317,7 @@ internal sealed partial class SelfTestRunner
             mid.Peak = Mathf.Max(mid.Peak, VRFade.Target);
             yield return null;
         }
+        mid.Flipped = SelfTestBackflipProbe.Count != flips;
     }
 
     /// <summary>The first wheel emote that is neither Play Dead nor the backflip, or null.</summary>

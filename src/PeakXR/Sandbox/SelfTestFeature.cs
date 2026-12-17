@@ -102,6 +102,7 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(SelfTestUseProbe));
         Patch(typeof(SelfTestEndGamePatch));
         Patch(typeof(SelfTestCampfirePatch));
+        Patch(typeof(SelfTestBackflipProbe));
         Patch(typeof(SelfTestMuteIconPatch));
         Patch(typeof(SelfTestAfflictionPatch));
         Patch(typeof(SelfTestStartGamePatch));
@@ -418,6 +419,27 @@ static class SelfTestCampfirePatch
             return true;
         __instance.LightWithoutReveal();
         return false;
+    }
+}
+
+/// <summary>
+/// Counts the local character's backflips that the game starts: CharacterAnimations.RPCA_PlayRemove calls
+/// BackflipRoutine only past its gate (CharacterAnimations.cs:425-427, not emoting, not falling, fully conscious), and
+/// the routine is what launches the body (:435-450). vr.583's mid-emote leg reads it: the backflip animation alone lifts
+/// the body off the ground with no flip, so leaving the ground tells nothing.
+/// </summary>
+[HarmonyPatch]
+static class SelfTestBackflipProbe
+{
+    internal static int Count;
+
+    static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(CharacterAnimations), "BackflipRoutine", new[] { typeof(bool) });
+
+    static void Prefix(CharacterAnimations __instance)
+    {
+        if (__instance.GetComponent<Character>() == Character.localCharacter)
+            Count++;
     }
 }
 
