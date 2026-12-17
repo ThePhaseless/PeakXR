@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 namespace PeakXR.Core;
 
@@ -83,7 +84,15 @@ public sealed class BodyTurn
     /// (rig.camera): a head turned inside it would carry its turn into the model.</summary>
     public const float HeadSlack = 6f;
 
+    /// <summary>How far the hands may shift against each other and the neck (m) and still have turned as one: hands waver
+    /// in a spin, and one that reaches back beside a crossed one goes farther (0.18 still tells every pair of the arm
+    /// sweep's poses apart).</summary>
+    const float HandsKept = 0.15f;
+
+    static readonly Vector3 Apart = new(float.NaN);
+
     float _neck = NeckLimit;
+    Vector3 _hands = Apart;
 
     /// <summary>The chest's heading (degrees, T): the frame of the eyes. NaN before the first <see cref="Update"/>.</summary>
     public float Heading { get; private set; } = float.NaN;
@@ -143,7 +152,8 @@ public sealed class BodyTurn
                 inputs.Right,
                 Heading,
                 look,
-                out float confidence
+                out float confidence,
+                TurnAsOne(inputs.Left, inputs.Right)
             );
             AxisWeight = confidence;
             float follow =
@@ -166,6 +176,24 @@ public sealed class BodyTurn
         if (MathF.Abs(twist) > TwistMax)
             Heading = Hips + MathF.Sign(twist) * TwistMax;
         return Heading;
+    }
+
+    /// <summary>The hands have kept their places to each other (<see cref="HandsKept"/>) since both were last ahead of the
+    /// chest: what put one behind it was a turn the chest fell behind in, not a reach.</summary>
+    bool TurnAsOne(in TorsoHand left, in TorsoHand right)
+    {
+        // The neck, the two hands: three distances no turn changes.
+        var hands = new Vector3(
+            left.Level.Length(),
+            right.Level.Length(),
+            Vector2.Distance(left.Level, right.Level)
+        );
+        if (TorsoAxis.BothAhead(left, right, Heading))
+            _hands = hands;
+        // Once let go it stays so until both are ahead again, so a hand at the edge can't switch it back and forth.
+        else if (!(Vector3.Distance(_hands, hands) <= HandsKept))
+            _hands = Apart;
+        return !float.IsNaN(_hands.X);
     }
 
     static float Toward(float from, float to, float step)
@@ -225,5 +253,6 @@ public sealed class BodyTurn
         AxisWeight = 0f;
         Frozen = false;
         _neck = NeckLimit;
+        _hands = Apart;
     }
 }

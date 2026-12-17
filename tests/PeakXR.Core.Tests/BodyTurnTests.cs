@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PeakXR.Core.Tests;
 
 public class BodyTurnTests
@@ -574,6 +576,269 @@ public class BodyTurnTests
         Assert.InRange(trace.MaxTwist, 0f, mostTwist + 1e-3f);
         Assert.InRange(MathF.Abs(Delta(turn.Heading, 180f)), 0f, 6f);
         Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistLimit + 1f);
+    }
+
+    /// <summary>A 180 with both hands <paramref name="distance"/> from the neck at <paramref name="aside"/> degrees either
+    /// side, eased over <paramref name="seconds"/> and held 4 s, as the game plays it: a frame's physics steps read the pose
+    /// of the frame before, the hands come <paramref name="lag"/> frames late and one frame may last
+    /// <paramref name="hitch"/> s. The chest's gap to the look on every step, and the first step after the spin.</summary>
+    static (List<float> Gaps, int Over) Spin(
+        float seconds,
+        float fps,
+        float hitch,
+        int lag,
+        float to,
+        float distance,
+        float aside
+    )
+    {
+        var turn = new BodyTurn();
+        var looks = new List<float> { 0f, 0f };
+        var gaps = new List<float>();
+        void Physics()
+        {
+            float look = looks[^1];
+            float hands = looks[looks.Count - 1 - lag];
+            turn.Update(
+                In(
+                    look,
+                    TorsoAxisTests.At(hands - aside, distance),
+                    TorsoAxisTests.At(hands + aside, distance)
+                ),
+                Dt
+            );
+            gaps.Add(Delta(turn.Heading, look));
+        }
+        for (int i = 0; i < 25; i++)
+            Physics();
+        int over = -1;
+        float stepped = 0f;
+        for (float t = 0f; t < seconds + 4f; )
+        {
+            bool late = hitch > 0f && t > 0.35f * seconds;
+            t += late ? hitch : 1f / fps;
+            if (late)
+                hitch = 0f;
+            for (; stepped + Dt <= t; stepped += Dt)
+                Physics();
+            looks.Add(to * Smooth(t / seconds));
+            // The hands' last pose is in from the frame after.
+            if (over < 0 && t > seconds + (1 + lag) / fps)
+                over = gaps.Count;
+        }
+        return (gaps, over);
+    }
+
+    [Theory]
+    [InlineData(0.3f)]
+    [InlineData(0.4f)]
+    [InlineData(0.6f)]
+    [InlineData(1f)]
+    public void AFastSpin_WithBothHandsOut_BringsTheChestRound(float seconds)
+    {
+        // The chest stayed 72-75 degrees behind until a hand or the stick moved (#183): the far hand, behind the shoulder
+        // line of a chest that far round, said nothing, and the near one held the chest inside its slack.
+        foreach (float fps in new[] { 72f, 25f })
+        foreach (float hitch in new[] { 0f, 0.13f })
+        foreach (int lag in new[] { 0, 1 })
+        foreach (float to in new[] { 180f, -180f })
+        foreach (float distance in new[] { 0.40f, 0.45f, 0.5f, 0.6f })
+        foreach (float aside in new[] { 25f, 37f, 50f })
+        {
+            string at =
+                $"{to} in {seconds} s at {fps} fps, hitch {hitch}, lag {lag}, hands {distance} m at {aside}";
+            var (gaps, over) = Spin(seconds, fps, hitch, lag, to, distance, aside);
+            int back = gaps.FindLastIndex(g => MathF.Abs(g) > 6f) + 1 - over;
+            // The slowest before the fix that came back at all, hands at 0.40 m and 25 degrees, took 1.5 s.
+            Assert.True(back * Dt <= 1.6f, $"{at}: {gaps[^1]} degrees off after 4 s");
+            for (int i = over + 1; i < gaps.Count; i++)
+            {
+                // No snap: at most what an ordinary 180 in 0.6 s does to the chest, 470 degrees a second and 4640 a second
+                // squared. No jitter: the gap only closes, and never past the look.
+                float step = MathF.Abs(gaps[i - 1]) - MathF.Abs(gaps[i]);
+                Assert.True(step is > -0.01f and < 470f * Dt, $"{at}: a step of {step} degrees");
+                Assert.True(gaps[i] * gaps[over] > -0.01f, $"{at}: past the look, {gaps[i]}");
+                if (i < over + 2)
+                    continue;
+                float before = MathF.Abs(gaps[i - 2]) - MathF.Abs(gaps[i - 1]);
+                Assert.True(
+                    MathF.Abs(step - before) < 4640f * Dt * Dt,
+                    $"{at}: steps of {before} and {step} degrees"
+                );
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0.4f)]
+    [InlineData(4f)]
+    public void HandsCloseToTheBody_LeaveTheChestToTheNeck_AtAnySpeed(float seconds)
+    {
+        // Under TorsoAxis.ExtendZero a hand says nothing about the chest, after a fast spin as after a slow one.
+        foreach (float aside in new[] { 25f, 37f, 50f })
+            Assert.Equal(
+                BodyTurn.NeckLimit,
+                Spin(seconds, 72f, 0f, 1, 180f, 0.30f, aside).Gaps[^1],
+                0.01f
+            );
+    }
+
+    [Fact]
+    public void ANoisySpin_BringsTheChestRound_WithNoSwinging()
+    {
+        // A centimetre on each hand and a degree on the look, every step, with the hands also at the rule's edges: their line
+        // up to 24 degrees off the look (LookZero 25) and close before the neck. Past the spin the chest goes one way.
+        foreach (
+            var (left, right, distance) in new[]
+            {
+                (37f, 37f, 0.40f),
+                (50f, 50f, 0.40f),
+                (50f, 50f, 0.50f),
+                (22f, 52f, 0.45f),
+                (13f, 61f, 0.45f),
+                (60f, 60f, 0.40f),
+            }
+        )
+            for (int seed = 0; seed < 20; seed++)
+            {
+                string at = $"hands {distance} m at {left} and {right}, seed {seed}";
+                var random = new Random(seed);
+                float Noise() => (float)(random.NextDouble() * 2.0 - 1.0);
+                TorsoHand Shaken(float heading)
+                {
+                    var hand = TorsoAxisTests.At(heading, distance);
+                    hand.Level += new Vector2(Noise(), Noise()) * 0.01f;
+                    return hand;
+                }
+                var turn = Standing();
+                float farthest = float.NegativeInfinity;
+                for (float t = -0.5f; t < 6f; t += Dt)
+                {
+                    float look = 180f * Smooth(t / 0.4f);
+                    turn.Update(In(look + Noise(), Shaken(look - left), Shaken(look + right)), Dt);
+                    if (t < 0.44f)
+                        continue;
+                    float way = Delta(0f, turn.Heading);
+                    way = way < -90f ? way + 360f : way;
+                    farthest = MathF.Max(farthest, way);
+                    // vr.45b's own hands waver 2.3 degrees under the same noise.
+                    Assert.True(farthest - way < 2.5f, $"{at}: back from {farthest} to {way}");
+                }
+                Assert.InRange(MathF.Abs(Delta(turn.Heading, 180f)), 0f, 30f);
+            }
+    }
+
+    public static TheoryData<float, float, float, float> Crossed()
+    {
+        // One hand crossed to the far side, the other wound back, behind the back or over the shoulder on that same side.
+        var cases = new TheoryData<float, float, float, float>();
+        foreach (float look in new[] { 75f, 94f, 110f })
+        {
+            cases.Add(look, 0.3f, -0.4f, -0.3f);
+            cases.Add(look, 0.2f, -0.35f, -0.5f);
+            cases.Add(look, 0.15f, -0.4f, -0.05f);
+        }
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(Crossed))]
+    public void AHandReachingBack_BesideACrossedOne_TurnsTheChestNoFarther(
+        float look,
+        float x,
+        float z,
+        float rise
+    )
+    {
+        // Looked at over the shoulder, these hands stand to the look as a fast spin's do, with the chest as far behind.
+        // Nothing but how they got there tells them apart, and the chest ran to 94-105 degrees and stayed at 75 after.
+        foreach (float side in new[] { 1f, -1f })
+        {
+            var turn = Standing();
+            void Play(float from, float to, float reach)
+            {
+                for (float t = 0f; t < 2f; t += Dt)
+                {
+                    float k = reach * Smooth(t / 0.5f) + 1f - reach;
+                    var crossed = TorsoAxisTests.Hand(
+                        0f,
+                        side * (-0.25f + 0.6f * k),
+                        0.49f - 0.14f * k
+                    );
+                    var back = TorsoAxisTests.Hand(
+                        0f,
+                        side * (0.25f + (x - 0.25f) * k),
+                        0.49f + (z - 0.49f) * k,
+                        rise
+                    );
+                    turn.Update(
+                        In(side * (from + (to - from) * Smooth(t / 0.6f)), crossed, back),
+                        Dt
+                    );
+                }
+            }
+            Play(0f, look, 1f);
+            Assert.InRange(
+                side * turn.Heading,
+                0f,
+                MathF.Max(10.5f, look - BodyTurn.NeckLimit + 1f)
+            );
+            Play(look, 0f, 0f);
+            Assert.InRange(side * turn.Heading, 0f, 36f);
+        }
+    }
+
+    [Fact]
+    public void OrdinaryTurns_AreNotTouchedByTheFastSpinsRule()
+    {
+        // On every step the target is the same, to the bit, with the rule and without it, so the whole trace is: hands at
+        // the sides, ahead, in a two-hand hold, one hand out, arms out (#387), and the arm sweep's leaning sides.
+        static TorsoHand H(float frame, float x, float z, float rise) =>
+            TorsoAxisTests.Hand(frame, x, z, rise);
+        var hands = new (string Name, Func<float, TorsoHand> Left, Func<float, TorsoHand> Right)[]
+        {
+            ("at the sides", f => Hanging(f, -1f), f => Hanging(f, 1f)),
+            ("ahead", f => Extended(f, -1f), f => Extended(f, 1f)),
+            ("two-hand hold", f => H(f, -0.2f, 0.45f, -0.3f), f => H(f, 0.2f, 0.45f, -0.3f)),
+            ("one out", f => Hanging(f, -1f), f => Side(f, 1f)),
+            ("one ahead", f => Hanging(f, -1f), f => Extended(f, 1f)),
+            ("arms out", f => H(f, -0.7f, 0f, -0.2f), f => H(f, 0.7f, 0f, -0.2f)),
+            ("sides, leaning", f => H(f, -0.22f, 0f, -0.6f), f => H(f, 0.22f, 0f, -0.6f)),
+            ("near the body", f => H(f, -0.18f, 0.24f, -0.3f), f => H(f, 0.18f, 0.24f, -0.3f)),
+        };
+        foreach (var (name, left, right) in hands)
+        foreach (float angle in new[] { 24f, 70f, 90f, 180f, -24f, -70f, -90f, -180f })
+        foreach (float rate in new[] { 20f, 90f, 180f, 300f })
+        foreach (bool glance in new[] { false, true })
+        {
+            var turn = Standing();
+            float seconds = MathF.Abs(angle) / rate * 1.5f;
+            for (float t = 0f; t < seconds + 1f; t += Dt)
+            {
+                float look = angle * Smooth(t / seconds);
+                var inputs = In(look, left(glance ? 0f : look), right(glance ? 0f : look));
+                float with = TorsoAxis.Target(
+                    inputs.Left,
+                    inputs.Right,
+                    turn.Heading,
+                    look,
+                    out float sureWith,
+                    asOne: true
+                );
+                float without = TorsoAxis.Target(
+                    inputs.Left,
+                    inputs.Right,
+                    turn.Heading,
+                    look,
+                    out float sure
+                );
+                Assert.True(
+                    with.Equals(without) && sureWith.Equals(sure),
+                    $"{name}, {(glance ? "glance" : "turn")} {angle} at {rate}: {without} -> {with} at {look}"
+                );
+                turn.Update(inputs, Dt);
+            }
+        }
     }
 
     [Theory]
