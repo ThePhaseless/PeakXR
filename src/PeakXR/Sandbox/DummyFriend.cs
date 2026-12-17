@@ -195,8 +195,8 @@ static class DummyPackViewPatch
         if (
             !active
             && body != null
-            && ReferenceEquals(body.refs.backpackHandler.activeBackpackVisuals, __instance)
             && Social.SocialHands.WearsPack(body)
+            && ReferenceEquals(body.refs.backpackHandler.activeBackpackVisuals, __instance)
         )
             active = true;
     }
