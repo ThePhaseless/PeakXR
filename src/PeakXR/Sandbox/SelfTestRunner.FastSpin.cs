@@ -28,10 +28,14 @@ internal sealed partial class SelfTestRunner
     /// it.</summary>
     const float SpinRate = 470f;
 
+    /// <summary>How far behind the chest stays with an item in both hands, at least (degrees): 72 in Core.</summary>
+    const float SpinLeft = 45f;
+
     /// <summary>
     /// <c>vr.45e-fast-spin</c> (#183): both hands out 0.4 m from the neck at 37 and 50 degrees either side, then head and
     /// hands turn 180 degrees about the neck in 0.4 s, each way. The chest falls 75 degrees behind and comes round to the
     /// look by itself, with no snap; it used to stay there until a hand or the stick moved.
+    /// With an item in both hands it still does.
     /// </summary>
     IEnumerator FastSpinStep()
     {
@@ -62,68 +66,124 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         foreach (float aside in new[] { 37f, 50f })
         foreach (float to in new[] { 180f, -180f })
+            yield return FastSpin(c, rig, watch, aside, to, false, fails, notes);
+        // The same spin with an item in both hands.
+        var pick = FindItem(new List<Item>(SandboxActions.Items), BetweenItems[0]);
+        if (pick == null)
         {
-            string at = F($"{to:0} with the hands at {aside:0}");
-            // Every spin starts untwisted under the look: a short stick push is not standing, so both headings catch up.
-            LocomotionInput.TestPush(new Vector2(0f, 0.3f), 0.15f);
-            yield return Wait(1f);
-            yield return RecenterHead(rig);
-            tcHome = CaseHome(rig);
-            tcLevel = LevelNow();
-            var inv = Quaternion.Inverse(tcLevel);
-            var now = HandsNow();
-            tcRestLocal = (
-                inv * (TcAt(-aside, SpinHands, 0.35f) - tcHome),
-                inv * now.LeftTurn,
-                inv * (TcAt(aside, SpinHands, 0.35f) - tcHome),
-                inv * now.RightTurn
-            );
-            TorsoHome(rig);
-            yield return Wait(1f);
-            float Off() =>
-                Mathf.Abs(Mathf.DeltaAngle(TorsoWatch.T, RigDriver.LookHeading(c, float.NaN)));
-            float start = Off();
-            if (!(start <= 1f))
-            {
-                fails.Add(F($"{at}: the chest {start:0.0} deg off the look before the spin"));
-                continue;
-            }
-            Plugin.Log.LogInfo("[selftest] vr.45e " + at + ": " + TorsoHandsLine());
-            watch.Begin();
-            yield return TcHeadTo(to, 0f, SpinSeconds, turnHands: true);
-            float end = Now;
-            float behind = Off();
-            float back = 0f;
-            float rate = 0f;
-            float last = TorsoWatch.T;
-            var tick = new WaitForFixedUpdate();
-            while (Now - end < 4f)
-            {
-                yield return tick;
-                // A halted model reads NaN and fails the bounds.
-                if (!(Off() <= SpinRange))
-                    back = Now - end;
-                // The spin's last pose reaches the model a frame or two late.
-                if (Now - end > 0.06f)
-                    rate = Mathf.Max(
-                        rate,
-                        Mathf.Abs(Mathf.DeltaAngle(last, TorsoWatch.T)) / Time.fixedDeltaTime
-                    );
-                last = TorsoWatch.T;
-            }
-            float off = Off();
-            string line = F(
-                $"{at}: the chest {behind:0.0} deg off the look as the spin ends (at most {watch.LookOffMost:0.0}), within {SpinRange:0} after {back:0.00} s, {off:0.0} off after 4 s, at most {rate:0} deg/s on the way; {watch.Slots()}"
-            );
-            bool ok = off <= SpinRange && back <= SpinBack && rate <= SpinRate;
-            Plugin.Log.LogInfo("[selftest] vr.45e " + (ok ? "PASS " : "FAIL ") + line);
-            (ok ? notes : fails).Add(line);
-            if (aside == 37f && to > 0f)
-                yield return Witness("C1-chest-after-fast-spin");
-            yield return TcHeadTo(0f, 0f, 2f, turnHands: true);
-            ReleaseHead();
+            Fail("no " + BetweenItems[0] + " item");
+            yield break;
         }
+        // The spin carries a closed hand into a belt slot, which holds the chest by its own rule (vr.628 does the same).
+        if (!Plugin.Settings.TryGetEntry<bool>("Inventory", "BodySlots", out var bodySlots))
+        {
+            Fail("no Inventory.BodySlots setting");
+            yield break;
+        }
+        bool hadSlots = bodySlots.Value;
+        OnRestore(() => bodySlots.Value = hadSlots);
+        bodySlots.Value = false;
+        yield return GiveAndHold(pick);
+        if (!stepOk)
+            yield break;
+        bool left = LocalHold.ItemInLeftHand;
+        var item = HeldItem();
+        var info = new ItemHoldInfo();
+        info.Bind(item);
+        yield return GripTo(left, 1f, 0.1f);
+        yield return HoldNaturally(left);
+        yield return MoveTo(
+            !left,
+            () => info.SecondGrip(left, out var g) ? g : item.Center(),
+            0.6f
+        );
+        yield return GripTo(!left, 1f, 0.1f);
+        yield return Until(() => LocalHold.TwoHand, 2f, "the second hand did not join");
+        if (!stepOk)
+            yield break;
+        yield return FastSpin(c, rig, watch, 37f, 180f, true, fails, notes);
+        yield return GripTo(!left, 0f, 0.1f);
+        yield return ReleaseHeld();
         watch.On = false;
         Conclude(fails, notes);
+    }
+
+    /// <summary>One spin of vr.45e from a fresh stand. With an item <paramref name="held"/> in both hands the chest has to
+    /// stay behind, as it does without the fast spin's rule.</summary>
+    IEnumerator FastSpin(
+        Character c,
+        VRRig rig,
+        TorsoWatch watch,
+        float aside,
+        float to,
+        bool held,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        string at = F($"{to:0} with the hands at {aside:0}{(held ? ", an item in both" : "")}");
+        // Every spin starts untwisted under the look: a short stick push is not standing, so both headings catch up.
+        LocomotionInput.TestPush(new Vector2(0f, 0.3f), 0.15f);
+        yield return Wait(1f);
+        yield return RecenterHead(rig);
+        tcHome = CaseHome(rig);
+        tcLevel = LevelNow();
+        var inv = Quaternion.Inverse(tcLevel);
+        var now = HandsNow();
+        tcRestLocal = (
+            inv * (TcAt(-aside, SpinHands, 0.35f) - tcHome),
+            inv * now.LeftTurn,
+            inv * (TcAt(aside, SpinHands, 0.35f) - tcHome),
+            inv * now.RightTurn
+        );
+        TorsoHome(rig);
+        yield return Wait(1f);
+        float Off() =>
+            Mathf.Abs(Mathf.DeltaAngle(TorsoWatch.T, RigDriver.LookHeading(c, float.NaN)));
+        float start = Off();
+        if (!(start <= 1f))
+        {
+            fails.Add(F($"{at}: the chest {start:0.0} deg off the look before the spin"));
+            yield break;
+        }
+        Plugin.Log.LogInfo("[selftest] vr.45e " + at + ": " + TorsoHandsLine());
+        watch.Begin();
+        yield return TcHeadTo(to, 0f, SpinSeconds, turnHands: true);
+        float end = Now;
+        float behind = Off();
+        float back = 0f;
+        float rate = 0f;
+        float last = TorsoWatch.T;
+        var tick = new WaitForFixedUpdate();
+        while (Now - end < 4f)
+        {
+            yield return tick;
+            // A halted model reads NaN and fails the bounds.
+            if (!(Off() <= SpinRange))
+                back = Now - end;
+            // The spin's last pose reaches the model a frame or two late.
+            if (Now - end > 0.06f)
+                rate = Mathf.Max(
+                    rate,
+                    Mathf.Abs(Mathf.DeltaAngle(last, TorsoWatch.T)) / Time.fixedDeltaTime
+                );
+            last = TorsoWatch.T;
+        }
+        float off = Off();
+        string line = F(
+            $"{at}: the chest {behind:0.0} deg off the look as the spin ends (at most {watch.LookOffMost:0.0}), within {SpinRange:0} after {back:0.00} s, {off:0.0} off after 4 s, at most {rate:0} deg/s on the way; {watch.Slots()}"
+        );
+        // A hold in both hands keeps the old rule, which leaves the chest where the spin did (#183, #269).
+        bool ok = held
+            ? LocalHold.TwoHand && watch.Frozen == 0 && off >= SpinLeft
+            : off <= SpinRange && back <= SpinBack && rate <= SpinRate;
+        if (held)
+            line += F($"; held in both hands {LocalHold.TwoHand}");
+        Plugin.Log.LogInfo("[selftest] vr.45e " + (ok ? "PASS " : "FAIL ") + line);
+        (ok ? notes : fails).Add(line);
+        if (aside == 37f && to > 0f && !held)
+            yield return Witness("C1-chest-after-fast-spin");
+        yield return TcHeadTo(0f, 0f, 2f, turnHands: true);
+        ReleaseHead();
     }
 }

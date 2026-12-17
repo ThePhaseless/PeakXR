@@ -23,6 +23,10 @@ public struct TurnInputs
     /// <summary>The look-down lock holds: the player looks at the body, and the hands uncover something there.</summary>
     public bool LookDown;
 
+    /// <summary>An item is held in both hands: a chest a fast spin leaves behind them stays there, as it always has
+    /// (#183, #269).</summary>
+    public bool TwoHand;
+
     public TorsoHand Left;
     public TorsoHand Right;
 }
@@ -153,7 +157,7 @@ public sealed class BodyTurn
                 Heading,
                 look,
                 out float confidence,
-                TurnAsOne(inputs.Left, inputs.Right)
+                TurnAsOne(inputs)
             );
             AxisWeight = confidence;
             float follow =
@@ -180,16 +184,19 @@ public sealed class BodyTurn
 
     /// <summary>The hands have kept their places to each other (<see cref="HandsKept"/>) since both were last ahead of the
     /// chest: what put one behind it was a turn the chest fell behind in, not a reach.</summary>
-    bool TurnAsOne(in TorsoHand left, in TorsoHand right)
+    bool TurnAsOne(in TurnInputs inputs)
     {
+        TorsoHand left = inputs.Left,
+            right = inputs.Right;
         // The neck, the two hands: three distances no turn changes.
         var hands = new Vector3(
             left.Level.Length(),
             right.Level.Length(),
             Vector2.Distance(left.Level, right.Level)
         );
+        // Read only here, where neither answer moves the chest, so taking or letting go mid-turn jerks nothing.
         if (TorsoAxis.BothAhead(left, right, Heading))
-            _hands = hands;
+            _hands = inputs.TwoHand ? Apart : hands;
         // Once let go it stays so until both are ahead again, so a hand at the edge can't switch it back and forth.
         else if (!(Vector3.Distance(_hands, hands) <= HandsKept))
             _hands = Apart;

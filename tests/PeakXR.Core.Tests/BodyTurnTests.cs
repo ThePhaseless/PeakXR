@@ -841,6 +841,70 @@ public class BodyTurnTests
         }
     }
 
+    [Fact]
+    public void ATwoHandHold_TurnsTheChestAsItDidBeforeTheFastSpinsRule()
+    {
+        // Step by step what Target gives without the rule, to the bit: every width and reach of a hold, every speed.
+        foreach (float aside in new[] { 0.12f, 0.15f, 0.2f, 0.25f, 0.3f })
+        foreach (float ahead in new[] { 0.30f, 0.33f, 0.36f, 0.40f, 0.45f, 0.49f })
+        foreach (float angle in new[] { 24f, -45f, 70f, -90f, 90f, 135f, 180f, -180f })
+            for (float rate = 20f; rate <= 500f; rate += 20f)
+            {
+                var turn = Standing();
+                float seconds = MathF.Abs(angle) / rate * 1.5f;
+                for (float t = 0f; t < seconds + 2f; t += Dt)
+                {
+                    float look = angle * Smooth(t / seconds);
+                    var inputs = In(
+                        look,
+                        TorsoAxisTests.Hand(look, -aside, ahead),
+                        TorsoAxisTests.Hand(look, aside, ahead)
+                    );
+                    inputs.TwoHand = true;
+                    float before = turn.Heading;
+                    TorsoAxis.Target(inputs.Left, inputs.Right, before, look, out float sure);
+                    turn.Update(inputs, Dt);
+                    Assert.True(
+                        turn.AxisWeight.Equals(sure),
+                        $"{aside}/{ahead} m, {angle} at {rate}: {sure} -> {turn.AxisWeight} at {look}"
+                    );
+                }
+            }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TakingOrLettingGoOfATwoHandHold_MidTurn_ChangesNothingAtOnce(bool taking)
+    {
+        // At every moment of a fast spin and of the way back: the chest goes on as if the hold had not changed, so
+        // neither its target nor its speed jumps.
+        for (float at = 0f; at < 2f; at += Dt)
+        {
+            var turn = Standing();
+            var same = Standing();
+            for (float t = -0.5f; t < 4f; t += Dt)
+            {
+                float look = 180f * Smooth(t / 0.4f);
+                var inputs = In(
+                    look,
+                    TorsoAxisTests.At(look - 37f, 0.4f),
+                    TorsoAxisTests.At(look + 37f, 0.4f)
+                );
+                inputs.TwoHand = !taking;
+                same.Update(inputs, Dt);
+                inputs.TwoHand = taking == t >= at;
+                turn.Update(inputs, Dt);
+                if (t < at || t >= at + Dt)
+                    continue;
+                Assert.True(
+                    turn.Heading.Equals(same.Heading) && turn.AxisWeight.Equals(same.AxisWeight),
+                    $"{(taking ? "taken" : "let go")} at {at}: {same.Heading} -> {turn.Heading}"
+                );
+            }
+        }
+    }
+
     [Theory]
     [InlineData(90f, 0.6f)]
     [InlineData(180f, 1.5f)]

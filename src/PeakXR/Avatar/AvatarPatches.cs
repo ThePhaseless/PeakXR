@@ -844,6 +844,7 @@ internal static class AvatarPatches
                             || social.HoldsChest(c, true)
                             || social.HoldsChest(c, false),
                         LookDown = Lock.Locked,
+                        TwoHand = LocalHold.TwoHand,
                         Left = Pivot.Hand(true, RigYaw()),
                         Right = Pivot.Hand(false, RigYaw()),
                     },
