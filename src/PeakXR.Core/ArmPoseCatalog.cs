@@ -8,7 +8,7 @@ public readonly struct ArmPoseSpec
     public readonly string Name;
 
     /// <summary>The right hand's grip from the eye, metres: out to its own side, up, forward (head's level
-    /// frame). The left hand mirrors it.</summary>
+    /// frame). vr.500 measures it sideways from the shoulders' middle under the eye, and the left hand mirrors it there.</summary>
     public readonly Vector3 At;
     public readonly Vector3 Fingers;
     public readonly Vector3 Thumb;

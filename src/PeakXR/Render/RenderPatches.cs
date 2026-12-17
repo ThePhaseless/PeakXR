@@ -497,6 +497,12 @@ internal static class RenderPatches
     /// RestoreSettings flip on each VR start and stop swaps the local controller in the next CharacterAnimations.Update
     /// (:163-167, :156): after a move made while flat, the first VR frame read that as a teleport and the comfort fade
     /// rose (#404 F4, vr.261). The local parts keep the pose they had before the swap.
+    /// A new controller binds at its first evaluation and from then on writes each bone's offset from its parent as it
+    /// found it there. Left to CharacterRagdoll.FixedUpdate, that first evaluation came after a physics step had
+    /// stretched the ragdoll's joints (a spawn's first step evaluates nothing, :161-165), and the animated arms kept those
+    /// lengths for the session: up to 10 mm short in the upper arm and 21 in the forearm, the arm solve's hand 2-5 cm off
+    /// its target (vr.598). So the graph evaluates once here, at no time step, while the rebind's default pose is in the
+    /// bones, as the game does on start (CharacterRagdoll.cs:58-61).
     /// </summary>
     [HarmonyPatch]
     internal static class ControllerSwapKeepsPose
@@ -533,6 +539,9 @@ internal static class RenderPatches
         {
             if (__state == null || __state.Count != poses.Count)
                 return;
+            var graph = Character.localCharacter.refs.animator.playableGraph;
+            if (graph.IsValid())
+                graph.Evaluate(0f);
             for (int i = 0; i < __state.Count; i++)
                 if (__state[i] != null)
                     __state[i]

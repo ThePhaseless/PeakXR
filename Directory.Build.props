@@ -25,13 +25,13 @@
 
   <!-- Bug and code-smell analyzers for every project, tests included. -->
   <ItemGroup>
-    <PackageReference Include="Roslynator.Analyzers" Version="5.0.1" PrivateAssets="all" />
+    <PackageReference Include="Roslynator.Analyzers" Version="5.1.0" PrivateAssets="all" />
     <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" PrivateAssets="all" />
   </ItemGroup>
 
   <!-- Analyzers for every project except the test project. -->
   <ItemGroup Condition="'$(IsTestProject)' != 'true'">
-    <PackageReference Include="Meziantou.Analyzer" Version="3.0.353" PrivateAssets="all" />
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.355" PrivateAssets="all" />
   </ItemGroup>
 
   <!-- Unity analyzers for the game-side plugins (PeakXR, the MpObserver test plugin); Harmony's for PeakXR's patches. -->
