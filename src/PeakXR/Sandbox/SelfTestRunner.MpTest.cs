@@ -3023,6 +3023,9 @@ internal sealed partial class SelfTestRunner
         yield return MpToHostFront(host);
         if (!stepOk || stepSkip != null)
             yield break;
+        // The stand-off is measured from the eye, so the eye goes over the body first: left 0.48 m behind it, the first
+        // step in brought the eye 0.65 m nearer, and the hold put the food's place 0.17 m from the mouth (c3r).
+        yield return EyeOverBody();
         yield return MpStandOff(host);
         bool walkFed = c.data.lastConsumedItem != consumedBefore;
         if (item == null || HeldItem() != item)
@@ -3072,7 +3075,9 @@ internal sealed partial class SelfTestRunner
         // The band is on the item's nearest point (the zone's measure, SocialHands.FeedGap), whatever its length. It
         // starts past the zone's exit radius, not its entry: an item that once came within FeedRadius stays in the zone
         // out to FeedExitRadius, and a squeeze there feeds (MP run 17, #111: the band's 0.26 m floor sat inside the 0.30 m
-        // exit, and the host was fed). It ends inside NearFriendRadius, where the refusal says "closer".
+        // exit, and the host was fed). It ends inside NearFriendRadius, where the refusal says "closer". While the host's
+        // body keeps the item it is on the nearer of the item and its place, as the near band reads it (HandOver.NearGap,
+        // #112): their head kept the food 0.42-0.47 m off with its place 0.35-0.40 m, and the step failed (c1r, c3r2).
         const float bandLow = MpBandLow;
         const float bandHigh = MpBandHigh;
         var holdHand = PeakXR.Interact.Physical.ItemGestures.HoldingHand(rig);
@@ -3098,6 +3103,8 @@ internal sealed partial class SelfTestRunner
         float offFor = 0f;
         float closeFor = 0f;
         string offNote = null;
+        // The place and the host's keep as the squeeze began.
+        string squeezeAt = "";
         var driver = AvatarPoseDriver.Of(c);
         void NoteUse(float gap)
         {
@@ -3123,6 +3130,8 @@ internal sealed partial class SelfTestRunner
             // Steered by the nearer: the host's body can keep the item off while the controller goes on into the zone,
             // where the dwell counts the keep as at the mouth (#119, b48: kept 0.72 m off, its place 0.22 m, fed).
             float steer = HandScript.BandGap(d, place);
+            bool kept = driver != null && driver.HeldBackBody == host;
+            float nearGap = kept ? steer : Mathf.Max(d, place);
             if (bandMark < 0f)
             {
                 approachMin = Mathf.Min(approachMin, d);
@@ -3178,7 +3187,7 @@ internal sealed partial class SelfTestRunner
                 away.y = 0f;
                 var back = c.Center + away.normalized * 0.4f;
                 yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
-                yield return Sampled(MpWalkBounded(() => back, 0.1f, 2f), () => NoteUse(d));
+                yield return Sampled(MpStepWalk(back), () => NoteUse(d));
                 yield return Sampled(EyeOverBody(), () => NoteUse(d));
                 Face(HostPart(host, BodypartType.Head));
                 yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), () => NoteUse(d));
@@ -3188,7 +3197,7 @@ internal sealed partial class SelfTestRunner
             // The place rests in the band and the item stays past it: the hand holds still there, so nothing else would
             // end the loop. Named by what keeps the item off, not as "never rested".
             offFor =
-                bandMark < 0f && d > bandHigh && place > bandLow && place < bandHigh
+                bandMark < 0f && nearGap > bandHigh && place > bandLow && place < bandHigh
                     ? offFor + Time.unscaledDeltaTime
                     : 0f;
             if (offFor >= 1f)
@@ -3219,7 +3228,7 @@ internal sealed partial class SelfTestRunner
                 var to = StepToBand(c, toward, steer, bandLow, bandHigh);
                 // A cast can start and end inside these yields, where the loop does not look (b48).
                 yield return Sampled(CarryFoodBack(left), () => NoteUse(d));
-                yield return Sampled(MpWalkBounded(() => to, 0.1f, 3f), () => NoteUse(d));
+                yield return Sampled(MpStepWalk(to), () => NoteUse(d));
                 yield return Sampled(EyeOverBody(), () => NoteUse(d));
                 Face(HostPart(host, BodypartType.Head));
                 yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), () => NoteUse(d));
@@ -3234,7 +3243,7 @@ internal sealed partial class SelfTestRunner
                 );
             placedFor =
                 steer > bandLow
-                && Mathf.Max(d, place) < bandHigh
+                && nearGap < bandHigh
                 && ownGap >= PeakXR.Interact.Physical.HeldGestures.AwayFromMouth + 0.05f
                     ? placedFor + Time.unscaledDeltaTime
                     : 0f;
@@ -3247,6 +3256,9 @@ internal sealed partial class SelfTestRunner
             if (bandMark < 0f && placedFor >= 0.5f && (ringInBand || placedFor >= MpRingWait))
             {
                 bandMark = CueMark();
+                squeezeAt = F(
+                    $" (its place {place:0.00} m{(kept ? ", the item kept by the host's body" : "")})"
+                );
                 Script(left).Trigger = 1f;
             }
             if (bandMark >= 0f)
@@ -3265,7 +3277,7 @@ internal sealed partial class SelfTestRunner
                 && PeakXR.Interact.PhysicalInteraction.UsePressed(left)
             )
                 pressNote = F(
-                    $"at the press: gap {d:0.00} m to the host's mouth, {ownGap:0.00} m to A's own, hand-over owns the trigger {Social.SocialHands.Instance.HandOverOwnsTrigger}"
+                    $"at the press: gap {d:0.00} m to the host's mouth, {ownGap:0.00} m to A's own, its place {place:0.00} m, kept by the host {kept}, hand-over owns the trigger {Social.SocialHands.Instance.HandOverOwnsTrigger}"
                 );
             if (bandMark >= 0f && CueMark() - bandMark >= 0.4f)
                 break;
@@ -3274,7 +3286,7 @@ internal sealed partial class SelfTestRunner
         Script(left).Trigger = 0f;
         // What the zone saw before and during the squeeze, for every verdict below.
         string bandGaps = F(
-            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth, its place within {GapNote(placeMin)} (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in, {backSteps} back"
+            $"before the squeeze the food came within {approachMin:0.00} m of the host's mouth, its place within {GapNote(placeMin)} (zone in {Social.SocialHands.FeedRadius:0.00}, out {Social.SocialHands.FeedExitRadius:0.00}), {(bandMark >= 0f ? $"squeezed {bandMin:0.00}-{bandMax:0.00} m off{squeezeAt}" : "never squeezed")}, A's eye {bandEye:0.00} m from the mouth, {bandSteps} step(s) in, {backSteps} back"
         );
         Plugin.Log.LogInfo("[mptest] feed band: " + bandGaps);
         // Before the fed check: the loop breaks on the use's first frame, so isUsingSecondary still reads true here,
