@@ -6104,6 +6104,10 @@ internal sealed partial class SelfTestRunner
                     MpFeedHold
                 );
         }
+        // A visit of its own: at the side for the turn the item already lay in the band, and the band refused it there,
+        // before the rest, then stood silent through it (rig runs: near 1, standing 7.5 s).
+        yield return CarryFoodBack(left);
+        yield return WaitFor(() => Social.SocialHands.Instance.FeedState == HandOverState.None, 2f);
         // The near band's refusal comes only with the view on them (HandOver.Watches).
         LookAtPoint(Mouth());
         Affordance.ResetGate();
