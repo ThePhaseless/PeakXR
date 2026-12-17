@@ -454,6 +454,7 @@ public static class SelfTestIds
         "vr.45b-head-turn",
         "vr.45c-torso-cases",
         "vr.45d-straight-again",
+        "vr.45e-fast-spin",
         "vr.46-lunge",
         "vr.46b-lunge-too-soon",
         "vr.46c-reach-no-lunge",

@@ -107,7 +107,7 @@ public static class TorsoAxis
         if (!hand.Tracked || hand.Busy)
             return 0f;
         return Ramp(hand.Level.Length(), ExtendZero, ExtendFull)
-            * Ramp(Vector2.Dot(hand.Level, Facing(torso)), ShoulderZero, ShoulderFull)
+            * ShoulderWeight(hand, torso)
             * Ramp(hand.Rise, RiseZero, RiseFull);
     }
 
@@ -141,6 +141,33 @@ public static class TorsoAxis
             Ramp(MathF.Abs(BodySlotLayout.DeltaAngle(facing, look)), LookZero, LookFull)
         );
 
+    /// <summary>Both hands stand ahead of the shoulder line of a chest at <paramref name="torso"/> (degrees).</summary>
+    public static bool BothAhead(in TorsoHand a, in TorsoHand b, float torso) =>
+        ShoulderWeight(a, torso) * ShoulderWeight(b, torso) >= 1f;
+
+    /// <summary>
+    /// How much two hands held out, that turned as one past a chest that fell behind (a fast spin), still face it their way
+    /// (0 to 1). One of them is behind that chest's shoulder line then and counts nothing, and the other holds the chest
+    /// inside <see cref="ReachSlack"/>: it stayed 72 degrees off the look until a hand moved (#183). Here both count by
+    /// their own line's <paramref name="facing"/> (degrees), where the look agrees with it and the line passes well ahead of
+    /// the neck. 0 with both hands ahead of the chest.
+    /// </summary>
+    public static float Overtaken(
+        in TorsoHand a,
+        in TorsoHand b,
+        float facing,
+        float torso,
+        float look
+    ) =>
+        HandWeight(a, facing)
+        * HandWeight(b, facing)
+        * (1f - ShoulderWeight(a, torso) * ShoulderWeight(b, torso))
+        * Ramp(Vector2.Dot(a.Level, Facing(facing)), DepthFull, DepthZero)
+        * Ramp(MathF.Abs(BodySlotLayout.DeltaAngle(facing, look)), LookZero, LookFull);
+
+    static float ShoulderWeight(in TorsoHand hand, float torso) =>
+        Ramp(Vector2.Dot(hand.Level, Facing(torso)), ShoulderZero, ShoulderFull);
+
     /// <summary>How far each hand is out from the neck along the line between them (m), the nearer one; 0 for a hand that
     /// does not count, negative with both on one side.</summary>
     static float OutBothWays(in TorsoHand a, in TorsoHand b)
@@ -153,13 +180,16 @@ public static class TorsoAxis
     }
 
     /// <summary>The heading (degrees) the hands put the chest at, and how sure they are (0 to 1, 0 when no hand counts).
-    /// <paramref name="torso"/> is the chest's heading now, <paramref name="look"/> the look's, both degrees.</summary>
+    /// <paramref name="torso"/> is the chest's heading now, <paramref name="look"/> the look's, both degrees.
+    /// <paramref name="asOne"/>: the hands have kept their places to each other since both were ahead of the chest, so
+    /// <see cref="Overtaken"/> counts; from one pose it can't be told from a hand reaching back beside a crossed one.</summary>
     public static float Target(
         in TorsoHand a,
         in TorsoHand b,
         float torso,
         float look,
-        out float confidence
+        out float confidence,
+        bool asOne = false
     )
     {
         float wa = HandWeight(a, torso),
@@ -183,9 +213,8 @@ public static class TorsoAxis
                 Ramp(spread, SpreadZero, SpreadFull)
                 * Ramp(MathF.Abs(BodySlotLayout.DeltaAngle(facing, look)), AlignZero, AlignFull)
                 * MathF.Max(
-                    wa
-                        * wb
-                        * Ramp(Vector2.Dot(a.Level, Facing(facing)), ShoulderZero, ShoulderFull),
+                    wa * wb * ShoulderWeight(a, facing)
+                        + (asOne ? Overtaken(a, b, facing, torso, look) : 0f),
                     Across(a, b, facing, torso, look)
                 );
         }
