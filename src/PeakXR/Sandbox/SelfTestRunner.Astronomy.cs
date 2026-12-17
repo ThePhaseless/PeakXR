@@ -58,8 +58,18 @@ internal sealed partial class SelfTestRunner
         yield return AstronomyStep();
     }
 
-    IEnumerator AstronomyStep() =>
-        ItemStep("vr.656-astronomy-lens", "Binoculars", 60f, AstronomyLensStep);
+    /// <summary>vr.656, then the clock back where it was (the shots after it are named for their hour) and Hold mode
+    /// off: a timed-out step skips its own lowering.</summary>
+    IEnumerator AstronomyStep()
+    {
+        var days = DayNightManager.instance;
+        float hour = days != null ? days.timeOfDay : -1f;
+        yield return ItemStep("vr.656-astronomy-lens", "Binoculars", 60f, AstronomyLensStep);
+        astronomyHour = -1f;
+        BinocularsConfig.ForceHold = false;
+        if (hour >= 0f && DayNightManager.instance != null)
+            DayNightManager.instance.setTimeOfDay(hour);
+    }
 
     /// <summary>
     /// vr.656 when no segment so far stood on the Mesa: a level whose biome ids have 'M' is loaded as the snow trip
@@ -192,9 +202,14 @@ internal sealed partial class SelfTestRunner
         var item = HeldItem();
         bool left = LocalHold.ItemInLeftHand;
         var binoculars = item.GetComponentInChildren<Action_ShowBinocularOverlay>();
-        if (binoculars == null)
+        // The airport's prop binoculars never test the sun (Action_ShowBinocularOverlay.cs:17, isProp).
+        if (binoculars == null || binoculars.isProp)
         {
-            Fail(item.name + " has no Action_ShowBinocularOverlay");
+            Fail(
+                "could not set up: "
+                    + item.name
+                    + " has no Action_ShowBinocularOverlay, or is the prop"
+            );
             yield break;
         }
         yield return GripForUse(left);
