@@ -242,11 +242,12 @@ internal sealed partial class SelfTestRunner
         // Leg 2: the lens on the sun, the head 30 degrees down.
         var two = new AstronomyLeg();
         yield return AstronomyWatch(left, Below, () => SunWay(), two);
+        float heldHour = astronomyHour;
         AstronomyLower(left);
         yield return Wait(0.3f);
 
         var note = F(
-            $"{astronomyHour:0} h, sun {days.sun.intensity:0.0}; head on the sun: {one.Note()}; lens on the sun: {two.Note()}"
+            $"{heldHour:0} h, sun {days.sun.intensity:0.0}; head on the sun: {one.Note()}; lens on the sun: {two.Note()}"
         );
         if (!one.Clear || !two.Clear)
             SetupSkip("the sight line from the sun to the body was blocked during a leg: " + note);
