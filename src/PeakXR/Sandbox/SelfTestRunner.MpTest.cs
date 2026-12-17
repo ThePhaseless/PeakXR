@@ -8857,7 +8857,7 @@ internal sealed partial class SelfTestRunner
                     $"foot {FootOf(footOf).y - GroundY(FootOf(footOf)):0.00} m up, knee {Vector3.Dot(FootOf(kneeOf) - Foot(), toA):+0.00;-0.00} m toward A and {FootOf(kneeOf).y - Foot().y:0.00} m over the foot"
                 );
             return F(
-                $"it hung {Vector3.Dot(from, toA):+0.00;-0.00} m toward A, {Vector3.Dot(from, Vector3.Cross(Vector3.up, toA)):+0.00;-0.00} m across and {from.y:+0.00;-0.00} m over the foot, {(driver != null && driver.HeldBackBody == host ? "kept by the host's body" : "not kept by the host")}, {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short; A's eye {headDrop:0.00} m stooped, the middles {FlatDistance(c.Center, host.Center):0.00} m apart, A {Social.SocialHands.OffFront(host, rig.Head.position):0} deg off their front; their left {Leg(BodypartType.Foot_L, BodypartType.Knee_L)}; their right {Leg(BodypartType.Foot_R, BodypartType.Knee_R)}"
+                $"it hung {Vector3.Dot(from, toA):+0.00;-0.00} m toward A, {Vector3.Dot(from, Vector3.Cross(Vector3.up, toA)):+0.00;-0.00} m across and {from.y:+0.00;-0.00} m over the foot, {(driver != null && driver.HeldBackBody == host ? "kept by the host's body" : "not kept by the host")}, {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short; A's eye {headDrop:0.00} m stooped and {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the hand, the middles {FlatDistance(c.Center, host.Center):0.00} m apart, A {Social.SocialHands.OffFront(host, rig.Head.position):0} deg off their front; their left {Leg(BodypartType.Foot_L, BodypartType.Knee_L)}; their right {Leg(BodypartType.Foot_R, BodypartType.Knee_R)}"
             );
         }
         // Down outside their outline first, then in to the drop point.
@@ -8888,6 +8888,15 @@ internal sealed partial class SelfTestRunner
             Trace
         );
         yield return Sampled(Wait(0.4f), Trace);
+        // The item turns in the hand as the arm goes down, so its offset from the controller is read again there: from the
+        // carry's offset it hung free and still 0.15-0.22 m to the side of its drop point (rig runs at both scales).
+        if (held != null)
+            grip = HeldGrip.Of(rig, Script(left), held);
+        yield return Sampled(
+            ReachDown(left, () => CapToReach(Drop() - grip.World(rig, Script(left))), 0.4f),
+            Trace
+        );
+        yield return Sampled(Wait(0.3f), Trace);
         float off = held != null ? Vector3.Distance(held.Center(), Drop()) : float.PositiveInfinity;
         if (off > MpFootAim)
         {
