@@ -102,4 +102,107 @@ public class WornPackPickTests
         DenyReason refusal,
         bool answers
     ) => Assert.Equal(answers, WornPackPick.BodyAnswers(kind, refusal));
+
+    // The pack's straps and sides reach out to about 0.46 m either side of the spine (rig log, #411).
+    private static readonly Vector3 WideMin = new(-0.46f, 0f, -0.3f);
+    private static readonly Vector3 WideMax = new(0.46f, 0.85f, 0.05f);
+
+    private static float WideGap(Vector3 hand) =>
+        WornPackPick.Gap(hand, Pivot, Quaternion.Identity, Vector3.One, WideMin, WideMax);
+
+    [Fact]
+    public void AHandBesideTheWearer_StaysOut_ThoughNearThePacksSide()
+    {
+        // Shoulder to shoulder, the hand at the wearer's side a little behind their centre.
+        var beside = new Vector3(0.5f, 1.2f, -0.2f);
+        Assert.True(WideGap(beside) < WornPackPick.Margin(Reach));
+        Assert.False(
+            WornPackPick.Picks(WideGap(beside), WornPackPick.Margin(Reach), beside, Wearer, Look)
+        );
+    }
+
+    [Fact]
+    public void ANeighboursOwnHipSlot_StaysOutOfTheWearersPack()
+    {
+        // A neighbour 0.6 m to the side and a step back reaches to their own near hip slot, 0.2 m out from their centre.
+        var neighbourHip = new Vector3(0.42f, 0.9f, -0.15f);
+        Assert.True(WideGap(neighbourHip) < WornPackPick.Margin(Reach));
+        Assert.False(
+            WornPackPick.Picks(
+                WideGap(neighbourHip),
+                WornPackPick.Margin(Reach),
+                neighbourHip,
+                Wearer,
+                Look
+            )
+        );
+    }
+
+    [Fact]
+    public void AHandBehindTheWearersSide_StillPicksThePacksSideFace()
+    {
+        // Behind and a little to the side: 40 degrees off straight behind, on the pack's side face.
+        var side = new Vector3(0.46f, 1.2f, -0.55f);
+        Assert.Equal(0f, WideGap(side));
+        Assert.True(
+            WornPackPick.Picks(WideGap(side), WornPackPick.Margin(Reach), side, Wearer, Look)
+        );
+    }
+
+    [Fact]
+    public void ARocketPack_TakesOnlyAHandOnIt()
+    {
+        float margin = WornPackPick.Margin(Reach, lights: true);
+        var onIt = Pivot + new Vector3(0f, 0.4f, -0.3f - (margin * 0.5f));
+        var near = Pivot + new Vector3(0f, 0.4f, -0.3f - 0.1f);
+        Assert.True(WornPackPick.Picks(Gap(onIt), margin, onIt, Wearer, Look));
+        Assert.False(WornPackPick.Picks(Gap(near), margin, near, Wearer, Look));
+        // A pack that opens keeps the wide margin there.
+        Assert.True(Picks(near));
+    }
+
+    [Theory]
+    // Your own belt or shoulder slot under the hand: the slot, wherever a friend's pack is.
+    [InlineData(true, false, 0f, true)]
+    // An item or other grab target at the hand off the pack: the item (one lying by a seated friend's hip).
+    [InlineData(false, true, 0.12f, true)]
+    // The hand on the pack itself, an item in its pocket beside the hand: the pack.
+    [InlineData(false, true, 0.02f, false)]
+    // Nothing else at the hand: the pack.
+    [InlineData(false, false, 0.12f, false)]
+    public void ThePackYields_ToYourOwnSlotAndToAnItemAtTheHandOffIt(
+        bool ownSlot,
+        bool targetAtHand,
+        float gap,
+        bool yields
+    ) => Assert.Equal(yields, WornPackPick.Yields(ownSlot, targetAtHand, gap));
+
+    [Theory]
+    [InlineData(WornPackKind.Backpack)]
+    [InlineData(WornPackKind.Fannypack)]
+    [InlineData(WornPackKind.Jetpack)]
+    [InlineData(WornPackKind.Rocketpack)]
+    public void EachPacksBody_SitsBehindTheBack_ShallowerThanItsStraps(WornPackKind kind)
+    {
+        WornPackPick.BodyBox(kind, out var min, out var max);
+        var size = max - min;
+        // A real box, its depth (visuals +Z, the wearer's facing) under 0.6 m: the straps that reach on to the chest,
+        // to z 0.73-0.79, are left out (the rig's whole-mesh box was 1.02 m deep).
+        Assert.True(size.X > 0.2f && size.Y > 0.2f && size.Z > 0.2f);
+        Assert.True(max.Z < 0.46f);
+        Assert.True(size.Z < 0.9f);
+    }
+
+    [Fact]
+    public void TheBackpacksDrawnMiddle_IsPastThePivotsOldPick()
+    {
+        WornPackPick.BodyBox(WornPackKind.Backpack, out var min, out var max);
+        var middle = (min + max) * 0.5f;
+        // The pivot is the frame's origin, at the pack's lower rear edge.
+        Assert.True(middle.Length() > MathF.Sqrt(1.6f) * Reach);
+        Assert.Equal(
+            0f,
+            WornPackPick.Gap(middle, Vector3.Zero, Quaternion.Identity, Vector3.One, min, max)
+        );
+    }
 }

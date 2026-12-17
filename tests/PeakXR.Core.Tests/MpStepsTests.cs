@@ -53,6 +53,16 @@ public class MpStepsTests
     public void MpId_StripsOnlyTheDummyPrefix(string id, string mpId) =>
         Assert.Equal(mpId, MpSteps.MpId(id));
 
+    [Theory]
+    // A dummy variant with the friend wearing a pack is judged as its two-client step (#411).
+    [InlineData("dummy.feed-side.worn-pack", "feed-side")]
+    [InlineData("dummy.feed-refuse.worn-pack", "feed-refuse")]
+    // Only on a dummy step: carry-pack keeps its name.
+    [InlineData("carry-pack", "carry-pack")]
+    [InlineData("dummy.carry-pack", "carry-pack")]
+    public void MpId_StripsTheDummysWornPackVariant(string id, string mpId) =>
+        Assert.Equal(mpId, MpSteps.MpId(id));
+
     [Fact]
     public void MpId_KeepsThePrefixAnywhereButTheStart() =>
         Assert.Equal("feed.dummy.x", MpSteps.MpId("feed.dummy.x"));

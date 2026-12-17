@@ -175,3 +175,28 @@ static class DummyConsumePatch
         __instance.overrideHolderCharacter = null;
     }
 }
+
+/// <summary>
+/// Shows the dummy's worn pack as a second client shows a friend's: <c>CharacterBackpackHandler.LateUpdate</c> hides
+/// it on a body this client owns (<c>photonView.IsMine</c>, CharacterBackpackHandler.cs:66-77), and the dummy is owned
+/// here, so a grip or a laser on its pack found nothing drawn (dummy.pack: the hold ended Occupied, #411). The same
+/// call the game makes for a friend's body.
+/// </summary>
+[HarmonyPatch]
+static class DummyPackViewPatch
+{
+    static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(CharacterBackpackHandler), "LateUpdate");
+
+    static void Postfix(CharacterBackpackHandler __instance)
+    {
+        var body = DummyFriend.Body;
+        if (
+            body == null
+            || !ReferenceEquals(body.refs.backpackHandler, __instance)
+            || !Social.SocialHands.WearsPack(body)
+        )
+            return;
+        __instance.activeBackpackVisuals.SetViewActive(active: true);
+    }
+}

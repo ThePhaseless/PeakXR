@@ -3210,7 +3210,7 @@ internal sealed class ItemHoldInfo
 
     /// <summary><see cref="LocalBounds(Item, out Vector3, out Vector3)"/> of the meshes under <paramref name="part"/>,
     /// in <paramref name="itemRoot"/>'s frame, with or without the inactive ones.</summary>
-    internal static bool LocalBounds(
+    private static bool LocalBounds(
         Transform itemRoot,
         GameObject part,
         bool inactive,

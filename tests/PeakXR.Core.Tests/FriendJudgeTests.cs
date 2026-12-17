@@ -242,7 +242,7 @@ public class FriendJudgeTests
     public void DummySteps_AreTheTwoClientStepsTheyMirror()
     {
         var ids = DummyIds();
-        Assert.Equal(24, ids.Length);
+        Assert.Equal(26, ids.Length);
         foreach (var id in ids)
             Assert.Contains(MpSteps.MpId(id), MpSteps.All);
     }

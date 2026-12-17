@@ -222,7 +222,9 @@ internal static class SocialPatches
 
     /// <summary>BackpackOnBackVisuals.IsInteractible (BackpackOnBackVisuals.cs:99-104) wants the interactor's look
     /// within 110° of the pack's facing; it also gates the hold's start (IsConstantlyInteractable, :152, read at
-    /// Interaction.cs:119). For a pack a hand grips, the look points from the head at the pack for that call.</summary>
+    /// Interaction.cs:119). For a pack a hand grips, the look points from the head at the pack's middle as drawn for
+    /// that call, the point the hand's pick measures to (SocialHands.PackMiddle, #411): its pivot is the rear edge, and a
+    /// head beside the pack's middle was in front of it, past 110°, so the hold never started.</summary>
     [HarmonyPatch]
     internal static class PackPick
     {
@@ -242,7 +244,7 @@ internal static class SocialPatches
                 || !ReferenceEquals(SocialHands.Instance.RaycastTarget, __instance)
             )
                 return;
-            var to = __instance.transform.position - interactor.Head;
+            var to = SocialHands.PackMiddle(__instance) - interactor.Head;
             if (to.sqrMagnitude < 1e-6f)
                 return;
             __state = interactor.data.lookDirection;

@@ -7162,7 +7162,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The left hand's spot for carry-pack, in the torso's frame so it rides the body: a high point within the pack
     /// pick's margin of the drawn pack (SocialHands.PackGap, #411) and the Carry's reach of the trunk (torso, mid or
-    /// hip) and <see cref="MpCarryPackBehind"/> behind the last level look, each by <see cref="MpCarryPackInside"/>;
+    /// hip) and <see cref="MpCarryPackBehind"/> inside the cone behind the last level look (Core WornPackPick.BehindRoom),
+    /// each by <see cref="MpCarryPackInside"/>;
     /// null when none is. Of those, one nearer the pack's middle than any bone when there is one: there the pack would
     /// take the grip but for the #407 skip of a passed-out wearer (Core WornPackPick.BodyFirst gives the body a grip
     /// nearer its bones), so only that skip makes the hand the body's Carry. High, because a lower spot is past a full
@@ -7211,7 +7212,7 @@ internal sealed partial class SelfTestRunner
                 continue;
             float room = Mathf.Min(
                 Mathf.Min(margin - SocialHands.PackGap(pack, p), reach - body),
-                -MpCarryPackBehind - Vector3.Dot(p - centre, look)
+                WornPackPick.BehindRoom(p.N(), centre.N(), look.N()) - MpCarryPackBehind
             );
             if (room < MpCarryPackInside)
                 continue;
@@ -7567,12 +7568,16 @@ internal sealed partial class SelfTestRunner
         // would take but for the passed-out skip (SocialHands.NearestPack) can show the fix, so any other is no case.
         var hand = VRRig.Instance.LeftHand.position;
         float handToPack = SocialHands.PackGap(visuals, hand);
-        float handAhead = Vector3.Dot(hand - host.Center, host.data.lookDirection_Flat.normalized);
+        float handBehind = WornPackPick.BehindRoom(
+            hand.N(),
+            host.Center.N(),
+            host.data.lookDirection_Flat.N()
+        );
         float handToBody = Vector3.Distance(hand, NearestPartTo(host, hand));
         where += F(
-            $"; the left hand at the grip {handToPack:0.00} m off the drawn pack, {handToBody:0.00} m from the body, {handAhead:0.00} m along the last look"
+            $"; the left hand at the grip {handToPack:0.00} m off the drawn pack, {handToBody:0.00} m from the body, {handBehind:0.00} m inside the cone behind the last look"
         );
-        if (handToPack >= packMargin || handAhead >= 0f || handToBody >= reach)
+        if (handToPack >= packMargin || handBehind <= 0f || handToBody >= reach)
         {
             SetupSkip("the left hand is not where both picks take it: " + where);
             yield break;
@@ -7767,7 +7772,7 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no reachable spot behind the host");
             yield break;
         }
-        // The pack's middle as drawn, 0.43 m from its pivot at the lower rear edge, where the pick measured before #411.
+        // The pack's body middle as drawn, 0.35 m from its pivot at the lower rear edge, where the pick measured before #411.
         Vector3 Middle() => SocialHands.PackMiddle(visuals);
         Face(Middle());
         // Look away as a player can: vanilla needs the look within 110° of the pack's facing
@@ -7831,8 +7836,12 @@ internal sealed partial class SelfTestRunner
             float gap = SocialHands.PackGap(visuals, hand);
             float toPivot = Vector3.Distance(hand, visuals.transform.position);
             float oldRadius = SocialConfig.Instance.Reach * Mathf.Sqrt(1.6f);
+            float headOff = Vector3.Angle(
+                HelperFunctions.ZeroY(Middle() - c.Head),
+                HelperFunctions.ZeroY(visuals.transform.forward)
+            );
             string handNote = F(
-                $"the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00}), the drawn middle {Vector3.Distance(Middle(), visuals.transform.position):0.00} m from the pivot"
+                $"the head {headOff:0}° round from behind the pack's middle (the game's limit 110°), the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00}), the drawn middle {Vector3.Distance(Middle(), visuals.transform.position):0.00} m from the pivot"
             );
             if (gap >= SocialHands.PackMargin || toPivot < oldRadius)
             {
@@ -7987,7 +7996,7 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no reachable spot behind the host");
             yield break;
         }
-        // At the pack's middle as drawn: its pivot, where the pick aimed before #411, is 0.43 m off at its lower rear edge.
+        // At the pack's middle as drawn: its pivot, where the pick aimed before #411, is 0.35 m off at its lower rear edge.
         Face(SocialHands.PackMiddle(visuals));
         yield return WaitStanceQuiet();
         bool left = LocalHold.ItemInLeftHand;
@@ -8081,7 +8090,7 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no reachable spot behind the host");
             yield break;
         }
-        // At the pack's middle as drawn: its pivot, where the pick aimed before #411, is 0.43 m off at its lower rear edge.
+        // At the pack's middle as drawn: its pivot, where the pick aimed before #411, is 0.35 m off at its lower rear edge.
         Face(SocialHands.PackMiddle(visuals));
         yield return WaitStanceQuiet();
         bool left = !VRInput.LeftHanded;

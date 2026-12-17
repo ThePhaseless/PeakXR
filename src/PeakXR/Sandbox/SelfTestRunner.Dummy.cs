@@ -225,8 +225,30 @@ internal sealed partial class SelfTestRunner
         // Last: A wears the dummy's pack for it (they share a Player). A grip on the middle of the pack as drawn opens it
         // (#411), then a lift drops that pack at the body.
         yield return DummyStep("dummy.pack", MpPackBudget, MpPack);
+        // The feeds from the side and the refused ones again with a pack on the dummy's back (#411): its pick wraps the
+        // pack, and no two-client feed step runs with one worn.
+        yield return DummyStep(
+            "dummy.feed-side.worn-pack",
+            120f,
+            () => WithFriendPack(FeedFromSide)
+        );
+        yield return DummyStep(
+            "dummy.feed-refuse.worn-pack",
+            150f,
+            () => WithFriendPack(FeedRefuse)
+        );
         yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
         yield return HostWake();
+    }
+
+    /// <summary><paramref name="body"/> with the friend wearing a pack (<see cref="FriendWearsPack"/>), taken off
+    /// after the step.</summary>
+    IEnumerator WithFriendPack(Func<IEnumerator> body)
+    {
+        yield return FriendWearsPack();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        yield return body();
     }
 
     /// <summary>A two-client step on the dummy: the same body and checkpoint walk as on B (<see cref="MpStep"/>), with

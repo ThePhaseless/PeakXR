@@ -165,8 +165,9 @@ internal sealed class PackPanel : IGripExtension
 
     private const byte PackSlot = 3;
 
-    /// <summary>A pack's top above its pivot (m): under the Backpack box's 0.45 m from centre to top
-    /// (Core <see cref="ItemDrawnBox"/>), so it stays on the pack as it lies or is worn.</summary>
+    /// <summary>A pack's top above the point a pick aims at (m), a ground pack's centre or a worn pack's middle as
+    /// drawn (#411): under the Backpack box's 0.45 m from centre to top (Core <see cref="ItemDrawnBox"/>), so it stays
+    /// on the pack as it lies or is worn.</summary>
     internal const float PackTopRise = 0.4f;
 
     private readonly PackPanelState[] panels =
@@ -346,7 +347,7 @@ internal sealed class PackPanel : IGripExtension
         var wearer = visuals != null ? visuals.character : null;
         if (wearer == null || interactor == null || wearer == interactor)
             return;
-        bool left = NearerHand(SocialHands.PackMiddle(visuals));
+        bool left = NearerHand(visuals.transform.position);
         if (visuals.view == null || !visuals.view.activeSelf)
         {
             LastRefusal = DenyReason.Occupied;
@@ -1159,9 +1160,10 @@ internal sealed class PackPanel : IGripExtension
         if (p.Wearer == null)
             return true;
         var visuals = p.Wearer.refs.backpackHandler.activeBackpackVisuals;
+        // From the head to the pack's middle, as the grip's pick and SocialPatches.PackPick measure (#411).
         return PackDrop.FromBehind(
             c.Head.N(),
-            visuals.transform.position.N(),
+            SocialHands.PackMiddle(visuals).N(),
             visuals.transform.forward.N()
         );
     }
