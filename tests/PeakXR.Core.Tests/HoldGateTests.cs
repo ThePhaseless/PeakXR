@@ -24,6 +24,65 @@ public class HoldGateTests
         Assert.Equal("outside", HoldGate.Why(i));
     }
 
+    [Theory]
+    // #378: the player's own arms never move the body. What the still world pushes them with (ArmGround.Push: no climb
+    // grip, ledge walk or friend body feeds it) is answered while the hold is not holding: idle, in its cooldown, with
+    // the gate shut by a landing's shove or another outside force, in the air, in water.
+    [InlineData(null)]
+    [InlineData("shove")]
+    [InlineData("outside")]
+    [InlineData("airborne")]
+    [InlineData("not upright")]
+    [InlineData("water")]
+    [InlineData("slide")]
+    [InlineData("slope")]
+    public void TheArmsWallPush_IsAnsweredWhileTheHoldIsAway(string gateWhy)
+    {
+        var arms = new System.Numerics.Vector2(0f, -3f);
+        Assert.Equal(-arms, HoldGate.ArmsCounter(gateWhy, holding: false, arms));
+    }
+
+    [Theory]
+    // The hold holds its anchor itself: answered on top, the counter pressed the body into the wall and the wall's
+    // push on the arms grew fivefold (vr.309d after the snap: 9.3 m/s^2 against 1.8).
+    [InlineData(null, true)]
+    // A walk into a wall with the arms in front: the wall stops the walk through them, as in vanilla (vr.309d: arms'
+    // push 27-40 m/s^2 against 14-21, stick share 0.03 m against 0.15-0.18).
+    [InlineData(HoldGate.MoveInputReason, false)]
+    // Carried by a friend or a moving rig, the body goes where the carrier takes it (HoldGate.Carries).
+    [InlineData("carried", false)]
+    // A warp lands the arms overlapping the geometry: one step's overlap impulse (143.6 m/s^2 at vr.623's warp) is no
+    // push of the player's, and answered it threw the body 1.5 m up.
+    [InlineData("warping", false)]
+    public void TheArmsWallPush_IsLeftAlone_WhileHeldWalkingCarriedOrWarping(
+        string gateWhy,
+        bool holding
+    )
+    {
+        var arms = new System.Numerics.Vector2(0f, -3f);
+        Assert.Equal(System.Numerics.Vector2.Zero, HoldGate.ArmsCounter(gateWhy, holding, arms));
+    }
+
+    [Fact]
+    public void AnOverlapSpike_IsAnsweredOnlyUpToTheCap()
+    {
+        // The real pushes logged peak at 33.7 m/s^2; an overlap impulse (143.6) is clamped, its direction kept.
+        var spike = new System.Numerics.Vector2(143.6f, 0.5f);
+        var counter = HoldGate.ArmsCounter(null, holding: false, spike);
+        Assert.Equal(HoldGate.ArmsCounterMost, counter.Length(), 3);
+        Assert.True(
+            System.Numerics.Vector2.Dot(counter, -spike) / (counter.Length() * spike.Length())
+                > 0.9999f
+        );
+    }
+
+    [Fact]
+    public void ARealPush_PassesUnderTheCap()
+    {
+        var push = new System.Numerics.Vector2(0f, -40f);
+        Assert.Equal(-push, HoldGate.ArmsCounter("shove", holding: false, push));
+    }
+
     static HoldInputs Calm() =>
         new()
         {

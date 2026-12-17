@@ -567,6 +567,25 @@ public static class HoldGate
     /// that rolls under the foot moves nothing (#382).</summary>
     public static bool Carries(float mass, bool kinematic) => kinematic || mass > LooseMass;
 
+    /// <summary>The most (m/s^2) <see cref="ArmsCounter"/> answers in one physics step. The real arm pushes logged peaked
+    /// at 33.7 (vr.309d's held press); a warp's overlap impulse read 143.6 and, answered, threw the body 1.5 m up (vr.623).
+    /// The hold's own <see cref="BodyHold.MaxAccel"/> (2) sits under the real pushes.</summary>
+    public const float ArmsCounterMost = 40f;
+
+    /// <summary>The counter (m/s^2) to what the still world pushes the body with through the player's own arms
+    /// (<see cref="BodyHold.Update"/>'s <c>arms</c>) while the hold does not hold (#378): idle, a hard landing's shove
+    /// window, the cooldown, the air; at most <see cref="ArmsCounterMost"/>, its direction kept. Zero while the hold
+    /// <paramref name="holding"/> holds its anchor itself (answered on top, the counter pressed the body into the wall
+    /// and the wall's push grew), through the player's own walk, which the wall stops through the arms in front as in
+    /// vanilla, for a carried body, which goes where its carrier takes it, and while a warp places the body.</summary>
+    public static Vector2 ArmsCounter(string gateWhy, bool holding, Vector2 arms)
+    {
+        if (holding || gateWhy is "carried" or "warping" or MoveInputReason)
+            return Vector2.Zero;
+        float len = arms.Length();
+        return len > ArmsCounterMost ? arms * (-ArmsCounterMost / len) : -arms;
+    }
+
     /// <summary>The first closed gate (traced by avatar.local), or null when the hold may act.</summary>
     public static string Why(in HoldInputs i)
     {
