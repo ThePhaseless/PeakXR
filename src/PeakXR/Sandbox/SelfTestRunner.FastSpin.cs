@@ -150,6 +150,7 @@ internal sealed partial class SelfTestRunner
         watch.Begin();
         yield return TcHeadTo(to, 0f, SpinSeconds, turnHands: true);
         float end = Now;
+        int posed = Time.frameCount;
         float behind = Off();
         float back = 0f;
         float rate = 0f;
@@ -161,8 +162,9 @@ internal sealed partial class SelfTestRunner
             // A halted model reads NaN and fails the bounds.
             if (!(Off() <= SpinRange))
                 back = Now - end;
-            // The spin's last pose reaches the model a frame or two late.
-            if (Now - end > 0.06f)
+            // The spin's last pose reaches the model a frame or two late, and until then the neck still drags the chest:
+            // 775 deg/s in a run at 17-20 fps, where the hands' own pull stops at TorsoRate.
+            if (Time.frameCount > posed + 2)
                 rate = Mathf.Max(
                     rate,
                     Mathf.Abs(Mathf.DeltaAngle(last, TorsoWatch.T)) / Time.fixedDeltaTime
