@@ -6225,8 +6225,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// reach-look: the host is webbed (<see cref="MpRequest.Web"/>), A grips their hand while looking well to the side,
     /// past the game's 60 degree reach cone (CharacterGrabbing.cs:252-253): nobody is pulled up, so A must get
-    /// WrongAngle at the hand once (SocialHands.UpdateReachLook), not a silent grip. Then A looks at them and the game's
-    /// reach catches them (GUIManager.Grasp after CharacterGrabbing.Reach).
+    /// WrongAngle at the hand once (SocialHands.UpdateReachLook), not a silent grip, even while someone else pulls A
+    /// (GUIManager.Grasp every frame of the window, #403 F48). Then A looks at them and the game's reach catches them
+    /// (GUIManager.Grasp after CharacterGrabbing.Reach).
     /// </summary>
     IEnumerator MpReachLook()
     {
@@ -6275,12 +6276,18 @@ internal sealed partial class SelfTestRunner
         int turnsBack = 0;
         float nextTurn = 0f;
         var rig = VRRig.Instance;
+        int grasps = 0;
         for (
             float end = gripMark + 2f;
             Now < end && !CueLog.Capture.Fired(false, DenyReason.WrongAngle, gripMark, out _);
 
         )
         {
+            // Someone else's pull on A meanwhile (#403 F48): the game's GUIManager.Grasp, as another player's reach
+            // or a helping hand calls it on the one pulled (CharacterGrabbing.cs:276, :286). A's own reach caught
+            // nobody, so the cue is still owed. Every frame: a call before the grip counts as a reach does nothing.
+            GUIManager.instance.Grasp();
+            grasps++;
             float now = Vector3.Angle(c.data.lookDirection, host.Center - c.Center);
             minOff = Mathf.Min(minOff, now);
             // The character's look follows the rig a frame or more late: one turn per 0.15 s, not one per stale frame.
@@ -6300,7 +6307,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         string lookNote = F(
-            $"look {atGrip:0} deg off the host at the grip, at least {minOff:0} deg through the window, {Vector3.Angle(c.data.lookDirection, host.Center - c.Center):0} deg at its end, turned away again {turnsBack} time(s) (cone {SocialIntent.ReachConeDegrees:0})"
+            $"look {atGrip:0} deg off the host at the grip, at least {minOff:0} deg through the window, {Vector3.Angle(c.data.lookDirection, host.Center - c.Center):0} deg at its end, turned away again {turnsBack} time(s) (cone {SocialIntent.ReachConeDegrees:0}), A grasped by someone else {grasps} frame(s)"
         );
         if (minOff <= SocialIntent.ReachConeDegrees)
         {
@@ -7016,6 +7023,13 @@ internal sealed partial class SelfTestRunner
             SetupSkip("stooped to the lying host, " + over + "; " + stand);
             yield break;
         }
+        string nudge = "";
+        if (SocialConfig.Instance.CarryBothHands)
+        {
+            yield return CarryNudgeHeld(host, s => nudge = s);
+            if (!stepOk)
+                yield break;
+        }
         Script(true).Grip = Script(false).Grip = 1f;
         float hold = GameTiming.InteractSeconds(host.refs.interactible, c);
         float liftEnd = Now + GameTiming.Budget(hold, 1f);
@@ -7081,8 +7095,69 @@ internal sealed partial class SelfTestRunner
         Script(false).Grip = 0f;
         if (stepOk)
             stepNote = F(
-                $"stooped, lifted{(pack ? ", pack dropped" : "")}, carried {MpCarryHold:0.#} s standing, put down"
+                $"{nudge}stooped, lifted{(pack ? ", pack dropped" : "")}, carried {MpCarryHold:0.#} s standing, put down"
             );
+    }
+
+    /// <summary>
+    /// dummy.carry's one-hand leg (#403 F47): the left hand alone on the lying host, which <c>CarryBothHands</c> does
+    /// not lift, gets the "other hand goes here" ring at the free hand after 0.6 s (SocialHands.NudgeCarry). Here the
+    /// step shows its own coach on the free hand 0.3 s in, so the cue budget (<see cref="DenyGate.SameSeconds"/>,
+    /// 0.9 s per reason and hand) holds the nudge back when it first asks: it must still show once the budget allows.
+    /// The left hand then opens; <paramref name="note"/> gets what was seen.
+    /// </summary>
+    IEnumerator CarryNudgeHeld(Character host, Action<string> note)
+    {
+        var c = Character.localCharacter;
+        var social = SocialHands.Instance;
+        Script(true).Grip = 1f;
+        yield return Until(
+            () => social.CarryGrip(true),
+            1f,
+            "could not set up: the left hand alone on the host is no carry grip"
+        );
+        if (!stepOk)
+            yield break;
+        float gripAt = CueLog.Now;
+        yield return Wait(0.3f);
+        var free = VRRig.Instance.RightHand.position;
+        bool blocker = Affordance.Inform(false, free, DenyReason.Coach, DenyHint.At(free));
+        float blockedAt = CueLog.Now;
+        // The capture stamps the blocker with this frame's clock: a mark taken in it would count the blocker itself.
+        yield return null;
+        float mark = CueMark();
+        if (!blocker || !social.CarryGrip(true) || c.data.carriedPlayer == host)
+        {
+            Fail(
+                F(
+                    $"could not set up: the step's own coach on the free hand shown {blocker}, the left hand still a carry grip {social.CarryGrip(true)}, lifted {c.data.carriedPlayer == host}"
+                )
+            );
+            yield break;
+        }
+        yield return ExpectCue(false, DenyReason.Coach, mark, 2.5f, seen: false);
+        Script(true).Grip = 0f;
+        if (!stepOk)
+        {
+            failNote =
+                "the one-hand carry nudge never showed after the cue budget held it back: "
+                + failNote;
+            yield break;
+        }
+        // Shown once the budget let it (0.9 s after the blocker), having first asked 0.6 s into the grip, inside the
+        // budget's hold. Sooner, or much later, and the nudge was never held back.
+        float shownAt = CueLog.Capture.Hand(false).ReasonAt;
+        float after = shownAt - blockedAt;
+        var seen = F(
+            $"one hand alone: the nudge shown {after:0.00} s after the step's own coach, {shownAt - gripAt:0.00} s after the grip ({cueNote}); "
+        );
+        if (after < DenyGate.SameSeconds - 0.1f || after > DenyGate.SameSeconds + 0.5f)
+        {
+            Fail("could not set up: the cue budget never held the nudge back: " + seen);
+            yield break;
+        }
+        note(seen);
+        yield return Wait(0.5f);
     }
 
     /// <summary>How near (m, level) the eye may stand to the lying body's torso or hip in <see cref="BesideBody"/>.</summary>
