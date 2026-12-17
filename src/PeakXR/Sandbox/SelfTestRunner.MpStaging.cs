@@ -269,7 +269,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// Both back on <see cref="HostDownSlope"/>'s spots for the hold, A facing the host: the walks before it moved them
+    /// Both back on <see cref="HostDownSlope"/>'s slope for the hold, A facing the host: the walks before it moved them
     /// off the slope. In the guard pass A's step-ins shoved the host 0.49 m and slid round them to 68 degrees off the
     /// uphill line, onto level ground (worn-pack, 0.07 m lower). A warp, not a walk, as at the stage; the host only when
     /// moved, as each warp asks a hosting B.
@@ -286,7 +286,17 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => FlatDistance(host.Center, slopeLower) < 0.3f, 5f);
             yield return Wait(1f);
         }
-        float off = FlatDistance(c.Center, slopeUpper);
+        // Down the slope from A's spot to MpSlopeHold from the host's: from the stage's 1 m A's eye stood 0.83-0.95 m from
+        // their mouth, past the 0.82 m feed reach (rig runs).
+        var stand = Terrain(
+            slopeLower - slopeDown * MpSlopeHold + Vector3.up * 1.5f,
+            Vector3.down,
+            3f,
+            out var on
+        )
+            ? on.point
+            : slopeUpper;
+        float off = FlatDistance(c.Center, stand);
         if (off > 0.15f)
         {
             Face(VRRig.Instance.Head.position + slopeDown * 3f);
@@ -294,8 +304,8 @@ internal sealed partial class SelfTestRunner
             yield return WaitStanceQuiet();
             yield return MpWarp(
                 c,
-                CentreOver(c, slopeUpper + Vector3.up * 0.1f),
-                "the slope's upper spot"
+                CentreOver(c, stand + Vector3.up * 0.1f),
+                "the slope's hold spot"
             );
             if (!stepOk || stepSkip != null)
                 yield break;
@@ -303,9 +313,13 @@ internal sealed partial class SelfTestRunner
         Face(HostPart(host, BodypartType.Head));
         yield return WaitStanceQuiet();
         mouthStepNote = F(
-            $"back on the slope for the hold: A was {off:0.00} m off its spot, now {FlatDistance(c.Center, slopeUpper):0.00} m, the host {FlatDistance(host.Center, slopeLower):0.00} m off theirs"
+            $"back on the slope for the hold, {MpSlopeHold:0.00} m up from the host: A was {off:0.00} m off its spot, now {FlatDistance(c.Center, stand):0.00} m, the host {FlatDistance(host.Center, slopeLower):0.00} m off theirs"
         );
     }
+
+    /// <summary>How far (m, level) up the slope from the host A stands for the hold (<see cref="SlopeHoldStand"/>), on the
+    /// ground <see cref="DownSlope"/> checked between the two spots.</summary>
+    const float MpSlopeHold = 0.88f;
 
     /// <summary>What <see cref="HostDownSlope"/> found, for feed-refuse's note.</summary>
     string slopeNote;
