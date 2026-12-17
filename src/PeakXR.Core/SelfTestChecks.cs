@@ -102,6 +102,22 @@ public static class SelfTestChecks
     /// round onto level ground, and the slope case was not played.</summary>
     public static bool DownhillAtHold(float drop) => drop >= 0.1f;
 
+    /// <summary>Which of #112's two cases a refusal at a friend's mouth answered (feed-refuse): the item itself in the zone
+    /// (<paramref name="itemGap"/>, its nearest point, within the entry radius, or the stay radius with nothing keeping it)
+    /// refused by the mouth dwell, or the friend's body holding it off (<paramref name="kept"/>) refused by the dwell or
+    /// the near band. Past the stay radius the zone holds only through a keep, whose frame-late read can miss: that errs
+    /// to held off, never to the mouth. The near band with nothing holding the item, and a squeeze, are neither.</summary>
+    public static FeedRefuseCase RefuseCase(HandOverRefusal by, float itemGap, bool kept) =>
+        by switch
+        {
+            HandOverRefusal.Dwell
+                when itemGap <= HandOver.PlaceRadius
+                    || (!kept && itemGap <= MouthTries.ExitRadius) => FeedRefuseCase.AtMouth,
+            HandOverRefusal.Dwell => FeedRefuseCase.HeldOff,
+            HandOverRefusal.Near when kept => FeedRefuseCase.HeldOff,
+            _ => FeedRefuseCase.None,
+        };
+
     /// <summary>A ground item a player can walk up to and pick up: terrain under it no steeper than
     /// <see cref="FetchSlope"/>, not a bush (MP run 33: an apple in a berry bush on a 48 degree slope), and its centre at
     /// most <see cref="FetchAboveGround"/> over that ground (one caught in a bush or on a ledge). An item the step spawned
@@ -375,4 +391,16 @@ public enum ThrowVerdict
     AimedDown,
     HitOnTheWay,
     ShortOnFlat,
+}
+
+/// <summary>Where a refusal at a friend's mouth found the item (<see cref="SelfTestChecks.RefuseCase"/>, #112).</summary>
+public enum FeedRefuseCase
+{
+    None,
+
+    /// <summary>The item itself rested in the zone.</summary>
+    AtMouth,
+
+    /// <summary>The friend's head or shoulders held it off the zone.</summary>
+    HeldOff,
 }

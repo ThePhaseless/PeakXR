@@ -80,6 +80,30 @@ public class SelfTestChecksTests
         Assert.Equal(expected, SelfTestChecks.DownhillAtHold(drop));
 
     [Theory]
+    // The item itself rested in the zone: the mouth dwell's refusal (#112).
+    [InlineData(HandOverRefusal.Dwell, 0.15f, false, FeedRefuseCase.AtMouth)]
+    [InlineData(HandOverRefusal.Dwell, 0.2f, true, FeedRefuseCase.AtMouth)]
+    // Inside the stay radius on its own, not kept: still in the zone.
+    [InlineData(HandOverRefusal.Dwell, 0.27f, false, FeedRefuseCase.AtMouth)]
+    // The friend's head and shoulders held it 0.26-0.42 m off (the slope runs): either rule may answer.
+    [InlineData(HandOverRefusal.Dwell, 0.26f, true, FeedRefuseCase.HeldOff)]
+    [InlineData(HandOverRefusal.Dwell, 0.42f, true, FeedRefuseCase.HeldOff)]
+    [InlineData(HandOverRefusal.Near, 0.42f, true, FeedRefuseCase.HeldOff)]
+    [InlineData(HandOverRefusal.Near, 0.47f, true, FeedRefuseCase.HeldOff)]
+    // Past the stay radius the zone holds only through a keep, which the frame-late read can miss.
+    [InlineData(HandOverRefusal.Dwell, 0.35f, false, FeedRefuseCase.HeldOff)]
+    // The near band on the way in, nothing holding the item: neither case.
+    [InlineData(HandOverRefusal.Near, 0.4f, false, FeedRefuseCase.None)]
+    [InlineData(HandOverRefusal.Squeeze, 0.1f, false, FeedRefuseCase.None)]
+    [InlineData(HandOverRefusal.None, 0.1f, true, FeedRefuseCase.None)]
+    public void RefuseCase_NamesWhereTheRefusalFoundTheItem(
+        HandOverRefusal by,
+        float itemGap,
+        bool kept,
+        FeedRefuseCase expected
+    ) => Assert.Equal(expected, SelfTestChecks.RefuseCase(by, itemGap, kept));
+
+    [Theory]
     // A ground item: level, on the ground.
     [InlineData(14f, 0.2f, false, false, true)]
     // MP run 33: an apple in a berry bush, or on a 48 degree slope.
