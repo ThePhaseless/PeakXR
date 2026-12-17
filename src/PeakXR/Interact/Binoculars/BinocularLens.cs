@@ -335,8 +335,14 @@ internal sealed class BinocularLens : MonoBehaviour
             c.Center,
             HelperFunctions.LayerType.AllPhysical
         );
+        // The game skips only the character's own root (Action_ShowBinocularOverlay.cs:48-50), and a held item is its own
+        // root: in VR these binoculars sit at the hand, pointed at the sun, often on that very line (self-test vr.656).
         // Grant is ThrowAchievement's public door (AchievementManager.cs:553).
-        if (hit.transform == null || hit.transform.root == c.transform.root)
+        if (
+            hit.transform == null
+            || hit.transform.root == c.transform.root
+            || (item != null && hit.transform.root == item.transform.root)
+        )
             AchievementManager.Grant(ACHIEVEMENTTYPE.AstronomyBadge);
     }
 

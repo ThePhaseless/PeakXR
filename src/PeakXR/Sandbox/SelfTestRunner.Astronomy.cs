@@ -127,16 +127,19 @@ internal sealed partial class SelfTestRunner
         return -days.sun.transform.forward;
     }
 
-    /// <summary>The game's own sight line from the sun to the body (Action_ShowBinocularOverlay.cs:49-50): nothing in
-    /// the way but the body itself.</summary>
-    static bool SunClear(Character c, Vector3 toSun)
+    /// <summary>The lens's sight line from the sun to the body (Action_ShowBinocularOverlay.cs:49-50, as
+    /// BinocularLens.LookAtSun runs it): nothing in the way but the body itself and the <paramref name="held"/>
+    /// binoculars.</summary>
+    static bool SunClear(Character c, Vector3 toSun, Item held = null)
     {
         var hit = HelperFunctions.LineCheck(
             c.Center + toSun * 1000f,
             c.Center,
             HelperFunctions.LayerType.AllPhysical
         );
-        return hit.transform == null || hit.transform.root == c.transform.root;
+        return hit.transform == null
+            || hit.transform.root == c.transform.root
+            || (held != null && hit.transform.root == held.transform.root);
     }
 
     /// <summary>
@@ -310,6 +313,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         var c = Character.localCharacter;
         int before = SelfTestProgressGuard.AstronomyAsks;
+        var held = HeldItem();
         for (float end = Now + 1.5f; Now < end; )
         {
             var sun = SunWay();
@@ -323,7 +327,7 @@ internal sealed partial class SelfTestRunner
             leg.HeadMax = Mathf.Max(leg.HeadMax, h);
             leg.LensMin = Mathf.Min(leg.LensMin, l);
             leg.LensMax = Mathf.Max(leg.LensMax, l);
-            leg.Clear &= SunClear(c, sun);
+            leg.Clear &= SunClear(c, sun, held);
             yield return null;
         }
         leg.Asks = SelfTestProgressGuard.AstronomyAsks - before;
