@@ -59,6 +59,7 @@ Climbing, items and the world:
 - A gentle pull along a rope or vine moves you at any frame rate. At 72 fps and up it could do nothing at all. (#357)
 - Food no longer starts a bite when it passes your face on the way to a backpack or a friend. (#359)
 - Food or an item a friend's body holds back just short of their mouth now gets its "closer" or "can't use" cue. It used to get nothing. (#112)
+- An item a friend can't take, resting just off their mouth after it touched it, now always gets the "can't use" buzz. It could stay silent while your hand sat a little off the mouth. (#112)
 - You no longer feed a friend from behind by reaching through their head, and feeding from the front no longer stalls when their body holds the food back. Stand in front with your hand at their mouth and it feeds, even with the bag caught on their shoulder. When it can't feed from where you hold it, it buzzes "Wrong angle" where it used to do nothing. (#119)
 - Food held still at a friend's mouth from behind their shoulder now says "Wrong angle" too. It used to do nothing there. (#119)
 - Food or a drink in your hand no longer feeds a friend you stand close to while you look somewhere else. Pulling the trigger at their mouth still feeds them. (#372)

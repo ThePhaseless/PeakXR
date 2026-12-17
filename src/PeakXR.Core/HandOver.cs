@@ -532,7 +532,11 @@ public sealed class HandOver
             nearFor = 0f;
             return HandOverState.None;
         }
-        nearFor = 0f;
+        // In the zone's stay ring with the place off it the dwell cannot count: the near band speaks there instead (#112:
+        // kept 0.27 m off, its place 0.25 m, 3 s with nothing said).
+        bool placeOff = placeGap > PlaceRadius;
+        if (!placeOff)
+            nearFor = 0f;
         var state = Step(trigger, usable);
         if (Dwell > 0f && state is HandOverState.None or HandOverState.Hint)
             state = DwellStep(
@@ -541,6 +545,8 @@ public sealed class HandOver
                 dt,
                 still && placeGap <= PlaceRadius && (looking || !usable || !DwellNeedsLook)
             );
+        if (placeOff && !usable && state == HandOverState.None && nearGap <= NearPlaceRadius)
+            state = NearStep(trigger, usable, dt, still && placeGap <= NearPlaceRadius, looking);
         applying = state == HandOverState.Apply;
         nearRefused |= state == HandOverState.Refuse;
         return state;

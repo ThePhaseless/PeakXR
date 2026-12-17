@@ -767,6 +767,60 @@ public class HandOverTests
     }
 
     [Fact]
+    public void InTheZonesExitRingWithThePlaceOff_AnItemTheyCannotTakeIsRefused()
+    {
+        // #112, dummy run fabove5-097-1: the visit had entered the zone, then the host's head kept a Compass 0.27 m off
+        // (inside the 0.3 m stay radius) with its place 0.25 m off (outside the dwell's 0.22 m): 3 s with nothing said.
+        var h = Mouth();
+        HandOverState state = HandOverState.None;
+        for (int i = 0; i < 10 && state == HandOverState.None; i++)
+            state = h.Update(
+                true,
+                false,
+                false,
+                false,
+                0.1f,
+                true,
+                placeGap: 0.25f,
+                nearGap: 0.27f
+            );
+        Assert.Equal(HandOverState.Refuse, state);
+        Assert.Equal(HandOverRefusal.Near, h.RefusedBy);
+        Assert.Equal(
+            HandOverState.Refused,
+            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.25f, nearGap: 0.27f)
+        );
+    }
+
+    [Fact]
+    public void InTheZonesExitRingWithThePlaceOff_FoodKeepsItsRingAndNeverFeeds()
+    {
+        var h = Mouth();
+        for (int i = 0; i < 20; i++)
+            Assert.Equal(
+                HandOverState.Hint,
+                h.Update(true, false, true, false, 0.1f, true, placeGap: 0.25f, nearGap: 0.27f)
+            );
+    }
+
+    [Fact]
+    public void InTheZonesExitRingWithThePlaceOff_TheDwellStillRefusesOnceThePlaceComesIn()
+    {
+        var h = Mouth();
+        for (int i = 0; i < 5; i++)
+            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.25f, nearGap: 0.27f);
+        Assert.Equal(
+            HandOverState.Refused,
+            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f)
+        );
+        Assert.Equal(
+            HandOverState.Refuse,
+            h.Update(true, false, false, false, 0.3f, true, placeGap: 0.1f, nearGap: 0.1f)
+        );
+        Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
+    }
+
+    [Fact]
     public void ARefusedItemBroughtToTheMouthIsRefusedThereToo()
     {
         var h = Mouth();
