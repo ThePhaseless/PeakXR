@@ -662,10 +662,11 @@ public partial class AvatarPoseDriver
                 PeakXR.VR.VRInput.Right.Tracked ? PeakXR.VR.VRInput.Right.Velocity.magnitude : 0f
             )
         );
-        // The player's own arms never move the body, whatever the hold does (#378).
+        // The player's own arms do not move the body while the hold is away (#378).
         if (PeakXR.VR.VRSession.Active)
             a += HoldGate.ArmsCounter(
                 holdGateWhy,
+                bodyHold.Holding,
                 new System.Numerics.Vector2(ArmsPush.x, ArmsPush.z)
             );
         if (a == System.Numerics.Vector2.Zero)

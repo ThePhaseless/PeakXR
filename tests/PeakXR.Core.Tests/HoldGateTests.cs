@@ -26,8 +26,8 @@ public class HoldGateTests
 
     [Theory]
     // #378: the player's own arms never move the body. What the still world pushes them with (ArmGround.Push: no climb
-    // grip, ledge walk or friend body feeds it) is answered in every hold state: while the hold holds, idle, in its
-    // cooldown, with the gate shut by a landing's shove or another outside force, in the air, walking, in water.
+    // grip, ledge walk or friend body feeds it) is answered while the hold is not holding: idle, in its cooldown, with
+    // the gate shut by a landing's shove or another outside force, in the air, in water.
     [InlineData(null)]
     [InlineData("shove")]
     [InlineData("outside")]
@@ -36,31 +36,25 @@ public class HoldGateTests
     [InlineData("water")]
     [InlineData("slide")]
     [InlineData("slope")]
-    public void TheArmsWallPush_IsAnsweredInEveryHoldState(string gateWhy)
+    public void TheArmsWallPush_IsAnsweredWhileTheHoldIsAway(string gateWhy)
     {
         var arms = new System.Numerics.Vector2(0f, -3f);
-        Assert.Equal(-arms, HoldGate.ArmsCounter(gateWhy, arms));
+        Assert.Equal(-arms, HoldGate.ArmsCounter(gateWhy, holding: false, arms));
     }
 
-    [Fact]
-    public void TheArmsWallPush_OfTheOwnWalk_IsTheWallsToAnswer()
+    [Theory]
+    // The hold holds its anchor itself: answered on top, the counter pressed the body into the wall and the wall's
+    // push on the arms grew fivefold (vr.309d after the snap: 9.3 m/s^2 against 1.8).
+    [InlineData(null, true)]
+    // A walk into a wall with the arms in front: the wall stops the walk through them, as in vanilla (vr.309d: arms'
+    // push 27-40 m/s^2 against 14-21, stick share 0.03 m against 0.15-0.18).
+    [InlineData(HoldGate.MoveInputReason, false)]
+    // Carried by a friend or a moving rig, the body goes where the carrier takes it (HoldGate.Carries).
+    [InlineData("carried", false)]
+    public void TheArmsWallPush_IsLeftAlone_WhileHeldWalkingOrCarried(string gateWhy, bool holding)
     {
-        // A walk into a wall with the arms in front: the wall stops the walk through them, as in vanilla. Answered, the
-        // counter drove the body on into the wall (vr.309d: arms' push 27-40 m/s^2 against 14-21, stick share 0.03 m
-        // against 0.15-0.18).
         var arms = new System.Numerics.Vector2(0f, -3f);
-        Assert.Equal(
-            System.Numerics.Vector2.Zero,
-            HoldGate.ArmsCounter(HoldGate.MoveInputReason, arms)
-        );
-    }
-
-    [Fact]
-    public void TheArmsWallPush_OfACarriedBody_IsTheCarriersToAnswer()
-    {
-        // Carried by a friend or a moving rig, the body goes where the carrier takes it (HoldGate.Carries).
-        var arms = new System.Numerics.Vector2(0f, -3f);
-        Assert.Equal(System.Numerics.Vector2.Zero, HoldGate.ArmsCounter("carried", arms));
+        Assert.Equal(System.Numerics.Vector2.Zero, HoldGate.ArmsCounter(gateWhy, holding, arms));
     }
 
     static HoldInputs Calm() =>

@@ -568,12 +568,13 @@ public static class HoldGate
     public static bool Carries(float mass, bool kinematic) => kinematic || mass > LooseMass;
 
     /// <summary>The counter (m/s^2) to what the still world pushes the body with through the player's own arms
-    /// (<see cref="BodyHold.Update"/>'s <c>arms</c>): the player's own arms never move the body (#378), in every hold
-    /// state, the gate shut by a hard landing's shove included. Zero for a carried body, which goes where its carrier
-    /// takes it, and through the player's own walk: the wall stops a walk through the arms in front, as in vanilla
-    /// (answered, it drove the body on into the wall, vr.309d).</summary>
-    public static Vector2 ArmsCounter(string gateWhy, Vector2 arms) =>
-        gateWhy is "carried" or MoveInputReason ? Vector2.Zero : -arms;
+    /// (<see cref="BodyHold.Update"/>'s <c>arms</c>) while the hold does not hold (#378): idle, a hard landing's shove
+    /// window, the cooldown, the air. Zero while the hold <paramref name="holding"/> holds its anchor itself (answered on
+    /// top, the counter pressed the body into the wall and the wall's push grew), through the player's own walk, which
+    /// the wall stops through the arms in front as in vanilla, and for a carried body, which goes where its carrier
+    /// takes it.</summary>
+    public static Vector2 ArmsCounter(string gateWhy, bool holding, Vector2 arms) =>
+        holding || gateWhy is "carried" or MoveInputReason ? Vector2.Zero : -arms;
 
     /// <summary>The first closed gate (traced by avatar.local), or null when the hold may act.</summary>
     public static string Why(in HoldInputs i)
