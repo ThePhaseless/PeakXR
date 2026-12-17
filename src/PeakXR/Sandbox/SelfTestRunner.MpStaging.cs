@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Rig;
 using PeakXR.VR;
@@ -54,8 +55,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>B's centre to <paramref name="to"/> by the game's own warp RPC, which counts only from the master
     /// (Character.cs:1867-1876): A sends it under <c>-mprole a-host</c>, else B is asked to
     /// (<see cref="MpRequest.StandAt"/>). Ends as <see cref="Ask"/> does (<see cref="AskFailed"/>).</summary>
-    IEnumerator HostTo(Vector3 to, bool optional)
+    /// <param name="near">How near (m, level) B counts as there already (<see cref="PastWarpLimit"/>).</param>
+    IEnumerator HostTo(Vector3 to, bool optional, float near = MpWarpNear)
     {
+        to = PastWarpLimit(Host(), to, near);
         if (!PhotonNetwork.IsMasterClient)
         {
             yield return Ask(MpRequest.StandAt, from: to, optional: optional);
@@ -64,6 +67,35 @@ internal sealed partial class SelfTestRunner
         askResult = AskResult.Ok;
         askNote = null;
         SandboxActions.Warp(Host(), to);
+    }
+
+    /// <summary>How near (m, level) its target a body counts as there, so a warp leaves it.</summary>
+    const float MpWarpNear = 0.05f;
+
+    /// <summary><paramref name="target"/> raised when the game's warp would ignore it as too near
+    /// (<see cref="SelfTestChecks.ShortWarpLift"/>): corrections of 0.04-0.2 m left A and B where they stood (#112). Not
+    /// under a ceiling, where the raised head would end in it.</summary>
+    static Vector3 PastWarpLimit(Character c, Vector3 target, float near)
+    {
+        if (c == null)
+            return target;
+        float lift = SelfTestChecks.ShortWarpLift(c.Center.N(), target.N(), near);
+        if (lift <= 0f)
+            return target;
+        var aim = target + Vector3.up * lift;
+        bool room = !Physics.CheckCapsule(
+            aim,
+            aim + Vector3.up * 0.5f,
+            0.2f,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        Plugin.Log.LogInfo(
+            F(
+                $"[mptest] short warp of {c.name}, {FlatDistance(c.Center, target):0.00} m: {(room ? F($"aimed {lift:0.00} m higher, past the game's limit") : "no room to aim higher, the game ignores it")}"
+            )
+        );
+        return room ? aim : target;
     }
 
     /// <summary>B onto A's head: asked of a hosting B (<see cref="MpRequest.StandOn"/>), sent by a hosting A, since the
@@ -304,7 +336,7 @@ internal sealed partial class SelfTestRunner
             yield return WaitStanceQuiet();
             yield return MpWarp(
                 c,
-                CentreOver(c, stand + Vector3.up * MpShortWarpLift),
+                CentreOver(c, stand + Vector3.up * 0.1f),
                 "the slope's hold spot"
             );
             if (!stepOk || stepSkip != null)
@@ -334,8 +366,9 @@ internal sealed partial class SelfTestRunner
                 : c.Center;
             yield return MpWarp(
                 c,
-                CentreOver(c, nearer + Vector3.up * MpShortWarpLift),
-                "nearer the host's mouth"
+                CentreOver(c, nearer + Vector3.up * 0.1f),
+                "nearer the host's mouth",
+                MpSlopeEyeSlack
             );
             if (!stepOk || stepSkip != null)
                 yield break;
@@ -359,11 +392,6 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>How much farther (m, level) than <see cref="MpSlopeEye"/> the eye may stand before the stand warps in.</summary>
     const float MpSlopeEyeSlack = 0.04f;
-
-    /// <summary>How far (m) over the ground a warp of a few centimetres aims: the game's warp moves nothing when its target
-    /// is within 0.2 m of the body's middle (Character.cs:1954), so A asked 0.04-0.2 m down the slope stayed where it
-    /// stood (rig runs: the hips moved 0.03 m). Aimed higher, it goes and drops onto the spot.</summary>
-    const float MpShortWarpLift = 0.4f;
 
     /// <summary>What <see cref="HostDownSlope"/> found, for feed-refuse's note.</summary>
     string slopeNote;

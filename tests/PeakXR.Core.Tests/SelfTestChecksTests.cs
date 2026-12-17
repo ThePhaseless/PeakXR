@@ -80,6 +80,36 @@ public class SelfTestChecksTests
         Assert.Equal(expected, SelfTestChecks.DownhillAtHold(drop));
 
     [Theory]
+    // Ignored by the game's warp: lifted until the target is just past its 0.2 m.
+    [InlineData(0.16f, 0f, 0.05f)]
+    [InlineData(0.1f, -0.1f, 0.05f)]
+    [InlineData(0.06f, 0.15f, 0.05f)]
+    public void ShortWarpLift_BringsTheTargetPastTheGamesLimit(float level, float up, float near)
+    {
+        float lift = SelfTestChecks.ShortWarpLift(Vector3.Zero, new Vector3(level, up, 0f), near);
+        Assert.True(lift > 0f);
+        Assert.Equal(
+            SelfTestChecks.WarpIgnoredWithin + 0.05f,
+            new Vector3(level, up + lift, 0f).Length(),
+            3
+        );
+    }
+
+    [Theory]
+    // Within the caller's tolerance, or only the height off: there already.
+    [InlineData(0.04f, 0f, 0.05f)]
+    [InlineData(0f, 0.15f, 0.05f)]
+    [InlineData(0.16f, 0f, 0.2f)]
+    // Far enough for the game to move it.
+    [InlineData(0.21f, 0f, 0.05f)]
+    [InlineData(0.1f, 0.3f, 0.05f)]
+    public void ShortWarpLift_LeavesTheRest(float level, float up, float near) =>
+        Assert.Equal(
+            0f,
+            SelfTestChecks.ShortWarpLift(Vector3.Zero, new Vector3(level, up, 0f), near)
+        );
+
+    [Theory]
     // The worn-pack red: the eye 0.84 m from a mouth 0.55 m under it, wanted at 0.68 m: 0.63 m level becomes 0.40 m.
     [InlineData(0.84f, 0.55f, 0.68f, 0.235f)]
     // Already near enough, or nearer: no step back.
