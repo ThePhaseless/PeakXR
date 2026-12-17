@@ -102,6 +102,15 @@ public static class SelfTestChecks
     /// round onto level ground, and the slope case was not played.</summary>
     public static bool DownhillAtHold(float drop) => drop >= 0.1f;
 
+    /// <summary>How far (m, level) to bring an eye <paramref name="gap"/> from a spot <paramref name="drop"/> under it in, so
+    /// it ends <paramref name="want"/> away (feed-refuse's stand on the slope, #112): never back, and never past the spot's
+    /// own level when it lies further down than <paramref name="want"/>.</summary>
+    public static float LevelStepToGap(float gap, float drop, float want)
+    {
+        float level = MathF.Sqrt(MathF.Max(gap * gap - drop * drop, 0f));
+        return MathF.Max(level - MathF.Sqrt(MathF.Max(want * want - drop * drop, 0f)), 0f);
+    }
+
     /// <summary>Which of #112's two cases a refusal at a friend's mouth answered (feed-refuse): the item itself in the zone
     /// (<paramref name="itemGap"/>, its nearest point, within the entry radius, or the stay radius with nothing keeping it)
     /// refused by the mouth dwell, or the friend's body holding it off (<paramref name="kept"/>) refused by the dwell or

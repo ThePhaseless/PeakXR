@@ -80,6 +80,21 @@ public class SelfTestChecksTests
         Assert.Equal(expected, SelfTestChecks.DownhillAtHold(drop));
 
     [Theory]
+    // The worn-pack red: the eye 0.84 m from a mouth 0.55 m under it, wanted at 0.68 m: 0.63 m level becomes 0.40 m.
+    [InlineData(0.84f, 0.55f, 0.68f, 0.235f)]
+    // Already near enough, or nearer: no step back.
+    [InlineData(0.68f, 0.45f, 0.68f, 0f)]
+    [InlineData(0.57f, 0.4f, 0.68f, 0f)]
+    // A mouth further under the eye than the wanted gap: as near as level allows, never past it.
+    [InlineData(0.8f, 0.75f, 0.68f, 0.278f)]
+    public void LevelStepToGap_BringsTheEyeToTheGap(
+        float gap,
+        float drop,
+        float want,
+        float expected
+    ) => Assert.Equal(expected, SelfTestChecks.LevelStepToGap(gap, drop, want), 3);
+
+    [Theory]
     // The item itself rested in the zone: the mouth dwell's refusal (#112).
     [InlineData(HandOverRefusal.Dwell, 0.15f, false, FeedRefuseCase.AtMouth)]
     [InlineData(HandOverRefusal.Dwell, 0.2f, true, FeedRefuseCase.AtMouth)]

@@ -304,7 +304,7 @@ internal sealed partial class SelfTestRunner
             yield return WaitStanceQuiet();
             yield return MpWarp(
                 c,
-                CentreOver(c, stand + Vector3.up * 0.1f),
+                CentreOver(c, stand + Vector3.up * MpShortWarpLift),
                 "the slope's hold spot"
             );
             if (!stepOk || stepSkip != null)
@@ -312,22 +312,58 @@ internal sealed partial class SelfTestRunner
         }
         Face(HostPart(host, BodypartType.Head));
         yield return WaitStanceQuiet();
-        // A host who slid on down once A stood (worn-pack: 0.18 m, the eye 0.85 m from the mouth) is followed one step.
-        float far = FlatDistance(c.Center, host.Center) - MpSlopeHold;
-        if (far > 0.08f)
+        // The eye has to be in reach, not the middle: 0.76-0.96 m between middles left A's eye 0.57-0.84 m from the mouth
+        // (rig runs), past the 0.82 m feed reach at the far end. Warped in along the level line until it is MpSlopeEye.
+        var rig = VRRig.Instance;
+        var mouth = HostPart(host, BodypartType.Head);
+        float eyeWas = Vector3.Distance(rig.Head.position, mouth);
+        float closer = SelfTestChecks.LevelStepToGap(
+            eyeWas,
+            rig.Head.position.y - mouth.y,
+            MpSlopeEye
+        );
+        if (closer > MpSlopeEyeSlack)
         {
-            yield return MpStepWalk(c.Center + Flat(host.Center - c.Center) * far);
+            var nearer = Terrain(
+                c.Center + Flat(mouth - rig.Head.position).normalized * closer + Vector3.up * 1.5f,
+                Vector3.down,
+                3f,
+                out var under
+            )
+                ? under.point
+                : c.Center;
+            yield return MpWarp(
+                c,
+                CentreOver(c, nearer + Vector3.up * MpShortWarpLift),
+                "nearer the host's mouth"
+            );
+            if (!stepOk || stepSkip != null)
+                yield break;
             Face(HostPart(host, BodypartType.Head));
             yield return WaitStanceQuiet();
         }
         mouthStepNote = F(
-            $"back on the slope for the hold, {MpSlopeHold:0.00} m up from the host: A was {off:0.00} m off its spot, now {FlatDistance(c.Center, stand):0.00} m, the host {FlatDistance(host.Center, slopeLower):0.00} m off theirs, {FlatDistance(c.Center, host.Center):0.00} m apart level{(far > 0.08f ? F($" after a step after the host, {far:0.00} m") : "")}"
+            $"back on the slope for the hold, {MpSlopeHold:0.00} m up from the host: A was {off:0.00} m off its spot, now {FlatDistance(c.Center, stand):0.00} m, the host {FlatDistance(host.Center, slopeLower):0.00} m off theirs, {FlatDistance(c.Center, host.Center):0.00} m apart level, A's eye {Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head)):0.00} m from the mouth{(closer > MpSlopeEyeSlack ? F($" after a warp {closer:0.00} m in from {eyeWas:0.00} m") : "")}"
         );
+        Plugin.Log.LogInfo("[mptest] feed-refuse stand: " + mouthStepNote);
     }
 
     /// <summary>How far (m, level) up the slope from the host A stands for the hold (<see cref="SlopeHoldStand"/>), on the
     /// ground <see cref="DownSlope"/> checked between the two spots.</summary>
     const float MpSlopeHold = 0.88f;
+
+    /// <summary>How far (m) A's eye stands from the host's mouth for the hold (<see cref="SlopeHoldStand"/>): inside the
+    /// 0.82 m feed reach, and with the mouth 0.55 m under the eye still 0.77 m between middles, where the bodies do not
+    /// meet (<see cref="MpBodiesMeet"/>).</summary>
+    const float MpSlopeEye = 0.72f;
+
+    /// <summary>How much farther (m, level) than <see cref="MpSlopeEye"/> the eye may stand before the stand warps in.</summary>
+    const float MpSlopeEyeSlack = 0.04f;
+
+    /// <summary>How far (m) over the ground a warp of a few centimetres aims: the game's warp moves nothing when its target
+    /// is within 0.2 m of the body's middle (Character.cs:1954), so A asked 0.04-0.2 m down the slope stayed where it
+    /// stood (rig runs: the hips moved 0.03 m). Aimed higher, it goes and drops onto the spot.</summary>
+    const float MpShortWarpLift = 0.4f;
 
     /// <summary>What <see cref="HostDownSlope"/> found, for feed-refuse's note.</summary>
     string slopeNote;
