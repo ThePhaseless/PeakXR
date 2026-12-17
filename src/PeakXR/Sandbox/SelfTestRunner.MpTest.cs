@@ -4182,11 +4182,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>How far (m) from the eye the hand goes in an offer from above (feed-refuse, #112): a Compass lying level
-    /// 0.34 m ahead of the hand, its place 0.12 m under a mouth 0.45-0.5 m under the eye, puts the hand 0.62-0.69 m out,
+    /// 0.34 m ahead of the hand, its place 0.12 m under a mouth 0.45-0.5 m under the eye, puts the hand 0.62-0.74 m out,
     /// both 0.45 m before the mouth and at it. At the feeds' bent arm (<see cref="MpFeedHold"/>) it stopped 0.1 m over
     /// the try's height and the item never went in; at a whole arm (<see cref="MpArmReach"/>) the drawn hand fell 0.3-0.5 m
     /// behind its controller (rig runs).</summary>
-    const float MpAboveHold = 0.7f;
+    const float MpAboveHold = 0.75f;
 
     /// <summary>Where <see cref="MpRestInBandFromAbove"/> first stops the item's place before the mouth (m): the band's
     /// middle plus about half a Compass.</summary>
