@@ -520,6 +520,19 @@ internal sealed partial class SelfTestRunner
         }
         rig.RotateYaw(turn);
         yield return Wait(0.8f);
+        // The settle untwists only past 3 deg (Untwist), and the 24 deg turn has 1 deg under the twist limit: the
+        // 2.3-2.6 deg vr.501 left stepped the hips 1.3-1.6 deg in every ordered run. As vr.45c, a short stick push
+        // is not standing, so both headings catch up to the look.
+        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > TorsoStartTwist)
+        {
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.45b: twist {AvatarPatches.BodyFacing.Twist:0.0} deg at the start, a stick push clears it"
+                )
+            );
+            LocomotionInput.TestPush(new Vector2(0f, 0.3f), 0.15f);
+            yield return Wait(1f);
+        }
         yield return RecenterHead(rig);
 
         var home = CaseHome(rig);
@@ -678,7 +691,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Turns the scripted head on its neck from <paramref name="from"/> to <paramref name="to"/> degrees of yaw:
-    /// eased over 0.6 s, or at <paramref name="rate"/> deg/s when that is above 0. The hands turn with it.</summary>
+    /// eased over 0.6 s, or at <paramref name="rate"/> deg/s when that is above 0. The hands turn with it about the same
+    /// neck, as arms on the shoulders do: turned about the eyes they ended a 180 0.41 m out at 37 deg, where a chest a
+    /// hitch left 72 deg behind the look had no hand to pull it back (<c>TorsoAxis</c>: the far one behind the shoulder
+    /// line, the near one inside <c>ReachSlack</c>).</summary>
     IEnumerator TurnHead(
         Vector3 home,
         Quaternion level,
@@ -689,6 +705,7 @@ internal sealed partial class SelfTestRunner
     )
     {
         float seconds = rate > 0f ? Mathf.Abs(to - from) / rate : 0.6f;
+        var neck = home - level * EyeOnNeck;
         float t0 = Now;
         while (Now - t0 < seconds)
         {
@@ -696,12 +713,12 @@ internal sealed partial class SelfTestRunner
             float yaw = Mathf.Lerp(from, to, rate > 0f ? k : Mathf.SmoothStep(0f, 1f, k));
             var q = Quaternion.Euler(0f, yaw, 0f);
             ScriptHead(home, level, q * level);
-            PlaceHands(hands, home, q, Vector3.zero);
+            PlaceHands(hands, neck, q, Vector3.zero);
             yield return null;
         }
         var turned = Quaternion.Euler(0f, to, 0f);
         ScriptHead(home, level, turned * level);
-        PlaceHands(hands, home, turned, Vector3.zero);
+        PlaceHands(hands, neck, turned, Vector3.zero);
     }
 
     /// <summary>

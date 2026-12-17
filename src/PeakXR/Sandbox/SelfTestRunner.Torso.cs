@@ -52,6 +52,11 @@ internal sealed partial class SelfTestRunner
         public int Changes;
         public int Pushing;
         public int InSlot;
+        public int InSlotL;
+        public int InSlotR;
+
+        /// <summary>The game slot of the last body slot a hand was in, -1 for none: which slot held it.</summary>
+        public int SlotSeen = -1;
 
         /// <summary>Steps the model held the chest for a hand that reached into a body slot or closes its grip there
         /// (<see cref="BodyTurn.Frozen"/>, <see cref="BodyInventory.HoldsChest"/>).</summary>
@@ -84,7 +89,18 @@ internal sealed partial class SelfTestRunner
             T0 = T;
             H0 = H;
             TMost = HMost = StepMost = LookOffMost = TwistMost = 0f;
-            Steps = LockedSteps = Changes = Pushing = InSlot = Frozen = Judged = Wrong = 0;
+            Steps =
+                LockedSteps =
+                Changes =
+                Pushing =
+                InSlot =
+                InSlotL =
+                InSlotR =
+                Frozen =
+                Judged =
+                Wrong =
+                    0;
+            SlotSeen = -1;
             OffWhy = WrongWhy = null;
             FeetMost = 0f;
             feet0 = FeetOf(c, out footL0, out footR0);
@@ -110,8 +126,18 @@ internal sealed partial class SelfTestRunner
             bool pushing = LocomotionInput.StancePushing;
             if (pushing)
                 Pushing++;
-            if (BodyInventory.Instance.HandInSlot(true) || BodyInventory.Instance.HandInSlot(false))
+            var inv = BodyInventory.Instance;
+            bool inL = inv.HandInSlot(true);
+            bool inR = inv.HandInSlot(false);
+            if (inL || inR)
+            {
                 InSlot++;
+                InSlotL += inL ? 1 : 0;
+                InSlotR += inR ? 1 : 0;
+                for (int i = 0; i < inv.Count; i++)
+                    if (inv.Hovered(i))
+                        SlotSeen = inv.Slot(i).GameSlot;
+            }
             if (AvatarPatches.Pivot.Turn.Frozen)
                 Frozen++;
             if (locked)
@@ -166,7 +192,9 @@ internal sealed partial class SelfTestRunner
 
         /// <summary>The slots' hold on the chest over the span, for a value.</summary>
         public string Slots() =>
-            F($"a hand in a body slot on {InSlot}/{Steps} steps, the chest frozen on {Frozen}");
+            F(
+                $"a hand in a body slot on {InSlot}/{Steps} steps (L {InSlotL}, R {InSlotR}, game slot {SlotSeen}), the chest frozen on {Frozen}"
+            );
     }
 
     static bool FeetOf(Character c, out Vector3 left, out Vector3 right)
