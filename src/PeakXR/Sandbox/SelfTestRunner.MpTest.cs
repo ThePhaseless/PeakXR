@@ -6308,11 +6308,10 @@ internal sealed partial class SelfTestRunner
                     : standsFor;
             bool onSlot = Inventory.BodyInventory.Instance.TakesHeld(c, left);
             ownSlot = onSlot ? ownSlot + Time.unscaledDeltaTime : ownSlot;
-            // Only where the cue's own conditions hold: the hand at A's own slot closes the hand-over (stashing), so a hold
-            // there is the step's pose, not the product's silence.
+            // Own slot or not: a slot yields only to an item the friend can take, never to a refusal
+            // (HandOver.YieldsToOwnSlot). Keep-silent mutant: held off 7 s with the hand on A's own slot, nothing counted.
             silentKept =
                 keptNow
-                && !onSlot
                 && !tries.Back
                 && social.FeedState == HandOverState.None
                 && placeNow <= Social.SocialHands.NearFriendRadius
