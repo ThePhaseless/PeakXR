@@ -25,6 +25,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>The game's badge cone round the sun (Action_ShowBinocularOverlay.cs:47), degrees.</summary>
     const float SunCone = 10f;
 
+    /// <summary>How far from the body's centre toward the sun leg 2 holds the hand, m: on the sight line.</summary>
+    const float AstronomyOnLine = 0.7f;
+
     /// <summary>The game's least sun intensity for the badge (Action_ShowBinocularOverlay.cs:42).</summary>
     const float SunBright = 5f;
 
@@ -132,15 +135,17 @@ internal sealed partial class SelfTestRunner
     /// binoculars.</summary>
     static bool SunClear(Character c, Vector3 toSun, Item held = null)
     {
-        var hit = HelperFunctions.LineCheck(
-            c.Center + toSun * 1000f,
-            c.Center,
-            HelperFunctions.LayerType.AllPhysical
-        );
-        return hit.transform == null
-            || hit.transform.root == c.transform.root
-            || (held != null && hit.transform.root == held.transform.root);
+        var hit = SunHit(c, toSun);
+        return hit == null
+            || hit.root == c.transform.root
+            || (held != null && hit.root == held.transform.root);
     }
+
+    /// <summary>The first thing on the game's sight line from the sun to the body, or null.</summary>
+    static Transform SunHit(Character c, Vector3 toSun) =>
+        HelperFunctions
+            .LineCheck(c.Center + toSun * 1000f, c.Center, HelperFunctions.LayerType.AllPhysical)
+            .transform;
 
     /// <summary>
     /// vr.656 (#401 F27): on the Mesa in daylight, binoculars raised (Hold mode, the trigger held). The game asks for
@@ -239,7 +244,9 @@ internal sealed partial class SelfTestRunner
         Vector3 Below() => (Flat(SunWay()) - Vector3.up * 0.58f).normalized;
         var one = new AstronomyLeg();
         yield return AstronomyWatch(left, () => SunWay(), Below, one);
-        // Leg 2: the lens on the sun, the head 30 degrees down.
+        // Leg 2: the lens on the sun, the head 30 degrees down, and the hand up on the sight line from the sun to the
+        // body, so the held binoculars sit on it: the lens must look past them (#401).
+        yield return MoveTo(left, () => c.Center + SunWay() * AstronomyOnLine, 0.4f);
         var two = new AstronomyLeg();
         yield return AstronomyWatch(left, Below, () => SunWay(), two);
         float heldHour = astronomyHour;
@@ -255,6 +262,8 @@ internal sealed partial class SelfTestRunner
             SetupSkip("leg 1 never had the head on the sun and the lens off it: " + note);
         else if (two.LensMax > SunCone - 2f || two.HeadMin < 20f)
             SetupSkip("leg 2 never had the lens on the sun and the head off it: " + note);
+        else if (two.OnLine == 0)
+            SetupSkip("leg 2 never had the binoculars on the sight line: " + note);
         else if (one.Asks > 0)
             Fail(
                 "the head's look asked for the Astronomy badge with the lens off the sun: " + note
@@ -285,9 +294,12 @@ internal sealed partial class SelfTestRunner
         public bool Clear = true;
         public int Asks;
 
+        /// <summary>Frames the held binoculars themselves were the first thing on the sight line.</summary>
+        public int OnLine;
+
         public string Note() =>
             FormattableString.Invariant(
-                $"head {HeadMin:0.0}-{HeadMax:0.0} deg off it, lens {LensMin:0.0}-{LensMax:0.0} deg, sight line clear {Clear}, {Asks} badge ask(s)"
+                $"head {HeadMin:0.0}-{HeadMax:0.0} deg off it, lens {LensMin:0.0}-{LensMax:0.0} deg, sight line clear {Clear}, the binoculars on it {OnLine} frame(s), {Asks} badge ask(s)"
             );
     }
 
@@ -329,6 +341,8 @@ internal sealed partial class SelfTestRunner
             leg.LensMin = Mathf.Min(leg.LensMin, l);
             leg.LensMax = Mathf.Max(leg.LensMax, l);
             leg.Clear &= SunClear(c, sun, held);
+            if (held != null && SunHit(c, sun) is { } on && on.root == held.transform.root)
+                leg.OnLine++;
             yield return null;
         }
         leg.Asks = SelfTestProgressGuard.AstronomyAsks - before;
