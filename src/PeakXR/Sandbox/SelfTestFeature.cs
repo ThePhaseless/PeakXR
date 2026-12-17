@@ -236,6 +236,11 @@ static class SelfTestProgressGuard
 
     internal static int SaveCallsBlocked => saveWrites + saveDeletes;
 
+    /// <summary>Astronomy badge asks blocked so far: the game asks every frame the sun is in view (vr.656).</summary>
+    internal static int AstronomyAsks => astronomyAsks;
+
+    static int astronomyAsks;
+
     internal static string BlockedNote() =>
         $"blocked calls: {achievements} achievement, {statSets} stat set, {statIncrements} stat increment, {ascents} ascent, {saveWrites} save write, {saveDeletes} save delete";
 
@@ -327,11 +332,13 @@ static class SelfTestProgressGuard
                 new[] { typeof(ACHIEVEMENTTYPE) }
             );
 
-        static bool Prefix()
+        static bool Prefix(ACHIEVEMENTTYPE type)
         {
             if (!Blocking)
                 return true;
             achievements++;
+            if (type == ACHIEVEMENTTYPE.AstronomyBadge)
+                astronomyAsks++;
             return false;
         }
     }

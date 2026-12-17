@@ -54,6 +54,7 @@ Hands and arms:
 
 Climbing, items and the world:
 
+- On the Mesa, the Astronomy badge comes from looking at the sun through the binoculars. It used to follow your head, wherever the binoculars pointed. (#401)
 - On a wall, the hand beside your face grips the rock when your head is close to it. It used to find nothing there.
 - A gentle pull along a rope or vine moves you at any frame rate. At 72 fps and up it could do nothing at all. (#357)
 - Food no longer starts a bite when it passes your face on the way to a backpack or a friend. (#359)

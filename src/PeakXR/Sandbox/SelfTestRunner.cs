@@ -427,7 +427,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 if (segment == Segment.Caldera)
                     yield return TimeSteps();
                 if (segment == Segment.Alpine)
+                {
                     yield return SnowSteps();
+                    yield return AstronomySteps();
+                }
             }
             // Each kills the solo player and revives them, so nothing after can trip over a death.
             yield return DeathSteps();
@@ -437,6 +440,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             // go last.
             yield return SnowTrip();
             yield return TornadoTrip();
+            yield return AstronomyTrip();
             // End-of-run slot (WP5): steps that advance the segment or end the run, ending at the airport.
             yield return EndOfRunSteps();
         }
@@ -1415,6 +1419,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         ["vr.90-soul-pillar"] = NadirTripIds,
         ["vr.91-portal"] = NadirTripIds,
         [CinemaEndId] = CinemaTripIds,
+        ["vr.656-astronomy-lens"] = MesaTripIds,
     };
 
     HashSet<string> neededByFilter;
