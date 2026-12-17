@@ -7848,53 +7848,104 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
-            yield return GripTo(left, 1f, 0.1f);
-            yield return Until(
-                () =>
-                    Interaction.instance != null
-                    && Interaction.instance.currentHeldInteractible is BackpackOnBackVisuals,
-                2f,
-                "the pack hold did not start with " + handNote
-            );
-            if (stepOk && Inventory.PackHold.PanelOn)
+            // The pack's cast takes no time (its openRadialMenuTime reads 0 at runtime), so the game's hold lives one frame:
+            // it starts on the press and finishes on the next (Interaction.cs:119-143). Watched from the grip on, every
+            // frame, or a press early in the grip's ramp ended the hold before a poll after it (#411 rig runs, 1 in 3 at
+            // 1.10).
+            if (!Inventory.PackHold.PanelOn)
             {
-                // The hold runs out (the pack's interact time) and opens the panel; the wheel never does.
-                var panel = Panels.Panel(Inventory.PackPanel.PointedPanel);
-                bool wheel = false;
-                float end = Now + visuals.GetInteractTime(c) + 2f;
-                while (Now < end && !(panel.Open && panel.Wearer == host))
-                {
-                    wheel |= c.data.usingBackpackWheel;
-                    yield return null;
-                }
-                bool opened = panel.Open && panel.Wearer == host;
-                Script(left).Grip = 0f;
-                for (float until = Now + 0.5f; Now < until; )
-                {
-                    wheel |= c.data.usingBackpackWheel;
-                    yield return null;
-                }
-                if (!opened)
-                    Fail("the hold on the host's pack opened no panel on it: " + PackNote());
-                else if (wheel)
-                    Fail("the hold on the host's pack opened A's backpack wheel");
-                else if (!SocialHands.WearsPack(host))
-                    Fail("the host lost its pack to the hold");
-                else
-                    stepNote = F(
-                        $"host's pack held from behind by the {(left ? "left" : "right")} hand, looking {off:0}° off its facing, opened its panel; {handNote}"
-                    );
+                SetupSkip("the pack panel is off, so no panel can open on the host's pack");
                 yield break;
             }
-            Script(left).Grip = 0f;
-            if (stepOk)
+            var panel = Panels.Panel(Inventory.PackPanel.PointedPanel);
+            // A step that timed out is dropped without its finally: its watch stops here, before a new one starts.
+            if (packWatchRun != null)
+                StopCoroutine(packWatchRun);
+            packWatch = default;
+            packWatchRun = StartCoroutine(WatchPackHold(c, host, panel));
+            try
+            {
+                yield return GripTo(left, 1f, 0.1f);
+                for (float end = Now + 2f; Now < end && !packWatch.Held; )
+                    yield return null;
+                if (!packWatch.Held)
+                {
+                    Fail("the pack hold did not start with " + handNote);
+                    yield break;
+                }
+                // The finished hold opens the panel (FriendPackCast, PackPanel.OpenFor); the wheel never does.
+                for (
+                    float end = Now + visuals.GetInteractTime(c) + 2f;
+                    Now < end && !packWatch.Opened;
+
+                )
+                    yield return null;
+                Script(left).Grip = 0f;
+                for (float until = Now + 0.5f; Now < until; )
+                    yield return null;
+            }
+            finally
+            {
+                packWatch.Stop = true;
+                StopCoroutine(packWatchRun);
+                packWatchRun = null;
+            }
+            if (!packWatch.Opened)
+                Fail("the hold on the host's pack opened no panel on it: " + PackNote());
+            else if (packWatch.Wheel)
+                Fail("the hold on the host's pack opened A's backpack wheel");
+            else if (!SocialHands.WearsPack(host))
+                Fail("the host lost its pack to the hold");
+            else
                 stepNote = F(
-                    $"host's pack held from behind by the {(left ? "left" : "right")} hand, looking {off:0}° off its facing; {handNote}"
+                    $"host's pack held from behind by the {(left ? "left" : "right")} hand, looking {off:0}° off its facing, held from frame {packWatch.HeldFrame}, its panel open on the host from frame {packWatch.OpenedFrame}; {handNote}"
                 );
         }
         finally
         {
             VRInput.TestOverride = hands;
+        }
+    }
+
+    /// <summary>What <see cref="WatchPackHold"/> saw from the grip on: the game's hold on a worn pack, the pointed panel open
+    /// on the host's pack, A's own wheel, and the first frame of each.</summary>
+    struct PackWatch
+    {
+        public bool Held;
+        public bool Opened;
+        public bool Wheel;
+        public bool Stop;
+        public int HeldFrame;
+        public int OpenedFrame;
+    }
+
+    PackWatch packWatch;
+
+    Coroutine packWatchRun;
+
+    /// <summary>dummy.pack's watch, each frame after the game's interaction (end of frame) until stopped: latches the hold
+    /// (<c>currentHeldInteractible</c>), the panel state read off <paramref name="panel"/>, and A's wheel.</summary>
+    IEnumerator WatchPackHold(Character c, Character host, Inventory.PackPanelState panel)
+    {
+        var endOfFrame = new WaitForEndOfFrame();
+        while (!packWatch.Stop)
+        {
+            if (
+                !packWatch.Held
+                && Interaction.instance != null
+                && Interaction.instance.currentHeldInteractible is BackpackOnBackVisuals
+            )
+            {
+                packWatch.Held = true;
+                packWatch.HeldFrame = Time.frameCount;
+            }
+            if (!packWatch.Opened && panel.Open && panel.Wearer == host)
+            {
+                packWatch.Opened = true;
+                packWatch.OpenedFrame = Time.frameCount;
+            }
+            packWatch.Wheel |= c != null && c.data.usingBackpackWheel;
+            yield return endOfFrame;
         }
     }
 
