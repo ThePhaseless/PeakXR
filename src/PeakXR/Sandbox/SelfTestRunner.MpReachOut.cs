@@ -802,6 +802,7 @@ internal sealed partial class SelfTestRunner
     /// from the master (Character.cs:1867-1876), and a warp A makes locally leaves B's copy of A behind
     /// (CharacterSyncer.cs:166-187 snaps only past a 33 m gap), so with B hosting B sends it
     /// (<see cref="MpRequest.WarpRemote"/>). SKIP by name with no lip, a refused warp, or A not on the lip after it.
+    /// Without <paramref name="search"/>, the lip <see cref="FindLedge"/> last found.
     /// </summary>
     IEnumerator LedgeSpot(
         Character c,
@@ -809,10 +810,11 @@ internal sealed partial class SelfTestRunner
         float maxDrop = LedgeDropMax,
         float floorOut = 0f,
         float radius = LedgeRadius,
-        Vector3? avoid = null
+        bool search = true
     )
     {
-        yield return FindLedge(c, minDrop, maxDrop, floorOut, radius, avoid);
+        if (search)
+            yield return FindLedge(c, minDrop, maxDrop, floorOut, radius);
         if (!ledgeFound)
         {
             SetupSkip(

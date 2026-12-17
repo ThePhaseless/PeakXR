@@ -7239,11 +7239,8 @@ internal sealed partial class SelfTestRunner
             radius = LedgeRadius;
         yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius, tried);
         if (!ledgeFound && tried != null)
-        {
             // No other near: the same lip again, the warp may land better.
-            tried = null;
             yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
-        }
         if (!ledgeFound)
         {
             radius = KickFarRadius;
@@ -7253,8 +7250,10 @@ internal sealed partial class SelfTestRunner
         {
             floorOut = 0f;
             radius = LedgeRadius;
+            yield return FindLedge(c, KickStepMin, KickStepMax, floorOut, radius);
         }
-        yield return LedgeSpot(c, KickStepMin, KickStepMax, floorOut, radius, tried);
+        // Searched already: a second sweep took 5 s of the step's 75 at the rig's frame rate.
+        yield return LedgeSpot(c, KickStepMin, KickStepMax, floorOut, radius, search: false);
         if (!stepOk || stepSkip != null)
             yield break;
         // Against the face, not the hang point's 0.3 m off it: from there the level look was 58 deg off a friend 1.74 m
