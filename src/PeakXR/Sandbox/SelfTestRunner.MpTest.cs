@@ -8819,6 +8819,11 @@ internal sealed partial class SelfTestRunner
                     footPart = t;
                 }
             }
+            Plugin.Log.LogInfo(
+                F(
+                    $"[mptest] foot-drop stand {tries + 1}: the host put {at:0.00} m off, now {FlatDistance(c.Center, host.Center):0.00} m, their planted foot {nearest:0.00} m from A's middle"
+                )
+            );
             if (Mathf.Abs(nearest - MpFootAway) <= 0.1f)
                 break;
             at = Mathf.Clamp(at + MpFootAway - nearest, MpBodiesMeet + 0.2f, 1.5f);
@@ -8832,24 +8837,6 @@ internal sealed partial class SelfTestRunner
         Vector3 Out() => Flat(c.Center - Foot());
         Vector3 Drop() => Foot() + Out() * MpFootToA + Vector3.up * MpFootDropHeight;
         var grip = HeldGrip.Of(rig, Script(left), held);
-        // Down outside their outline first, then in to the drop point.
-        yield return ReachDown(
-            left,
-            () =>
-                CapToReach(
-                    Drop()
-                        + Out() * MpFootClear
-                        + Vector3.up * MpFootClear
-                        - grip.World(rig, Script(left))
-                ),
-            0.6f
-        );
-        yield return ReachDown(
-            left,
-            () => CapToReach(Drop() - grip.World(rig, Script(left))),
-            0.6f
-        );
-        yield return Wait(0.4f);
         // Where the item hung and what stood round it, for a skip to name.
         string DropStand()
         {
@@ -8866,13 +8853,42 @@ internal sealed partial class SelfTestRunner
                 $"it hung {Vector3.Dot(from, toA):+0.00;-0.00} m toward A, {Vector3.Dot(from, Vector3.Cross(Vector3.up, toA)):+0.00;-0.00} m across and {from.y:+0.00;-0.00} m over the foot, {(driver != null && driver.HeldBackBody == host ? "kept by the host's body" : "not kept by the host")}, {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short; A's eye {headDrop:0.00} m stooped, the middles {FlatDistance(c.Center, host.Center):0.00} m apart, A {Social.SocialHands.OffFront(host, rig.Head.position):0} deg off their front; their left {Leg(BodypartType.Foot_L, BodypartType.Knee_L)}; their right {Leg(BodypartType.Foot_R, BodypartType.Knee_R)}"
             );
         }
+        // Down outside their outline first, then in to the drop point.
+        float logged = 0f;
+        void Trace()
+        {
+            if (Now < logged)
+                return;
+            logged = Now + 0.1f;
+            Plugin.Log.LogInfo("[mptest] foot-drop trace: " + DropStand());
+        }
+        yield return Sampled(
+            ReachDown(
+                left,
+                () =>
+                    CapToReach(
+                        Drop()
+                            + Out() * MpFootClear
+                            + Vector3.up * MpFootClear
+                            - grip.World(rig, Script(left))
+                    ),
+                0.6f
+            ),
+            Trace
+        );
+        yield return Sampled(
+            ReachDown(left, () => CapToReach(Drop() - grip.World(rig, Script(left))), 0.6f),
+            Trace
+        );
+        yield return Sampled(Wait(0.4f), Trace);
         float off = held != null ? Vector3.Distance(held.Center(), Drop()) : float.PositiveInfinity;
         if (off > MpFootAim)
         {
+            string stand = DropStand();
             yield return StandUp(left);
             SetupSkip(
                 F(
-                    $"the item hung {off:0.00} m from its drop point {MpFootDropHeight:0.00} m over the host's foot (limit {MpFootAim:0.00}), A's middle {FlatDistance(c.Center, Foot()):0.00} m from the foot; {DropStand()}"
+                    $"the item hung {off:0.00} m from its drop point {MpFootDropHeight:0.00} m over the host's foot (limit {MpFootAim:0.00}), A's middle {FlatDistance(c.Center, Foot()):0.00} m from the foot; {stand}"
                 )
             );
             yield break;
@@ -8920,11 +8936,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>How far (m, level) in front of A's middle the host is first stood for the drop: clear of A's body, with room
     /// for the item to come down between the two.</summary>
-    const float MpFootHostAt = 1.05f;
+    const float MpFootHostAt = 1.15f;
 
     /// <summary>How far (m, level) from A's middle the foot under the drop should be: a squat reaches the drop point with the
     /// eye about 0.3 m ahead of the middle, and the bodies stay apart.</summary>
-    const float MpFootAway = 0.9f;
+    const float MpFootAway = 1f;
 
     /// <summary>How high (m) over the foot the item is let go: low enough to land on it.</summary>
     const float MpFootDropHeight = 0.25f;
