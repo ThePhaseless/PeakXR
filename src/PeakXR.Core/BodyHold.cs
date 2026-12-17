@@ -567,15 +567,12 @@ public static class HoldGate
     /// that rolls under the foot moves nothing (#382).</summary>
     public static bool Carries(float mass, bool kinematic) => kinematic || mass > LooseMass;
 
-    /// <summary>The counter (m/s^2) to what the still world pushes the body with through its arms
-    /// (<see cref="BodyHold.Update"/>'s <c>arms</c>) while the hold does not act after a shut gate: a shove's or an
-    /// impulse's window ("shove", "outside"; a hard landing reads as a shove, about 3 s) and the hold's own "cooldown"
-    /// after it. The player's own arms never move the body (#378); the landing and the shove themselves stay free, as only
-    /// the arms' contact is answered. Zero elsewhere: the hold answers it itself while it holds or can arm.</summary>
-    public static Vector2 ArmsCounter(string gateWhy, string holdWhy, Vector2 arms) =>
-        gateWhy is "shove" or "outside" || gateWhy == null && holdWhy == "cooldown"
-            ? -arms
-            : Vector2.Zero;
+    /// <summary>The counter (m/s^2) to what the still world pushes the body with through the player's own arms
+    /// (<see cref="BodyHold.Update"/>'s <c>arms</c>): the player's own arms never move the body (#378), in every hold
+    /// state, the gate shut by a hard landing's shove included. Zero for a carried body, which goes where its carrier
+    /// takes it.</summary>
+    public static Vector2 ArmsCounter(string gateWhy, Vector2 arms) =>
+        gateWhy == "carried" ? Vector2.Zero : -arms;
 
     /// <summary>The first closed gate (traced by avatar.local), or null when the hold may act.</summary>
     public static string Why(in HoldInputs i)

@@ -662,11 +662,10 @@ public partial class AvatarPoseDriver
                 PeakXR.VR.VRInput.Right.Tracked ? PeakXR.VR.VRInput.Right.Velocity.magnitude : 0f
             )
         );
-        // The hold away after a shut gate, the arms' wall push alone is answered (#378).
-        if (a == System.Numerics.Vector2.Zero && PeakXR.VR.VRSession.Active)
-            a = HoldGate.ArmsCounter(
+        // The player's own arms never move the body, whatever the hold does (#378).
+        if (PeakXR.VR.VRSession.Active)
+            a += HoldGate.ArmsCounter(
                 holdGateWhy,
-                bodyHold.Why,
                 new System.Numerics.Vector2(ArmsPush.x, ArmsPush.z)
             );
         if (a == System.Numerics.Vector2.Zero)

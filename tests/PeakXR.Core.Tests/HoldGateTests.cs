@@ -25,28 +25,30 @@ public class HoldGateTests
     }
 
     [Theory]
-    // #378: a hard landing reads as a shove and shuts the gate for about 3 s, then the hold's 1 s cooldown follows; the
-    // arms on a wall pushed the unheld body 0.06-0.11 m off. Their push is answered there, and only there.
-    [InlineData("shove", "gate", true)]
-    [InlineData("outside", "gate", true)]
-    [InlineData(null, "cooldown", true)]
-    // The hold answers it itself while it holds, and arms it from idle on the next step.
-    [InlineData(null, null, false)]
-    [InlineData(null, "no lean", false)]
-    // In the air the landing stays the game's own; a walk, a carry or water are not this window.
-    [InlineData("airborne", "gate", false)]
-    [InlineData(HoldGate.MoveInputReason, "gate", false)]
-    [InlineData("carried", "gate", false)]
-    [InlineData("water", "gate", false)]
-    public void TheArmsWallPush_IsAnsweredOnlyWhileTheGateIsShutOrCoolingDown(
-        string gateWhy,
-        string holdWhy,
-        bool answered
-    )
+    // #378: the player's own arms never move the body. What the still world pushes them with (ArmGround.Push: no climb
+    // grip, ledge walk or friend body feeds it) is answered in every hold state: while the hold holds, idle, in its
+    // cooldown, with the gate shut by a landing's shove or another outside force, in the air, walking, in water.
+    [InlineData(null)]
+    [InlineData("shove")]
+    [InlineData("outside")]
+    [InlineData("airborne")]
+    [InlineData("not upright")]
+    [InlineData(HoldGate.MoveInputReason)]
+    [InlineData("water")]
+    [InlineData("slide")]
+    [InlineData("slope")]
+    public void TheArmsWallPush_IsAnsweredInEveryHoldState(string gateWhy)
     {
         var arms = new System.Numerics.Vector2(0f, -3f);
-        var counter = HoldGate.ArmsCounter(gateWhy, holdWhy, arms);
-        Assert.Equal(answered ? -arms : System.Numerics.Vector2.Zero, counter);
+        Assert.Equal(-arms, HoldGate.ArmsCounter(gateWhy, arms));
+    }
+
+    [Fact]
+    public void TheArmsWallPush_OfACarriedBody_IsTheCarriersToAnswer()
+    {
+        // Carried by a friend or a moving rig, the body goes where the carrier takes it (HoldGate.Carries).
+        var arms = new System.Numerics.Vector2(0f, -3f);
+        Assert.Equal(System.Numerics.Vector2.Zero, HoldGate.ArmsCounter("carried", arms));
     }
 
     static HoldInputs Calm() =>
