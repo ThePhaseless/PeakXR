@@ -4173,6 +4173,14 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>The hand up at the holding shoulder and back, so an item lying 0.33 m ahead of it stays clear of the host: with a host lower down the slope the hip, where the
+    /// food is carried back, still lay in their near band 0.88 m away, so a visit there never ended (rig runs).</summary>
+    static Vector3 ClearOfHost(bool left)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        return head + (left ? -right : right) * 0.3f + Vector3.up * 0.1f - forward * 0.3f;
+    }
+
     /// <summary>Where <see cref="MpRestInBandFromAbove"/> first stops the item's place before the mouth (m): the band's
     /// middle plus about half a Compass.</summary>
     const float MpBandAboveStart = 0.45f;
@@ -6050,14 +6058,9 @@ internal sealed partial class SelfTestRunner
         yield return SlopeHoldStand();
         if (!stepOk || stepSkip != null)
             yield break;
-        // Out to the holding side at chest height, clear of both bodies: the host's head fills the space before A's face
-        // down the slope, and low at the side the item lay against A's own leg and did not turn (rig runs).
-        HeadFrame(out var headT, out var forwardT, out var rightT);
-        yield return MoveTrack(
-            left,
-            headT + (left ? -rightT : rightT) * 0.4f + Vector3.down * 0.35f + forwardT * 0.1f,
-            0.4f
-        );
+        // Up at the shoulder, clear of both bodies (ClearOfHost): low at the side the item lay against A's own leg and did
+        // not turn (rig runs).
+        yield return MoveTrack(left, ClearOfHost(left), 0.4f);
         // The item's place on the controller, read once and clear of the host: read every frame it fed the weld's lag back
         // into the aim (MP run 25: the hand jumped 0.9 m as the weld let go and rejoined, and the item left the mouth). It
         // is the controller's own frame, so a turn of the hand carries it.
@@ -6104,9 +6107,9 @@ internal sealed partial class SelfTestRunner
                     MpFeedHold
                 );
         }
-        // A visit of its own: at the side for the turn the item already lay in the band, and the band refused it there,
-        // before the rest, then stood silent through it (rig runs: near 1, standing 7.5 s).
-        yield return CarryFoodBack(left);
+        // A visit of its own: at the side for the turn, and carried back low, the item still lay in the band, which refused
+        // it there before the rest and stood silent through it (rig runs: near 1, standing 7.5-9.3 s).
+        yield return MoveTrack(left, ClearOfHost(left), 0.4f);
         yield return WaitFor(() => Social.SocialHands.Instance.FeedState == HandOverState.None, 2f);
         // The near band's refusal comes only with the view on them (HandOver.Watches).
         LookAtPoint(Mouth());
@@ -6132,7 +6135,7 @@ internal sealed partial class SelfTestRunner
         EndGlance();
         Affordance.ResetGate();
         // Out of the band's visit, to the side, then to where the first try starts.
-        yield return CarryFoodBack(left);
+        yield return MoveTrack(left, ClearOfHost(left), 0.4f);
         yield return WaitFor(() => Social.SocialHands.Instance.FeedState == HandOverState.None, 2f);
         yield return MoveTrack(left, OutTrack(new MouthTries()), 0.5f);
         var c = Character.localCharacter;
@@ -6173,7 +6176,7 @@ internal sealed partial class SelfTestRunner
         // before the hold): out of the band first, so the hold is a visit of its own.
         if (social.FeedState == HandOverState.Refused)
         {
-            yield return CarryFoodBack(left);
+            yield return MoveTrack(left, ClearOfHost(left), 0.4f);
             yield return WaitFor(() => social.FeedState == HandOverState.None, 2f);
         }
         Affordance.ResetGate();
@@ -6236,7 +6239,7 @@ internal sealed partial class SelfTestRunner
                 // on the way out (b66: 3.0 s at the mouth, no second buzz). Out until it is over.
                 if (!wasBack && dwellMark < 0f && social.FeedState == HandOverState.Refused)
                 {
-                    yield return CarryFoodBack(left);
+                    yield return MoveTrack(left, ClearOfHost(left), 0.4f);
                     yield return WaitFor(() => social.FeedState == HandOverState.None, 2f);
                     end = Now + 15f;
                 }
