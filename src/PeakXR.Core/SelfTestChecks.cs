@@ -102,6 +102,22 @@ public static class SelfTestChecks
     /// round onto level ground, and the slope case was not played.</summary>
     public static bool DownhillAtHold(float drop) => drop >= 0.1f;
 
+    /// <summary>The game's warp moves nothing when its target is this near (m) the body's middle (Character.cs:1954).</summary>
+    public const float WarpIgnoredWithin = 0.2f;
+
+    /// <summary>How much higher (m) to aim a warp from <paramref name="center"/> to <paramref name="target"/> so the game
+    /// does not ignore it (<see cref="WarpIgnoredWithin"/>): the body then drops onto the spot. 0 when it is far enough
+    /// already, or within <paramref name="near"/> of the spot on the level, the caller's own tolerance.</summary>
+    public static float ShortWarpLift(Vector3 center, Vector3 target, float near)
+    {
+        const float past = WarpIgnoredWithin + 0.05f;
+        var off = target - center;
+        float levelSq = off.X * off.X + off.Z * off.Z;
+        return off.Length() > WarpIgnoredWithin || levelSq <= near * near
+            ? 0f
+            : MathF.Sqrt(past * past - levelSq) - off.Y;
+    }
+
     /// <summary>How far (m, level) to bring an eye <paramref name="gap"/> from a spot <paramref name="drop"/> under it in, so
     /// it ends <paramref name="want"/> away (feed-refuse's stand on the slope, #112): never back, and never past the spot's
     /// own level when it lies further down than <paramref name="want"/>.</summary>

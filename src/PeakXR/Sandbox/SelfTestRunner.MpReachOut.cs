@@ -735,7 +735,12 @@ internal sealed partial class SelfTestRunner
             // Twice: B finds no face while the warp A sent is still on its way to it, or once it has slid down past it.
             for (int go = 0; go < 2; go++)
             {
-                yield return HostTo(ledgeHang, optional: false);
+                // Never aimed higher: that is into the lip over it. This near, B is at the face already.
+                yield return HostTo(
+                    ledgeHang,
+                    optional: false,
+                    near: SelfTestChecks.WarpIgnoredWithin
+                );
                 if (AskFailed)
                     yield break;
                 // The game's warp lets the body fall for its last 0.5 s (Character.cs:1991-2012) and Ask waits that out: off
@@ -862,9 +867,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>A warped to <paramref name="target"/> (its centre): by its own RPC as master, else by asking B
     /// (<see cref="MpRequest.WarpRemote"/>). SKIP when B refuses, FAIL when the view stays off the body.</summary>
-    IEnumerator MpWarp(Character c, Vector3 target, string place)
+    /// <param name="near">How near (m, level) A counts as there already (<see cref="PastWarpLimit"/>).</param>
+    IEnumerator MpWarp(Character c, Vector3 target, string place, float near = MpWarpNear)
     {
         var from = c.Center;
+        target = PastWarpLimit(c, target, near);
         if (PhotonNetwork.IsMasterClient)
             SandboxActions.Warp(c, target);
         else

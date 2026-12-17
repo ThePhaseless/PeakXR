@@ -8473,8 +8473,9 @@ internal sealed partial class SelfTestRunner
         {
             yield return MpWarp(
                 c,
-                CentreOver(c, ground.point + Vector3.up * MpShortWarpLift),
-                "a step back from the host's pack"
+                CentreOver(c, ground.point + Vector3.up * 0.1f),
+                "a step back from the host's pack",
+                near: 0f
             );
             if (!stepOk || stepSkip != null)
                 yield break;
