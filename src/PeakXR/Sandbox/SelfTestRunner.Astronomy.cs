@@ -219,8 +219,10 @@ internal sealed partial class SelfTestRunner
         BinocularsConfig.ForceHold = true;
         Script(left).TriggerTouch = true;
         Script(left).Trigger = 1f;
+        // The lens camera is built in the lens's first LateUpdate (BinocularLens.EnsureResources), after the frame the
+        // toggle raised them: wait for it too.
         yield return WaitFor(
-            () => binoculars.binocularsActive,
+            () => binoculars.binocularsActive && BinocularLens.LensForward != null,
             GameTiming.Budget(GameTiming.UseSeconds(item), 1f)
         );
         if (!binoculars.binocularsActive || BinocularLens.LensForward == null)
