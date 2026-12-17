@@ -190,11 +190,11 @@ internal sealed partial class SelfTestRunner
     IEnumerator DummyFriendSteps()
     {
         yield return DummyStep("dummy.walk-to-host", 60f, () => WalkTo(HostCenter, 1.5f, true));
-        yield return DummyStep("dummy.vr.321b-mp-drop-on-friend", 90f, MpDropOnFriendFoot);
+        yield return DummyStep("dummy.vr.321b-mp-drop-on-friend", 120f, MpDropOnFriendFoot);
         yield return DummyStep("dummy.feed", 180f, Feed);
         yield return DummyStep("dummy.feed-fetch-front", 90f, FeedFetchFront);
         yield return DummyStep("dummy.feed-held-ahead", 120f, FeedHeldAhead);
-        yield return DummyStep("dummy.feed-bag-aside", 120f, FeedBagAside);
+        yield return DummyStep("dummy.feed-bag-aside", 180f, FeedBagAside);
         yield return DummyStep("dummy.feed-side", 120f, FeedFromSide);
         yield return DummyStep("dummy.feed-refuse", 150f, FeedRefuse);
         yield return DummyStep("dummy.reach-deny", 40f, ReachDeny);

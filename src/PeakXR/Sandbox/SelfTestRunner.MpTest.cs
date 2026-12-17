@@ -206,7 +206,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("throw", 60f, true, ThrowToHost(), after: "pickup");
         // Its own Compass, never mpItem: holster still finds the thrown one where throw left it.
         yield return MpStep("vr.249b-mp-button-throw", 90f, true, MpButtonThrowAim());
-        yield return MpStep("vr.321b-mp-drop-on-friend", 90f, true, MpDropOnFriendFoot());
+        yield return MpStep("vr.321b-mp-drop-on-friend", 120f, true, MpDropOnFriendFoot());
         yield return MpStep("eat", 150f, true, Eat());
         // 120 s: the walk back from eat's food to the thrown item can be 100 m (MP run 35 timed out at 60 s on it).
         yield return MpStep("holster", 120f, true, Holster());
@@ -219,7 +219,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("feed", 180f, true, Feed());
         yield return MpStep("feed-fetch-front", 90f, true, FeedFetchFront());
         yield return MpStep("feed-held-ahead", 120f, true, FeedHeldAhead());
-        yield return MpStep("feed-bag-aside", 120f, true, FeedBagAside());
+        yield return MpStep("feed-bag-aside", 180f, true, FeedBagAside());
         yield return MpStep("feed-side", 120f, true, FeedFromSide());
         yield return MpSocialSteps();
         MpFinish("script done");
@@ -3351,7 +3351,7 @@ internal sealed partial class SelfTestRunner
         // Within arm's reach of the mouth again before the hold (MP run 15b, #106: A stood 1.09 m off and the 0.6 m hold
         // kept the item 0.30 m from the host's head), the food carried back so the step does not bring it there.
         yield return Sampled(CarryFoodBack(left), SampleMouth);
-        yield return Sampled(MpStepInFront(host), SampleMouth);
+        yield return Sampled(MpIntoReach(host), SampleMouth);
         if (!stepOk || stepSkip != null)
             yield break;
         string fedBy =
@@ -3503,7 +3503,7 @@ internal sealed partial class SelfTestRunner
         yield return Sampled(MpToHostFront(host), Sample);
         if (!stepOk || stepSkip != null)
             yield break;
-        yield return Sampled(MpStepInFront(host), Sample);
+        yield return Sampled(MpIntoReach(host), Sample);
         if (!stepOk || stepSkip != null)
             yield break;
         Face(HostPart(host, BodypartType.Head));
@@ -3513,6 +3513,14 @@ internal sealed partial class SelfTestRunner
         if (Fed() || used)
         {
             SetupSkip("the walk in fed the host, so the stance never came: " + Seen());
+            yield break;
+        }
+        if (mpReach > MpFeedReach)
+        {
+            Fail(
+                F($"not in reach of the host's mouth: A's eye {mpReach:0.00} m off: ")
+                    + mouthStepNote
+            );
             yield break;
         }
         var grip = HeldGrip.Of(rig, Script(left), item);
@@ -3554,68 +3562,90 @@ internal sealed partial class SelfTestRunner
         // carry, the food caught under the host's hip, leg or arm and stayed 0.3-0.7 m under the mouth (dummy runs), and
         // every two-client round skipped here. The points hang off the mouth, not A's eye: A stands 0.4-0.6 m from it, and
         // points ahead of the eye met the host's chest.
-        var mouthAt = HostPart(host, BodypartType.Head);
-        var toA = Flat(rig.Head.position - mouthAt);
-        var path = new[]
+        // Up to three ways in, as a player draws back and tries again: straight, then from either side. When their shoulder,
+        // arm or chest catches the bag on the way, lowering only slides it along them, 0.22-0.28 m off (2 of 8 dummy runs,
+        // five of six two-client rounds).
+        int tries = 0;
+        foreach (float from in FetchFrontFrom)
         {
-            mouthAt + toA * FetchFrontClear + Vector3.down * FetchFrontChest,
-            mouthAt + toA * FetchFrontClear + Vector3.down * under,
-            mouthAt + toA * FetchFrontNear + Vector3.down * under,
-        };
-        foreach (var point in path)
-            yield return Sampled(
-                MoveTrack(
+            tries++;
+            under = MouthTries.UnderFrom;
+            past = FetchFrontPast;
+            side = from;
+            if (tries > 1)
+                yield return Sampled(MoveTrack(left, FetchFrontLow(left), 0.4f), Sample);
+            var mouthAt = HostPart(host, BodypartType.Head);
+            var toA = Flat(rig.Head.position - mouthAt);
+            var path = new[]
+            {
+                mouthAt + toA * FetchFrontClear + Across() * from + Vector3.down * FetchFrontChest,
+                mouthAt + toA * FetchFrontClear + Across() * from + Vector3.down * under,
+                mouthAt + toA * FetchFrontNear + Across() * from + Vector3.down * under,
+            };
+            foreach (var point in path)
+                yield return Sampled(
+                    MoveTrack(
+                        left,
+                        rig.Origin.InverseTransformPoint(point - grip.World(rig, Script(left))),
+                        0.4f
+                    ),
+                    Sample
+                );
+            // Past the mouth at a hand's speed, never resting on the way, on until its place is clear of the limit.
+            for (float end = Now + 3f; Now < end && !Fed() && HeldItem() == item; )
+            {
+                var goal = PastHead();
+                bool clear =
+                    Social.SocialHands.FeedPlaceGap(item, HostPart(host, BodypartType.Head))
+                    >= HandOver.PlaceRadius + 0.08f;
+                if (clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
+                    break;
+                if (!clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
+                    past = Mathf.Min(past + 0.5f * Time.unscaledDeltaTime, FetchFrontMostPast);
+                Centre();
+                Sample();
+                SetHand(
                     left,
-                    rig.Origin.InverseTransformPoint(point - grip.World(rig, Script(left))),
-                    0.4f
-                ),
-                Sample
-            );
-        // Past the mouth at a hand's speed, never resting on the way, on until its place is clear of the limit.
-        for (float end = Now + 3f; Now < end && !Fed() && HeldItem() == item; )
-        {
-            var goal = PastHead();
-            bool clear =
-                Social.SocialHands.FeedPlaceGap(item, HostPart(host, BodypartType.Head))
-                >= HandOver.PlaceRadius + 0.08f;
-            if (clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
+                    HandScript
+                        .Approach(Script(left).Position.N(), goal.N(), 1.5f, Time.unscaledDeltaTime)
+                        .U()
+                );
+                yield return null;
+            }
+            // A use that began on the way past is judged with the place it had then: at the mouth that is a fair feed.
+            if (Fed() || used)
                 break;
-            if (!clear && Vector3.Distance(Script(left).Position, goal) < 0.03f)
-                past = Mathf.Min(past + 0.5f * Time.unscaledDeltaTime, FetchFrontMostPast);
-            Centre();
-            SetHand(
-                left,
-                HandScript
-                    .Approach(Script(left).Position.N(), goal.N(), 1.5f, Time.unscaledDeltaTime)
-                    .U()
-            );
-            yield return null;
-        }
-        closest = place = float.MaxValue;
-        inZone = 0f;
-        used = false;
-        // Lower until the food is in the zone, then held there past what the dwell and the cast took in #119's run (0.3 s,
-        // then 1.15 s in all).
-        for (
-            float end = Now + 6f;
-            Now < end && inZone < FetchFrontRest && !Fed() && HeldItem() == item;
+            closest = place = float.MaxValue;
+            inZone = 0f;
+            // Lower until the food is in the zone, then held there past what the dwell and the cast took in #119's run (0.3 s,
+            // then 1.15 s in all).
+            for (
+                float end = Now + 6f;
+                Now < end && inZone < FetchFrontRest && !Fed() && HeldItem() == item;
 
-        )
-        {
-            under = MouthTries.Lower(
-                under,
-                Social.SocialHands.FeedGap(item, HostPart(host, BodypartType.Head))
-                    <= Social.SocialHands.FeedRadius,
-                Time.unscaledDeltaTime
+            )
+            {
+                under = MouthTries.Lower(
+                    under,
+                    Social.SocialHands.FeedGap(item, HostPart(host, BodypartType.Head))
+                        <= Social.SocialHands.FeedRadius,
+                    Time.unscaledDeltaTime
+                );
+                Centre();
+                SetHand(left, PastHead());
+                Sample();
+                yield return null;
+            }
+            if (inZone >= HandOver.MouthDwell || Fed() || used || HeldItem() != item)
+                break;
+            Plugin.Log.LogInfo(
+                F($"[mptest] feed-fetch-front: way in {tries} from {from:+0.00;-0.00} m across: ")
+                    + Seen()
             );
-            Centre();
-            SetHand(left, PastHead());
-            Sample();
-            yield return null;
         }
         var note =
             Seen()
-            + F($", aimed {under:0.00} m under it, {side:+0.00;-0.00} m across; ")
+            + F($", aimed {under:0.00} m under it, {side:+0.00;-0.00} m across, way in {tries}; ")
             + mpFrontNote;
         bool fed = Fed();
         if (!fed && HeldItem() == item)
@@ -3661,6 +3691,9 @@ internal sealed partial class SelfTestRunner
     const float FetchFrontChest = 0.4f;
 
     const float FetchFrontMostPast = 0.9f;
+
+    /// <summary>How far (m) across the line from A, toward the host's side on A's right, each way in starts.</summary>
+    static readonly float[] FetchFrontFrom = { 0f, 0.25f, -0.25f };
 
     /// <summary>How fast feed-fetch-front's aim moves across the line against the bag's drift (per second, of the drift),
     /// and the most it moves (m).</summary>
@@ -4953,7 +4986,8 @@ internal sealed partial class SelfTestRunner
             // walks back to where the step began, the best spot so far.
             if (eyeNow > eyeBefore - 0.03f)
             {
-                bool back = eyeNow > eyeBefore + 0.03f;
+                // Near enough for the hold it stays: c3g walked back from 0.54 m to 1.49 m.
+                bool back = eyeNow > eyeBefore + 0.03f && eyeNow > MpFeedHold;
                 if (back)
                 {
                     yield return MpStepWalk(stepFrom);
@@ -4997,7 +5031,7 @@ internal sealed partial class SelfTestRunner
         yield return WaitStanceQuiet();
         // The loop judges each step-in at the top of the next one: judge the last here, and walk a worse one back.
         float eyeLast = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
-        if (eyeLast > eyeBefore + 0.03f)
+        if (eyeLast > eyeBefore + 0.03f && eyeLast > MpFeedHold)
         {
             yield return MpStepWalk(stepFrom);
             yield return EyeOverBody();
@@ -5009,17 +5043,49 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary><see cref="MpWalkBounded"/> to <paramref name="to"/> that ends once A's middle has passed it. A step in is a
-    /// few tenths of a metre: at a low frame rate one frame of walking stepped over the 0.1 m stop, and WalkTo turned round,
-    /// walked back and coasted past the target the other way (#112, c3u at 10 fps: aimed 0.3 m in, A shoved the host, came
-    /// back out 0.45 m beyond the target, and the eye went from 0.64 to 1.63 m off the mouth).</summary>
+    /// <summary>A few tenths of a metre toward <paramref name="to"/> as a player takes them: the stick a little way that way,
+    /// the view staying on the host, let go in time for the body to coast onto the spot. <see cref="WalkTo"/> turned A
+    /// round for a step back and held the stick full to the stop: asked for 0.2-0.4 m, A went 0.5-1.4 m, in and out past the
+    /// band three times, and ended 1.49 and 1.88 m from the mouth (two-client rounds c3g and c1g, #119).</summary>
     IEnumerator MpStepWalk(Vector3 to)
     {
         var c = Character.localCharacter;
-        var way = to - c.Center;
-        way.y = 0f;
-        return MpWalkBounded(() => Vector3.Dot(to - c.Center, way) > 0f ? to : c.Center, 0.1f, 3f);
+        var rig = VRRig.Instance;
+        bool hand = !VRInput.LeftHanded;
+        var from = c.Center;
+        var way = Flat(to - from);
+        var last = from;
+        float speed = 0f;
+        float stalled = 0f;
+        for (float end = Now + 3f; Now < end && stalled < 1f; )
+        {
+            float dt = Mathf.Max(Time.unscaledDeltaTime, 0.001f);
+            speed = Mathf.Lerp(speed, Vector3.Dot(c.Center - last, way) / dt, 0.5f);
+            last = c.Center;
+            float left = Vector3.Dot(to - c.Center, way);
+            if (left <= 0.05f)
+                break;
+            bool push = left > speed * StepCoast;
+            stalled = push && speed < 0.1f ? stalled + dt : 0f;
+            var local = Quaternion.Inverse(Quaternion.LookRotation(Flat(rig.Head.forward))) * way;
+            // Harder when the body does not start: a slope, or the host in the way.
+            Script(hand).Stick = push
+                ? new Vector2(local.x, local.z) * Mathf.Lerp(StepStick, 1f, stalled)
+                : Vector2.zero;
+            yield return null;
+        }
+        Script(hand).Stick = Vector2.zero;
+        yield return Wait(0.3f);
+        Plugin.Log.LogInfo(
+            F(
+                $"[mptest] step walk: asked {FlatDistance(from, to):0.00} m, moved {Vector3.Dot(c.Center - from, way):0.00} m{(stalled >= 1f ? ", held up" : "")}"
+            )
+        );
     }
+
+    /// <summary>How far the stick goes for a short step, and for how long (s) at its speed the body coasts on after.</summary>
+    const float StepStick = 0.5f,
+        StepCoast = 0.25f;
 
     /// <summary>How far (m) A's eye stands from the host's mouth for the squeeze beside it: the hand at its full
     /// <see cref="MpFeedHold"/> stops 0.4 m short, so only the hand brings the food to the band (#119).</summary>
@@ -5132,6 +5198,41 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary><see cref="MpStepInFront"/>, again up to twice while A's eye is beyond the hold's reach of the host's mouth
+    /// (<see cref="MpFeedReach"/>); <see cref="mpReach"/> is where it ended. A step-in that ended 1.43 m and 1.77 m off left
+    /// the hand short of everything the step measures (c3r2, c1g).</summary>
+    IEnumerator MpIntoReach(Character host)
+    {
+        var c = Character.localCharacter;
+        var held = HeldItem();
+        float consumedBefore = c.data.lastConsumedItem;
+        for (int go = 0; ; go++)
+        {
+            yield return MpStepInFront(host);
+            mpReach = Vector3.Distance(
+                VRRig.Instance.Head.position,
+                HostPart(host, BodypartType.Head)
+            );
+            Plugin.Log.LogInfo(
+                F(
+                    $"[mptest] step-in {go + 1}: A's eye {mpReach:0.00} m from the host's mouth: {mouthStepNote}"
+                )
+            );
+            if (
+                !stepOk
+                || stepSkip != null
+                || mpReach <= MpFeedReach
+                || go == 2
+                || c.data.lastConsumedItem != consumedBefore
+                || (held != null && held.isUsingSecondary)
+            )
+                yield break;
+        }
+    }
+
+    /// <summary>A's eye from the host's mouth (m) after the last <see cref="MpIntoReach"/>.</summary>
+    float mpReach;
+
     /// <summary>How near (degrees) the host's front <see cref="MpToHostFront"/> aims A's eye. The walk steers A's mass
     /// centre while the eye is judged, so the goal sits well inside <see cref="FeedZone.FrontDegrees"/>.</summary>
     const float MpFrontGoal = 35f;
@@ -5146,6 +5247,44 @@ internal sealed partial class SelfTestRunner
     /// swung to their front before the feed, on either side.
     /// </summary>
     IEnumerator FeedBagAside()
+    {
+        // A bag that swings to their front feeds there, rightly, and shows nothing about one that hangs aside (30 of 108
+        // dummy runs): fresh food then, and their other side first.
+        var swung = new List<string>();
+        for (int go = 0; go < BagAsideGoes; go++)
+        {
+            bagSwung = null;
+            yield return BagAsideOnce(go % 2 == 0 ? 1f : -1f);
+            if (bagSwung == null)
+            {
+                if (swung.Count > 0 && stepNote != null)
+                    stepNote +=
+                        $" (after the bag swung to their front {swung.Count} time(s): {string.Join(" | ", swung)})";
+                yield break;
+            }
+            swung.Add(bagSwung);
+            Plugin.Log.LogInfo(
+                "[mptest] feed-bag-aside: the bag swung to their front: " + bagSwung
+            );
+        }
+        SetupSkip("the bag swung to their front before the feed: " + string.Join(" | ", swung));
+    }
+
+    /// <summary>How many foods feed-bag-aside gives before it skips.</summary>
+    const int BagAsideGoes = 3;
+
+    /// <summary>How far (deg) round the host's front feed-bag-aside stands at least.</summary>
+    const float BagAsideStand = 32f;
+
+    /// <summary>How far (m) to the bag's side of the mouth its place comes to rest: well inside the 0.22 m that counts as at
+    /// the mouth. Put on the mouth itself, with A straight in front, it drew the bag round to 46-51 degrees, three foods in a
+    /// row (1.10).</summary>
+    const float BagAsideIn = 0.12f;
+
+    /// <summary>Set when the last <see cref="BagAsideOnce"/> fed with the bag at their front, which proves nothing.</summary>
+    string bagSwung;
+
+    IEnumerator BagAsideOnce(float firstSide)
     {
         yield return FreeHands();
         if (!stepOk)
@@ -5167,37 +5306,46 @@ internal sealed partial class SelfTestRunner
         yield return MpToHostFront(host);
         if (!stepOk || stepSkip != null)
             yield break;
-        yield return MpStepInFront(host);
+        // A little round, on the side A came from: straight in front the hand draws the bag round their head to A, and it
+        // hung aside in 7 of 25 dummy feeds with A within 15 degrees of their front, in 72 of 77 from 30 on. Not past
+        // MpFrontGoal, where the step-in walks back round.
+        var face = HostPart(host, BodypartType.Head);
+        var lookFlat = Flat(host.data.lookDirection_Flat);
+        if (Social.SocialHands.OffFront(host, rig.Head.position) < BagAsideStand - 5f)
+        {
+            var across = Vector3.Cross(Vector3.up, lookFlat);
+            float turn =
+                Vector3.Dot(rig.Head.position - face, across) < 0f ? -BagAsideStand : BagAsideStand;
+            var stand =
+                face
+                + Quaternion.Euler(0f, turn, 0f)
+                    * lookFlat
+                    * Mathf.Max(FlatDistance(c.Center, face), 1f);
+            stand.y = c.Center.y;
+            yield return MpStepWalk(stand);
+            Face(HostPart(host, BodypartType.Head));
+            yield return Wait(0.3f);
+        }
+        // In reach of their mouth, as feed's hold is: else the hand never brings the bag's place to the mouth (c3r2).
+        yield return MpIntoReach(host);
         if (!stepOk || stepSkip != null)
             yield break;
-        // In reach of their mouth, as feed's hold is: the step-ins once left A's eye 1.43 m off, the hand never brought
-        // the bag's place to the mouth, and the step skipped with nothing measured (c3r2). Out of reach A steps in again.
-        float reach = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
-        for (int again = 0; again < 2 && reach > MpFeedReach; again++)
-        {
-            Plugin.Log.LogInfo(
-                F(
-                    $"[mptest] feed-bag-aside: A's eye {reach:0.00} m from the host's mouth, out of reach, steps in again: {mouthStepNote}"
-                )
-            );
-            yield return MpStepInFront(host);
-            if (!stepOk || stepSkip != null)
-                yield break;
-            reach = Vector3.Distance(rig.Head.position, HostPart(host, BodypartType.Head));
-        }
         string reachNote = F(
-            $"A's eye {reach:0.00} m from the host's mouth after the step-in: {mouthStepNote}"
+            $"A's eye {mpReach:0.00} m from the host's mouth after the step-in: {mouthStepNote}"
         );
-        Plugin.Log.LogInfo("[mptest] feed-bag-aside: " + reachNote);
-        if (reach > MpFeedReach)
+        if (mpReach > MpFeedReach)
         {
             Fail("not in reach of the host's mouth: " + reachNote);
             yield break;
         }
+        // The side A stands toward first: the bag is drawn round their head to A's line, which keeps it farther aside there.
+        var line = Vector3.Cross(Vector3.up, Flat(host.data.lookDirection_Flat));
+        if (Vector3.Dot(rig.Head.position - HostPart(host, BodypartType.Head), line) < 0f)
+            firstSide = -firstSide;
         var tried = new List<string>();
         for (int way = 0; way < 2; way++)
         {
-            float side = way == 0 ? 1f : -1f;
+            float side = way == 0 ? firstSide : -firstSide;
             Face(HostPart(host, BodypartType.Head));
             LookAtPoint(HostPart(host, BodypartType.Head));
             yield return HoldingHandSettled();
@@ -5218,7 +5366,7 @@ internal sealed partial class SelfTestRunner
                 var goal =
                     t < 0.8f ? mouth + beside * 0.6f + look * 0.25f
                     : t < 1.4f ? mouth + beside * 0.55f
-                    : mouth;
+                    : mouth + beside * BagAsideIn;
                 SetHand(
                     left,
                     HandScript
@@ -5261,7 +5409,9 @@ internal sealed partial class SelfTestRunner
             }
             if (fed)
             {
-                SetupSkip("the bag swung to their front before the feed: " + note);
+                bagSwung = note;
+                // The friend's Consume empties the hand a moment later.
+                yield return WaitFor(() => HeldItem() != item, 2f);
                 yield break;
             }
             if (rested >= 1.5f && feeder <= FeedZone.FrontDegrees)
@@ -8781,64 +8931,7 @@ internal sealed partial class SelfTestRunner
         // Level, from A's middle to the side of the hand that holds the item.
         Vector3 Side() =>
             Vector3.Cross(Vector3.up, Flat(host.Center - c.Center)) * (left ? -1f : 1f);
-        // The host stood off A, then once more by what their foot is off the wanted distance: closer than the bodies meet
-        // (0.75 m, as before) they pushed each other 0.84-1.26 m apart and the item had to come down between two bodies
-        // that touched (#382, four rounds and every dummy run).
-        for (int tries = 0; tries < 3; tries++)
-        {
-            var spot = c.Center + Flat(host.Center - c.Center) * at;
-            float ground = GroundY(spot);
-            if (float.IsNaN(ground) || float.IsNaN(overGround))
-            {
-                SetupSkip("no ground under the spot in front of A for the host");
-                yield break;
-            }
-            spot.y = ground + overGround;
-            yield return HostTo(spot, optional: false);
-            if (AskFailed)
-                yield break;
-            float still = 0f;
-            yield return WaitFor(
-                () =>
-                {
-                    still =
-                        !host.warping && host.data.avarageVelocity.magnitude < 0.2f
-                            ? still + Time.unscaledDeltaTime
-                            : 0f;
-                    return still >= 0.5f;
-                },
-                4f
-            );
-            // The planted foot on the side of A's holding hand, so the item comes down past neither leg: the dummy can stand
-            // with a leg raised forward, that foot up to 1 m off the ground.
-            float lowest = Mathf.Min(FootOf(BodypartType.Foot_L).y, FootOf(BodypartType.Foot_R).y);
-            float most = float.MinValue;
-            foreach (var t in new[] { BodypartType.Foot_L, BodypartType.Foot_R })
-            {
-                var f = FootOf(t);
-                float d = Vector3.Dot(f - host.Center, Side());
-                if (f.y <= lowest + 0.15f && d > most)
-                {
-                    most = d;
-                    footPart = t;
-                }
-            }
-            float nearest = FlatDistance(c.Center, FootOf(footPart));
-            Plugin.Log.LogInfo(
-                F(
-                    $"[mptest] foot-drop stand {tries + 1}: the host put {at:0.00} m off, now {FlatDistance(c.Center, host.Center):0.00} m, their planted foot {nearest:0.00} m from A's middle"
-                )
-            );
-            // A miss under 0.3 m stays: a squat still reaches, and the game's warp moves nothing within 0.2 m of its target
-            // (Character.cs:1954). The host never nearer than 1.05 m: put 0.88 m off to bring a far foot in, the dummy hopped
-            // against A and lifted the foot 0.6 m.
-            if (Mathf.Abs(nearest - MpFootAway) <= 0.3f)
-                break;
-            at = Mathf.Clamp(at + MpFootAway - nearest, 1.05f, 1.5f);
-        }
         Vector3 Foot() => FootOf(footPart);
-        Face(Foot());
-        yield return HoldingHandSettled();
         // Before the toes and on the outer side, not over the foot: a scout's knee stands 0.25 m over the foot bone and
         // 0.1-0.3 m ahead of it, so the point over the foot is inside the leg, and their knee, hip or arm kept the Compass
         // 0.2-1.1 m off it (#382, four two-client rounds and every dummy run).
@@ -8862,7 +8955,6 @@ internal sealed partial class SelfTestRunner
                 $"it hung {Vector3.Dot(from, toA):+0.00;-0.00} m toward A, {Vector3.Dot(from, Vector3.Cross(Vector3.up, toA)):+0.00;-0.00} m across and {from.y:+0.00;-0.00} m over the foot, {(driver != null && driver.HeldBackBody == host ? "kept by the host's body" : "not kept by the host")}, {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place, the drawn hand {(driver != null && driver.ReachGap(left, out float handShort) ? handShort : -1f):0.00} m short; A's eye {headDrop:0.00} m stooped and {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the hand, the middles {FlatDistance(c.Center, host.Center):0.00} m apart, A {Social.SocialHands.OffFront(host, rig.Head.position):0} deg off their front; their left {Leg(BodypartType.Foot_L, BodypartType.Knee_L)}; their right {Leg(BodypartType.Foot_R, BodypartType.Knee_R)}"
             );
         }
-        // Down outside their outline first, then in to the drop point.
         float logged = 0f;
         void Trace()
         {
@@ -8871,45 +8963,120 @@ internal sealed partial class SelfTestRunner
             logged = Now + 0.1f;
             Plugin.Log.LogInfo("[mptest] foot-drop trace: " + DropStand());
         }
-        yield return Sampled(
-            ReachDown(
-                left,
-                () =>
-                    CapToReach(
-                        Drop()
-                            + (Out() + Side()) * MpFootClear
-                            + Vector3.up * MpFootClear
-                            - grip.World(rig, Script(left))
-                    ),
-                0.6f
-            ),
-            Trace
-        );
-        yield return Sampled(
-            ReachDown(left, () => CapToReach(Drop() - grip.World(rig, Script(left))), 0.6f),
-            Trace
-        );
-        yield return Sampled(Wait(0.4f), Trace);
-        // The item turns in the hand as the arm goes down, so its offset from the controller is read again there: from the
-        // carry's offset it hung free and still 0.15-0.22 m to the side of its drop point (rig runs at both scales).
-        if (held != null)
-            grip = HeldGrip.Of(rig, Script(left), held);
-        yield return Sampled(
-            ReachDown(left, () => CapToReach(Drop() - grip.World(rig, Script(left))), 0.4f),
-            Trace
-        );
-        yield return Sampled(Wait(0.3f), Trace);
-        float off = held != null ? Vector3.Distance(held.Center(), Drop()) : float.PositiveInfinity;
-        if (off > MpFootAim)
+        // Their knee still catches it at times, and they hop: up again and once more, as a player would.
+        for (int go = 1; ; go++)
         {
-            string stand = DropStand();
-            yield return StandUp(left);
-            SetupSkip(
-                F(
-                    $"the item hung {off:0.00} m from its drop point {MpFootDropHeight:0.00} m over the host's foot (limit {MpFootAim:0.00}), A's middle {FlatDistance(c.Center, Foot()):0.00} m from the foot; {stand}"
-                )
+            // The host stood off A, then once more by what their foot is off the wanted distance: closer than the bodies meet
+            // (0.75 m, as before) they pushed each other 0.84-1.26 m apart and the item had to come down between two bodies
+            // that touched (#382, four rounds and every dummy run).
+            for (int tries = 0; tries < 3; tries++)
+            {
+                var spot = c.Center + Flat(host.Center - c.Center) * at;
+                float ground = GroundY(spot);
+                if (float.IsNaN(ground) || float.IsNaN(overGround))
+                {
+                    SetupSkip("no ground under the spot in front of A for the host");
+                    yield break;
+                }
+                spot.y = ground + overGround;
+                yield return HostTo(spot, optional: false);
+                if (AskFailed)
+                    yield break;
+                float still = 0f;
+                yield return WaitFor(
+                    () =>
+                    {
+                        still =
+                            !host.warping && host.data.avarageVelocity.magnitude < 0.2f
+                                ? still + Time.unscaledDeltaTime
+                                : 0f;
+                        return still >= 0.5f;
+                    },
+                    4f
+                );
+                // The planted foot on the side of A's holding hand, so the item comes down past neither leg: the dummy can stand
+                // with a leg raised forward, that foot up to 1 m off the ground.
+                float lowest = Mathf.Min(
+                    FootOf(BodypartType.Foot_L).y,
+                    FootOf(BodypartType.Foot_R).y
+                );
+                float most = float.MinValue;
+                foreach (var t in new[] { BodypartType.Foot_L, BodypartType.Foot_R })
+                {
+                    var f = FootOf(t);
+                    float d = Vector3.Dot(f - host.Center, Side());
+                    if (f.y <= lowest + 0.15f && d > most)
+                    {
+                        most = d;
+                        footPart = t;
+                    }
+                }
+                float nearest = FlatDistance(c.Center, FootOf(footPart));
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[mptest] foot-drop stand {tries + 1}: the host put {at:0.00} m off, now {FlatDistance(c.Center, host.Center):0.00} m, their planted foot {nearest:0.00} m from A's middle"
+                    )
+                );
+                // A miss under 0.3 m stays: a squat still reaches, and the game's warp moves nothing within 0.2 m of its target
+                // (Character.cs:1954). The host never nearer than 1.05 m: put 0.88 m off to bring a far foot in, the dummy hopped
+                // against A and lifted the foot 0.6 m.
+                float apart = FlatDistance(c.Center, host.Center);
+                if (Mathf.Abs(nearest - MpFootAway) <= 0.3f && apart >= MpFootApart)
+                    break;
+                // Slid down the slope onto A (put 1.15 m off, 0.94 m apart when still), they hop as well: put as much farther off.
+                at = Mathf.Clamp(
+                    apart < MpFootApart ? at + MpFootHostAt - apart : at + MpFootAway - nearest,
+                    1.05f,
+                    1.5f
+                );
+            }
+            Face(Foot());
+            yield return HoldingHandSettled();
+            grip = HeldGrip.Of(rig, Script(left), held);
+            // Down outside their outline first, then in to the drop point.
+            yield return Sampled(
+                ReachDown(
+                    left,
+                    () =>
+                        CapToReach(
+                            Drop()
+                                + (Out() + Side()) * MpFootClear
+                                + Vector3.up * MpFootClear
+                                - grip.World(rig, Script(left))
+                        ),
+                    0.6f
+                ),
+                Trace
             );
-            yield break;
+            yield return Sampled(
+                ReachDown(left, () => CapToReach(Drop() - grip.World(rig, Script(left))), 0.6f),
+                Trace
+            );
+            yield return Sampled(Wait(0.4f), Trace);
+            // The item turns in the hand as the arm goes down, so its offset from the controller is read again there: from the
+            // carry's offset it hung free and still 0.15-0.22 m to the side of its drop point (rig runs at both scales).
+            if (held != null)
+                grip = HeldGrip.Of(rig, Script(left), held);
+            yield return Sampled(
+                ReachDown(left, () => CapToReach(Drop() - grip.World(rig, Script(left))), 0.4f),
+                Trace
+            );
+            yield return Sampled(Wait(0.3f), Trace);
+            float off =
+                held != null ? Vector3.Distance(held.Center(), Drop()) : float.PositiveInfinity;
+            if (off <= MpFootAim)
+                break;
+            string missed = F(
+                $"the item hung {off:0.00} m from its drop point {MpFootDropHeight:0.00} m over the host's foot (limit {MpFootAim:0.00}), A's middle {FlatDistance(c.Center, Foot()):0.00} m from the foot; {DropStand()}"
+            );
+            Plugin.Log.LogInfo(F($"[mptest] foot-drop go {go}: ") + missed);
+            yield return StandUp(left);
+            if (go == MpFootGoes || held == null || HeldItem() != held)
+            {
+                SetupSkip(missed);
+                yield break;
+            }
+            yield return CarryFoodBack(left);
         }
         var foot = Foot();
         var over = held != null ? held.Center() : foot;
@@ -8977,6 +9144,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m, level) from A's middle the foot under the drop should be: a squat reaches the drop point with the
     /// eye about 0.3 m ahead of the middle, and the bodies stay apart.</summary>
     const float MpFootAway = 1f;
+
+    /// <summary>The least (m, level) between the two middles for the drop: nearer, the dummy hops against A.</summary>
+    const float MpFootApart = 1f;
+
+    /// <summary>How many times A stands the host and reaches for their foot before the step skips.</summary>
+    const int MpFootGoes = 3;
 
     /// <summary>How high (m) over the foot the item is let go: low enough to land on it.</summary>
     const float MpFootDropHeight = 0.3f;
