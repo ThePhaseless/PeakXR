@@ -8103,6 +8103,9 @@ internal sealed partial class SelfTestRunner
         yield return FriendWearsPack();
         if (!stepOk || stepSkip != null)
             yield break;
+        // On open level ground first, as carry-pack and the feeds do: the step before it in the dummy block
+        // (vr.420-reach-out-ledge) leaves the host on a ledge 3.3 m over A, whose walk then stops at the wall 2 m short (#411).
+        yield return Guard(HostOnOpenGround("pack"), Now + 30f, _ => { });
         var host = Host();
         var visuals =
             host != null && host.refs.backpackHandler != null
