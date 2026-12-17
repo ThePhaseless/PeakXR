@@ -242,6 +242,10 @@ internal sealed partial class SelfTestRunner
         }
         yield return WaitFor(() => driver.ArmWeight >= 1f, ArmTrackedWait);
         HeadFrame(out var eye, out var forward, out var right);
+        // Only the mirrored step centres its grips: vr.501's one-handed forward reach turns the chest 20 degrees after
+        // the hand (BodyTurn) and leans it 8 cm aside for the rest of the step, so its single hand keeps the eye's frame.
+        armCentred = prefab == null;
+        armAside = Vector3.zero;
         bool live = filter != null && filter.Matches(id);
         bool gestures = Emotes.EmotesFeature.Gestures.Value;
         // Raised open hands can wave and a fist can play the thumbs-up (GestureEmotes), and a full-body emote
@@ -336,6 +340,7 @@ internal sealed partial class SelfTestRunner
                         LogArmGeom(id, label + ".L", l);
                     if (moveRight)
                         LogArmGeom(id, label + ".R", r);
+                    LogArmFrame(id, label, c, eye, forward);
                     var contactL = moveLeft
                         ? LogArmChain(id, label + ".L", c, driver, true)
                         : default;
@@ -509,6 +514,12 @@ internal sealed partial class SelfTestRunner
     bool armLeanHead;
     float armLean;
 
+    /// <summary>How far the current sweep's grips stand off the eye toward the shoulders' middle, tracking space:
+    /// <see cref="ShouldersAside"/> at the sweep's start when <see cref="armCentred"/>. Per sweep: the body can step
+    /// 2 cm aside as the lean of sides-lean comes back, and stays there for the poses after it.</summary>
+    Vector3 armAside;
+    bool armCentred;
+
     /// <summary>Both scripted hands eased from where they are onto their poses (left mirrored) and the head onto
     /// <paramref name="stoop"/> and <paramref name="lean"/> (forward, the view level, lowered by the bend's own drop),
     /// the elbows watched every frame (<see cref="TrackFlip"/>).</summary>
@@ -532,6 +543,8 @@ internal sealed partial class SelfTestRunner
             stoopFrom = VRInput.HeadPosition.y;
         var endOfFrame = new WaitForEndOfFrame();
         float swept = 0f;
+        if (armCentred)
+            armAside = ShouldersAside(c, eye, right);
         while (true)
         {
             float t = Mathf.SmoothStep(0f, 1f, swept / ArmPoseSweep);
@@ -552,8 +565,8 @@ internal sealed partial class SelfTestRunner
                 armLeanHead = false;
                 ReleaseHead();
             }
-            PoseGrip(at, forward, right, left, true, out var lp, out var lr);
-            PoseGrip(at, forward, right, rightPose, false, out var rp, out var rr);
+            PoseGrip(at + armAside, forward, right, left, true, out var lp, out var lr);
+            PoseGrip(at + armAside, forward, right, rightPose, false, out var rp, out var rr);
             scriptLeft.Position = Vector3.Lerp(fromL.Position, lp, t);
             scriptLeft.Rotation = Quaternion.Slerp(fromL.Rotation, lr, t);
             scriptRight.Position = Vector3.Lerp(fromR.Position, rp, t);
@@ -567,8 +580,60 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>A pose's grip in tracking space for one hand: the left hand mirrors the right across the head's
-    /// middle, the roll turning the other way (as vr.08's wrist rolls).</summary>
+    /// <summary>The shoulders' middle off <paramref name="eye"/> along <paramref name="right"/>, tracking space. The eye
+    /// stands 1-2.5 cm right of the shoulders in vr.500 (and moves 2 cm in some launches as sides-lean's lean comes
+    /// back), so poses mirrored about the eye put the left hand nearer the spine: behind the back it bent its wrist
+    /// 8-10 degrees over the best swivel against 3-5 on the right, at a limit of 10 (#199). Zero without a rig or
+    /// shoulders.</summary>
+    static Vector3 ShouldersAside(Character c, Vector3 eye, Vector3 right)
+    {
+        var parts = c.refs.ragdoll.partDict;
+        var rig = VRRig.Instance;
+        if (
+            rig == null
+            || !parts.TryGetValue(BodypartType.Arm_L, out var armL)
+            || !parts.TryGetValue(BodypartType.Arm_R, out var armR)
+        )
+            return Vector3.zero;
+        var between = rig.Origin.InverseTransformPoint(
+            0.5f * (armL.transform.position + armR.transform.position)
+        );
+        return right * Vector3.Dot(between - eye, right);
+    }
+
+    /// <summary>arm-frame: the scripted eye in the body frame from the shoulders' middle (as arm-geom), the body's
+    /// facing off the poses' forward, the sweep's shift (<see cref="armAside"/>) and what is left of the offset after it,
+    /// so a pose read off a body that stands to one side of the head or turned from it shows why.</summary>
+    void LogArmFrame(string id, string label, Character c, Vector3 eye, Vector3 forward)
+    {
+        var parts = c.refs.ragdoll.partDict;
+        var rig = VRRig.Instance;
+        if (
+            rig == null
+            || !parts.TryGetValue(BodypartType.Arm_L, out var armL)
+            || !parts.TryGetValue(BodypartType.Arm_R, out var armR)
+        )
+            return;
+        var frame = TickFacing(c);
+        var between = 0.5f * (armL.transform.position + armR.transform.position);
+        var eyeBody = Quaternion.Inverse(frame) * (rig.Origin.TransformPoint(eye) - between);
+        float yaw = Vector3.SignedAngle(
+            Flat(frame * Vector3.forward),
+            Flat(rig.Origin.TransformDirection(forward)),
+            Vector3.up
+        );
+        var right = Vector3.Cross(Vector3.up, forward);
+        float off = Vector3.Dot(rig.Origin.InverseTransformPoint(between) - eye - armAside, right);
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] arm-frame {id} {label} eye {eyeBody:F3} (body frame, m) poses' forward {yaw:+0.0;-0.0} deg off the body's, grips shifted {Vector3.Dot(armAside, right):+0.000;-0.000} m right of the eye, shoulders' middle {off:+0.000;-0.000} m right of the grips' (tracking)"
+            )
+        );
+    }
+
+    /// <summary>A pose's grip in tracking space for one hand: the left hand mirrors the right across
+    /// <paramref name="eye"/> (in vr.500 shifted onto the shoulders' middle, <see cref="ShouldersAside"/>), the roll
+    /// turning the other way (as vr.08's wrist rolls).</summary>
     static void PoseGrip(
         Vector3 eye,
         Vector3 forward,
