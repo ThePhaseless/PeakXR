@@ -519,9 +519,13 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (if any(after($y)[]; .name == "SendFeedDataRPC" and .on == $x.item)
        then "FAIL feed-refuse: B got a feed RPC for the refused \($x.item)"
        else "PASS feed-refuse: B got no feed RPC for the refused \($x.item)" end),
-      # #112 asks for the dwell refusal with the item itself in the zone; one with the body of B keeping it off proves less.
-      (if ($x.note // "") | test("dwell CantUse with the host.s body keeping the item off")
-       then "UNTESTED feed-refuse: the dwell refused only with the body of B keeping the item off: \($x.note)"
+      # The two cases of #112 each pass with their own cue (decision "112 A"): the item itself at the mouth of B, refused
+      # by the mouth dwell, or the head and shoulders of B holding it off, refused by the dwell or the near band. The
+      # step of A fails on silence; this line says which case the round played.
+      (if ($x.note // "") | test("case held off: ")
+       then "PASS feed-refuse case: the body of B held the item off and A got the refusal (\($x.note | capture("case held off: (?<r>[a-z ]+) CantUse").r))"
+       elif ($x.note // "") | test("case at the mouth: ")
+       then "PASS feed-refuse case: the item rested at the mouth of B and the mouth dwell refused it"
        else empty end)
     elif $x.name == "feed-dagger-dwell" then
       # Nothing else in this window feeds (after vr.593 and the pack-off), and A drops the dagger before its checkpoint,
