@@ -217,7 +217,8 @@ internal sealed class SocialHands : IGripExtension
 
         // A worn pack sits behind the back, often farther than the reach from any body part (MP run 7: a grip on the
         // host's pack fell through to the head's interact), so packs are found on their own, measured to the pack as
-        // drawn (#411). The body's own grip goes first only where it does something and the hand is nearer a bone.
+        // drawn (#411). The body goes first where it answers the grip and the hand is nearer a bone, and rock under a
+        // climbing hand.
         var pack = NearestPack(c, pos, WornPackPick.Margin(reach), out var wearer);
         var other = NearestBody(c, pos, reach, out var part);
         var bodyKind = SocialKind.None;
@@ -226,8 +227,9 @@ internal sealed class SocialHands : IGripExtension
             bodyKind = BodyKind(c, pos, other, part, out bodyRefusal);
         if (
             pack != null
+            && !RockFirst(c, pos)
             && !WornPackPick.BodyFirst(
-                bodyKind != SocialKind.None,
+                WornPackPick.BodyAnswers(bodyKind, bodyRefusal),
                 other != null ? Vector3.Distance(pos, part.transform.position) : float.MaxValue,
                 Vector3.Distance(pos, PackMiddle(pack))
             )
@@ -261,6 +263,20 @@ internal sealed class SocialHands : IGripExtension
         if (kind is SocialKind.Interact or SocialKind.Carry)
             target = other.refs.interactible;
         return kind != SocialKind.None || refusal != DenyReason.None;
+    }
+
+    /// <summary>A climbing hand on rock grips the wall, not a friend's pack beside it, as it would not their body
+    /// (<see cref="SocialIntent.Body"/>, HandOnWall): the pack's pick wraps the whole pack and the reach past it.</summary>
+    private static bool RockFirst(Character c, Vector3 pos)
+    {
+        var cd = c.data;
+        return (cd.isClimbing || cd.isRopeClimbing || cd.isVineClimbing)
+            && Physics.CheckSphere(
+                pos,
+                InteractConfig.Instance.ClimbRadius,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            );
     }
 
     /// <summary>What a grip at <paramref name="pos"/> on <paramref name="other"/>'s <paramref name="part"/> does
@@ -595,7 +611,7 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>The box of <paramref name="pack"/>'s meshes (its <c>view</c>, BackpackOnBackVisuals.cs:21) in the pack's
     /// frame, cached. The items in its pockets are not under it (Item.PutInBackpackRPC only follows a slot,
-    /// Item.cs:1306-1317). With no mesh it is the pivot alone.</summary>
+    /// Item.cs:1306-1317). With no mesh shown it is the pivot alone, not cached.</summary>
     private static void DrawnBox(BackpackOnBackVisuals pack, out Vector3 min, out Vector3 max)
     {
         int key = (int)pack.backpackType;
@@ -605,14 +621,18 @@ internal sealed class SocialHands : IGripExtension
             max = box.Max;
             return;
         }
-        // The inactive meshes too: the view is hidden while its wearer draws the pack (CharacterBackpackHandler :68-77).
+        // The meshes shown (not inactive parts, whatever they draw); a hidden view (drawn in hand, CharacterBackpackHandler
+        // :68-77) has none, and is measured by its pivot until it shows.
         if (
             pack.view == null
-            || !ItemHoldInfo.LocalBounds(pack.transform, pack.view, true, out min, out max)
+            || !ItemHoldInfo.LocalBounds(pack.transform, pack.view, false, out min, out max)
         )
+        {
             min = max = Vector3.zero;
+            return;
+        }
         drawnBoxes[key] = (min, max);
-        Plugin.Log.LogDebug(
+        Plugin.Log.LogInfo(
             $"[social] worn {pack.backpackType} drawn box {min}..{max} from its pivot"
         );
     }

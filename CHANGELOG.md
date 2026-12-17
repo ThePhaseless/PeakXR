@@ -66,7 +66,7 @@ Climbing, items and the world:
 - Taking the jetpack off your back no longer throws you. It knocked you a little every time, and up to 2.5 m at a low frame rate. (#317)
 - The hand that carries a backpack while your other hand is full stays on its strap. (#317)
 - With two packs lying together, your hand takes the one it is on. (#353)
-- A grip or a pointed hand on the middle of a friend's backpack opens it. Only the bottom of the pack used to answer. (#411)
+- A grip on the middle of a friend's backpack opens it. Only a grip near the bottom of the pack used to. (#411)
 - You can pick up an item lying at a friend's feet or beside their arm. The grip used to answer "Nobody needs help".
 - You can light your own worn rocket pack whatever your height, and walking in the room no longer steers the burn. (#352, #300)
 - You can pull a thorn out of your own arm without your chest turning away from the hand. (#350)

@@ -79,9 +79,27 @@ public class WornPackPickTests
     // A friend whose body grip does nothing (awake, on their feet): the pack, however near the bone.
     [InlineData(false, 0.05f, 0.3f, false)]
     public void ABodyActionNearerThanThePacksMiddle_GoesFirst(
-        bool bodyActs,
+        bool bodyAnswers,
         float toBody,
         float toMiddle,
         bool bodyFirst
-    ) => Assert.Equal(bodyFirst, WornPackPick.BodyFirst(bodyActs, toBody, toMiddle));
+    ) => Assert.Equal(bodyFirst, WornPackPick.BodyFirst(bodyAnswers, toBody, toMiddle));
+
+    [Theory]
+    // The grip lifts, carries, pulls up or bites: the body answers.
+    [InlineData(SocialKind.Carry, DenyReason.None, true)]
+    [InlineData(SocialKind.Reach, DenyReason.None, true)]
+    // A friend in trouble the grip cannot help yet says why (hands full, climbing, carried by another): the body
+    // answers, as its cue tells the player what to do.
+    [InlineData(SocialKind.None, DenyReason.HandsFull, true)]
+    [InlineData(SocialKind.None, DenyReason.NotWhileClimbing, true)]
+    [InlineData(SocialKind.None, DenyReason.Occupied, true)]
+    // A friend who needs nothing, or a grip the game ignores: the pack.
+    [InlineData(SocialKind.None, DenyReason.NotInTrouble, false)]
+    [InlineData(SocialKind.None, DenyReason.None, false)]
+    public void TheBodyAnswers_WhenItsGripActsOrSaysWhyAFriendInTroubleCannotBeHelped(
+        SocialKind kind,
+        DenyReason refusal,
+        bool answers
+    ) => Assert.Equal(answers, WornPackPick.BodyAnswers(kind, refusal));
 }

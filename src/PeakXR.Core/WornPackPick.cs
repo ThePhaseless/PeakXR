@@ -40,10 +40,16 @@ public static class WornPackPick
         Vector3 wearerLook
     ) => gap < margin && Vector3.Dot(point - wearerCentre, wearerLook) < 0f;
 
-    /// <summary>A grip on the wearer's body that does something (put down a friend you carry, pull one up, bite)
-    /// goes before their pack where the hand is nearer one of their bones (<paramref name="toBody"/>) than the pack's
-    /// middle (<paramref name="toMiddle"/>): the pack's box wraps the back and shoulders, and taking every grip there
-    /// would hide those actions.</summary>
-    public static bool BodyFirst(bool bodyActs, float toBody, float toMiddle) =>
-        bodyActs && toBody < toMiddle;
+    /// <summary>The body answers a grip (<see cref="SocialIntent.Body"/>): it acts, or it says why a friend in
+    /// trouble cannot be helped yet (hands full, climbing, carried by another), a cue the pack's hold would hide. A
+    /// friend who needs nothing (NotInTrouble) leaves the grip to the pack.</summary>
+    public static bool BodyAnswers(SocialKind kind, DenyReason refusal) =>
+        kind != SocialKind.None || refusal is not (DenyReason.None or DenyReason.NotInTrouble);
+
+    /// <summary>A grip the wearer's body answers (<see cref="BodyAnswers"/>: put down a friend you carry, pull one
+    /// up, bite, or a refusal that says why not) goes before their pack where the hand is nearer one of their bones
+    /// (<paramref name="toBody"/>) than the pack's middle (<paramref name="toMiddle"/>): the pack's box wraps the back
+    /// and shoulders, and taking every grip there would hide those answers.</summary>
+    public static bool BodyFirst(bool bodyAnswers, float toBody, float toMiddle) =>
+        bodyAnswers && toBody < toMiddle;
 }

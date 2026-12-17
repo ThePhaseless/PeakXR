@@ -7832,7 +7832,7 @@ internal sealed partial class SelfTestRunner
             float toPivot = Vector3.Distance(hand, visuals.transform.position);
             float oldRadius = SocialConfig.Instance.Reach * Mathf.Sqrt(1.6f);
             string handNote = F(
-                $"the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00})"
+                $"the hand {gap:0.00} m off the drawn pack (margin {SocialHands.PackMargin:0.00}), {toPivot:0.00} m from its pivot (old radius {oldRadius:0.00}), the drawn middle {Vector3.Distance(Middle(), visuals.transform.position):0.00} m from the pivot"
             );
             if (gap >= SocialHands.PackMargin || toPivot < oldRadius)
             {
