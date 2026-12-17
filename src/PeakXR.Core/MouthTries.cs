@@ -177,9 +177,10 @@ public sealed class MouthTries
     }
 
     /// <summary>How far before the mouth's spot (m, level toward the feeder) <see cref="FromAbove"/> brings an item's place
-    /// down: a Compass lying level toward them clears the head's ball by a few centimetres. At 0.3 m it came down onto the
-    /// ball and lodged there, held 0.48 m off through all three tries (rig runs).</summary>
-    public const float AboveOut = 0.45f;
+    /// down: the head's ball reaches 0.38 m out at its middle's height, and a Compass lying level toward them reaches about
+    /// 0.1 m past its place. At 0.3 and 0.45 m it came down onto the ball and lodged there, held 0.48-0.52 m off through
+    /// all three tries (rig runs).</summary>
+    public const float AboveOut = 0.52f;
 
     /// <summary>How far over a try's height (m) an item's place may be and still go straight in: a hand at its reach left
     /// the place 0.07 m over it, and the item never went in (rig runs).</summary>

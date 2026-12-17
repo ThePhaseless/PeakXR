@@ -6223,6 +6223,9 @@ internal sealed partial class SelfTestRunner
         float silentKept = 0f;
         float silentMost = 0f;
         float ownSlot = 0f;
+        float dwellSeen = 0f;
+        // A try met silence: a fail, whatever an earlier try was told (#112, "112 A").
+        string silence = null;
         var tries = new MouthTries();
         bool wasBack = false;
         float end = Now + 15f;
@@ -6291,6 +6294,7 @@ internal sealed partial class SelfTestRunner
             if (dwellMark < 0f && social.FeedRefusals(HandOverRefusal.Dwell) > dwellBefore)
             {
                 dwellMark = Mathf.Max(prevMark, nearAt + 0.2f);
+                dwellSeen = Now;
                 dwellGap = gapNow;
                 dwellPlace = placeNow;
                 dwellKept = keptNow;
@@ -6348,7 +6352,7 @@ internal sealed partial class SelfTestRunner
                 var toEye = Flat(rig.Head.position - mouth);
                 Plugin.Log.LogInfo(
                     F(
-                        $"[mptest] feed-refuse hold: try {tries.Try}{(tries.Back ? " back" : "")}, item {gapNow:0.00} m, place {placeNow:0.00} m off the mouth (ahead {Vector3.Dot(placeWorld - mouth, toEye):0.00}, up {placeWorld.y - mouth.y:+0.00;-0.00}), aim ahead {Vector3.Dot(aim - mouth, toEye):0.00} up {aim.y - mouth.y:+0.00;-0.00}, hand {Vector3.Distance(Script(left).Position, VRInput.HeadPosition):0.00} m from the eye (ahead {Vector3.Dot(rig.Origin.TransformPoint(Script(left).Position) - rig.Head.position, -toEye):0.00}, up {rig.Origin.TransformPoint(Script(left).Position).y - rig.Head.position.y:+0.00;-0.00}), item off the hand ahead {Vector3.Dot(grip.World(rig, Script(left)), -toEye):0.00} up {grip.World(rig, Script(left)).y:+0.00;-0.00}, kept {keptNow}, state {social.FeedState}"
+                        $"[mptest] feed-refuse hold: try {tries.Try}{(tries.Back ? " back" : "")}, item {gapNow:0.00} m, place {placeNow:0.00} m off the mouth (ahead {Vector3.Dot(placeWorld - mouth, toEye):0.00}, up {placeWorld.y - mouth.y:+0.00;-0.00}; the item ahead {Vector3.Dot(item.Center() - mouth, toEye):0.00}, up {item.Center().y - mouth.y:+0.00;-0.00}), aim ahead {Vector3.Dot(aim - mouth, toEye):0.00} up {aim.y - mouth.y:+0.00;-0.00}, hand {Vector3.Distance(Script(left).Position, VRInput.HeadPosition):0.00} m from the eye (ahead {Vector3.Dot(rig.Origin.TransformPoint(Script(left).Position) - rig.Head.position, -toEye):0.00}, up {rig.Origin.TransformPoint(Script(left).Position).y - rig.Head.position.y:+0.00;-0.00}), item off the hand ahead {Vector3.Dot(grip.World(rig, Script(left)), -toEye):0.00} up {grip.World(rig, Script(left)).y:+0.00;-0.00}, kept {keptNow}, state {social.FeedState}"
                     )
                 );
             }
@@ -6385,10 +6389,25 @@ internal sealed partial class SelfTestRunner
             // Any refusal ends its approach above, so an item at rest in the zone this long met none: a buzz from an
             // earlier approach, with the body keeping the item off, must not stand for it (#112).
             else if (!tries.Back && tries.Rested >= MpSilentRest)
+            {
+                silence =
+                    "silence (case at the mouth): the item rested in the zone with no refusal from the mouth dwell: ";
                 break;
+            }
+            // The dwell refused and no buzz came with it.
+            else if (dwellMark >= 0f && Now - dwellSeen > 0.5f)
+            {
+                silence = "the mouth dwell refused the item but no CantUse buzz came: ";
+                break;
+            }
             // Held off this long with nothing said: the player is left with nothing (#112).
             if (silentKept >= MpSilentRest)
+            {
+                silence = F(
+                    $"silence (case held off): the host's body held the item off {silentKept:0.0} s with no refusal from the near band or the mouth dwell: "
+                );
                 break;
+            }
             prevMark = CueMark();
             yield return null;
         }
@@ -6400,21 +6419,19 @@ internal sealed partial class SelfTestRunner
             $"refusals in the hold: near {social.FeedRefusals(HandOverRefusal.Near) - nearBefore}, dwell {social.FeedRefusals(HandOverRefusal.Dwell) - dwellStart}; last hand-over state {social.FeedState}"
         );
         // Either case passes with its own cue (decision 2026-12-17, "112 A"); silence fails by name, whichever case.
-        if (!mouthCue && heldOffRule == null)
+        if (silence != null || (!mouthCue && heldOffRule == null))
         {
             Fail(
                 (
-                    silentMost >= MpSilentRest
-                        ? F(
-                            $"silence (case held off): the host's body held the item off {silentMost:0.0} s with no refusal from the near band or the mouth dwell: "
-                        )
-                    : tries.Rested >= MpSilentRest
-                        ? "silence (case at the mouth): the item rested in the zone with no refusal from the mouth dwell: "
-                    : dwellMark >= 0f
-                        ? "the mouth dwell refused the item but no CantUse buzz came: "
-                    : "no refusal from the near band or the mouth dwell while the item was offered: "
+                    silence
+                    ?? "no refusal from the near band or the mouth dwell while the item was offered: "
                 )
                     + held
+                    + (
+                        heldOffRule != null
+                            ? F($"; an earlier try was held off and the {heldOffRule} said so")
+                            : ""
+                    )
                     + "; "
                     + counts
             );
