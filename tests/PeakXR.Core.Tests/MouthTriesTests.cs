@@ -278,8 +278,8 @@ public class MouthTriesTests
     [Fact]
     public void FromAbove_FarOutItGoesStraightDown()
     {
-        var to = MouthTries.FromAbove(default, Eye, new(0f, 0.3f, 0.6f), -0.12f);
-        Assert.Equal(0.6f, to.Z, 3);
+        var to = MouthTries.FromAbove(default, Eye, new(0f, 0.3f, 0.8f), -0.12f);
+        Assert.Equal(0.8f, to.Z, 3);
         Assert.Equal(-0.12f, to.Y, 3);
     }
 
@@ -301,8 +301,8 @@ public class MouthTriesTests
     [Fact]
     public void FromAbove_GoesDownNoNearerThanItsSpot()
     {
-        var to = MouthTries.FromAbove(default, Eye, new(0f, 0.3f, 0.2f), -0.05f, 0.7f);
-        Assert.Equal(0.7f, to.Z, 3);
+        var to = MouthTries.FromAbove(default, Eye, new(0f, 0.3f, 0.2f), -0.05f, 0.9f);
+        Assert.Equal(0.9f, to.Z, 3);
         Assert.Equal(-0.05f, to.Y, 3);
     }
 }
