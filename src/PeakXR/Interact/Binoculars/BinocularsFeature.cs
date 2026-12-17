@@ -23,6 +23,7 @@ public sealed class BinocularsFeature : Feature
         BinocularLens.ItemOf = GameMember.Field<ItemActionBase, Item>("item");
         BinocularLens.CamOverride = GameMember.Field<MainCamera, CameraOverride>("camOverride");
         Patch(typeof(BinocularsPatches.Toggle));
+        Patch(typeof(BinocularsPatches.SunLook));
         VRSession.Started -= BinocularLens.OnVRStarted;
         VRSession.Started += BinocularLens.OnVRStarted;
         VRSession.Stopped -= BinocularLens.OnVRStopped;

@@ -623,6 +623,7 @@ internal sealed partial class SelfTestRunner
             if (Singleton<MapHandler>.Instance.GetCurrentSegment() != segment)
                 yield return Run("08-mesa-" + segment, 120f, Jump(segment, "08-mesa-" + segment));
             yield return TornadoIfHere();
+            yield return AstronomyIfMesa();
             if (!tornadoPending)
                 yield break;
         }

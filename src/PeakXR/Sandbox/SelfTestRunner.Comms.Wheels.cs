@@ -20,7 +20,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.126-wheel-climbing-refused", 40f, WheelClimbingStep());
         yield return HandStep("vr.127-thumbs-up", 30f, ThumbsUpStep());
         yield return HandStep("vr.443-thumbs-up-no-interact", 20f, ThumbsUpNoInteractStep());
-        yield return HandStep("vr.447-thumbs-up-cooldown", 20f, ThumbsUpCooldownStep());
+        yield return HandStep("vr.447-thumbs-up-cooldown", 30f, ThumbsUpCooldownStep());
         yield return HandStep("vr.446-posed-tap-picks-up", 20f, PosedTapStep());
     }
 
@@ -292,6 +292,8 @@ internal sealed partial class SelfTestRunner
     /// and its fist pressed the head-aimed interact at GripAt + 1.2 s. One thumbs-up plays, the hand opens, a second
     /// one is made at once and held past the 1.2 s cap: it must not play, the grip's interact
     /// (PhysicalInteraction.GripInteractActive) must never press, and the hand gets one TooSoon buzz (no ring).
+    /// Then a fresh thumbs-up and, inside its cooldown, a wave with the other hand: the wave plays nothing and that
+    /// hand gets the TooSoon buzz, never silence (#403 F20).
     /// </summary>
     IEnumerator ThumbsUpCooldownStep()
     {
@@ -347,9 +349,66 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         yield return ExpectBuzz(hand, DenyReason.TooSoon, mark, 0f);
+        if (!stepOk)
+            yield break;
+        note += "; " + cueNote;
+        yield return WaveInCooldown(hand);
         if (stepOk)
-            Note(note + "; " + cueNote);
+            Note(note + "; " + stepNote);
         yield return Wait(0.3f);
+    }
+
+    /// <summary>vr.447's wave leg: past the cooldown a thumbs-up on <paramref name="thumb"/> plays, and at once the
+    /// other hand is raised and waved (as vr.115) while the cooldown still runs. Sets <c>stepNote</c>.</summary>
+    IEnumerator WaveInCooldown(bool thumb)
+    {
+        yield return Wait(2.2f);
+        HeadFrame(out var head, out var forward, out var right);
+        int before = GestureEmotes.PlayCount;
+        Fist(thumb, forward);
+        yield return Until(
+            () => GestureEmotes.PlayCount != before,
+            2.5f,
+            "the thumbs-up before the wave did not play"
+        );
+        float playedAt = Now;
+        Script(thumb).Grip = 0f;
+        Script(thumb).StickTouch = true;
+        if (!stepOk)
+            yield break;
+        int played = GestureEmotes.PlayCount;
+        bool wave = !thumb;
+        ref var s = ref Script(wave);
+        s.Grip = 0f;
+        s.TriggerTouch = false;
+        var centre = head + (wave ? -right : right) * 0.3f + forward * 0.2f + Vector3.up * 0.05f;
+        yield return MoveTrack(wave, centre, 0.3f);
+        // The thumbs-up hand just buzzed TooSoon in the leg before: a fresh gate and mark.
+        Affordance.ResetGate();
+        float mark = CueMark();
+        bool buzzed = false;
+        // 1.5 Hz, 10 cm each way: three swings in about 0.6 s, well inside the 2 s cooldown.
+        for (
+            float t = 0f;
+            t < 1.4f && !buzzed && GestureEmotes.PlayCount == played;
+            t += Time.unscaledDeltaTime
+        )
+        {
+            Script(wave).Position = centre + right * (0.1f * Mathf.Sin(2f * Mathf.PI * 1.5f * t));
+            yield return null;
+            buzzed = CueLog.Capture.Buzzed(wave, DenyReason.TooSoon, mark, out _);
+        }
+        var note = F(
+            $"wave {Now - playedAt:0.00} s after the thumbs-up: played {GestureEmotes.PlayCount != played} ('{GestureEmotes.LastPlayed}')"
+        );
+        if (GestureEmotes.PlayCount != played)
+        {
+            Fail("could not set up: the wave came after the emote cooldown and played: " + note);
+            yield break;
+        }
+        yield return ExpectBuzz(wave, DenyReason.TooSoon, mark, 0f);
+        if (stepOk)
+            stepNote = note + ", " + cueNote;
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using HarmonyLib;
@@ -22,7 +23,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator EmotePlaySteps()
     {
         yield return Restoring("vr.582-emote-arms", 90f, EmotePlayArmsStep());
-        yield return Restoring("vr.583-backflip-fade", 30f, EmotePlayFadeStep());
+        yield return Restoring("vr.583-backflip-fade", 45f, EmotePlayFadeStep());
     }
 
     const string EmotePlayDead = "A_Scout_Emote_PlayDead";
@@ -124,7 +125,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.583: with <c>Emotes.FadeDuringBackflip</c> on, the backflip picked on the wheel holds
     /// <see cref="VRFade.Target"/> at black within 0.3 s and lets go by 2.2 s; with it off, the emote never holds the
     /// fade (<see cref="EmoteState.Fading"/>) and the view stays clear up to the launch. The launch itself takes
-    /// comfort.events' Launch treatment, which may fade, so the off leg's peak after it is only noted.</summary>
+    /// comfort.events' Launch treatment, which may fade, so the off leg's peak after it is only noted. Last, with it on
+    /// again, the backflip picked 0.6 s into another emote: the game plays it with no flip (CharacterAnimations.cs:425,
+    /// <c>!emoting</c>), so the emote must not hold the fade either (#403 F19).</summary>
     IEnumerator EmotePlayFadeStep()
     {
         var c = Character.localCharacter;
@@ -204,8 +207,14 @@ internal sealed partial class SelfTestRunner
                 after = Mathf.Max(after, target);
             yield return null;
         }
+
+        EmotesFeature.FadeBackflip.Value = true;
+        var mid = new EmotePlayMid();
+        yield return EmotePlayMidLeg(hand, mid);
+        if (!stepOk)
+            yield break;
         var note = F(
-            $"{on}; off: {(startClear ? $"on the body and clear after {settled:0.0} s" : $"view not back on the body and clear in 6 s (fade {VRFade.Target:0.00}, detached {RigDriver.EventDetach})")}, the emote's own fade {(emoteFaded ? "held" : "never held")}, peak {before:0.00} before the launch, {after:0.00} after it (all fade owners)"
+            $"{on}; off: {(startClear ? $"on the body and clear after {settled:0.0} s" : $"view not back on the body and clear in 6 s (fade {VRFade.Target:0.00}, detached {RigDriver.EventDetach})")}, the emote's own fade {(emoteFaded ? "held" : "never held")}, peak {before:0.00} before the launch, {after:0.00} after it (all fade owners); {mid.Note()}"
         );
         if (black < 0f || black > 0.3f)
             Fail("the backflip did not fade to black within 0.3 s with the setting on: " + note);
@@ -224,8 +233,109 @@ internal sealed partial class SelfTestRunner
                 "the view darkened before the launch with the setting off (not the emote's own hold): "
                     + note
             );
+        else if (mid.Other == null || !mid.Emoting)
+            Fail("could not set up: no other emote played before the mid-emote backflip: " + note);
+        else if (!mid.Reached)
+            Fail("could not set up: the mid-emote backflip never reached the game: " + note);
+        else if (mid.Flipped)
+            Fail(
+                "could not set up: the mid-emote backflip flipped, so no emote window held it: "
+                    + note
+            );
+        else if (mid.Faded)
+            Fail(
+                "a backflip picked inside another emote's window held the fade with no flip: "
+                    + note
+            );
         else
             stepNote = note;
+    }
+
+    /// <summary>What vr.583's mid-emote leg saw.</summary>
+    sealed class EmotePlayMid
+    {
+        /// <summary>The emote played first, straight through the game's call, or null when the wheel has none.</summary>
+        public string Other;
+
+        /// <summary>The game counted it as emoting when the hand let go of the backflip.</summary>
+        public bool Emoting;
+
+        /// <summary><c>sinceEmoteStart</c> then, and once the pick was done: lower after means the backflip's RPC ran
+        /// (CharacterAnimations.cs:431).</summary>
+        public float SinceBefore = -1f;
+        public float SinceAfter = -1f;
+        public bool Faded;
+        public bool Airborne;
+
+        /// <summary>The game started its BackflipRoutine for the pick (<see cref="SelfTestBackflipProbe"/>). Leaving
+        /// the ground is no sign of it: the backflip animation alone lifts the body about a metre with no flip.</summary>
+        public bool Flipped;
+        public float Peak;
+
+        public bool Reached => SinceBefore >= 0f && SinceAfter >= 0f && SinceAfter < SinceBefore;
+
+        public string Note() =>
+            FormattableString.Invariant(
+                $"mid-emote: '{Other ?? "none"}' first, emoting at the release {Emoting}, sinceEmoteStart {SinceBefore:0.00} -> {SinceAfter:0.00} s, the game's flip {(Flipped ? "ran" : "never ran")}, left the ground {Airborne}, the emote's own fade {(Faded ? "held" : "never held")}, peak {Peak:0.00} (all fade owners)"
+            );
+    }
+
+    /// <summary>vr.583's last leg: another wheel emote played through the game's own call, 0.6 s later the backflip
+    /// picked on the wheel, then 1.5 s watched.</summary>
+    IEnumerator EmotePlayMidLeg(bool hand, EmotePlayMid mid)
+    {
+        var c = Character.localCharacter;
+        var emoting = EmotesFeature.PlayEmote.Emoting;
+        var since = GameMember.Field<CharacterAnimations, float>("sinceEmoteStart");
+        var play = GameMember.Delegate<Action<CharacterAnimations, string>>(
+            typeof(CharacterAnimations),
+            "PlayEmote",
+            new[] { typeof(string) }
+        );
+        mid.Other = EmotePlayOther();
+        IEnumerator First()
+        {
+            if (mid.Other == null)
+                yield break;
+            play(c.refs.animations, mid.Other);
+            yield return WaitFor(() => emoting(c.refs.animations), 1f);
+            // Well inside the game's 2 s window, and long enough that the backflip's restart shows.
+            yield return Wait(0.6f);
+            mid.Emoting = emoting(c.refs.animations);
+            mid.SinceBefore = since(c.refs.animations);
+        }
+        int flips = SelfTestBackflipProbe.Count;
+        yield return EmotePlayPick(hand, EmotesFeature.PlayEmote.BackFlip, First);
+        if (!stepOk)
+            yield break;
+        mid.SinceAfter = since(c.refs.animations);
+        var state = c.GetComponent<EmoteState>();
+        while (Now - emotePlayStart < 1.5f)
+        {
+            mid.Faded |= state != null && state.Fading;
+            mid.Airborne |= c.data.sinceGrounded > 0.2f;
+            mid.Peak = Mathf.Max(mid.Peak, VRFade.Target);
+            yield return null;
+        }
+        mid.Flipped = SelfTestBackflipProbe.Count != flips;
+    }
+
+    /// <summary>The first wheel emote that is neither Play Dead nor the backflip, or null.</summary>
+    static string EmotePlayOther()
+    {
+        var gui = GUIManager.instance;
+        var wheel =
+            gui != null && gui.emoteWheel != null
+                ? gui.emoteWheel.GetComponentInChildren<EmoteWheel>(true)
+                : null;
+        if (wheel == null)
+            return null;
+        foreach (var d in wheel.data)
+        {
+            if (d != null && d.anim != EmotePlayDead && d.anim != EmotesFeature.PlayEmote.BackFlip)
+                return d.anim;
+        }
+        return null;
     }
 
     /// <summary>Turns the gesture emotes off for the step (a raised hand can wave, a fist thumbs-up, which would
@@ -368,8 +478,9 @@ internal sealed partial class SelfTestRunner
     /// first emote on the page shown that is neither Play Dead nor the backflip) by moving the hand across it, and lets
     /// go. Sets <see cref="emotePlayData"/> and <see cref="emotePlayStart"/>, and brings the hand back to where it was.
     /// A wrong hover is taken back to the centre before the release: Play Dead would fall for 3 s.
+    /// <paramref name="beforeRelease"/> runs with the slice hovered, just before the hand lets go.
     /// </summary>
-    IEnumerator EmotePlayPick(bool hand, string anim)
+    IEnumerator EmotePlayPick(bool hand, string anim, Func<IEnumerator> beforeRelease = null)
     {
         emotePlayData = null;
         var c = Character.localCharacter;
@@ -436,6 +547,8 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        if (beforeRelease != null)
+            yield return beforeRelease();
         Script(hand).Secondary = false;
         yield return Until(
             () => !gui.emoteWheel.activeInHierarchy,

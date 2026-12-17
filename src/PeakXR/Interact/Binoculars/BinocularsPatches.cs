@@ -34,4 +34,20 @@ internal static class BinocularsPatches
                 BinocularLens.End(__instance);
         }
     }
+
+    /// <summary>
+    /// Action_ShowBinocularOverlay.TestLookAtSun (Action_ShowBinocularOverlay.cs:40-55, private; Update calls it while
+    /// raised and not a prop, :15-21): grants the Astronomy badge when <c>MainCamera</c>'s forward is within 10 degrees
+    /// of the Mesa's sun (:47). In VR that camera is the headset, which need not look where the hand-held binoculars
+    /// point, so the badge came from the head. In VR the prefix skips it, and <see cref="BinocularLens"/> runs the same
+    /// test along the lens (#401 F27).
+    /// </summary>
+    [HarmonyPatch]
+    internal static class SunLook
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(Action_ShowBinocularOverlay), "TestLookAtSun");
+
+        private static bool Prefix() => !VRSession.Active;
+    }
 }

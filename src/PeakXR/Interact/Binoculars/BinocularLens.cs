@@ -311,8 +311,8 @@ internal sealed class BinocularLens : MonoBehaviour
 
     /// <summary>
     /// The Astronomy badge as vanilla tests it (Action_ShowBinocularOverlay.cs:40-55), but along the lens, which aims
-    /// from the hand: the game's own test reads the headset's look, which need not point where the binoculars do.
-    /// Vanilla's head test still runs beside it (a BinocularsPatches prefix could drop it).
+    /// from the hand: the game's own test reads the headset's look, which need not point where the binoculars do, so
+    /// <see cref="BinocularsPatches.SunLook"/> skips it in VR (self-test vr.656).
     /// </summary>
     private void LookAtSun(Character c)
     {
@@ -335,8 +335,14 @@ internal sealed class BinocularLens : MonoBehaviour
             c.Center,
             HelperFunctions.LayerType.AllPhysical
         );
+        // The game skips only the character's own root (Action_ShowBinocularOverlay.cs:48-50), and a held item is its own
+        // root: in VR these binoculars sit at the hand, pointed at the sun, often on that very line (self-test vr.656).
         // Grant is ThrowAchievement's public door (AchievementManager.cs:553).
-        if (hit.transform == null || hit.transform.root == c.transform.root)
+        if (
+            hit.transform == null
+            || hit.transform.root == c.transform.root
+            || (item != null && hit.transform.root == item.transform.root)
+        )
             AchievementManager.Grant(ACHIEVEMENTTYPE.AstronomyBadge);
     }
 
@@ -557,6 +563,13 @@ internal sealed class BinocularLens : MonoBehaviour
     /// <summary>Where the lens image shows now, for the self-test note.</summary>
     internal static string PlacementName =>
         instance != null ? instance.placement.ToString() : "no lens";
+
+    /// <summary>Where the lens looks in the world, the direction <see cref="LookAtSun"/> tests, or null when no lens
+    /// runs (self-test vr.656).</summary>
+    internal static Vector3? LensForward =>
+        instance != null && instance.enabled && instance.lensCam != null
+            ? instance.lensCam.transform.forward
+            : null;
 
     /// <summary>Where the raised binoculars' eye end is in the world, or null when no lens runs (self-test).</summary>
     internal static Vector3? EyeEndWorld =>
