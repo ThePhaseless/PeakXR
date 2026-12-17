@@ -213,6 +213,31 @@ public sealed class MouthTries
             + toEye * Math.Max(Math.Max(Vector3.Dot(place - mouth, toEye), AboveOut), ahead);
     }
 
+    /// <summary>The most an item is tipped down for <see cref="FromAbove"/> (deg, <see cref="TipToReach"/>).</summary>
+    public const float MostTip = 40f;
+
+    /// <summary>
+    /// How far down (deg) to tip an item held <paramref name="item"/> m ahead of the hand, so the hand can bring it down
+    /// <see cref="AboveOut"/> before a mouth <paramref name="drop"/> m under the eye and <paramref name="level"/> m out
+    /// on the level, to within <see cref="AboveSlack"/> of the first try's height, from <paramref name="reach"/> m off the
+    /// eye: 0 when it reaches with the item level. Level, the hand goes down and behind the eye there, and on a deep slope
+    /// at world scale 1.10 it stopped at its reach with the item 0.45-0.5 m off the mouth (#418). Tipped, the item hangs
+    /// under the hand, which then stays higher and nearer. At most <see cref="MostTip"/>, whole degrees.
+    /// </summary>
+    public static float TipToReach(float drop, float level, float item, float reach)
+    {
+        float down = drop - FirstHeight - AboveSlack;
+        for (float tip = 0f; tip < MostTip; tip++)
+        {
+            float rad = tip * (MathF.PI / 180f);
+            float behind = AboveOut + item * MathF.Cos(rad) - level;
+            float under = down - item * MathF.Sin(rad);
+            if (behind * behind + under * under <= reach * reach)
+                return tip;
+        }
+        return MostTip;
+    }
+
     /// <summary>The zone's exit radius (m, <c>SocialHands.FeedExitRadius</c>).</summary>
     public const float ExitRadius = 0.3f;
 }
