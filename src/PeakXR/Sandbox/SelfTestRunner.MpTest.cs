@@ -8829,10 +8829,12 @@ internal sealed partial class SelfTestRunner
                     $"[mptest] foot-drop stand {tries + 1}: the host put {at:0.00} m off, now {FlatDistance(c.Center, host.Center):0.00} m, their planted foot {nearest:0.00} m from A's middle"
                 )
             );
-            // A miss under 0.2 m stays: the game's warp moves nothing that near its target (Character.cs:1954).
-            if (Mathf.Abs(nearest - MpFootAway) <= 0.2f)
+            // A miss under 0.3 m stays: a squat still reaches, and the game's warp moves nothing within 0.2 m of its target
+            // (Character.cs:1954). The host never nearer than 1.05 m: put 0.88 m off to bring a far foot in, the dummy hopped
+            // against A and lifted the foot 0.6 m.
+            if (Mathf.Abs(nearest - MpFootAway) <= 0.3f)
                 break;
-            at = Mathf.Clamp(at + MpFootAway - nearest, MpBodiesMeet + 0.2f, 1.5f);
+            at = Mathf.Clamp(at + MpFootAway - nearest, 1.05f, 1.5f);
         }
         Vector3 Foot() => FootOf(footPart);
         Face(Foot());
