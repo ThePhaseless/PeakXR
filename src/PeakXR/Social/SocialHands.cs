@@ -598,7 +598,8 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>The pack another character wears (CharacterBackpackHandler.activeBackpackVisuals), shown on this
     /// client, whose drawn box is nearest a hand within its margin (Core <see cref="WornPackPick.Margin"/>, a rocket
-    /// pack only touching) and behind that character (Core <see cref="WornPackPick.Picks"/>), unless the hand means
+    /// pack only touching) and behind that character along the pack's facing, the game's gate's axis (Core
+    /// <see cref="WornPackPick.Picks"/>), unless the hand means
     /// something else there (<see cref="WornPackPick.Yields"/>).</summary>
     private static BackpackOnBackVisuals NearestPack(
         Character self,
@@ -651,7 +652,7 @@ internal sealed class SocialHands : IGripExtension
                     margin,
                     pos.N(),
                     ch.Center.N(),
-                    ch.data.lookDirection_Flat.N()
+                    pack.transform.forward.N()
                 )
             )
             {

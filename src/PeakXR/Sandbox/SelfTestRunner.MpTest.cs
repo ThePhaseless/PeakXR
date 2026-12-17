@@ -7142,7 +7142,8 @@ internal sealed partial class SelfTestRunner
     /// default 0.2 the pack's pick and the body's are 0.07-0.13 m apart on a lying wearer (#407).</summary>
     const float MpCarryPackReach = 0.4f;
 
-    /// <summary>How far (m) behind the host's centre along their last level look carry-pack puts the left hand's spot:
+    /// <summary>How far (m) inside the cone behind the host's pack (Core WornPackPick.BehindRoom, along the pack's facing)
+    /// carry-pack puts the left hand's spot:
     /// the hand lands up to about 0.1 m off its scripted spot, and a hand ahead of the centre is no pack pick (rig run:
     /// a 0.03 m margin gripped 0.04 m ahead and the pick never saw the pack).</summary>
     const float MpCarryPackBehind = 0.1f;
@@ -7162,7 +7163,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The left hand's spot for carry-pack, in the torso's frame so it rides the body: a high point within the pack
     /// pick's margin of the drawn pack (SocialHands.PackGap, #411) and the Carry's reach of the trunk (torso, mid or
-    /// hip) and <see cref="MpCarryPackBehind"/> inside the cone behind the last level look (Core WornPackPick.BehindRoom),
+    /// hip) and <see cref="MpCarryPackBehind"/> inside the cone behind the pack's facing (Core WornPackPick.BehindRoom),
     /// each by <see cref="MpCarryPackInside"/>;
     /// null when none is. Of those, one nearer the pack's middle than any bone when there is one: there the pack would
     /// take the grip but for the #407 skip of a passed-out wearer (Core WornPackPick.BodyFirst gives the body a grip
@@ -7178,7 +7179,8 @@ internal sealed partial class SelfTestRunner
     )
     {
         var torso = host.refs.ragdoll.partDict[BodypartType.Torso].transform;
-        var look = host.data.lookDirection_Flat.normalized;
+        // The cone's axis is the pack's facing, as the pick's (SocialHands.NearestPack) and the game's gate.
+        var facing = pack.transform.forward;
         var centre = host.Center;
         var middle = SocialHands.PackMiddle(pack);
         float margin = SocialHands.PackMargin;
@@ -7196,7 +7198,7 @@ internal sealed partial class SelfTestRunner
         span.Expand(2f * reach);
         // Each candidate's margin: the least of its room inside the pack pick, inside the Carry's reach of the trunk
         // (only the trunk: the spot rides the torso, while a limb can flop away before the grip; rig runs: a spot 0.34 m
-        // from the body read 0.53-0.61 m from it at the grip) and behind the look past MpCarryPackBehind.
+        // from the body read 0.53-0.61 m from it at the grip) and inside the cone behind the pack past MpCarryPackBehind.
         var ok = new List<(Vector3 At, float Margin, bool PackFirst)>();
         float top = float.NegativeInfinity;
         float topFirst = float.NegativeInfinity;
@@ -7212,7 +7214,7 @@ internal sealed partial class SelfTestRunner
                 continue;
             float room = Mathf.Min(
                 Mathf.Min(margin - SocialHands.PackGap(pack, p), reach - body),
-                WornPackPick.BehindRoom(p.N(), centre.N(), look.N()) - MpCarryPackBehind
+                WornPackPick.BehindRoom(p.N(), centre.N(), facing.N()) - MpCarryPackBehind
             );
             if (room < MpCarryPackInside)
                 continue;
@@ -7314,13 +7316,13 @@ internal sealed partial class SelfTestRunner
     /// carry-pack (#407): the host wears a pack (<see cref="HostWearsPack"/>), is moved onto open ground and is asked to
     /// pass out, tipped onto its face (<see cref="TopplePassedOut"/>). A is warped to a stand clear of the body
     /// (<see cref="PackStand"/>) and puts both hands on it: the right on the trunk part nearest the spot, the left on the spot
-    /// <see cref="PackSpot"/> finds, behind the host's last level look and within the pack pick's margin of the pack as
+    /// <see cref="PackSpot"/> finds, inside the cone behind the host's pack and within the pack pick's margin of the pack as
     /// drawn (SocialHands.NearestPack, #411). That is the
     /// hand a worn pack used to take: it became an Interact on the pack, the pack's hold opened its panel or A's wheel,
     /// and nothing lifted. Now a passed-out wearer nobody carries is skipped there, so both hands are the body's Carry
     /// and must lift the host (RPCA_StartCarry, CharacterInteractible.Interact :114-124), with no pack hold, no pointed
     /// panel on the host and no backpack wheel on A from the grip to 1 s after the lift. Then a grip on the carried host
-    /// puts them down, and they still wear their pack. SKIP when the left hand's spot cannot sit behind the last look
+    /// puts them down, and they still wear their pack. SKIP when the left hand's spot cannot sit behind the pack
     /// within the pick's margin, where the old pick would not have taken the pack either. Before #411 the pick measured to
     /// the pack's pivot (BackpackPos, a child of the torso bone 0.69 m from it), which lies 0.5-0.6 m from every body
     /// part of a lying wearer, so the step stages at <see cref="MpCarryPackReach"/> (#407), where a hand on the body is in
@@ -7455,11 +7457,11 @@ internal sealed partial class SelfTestRunner
         float toBody = Vector3.Distance(at, NearestPartTo(host, at));
         float pivotToBody = Vector3.Distance(vt.position, NearestPartTo(host, vt.position));
         string where = F(
-            $"HandReach {reach:0.00}, the torso's front {host.refs.ragdoll.partDict[BodypartType.Torso].transform.forward.y:0.00} up: the left hand's spot {toPack:0.00} m off the drawn pack (pick margin {packMargin:0.00}), {toBody:0.00} m from the body, {Vector3.Dot(at - host.Center, host.data.lookDirection_Flat.normalized):0.00} m along the last look, {(packFirst ? "nearer the pack's middle than any bone" : "nearer a bone than the pack's middle, where the body's grip goes first anyway")}; the pack's pivot {pivotToBody:0.00} m from the nearest body part"
+            $"HandReach {reach:0.00}, the torso's front {host.refs.ragdoll.partDict[BodypartType.Torso].transform.forward.y:0.00} up: the left hand's spot {toPack:0.00} m off the drawn pack (pick margin {packMargin:0.00}), {toBody:0.00} m from the body, {WornPackPick.BehindRoom(at.N(), host.Center.N(), visuals.transform.forward.N()):0.00} m inside the cone behind the pack, {(packFirst ? "nearer the pack's middle than any bone" : "nearer a bone than the pack's middle, where the body's grip goes first anyway")}; the pack's pivot {pivotToBody:0.00} m from the nearest body part"
         );
         if (spotLocal == null || toPack >= packMargin - 0.02f || toBody >= reach - 0.02f)
         {
-            SetupSkip("no spot on the body behind the last look near the pack: " + where);
+            SetupSkip("no spot on the body behind the pack near it: " + where);
             yield break;
         }
         // Its own stand, not carry's BesideBody: within a squat's reach of the spot and clear of the body. The squat in
@@ -7568,14 +7570,10 @@ internal sealed partial class SelfTestRunner
         // would take but for the passed-out skip (SocialHands.NearestPack) can show the fix, so any other is no case.
         var hand = VRRig.Instance.LeftHand.position;
         float handToPack = SocialHands.PackGap(visuals, hand);
-        float handBehind = WornPackPick.BehindRoom(
-            hand.N(),
-            host.Center.N(),
-            host.data.lookDirection_Flat.N()
-        );
+        float handBehind = WornPackPick.BehindRoom(hand.N(), host.Center.N(), vt.forward.N());
         float handToBody = Vector3.Distance(hand, NearestPartTo(host, hand));
         where += F(
-            $"; the left hand at the grip {handToPack:0.00} m off the drawn pack, {handToBody:0.00} m from the body, {handBehind:0.00} m inside the cone behind the last look"
+            $"; the left hand at the grip {handToPack:0.00} m off the drawn pack, {handToBody:0.00} m from the body, {handBehind:0.00} m inside the cone behind the pack"
         );
         if (handToPack >= packMargin || handBehind <= 0f || handToBody >= reach)
         {

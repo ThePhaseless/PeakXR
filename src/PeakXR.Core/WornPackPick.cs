@@ -67,14 +67,16 @@ public static class WornPackPick
     }
 
     /// <summary>The hand takes the pack: within <paramref name="margin"/> of its drawn box (<paramref name="gap"/>)
-    /// and behind its wearer (<see cref="BehindRoom"/>).</summary>
+    /// and behind its wearer (<see cref="BehindRoom"/>) along the pack's own facing (<paramref name="packFacing"/>, its
+    /// +Z), the axis the game's gate reads (BackpackOnBackVisuals.cs:99-104). The pack rides the torso, not the look: a
+    /// climbing friend faces the wall whatever they look at (Character.cs:1579-1582), a VR friend's hips trail the head.</summary>
     public static bool Picks(
         float gap,
         float margin,
         Vector3 point,
         Vector3 wearerCentre,
-        Vector3 wearerLook
-    ) => gap < margin && BehindRoom(point, wearerCentre, wearerLook) > 0f;
+        Vector3 packFacing
+    ) => gap < margin && BehindRoom(point, wearerCentre, packFacing) > 0f;
 
     /// <summary>The cosine of the widest angle (60 degrees), on the level, between straight behind the wearer and a
     /// hand that takes their pack. The pack's box spans the straps at their sides, 0.46 m from the spine: a hand
@@ -82,12 +84,13 @@ public static class WornPackPick
     public const float BehindCos = 0.5f;
 
     /// <summary>How far (m, on the level) <paramref name="point"/> is inside the cone behind the wearer
-    /// (<see cref="BehindCos"/>) from their centre along their look; 0 or less is outside, at their side or front.</summary>
-    public static float BehindRoom(Vector3 point, Vector3 wearerCentre, Vector3 wearerLook)
+    /// (<see cref="BehindCos"/>) from their centre against <paramref name="facing"/>, their pack's; 0 or less is
+    /// outside, at their side or front.</summary>
+    public static float BehindRoom(Vector3 point, Vector3 wearerCentre, Vector3 facing)
     {
         var off = point - wearerCentre;
         off.Y = 0f;
-        var look = new Vector3(wearerLook.X, 0f, wearerLook.Z);
+        var look = new Vector3(facing.X, 0f, facing.Z);
         float l = look.Length();
         if (l < 1e-6f)
             return 0f;

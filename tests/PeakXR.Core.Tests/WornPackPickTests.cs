@@ -205,4 +205,18 @@ public class WornPackPickTests
             WornPackPick.Gap(middle, Vector3.Zero, Quaternion.Identity, Vector3.One, min, max)
         );
     }
+
+    [Fact]
+    public void TheCone_FollowsThePacksFacing_NotTheWearersLook()
+    {
+        // A climbing friend's body, and the pack on it, faces the wall (+Z) while they look 70 degrees aside
+        // (Character.cs:1579-1582); the game's gate reads the pack's facing (BackpackOnBackVisuals.cs:99-104).
+        float a = 70f * MathF.PI / 180f;
+        var look = new Vector3(MathF.Sin(a), 0f, MathF.Cos(a));
+        var middle = Pivot + ((Min + Max) * 0.5f);
+        Assert.True(WornPackPick.BehindRoom(middle, Wearer, look) <= 0f);
+        Assert.True(
+            WornPackPick.Picks(Gap(middle), WornPackPick.Margin(Reach), middle, Wearer, Look)
+        );
+    }
 }

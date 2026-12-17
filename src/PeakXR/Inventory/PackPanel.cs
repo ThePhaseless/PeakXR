@@ -347,7 +347,7 @@ internal sealed class PackPanel : IGripExtension
         var wearer = visuals != null ? visuals.character : null;
         if (wearer == null || interactor == null || wearer == interactor)
             return;
-        bool left = NearerHand(visuals.transform.position);
+        bool left = NearerHand(SocialHands.PackMiddle(visuals));
         if (visuals.view == null || !visuals.view.activeSelf)
         {
             LastRefusal = DenyReason.Occupied;
