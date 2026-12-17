@@ -1519,9 +1519,26 @@ internal sealed class SocialHands : IGripExtension
             item,
             keep: lastNear
         );
+        // A friend's body holding the item off counts at its place here too, as at the mouth (HandOver.NearGap, #112).
+        var keepDriver = Avatar.AvatarPoseDriver.Of(c);
+        var keeper = keepDriver != null ? keepDriver.HeldBackBody : null;
+        if (
+            near == null
+            && keeper != null
+            && PlaceGap(c, item, box, PartPosition(keeper, part, point)) - grow
+                <= NearFriendRadius + HandOver.NearExitMargin
+        )
+            near = keeper;
         lastNear = near;
         var nearSpot = near != null ? PartPosition(near, part, point) : point;
-        float nearGap = near != null ? Gap(box, nearSpot) - grow : float.PositiveInfinity;
+        float nearGap =
+            near != null
+                ? HandOver.NearGap(
+                    ReferenceEquals(near, keeper),
+                    Gap(box, nearSpot),
+                    PlaceGap(c, item, box, nearSpot)
+                ) - grow
+                : float.PositiveInfinity;
         nearFriendMouth = nearGap <= NearFriendRadius;
         nearFriendSpot = nearFriendMouth ? nearSpot : null;
         // The friend being fed stays the target through a short wobble out of the zone (HandOver.Grace).
@@ -1678,7 +1695,13 @@ internal sealed class SocialHands : IGripExtension
         float friendSpeed = LevelSpeed(who);
         float placeGap = PlaceGap(c, item, box, spot);
         bool onOwnSlot = Inventory.BodyInventory.Instance.TakesHeld(c, left);
-        bool putAway = HandOver.YieldsToOwnSlot(usable, trigger, onOwnSlot);
+        bool putAway = HandOver.YieldsToOwnSlot(
+            usable,
+            trigger,
+            onOwnSlot,
+            inZone,
+            Inventory.PackPanel.Instance.WouldPut(left)
+        );
         bool looking = LooksAt(who, part, spot);
         // Over their shoulder food comes to rest before their face as you walk into their back (b66, reaching for a pack):
         // from behind only the squeeze feeds (#119).

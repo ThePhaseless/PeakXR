@@ -376,8 +376,12 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         if (stooped)
         {
-            // The belt comes down to what lies on the ground.
-            yield return StoopOver(rig.Origin.position, 0.6f);
+            // The belt comes down to what lies on the ground: the game's ground (CharacterData.cs:64), not the room's floor,
+            // which at a world scale under the measured one lies below it (rig 2 at 0.97: 0.14 m), and an Apple spawned
+            // at a belt stooped to it sits in the terrain, out of the eye's sight.
+            var floor = rig.Origin.position;
+            floor.y = Mathf.Max(floor.y, c.data.groundPos.y);
+            yield return StoopOver(floor, 0.6f);
             yield return Wait(0.5f);
         }
         var at = rig.Origin.TransformPoint(inv.Anchor(slot));
@@ -414,7 +418,7 @@ internal sealed partial class SelfTestRunner
         bool drew = Holding(bandages);
         Script(left).Grip = 0f;
         var note = F(
-            $"Apple {toApple:0.00} m from the hand on slot {slot}, glow on {Label(glow)}, grip {action}, in hand {Label(held)}, drew the Bandages {drew}, stooped {headDrop:0.00} m, slot {at.y - rig.Origin.position.y:0.00} m up"
+            $"Apple {toApple:0.00} m from the hand on slot {slot}, glow on {Label(glow)}, grip {action}, in hand {Label(held)}, drew the Bandages {drew}, stooped {headDrop:0.00} m, slot {at.y - rig.Origin.position.y:0.00} m up ({at.y - c.data.groundPos.y:0.00} m over the ground)"
         );
         if (stooped && headDrop < 0.3f)
             Fail("the head hardly came down, the step proves nothing: " + note);
