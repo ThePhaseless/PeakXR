@@ -802,16 +802,19 @@ internal sealed partial class SelfTestRunner
     /// from the master (Character.cs:1867-1876), and a warp A makes locally leaves B's copy of A behind
     /// (CharacterSyncer.cs:166-187 snaps only past a 33 m gap), so with B hosting B sends it
     /// (<see cref="MpRequest.WarpRemote"/>). SKIP by name with no lip, a refused warp, or A not on the lip after it.
+    /// Without <paramref name="search"/>, the lip <see cref="FindLedge"/> last found.
     /// </summary>
     IEnumerator LedgeSpot(
         Character c,
         float minDrop = LedgeDropMin,
         float maxDrop = LedgeDropMax,
         float floorOut = 0f,
-        float radius = LedgeRadius
+        float radius = LedgeRadius,
+        bool search = true
     )
     {
-        yield return FindLedge(c, minDrop, maxDrop, floorOut, radius);
+        if (search)
+            yield return FindLedge(c, minDrop, maxDrop, floorOut, radius);
         if (!ledgeFound)
         {
             SetupSkip(
@@ -1037,13 +1040,15 @@ internal sealed partial class SelfTestRunner
     /// <summary>The nearest walkable spot within <see cref="LedgeRadius"/> with a lip in one of 8 headings over a steep drop:
     /// down casts on a 1 m grid, in the style of <see cref="FindWall"/>, one grid row per frame. Sets
     /// <see cref="ledgeFound"/>, <see cref="ledgeStand"/>, <see cref="ledgeOutward"/>, <see cref="ledgeHang"/> and
-    /// <see cref="ledgeGround"/>.</summary>
+    /// <see cref="ledgeGround"/>. Passes over the lips within <see cref="LedgeAvoid"/> of <paramref name="avoid"/>, a lip
+    /// already tried.</summary>
     IEnumerator FindLedge(
         Character c,
         float minDrop = LedgeDropMin,
         float maxDrop = LedgeDropMax,
         float floorOut = 0f,
-        float radius = LedgeRadius
+        float radius = LedgeRadius,
+        Vector3? avoid = null
     )
     {
         ledgeFound = false;
@@ -1069,6 +1074,7 @@ internal sealed partial class SelfTestRunner
                         QueryTriggerInteraction.Ignore
                     )
                     || ground.normal.y < 0.8f
+                    || (avoid is { } tried && FlatDistance(ground.point, tried) < LedgeAvoid)
                 )
                     continue;
                 for (int o = 0; o < 8; o++)
@@ -1092,6 +1098,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far from A the lip search looks (m), on a 1 m grid: a lip is within 0.7 m of a grid point, so the
     /// 2 m grid of MP run 12 stepped over most edges and found none within 40 m of the beach spawn.</summary>
     const float LedgeRadius = 60f;
+
+    /// <summary>How far (m, level) from a lip already tried the next one is.</summary>
+    const float LedgeAvoid = 1f;
 
     /// <summary>The drop under the lip (m): B is warped onto the face half way down it (<see cref="ledgeHang"/>), so a
     /// shallower drop leaves B standing; at the deepest B hangs 3 m under A's centre, inside the game's 4 m reach
