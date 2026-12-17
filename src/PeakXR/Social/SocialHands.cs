@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
@@ -215,9 +216,22 @@ internal sealed class SocialHands : IGripExtension
         }
 
         // A worn pack sits behind the back, often farther than the reach from any body part (MP run 7: a grip on the
-        // host's pack fell through to the head's interact), so packs are found on their own, before bodies.
-        var pack = NearestPack(c, pos, reach * reach * 1.6f, out var wearer);
-        if (pack != null)
+        // host's pack fell through to the head's interact), so packs are found on their own, measured to the pack as
+        // drawn (#411). The body's own grip goes first only where it does something and the hand is nearer a bone.
+        var pack = NearestPack(c, pos, WornPackPick.Margin(reach), out var wearer);
+        var other = NearestBody(c, pos, reach, out var part);
+        var bodyKind = SocialKind.None;
+        var bodyRefusal = DenyReason.None;
+        if (other != null)
+            bodyKind = BodyKind(c, pos, other, part, out bodyRefusal);
+        if (
+            pack != null
+            && !WornPackPick.BodyFirst(
+                bodyKind != SocialKind.None,
+                other != null ? Vector3.Distance(pos, part.transform.position) : float.MaxValue,
+                Vector3.Distance(pos, PackMiddle(pack))
+            )
+        )
         {
             who = wearer;
             // A worn rocket already lit or flying: the hold would end in a light the game ignores
@@ -230,7 +244,7 @@ internal sealed class SocialHands : IGripExtension
             )
             {
                 refusal = DenyReason.UsedUp;
-                at = pack.transform.position;
+                at = PackMiddle(pack);
                 return true;
             }
             kind = SocialKind.Interact;
@@ -238,12 +252,27 @@ internal sealed class SocialHands : IGripExtension
             return true;
         }
 
-        var other = NearestBody(c, pos, reach, out var part);
         if (other == null)
             return Skeleton(c, pos, small, ref refusal, ref at);
         who = other;
         at = part.transform.position;
+        kind = bodyKind;
+        refusal = bodyRefusal;
+        if (kind is SocialKind.Interact or SocialKind.Carry)
+            target = other.refs.interactible;
+        return kind != SocialKind.None || refusal != DenyReason.None;
+    }
 
+    /// <summary>What a grip at <paramref name="pos"/> on <paramref name="other"/>'s <paramref name="part"/> does
+    /// (<see cref="SocialIntent.Body"/>), or why it does nothing.</summary>
+    private static SocialKind BodyKind(
+        Character c,
+        Vector3 pos,
+        Character other,
+        Bodypart part,
+        out DenyReason refusal
+    )
+    {
         var od = other.data;
         var cd = c.data;
         bool climbing = cd.isClimbing || cd.isRopeClimbing || cd.isVineClimbing;
@@ -279,10 +308,7 @@ internal sealed class SocialHands : IGripExtension
             // CharacterGrabbing.TargetCanBeHelped (CharacterGrabbing.cs:293).
             Helpable = CharacterGrabbing.TargetCanBeHelped(other, c),
         };
-        kind = SocialIntent.Body(facts, out refusal);
-        if (kind is SocialKind.Interact or SocialKind.Carry)
-            target = other.refs.interactible;
-        return kind != SocialKind.None || refusal != DenyReason.None;
+        return SocialIntent.Body(facts, out refusal);
     }
 
     /// <summary>The nearest thorn, tick or stuck item within <paramref name="radius"/> of a hand at
@@ -514,12 +540,13 @@ internal sealed class SocialHands : IGripExtension
             );
     }
 
-    /// <summary>The nearest pack another character wears (CharacterBackpackHandler.activeBackpackVisuals) within
-    /// <paramref name="maxSq"/> of a hand behind that character (a hand in front reaches their chest, not the pack).</summary>
+    /// <summary>The pack another character wears (CharacterBackpackHandler.activeBackpackVisuals) whose drawn box is
+    /// nearest a hand within <paramref name="margin"/> of it, behind that character (a hand in front reaches their
+    /// chest, not the pack; Core <see cref="WornPackPick.Picks"/>).</summary>
     private static BackpackOnBackVisuals NearestPack(
         Character self,
         Vector3 pos,
-        float maxSq,
+        float margin,
         out Character wearer
     )
     {
@@ -543,16 +570,78 @@ internal sealed class SocialHands : IGripExtension
             var pack = ch.refs.backpackHandler.activeBackpackVisuals;
             if (pack == null || !pack.isActiveAndEnabled)
                 continue;
-            float sq = (pack.transform.position - pos).sqrMagnitude;
-            if (sq < maxSq && Vector3.Dot(pos - ch.Center, ch.data.lookDirection_Flat) < 0f)
+            float gap = PackGap(pack, pos);
+            if (
+                WornPackPick.Picks(
+                    gap,
+                    margin,
+                    pos.N(),
+                    ch.Center.N(),
+                    ch.data.lookDirection_Flat.N()
+                )
+            )
             {
-                maxSq = sq;
+                margin = gap;
                 best = pack;
                 wearer = ch;
             }
         }
         return best;
     }
+
+    /// <summary>The box of each worn pack's meshes in its own frame, by pack type: every wearer's pack of a type is
+    /// the same prefab.</summary>
+    private static readonly Dictionary<int, (Vector3 Min, Vector3 Max)> drawnBoxes = [];
+
+    /// <summary>The box of <paramref name="pack"/>'s meshes (its <c>view</c>, BackpackOnBackVisuals.cs:21) in the pack's
+    /// frame, cached. The items in its pockets are not under it (Item.PutInBackpackRPC only follows a slot,
+    /// Item.cs:1306-1317). With no mesh it is the pivot alone.</summary>
+    private static void DrawnBox(BackpackOnBackVisuals pack, out Vector3 min, out Vector3 max)
+    {
+        int key = (int)pack.backpackType;
+        if (drawnBoxes.TryGetValue(key, out var box))
+        {
+            min = box.Min;
+            max = box.Max;
+            return;
+        }
+        // The inactive meshes too: the view is hidden while its wearer draws the pack (CharacterBackpackHandler :68-77).
+        if (
+            pack.view == null
+            || !ItemHoldInfo.LocalBounds(pack.transform, pack.view, true, out min, out max)
+        )
+            min = max = Vector3.zero;
+        drawnBoxes[key] = (min, max);
+        Plugin.Log.LogDebug(
+            $"[social] worn {pack.backpackType} drawn box {min}..{max} from its pivot"
+        );
+    }
+
+    /// <summary>World distance (m) from <paramref name="pos"/> to <paramref name="pack"/> as drawn; 0 inside it.</summary>
+    internal static float PackGap(BackpackOnBackVisuals pack, Vector3 pos)
+    {
+        DrawnBox(pack, out var min, out var max);
+        var t = pack.transform;
+        return WornPackPick.Gap(
+            pos.N(),
+            t.position.N(),
+            t.rotation.N(),
+            t.lossyScale.N(),
+            min.N(),
+            max.N()
+        );
+    }
+
+    /// <summary>The middle of <paramref name="pack"/> as drawn (world), where a hand or a laser aims at it; the game's
+    /// own <c>Center()</c> is its pivot at the lower rear edge (BackpackOnBackVisuals.cs:128-131).</summary>
+    internal static Vector3 PackMiddle(BackpackOnBackVisuals pack)
+    {
+        DrawnBox(pack, out var min, out var max);
+        return pack.transform.TransformPoint((min + max) * 0.5f);
+    }
+
+    /// <summary>The margin (m) a hand has past a worn pack's drawn box (Core <see cref="WornPackPick.Margin"/>).</summary>
+    internal static float PackMargin => WornPackPick.Margin(SocialConfig.Instance.Reach);
 
     /// <summary>Another player character with a bodypart within <paramref name="radius"/> of a world point.</summary>
     private static Character NearestBody(

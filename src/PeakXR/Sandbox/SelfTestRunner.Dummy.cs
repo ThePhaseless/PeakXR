@@ -222,7 +222,9 @@ internal sealed partial class SelfTestRunner
         // Outside the step, so a timeout or SKIP still brings A back from the lip.
         yield return WarpHome();
         yield return HostWake();
-        // Last: A wears the dummy's pack for it (they share a Player), and a lift drops that pack at the body.
+        // Last: A wears the dummy's pack for it (they share a Player). A grip on the middle of the pack as drawn opens it
+        // (#411), then a lift drops that pack at the body.
+        yield return DummyStep("dummy.pack", MpPackBudget, MpPack);
         yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
         yield return HostWake();
     }
@@ -373,6 +375,7 @@ internal sealed partial class SelfTestRunner
             PalJumped = palJumped,
             CarriedSeconds = carried,
             WokeWhileCarried = woke,
+            WearsPack = Social.SocialHands.WearsPack(d),
         };
         var verdict = FriendJudge.Judge(mpId, o, out var why);
         if (verdict == false)

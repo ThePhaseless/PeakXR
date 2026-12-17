@@ -70,6 +70,7 @@ public static class SelfTestIds
         "dummy.feed-refuse",
         "dummy.feed-side",
         "dummy.kick-mode",
+        "dummy.pack",
         "dummy.pal-jump",
         "dummy.reach",
         "dummy.reach-deny",

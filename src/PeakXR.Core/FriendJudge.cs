@@ -42,6 +42,9 @@ public readonly record struct FriendObservation
     public float CarriedSeconds { get; init; }
 
     public bool WokeWhileCarried { get; init; }
+
+    /// <summary>The friend still wears a pack at the end of the step.</summary>
+    public bool WearsPack { get; init; }
 }
 
 /// <summary>
@@ -145,6 +148,16 @@ public static class FriendJudge
                     o.WokeWhileCarried
                         ? "the friend woke while carried"
                         : Invariant($"the friend was carried {o.CarriedSeconds:0.00} s"),
+                    out note
+                );
+            // mp-check.sh:569-580, the pack still worn only: whether an item went in (RPCAddItemToCharacterBackpack on
+            // B) is read on a real B alone.
+            case "pack":
+                return Verdict(
+                    o.WearsPack,
+                    o.WearsPack
+                        ? "the friend still wears its pack"
+                        : "the friend lost its pack to the grip",
                     out note
                 );
             // mp-check.sh:667-669, the lift only: on the dummy the lift drops A's pack, which is also the dummy's
