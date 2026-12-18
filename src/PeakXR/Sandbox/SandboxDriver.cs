@@ -23,12 +23,11 @@ internal sealed class SandboxDriver : MonoBehaviour
 
     void OnDestroy() => SceneManager.activeSceneChanged -= OnScene;
 
-    // Sandbox run settings belong to the run they were set in; back at the title or the airport the next run starts
-    // clean, so a boarding never sends them to guests (AirportCheckInKiosk.cs:121-157). The progress guard's run mark
-    // ends at the title or the airport too (SandboxRunMark).
+    // Sandbox run settings belong to the run they were set in; back at the title the next run starts clean. The
+    // progress guard's run mark ends at the title or the airport too (SandboxRunMark).
     static void OnScene(Scene previous, Scene next)
     {
-        if (next.name is "Title" or "Airport")
+        if (next.name == "Title")
             SandboxActions.RestoreRunSettings();
         bool wasMarked = SandboxActions.RunMark.Marked;
         SandboxActions.RunMark.SceneLoaded(next.name, SandboxActions.GodMode);
