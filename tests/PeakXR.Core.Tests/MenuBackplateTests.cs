@@ -271,4 +271,57 @@ public class MenuBackplateTests
             )
         );
     }
+
+    [Theory]
+    [InlineData(200f, 140f, 1f)] // settings header: the base corner and fringe
+    [InlineData(1100f, 1000f, 2.5f)] // the title screen: a corner and fringe that read at 3 m
+    [InlineData(4000f, 3000f, MenuBackplate.MaxEdgeScale)]
+    public void EdgeScale_GrowsWithThePlatesShortSide_WithinItsBounds(
+        float width,
+        float height,
+        float expected
+    ) => Assert.Equal(expected, MenuBackplate.EdgeScale(new Vector2(width, height)), 3);
+
+    [Fact]
+    public void CornerOnCore_HoldsAtTheLargestEdge_SoTheContentsCornerStaysOpaque()
+    {
+        Assert.True(
+            MenuBackplate.CornerOnCore(
+                MenuBackplate.MarginPixels,
+                MenuBackplate.CornerPixels * MenuBackplate.MaxEdgeScale
+            )
+        );
+        // A corner as round as the plate is tall would cut the content's corner off.
+        Assert.False(MenuBackplate.CornerOnCore(MenuBackplate.MarginPixels, 200f));
+    }
+
+    [Fact]
+    public void FringePixels_ScalesTheBaseFeatherWithTheEdge() =>
+        Assert.Equal(
+            MenuBackplate.FeatherPixels * 2.5f,
+            MenuBackplate.FringePixels(new Vector2(1100f, 1000f)),
+            3
+        );
+
+    [Theory]
+    [InlineData(-5f, 1f)] // inside the core: as opaque as the setting
+    [InlineData(0f, 1f)]
+    [InlineData(6f, 0.5f)] // halfway out the fringe
+    [InlineData(12f, 0f)]
+    [InlineData(30f, 0f)]
+    public void EdgeAlpha_FallsSmoothlyAcrossTheFringe(float outside, float expected) =>
+        Assert.Equal(expected, MenuBackplate.EdgeAlpha(outside, 12f), 3);
+
+    [Fact]
+    public void PlateAlpha_OpaqueCoreRoundedCornersSoftRim()
+    {
+        // A 100 x 60 plate whose core is inset by a 10 px fringe and has a 12 px corner radius.
+        var size = new Vector2(100f, 60f);
+        Assert.Equal(1f, MenuBackplate.PlateAlpha(new Vector2(50f, 30f), size, 12f, 10f));
+        Assert.Equal(1f, MenuBackplate.PlateAlpha(new Vector2(10f, 30f), size, 12f, 10f));
+        Assert.Equal(0f, MenuBackplate.PlateAlpha(new Vector2(0f, 30f), size, 12f, 10f));
+        // The core's corner square is cut round: its tip lies outside the core.
+        Assert.True(MenuBackplate.PlateAlpha(new Vector2(10f, 10f), size, 12f, 10f) < 1f);
+        Assert.Equal(0f, MenuBackplate.PlateAlpha(new Vector2(1f, 1f), size, 12f, 10f));
+    }
 }

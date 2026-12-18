@@ -107,6 +107,9 @@ internal sealed class TrackedCanvas
     /// <summary>How wide the plate looks from the eye, degrees, at the last fit (self-test).</summary>
     public float PlateSpanDegrees;
 
+    /// <summary>Width of the menu plate's soft rim outside its fitted core, canvas pixels.</summary>
+    public float PlateFringe;
+
     /// <summary>The content was too scattered for a plate at the last fit (<see cref="BackplateView"/>).</summary>
     public bool PlateScattered;
 
@@ -1207,7 +1210,7 @@ internal static class WorldCanvases
             t.NextMeasure = 0f;
     }
 
-    /// <summary>A menu's plate and what it was fitted around, in canvas pixels about the pivot (self-test). False when
+    /// <summary>A menu's plate core (without its soft rim) and what it was fitted around, in canvas pixels about the pivot (self-test). False when
     /// the canvas has no plate on show.</summary>
     public static bool TryBackplate(
         Canvas root,
@@ -1228,7 +1231,9 @@ internal static class WorldCanvases
             if (t.Id == id && t.Plate != null && t.Plate.isActiveAndEnabled)
             {
                 var rt = t.Plate.rectTransform;
-                plate = new Rect(rt.anchoredPosition - rt.sizeDelta * 0.5f, rt.sizeDelta);
+                // The fitted core: the soft rim around it is drawn, but carries no text.
+                var core = rt.sizeDelta - new Vector2(2f * t.PlateFringe, 2f * t.PlateFringe);
+                plate = new Rect(rt.anchoredPosition - core * 0.5f, core);
                 contentMin = t.PlateContentMin;
                 contentMax = t.PlateContentMax;
                 canvasSize = t.Rect.rect.size;

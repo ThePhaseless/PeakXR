@@ -13,8 +13,59 @@ public static class MenuBackplate
     /// <summary>Space between the content's outer edge and the plate's.</summary>
     public const float MarginPixels = 24f;
 
-    /// <summary>Corner radius of the plate.</summary>
+    /// <summary>Corner radius of the plate at <see cref="EdgeScale"/> 1.</summary>
     public const float CornerPixels = 24f;
+
+    /// <summary>Width of the soft rim outside a menu plate's opaque core at <see cref="EdgeScale"/> 1. The game backs
+    /// floating text with rounded <c>Shadow</c> fills whose edge fades over 23-68 px (ProceduralImage
+    /// <c>falloffDistance</c>), not with a hard-edged box; the rim lies outside the margin, so text keeps the core's
+    /// contrast.</summary>
+    public const float FeatherPixels = 12f;
+
+    /// <summary>Corner radius as a share of the core's short side: a fixed 24 px reads square on the title's
+    /// 1900 px screen at 3 m.</summary>
+    public const float CornerShare = 0.06f;
+
+    /// <summary>Largest <see cref="EdgeScale"/>: past it the corner would cut the content's corner off the opaque core
+    /// (<see cref="CornerOnCore"/>).</summary>
+    public const float MaxEdgeScale = 3f;
+
+    /// <summary>How much larger than <see cref="CornerPixels"/> and <see cref="FeatherPixels"/> the corner and rim of a
+    /// plate with an opaque <paramref name="core"/> (content plus margin) are drawn.</summary>
+    public static float EdgeScale(Vector2 core) =>
+        Math.Clamp(CornerShare * MathF.Min(core.X, core.Y) / CornerPixels, 1f, MaxEdgeScale);
+
+    /// <summary>Width of the soft rim around an opaque <paramref name="core"/>.</summary>
+    public static float FringePixels(Vector2 core) => FeatherPixels * EdgeScale(core);
+
+    /// <summary>The content's corner, <paramref name="margin"/> in from both edges of the core, stays on the opaque
+    /// core when its corners are cut to <paramref name="radius"/>.</summary>
+    public static bool CornerOnCore(float margin, float radius) =>
+        radius <= margin || (radius - margin) * MathF.Sqrt(2f) <= radius;
+
+    /// <summary>Plate opacity, as a share of its setting, <paramref name="outside"/> px past the core's edge: full on
+    /// the core, easing (smoothstep) to nothing across a rim <paramref name="fringe"/> wide.</summary>
+    public static float EdgeAlpha(float outside, float fringe)
+    {
+        if (outside <= 0f)
+            return 1f;
+        if (outside >= fringe)
+            return 0f;
+        float t = 1f - (outside / fringe);
+        return t * t * (3f - (2f * t));
+    }
+
+    /// <summary>Plate opacity share at <paramref name="at"/> on a plate <paramref name="size"/> whose core is inset by
+    /// <paramref name="fringe"/> and has corners of <paramref name="radius"/>: the shape of the plate sprite.</summary>
+    public static float PlateAlpha(Vector2 at, Vector2 size, float radius, float fringe)
+    {
+        // Signed distance from the core's rounded outline (negative inside).
+        var half = (size * 0.5f) - new Vector2(fringe + radius);
+        var q = Vector2.Abs(at - (size * 0.5f)) - half;
+        float outside =
+            Vector2.Max(q, Vector2.Zero).Length() + MathF.Min(MathF.Max(q.X, q.Y), 0f) - radius;
+        return EdgeAlpha(outside, fringe);
+    }
 
     /// <summary>Default <c>UI.MenuBackplateOpacity</c>: the lowest round value that keeps white text at 4.5:1 or more
     /// over a white background (<see cref="WorstContrast"/>).</summary>

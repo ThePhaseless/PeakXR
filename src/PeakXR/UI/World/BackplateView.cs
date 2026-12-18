@@ -7,7 +7,8 @@ using UnityEngine.UI;
 namespace PeakXR.UI.World;
 
 /// <summary>
-/// The dark rounded plate behind a world-space menu (<c>UI.MenuBackplate</c>): the first child of the canvas, so it
+/// The dark rounded plate behind a world-space menu (<c>UI.MenuBackplate</c>), with a soft rim like the game's own text
+/// shadows and a corner that grows with the plate (Core <see cref="MenuBackplate.EdgeScale"/>): the first child of the canvas, so it
 /// draws under everything, sized to the content still drawn after <see cref="BackdropStrip"/> (the game's hidden
 /// panels and dimmers do not count) plus <see cref="MenuBackplate.MarginPixels"/>. Never a raycast target, so clicks
 /// and the laser behave as before. Resized whenever <see cref="WorldCanvases"/> re-measures the menu (page change,
@@ -20,6 +21,7 @@ internal static class BackplateView
     private const float OffPlanePixels = 50f;
 
     private static Sprite sprite;
+    private static Sprite softSprite;
     private static readonly Vector3[] corners = new Vector3[4];
 
     /// <summary>Whether <paramref name="g"/> is drawn on the panel and so sits on the plate. A panel with its own plate
@@ -67,9 +69,16 @@ internal static class BackplateView
         // Anchored at the canvas pivot, the canvas's local origin, which is what the measure is relative to.
         if (rt.anchorMin != t.Rect.pivot)
             rt.anchorMin = rt.anchorMax = t.Rect.pivot;
+        // The soft rim lies outside the fitted core, its corner and width grown with the plate: the sprite's border
+        // drawn 1/multiplier times larger.
+        float edge = MenuBackplate.EdgeScale(size);
+        t.PlateFringe = MenuBackplate.FeatherPixels * edge;
+        if (!Mathf.Approximately(t.Plate.pixelsPerUnitMultiplier, 1f / edge))
+            t.Plate.pixelsPerUnitMultiplier = 1f / edge;
         // Set only on a change: each write dirties the canvas.
         var at = new Vector2(center.X, center.Y);
-        var span = new Vector2(size.X, size.Y);
+        var span =
+            new Vector2(size.X, size.Y) + new Vector2(2f * t.PlateFringe, 2f * t.PlateFringe);
         if (rt.anchoredPosition != at)
             rt.anchoredPosition = at;
         if (rt.sizeDelta != span)
@@ -190,14 +199,64 @@ internal static class BackplateView
         rt.SetParent(t.Rect, false);
         rt.pivot = new Vector2(0.5f, 0.5f);
         var image = go.GetComponent<Image>();
-        image.sprite = PlateSprite();
+        image.sprite = SoftPlateSprite();
         image.type = Image.Type.Sliced;
         image.raycastTarget = false;
+        // The title crops its canvas to the screen rect (TitleMenuDepth.Crop): clipped there, its plate's rounded
+        // corners and rim were cut back to a hard 16:9 rectangle.
+        image.maskable = false;
         Plugin.Log.LogInfo($"[ui.world] canvas '{t.Canvas.name}': menu backplate added");
         return image;
     }
 
-    /// <summary>A white rounded square, 9-sliced so any plate size keeps the same corner radius.</summary>
+    /// <summary>The menu plate's shape (Core <see cref="MenuBackplate.PlateAlpha"/>): an opaque rounded core inside a
+    /// soft rim, the way the game backs floating text with its rounded <c>Shadow</c> fills. 9-sliced, so any plate
+    /// size keeps the same corner and rim, which <see cref="Apply"/> scales with the plate.</summary>
+    internal static Sprite SoftPlateSprite()
+    {
+        if (softSprite != null)
+            return softSprite;
+        const float r = MenuBackplate.CornerPixels;
+        const float f = MenuBackplate.FeatherPixels;
+        const int border = (int)(r + f);
+        const int size = 2 * border + 16;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            name = "PeakXR_MenuBackplateSoft",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear,
+            hideFlags = HideFlags.DontSave,
+        };
+        var pixels = new Color32[size * size];
+        var extent = new System.Numerics.Vector2(size, size);
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            float a = MenuBackplate.PlateAlpha(
+                new System.Numerics.Vector2(x + 0.5f, y + 0.5f),
+                extent,
+                r,
+                f
+            );
+            pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply(false, true);
+        softSprite = UnityEngine.Sprite.Create(
+            tex,
+            new Rect(0, 0, size, size),
+            new Vector2(0.5f, 0.5f),
+            100f,
+            0,
+            SpriteMeshType.FullRect,
+            new Vector4(border, border, border, border)
+        );
+        softSprite.hideFlags = HideFlags.DontSave;
+        return softSprite;
+    }
+
+    /// <summary>A white rounded square, 9-sliced so any plate size keeps the same corner radius: the hard-edged plate
+    /// for parts sized to their own edge (HUD and panel plates without a game sprite, button labels, keys).</summary>
     internal static Sprite PlateSprite()
     {
         if (sprite != null)

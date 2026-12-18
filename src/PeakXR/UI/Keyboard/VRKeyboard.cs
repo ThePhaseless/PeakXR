@@ -49,6 +49,9 @@ internal sealed class VRKeyboard : MonoBehaviour
 {
     private const float Unit = 70f;
     private const float Gap = 6f;
+
+    /// <summary>Corner radius of the game's settings boxes (their ProceduralImage <c>UniformModifier</c>), canvas px.</summary>
+    private const float GameBoxCorner = 10f;
     private const float Pad = 24f;
     private const float HeaderHeight = 96f;
     private const float FlashSeconds = 0.12f;
@@ -270,6 +273,10 @@ internal sealed class VRKeyboard : MonoBehaviour
                     : SpecialColor;
 
                 var image = Panel(canvasRect, "Key", center, keySize, keyColors[i]);
+                // Rounded like the game's settings boxes (ProceduralImage radius 10), not a hard square.
+                image.sprite = BackplateView.PlateSprite();
+                image.type = Image.Type.Sliced;
+                image.pixelsPerUnitMultiplier = MenuBackplate.CornerPixels / GameBoxCorner;
                 var button = image.gameObject.AddComponent<Button>();
                 button.targetGraphic = image;
                 // No navigation, so pressing a key never moves the EventSystem selection off the input field.
