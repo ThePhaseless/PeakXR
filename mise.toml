@@ -1,5 +1,5 @@
 [tools]
-dotnet = "10"
+dotnet = "11"
 "dotnet:ilspycmd" = "9"
 "dotnet:csharpier" = "1.3.0"
 # Thunderstore CLI; only used for future publishing (see thunderstore.toml)
