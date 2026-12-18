@@ -26,6 +26,7 @@ You can play this version with friends who still have 0.3.3. The eye gaze and th
 - The title and loading screens sit at your eye height when you play seated, lie down or use a headset without floor tracking. (#52, #343)
 - Recentering while you lie down no longer changes the size of the world. (#343)
 - An open book or the passport looks the same size whatever your height. (#288)
+- Menu backgrounds in VR have rounded corners with a soft edge, like the game's own panels. (#420)
 
 ### Fixed
 
