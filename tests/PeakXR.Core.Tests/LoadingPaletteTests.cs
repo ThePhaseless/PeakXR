@@ -94,4 +94,15 @@ public class LoadingPaletteTests
         bool mask,
         bool expected
     ) => Assert.Equal(expected, LoadingPalette.IsBacking(coverX, coverY, plain, mask));
+
+    [Theory]
+    [InlineData(0f, 5200f, 3800f, true)] // no border: a solid fill
+    [InlineData(789f, 5200f, 3800f, false)] // the splash's Fade: a vignette ring, its middle clear (#421)
+    [InlineData(1900f, 5200f, 3800f, true)] // a border as thick as half the short side closes the middle
+    public void TintsCentre_OnlyFillsWhoseBorderClosesTheMiddle(
+        float border,
+        float width,
+        float height,
+        bool expected
+    ) => Assert.Equal(expected, LoadingPalette.TintsCentre(border, width, height));
 }

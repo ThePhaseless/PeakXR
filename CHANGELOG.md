@@ -97,6 +97,7 @@ View and comfort:
 
 Menus, sound and controllers:
 
+- The studio logos at the start look as they do on the monitor: after the burst the screen turns cream at once, where it stayed nearly black for about 4 s, the LANDCRAB logo is black, a grey hand shape no longer covers the merging logos, and the sparks and the black hole draw over the logos. (#421)
 - Arriving in a new place no longer plays the pal jump's note or a false head-in-the-wall warning. (#358)
 - A note such as "Mic is always on" no longer shows up right after a refusal as if it were the reason. (#365)
 - At the edge of a body slot the light no longer flickers when your hand shakes. (#324)

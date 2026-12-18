@@ -174,6 +174,14 @@ public readonly struct LoadingPalette : IEquatable<LoadingPalette>
     public static bool IsBacking(float coverX, float coverY, bool plain, bool mask) =>
         plain && !mask && coverX >= 0.9f && coverY >= 0.9f;
 
+    /// <summary>
+    /// Whether a backing fill colours the middle of the screen. A procedural image with a border (the game's
+    /// ProceduralImage <c>BorderWidth</c>, in the rect's units) draws only that outline, like the boot splash's
+    /// vignette ring, which darkens the edges and leaves the middle to what is behind it (#421).
+    /// </summary>
+    public static bool TintsCentre(float borderWidth, float width, float height) =>
+        borderWidth <= 0f || borderWidth * 2f >= Math.Min(width, height);
+
     public bool Equals(LoadingPalette other) =>
         Void == other.Void
         && Horizon == other.Horizon

@@ -267,6 +267,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     internal LoadingSplash Splash => splash;
 
+    /// <summary>Graphics of the current screen drawn in the void's ink instead of their own colour (self-test).</summary>
+    internal int InkedCount => inked.Count;
+
     /// <summary>Frame the leaving void last came up, -1 before (self-test).</summary>
     internal static int LeavingFrame { get; private set; } = -1;
 
@@ -468,8 +471,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         grownScale.Clear();
     }
 
-    /// <summary>Gives inked art its own colour back, keeping the live alpha (the game's Animator owns it). The
-    /// splash calls this once its void turns light.</summary>
+    /// <summary>Gives inked art its own colour back, keeping the live alpha (the game's Animator owns it).</summary>
     private void RestoreInk()
     {
         for (int i = 0; i < inked.Count; i++)
@@ -624,13 +626,12 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         BlendTo(target);
     }
 
-    /// <summary>The splash: its canvas where its camera saw it, logos in depth, black logos inked for the dark
-    /// start, the void composited from its fills (<see cref="LoadingSplash"/>).</summary>
+    /// <summary>The splash: its canvas where its camera saw it, logos in depth and in their own colours, the void
+    /// composited from its fills (<see cref="LoadingSplash"/>).</summary>
     private void AdoptSplash(Canvas canvas, RectTransform root)
     {
         blending = false;
         toPalette = LoadingPalette.Default;
-        InkDarkArt(LoadingPalette.Default);
         canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
         splash.Place(splashCam, canvas, out _, out _, out var width);
         var eye = cam.transform.localPosition.y - anchor.y;
@@ -935,7 +936,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         )
             data.SetRenderer(1);
         fadeSphere = FadeSphere.Attach(camGo.transform, cam);
-        splash = new LoadingSplash(backing, RestoreInk);
+        splash = new LoadingSplash(backing);
 
         BuildFloor();
         BuildProgress();

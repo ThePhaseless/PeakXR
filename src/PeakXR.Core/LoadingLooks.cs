@@ -43,9 +43,6 @@ public static class LoadingLooks
     /// <summary>Brightest channel of the splash particles' start colour, so the white flash stays soft.</summary>
     public const float ParticleCap = 0.6f;
 
-    /// <summary>Above this void luma the splash's black logos read without ink.</summary>
-    public const float InkReleaseLuma = 0.3f;
-
     /// <summary>Tilt of the flight screen's orbit about its horizontal axis, in degrees: the top comes toward the
     /// viewer, because the game flies the plane over the top of the globe only.</summary>
     public const float OrbitTilt = -35f;

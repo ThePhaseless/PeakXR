@@ -53,7 +53,7 @@ internal sealed partial class SelfTestRunner
         splashRingTopDeg,
         splashArtClip;
     string splashArtName = "none";
-    bool splashInkReleased;
+    int splashInked;
     ParticleSystemRenderer[] splashRenderers;
     int[] splashVisible;
 
@@ -145,6 +145,7 @@ internal sealed partial class SelfTestRunner
                 }
                 if (splashCam != null)
                     splashCamMask = splashCam.cullingMask;
+                splashInked = Mathf.Max(splashInked, space.InkedCount);
                 int mask = space.Camera.cullingMask;
                 for (int i = 0; i < splashRenderers.Length; i++)
                 {
@@ -164,7 +165,6 @@ internal sealed partial class SelfTestRunner
                 {
                     var c = space.Camera.backgroundColor;
                     splashLuma = LoadingLooks.Luma(new Rgba(c.r, c.g, c.b, c.a));
-                    splashInkReleased = space.Splash != null && space.Splash.InkReleased;
                 }
             }
             while (nextShot < SplashShotTimes.Length && clip >= SplashShotTimes[nextShot])
@@ -205,7 +205,7 @@ internal sealed partial class SelfTestRunner
             + $"{(per.Length > 0 ? per.ToString() : "no particle systems")}; splash camera mask {splashCamMask}; "
             + $"shots {splashShots} (filed under the step running then); clock {splashClock ?? "none"}; "
             + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
-            + $"ink released {splashInkReleased}; game ring {LoadingSpace.GameRing}, "
+            + $"graphics inked {splashInked}; game ring {LoadingSpace.GameRing}, "
             + F(
                 $"skip ring {splashRingDegrees:0.0} deg, its top {splashRingTopDeg:0.0} deg under the eye, "
             )
@@ -231,6 +231,22 @@ internal sealed partial class SelfTestRunner
             Fail(F($"the skip ring is under {MinRingDegrees:0.0} deg from the eye: ") + note);
         else if (splashRingClear < 0f)
             Fail("the skip ring covers the splash logo: " + note);
+        else if (splashInked > 0)
+            Fail(
+                "the splash drew logos in the void's ink, not their own colour (the black merge hand showed grey, #421): "
+                    + note
+            );
+        else if (splashLuma < 0f)
+            Fail(
+                "the void's luma was never taken: the splash look ended before 6 s into the clip: "
+                    + note
+            );
+        else if (splashLuma < MinSplashVoidLuma)
+            Fail(
+                F(
+                    $"the void is dark at 6 s (luma under {MinSplashVoidLuma:0.00}); flat shows its cream there (#421): "
+                ) + note
+            );
         else
             stepNote = note;
     }
@@ -373,6 +389,10 @@ internal sealed partial class SelfTestRunner
     /// misses only by sitting below the eye. The thin ring at 0.12 m drew 2.3 deg, a dot at the horizon.</summary>
     const float MinRingDegrees = LoadingLayout.RingDegrees * 0.8f;
     const float SplashRestSeconds = 5f;
+
+    // The flat splash's middle is its cream clear colour from the burst on; capped at LoadingLooks.VoidCap it reads
+    // about 0.78. A void that also takes the edge vignette ring reads 0.36 at 6 s (#421).
+    const float MinSplashVoidLuma = 0.6f;
 
     static void JudgeLook(
         LoadingSpace space,

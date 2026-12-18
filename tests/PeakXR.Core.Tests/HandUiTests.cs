@@ -31,6 +31,21 @@ public class DrawOrderTests
         Assert.True(DrawOrder.LoadingRoom < order);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(55)]
+    public void SplashParticles_DrawOverEveryWorldCanvasAndUnderHandUi(int original)
+    {
+        // Flat draws the boot splash's particles over its canvas (#421): they must beat any converted canvas.
+        short order = DrawOrder.SplashParticles(original);
+        Assert.True(order > DrawOrder.WorldCanvas(int.MaxValue));
+        Assert.True(order < DrawOrder.HandUi);
+    }
+
+    [Fact]
+    public void SplashParticles_KeepTheGamesRelativeOrder() =>
+        Assert.True(DrawOrder.SplashParticles(55) > DrawOrder.SplashParticles(0));
+
     [Fact]
     public void WorldCanvas_KeepsTheGamesRelativeOrder()
     {
