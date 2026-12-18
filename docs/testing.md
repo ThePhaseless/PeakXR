@@ -1175,7 +1175,7 @@ Run one section with `-peakxr-selftest-only set.Comfort`, or every section with 
 `tools/rig2.sh` runs the VR self-test without SteamVR: PEAK on the NVIDIA GPU, with Monado as the OpenXR runtime and a virtual headset with two Index controllers. It exists so that single-client runs can go side by side. Each instance has a number and its own game copy, Proton prefix, Monado, logs and screenshots under `~/.local/share/peakxr-rig2/i<N>`. The instances share the Steam client that is already running.
 
 1. Once per machine: `tools/rig2.sh build`. It builds Monado in a podman container, with `tools/rig2-monado.patch` on top.
-2. Per instance and build: `tools/rig2.sh setup 1 <worktree>/dist`. On btrfs the 16 GB game copy shares its blocks with the original.
+2. Per instance and build: `tools/rig2.sh setup 1 <worktree>/dist`. On btrfs the 16 GB game copy shares its blocks with the original. A queue that feeds instances uses `tools/rig2.sh ensure 1 <worktree>/dist` before each run instead: it compares the DLLs in the instance's game folder with the build's and sets the instance up again only when one differs or is missing, so a deploy by someone else between runs is never mistaken for the build under test (#422).
 3. `tools/rig2.sh run 1 <name> <max seconds> -peakxr-perf-lenient -peakxr-rig-driver [-peakxr-selftest-only <steps>]`. The results land in `i1/runs/<name>`: the usual logs and `shots/`, `haptics.jsonl` for `tools/haptics-check.py`, and `result.txt` with the GPU, CPU and RAM load.
 
 A launch can hang before BepInEx starts (2 of about 150). `run` stops one that has no `LogOutput.log` after 100 s and starts it again once; `result.txt` then says so, and `HUNG` when the second launch hung too.

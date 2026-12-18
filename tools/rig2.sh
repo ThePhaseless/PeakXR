@@ -4,6 +4,8 @@
 # prefix is written. The instances share the Steam client that is already running. Rootless.
 #   build                  build Monado with the rig's patch into the rig folder (once; podman, about 6 minutes)
 #   setup N DIST           (re)make instance N with the packaged build in DIST (<worktree>/dist)
+#   ensure N DIST          setup N DIST, unless every DLL of DIST is already in instance N byte for byte; says which.
+#                          A queue calls this before each run instead of trusting its own note of what it deployed
 #   run N NAME MAX [args]  one game run: start Monado, launch, wait for the self-test's end or MAX seconds, collect; a
 #                          launch with no BepInEx log after 100 s is started again once. It waits until the card has
 #                          room (free memory, at most three instances), and is refused at once when that could take
@@ -166,6 +168,27 @@ cmd_setup() {
         > "$I/config/monado/config_v0.json"
     sha256sum "$I/game/BepInEx/plugins/PeakXR/PeakXR.dll" | cut -c1-8 > "$I/build"
     say "instance $N ready: PeakXR.dll $(cat "$I/build")"
+}
+
+# Checks the DLLs themselves: a note of what was deployed goes stale as soon as anyone else sets the instance up (#422).
+cmd_ensure() {
+    instance "${1:-}"
+    local dist="${2:?usage: ensure N DIST}" sum f why=""
+    [[ -f $dist/PeakXR/BepInEx/plugins/PeakXR/PeakXR.dll ]] || die "no packaged build in $dist"
+    while read -r sum f; do
+        if [[ ! -f $I/game/BepInEx/$f ]]; then
+            why="$f is missing"
+        elif [[ $(sha256sum < "$I/game/BepInEx/$f") != "$sum  -" ]]; then
+            why="$f differs"
+        fi
+        [[ -z $why ]] || break
+    done < <(cd "$dist/PeakXR/BepInEx" && find . -name '*.dll' -exec sha256sum {} +)
+    if [[ -z $why ]]; then
+        say "instance $N already has the build in $dist (PeakXR.dll $(cut -c1-8 "$I/build" 2>/dev/null)), setup skipped"
+        return
+    fi
+    say "instance $N: ${why#./}, setting it up again"
+    cmd_setup "$N" "$dist"
 }
 
 # What the player's account and the first rig must look like before and after a run.
@@ -351,6 +374,6 @@ cmd_remove() {
 }
 
 case "${1:-}" in
-build | setup | run | shards | stop | status | remove | _inner) c=$1; shift; "cmd_$c" "$@" ;;
+build | setup | ensure | run | shards | stop | status | remove | _inner) c=$1; shift; "cmd_$c" "$@" ;;
 *) sed -n '2,/^set -/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac
