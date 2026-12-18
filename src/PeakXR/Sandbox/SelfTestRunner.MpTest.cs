@@ -2083,11 +2083,9 @@ internal sealed partial class SelfTestRunner
         var front = Flat(lastSpot - slot);
         Face(slot);
         yield return Wait(0.5f);
-        yield return MpEyeTo(() =>
-        {
-            float away = Vector3.Dot(rig.Head.position - slot, front);
-            return slot + front * Mathf.Min(away, RealScale.World(KioskEyeOut));
-        });
+        // Out to KioskEyeOut both ways: an eye stopped closer, over the counter (0.27 m out in c3j and c3k), started the face
+        // ray below inside the kiosk, and the step skipped.
+        yield return MpEyeTo(() => slot + front * RealScale.World(KioskEyeOut));
         Face(centre);
         yield return Wait(0.5f);
         var eye = rig.Head.position;
@@ -2113,7 +2111,11 @@ internal sealed partial class SelfTestRunner
         }
         if (!KioskFace(slot, out var face) && !KioskFace(bounds.center, out face))
         {
-            failed("no kiosk face at hand height from the stand spot");
+            failed(
+                F(
+                    $"no kiosk face at hand height from the stand spot (eye {Vector3.Dot(eye - slot, front):0.00} m out from the card slot, wanted {RealScale.World(KioskEyeOut):0.00})"
+                )
+            );
             yield break;
         }
         var touch = face.point + face.normal * 0.02f;
