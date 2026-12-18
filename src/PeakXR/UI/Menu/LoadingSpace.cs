@@ -471,8 +471,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         grownScale.Clear();
     }
 
-    /// <summary>Gives inked art its own colour back, keeping the live alpha (the game's Animator owns it). The
-    /// splash calls this once its void turns light.</summary>
+    /// <summary>Gives inked art its own colour back, keeping the live alpha (the game's Animator owns it).</summary>
     private void RestoreInk()
     {
         for (int i = 0; i < inked.Count; i++)

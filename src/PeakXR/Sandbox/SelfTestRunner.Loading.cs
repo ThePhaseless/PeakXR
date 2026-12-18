@@ -236,7 +236,12 @@ internal sealed partial class SelfTestRunner
                 "the splash drew logos in the void's ink, not their own colour (the black merge hand showed grey, #421): "
                     + note
             );
-        else if (splashLuma >= 0f && splashLuma < MinSplashVoidLuma)
+        else if (splashLuma < 0f)
+            Fail(
+                "the void's luma was never taken: the splash look ended before 6 s into the clip: "
+                    + note
+            );
+        else if (splashLuma < MinSplashVoidLuma)
             Fail(
                 F(
                     $"the void is dark at 6 s (luma under {MinSplashVoidLuma:0.00}); flat shows its cream there (#421): "

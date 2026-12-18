@@ -122,7 +122,7 @@ internal sealed class LoadingSplash
             var group = g != null ? g.GetComponentInParent<CanvasGroup>(true) : null;
             groups.Add(group);
             active.Add(g != null && g.isActiveAndEnabled);
-            // The vignette ring (Canvas/Fade, a ProceduralImage with a border, ProceduralImage.cs:36) only darkens
+            // The vignette ring (Canvas/Fade, a ProceduralImage with a border; 0 means filled, ProceduralImage.cs:197, :205) only darkens
             // the flat screen's edges: the middle the void stands for shows what is behind it (#421).
             var rect = g != null ? g.rectTransform.rect : default;
             tints.Add(
@@ -195,8 +195,8 @@ internal sealed class LoadingSplash
         Plugin.Log.LogInfo(log.ToString());
     }
 
-    /// <summary>Each frame while the splash shows: the composited, capped and eased void, first-active logs, the
-    /// one-way ink release and the particle cap held against the Animator. Allocation-free except the logs.</summary>
+    /// <summary>Each frame while the splash shows: the composited, capped and eased void, first-active logs and the
+    /// particle cap held against the Animator. Allocation-free except the logs.</summary>
     public void Tick(Camera splashCam, Camera cam, float dt)
     {
         if (splashCam == null)
