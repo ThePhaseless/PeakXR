@@ -1,19 +1,20 @@
-using System;
 using System.Collections.Generic;
 using System.Text;
 using PeakXR.Core;
 using UnityEngine;
+using UnityEngine.UI.ProceduralImage;
 
 namespace PeakXR.UI.Menu;
 
 /// <summary>
 /// The boot splash in the loading space. The headset eye stands where the splash camera stood, looking its way;
 /// the game's logos float at the canvas's own distance and the splash's particle systems play live around the
-/// player, their start colours capped (<see cref="LoadingLooks.ParticleCap"/>) so the white flash stays soft. The
-/// void takes the colour the flat splash showed: the camera's clear colour with the hidden full-screen fills
-/// (<see cref="ScreenBacking"/>) composited over it as the Animator fades them, capped and eased so a flash never
-/// lands in one frame. Once that void turns light the black logos, inked to read on the dark start, get their own
-/// colour back.
+/// player over the logos as on the monitor (<see cref="DrawOrder.SplashParticles"/>), their start colours capped
+/// (<see cref="LoadingLooks.ParticleCap"/>) so the white flash stays soft. The void takes the colour the middle of
+/// the flat splash showed: the camera's clear colour with the hidden full-screen fills (<see cref="ScreenBacking"/>)
+/// composited over it as the Animator fades them, capped and eased so a flash never lands in one frame. The logos
+/// keep their own colours: the void matches what flat drew behind them, and a black logo on a black screen is meant
+/// to be unseen (the merge's black hand, #421).
 /// </summary>
 internal sealed class LoadingSplash
 {
@@ -26,26 +27,24 @@ internal sealed class LoadingSplash
     private const float AfterBurstSeconds = 4.2f;
 
     private readonly ScreenBacking backing;
-    private readonly Action restoreInk;
     private readonly List<CanvasGroup> groups = new();
     private readonly List<bool> active = new();
+    private readonly List<bool> tints = new();
     private readonly List<ParticleSystem> systems = new();
     private readonly List<ParticleSystem.MinMaxGradient> startColors = new();
     private readonly List<bool> capped = new();
+    private readonly List<ParticleSystemRenderer> sorted = new();
+    private readonly List<int> sortOrders = new();
     private readonly List<ParticleSystem> scratch = new();
     private float adoptTime;
     private bool distanceLogged;
     private bool afterBurstLogged = true;
     private bool recapLogged;
 
-    public LoadingSplash(ScreenBacking backing, Action restoreInk)
+    public LoadingSplash(ScreenBacking backing)
     {
         this.backing = backing;
-        this.restoreInk = restoreInk;
     }
-
-    /// <summary>The void turned light and the black logos got their colour back (self-test).</summary>
-    internal bool InkReleased { get; private set; }
 
     /// <summary>Particle systems found in the splash scene at adopt (self-test).</summary>
     internal int ParticleSystems => systems.Count;
@@ -106,7 +105,6 @@ internal sealed class LoadingSplash
     public void Adopt(Camera splashCam)
     {
         Undo();
-        InkReleased = false;
         adoptTime = Time.unscaledTime;
         afterBurstLogged = false;
         recapLogged = false;
@@ -124,11 +122,19 @@ internal sealed class LoadingSplash
             var group = g != null ? g.GetComponentInParent<CanvasGroup>(true) : null;
             groups.Add(group);
             active.Add(g != null && g.isActiveAndEnabled);
+            // The vignette ring (Canvas/Fade, a ProceduralImage with a border, ProceduralImage.cs:36) only darkens
+            // the flat screen's edges: the middle the void stands for shows what is behind it (#421).
+            var rect = g != null ? g.rectTransform.rect : default;
+            tints.Add(
+                g is not ProceduralImage p
+                    || LoadingPalette.TintsCentre(p.BorderWidth, rect.width, rect.height)
+            );
             if (g != null)
                 log.Append(
                     $"\n  {g.name} sibling {g.transform.GetSiblingIndex()} {Rgb(g.color)} a {g.color.a:0.00}"
                         + $"{(group != null ? $" group '{group.name}' {group.alpha:0.00}" : "")}"
                         + $"{(g.isActiveAndEnabled ? "" : " inactive")}"
+                        + (tints[i] ? "" : " (edge ring, not in the void)")
                 );
         }
         Plugin.Log.LogInfo(log.ToString());
@@ -152,6 +158,12 @@ internal sealed class LoadingSplash
                 startColors.Add(start);
                 var renderer = ps.GetComponent<ParticleSystemRenderer>();
                 var mat = renderer != null ? renderer.sharedMaterial : null;
+                if (renderer != null)
+                {
+                    sorted.Add(renderer);
+                    sortOrders.Add(renderer.sortingOrder);
+                    renderer.sortingOrder = DrawOrder.SplashParticles(renderer.sortingOrder);
+                }
                 log.Append(
                         $"\n  '{ps.name}' layer {LayerMask.LayerToName(ps.gameObject.layer)} "
                             + $"at {view.InverseTransformPoint(ps.transform.position)} in camera space, "
@@ -198,7 +210,7 @@ internal sealed class LoadingSplash
         for (int i = 0; i < n; i++)
         {
             var g = hidden[i];
-            if (g == null || !g.isActiveAndEnabled)
+            if (g == null || !g.isActiveAndEnabled || !tints[i])
                 continue;
             if (!active[i])
             {
@@ -219,14 +231,6 @@ internal sealed class LoadingSplash
             ExpSmooth.Factor(1f / EaseSeconds, dt)
         );
         cam.backgroundColor = eased;
-        if (!InkReleased && LoadingLooks.Luma(Of(eased)) > LoadingLooks.InkReleaseLuma)
-        {
-            InkReleased = true;
-            restoreInk();
-            Plugin.Log.LogInfo(
-                $"[ui.menu] splash void turned light {Rgb(eased)}: black logos shown as drawn"
-            );
-        }
         HoldCap();
         if (!afterBurstLogged && Time.unscaledTime - adoptTime > AfterBurstSeconds)
         {
@@ -276,11 +280,17 @@ internal sealed class LoadingSplash
                 var main = systems[i].main;
                 main.startColor = startColors[i];
             }
+        for (int i = 0; i < sorted.Count; i++)
+            if (sorted[i] != null)
+                sorted[i].sortingOrder = sortOrders[i];
+        sorted.Clear();
+        sortOrders.Clear();
         systems.Clear();
         startColors.Clear();
         capped.Clear();
         groups.Clear();
         active.Clear();
+        tints.Clear();
     }
 
     private static bool OverCap(ParticleSystem.MinMaxGradient g) =>

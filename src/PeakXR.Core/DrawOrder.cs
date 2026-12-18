@@ -48,6 +48,12 @@ public static class DrawOrder
     public static short WorldCanvas(int original) =>
         (short)(WorldUi + System.Math.Clamp(original, -1000, 1500));
 
+    /// <summary>The boot splash's particles (the black hole, its sparks, the starburst). Flat draws them over the
+    /// splash canvas (orders 55 and 0 against the canvas's 0 at 100 m); converted to world UI the canvas would cover
+    /// them, so they sit just over every converted canvas and keep their own order (#421).</summary>
+    public static short SplashParticles(int original) =>
+        (short)(WorldUi + 1501 + System.Math.Clamp(original, 0, 400));
+
     /// <summary>A page while a hand holds it up (the boarding card, the passport, the guidebook): over all hand UI, so
     /// nothing at the hands or the belt draws on its face, whatever lies behind it and however near (#371, #374, #375).
     /// It keeps its depth test: a glove in front still covers it, and the UI on that glove shows with it.</summary>
