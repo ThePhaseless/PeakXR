@@ -319,7 +319,7 @@ public static class ArmSwivel
         float bx,
         float by,
         float bz,
-        Span<float> shape,
+        ReadOnlySpan<float> shape,
         int o
     )
     {

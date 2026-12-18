@@ -112,7 +112,7 @@ internal sealed partial class SelfTestRunner
         )
         foreach (var runtime in new[] { "OpenXR", "OpenVR" })
         {
-            var src = Path.Combine(Path.Combine(deps, runtime), "UnitySubsystemsManifest.json");
+            var src = Path.Combine(deps, runtime, "UnitySubsystemsManifest.json");
             if (!File.Exists(src))
                 continue;
             found++;
@@ -124,7 +124,9 @@ internal sealed partial class SelfTestRunner
             }
             var library = match.Groups["name"].Value.Trim();
             var dst = Path.Combine(
-                Path.Combine(Path.Combine(dataDir, "UnitySubsystems"), library),
+                dataDir,
+                "UnitySubsystems",
+                library,
                 "UnitySubsystemsManifest.json"
             );
             if (File.Exists(dst))
