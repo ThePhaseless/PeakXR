@@ -432,7 +432,7 @@ internal sealed partial class SelfTestRunner
         {
             if (!SandboxActions.SetHostRunSetting(RunSettings.SETTINGTYPE.HelpingHand, 1))
             {
-                SetupFailed("kick mode could not be set on the host");
+                Fail("setup failed: kick mode could not be set on the host");
                 yield break;
             }
             bodyRestore += SandboxActions.RestoreRunSettings;
@@ -446,7 +446,7 @@ internal sealed partial class SelfTestRunner
             // would pass as proof.
             if (RunSettings.GetValue(RunSettings.SETTINGTYPE.HelpingHand) != 1)
             {
-                SetupFailed("kick mode was set, but the run still reads none");
+                Fail("setup failed: kick mode was set, but the run still reads none");
                 yield break;
             }
         }
