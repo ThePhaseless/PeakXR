@@ -23,7 +23,8 @@ public static partial class SandboxActions
     static GameObject testWall;
 
     // What SetRunSetting overwrote, so RestoreRunSettings can put it back before a later run, a hosted lobby
-    // (SyncData carries IsCustomRun to guests, RunSettings.cs:561-568) or a boarding-pass SaveToDisk (:272) sees it.
+    // (SyncData carries IsCustomRun to guests at boarding, AirportCheckInKiosk.cs:121-157, RunSettings.cs:561-568) or a
+    // custom-options click saves the whole dict to PlayerPrefs (Increment/ResetAll, RunSettings.cs:272-324) sees it.
     static readonly System.Collections.Generic.Dictionary<
         RunSettings.SETTINGTYPE,
         int
@@ -131,13 +132,39 @@ public static partial class SandboxActions
     /// A run setting (<c>RunSettings.SetValue</c>, RunSettings.cs:426), not saved to disk. The game reads custom
     /// values only in a custom run outside the airport (:348), so this marks the run custom, which also blocks
     /// achievements for it (:136). HelpingHand 1 is kick mode (CharacterGrabbing.cs:33). The game clears the custom
-    /// flag only from the boarding pass, so <see cref="RestoreRunSettings"/> undoes all of it on the title scene and
+    /// flag only from the boarding pass, so <see cref="RestoreRunSettings"/> undoes all of it on the title or airport scene and
     /// when the sandbox deactivates.
     /// </summary>
-    public static bool SetRunSetting(RunSettings.SETTINGTYPE type, int value)
+    public static bool SetRunSetting(RunSettings.SETTINGTYPE type, int value) =>
+        OfflineGuard() && ApplyRunSetting(type, value);
+
+    /// <summary>
+    /// <see cref="SetRunSetting"/> for the self-test's host, online too (the two-client kick-mode step). Master only and
+    /// off the airport: the kick is decided on the kicker's client alone (CharacterGrabbing.cs:85-106, KickCast on
+    /// IsMine, its Fall and force go out as RPCs, Character.cs:456, :1781), so the guest needs no value, and nothing
+    /// pushes it to them; only a boarding would (AirportCheckInKiosk.cs:121-157), and a joiner (GameUtils.cs:176). The
+    /// caller restores it with <see cref="RestoreRunSettings"/> after its step.
+    /// </summary>
+    internal static bool SetHostRunSetting(RunSettings.SETTINGTYPE type, int value)
     {
-        if (!OfflineGuard())
+        var c = Character.localCharacter;
+        if (!PhotonNetwork.IsMasterClient || c == null || c.inAirport)
+        {
+            Plugin.Log.LogWarning(
+                $"[sandbox] run setting {type} not set: only the host may, off the airport"
+            );
             return false;
+        }
+        if (!ApplyRunSetting(type, value))
+            return false;
+        Plugin.Log.LogInfo(
+            $"[sandbox] host run setting {type} = {value} (in memory, {(PhotonNetwork.OfflineMode ? "offline" : "online")})"
+        );
+        return true;
+    }
+
+    static bool ApplyRunSetting(RunSettings.SETTINGTYPE type, int value)
+    {
         RunSettings.Init();
         int before = RunSettings.GetValue(type, forceGetCustomValue: true);
         if (!RunSettings.SetValue(type, value))

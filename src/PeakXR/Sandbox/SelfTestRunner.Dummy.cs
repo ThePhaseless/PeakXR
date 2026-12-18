@@ -207,7 +207,7 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.vr.425-reach-out-grace-fist", 50f, MpReachOutGraceFist);
         yield return DummyStep("dummy.vr.424-reach-out-far", 50f, MpReachOutFar);
         yield return HostWake();
-        yield return DummyStep("dummy.kick-mode", 75f, KickModeOnDummy);
+        yield return DummyStep("dummy.kick-mode", 75f, KickModeAsHost);
         // Off the lip of the look-down's step before carry: left there A carried from the foot of the face (combined run).
         yield return WarpHome();
         yield return DummyStep("dummy.carry", 90f, MpCarry);
@@ -419,22 +419,37 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>dummy.kick-mode: kick mode is a run setting the host picks (CharacterGrabbing.cs:33), so the step sets
-    /// it itself, and MpStep puts it back after the step on any verdict.</summary>
-    IEnumerator KickModeOnDummy()
+    /// <summary>kick-mode and dummy.kick-mode: kick mode is a run setting the host picks (CharacterGrabbing.cs:33). Where
+    /// A hosts (the dummy, and the two-client layouts with A as host) and the run has none, the step sets it on A alone
+    /// (<see cref="SandboxActions.SetHostRunSetting"/>, in memory), and MpStep puts it back after the step on any verdict.
+    /// Where B hosts, B's own run decides, and <see cref="KickMode"/> skips without it.</summary>
+    IEnumerator KickModeAsHost()
     {
-        if (!SandboxActions.SetRunSetting(RunSettings.SETTINGTYPE.HelpingHand, 1))
+        if (
+            RunSettings.GetValue(RunSettings.SETTINGTYPE.HelpingHand) != 1
+            && PhotonNetwork.IsMasterClient
+        )
         {
-            SetupFailed("kick mode could not be set (sandbox off?)");
-            yield break;
+            if (!SandboxActions.SetHostRunSetting(RunSettings.SETTINGTYPE.HelpingHand, 1))
+            {
+                SetupFailed("kick mode could not be set on the host");
+                yield break;
+            }
+            bodyRestore += SandboxActions.RestoreRunSettings;
+            // Also when the step ends mid-kick: a kick left set stops A walking for the rest of the run.
+            bodyRestore += () =>
+            {
+                if (Character.localCharacter != null)
+                    Character.localCharacter.data.isKicking = false;
+            };
+            // A failure, not KickMode's skip: mp-check accepts a kick-mode SKIP (NA_OK), so a set that did not take
+            // would pass as proof.
+            if (RunSettings.GetValue(RunSettings.SETTINGTYPE.HelpingHand) != 1)
+            {
+                SetupFailed("kick mode was set, but the run still reads none");
+                yield break;
+            }
         }
-        bodyRestore += SandboxActions.RestoreRunSettings;
-        // Also when the step ends mid-kick: a kick left set stops A walking for the rest of the run.
-        bodyRestore += () =>
-        {
-            if (Character.localCharacter != null)
-                Character.localCharacter.data.isKicking = false;
-        };
         yield return KickMode();
         // The game ends a kick only while kick mode is on (CharacterGrabbing.cs:93-101), and a kick stops all walking
         // (Character.CheckMovement, Character.cs:1508). The restore turns the mode off right after the shove, so the kick
