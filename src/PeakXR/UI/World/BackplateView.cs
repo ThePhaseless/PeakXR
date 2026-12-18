@@ -205,6 +205,8 @@ internal static class BackplateView
         // The title crops its canvas to the screen rect (TitleMenuDepth.Crop): clipped there, its plate's rounded
         // corners and rim were cut back to a hard 16:9 rectangle.
         image.maskable = false;
+        // The setter only redoes the stencil: a crop already on the canvas registered the plate at SetParent.
+        image.RecalculateClipping();
         Plugin.Log.LogInfo($"[ui.world] canvas '{t.Canvas.name}': menu backplate added");
         return image;
     }

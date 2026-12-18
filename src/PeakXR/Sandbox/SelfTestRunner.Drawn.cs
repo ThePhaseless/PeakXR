@@ -72,7 +72,30 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return Wait(0.5f);
         }
+        stepNote = TitlePlateNote(root);
         yield return PanelInEyes(root, "vr-02c-title");
+    }
+
+    /// <summary>The title's plate core, rim and clipping: the screen's crop (TitleMenuDepth.Crop) must not cut its
+    /// rounded corners and rim back to the canvas rect (#420).</summary>
+    string TitlePlateNote(Canvas root)
+    {
+        var id = root.GetInstanceID();
+        foreach (var t in WorldCanvases.Tracked)
+        {
+            if (t.Id != id)
+                continue;
+            if (t.Plate == null || !t.Plate.isActiveAndEnabled)
+                return "no title plate shown";
+            var rt = t.Plate.rectTransform;
+            var r = t.Plate.canvasRenderer;
+            if (r.hasRectClipping)
+                Fail("the title plate is clipped to a rect: its rounded rim is cut square");
+            return FormattableString.Invariant(
+                $"plate {rt.sizeDelta.x:0}x{rt.sizeDelta.y:0} at {rt.anchoredPosition.x:0},{rt.anchoredPosition.y:0} rim {t.PlateFringe:0} px, corner x{1f / t.Plate.pixelsPerUnitMultiplier:0.00}, sprite {(t.Plate.sprite != null ? t.Plate.sprite.name : "none")}, maskable {t.Plate.maskable}, rect clipping {r.hasRectClipping}, alpha {t.Plate.color.a:0.00}x{r.GetInheritedAlpha():0.00}, content {t.PlateContentMin}..{t.PlateContentMax} on canvas {t.Rect.rect.size}, sibling {rt.GetSiblingIndex()}, parent '{rt.parent.name}'"
+            );
+        }
+        return "title canvas not tracked";
     }
 
     /// <summary>vr.137: over a gap in the panel on show at the title, where no dot lands, the beam reaches that panel
