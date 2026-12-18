@@ -8,7 +8,7 @@ dotnet = "11"
 jq = "1.8"
 
 [env]
-# ilspycmd targets net8; let it run on the newer mise-managed runtime
+# ilspycmd targets net8 and the test projects (and tools/GlbTrim) net10.0; let them run on the newer mise-managed runtime
 DOTNET_ROLL_FORWARD = "Major"
 # Build and test tasks run niced on their own compiler server (peakxr-nice) so SteamVR keeps its cores;
 # no node reuse, so a leftover un-niced MSBuild node never starts that server un-niced.

@@ -52,6 +52,8 @@ Changes vs plan: none. Add 5.4.23.5 note only.
 | 9.0 | STS, maintenance, SDK 9.0.319, **EOL 2026-11-10** (about 3 weeks) |
 | 11.0 | STS, "go-live" RC2 (`11.0.100-rc.2.26504.105`). GA expected November 2026. Do not adopt before GA. |
 
+Update 2026-12-18: the repo moved to SDK 11.0.101 (`mise.toml` `dotnet = "11"`, `global.json` 11.0.101); `LangVersion` stays 14.0 and the test projects stay `net10.0`, run on the 11 runtime through `DOTNET_ROLL_FORWARD=Major`.
+
 `mise.toml`: `dotnet = "10"` (resolves to 10.0.402). Test projects `net10.0`. `ilspycmd` shim: current `9.1.0.7988` still works with `DOTNET_ROLL_FORWARD=Major`; latest is `11.1.0.9782` (optional bump).
 
 ### Trial I ran (verified, scratch copy of `src/PeakXR.Core` + `tests/PeakXR.Core.Tests`)
