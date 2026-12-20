@@ -25,8 +25,8 @@ namespace PeakXR.Render;
 /// EarlyUpdate.XRUpdate is the runtime's frame begin. Next to that: the runtime's GPU and compositor times, its
 /// XR_META_performance_metrics counters where Unity's OpenXR provider registers them, draw-call counters, the frame cap,
 /// VSync and the desktop monitor's rate (a present locked to the monitor would cap the headset), idle pacing, and a
-/// verdict (Core <see cref="PerfLine"/>), left out for an over-budget frame on Direct3D11, where the runtime's frame
-/// wait lands inside main busy (#306). For hand latency (#307) it also logs how old the controller sample is when the
+/// verdict (Core <see cref="PerfLine"/>), which on Direct3D 11 and 12, where the runtime's frame wait lands inside main
+/// busy (#306, #6), names only a GPU over its share and otherwise leaves an over-budget frame unjudged. For hand latency (#307) it also logs how old the controller sample is when the
 /// rig poses the frame for render, and how far the rig's late HMD read moves past the frame-start sample beside the
 /// head's own turn rate (<see cref="NoteBeforeRender"/>), and the same for the controllers (nothing is posed from
 /// theirs). Per frame it only reads timestamps and the two controllers' poses; the line is built in a
@@ -66,7 +66,7 @@ internal static class PerfProbe
     private static int compositorFrames;
     private static int renderThreadFrames;
 
-    // The runtime's frame wait lands in main busy there, so the compositor wait reads 0 (b26, #306).
+    // The runtime's frame wait lands in main busy there, so the compositor wait reads 0 (D3D11: b26, #306; D3D12 under SteamVR: #6).
     private static bool waitInBusy;
 
     private static readonly FrameRing SampleAge = new();
@@ -127,7 +127,9 @@ internal static class PerfProbe
             return;
         installed = true;
         waitInBusy =
-            SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Direct3D11;
+            SystemInfo.graphicsDeviceType
+                is UnityEngine.Rendering.GraphicsDeviceType.Direct3D11
+                    or UnityEngine.Rendering.GraphicsDeviceType.Direct3D12;
         try
         {
             var loop = PlayerLoop.GetCurrentPlayerLoop();

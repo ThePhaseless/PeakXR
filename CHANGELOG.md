@@ -2,6 +2,12 @@
 
 Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. Releases before 0.4.0 are listed at https://github.com/ThePhaseless/PeakXR/releases.
 
+## Unreleased
+
+### Fixed
+
+- On Direct3D 12 and 11, the perf line in the log names the GPU when the GPU misses the headset's frame budget. It used to blame the main thread on Direct3D 12 and judge nothing on Direct3D 11. (#6)
+
 ## 0.4.0
 
 You can play this version with friends who still have 0.3.3. The eye gaze and the matching lean need 0.4.0 on both sides.

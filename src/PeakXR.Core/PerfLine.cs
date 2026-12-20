@@ -21,8 +21,8 @@ public enum FrameBound
     /// <summary>No headset rate to judge against.</summary>
     Unknown,
 
-    /// <summary>The frame is over budget on a graphics API whose runtime frame wait lands inside main busy (D3D11), so
-    /// main thread, GPU and waiting can't be told apart.</summary>
+    /// <summary>The frame is over budget with the GPU within its share, on a graphics API whose runtime frame wait lands
+    /// inside main busy (Direct3D 11 and 12), so main-thread work and waiting can't be told apart.</summary>
     WaitInBusy,
 }
 
@@ -37,7 +37,8 @@ public static class PerfLine
     /// <summary>A frame up to this share over the budget still counts as on rate (averages carry the odd miss).</summary>
     public const float OnRateSlack = 1.1f;
 
-    /// <param name="waitInBusy">The runtime's frame wait counts in main busy (D3D11), so an over-budget frame is not
+    /// <param name="waitInBusy">The runtime's frame wait counts in main busy (Direct3D 11 and 12): an over-budget frame
+    /// names the GPU when its time is over <see cref="FramePacing.GpuShare"/> of the budget and is otherwise not
     /// judged.</param>
     public static FrameBound Judge(
         float frameMs,
@@ -51,11 +52,12 @@ public static class PerfLine
             return FrameBound.Unknown;
         if (!(frameMs > OnRateSlack * budgetMs))
             return FrameBound.OnRate;
-        if (waitInBusy)
-            return FrameBound.WaitInBusy;
         float limit = FramePacing.GpuShare * budgetMs;
-        bool main = mainBusyMs > limit;
         bool gpu = gpuMs > limit;
+        // Busy holds the runtime's frame wait there: only a GPU over its share can be named (#6, #306).
+        if (waitInBusy)
+            return gpu ? FrameBound.Gpu : FrameBound.WaitInBusy;
+        bool main = mainBusyMs > limit;
         if (main && gpu)
             return mainBusyMs >= gpuMs ? FrameBound.MainThread : FrameBound.Gpu;
         if (main)
@@ -71,7 +73,7 @@ public static class PerfLine
             FrameBound.Gpu => "GPU",
             FrameBound.Waiting => "waiting (render thread, compositor or present)",
             FrameBound.WaitInBusy =>
-                "not judged on D3D11 (the runtime's frame wait counts in main busy)",
+                "not judged on Direct3D (the runtime's frame wait counts in main busy)",
             _ => "not judged (no headset rate)",
         };
 
