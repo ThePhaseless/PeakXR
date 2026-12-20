@@ -165,6 +165,19 @@ internal sealed class SocialHands : IGripExtension
         // A reach the game never caught on (no GUIManager.Grasp) was called off.
         if (kinds[h] == SocialKind.Reach && !grasped[h])
             Affordance.Cancel(ctx.Left);
+        if (kinds[h] == SocialKind.Reach)
+        {
+            var who = characters[h];
+            string from =
+                who != null && who.refs.view != null
+                    ? System.FormattableString.Invariant($"player {who.refs.view.OwnerActorNr}")
+                    : "the friend";
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[interact.social] t{Time.unscaledTime:0.00} reach-out {(h == 0 ? "L" : "R")} let go by the grip from {from} (caught {grasped[h]})"
+                )
+            );
+        }
         Clear(h);
         return true;
     }
@@ -944,6 +957,19 @@ internal sealed class SocialHands : IGripExtension
     private readonly bool[] shown = new bool[2];
     private readonly bool[] reachOutGrip = new bool[2];
 
+    // #451 diagnostics, per hand: last frame's grip, the logged armed friend (grace included), ArmedNow last frame,
+    // "something nearer took the grip" last frame, the last time the grip was open, the frame BeginReachOut wrote a line,
+    // and the cause captured on the frame ArmedNow dropped (null: the press itself took it).
+    private readonly bool[] reachGripWas = new bool[2];
+    private readonly int[] reachArmedId = { -1, -1 };
+    private readonly bool[] reachArmedNowWas = new bool[2];
+    private readonly bool[] reachBusy = new bool[2];
+    private readonly float[] reachOpenAt = new float[2];
+    private readonly int[] reachNoteFrame = { -1, -1 };
+    private readonly float[] reachLostAt = new float[2];
+    private readonly float[] reachLostStretch = new float[2];
+    private readonly string[] reachLostWhy = new string[2];
+
     /// <summary>The pick armed but its tick has not played: arming under a refusal ticks once it clears.</summary>
     private readonly bool[] tickDue = new bool[2];
 
@@ -981,6 +1007,16 @@ internal sealed class SocialHands : IGripExtension
     {
         for (int h = 0; h < 2; h++)
         {
+            if (reachArmedId[h] >= 0)
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[interact.social] t{Time.unscaledTime:0.00} reach-out {(h == 0 ? "L" : "R")} lost: the reach-out is off (climbing, kick mode, passed out, input blocked or the setting)"
+                    )
+                );
+            reachArmedId[h] = -1;
+            reachArmedNowWas[h] = false;
+            reachBusy[h] = false;
+            reachGripWas[h] = PhysicalInteraction.GripClosed(h == 0); // a press made while off never logs later
             reachPick[h].Reset();
             // Restarts a held span; what was learned stays (same player, tracking space).
             reachArm[h].Sample(0f, 0f, ReachOut.NominalArm, false, 0f);
@@ -1062,24 +1098,69 @@ internal sealed class SocialHands : IGripExtension
                 || Inventory.PackPanel.Instance.HoldsPointed(h);
             bool skip =
                 !state.Tracked || kinds[h] != SocialKind.None || glowed[h] || holder || packPoint;
+            // #451: the press ran before this Tick (ReachOutGrip.ClaimPress); the pick and busy state read here are what it saw.
+            bool gripClosed = PhysicalInteraction.GripClosed(left);
+            if (gripClosed && !reachGripWas[h] && reachNoteFrame[h] != Time.frameCount)
+                NotePress(
+                    c,
+                    rig,
+                    h,
+                    shoulder,
+                    hand,
+                    arm,
+                    cfg.ReachOutStretch,
+                    !state.Tracked ? "hand untracked"
+                        : kinds[h] != SocialKind.None ? "the grip took " + kinds[h]
+                        : holder ? "hand holds an item"
+                        : packPoint ? "pack panel"
+                        : glowed[h] ? "touch glow on a friend's hand"
+                        : null
+                );
+            reachGripWas[h] = gripClosed;
+            if (state.Grip < ReachOut.OpenGrip)
+                reachOpenAt[h] = now;
             if (packPoint)
                 pick.Reset();
             // Offers only before the press (AnalogButton(0.6f, 0.4f), PhysicalInteraction.Hand.Grip). Something nearer
             // taking this grip reads as a lost pick, so Grace and ReTick apply to a hand flickering at a rock edge.
-            if (
+            bool busy =
                 !skip
                 && state.Grip < 0.6f
                 && Offer(c, rig, pick, shoulder, hand)
-                && PhysicalInteraction.HandBusy(c, left, out _)
-            )
+                && PhysicalInteraction.HandBusy(c, left, out _);
+            if (busy)
                 pick.Begin();
-            pick.Step(
-                ReachOut.Stretch(shoulder, hand, arm),
-                cfg.ReachOutStretch,
-                state.Grip < ReachOut.OpenGrip,
-                now
-            );
+            reachBusy[h] = busy;
+            float stretch = ReachOut.Stretch(shoulder, hand, arm);
+            pick.Step(stretch, cfg.ReachOutStretch, state.Grip < ReachOut.OpenGrip, now);
+            // #451: the cause is taken on the frame ArmedNow drops (a later line would read gates that pass again); the edges
+            // come from ArmedFriend, grace included, so a busy flicker shorter than ReachOut.Grace writes nothing.
+            bool armedNow = pick.ArmedNow;
+            if (reachArmedNowWas[h] && !armedNow)
+            {
+                reachLostAt[h] = now;
+                reachLostStretch[h] = stretch;
+                reachLostWhy[h] =
+                    kinds[h] != SocialKind.None || state.Grip >= 0.6f ? null
+                    : !state.Tracked ? "hand untracked"
+                    : packPoint ? "pack panel took the hand"
+                    : holder ? "hand holds an item"
+                    : glowed[h] ? "touch glow on a friend's hand"
+                    : busy ? "something nearer takes the grip"
+                    : stretch < cfg.ReachOutStretch - ReachOut.StretchExit
+                        ? "stretch under the hold"
+                    : "aim past the hold, out of range or no longer helpable";
+            }
+            reachArmedNowWas[h] = armedNow;
             int armedId = pick.ArmedFriend;
+            if (armedId != reachArmedId[h])
+            {
+                if (armedId >= 0)
+                    NoteArmed(c, rig, h, armedId, shoulder, hand, arm, cfg.ReachOutStretch);
+                else if (reachLostWhy[h] != null)
+                    NoteLost(c, rig, h, shoulder, hand, arm, cfg.ReachOutStretch);
+                reachArmedId[h] = armedId;
+            }
             tickDue[h] = armedId >= 0 && (tickDue[h] || pick.Acquired);
             var friend = Resolve(armedId >= 0 ? armedId : pick.Friend);
             reachOutChar[h] = friend;
@@ -1248,6 +1329,136 @@ internal sealed class SocialHands : IGripExtension
         return null;
     }
 
+    private void NoteArmed(
+        Character c,
+        VRRig rig,
+        int h,
+        int id,
+        System.Numerics.Vector3 shoulder,
+        System.Numerics.Vector3 hand,
+        float arm,
+        float enter
+    )
+    {
+        var who = Resolve(id);
+        if (who != null)
+            NoteReach("armed", c, rig, h, who, shoulder, hand, arm, enter, null, null);
+    }
+
+    private void NoteLost(
+        Character c,
+        VRRig rig,
+        int h,
+        System.Numerics.Vector3 shoulder,
+        System.Numerics.Vector3 hand,
+        float arm,
+        float enter
+    )
+    {
+        string at = System.FormattableString.Invariant(
+            $"at the loss {Time.unscaledTime - reachLostAt[h]:0.00} s ago: {reachLostWhy[h]}, stretch {reachLostStretch[h]:0.00}"
+        );
+        var who = Resolve(reachArmedId[h]);
+        if (who != null)
+            NoteReach("lost", c, rig, h, who, shoulder, hand, arm, enter, null, at);
+        else
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[interact.social] t{Time.unscaledTime:0.00} reach-out {(h == 0 ? "L" : "R")} lost: the friend is gone; {at}"
+                )
+            );
+    }
+
+    /// <summary>The press line (#451): picks the friend nearest the arm line among those within SearchRange that are
+    /// helpable or climbing (a climbing friend the game will not help is itself the answer); none, no line, so solo
+    /// play and friends standing around stay quiet.</summary>
+    private void NotePress(
+        Character c,
+        VRRig rig,
+        int h,
+        System.Numerics.Vector3 shoulder,
+        System.Numerics.Vector3 hand,
+        float arm,
+        float enter,
+        string skip
+    )
+    {
+        const float searchSq = ReachOut.SearchRange * ReachOut.SearchRange;
+        Character best = null;
+        float bestAngle = float.PositiveInfinity;
+        var all = Character.AllCharacters;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var ch = all[i];
+            if (
+                ch == null
+                || ch == c
+                || !ch.gameObject.activeInHierarchy
+                || ch.refs.ragdoll == null
+                || ch.refs.view == null
+                || (ch.Center - c.Center).sqrMagnitude > searchSq
+                || !(ch.data.isClimbing || CharacterGrabbing.TargetCanBeHelped(ch, c))
+            )
+                continue;
+            float a = AimedPart(ch, rig, shoulder, hand, out _);
+            if (a < bestAngle)
+            {
+                bestAngle = a;
+                best = ch;
+            }
+        }
+        if (best != null)
+            NoteReach("grip", c, rig, h, best, shoulder, hand, arm, enter, skip, null);
+    }
+
+    /// <summary>One reach-out line (#451): what happened on this hand and every gate against that friend, so a session
+    /// log shows which one kept the reach from arming. Events only (a grip edge, arm, lose, commit, clear).</summary>
+    private void NoteReach(
+        string what,
+        Character c,
+        VRRig rig,
+        int h,
+        Character friend,
+        System.Numerics.Vector3 shoulder,
+        System.Numerics.Vector3 hand,
+        float arm,
+        float enter,
+        string skip,
+        string context
+    )
+    {
+        if (
+            rig == null
+            || rig.Origin == null
+            || friend.refs.ragdoll == null
+            || friend.refs.view == null
+        )
+            return;
+        var pick = reachPick[h];
+        float now = Time.unscaledTime;
+        bool picked = friend.refs.view.ViewID == pick.Friend;
+        float angle = AimedPart(friend, rig, shoulder, hand, out _);
+        float stretch = ReachOut.Stretch(shoulder, hand, arm);
+        float angleLimit = picked ? ReachOut.HoldDegrees : ReachOut.AcquireDegrees;
+        float stretchLimit = picked ? enter - ReachOut.StretchExit : enter;
+        float openAge = now - reachOpenAt[h];
+        bool helpable = CharacterGrabbing.TargetCanBeHelped(friend, c);
+        var aff = friend.refs.afflictions;
+        string failed =
+            (skip != null ? " " + skip + "," : "")
+            + (helpable ? "" : " helpable,")
+            + (angle > angleLimit ? " aim," : "")
+            + (stretch < stretchLimit ? " stretch," : "")
+            + (!picked && openAge > ReachOut.Dwell + ReachOut.Grace ? " open hand," : "")
+            + (reachBusy[h] ? " something nearer takes the grip," : "")
+            + (picked && !pick.ArmedNow ? " dwell," : "");
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[interact.social] t{now:0.00} reach-out {(h == 0 ? "L" : "R")} {what} player {friend.refs.view.OwnerActorNr}: failed{(failed.Length == 0 ? " none" : failed.TrimEnd(','))}; aim {angle:0} deg (limit {angleLimit:0}), stretch {stretch:0.00} (limit {stretchLimit:0.00}) of arm {arm:0.00} m (learned L {reachArm[0].Reach:0.00} R {reachArm[1].Reach:0.00}), grip {VRInput.Hand(h == 0).Grip:0.00}, grip under {ReachOut.OpenGrip:0.00} {openAge:0.00} s ago, picked {picked} armed {pick.ArmedNow}; friend {Vector3.Distance(friend.Center, c.Center):0.0} m away, climbing {friend.data.isClimbing}, centre {friend.Center.y - c.Center.y:0.00} m above yours (helpable below 1.00), stuck {friend.IsStuck()}, struggling {aff != null && aff.isStruggling}; the game's catch {ReachOut.Verdict(c.data.currentItem != null, c.data.lookDirection.N(), (friend.Center - c.Center).N())}{(context != null ? "; " + context : "")}"
+            )
+        );
+    }
+
     /// <summary>A grip closed on an armed reach-out: hold the game's reach on that friend, as a grip on their hand
     /// does (the secondary edge in <see cref="Tick"/>). A look outside the cone still starts it: turning toward them
     /// then catches without a regrip, and <see cref="UpdateReachLook"/> cues WrongAngle as on the touch path.</summary>
@@ -1256,12 +1467,39 @@ internal sealed class SocialHands : IGripExtension
         int h = ctx.Left ? 0 : 1;
         var c = ctx.Character;
         var friend = Resolve(reachPick[h].ArmedFriend);
+        // #451: this press's line is written here; UpdateReachOut skips its press line on this frame.
+        reachNoteFrame[h] = Time.frameCount;
+        var rig = VRRig.Instance;
+        var shoulder = reachShoulder[h].N();
+        var hand = VRInput.Hand(ctx.Left).Position.N();
+        float arm = ReachOutArm;
+        float enter = SocialConfig.Instance.ReachOutStretch;
         if (
             friend == null
             || !friend.gameObject.activeInHierarchy
             || !CharacterGrabbing.TargetCanBeHelped(friend, c)
         )
         {
+            if (friend != null && friend.gameObject.activeInHierarchy)
+                NoteReach(
+                    "commit cancelled: no longer helpable",
+                    c,
+                    rig,
+                    h,
+                    friend,
+                    shoulder,
+                    hand,
+                    arm,
+                    enter,
+                    null,
+                    null
+                );
+            else
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[interact.social] t{Time.unscaledTime:0.00} reach-out {(h == 0 ? "L" : "R")} commit cancelled: the friend is gone"
+                    )
+                );
             // Freed or gone since the ring: not a refusal, but not silent either.
             Affordance.Cancel(ctx.Left);
             return;
@@ -1273,6 +1511,19 @@ internal sealed class SocialHands : IGripExtension
         );
         if (why is DenyReason.HandsFull or DenyReason.OutOfReach)
         {
+            NoteReach(
+                "commit refused " + why,
+                c,
+                rig,
+                h,
+                friend,
+                shoulder,
+                hand,
+                arm,
+                enter,
+                null,
+                null
+            );
             // The game can never catch them from here; the grip stays owned and the friend is never tinted (D10).
             Affordance.Deny(
                 ctx.Left,
@@ -1290,6 +1541,7 @@ internal sealed class SocialHands : IGripExtension
         kinds[h] = SocialKind.Reach;
         characters[h] = friend;
         targets[h] = null;
+        NoteReach("commit", c, rig, h, friend, shoulder, hand, arm, enter, null, null);
         Affordance.Contact(ctx.Left);
     }
 
@@ -1596,10 +1848,28 @@ internal sealed class SocialHands : IGripExtension
             Affordance.Contact(h == 0);
             gone = true;
         }
-        if (kinds[h] == SocialKind.Reach && !gone && !CharacterGrabbing.TargetCanBeHelped(who, c))
+        bool unhelpable =
+            kinds[h] == SocialKind.Reach && !gone && !CharacterGrabbing.TargetCanBeHelped(who, c);
+        if (unhelpable)
             gone = true;
         if (gone)
+        {
+            if (kinds[h] == SocialKind.Reach)
+            {
+                var aff = unhelpable ? who.refs.afflictions : null;
+                string why = unhelpable
+                    ? System.FormattableString.Invariant(
+                        $"no longer helpable (climbing {who.data.isClimbing}, centre {who.Center.y - c.Center.y:0.00} m above yours, helpable below 1.00, stuck {who.IsStuck()}, struggling {aff != null && aff.isStruggling})"
+                    )
+                    : "the friend is gone";
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[interact.social] t{Time.unscaledTime:0.00} reach-out {(h == 0 ? "L" : "R")} cleared: {why} (caught {grasped[h]})"
+                    )
+                );
+            }
             Clear(h);
+        }
     }
 
     /// <summary>

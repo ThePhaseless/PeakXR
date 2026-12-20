@@ -25,6 +25,9 @@ internal static class LocomotionInput
     private static readonly ActionMapper Mapper = new();
     private static readonly InputRamp Ramp = new();
 
+    /// <summary>Sprint presses (the stick click) since BodyFeedback's sprint line last read them (#450).</summary>
+    internal static int SprintClicks;
+
     /// <summary>The recenter fade's distance (<see cref="RoomAnchorMath.RecenterDistance"/>, tracking m); rig.camera owns
     /// the room anchor itself.</summary>
     private static readonly float RecenterDistance = new RoomAnchorMath().RecenterDistance;
@@ -462,11 +465,14 @@ internal static class LocomotionInput
         input.jumpWasPressed |= Mapper.Pressed(VRAction.Jump);
         input.jumpIsPressed |= Mapper.Held(VRAction.Jump);
         // 3.1.0 flips the game's sprint latch only under its own Toggle setting (CharacterMovement.cs:259): PeakXR flips it.
+        bool sprintPressed = Mapper.Pressed(VRAction.Sprint);
+        if (sprintPressed)
+            SprintClicks++;
         var sprint = SprintInput.Route(
             LocomotionConfig.SprintToggle,
             c.data.isGrounded,
             c.data.isClimbing,
-            Mapper.Pressed(VRAction.Sprint),
+            sprintPressed,
             Mapper.Held(VRAction.Sprint)
         );
         if (sprint.FlipToggle)
