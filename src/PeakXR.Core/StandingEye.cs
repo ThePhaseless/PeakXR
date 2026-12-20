@@ -23,6 +23,12 @@ public sealed class StandingEye
     /// <summary>A new measure closer than this (m) to the kept one keeps it: no scale change, no blink.</summary>
     public const float Deadband = 0.02f;
 
+    /// <summary>The scout's standing eye height (m) over flat ground, as measured in #367 (1.454-1.460 m over 30 airport
+    /// launches; 1.457 in the 0.4.0 session log). Auto starts from it before any measure, so the game floor already sits
+    /// on the real one. It is the scout's, not a real adult's <see cref="HeightCalibration.DefaultStandingEyeHeight"/>
+    /// (#426).</summary>
+    public const float DefaultScoutEye = 1.457f;
+
     /// <summary>Most spine bend (degrees) a measured frame may carry. A bend lowers the eyes by <see cref="EyeDrop"/>: up to
     /// 3 mm for eyes 1 m over the spine and 0.16 m ahead of the mass centre, under a sixth of <see cref="Deadband"/>. The
     /// eye model's <see cref="EyeCalibration.MaxBendDegrees"/> guards where the eyes sit across the body, which the bend

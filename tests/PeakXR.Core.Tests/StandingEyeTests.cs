@@ -119,4 +119,29 @@ public class StandingEyeTests
         // A real difference is taken.
         TestUtil.Near(1.50f, StandingEye.Keep(1.56f, 1.50f));
     }
+
+    [Fact]
+    public void DefaultScoutEye_IsTheMeasuredStand_SoTheFloorFitsBeforeAnyMeasure()
+    {
+        // #367: 30 airport launches measured the scout's standing eye at 1.454-1.460 m (the 0.4.0 session: 1.457). With a
+        // real adult's 1.65 instead, the game floor sat 0.2 m above the real one until the measure landed (#426).
+        foreach (float measured in new[] { 1.454f, 1.457f, 1.460f })
+        {
+            // The first measure stays within the deadband: no new scale, no blink.
+            Assert.Equal(
+                StandingEye.DefaultScoutEye,
+                StandingEye.Keep(StandingEye.DefaultScoutEye, measured)
+            );
+            foreach (float real in new[] { 1.45f, 1.60f, 1.73f })
+            {
+                float rig = WorldScale.RigScale(WorldScale.Auto(real, StandingEye.DefaultScoutEye));
+                Assert.True(
+                    MathF.Abs(WorldScale.FloorReach(measured, real, rig)) <= 0.02f,
+                    $"{measured} {real}"
+                );
+            }
+        }
+        // A scout that stands more than the deadband off still replaces it.
+        TestUtil.Near(1.50f, StandingEye.Keep(StandingEye.DefaultScoutEye, 1.50f));
+    }
 }

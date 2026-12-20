@@ -31,12 +31,15 @@ internal sealed partial class SelfTestRunner
     /// it, 3 m to either side (raycasts, 0.1-0.2 m apart); in front it steps up 0.04 m, then 0.04 m again. Standing 0.35 m
     /// from that step, the settling body drifted up to 0.42 m toward or onto it: the ground under the eyes, its normal and
     /// the spine's bend flickered, and the steady stand the measure waits for did not come in 3 of 21 airport launches
-    /// (#367).
+    /// (#367). The first measure must not change the scout's eye the scale used: the default is the scout's usual stand,
+    /// so a change means a wrong default or a scale changed behind a blink (#426).
     /// </summary>
     IEnumerator MeasuredScaleStart()
     {
         var rig = VRRig.Instance;
         var c = Character.localCharacter;
+        bool measuredBefore = RigDriver.StandingEyeMeasured;
+        float defaultEye = RigDriver.ScaleEyes.Avatar;
         // In the middle of that flat floor, behind the item room's fixed place: 1.6 m from the step in front of it.
         var stand = new Vector3(
             AirportRoom.OriginX,
@@ -59,12 +62,18 @@ internal sealed partial class SelfTestRunner
                 3f
             );
         string note = F(
-            $"world scale {WorldScaleNow:0.00}, the scout's standing eye {RigDriver.ScaleEyes.Avatar:0.000} ({(measured ? "measured" : "not measured")})"
+            $"world scale {WorldScaleNow:0.00}, the scout's standing eye {RigDriver.ScaleEyes.Avatar:0.000} ({(measured ? "measured" : "not measured")}), default {defaultEye:0.000}{(measuredBefore ? "; default not judged: measured before the step" : "")}"
         );
         if (!measured || Mathf.Abs(rig.Scale - Want()) > 0.002f)
             Fail(
                 F(
                     $"{SelfTestFeature.MeasuredScaleFlag}: the measured scale did not land: {note}, eyes {RigDriver.EyeGate ?? "sampled"} (spine bent {RigDriver.EyeBend:0.00} deg); the scout stood {FlatDistance(c.Center, stand):0.00} m from its spot, {c.Center.y - c.data.groundPos.y:0.00} m over the ground (normal {c.data.groundNormal.y:0.000})"
+                )
+            );
+        else if (!measuredBefore && Mathf.Abs(RigDriver.ScaleEyes.Avatar - defaultEye) > 1e-4f)
+            Fail(
+                F(
+                    $"{SelfTestFeature.MeasuredScaleFlag}: the first measure moved the scout's eye the scale used from {defaultEye:0.000} to {RigDriver.ScaleEyes.Avatar:0.000}, so the scale changed behind a blink (#426): {note}"
                 )
             );
         else
@@ -75,10 +84,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.616 (#220): Auto world scale on open, flat ground. Once the scout's standing eye is measured
     /// (<see cref="RigDriver.StandingEyeMeasured"/>) the scale is the real eye over the scout's, so the real floor
-    /// under the head lands on the game floor within 0.05 m (vr.239's floor formulas). Before the measure Auto uses
-    /// 1.65 for the scout (the 12-02 run read 0.19 m off there), so the step waits up to 4 s for it on a still stance
-    /// and for the new scale to land behind its blink. Skips seated, unmeasured, clamped or implausible-eye cases,
-    /// each naming the gap.
+    /// under the head lands on the game floor within 0.05 m (vr.239's floor formulas). Before a measure Auto uses the
+    /// scout's usual stand (<see cref="StandingEye.DefaultScoutEye"/>), so the floor is judged either way; the step still
+    /// waits up to 4 s for a measure on a still stance, and for a re-land when one changes the scale. Skips seated,
+    /// clamped or implausible-eye cases, each naming the gap.
     /// </summary>
     IEnumerator ScaleAutoStep()
     {
@@ -181,7 +190,7 @@ internal sealed partial class SelfTestRunner
         bool measured = RigDriver.StandingEyeMeasured;
         if (measured && !measuredBefore)
         {
-            // The measure changes the scout's eye, so the scale changes behind a blink (RigDriver.cs:683-686).
+            // A measure past the deadband changes the scout's eye, so the scale changes behind a blink (RigDriver.cs:683-686).
             yield return ScaleAutoLanded(5f);
             if (!landed)
             {
@@ -208,15 +217,8 @@ internal sealed partial class SelfTestRunner
             : HeightCalibration.DefaultStandingEyeHeight;
         float scale = 1f / rig.Scale;
         string note = F(
-            $"world scale {scale:0.000}, real eye {realEye:0.00} m, tracked eye {eye:0.00} m, real floor {gap:0.000} m over the game floor, floor tracking {XRRuntimeInfo.FloorTracking}, {(switched ? "switched to Auto for the step" : "Auto already")}, standing eye {(measuredBefore ? "measured before the step" : "measured during the step")}"
+            $"world scale {scale:0.000}, real eye {realEye:0.00} m, tracked eye {eye:0.00} m, real floor {gap:0.000} m over the game floor, floor tracking {XRRuntimeInfo.FloorTracking}, {(switched ? "switched to Auto for the step" : "Auto already")}, standing eye {(measuredBefore ? "measured before the step" : measured ? "measured during the step" : $"not measured: the scout's default {RigDriver.ScaleEyes.Avatar:0.000}")}"
         );
-        if (!measured)
-        {
-            stepSkip = F(
-                $"scout's standing eye not measured yet: Auto uses 1.65, floor match not expected (gap {gap:0.00} m)"
-            );
-            yield break;
-        }
         if (
             realEye < HeightCalibration.MinPlausibleEyeHeight
             || realEye > HeightCalibration.MaxPlausibleEyeHeight
