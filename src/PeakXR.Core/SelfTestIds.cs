@@ -431,6 +431,7 @@ public static class SelfTestIds
         "vr.30b-practice-offer",
         "vr.31-practice",
         "vr.32-shoulder-stash",
+        "vr.442-shoulder-body-ahead",
         "vr.33-ragdoll-arms",
         "vr.34-blind",
         "vr.40-physical-crouch",

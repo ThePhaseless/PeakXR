@@ -2,6 +2,12 @@
 
 Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. Releases before 0.4.0 are listed at https://github.com/ThePhaseless/PeakXR/releases.
 
+## Unreleased
+
+### Fixed
+
+- The backpack spots over your shoulders now follow your own head, not your character. When your character walked ahead of you, their markers no longer show in front of your face, and an item let go near your mouth no longer goes into your pack. (#442)
+
 ## 0.4.0
 
 You can play this version with friends who still have 0.3.3. The eye gaze and the matching lean need 0.4.0 on both sides.

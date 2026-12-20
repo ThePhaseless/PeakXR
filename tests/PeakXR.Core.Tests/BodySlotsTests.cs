@@ -89,6 +89,64 @@ public class BodySlotsTests
     }
 
     [Theory]
+    [InlineData("Belt")]
+    [InlineData("Chest")]
+    public void Pivot_ShoulderAnchorsRideTheTrackedNeck_HotbarTheDrawnBody(string name)
+    {
+        var slots = BodySlotLayout.Create(name, 3, 0.12f, 0f);
+        var tracked = NeckPos;
+        var hips = tracked + new Vector3(0f, 0f, 0.25f);
+        var chest = hips + new Vector3(0.03f, 0f, 0f);
+        foreach (var slot in slots)
+        {
+            var expected =
+                slot.GameSlot >= BodySlotLayout.MaxHotbar ? tracked
+                : name == BodySlotLayout.Chest ? chest
+                : hips;
+            Assert.Equal(expected, BodySlotLayout.Pivot(slot, name, tracked, hips, chest));
+        }
+    }
+
+    /// <summary>#442: with the drawn body 0.25 m ahead of the view, the shoulder anchors stayed on it and reached the
+    /// eye plane, and a release at the throat went into the pack.</summary>
+    [Fact]
+    public void ShoulderAnchors_StayBehindTheEyesWithTheBodyAhead()
+    {
+        var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
+        var tracked = HeadNeck.Point(
+            Vector3.Zero,
+            Quaternion.Identity,
+            BodySlotLayout.NeckFromHead,
+            1f
+        );
+        var body = tracked + new Vector3(0f, 0f, 0.25f);
+        var anchors = slots
+            .Select(s =>
+                BodySlotLayout.Anchor(
+                    BodySlotLayout.Pivot(s, BodySlotLayout.Belt, tracked, body, body),
+                    0f,
+                    s
+                )
+            )
+            .ToArray();
+        int n = slots.Length;
+        Assert.All(anchors.Skip(3), a => Assert.True(a.Z <= -0.15f, $"shoulder anchor at z={a.Z}"));
+        Assert.Equal(
+            -1,
+            BodySlotLayout.FindHeld(
+                new Vector3(0f, -0.18f, 0.02f),
+                anchors,
+                slots,
+                n,
+                -1,
+                tracked,
+                0f
+            )
+        );
+        Assert.Equal(3, BodySlotLayout.FindHeld(anchors[3], anchors, slots, n, -1, tracked, 0f));
+    }
+
+    [Theory]
     [InlineData(1, new byte[] { 0, 3, 3 })]
     [InlineData(2, new byte[] { 0, 1, 3, 3 })]
     [InlineData(5, new byte[] { 0, 1, 2, 3, 3 })]

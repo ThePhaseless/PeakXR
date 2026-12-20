@@ -58,9 +58,7 @@ internal sealed class BodyInventory : IGripExtension
     private readonly NVector3[] anchors = new NVector3[MaxSlots];
     private readonly BodyYaw bodyYaw = new();
 
-    /// <summary>This frame's chest neck pivot (tracking space) and body yaw: a shoulder anchor takes only a hand behind
-    /// the neck (the gated <c>BodySlotLayout.Find</c>).</summary>
-    private NVector3 neck;
+    /// <summary>This frame's body yaw (degrees), which every slot's anchor turns with.</summary>
     private float yaw;
     private int revision = -1;
     private int hotbarCount = -1;
@@ -79,8 +77,10 @@ internal sealed class BodyInventory : IGripExtension
     private readonly bool[] lastHandOk = new bool[2];
     private readonly StowCue[] stowCue = { new(), new() };
 
-    // This frame's and the last frame's anchors and head level frame (the stance's neck, the head's yaw), for
-    // SlotIntent.ReachedIn: whether a hand entering a slot reached in or the slot came onto it.
+    // This frame's and the last frame's anchors and head level frame (the tracked neck, the head's yaw), for
+    // SlotIntent.ReachedIn: whether a hand entering a slot reached in or the slot came onto it. The tracked neck
+    // (tracking space) is also the shoulder anchors' pivot and their gate: a shoulder anchor takes only a hand behind
+    // it (the gated BodySlotLayout.Find).
     private readonly NVector3[] lastAnchors = new NVector3[MaxSlots];
     private bool anchorsOk;
     private bool lastAnchorsOk;
@@ -225,25 +225,24 @@ internal sealed class BodyInventory : IGripExtension
             BodySlotLayout.HeadPitchDeg(headRot),
             dt
         );
-        // The stance's neck, so neck + BodyFromView lands on the hips' neck and the neck settings move the belt.
-        neck = HeadNeck.Point(headPos, headRot, HeadNeck.Offset, 1f);
-        headNeck = neck;
+        // The stance's neck, so headNeck + BodyFromView lands on the hips' neck and the neck settings move the belt.
+        headNeck = HeadNeck.Point(headPos, headRot, HeadNeck.Offset, 1f);
         headYaw = UnityQuat.YawOnly(headRot);
-        // The slots sit on the body the player sees, which stands off the head while it steps back for a look down
-        // or has not yet stepped under a turn or a lean (rig.camera's stance): tracking space, level. The belt rides
-        // the hips' neck; the shoulder anchors, their gate and the chest layout the drawn chest's, which stands
-        // off the hips' one by what the lean left of a twist's swing (RigDriver.ChestFromView).
-        var hips = neck;
+        // The hotbar slots sit on the body the player sees, which stands off the head while it steps back for a look
+        // down or has not yet stepped under a turn or a lean (rig.camera's stance): tracking space, level. The belt
+        // rides the hips' neck, the Chest layout the drawn chest's (RigDriver.ChestFromView). The shoulder anchors and
+        // their gate sit on the player's tracked neck: the drawn body can stand well off the view (#442).
+        var hips = headNeck;
+        var chest = headNeck;
         var rig = VRRig.Instance;
         if (rig != null && rig.Origin != null)
         {
             hips += rig.Origin.InverseTransformVector(Rig.RigDriver.BodyFromView).N();
-            neck += rig.Origin.InverseTransformVector(Rig.RigDriver.ChestFromView).N();
+            chest += rig.Origin.InverseTransformVector(Rig.RigDriver.ChestFromView).N();
         }
-        bool belt = cfg.Layout != BodySlotLayout.Chest;
         for (int i = 0; i < slots.Length; i++)
             anchors[i] = BodySlotLayout.Anchor(
-                belt && slots[i].GameSlot < BodySlotLayout.MaxHotbar ? hips : neck,
+                BodySlotLayout.Pivot(slots[i], cfg.Layout, headNeck, hips, chest),
                 yaw,
                 slots[i]
             );
@@ -343,7 +342,7 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     private int Find(NVector3 trackingPos, float scale) =>
-        BodySlotLayout.Find(trackingPos, anchors, slots, slots.Length, scale, neck, yaw);
+        BodySlotLayout.Find(trackingPos, anchors, slots, slots.Length, scale, headNeck, yaw);
 
     /// <summary>The slot this holding hand's release answers at now, -1 for none. One rule for the light, the stow, its
     /// cue and the rest that stops a use (<see cref="BodySlotLayout.FindHeld"/>): they agree at the slot's edge too.</summary>
@@ -354,7 +353,7 @@ internal sealed class BodyInventory : IGripExtension
             slots,
             slots.Length,
             nearSlot[HandIndex(left)],
-            neck,
+            headNeck,
             yaw
         );
 

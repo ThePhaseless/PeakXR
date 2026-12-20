@@ -125,6 +125,8 @@ internal sealed partial class SelfTestRunner
         // item's canBackpack and may pass out. They go back after each step.
         yield return Restoring("vr.29-ground-backpack", 90f, GroundBackpackStep());
         yield return Restoring("vr.32-shoulder-stash", 70f, ShoulderStashStep());
+        // Restoring: it scripts the head and wears a pack, which go back after it.
+        yield return Restoring("vr.442-shoulder-body-ahead", Budget(30f), ShoulderBodyAheadStep());
         yield return HandStep("vr.284-ground-pack-stash", 35f, GroundPackStashStep());
         yield return Restoring("vr.588-pack-carried-panel", 150f, CarriedPanelStep());
         // Restoring: its #253 part turns Inventory.PackPanel off, which goes back after it.
