@@ -5,6 +5,7 @@ using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
 using Photon.Pun;
+using TMPro;
 using UnityEngine;
 using STATUS = CharacterAfflictions.STATUSTYPE;
 
@@ -47,6 +48,12 @@ internal sealed partial class SelfTestRunner
             "vr.105b-give-up-fists-closed",
             Budget(15f),
             GiveUpClosedFistsStep()
+        );
+        // vr.105b leaves the body down as well: the same settle budget.
+        yield return SocialStep(
+            "vr.105c-give-up-grips-no-triggers",
+            Budget(15f),
+            GiveUpGripsNoTriggersStep()
         );
         yield return HandStep("vr.106-social-clean", Budget(10f), SocialCleanStep());
     }
@@ -754,6 +761,159 @@ internal sealed partial class SelfTestRunner
         if (stepOk)
             stepNote =
                 $"closed fists refused for 2 s (death timer {heldRate:0.00}/s; {refusedNote}), fresh chord armed {armed:0.00} s then gives up ({squeezeRate:0.00}/s, timer {c.data.deathTimer:0.00})";
+    }
+
+    /// <summary>
+    /// vr.105c (issue #437): passed out, the game's give-up prompt names the VR chord where its keyboard key was
+    /// (InputGlyphPatch shows <see cref="GiveUpHold.Prompt"/> on the dying bar's InputIcon) and overlaps no text beside
+    /// it. Both grips closed without the triggers get no cue for 0.25 s (no NeedsTwoHands buzz on a two-grip close,
+    /// nothing before the dwell), then "Pull both triggers" (a Coach cue) on both hands within 1 s; interact stays up
+    /// and the death timer stays under half the give-up rate. Three shots: the passed-out view (the reported grey
+    /// screen), the prompt and the hint.
+    /// </summary>
+    IEnumerator GiveUpGripsNoTriggersStep()
+    {
+        var c = Character.localCharacter;
+        if (!SandboxActions.PassOut())
+        {
+            SetupFailed(SandboxActions.LastMessage);
+            yield break;
+        }
+        Script(true).Grip = Script(false).Grip = 0f;
+        Script(true).Trigger = Script(false).Trigger = 0f;
+        yield return Until(() => c.data.fullyPassedOut, 6f, "never fully passed out");
+        if (!stepOk)
+            yield break;
+        for (float end = Now + 3f; VRFade.Target >= 0.01f && Now < end; )
+            yield return null;
+        string fadeNote =
+            VRFade.Target < 0.01f
+                ? "view clear"
+                : $"fade still {VRFade.Target:0.00} by {VRFade.Holder}";
+        yield return Shot("vr-105c-passed-out");
+        if (GiveUpPromptFault(out string promptNote, out var promptAt) is { } fault)
+        {
+            Fail(fault);
+            yield break;
+        }
+        yield return ShotAt("vr-105c-give-up-prompt", promptAt);
+        // Open long enough for GiveUpHold to count the grips as opened since the pass-out.
+        yield return Wait(0.2f);
+        float mark = CueMark();
+        float holdStart = Now;
+        float t0 = Time.time;
+        float d0 = c.data.deathTimer;
+        Script(true).Grip = Script(false).Grip = 1f;
+        yield return ExpectNoCue(true, mark, 0.25f);
+        if (stepOk)
+            yield return ExpectNoCue(false, mark, 0.25f);
+        if (!stepOk)
+            yield break;
+        // Out of view in the spectate camera depending on the head; the hint shot carries the visual.
+        yield return ExpectCue(true, DenyReason.Coach, mark, 1f, seen: false);
+        string leftNote = cueNote;
+        if (stepOk)
+            yield return ExpectCue(false, DenyReason.Coach, mark, 1f, seen: false);
+        string rightNote = cueNote;
+        if (!stepOk)
+            yield break;
+        var rig = VRRig.Instance;
+        if (rig != null)
+            yield return ShotAt(
+                "vr-105c-triggers-hint",
+                (rig.Hand(true).position + rig.Hand(false).position) * 0.5f
+            );
+        // Held past the 1 s arming second: grips alone that armed the chord would hold interact by then.
+        do
+        {
+            if (c.input.interactIsPressed)
+            {
+                Fail($"grips without triggers held interact {Now - holdStart:0.00} s in");
+                yield break;
+            }
+            yield return null;
+        } while (Now < holdStart + 1.5f);
+        float heldRate = (c.data.deathTimer - d0) / Mathf.Max(Time.time - t0, 1e-3f);
+        Script(true).Grip = Script(false).Grip = 0f;
+        if (heldRate > GiveUpRate * 0.5f)
+        {
+            Fail(
+                $"the death timer ran {heldRate:0.00}/s under grips without triggers (giving up runs {GiveUpRate:0.00}/s)"
+            );
+            yield break;
+        }
+        stepNote =
+            $"{fadeNote}; {promptNote}; hint left {leftNote}, right {rightNote}; death timer {heldRate:0.00}/s";
+    }
+
+    /// <summary>vr.105c's prompt check: some InputIcon under the dying bar draws <see cref="GiveUpHold.Prompt"/>, and
+    /// its letters overlap no other drawn text under the icon's parent (compared in the prompt's own plane, as they
+    /// share a canvas). Null when it holds; <paramref name="note"/> names the icon, its font size and width.</summary>
+    static string GiveUpPromptFault(out string note, out Vector3 centre)
+    {
+        note = null;
+        centre = default;
+        var gui = GUIManager.instance;
+        if (gui == null || gui.dyingBarObject == null)
+            return "no GUIManager dying bar";
+        var icons = gui.dyingBarObject.GetComponentsInChildren<InputIcon>(true);
+        if (icons.Length == 0)
+            return "no InputIcon under the dying bar";
+        TMP_Text prompt = null;
+        var seen = new List<string>();
+        foreach (var icon in icons)
+        {
+            if (!icon.TryGetComponent(out TMP_Text text))
+                continue;
+            seen.Add(
+                $"'{ScenePath(icon.transform)}' {(text.isActiveAndEnabled ? "drawn" : "hidden")} '{text.text}'"
+            );
+            if (text.isActiveAndEnabled && text.text == GiveUpHold.Prompt)
+                prompt = text;
+        }
+        if (prompt == null)
+            return "the give-up prompt does not name the VR chord: " + string.Join("; ", seen);
+        var t = prompt.transform;
+        var own = prompt.textBounds;
+        centre = t.TransformPoint(own.center);
+        note =
+            $"prompt '{ScenePath(t)}' font {prompt.fontSize:0.#}, {t.TransformVector(own.size.x, 0f, 0f).magnitude:0.000} m wide";
+        // An empty box overlaps nothing, so the overlap check below would pass blind.
+        if (own.size.x <= 0f || own.size.y <= 0f)
+            return $"the give-up prompt has no letters laid out ({note})";
+        if (t.parent == null)
+            return null;
+        int compared = 0;
+        var mine = new Rect(own.min.x, own.min.y, own.size.x, own.size.y);
+        foreach (var other in t.parent.GetComponentsInChildren<TMP_Text>())
+        {
+            if (
+                other == prompt
+                || !other.isActiveAndEnabled
+                || string.IsNullOrWhiteSpace(other.GetParsedText())
+            )
+                continue;
+            var b = other.textBounds;
+            var o = other.transform;
+            Vector2 lo = new(float.MaxValue, float.MaxValue);
+            Vector2 hi = new(float.MinValue, float.MinValue);
+            for (int i = 0; i < 4; i++)
+            {
+                var corner = new Vector3(
+                    (i & 1) == 0 ? b.min.x : b.max.x,
+                    (i & 2) == 0 ? b.min.y : b.max.y,
+                    0f
+                );
+                Vector2 p = t.InverseTransformPoint(o.TransformPoint(corner));
+                lo = Vector2.Min(lo, p);
+                hi = Vector2.Max(hi, p);
+            }
+            if (mine.Overlaps(Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y)))
+                return $"give-up prompt overlaps '{other.GetParsedText()}' ({note})";
+            compared++;
+        }
+        note += $", clear of {compared} other text(s)";
+        return null;
     }
 
     /// <summary>Death timer per game second while a passed-out player holds interact (Character.cs:1221).</summary>

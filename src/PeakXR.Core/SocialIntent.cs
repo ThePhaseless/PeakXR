@@ -188,8 +188,26 @@ public sealed class GiveUpHold
 {
     public float ArmSeconds = 1f;
 
+    /// <summary>Shown on both hands when both grips stay closed without the triggers (#437); 20 characters at most.</summary>
+    public const string TriggersHint = "Pull both triggers";
+
+    /// <summary>The game's give-up prompt in VR, in place of its keyboard key (#437), in the button names the
+    /// controller labels print.</summary>
+    public static readonly string Prompt =
+        "BOTH: "
+        + ControllerLabels.Glyph(VRControl.Grip)
+        + " + "
+        + ControllerLabels.Glyph(VRControl.Trigger);
+
+    /// <summary>Seconds both grips stay closed without the triggers before the hint: a full fist closes grip and
+    /// trigger a moment apart, and a correct attempt must not be coached.</summary>
+    public float HintSeconds = 0.35f;
+
     private float held;
     private bool needsOpen = true;
+    private float gripsOnly;
+    private bool gripsOpened;
+    private bool madeChord;
 
     /// <summary>The fists were already closed when the body passed out and have not opened since: the chord does not
     /// count yet, so the caller says "open your hands" instead of a ring stuck at 0.</summary>
@@ -213,10 +231,33 @@ public sealed class GiveUpHold
         return held >= ArmSeconds;
     }
 
-    /// <summary>Not passed out: the next chord must start from open hands.</summary>
+    /// <summary>True while both hands should be told to pull the triggers too: both grips closed without the chord for
+    /// <see cref="HintSeconds"/>, on a closing that began after passing out (resting fists are not an attempt, #80) and
+    /// has not made the chord.</summary>
+    public bool NeedsTriggers(bool bothGrips, bool chord, float dt)
+    {
+        if (!bothGrips)
+        {
+            gripsOpened = true;
+            gripsOnly = 0f;
+            madeChord = false;
+            return false;
+        }
+        madeChord |= chord;
+        if (!gripsOpened || madeChord)
+            return false;
+        gripsOnly += dt;
+        return gripsOnly >= HintSeconds;
+    }
+
+    /// <summary>Not passed out: the next chord must start from open hands, and grips closed now are not coached until
+    /// they open once.</summary>
     public void Reset()
     {
         held = 0f;
         needsOpen = true;
+        gripsOnly = 0f;
+        gripsOpened = false;
+        madeChord = false;
     }
 }

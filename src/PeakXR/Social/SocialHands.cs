@@ -65,6 +65,15 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>The "open your hands" refusal for fists closed at pass-out was shown (once per pass-out).</summary>
     private bool toldOpen;
+
+    /// <summary>The "pull both triggers" hint was shown on that hand during this grips-only hold (#437).</summary>
+    private readonly bool[] toldTriggers = new bool[2];
+
+    /// <summary>Real seconds since the body fully passed out, for the one-shot view log (#437).</summary>
+    private float passedOutFor;
+
+    /// <summary>The passed-out view was logged (once per pass-out).</summary>
+    private bool loggedPassOut;
     private float shoveHold;
     private bool vanillaInteract;
     private bool vanillaInteractPressed;
@@ -1405,8 +1414,9 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>Last <c>CharacterInput.Sample</c> postfix: while passed out a grip must not count as holding interact,
     /// which speeds up dying (Character.cs:1221). Both grips and both triggers, held through <see cref="GiveUpHold"/>'s
-    /// arming second, give up on purpose (issue #80: two resting fists did at once); a single grip says so. The ring
-    /// on both hands fills while the chord arms, then follows the death timer.</summary>
+    /// arming second, give up on purpose (issue #80: two resting fists did at once); a single grip says so, and two
+    /// fists without the triggers get "Pull both triggers" on both hands after a short dwell (#437). The ring on both
+    /// hands fills while the chord arms, then follows the death timer.</summary>
     public void GuardGiveUp(Character c, CharacterInput input)
     {
         if (!VRSession.Active || !SocialConfig.Instance.GiveUpGuard || !c.data.fullyPassedOut)
@@ -1415,6 +1425,9 @@ internal sealed class SocialHands : IGripExtension
             giveUp.Reset();
             givingUp = false;
             toldOpen = false;
+            toldTriggers[0] = toldTriggers[1] = false;
+            passedOutFor = 0f;
+            loggedPassOut = false;
             return;
         }
         bool chord =
@@ -1423,6 +1436,9 @@ internal sealed class SocialHands : IGripExtension
             && VRInput.Left.Trigger > 0.6f
             && VRInput.Right.Trigger > 0.6f;
         bool deliberate = giveUp.Update(chord, Time.unscaledDeltaTime); // a held chord, in real seconds
+        bool bothGrips = VRInput.Left.Grip > 0.6f && VRInput.Right.Grip > 0.6f;
+        bool askTriggers =
+            giveUp.NeedsTriggers(bothGrips, chord, Time.unscaledDeltaTime) && !deliberate;
         input.interactIsPressed = vanillaInteract || deliberate;
         input.interactWasPressed = vanillaInteractPressed || (deliberate && !givingUp);
         givingUp = deliberate;
@@ -1446,11 +1462,84 @@ internal sealed class SocialHands : IGripExtension
                         "Open your hands first"
                     );
             }
-            else if (!deliberate && !chord && down && !gripDown[h])
+            else if (askTriggers)
+            {
+                // Both fists, no triggers (#437): the haptic-only NeedsTwoHands said nothing readable. Asked again each
+                // frame until shown, as a refusal just felt on that hand holds a notice back.
+                if (!toldTriggers[h])
+                {
+                    var at = HandAt(h == 0, c.Center);
+                    toldTriggers[h] = Affordance.Inform(
+                        h == 0,
+                        at,
+                        DenyReason.Coach,
+                        DenyHint.At(at),
+                        GiveUpHold.TriggersHint,
+                        forceText: true
+                    );
+                }
+            }
+            else if (
+                !deliberate
+                && !chord
+                && down
+                && !gripDown[h]
+                && VRInput.Hand(h != 0).Grip <= 0.6f
+            )
                 Affordance.DenyAtHand(h == 0, DenyReason.NeedsTwoHands);
             gripDown[h] = down;
         }
         toldOpen |= chord && giveUp.NeedsOpen;
+        if (!askTriggers)
+            toldTriggers[0] = toldTriggers[1] = false;
+        passedOutFor += Time.unscaledDeltaTime;
+        if (!loggedPassOut && passedOutFor >= 2f)
+        {
+            loggedPassOut = true;
+            LogPassOutView();
+        }
+    }
+
+    /// <summary>One line 2 s into a pass-out: the fade, where the dying bar sits and how big it is, and whom the
+    /// camera watches, so a "large grey screen" report can be named from the log (#437). Allocates, once per
+    /// pass-out.</summary>
+    private static void LogPassOutView()
+    {
+        var gui = GUIManager.instance;
+        var bar = gui != null ? gui.dyingBarObject : null;
+        string barNote = "dying bar n/a";
+        if (bar != null)
+        {
+            var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
+            var pos = bar.transform.position;
+            string where =
+                head != null
+                    ? System.FormattableString.Invariant(
+                        $"{Vector3.Angle(head.forward, pos - head.position):0} deg off the view {Vector3.Distance(head.position, pos):0.00} m"
+                    )
+                    : "no head";
+            var parent = bar.transform.parent;
+            barNote = System.FormattableString.Invariant(
+                $"dying bar shown {bar.activeInHierarchy} at {where}, {WorldSize(bar.transform)}, its parent {(parent != null ? parent.name + " " + WorldSize(parent) : "n/a")}"
+            );
+        }
+        var spec = MainCameraMovement.specCharacter;
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[interact.social] passed out 2 s (#437): VR fade {VRFade.Target:0.00} by {VRFade.Holder}, {barNote}, watching {(spec != null ? spec.characterName : "none")}"
+            )
+        );
+    }
+
+    /// <summary>A RectTransform's world width x height (m), or "n/a" for a plain Transform.</summary>
+    private static string WorldSize(Transform t)
+    {
+        if (t is not RectTransform rect)
+            return "n/a";
+        var s = rect.lossyScale;
+        return System.FormattableString.Invariant(
+            $"{rect.rect.width * s.x:0.00} x {rect.rect.height * s.y:0.00} m"
+        );
     }
 
     /// <summary>

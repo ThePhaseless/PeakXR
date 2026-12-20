@@ -1,8 +1,10 @@
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Rig;
+using PeakXR.Social;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -171,7 +173,10 @@ internal static class PlayerNamePatch
 /// <summary>In VR no keyboard key glyph shows: the game keeps its KeyboardMouse scheme under VR
 /// (ZC/InputHandler.cs:36, default InputScheme.cs:5), so every <c>InputIcon</c> draws a keycap sprite, and only the HUD
 /// parts ui.spatial moves hid theirs (SpatialBox). The dying bar's give-up "E", the hotbar's 1-4 and the guidebook's
-/// [INTERACT] tags still drew. A/InputIcon.cs:54 <c>OnDeviceChange</c> (on enable and every scheme change, sets the
+/// [INTERACT] tags still drew. The one exception is the dying bar's give-up key, which names the VR chord
+/// (<c>GiveUpHold.Prompt</c>, #437; the grip alone with <c>Social.GiveUpGuard</c> off) so a passed-out player is told
+/// what to hold; GUIManager.cs:118 <c>dyingBarObject</c>,
+/// toggled at :606. A/InputIcon.cs:54 <c>OnDeviceChange</c> (on enable and every scheme change, sets the
 /// glyph through SetText :103), A/InLineInputPrompts.cs:45 <c>UpdateText</c> (writes sprite tags into the text, :67).</summary>
 [HarmonyPatch]
 internal static class InputGlyphPatch
@@ -191,7 +196,18 @@ internal static class InputGlyphPatch
             return;
         if (__instance is InputIcon)
         {
-            text.enabled = false;
+            // The dying bar's give-up key (holding interact, Character.cs:1219) names the VR chord instead (#437);
+            // with Social.GiveUpGuard off a single grip is interact again, so it names the grip.
+            var gui = GUIManager.instance;
+            bool giveUp =
+                gui != null
+                && gui.dyingBarObject != null
+                && __instance.transform.IsChildOf(gui.dyingBarObject.transform);
+            if (giveUp)
+                text.text = SocialConfig.Instance.GiveUpGuard
+                    ? GiveUpHold.Prompt
+                    : ControllerLabels.Glyph(VRControl.Grip);
+            text.enabled = giveUp;
             return;
         }
         var s = text.text;
