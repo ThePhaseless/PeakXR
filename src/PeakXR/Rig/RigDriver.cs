@@ -716,8 +716,9 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>The scout's standing eye height over the ground (game units) for <c>Camera.WorldScaleMode</c> Auto:
     /// measured over a steady stand on flat ground (<see cref="MeasureStandingEye"/>), kept across scenes (every
-    /// scout is built the same), the calibration's default until the first measure.</summary>
-    private static float avatarStandingEye = HeightCalibration.DefaultStandingEyeHeight;
+    /// scout is built the same), the scout's usual stand (<see cref="StandingEye.DefaultScoutEye"/>) until a measure
+    /// differs from it by more than <see cref="StandingEye.Deadband"/>.</summary>
+    private static float avatarStandingEye = StandingEye.DefaultScoutEye;
 
     /// <summary>The scale's two eye heights, the player's (m) and the scout's (game units), for the self-test (vr.341c).</summary>
     internal static (float Real, float Avatar) ScaleEyes =>
@@ -1094,7 +1095,8 @@ internal sealed class RigDriver : MonoBehaviour
     /// every scene (the standing force, CharacterMovement.cs:711-719, only pushes toward it), so the floor missed by
     /// that much, and the first upright frame at the beach, soon after its wake-up fall (Character.cs:2080-2085),
     /// read the scout 0.14 m lower than at the airport with bent legs (hip 0.43 m against 0.57 m over the ground,
-    /// eyes 0.99 m over the hip in both). The session keeps one value; a later scene changes it only past <see cref="StandingEye.Deadband"/>.
+    /// eyes 0.99 m over the hip in both). The session keeps one value, starting from <see cref="StandingEye.DefaultScoutEye"/>;
+    /// any measure, the first included, changes it only past <see cref="StandingEye.Deadband"/>.
     /// </summary>
     private void MeasureStandingEye(Character c, bool upright, Vector3 eye)
     {
@@ -1124,12 +1126,14 @@ internal sealed class RigDriver : MonoBehaviour
             return;
         float measured = standingEye.Value;
         float before = avatarStandingEye;
-        avatarStandingEye = StandingEye.Keep(haveStandingEye ? before : float.NaN, measured);
+        avatarStandingEye = StandingEye.Keep(before, measured);
+        string from = haveStandingEye ? "" : "the default ";
         string kept =
-            !haveStandingEye ? "first this session"
-            : avatarStandingEye == before
-                ? $"kept {before:0.00} (within {StandingEye.Deadband:0.00} m)"
-            : $"changed from {before:0.00}";
+            (
+                avatarStandingEye == before
+                    ? $"kept {from}{before:0.000} (within {StandingEye.Deadband:0.00} m)"
+                    : $"changed from {from}{before:0.000}"
+            ) + (haveStandingEye ? "" : ", first this session");
         haveStandingEye = true;
         float ground = eye.y - height;
         float hip = c.refs.hip != null ? c.refs.hip.Rig.position.y - ground : float.NaN;
