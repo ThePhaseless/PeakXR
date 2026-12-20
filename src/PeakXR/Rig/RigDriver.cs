@@ -167,9 +167,9 @@ internal sealed class RigDriver : MonoBehaviour
     internal static Vector3 BodyFromView;
 
     /// <summary>The drawn chest's neck less the player's (world, level): <see cref="BodyFromView"/> plus what the lean
-    /// left of the twist's swing (<see cref="Avatar.AvatarPoseDriver.TwistSwingLeft"/>), where the shoulder anchors and
-    /// the chest layout sit. The same point while the lean takes the swing; off it with the lean closed or under the
-    /// tilt cap. Zero while the view is elsewhere.</summary>
+    /// left of the twist's swing (<see cref="Avatar.AvatarPoseDriver.TwistSwingLeft"/>), where the chest layout sits (the
+    /// shoulder anchors ride the tracked neck, #442). The same point while the lean takes the swing; off it with the lean
+    /// closed or under the tilt cap. Zero while the view is elsewhere.</summary>
     internal static Vector3 ChestFromView;
 
     /// <summary>A first sample of the local avatar's eyes landed: the pivot has a model to turn about.</summary>

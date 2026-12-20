@@ -118,6 +118,21 @@ public static class BodySlotLayout
         return neck + new Vector3(o.X * c + o.Z * s, o.Y, o.Z * c - o.X * s);
     }
 
+    /// <summary>The neck pivot <paramref name="slot"/> hangs from. A shoulder anchor (the pack) rides the player's
+    /// tracked neck: it is reached blind, so it follows the player, never the drawn body, which can stand 0.2 m and more
+    /// off the view (#442). A hotbar slot rides the body the player sees: the belt the hips' neck, the chest layout the
+    /// drawn chest's.</summary>
+    public static Vector3 Pivot(
+        in BodySlot slot,
+        string layout,
+        Vector3 trackedNeck,
+        Vector3 hips,
+        Vector3 chest
+    ) =>
+        slot.GameSlot >= MaxHotbar ? trackedNeck
+        : layout == Chest ? chest
+        : hips;
+
     /// <summary>
     /// Index of the nearest of the first <paramref name="count"/> anchors whose radius (times
     /// <paramref name="radiusScale"/>) contains <paramref name="point"/>, or -1.

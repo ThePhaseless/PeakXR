@@ -979,19 +979,19 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far the drawn chest's neck stands off the hips' one now (world, level).</summary>
     static Vector3 ChestOffHips() => RigDriver.ChestFromView - RigDriver.BodyFromView;
 
-    /// <summary>Whether slot <paramref name="i"/> rides the belt, else the drawn chest, as <c>BodyInventory</c> places
-    /// it.</summary>
-    static bool OnBelt(BodyInventory inv, int i) =>
-        InventoryConfig.Instance.Layout != BodySlotLayout.Chest
+    /// <summary>Whether slot <paramref name="i"/> rides the drawn chest, as <c>BodyInventory</c> places it; the belt and
+    /// the shoulder anchors do not.</summary>
+    static bool OnChest(BodyInventory inv, int i) =>
+        InventoryConfig.Instance.Layout == BodySlotLayout.Chest
         && inv.Slot(i).GameSlot < BodySlotLayout.MaxHotbar;
 
     /// <summary><c>vr.45c-slots-32</c> (the unlocked slot hold): the other hand hanging, the head pitches to 32 degrees
     /// (0.4 s) with its yaw kept: under the lock's entry, and past <c>BodyYaw.LookDownPitch</c>. Then this hand sweeps
     /// out to its side at 80 degrees (0.5 s) and holds 1 s. The chest turns at least 15 degrees with it, unlocked,
     /// while the slots hold on master's rule: their yaw changes at most 1 degree, and each anchor stays within 0.02 m
-    /// level (real) of where the body carries it from the end of the pitch: the belt's where they were, the chest's with the
-    /// drawn chest (<c>RigDriver.ChestFromView</c>), which swings at most <see cref="ChestSwingMost"/>. The body
-    /// offset's change is printed beside it. No hand is in a slot at the end of
+    /// level (real) of where the body carries it from the end of the pitch: the belt's and the shoulder anchors where they
+    /// were, the chest layout's with the drawn chest (<c>RigDriver.ChestFromView</c>), which swings at most
+    /// <see cref="ChestSwingMost"/>. The body offset's change is printed beside it. No hand is in a slot at the end of
     /// the pitch or through the sweep and hold, so nothing freezes the chest. The head nods on the product's own neck
     /// (<c>HeadNeck.Offset</c>): the script's sits 0.05 m higher, so its 32 degrees carried the head 0.028 m off the body,
     /// which spent the lean's cap and read as chest swing (#318). Each hand in turn; SKIP without body slots.</summary>
@@ -1037,7 +1037,7 @@ internal sealed partial class SelfTestRunner
             {
                 var move = inv.Anchor(i) - slots0[i];
                 slotMoves[i] = F($"{LevelOf(move):0.000}");
-                slotOff = Mathf.Max(slotOff, LevelOf(OnBelt(inv, i) ? move : move - chestMove));
+                slotOff = Mathf.Max(slotOff, LevelOf(OnChest(inv, i) ? move - chestMove : move));
             }
             Plugin.Log.LogInfo(
                 F(
