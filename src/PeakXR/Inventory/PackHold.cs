@@ -39,6 +39,9 @@ internal sealed class PackHold : IGripExtension
     private Backpack lastStandInPack;
     private bool lastStandInDrawn;
 
+    /// <summary>The frame a release line was written (#443), so the Tick edge does not repeat a hook's line.</summary>
+    private int releaseNoteFrame = -1;
+
     /// <summary>VR is on and <c>Inventory.PackPanel</c> is on: the carry and the game wheel copies in the world replace the HUD wheel.</summary>
     public static bool PanelOn =>
         Installed && VRSession.Active && InventoryConfig.Instance.PackPanel;
@@ -242,7 +245,10 @@ internal sealed class PackHold : IGripExtension
 
     private bool WearInZone(Character c, bool left)
     {
-        if (BodyInventory.SwitchBlocked(c))
+        bool blocked = BodyInventory.SwitchBlocked(c);
+        // Both hooks reach here only at the anchor (HeldAtAnchor): EndPress's shoulder grip and TryHeldRelease's grab-held.
+        NoteRelease(left, "held, hook", blocked ? "refused: switching is blocked" : "wear", true);
+        if (blocked)
         {
             // The pack stays in hand and the carry with it.
             Refuse(left, BodyInventory.BlockReason(c));
@@ -254,6 +260,53 @@ internal sealed class PackHold : IGripExtension
         LastAct = CarryAct.Wear;
         End(wore: true);
         return true;
+    }
+
+    /// <summary>One line per carried-pack release (#443): where the controller was against the shoulder anchors and the
+    /// back gate, so a drop that should have worn shows why. The gate's distance is printed from both necks it may use,
+    /// the tracked neck (<c>neck</c>) and the drawn chest (<c>chest</c>, tracked neck + ChestFromView, as
+    /// BodyInventory.UpdateAnchors does today), so the line holds before and after #442 moves it. Once a release.</summary>
+    private void NoteRelease(bool left, string carry, string outcome, bool atAnchor)
+    {
+        releaseNoteFrame = Time.frameCount;
+        var inv = BodyInventory.Instance;
+        // Tracking space, as the anchors.
+        var hand = VRInput.Hand(left).Position;
+        var neck = HeadNeck
+            .Point(VRInput.HeadPosition.N(), VRInput.HeadRotation.N(), HeadNeck.Offset, 1f)
+            .U();
+        var toBody = Quaternion.Inverse(Quaternion.Euler(0f, inv.SlotYaw, 0f));
+        // x right, y up, z forward along the slots' heading.
+        var off = toBody * (hand - neck);
+        float l = float.PositiveInfinity,
+            r = float.PositiveInfinity;
+        for (int i = 0; i < inv.Count; i++)
+        {
+            var s = inv.Slot(i);
+            if (s.GameSlot != PackSlot)
+                continue;
+            float d = Vector3.Distance(hand, inv.Anchor(i));
+            if (s.Offset.X < 0f)
+                l = d;
+            else
+                r = d;
+        }
+        var body = Vector3.zero;
+        var chest = Vector3.zero;
+        var rig = VRRig.Instance;
+        if (rig != null && rig.Origin != null)
+        {
+            body = toBody * rig.Origin.InverseTransformVector(Rig.RigDriver.BodyFromView);
+            chest = toBody * rig.Origin.InverseTransformVector(Rig.RigDriver.ChestFromView);
+        }
+        // BodySlotLayout.Ahead (BodySlots.cs:182-187) from each neck.
+        float aheadNeck = off.z;
+        float aheadChest = off.z - chest.z;
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[inventory] t{Time.unscaledTime:0.00} pack release ({carry}, {(left ? "left" : "right")} hand): {outcome}; at the anchor {atAnchor}; ahead neck {aheadNeck:0.00} chest {aheadChest:0.00} m (gate <= {BodySlotLayout.BackGateForward:0.00}); shoulder anchors L {l:0.00} R {r:0.00} m (catch {BodySlotLayout.BackRadius * BodySlotLayout.ReleaseReach:0.00}); hand from the tracked neck f{off.z:0.00} r{off.x:0.00} u{off.y:0.00} m; body-view f{body.z:0.00} r{body.x:0.00}, chest-view f{chest.z:0.00} r{chest.x:0.00}"
+            )
+        );
     }
 
     // ------------------------------------------------------------------ per frame
@@ -311,7 +364,26 @@ internal sealed class PackHold : IGripExtension
             ReleaseToDrop = InteractConfig.Instance.ReleaseToDrop,
             Now = now,
         };
+        // #443: the Held release edge (PackCarry.Decide's PackSelected branch, PackCarry.cs:187-195): the game's own release
+        // ran this frame and the carry survived it (throw, drop, keep, hand-off, a belt slot), so no hook wore it.
+        bool heldRelease = carry.GripSeen && !frame.GripClosed && frame.PackSelected;
         var act = carry.Step(in frame);
+        if (heldRelease && carry.Active && !carry.GripSeen && releaseNoteFrame != Time.frameCount)
+            NoteRelease(
+                left0,
+                "held, release edge",
+                System.FormattableString.Invariant(
+                    $"not worn (throw {PhysicalInteraction.ThrowPending}, switch blocked {frame.SwitchBlocked}, ReleaseToDrop {frame.ReleaseToDrop})"
+                ),
+                frame.InZone
+            );
+        if (act is CarryAct.Wear or CarryAct.Drop or CarryAct.RefuseDrop)
+            NoteRelease(
+                left0,
+                "worn",
+                System.FormattableString.Invariant($"{act} (ReleaseToDrop {frame.ReleaseToDrop})"),
+                frame.InZone
+            );
         if (act != CarryAct.None)
             LastAct = act;
         switch (act)

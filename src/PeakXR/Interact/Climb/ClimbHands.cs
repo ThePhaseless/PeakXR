@@ -531,6 +531,30 @@ internal static class ClimbHands
         return false;
     }
 
+    /// <summary>Distance from <paramref name="pos"/> to the rope's axis (its segment transforms, Rope.cs:186); infinity
+    /// without two segments. Diagnostics (#453): <see cref="NearRope"/> stays the per-frame test.</summary>
+    internal static float RopeDistance(Rope rope, Vector3 pos)
+    {
+        var p = pos.N();
+        var segments = rope.GetRopeSegments();
+        float best = float.PositiveInfinity;
+        if (segments == null)
+            return best;
+        for (int i = 1; i < segments.Count; i++)
+        {
+            if (segments[i - 1] != null && segments[i] != null)
+                best = Mathf.Min(
+                    best,
+                    RopeClimb.SegmentDistanceSq(
+                        p,
+                        segments[i - 1].position.N(),
+                        segments[i].position.N()
+                    )
+                );
+        }
+        return Mathf.Sqrt(best);
+    }
+
     /// <summary>The point is within <paramref name="r"/> of the drawn vine: its collider children lowered by
     /// <c>colliderOffset</c> (JungleVine.cs:286-297).</summary>
     internal static bool NearVine(JungleVine vine, Vector3 pos, float r) =>

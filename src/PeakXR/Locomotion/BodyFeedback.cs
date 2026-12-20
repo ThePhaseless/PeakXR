@@ -320,7 +320,10 @@ internal static class BodyFeedback
             (bool sprinting, bool latched) __state
         )
         {
-            if (!Mine(__instance, out var c) || !Affordance.Enabled)
+            if (!Mine(__instance, out var c))
+                return;
+            NoteSprint(c, __instance, __state);
+            if (!Affordance.Enabled)
                 return;
             var (sprinting, latched) = __state;
             var d = c.data;
@@ -338,6 +341,52 @@ internal static class BodyFeedback
                 && BodyHand(!DominantLeft, out bool hand)
             )
                 Affordance.DenyStamina(hand);
+        }
+
+        /// <summary>Time of the last sprint line; changes without a click inside <see cref="QuietGap"/> of it are only
+        /// counted, so held sprint or the arm swing on an empty bar (sprint flips on and off about once a second as the
+        /// bar regens past the threshold and drains again) cannot bury the click lines.</summary>
+        private static float lastLine = float.NegativeInfinity;
+        private static int quietFlips;
+        private const float QuietGap = 2f;
+
+        /// <summary>One line per stick click, and per sprint change without one at most every <see cref="QuietGap"/>
+        /// seconds (#450), with what asked for sprint: a click, the arm swing, the held button, or nothing (the game cleared
+        /// the latch: stick back, stamina out). <c>before</c> is the previous frame's isSprinting and the latch after
+        /// PeakXR's flip, before the game's clear. Allocation-free when nothing is logged.</summary>
+        private static void NoteSprint(
+            Character c,
+            CharacterMovement m,
+            (bool sprinting, bool latched) before
+        )
+        {
+            // Deconstructed like Postfix: BUTR's Harmony003 misreads a member read on a patch-class tuple as a write.
+            var (wasSprinting, latched) = before;
+            int clicks = LocomotionInput.SprintClicks;
+            LocomotionInput.SprintClicks = 0;
+            var d = c.data;
+            bool changed = d.isSprinting != wasSprinting;
+            if (changed && clicks == 0)
+                quietFlips++;
+            // Without a click: wait out the gap, then one line with the settled state if anything changed meanwhile.
+            if (clicks == 0 && (quietFlips == 0 || Time.unscaledTime - lastLine < QuietGap))
+                return;
+            int quiet = changed && clicks == 0 ? quietFlips - 1 : quietFlips;
+            quietFlips = 0;
+            lastLine = Time.unscaledTime;
+            var input = c.input;
+            string change = !changed
+                ? d.isSprinting
+                    ? "stays on"
+                    : "stays off"
+                : d.isSprinting
+                    ? "on"
+                    : "off";
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[player.locomotion] t{Time.unscaledTime:0.00} sprint {change}: {clicks} stick click(s), mode {(LocomotionConfig.SprintToggle ? "toggle" : "hold")}, latch {latched}->{LocomotionPatches.SprintToggleEnabled(m)}, held {input.sprintIsPressed} (arm swing {BodyGestures.Swinging}), stick forward {input.movementInput.y:0.00}, grounded {d.isGrounded}, stamina {d.currentStamina:0.00}{(c.infiniteStam ? " (infinite)" : "")}{(quiet > 0 ? ", hidden unclicked changes " + quiet.ToString(System.Globalization.CultureInfo.InvariantCulture) : "")}"
+                )
+            );
         }
     }
 

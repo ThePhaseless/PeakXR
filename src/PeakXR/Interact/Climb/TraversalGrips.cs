@@ -179,12 +179,48 @@ internal sealed class TraversalGrips : IGripExtension
             hits[i] = null;
         if (!note)
             return found;
+        string rope = !found && Diagnostics.DebugLog.Verbose ? NearestRope(pos) : "";
         LastNote = System.FormattableString.Invariant(
-            $"grip check: {n} colliders, rope {ropes}, vine {vines} (capsule {vineCapsule}, hand {vineGap:0.00} m off it), handle {handles}; out of stamina {outOfStamina}; claimed {found} ({reason})"
+            $"grip check: {n} colliders, rope {ropes}, vine {vines} (capsule {vineCapsule}, hand {vineGap:0.00} m off it), handle {handles}; out of stamina {outOfStamina}; claimed {found} ({reason}){rope}"
         );
         if (Diagnostics.DebugLog.Verbose)
             Plugin.Log.LogInfo("[interact.traversal] " + LastNote);
         return found;
+    }
+
+    /// <summary>The rope line nearest the hand in the whole scene (#453): the 0.5 m search above sees none farther out,
+    /// so a "rope does not work" report shows whether a rope was there, how far, and whether this client has its
+    /// segments. Once per unclaimed press with debug mode on, never per frame (as ClimbHands.Breakable).</summary>
+    private static string NearestRope(Vector3 pos)
+    {
+        var ropes = UnityEngine.Object.FindObjectsByType<Rope>(FindObjectsSortMode.None);
+        Rope best = null;
+        float gap = float.PositiveInfinity;
+        int bare = 0;
+        for (int i = 0; i < ropes.Length; i++)
+        {
+            if (ropes[i] == null)
+                continue;
+            float g = ClimbHands.RopeDistance(ropes[i], pos);
+            if (float.IsInfinity(g))
+                bare++;
+            else if (g < gap)
+            {
+                best = ropes[i];
+                gap = g;
+            }
+        }
+        if (ropes.Length == 0)
+            return "; no rope in the scene";
+        if (best == null)
+            return System.FormattableString.Invariant(
+                $"; {ropes.Length} ropes, none with segments on this client"
+            );
+        var segments = best.GetRopeSegments();
+        var view = best.photonView;
+        return System.FormattableString.Invariant(
+            $"; nearest rope line {gap:0.00} m ({ropes.Length} ropes, {bare} without segments on this client; that one {(segments != null ? segments.Count : 0)} segments, climbable {best.isClimbable}, {(view == null ? "no view" : view.IsMine ? "mine" : "remote")}, {best.attachmenState})"
+        );
     }
 
     private bool Rope(Character c, RopeSegment segment, Vector3 pos, bool outOfStamina)
