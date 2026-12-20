@@ -2,6 +2,12 @@
 
 Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. Releases before 0.4.0 are listed at https://github.com/ThePhaseless/PeakXR/releases.
 
+## Unreleased
+
+### Fixed
+
+- Passed out in VR, the give-up prompt names the controls to hold (both grips and both triggers), and closing both grips without the triggers tells you to pull the triggers too. (#437)
+
 ## 0.4.0
 
 You can play this version with friends who still have 0.3.3. The eye gaze and the matching lean need 0.4.0 on both sides.

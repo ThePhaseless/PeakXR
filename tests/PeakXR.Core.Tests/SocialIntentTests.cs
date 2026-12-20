@@ -284,4 +284,69 @@ public class GiveUpHoldTests
         Assert.False(g.NeedsOpen);
         Assert.True(Run(g, g.ArmSeconds * 1.1f, true));
     }
+
+    static bool RunHint(GiveUpHold g, float seconds, bool bothGrips, bool chord)
+    {
+        bool any = false;
+        for (float t = 0f; t < seconds - 1e-4f; t += Dt)
+            any |= g.NeedsTriggers(bothGrips, chord, Dt);
+        return any;
+    }
+
+    /// <summary>Issue #437: two fists without the triggers got only a haptic buzz; after the dwell they are told.</summary>
+    [Fact]
+    public void BothGripsWithoutTriggers_AsksForTheTriggersAfterTheDwell()
+    {
+        var g = new GiveUpHold();
+        RunHint(g, 0.1f, false, false);
+        Assert.False(RunHint(g, g.HintSeconds * 0.8f, true, false));
+        Assert.True(RunHint(g, g.HintSeconds * 0.4f, true, false));
+    }
+
+    [Fact]
+    public void AFullFistThatMakesTheChordInTime_IsNotCoached()
+    {
+        var g = new GiveUpHold();
+        bool any = RunHint(g, 0.1f, false, false);
+        any |= RunHint(g, g.HintSeconds * 0.5f, true, false);
+        any |= RunHint(g, 1f, true, true);
+        any |= RunHint(g, g.HintSeconds * 2f, true, false);
+        Assert.False(any);
+    }
+
+    [Fact]
+    public void GripsClosedWhenPassingOut_AreNotCoached()
+    {
+        var g = new GiveUpHold();
+        g.Reset();
+        Assert.False(RunHint(g, g.HintSeconds * 3f, true, false));
+        RunHint(g, Dt, false, false);
+        Assert.True(RunHint(g, g.HintSeconds * 1.2f, true, false));
+    }
+
+    [Fact]
+    public void OpeningAGripStartsTheDwellOver()
+    {
+        var g = new GiveUpHold();
+        RunHint(g, 0.1f, false, false);
+        RunHint(g, g.HintSeconds * 0.8f, true, false);
+        RunHint(g, Dt, false, false);
+        Assert.False(RunHint(g, g.HintSeconds * 0.8f, true, false));
+    }
+
+    [Fact]
+    public void PromptNamesTheControls()
+    {
+        Assert.Contains(
+            ControllerLabels.Glyph(VRControl.Grip),
+            GiveUpHold.Prompt,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            ControllerLabels.Glyph(VRControl.Trigger),
+            GiveUpHold.Prompt,
+            StringComparison.Ordinal
+        );
+        Assert.InRange(GiveUpHold.TriggersHint.Length, 1, 20);
+    }
 }

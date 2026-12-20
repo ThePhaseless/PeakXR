@@ -165,6 +165,7 @@ public static class SelfTestIds
         "vr.104-struggle",
         "vr.105-give-up",
         "vr.105b-give-up-fists-closed",
+        "vr.105c-give-up-grips-no-triggers",
         "vr.106-social-clean",
         "vr.11-grab-left",
         "vr.650-live-bindings",
