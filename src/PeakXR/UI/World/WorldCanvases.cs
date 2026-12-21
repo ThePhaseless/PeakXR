@@ -747,8 +747,9 @@ internal static class WorldCanvases
     /// carried more than half a metre from where it was placed takes the eye point along (<see cref="EyeFollow"/>). Its
     /// distance eases and holds at a wall's edge (<see cref="FollowDistance"/>). When the glide starts, or ends with a
     /// wall at the face, it heads for open space the way a menu opens (<see cref="OpenTurn"/>) instead of being pulled
-    /// in to the 0.6 m minimum. Never while the laser is on a panel or a trigger is held
-    /// (<see cref="LaserPointer.Engaged"/>), so nothing moves under a press.
+    /// in to the 0.6 m minimum. Never while a trigger is held, a fingertip is on a control or the
+    /// keyboard is up (<see cref="LaserPointer.HoldsPanels"/>), so nothing moves under a press; a laser that only rests
+    /// on a panel is no hold (#8).
     /// </summary>
     private static void FollowHead(TrackedCanvas t, Transform head, UIWorldSettings cfg)
     {
@@ -758,7 +759,7 @@ internal static class WorldCanvases
             Mathf.Atan(0.5f * t.ContentSize.x * MenuMpp(t, cfg) / wanted) * Mathf.Rad2Deg;
         t.Follow.Threshold = LazyFollow.ThresholdFor(cfg.MenuFollowAngle.Value, halfSpan);
         var yaw = PanelMath.YawOf(head.forward.ToNumerics(), head.up.ToNumerics());
-        bool hold = LaserPointer.Engaged;
+        bool hold = LaserPointer.HoldsPanels;
         bool glided = t.Follow.Update(yaw, 0f, hold, dt);
         if (t.Follow.Started)
             t.Follow.Offset = OpenTurn(t, head.position, yaw, cfg);

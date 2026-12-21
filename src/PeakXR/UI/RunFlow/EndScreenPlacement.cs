@@ -12,7 +12,8 @@ namespace PeakXR.UI.RunFlow;
 /// when the end screen opens (a defeat opens it while the view is a spectate shot, Character.cs:980), then following
 /// the head the way menus do (<c>UI.MenuFollow</c>): it glides back in front once the head looks well away, and a view
 /// carried off (the spectate shot moving, the rig turned at a cut) takes its eye point along
-/// (<see cref="EyeFollow"/>), so it never ends up beside or behind the player. It is placed again at once past 4 m.
+/// (<see cref="EyeFollow"/>), so it never ends up beside or behind the player; held only under a press or an open
+/// keyboard (<see cref="LaserPointer.HoldsPanels"/>). It is placed again at once past 4 m.
 /// The game's own menu width is too narrow for the timeline. Rock nearer than
 /// <c>EndScreenDistance</c> pulls it in at the same angular size, drawn on top at the comfort floor
 /// (<see cref="PanelMath.FitBeforeWall"/>).
@@ -64,7 +65,7 @@ internal sealed class EndScreenPlacement : ICanvasPlacement
         {
             eye = head.position;
             follow.Snap(headYaw);
-            Seat(canvas);
+            Seat(canvas, head.position, wasOpen ? "re-placed past 4 m" : "opened");
             placedFor = canvas;
         }
         // UI.MenuFollow LazyFollow: glides back in front once you look past its edge; walls are tested where it stops.
@@ -81,7 +82,7 @@ internal sealed class EndScreenPlacement : ICanvasPlacement
                 * Mathf.Rad2Deg;
             follow.Threshold = LazyFollow.ThresholdFor(ui.MenuFollowAngle.Value, halfSpan);
             var dt = Time.unscaledDeltaTime;
-            bool hold = LaserPointer.Engaged;
+            bool hold = LaserPointer.HoldsPanels;
             bool turned = follow.Update(headYaw, 0f, hold, dt);
             var carried = eyeFollow
                 .Update(eye.ToNumerics(), head.position.ToNumerics(), hold, dt)
@@ -98,7 +99,7 @@ internal sealed class EndScreenPlacement : ICanvasPlacement
                 if (follow.Gliding || eyeFollow.Gliding)
                     Pose(cfg.EndScreenDistance.Value * scale);
                 else
-                    Seat(canvas);
+                    Seat(canvas, head.position, "re-seated");
             }
         }
         wasOpen = open;
@@ -114,8 +115,9 @@ internal sealed class EndScreenPlacement : ICanvasPlacement
     }
 
     /// <summary>Places the panel along the followed heading from <see cref="eye"/>, pulled in front of rock at the same
-    /// angular size.</summary>
-    private void Seat(Canvas canvas)
+    /// angular size. Logs one line per seat (issue #8: the headset log could not tell a screen placed off the head
+    /// from one left behind).</summary>
+    private void Seat(Canvas canvas, Vector3 head, string why)
     {
         var wanted = cfg.EndScreenDistance.Value;
         var offset = PanelMath.InFront(follow.Yaw, wanted, Tilt).ToUnity();
@@ -134,6 +136,11 @@ internal sealed class EndScreenPlacement : ICanvasPlacement
         scale = clear / wanted;
         Pose(clear);
         OnTop.SetWall(canvas.transform, onTop);
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[ui.runflow] end screen {why}: eye {eye}, head {head}, yaw {follow.Yaw:0.0}, {clear:0.00} of {wanted:0.00} m{(onTop ? ", pulled in by a wall" : "")}"
+            )
+        );
     }
 
     private void Pose(float distance)

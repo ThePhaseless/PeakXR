@@ -37,7 +37,7 @@ internal sealed partial class SelfTestRunner
             Fail("no GUIManager, character or rig");
             yield break;
         }
-        // Hands low and pointing down, so the laser is never on the menu (it holds the menu still).
+        // Hands low and pointing down, so the laser is off the menu.
         yield return HandsAside();
         c.input.pauseWasPressed = true;
         gui.UpdatePaused();

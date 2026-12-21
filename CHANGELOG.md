@@ -32,6 +32,9 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Campfires, torches, lanterns and other flames, and the Roots' spores, now look the same in both eyes. The game shapes them by where each eye is, so each eye saw a different flame. In VR they are shaped from the point between your eyes. (#5)
 - The Warpsketball's stripes are one light colour in VR. The game paints a rainbow on them by screen position, so each eye saw other colours and they ran as you turned your head. `Render.SharedEyeEffects` switches this and the flames. (#5)
 - The paper and wood look of menus and HUD panels no longer slides over them as you turn your head, and both eyes see the same. Panels keep the average tint and lose the fine grain and the darker patches; `UI.EvenPaper` switches it. (#5, #435)
+- The end screen and menus no longer stay behind you when your laser happens to rest on a panel. They follow you again once you look or step away, and hold still only while you press, touch a control or type. (#8)
+- The reticle at your hand no longer jumps to the far distance and back when your aim slips off an edge. It keeps its depth for a moment, then glides. The menu laser, the fingertip press and the reticle are hidden while the headset's own menu has focus. (#430)
+- The teal ring on a held item's second grip now says what it is for: "Grip to hold with both hands". (#447)
 
 ### Removed
 

@@ -1,7 +1,6 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Common;
-using PeakXR.UI.Keyboard;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XR;
@@ -199,8 +198,9 @@ internal sealed class TitleStage : ICanvasPlacement
     }
 
     /// <summary>The screen's heading: the stage's, or with <c>UI.MenuFollow</c> LazyFollow where it has glided to, its eye
-    /// point (<see cref="Eye"/>) with it. The laser resting on the panel keeps the heading, as on every menu, but not the
-    /// eye point: this screen fills the view, so a hand held forward would keep it behind for good.</summary>
+    /// point (<see cref="Eye"/>) with it. Both hold only under a press or an open keyboard, as every menu
+    /// (<see cref="LaserPointer.HoldsPanels"/>): this screen fills the view, so a hand held forward always rests on
+    /// it.</summary>
     private float Follow()
     {
         var rig = VRRig.Instance;
@@ -213,14 +213,14 @@ internal sealed class TitleStage : ICanvasPlacement
         }
         float halfSpan = Mathf.Atan(0.5f * ScreenWidth) * Mathf.Rad2Deg;
         follow.Threshold = LazyFollow.ThresholdFor(ui.MenuFollowAngle.Value, halfSpan);
-        bool hold = LaserPointer.Pressing || VRKeyboard.IsOpen;
+        bool hold = LaserPointer.HoldsPanels;
         eye = eyeFollow
             .Update(eye.ToNumerics(), head.position.ToNumerics(), hold, Time.unscaledDeltaTime)
             .ToUnity();
         follow.Update(
             PanelMath.YawOf(head.forward.ToNumerics(), head.up.ToNumerics()),
             0f,
-            hold || LaserPointer.Engaged,
+            hold,
             Time.unscaledDeltaTime
         );
         return follow.Yaw;

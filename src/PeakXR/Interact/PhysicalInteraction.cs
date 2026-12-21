@@ -2474,12 +2474,12 @@ internal static class PhysicalInteraction
     private static float twoHandsAskedAt = float.NegativeInfinity;
 
     /// <summary>
-    /// The free hand near a held item it can join: the small teal ring alone where that hand would close
-    /// (Core <see cref="SecondGripRing"/>), at the point <see cref="SecondGripSpot"/> gives
+    /// The free hand near a held item it can join: the small teal ring where that hand would close, with its label
+    /// (Core <see cref="SecondGripRing"/>; #447), at the point <see cref="SecondGripSpot"/> gives
     /// (ItemHoldInfo.SecondSpotWorld, the SecondSpotHold rule; a single point on most items). Shown within 0.35 m,
     /// kept to 0.40 m, faded in and out; gone while that hand grips, climbs or is claimed, and once it joins. No line,
-    /// chevron, label or sound (the user asked for the ring only). Items without a <c>Hand_L</c> grip show nothing: the
-    /// hand joins them anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
+    /// chevron or sound (#252). Items without a <c>Hand_L</c> grip show nothing: the hand joins them
+    /// anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
     /// (the pause menu, a wheel: <paramref name="active"/> false, Character.CanDoInput, Character.cs:1754) or the
     /// menu laser hides it at once. Right after a refused two-handed use the ring shows at full whatever the
     /// distance; an item with no second grip gets a coaching ring on it instead, both for the refusal's fade.
@@ -2525,7 +2525,7 @@ internal static class PhysicalInteraction
             Time.unscaledDeltaTime
         );
         if (alpha > 0f)
-            AffordanceRuntime.GripRing(free.Left, spot, alpha);
+            AffordanceRuntime.GripRing(free.Left, spot, alpha, SecondGripRing.Label);
     }
 
     /// <summary>A two-handed item counts as held in both hands: the free hand joined it.</summary>

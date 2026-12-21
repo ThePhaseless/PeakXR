@@ -31,6 +31,11 @@ internal sealed partial class SelfTestRunner
     IEnumerator HeadPlacedSteps()
     {
         yield return HandStep("vr.269-end-screen-head", 20f, PlaySpaceStep(EndScreenHeadCheck));
+        yield return HandStep(
+            "vr.269b-end-screen-laser-held",
+            50f,
+            PlaySpaceStep(EndScreenLaserHeldCheck)
+        );
         yield return HandStep("vr.270-banner-head-card", 20f, PlaySpaceStep(BannerHeadCheck));
         yield return HandStep("vr.271-pause-head", 20f, PlaySpaceStep(PauseHeadCheck));
         yield return HandStep("vr.272-top-meter-faces-eye", 25f, TopMeterFacesEyeStep());
@@ -50,8 +55,7 @@ internal sealed partial class SelfTestRunner
             Fail("no rig or GUIManager");
             yield break;
         }
-        // vr.248 may leave its pause menu open. Hands low and pointing down, so the laser is never on a panel (it holds
-        // menus still).
+        // vr.248 may leave its pause menu open. Hands low and pointing down, so the laser is off every panel.
         ClosePause();
         yield return HandsAside();
         var anchor = rig.RoomAnchor;

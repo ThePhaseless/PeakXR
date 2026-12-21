@@ -487,14 +487,21 @@ internal sealed partial class SelfTestRunner
     /// page swipe (ui.passport's PageSwipe).</summary>
     IEnumerator SwipeForward(bool free)
     {
-        var canvas = HandBook.PassportCanvas;
+        var page = (RectTransform)HandBook.PassportCanvas.transform;
         var origin = VRRig.Instance.Origin;
-        float half = HandBook.HalfExtents(true).x * 0.7f;
-        Vector3 Along(float x) =>
+        var extents = HandBook.HalfExtents(true);
+        float half = extents.x * 0.7f;
+        // About the page's centre: its pivot is the lower left corner, and a stroke about that one left the swipe zone
+        // 42 ms after it was long enough, so longer frames could step over the swipe (vr.187 at 25 fps).
+        Vector3 Along(float x, float y = 0f) =>
             origin.InverseTransformPoint(
-                canvas.transform.position + canvas.transform.rotation * new Vector3(x, 0f, -0.06f)
+                page.TransformPoint(page.rect.center) + page.rotation * new Vector3(x, y, -0.06f)
             );
         Script(free).Trigger = 0f;
+        // In from below the page, outside the swipe zone: a hand already on the page (vr.118's laser press) would stroke
+        // back to the start, which turns a page back and leaves the forward stroke in the dead time after a flip.
+        Script(free).Position = Along(half, -extents.y - 0.1f);
+        yield return Wait(0.1f);
         Script(free).Position = Along(half);
         yield return Wait(0.2f);
         yield return MoveTrack(free, Along(-half), 0.15f);

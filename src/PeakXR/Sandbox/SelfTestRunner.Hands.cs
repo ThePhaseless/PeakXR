@@ -108,6 +108,8 @@ internal sealed partial class SelfTestRunner
         );
         // Restoring: it turns Interaction.RequireTwoHands and UI.ActionHints on, which go back after it.
         yield return Restoring("vr.597-fore-grip", 300f, ForeGripStep());
+        // Restoring: it turns UI.HeldItemGauges and UI.ActionHints on, which go back after it (#447).
+        yield return Restoring("vr.597b-launcher-rings", 120f, LauncherRingsStep());
         // Restoring: it turns UI.ActionHints and the use block on, which go back after it.
         yield return Restoring("vr.596-grip-choice", 450f, GripChoiceStep());
         // Restoring: it turns the use block on, which goes back after it, and closes any Book of Bones it opened.
@@ -123,6 +125,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.18-emote-wheel", 20f, EmoteStep());
         yield return HandStep("vr.19-laser", Budget(10f), LaserStep());
         yield return HandStep("vr.265-hand-reticle", 31f, HandReticleStep());
+        yield return HandStep("vr.265b-reticle-steady", 90f, ReticleSteadyStep());
         yield return HandStep("vr.20-holster", 30f, HolsterStep());
         yield return HandStep("vr.634-belt-hold-look", 40f, BeltLookStep());
         yield return HandStep("vr.450-throw-over-slot", 20f, ThrowOverSlotStep());

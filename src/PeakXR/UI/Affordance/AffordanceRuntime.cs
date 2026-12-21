@@ -187,8 +187,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private Cue tintOwner;
     private readonly Cue[] hovers = { new(), new() };
 
-    /// <summary>Per hand, the ring alone at a held item's second grip (<see cref="GripRing"/>): only its
-    /// <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/> and <see cref="Cue.Alpha"/>.</summary>
+    /// <summary>Per hand, the ring at a held item's second grip (<see cref="GripRing"/>): only its
+    /// <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/> and <see cref="Cue.Alpha"/>, and its
+    /// <see cref="Cue.Text"/> on the label when that is free.</summary>
     private readonly Cue[] grips = { new(), new() };
     private LineRenderer ray;
     private GameObject labelRoot;
@@ -207,11 +208,19 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>Every cue was idle at the last full pose, which hid them all: later idle frames skip posing.</summary>
     private bool idlePosed;
 
-    // What the label shows now: the denial (-1) or a hover (hand index), its reason and distance step.
+    // What the label shows now: the denial (-1), a hover (hand index) or a second-grip ring (2 + hand index), its
+    // reason and distance step.
     private int labelOwner = -1;
     private DenyReason labelReason;
     private int labelDecimeters;
     private string labelText;
+
+    /// <summary>The hover or second-grip cue that owns the label; only while <see cref="labelOwner"/> is not negative.</summary>
+    private Cue OwnerCue => labelOwner < 2 ? hovers[labelOwner] : grips[labelOwner - 2];
+
+    /// <summary><see cref="OwnerCue"/>'s opacity, under the same condition.</summary>
+    private float OwnerAlpha(float now) =>
+        labelOwner < 2 ? HoverAlpha(hovers[labelOwner], now) : GripAlpha(grips[labelOwner - 2]);
 
     public static void Create()
     {
@@ -433,7 +442,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         }
     }
 
-    /// <summary>The reason label is up now (<c>UI.ActionHintText</c>, or a reason's first firing), for the self-test.</summary>
+    /// <summary>The reason label is up now (<c>UI.ActionHintText</c>, a reason's first firing, or a text that is
+    /// forced: a mark's, a second-grip ring's), for the self-test.</summary>
     public static bool LabelShown =>
         instance != null && instance.labelRoot != null && instance.labelRoot.activeSelf;
 
@@ -474,10 +484,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     /// <summary>
     /// The free hand's ring at the held item's second grip: the hover's teal double ring at <paramref name="spot"/>
-    /// and nothing more (no line, chevron, label or sound), at <paramref name="alpha"/>, which the caller fades
-    /// (Core <see cref="SecondGripRing"/>). Call every frame it shows; a frame without a call hides it.
+    /// at <paramref name="alpha"/>, which the caller fades (Core <see cref="SecondGripRing"/>), with no line, chevron
+    /// or sound. <paramref name="text"/> shows on the label while nothing else does, whatever
+    /// <c>UI.ActionHintText</c> says. Call every frame it shows; a frame without a call hides it.
     /// </summary>
-    public static void GripRing(bool left, Vector3 spot, float alpha)
+    public static void GripRing(bool left, Vector3 spot, float alpha, string text = null)
     {
         var self = instance;
         if (self == null)
@@ -485,6 +496,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         var g = self.grips[left ? 0 : 1];
         g.Position = spot;
         g.Alpha = alpha;
+        g.Text = text;
+        g.Reason = DenyReason.Coach;
+        g.Notice = true;
+        g.ForceText = text != null;
         g.Frame = Time.frameCount;
     }
 
@@ -709,11 +724,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             // it, and only while it fades: ForceText stays set on a slot nobody writes any more.
             || Forced(hovers[0])
             || Forced(hovers[1])
-            || (
-                labelOwner >= 0
-                && hovers[labelOwner].ForceText
-                && HoverAlpha(hovers[labelOwner], now) > 0f
-            );
+            || (labelOwner >= 0 && OwnerCue.ForceText && OwnerAlpha(now) > 0f);
         if (
             (hintText || AffordanceFeature.FirstTimeRefusalLabels.Value || textOn)
             && labelRoot == null
@@ -884,6 +895,14 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 DenyTint.Apply(owner.Alpha);
         }
         float denyAlpha = denied.Alpha;
+        // A refusal or notice whose text is still to come or still up keeps the label. Its alpha is 0 in the frame it is
+        // shown, so alpha alone let a steady hover (a refused aim) or the second-grip ring take the label there: the
+        // reason was never read and its first-time label was used up (#447).
+        bool refusal =
+            labelOwner < 0
+            && textOn
+            && HasText(denied.Reason, denied.Text)
+            && !DenyFade.Over(now - denied.At, denied.HeldUntil - denied.At);
 
         for (int i = 0; i < 2; i++)
         {
@@ -895,11 +914,14 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 alpha = 0f;
             PoseCue(h, eye, alpha);
             // A steady hover earns the label, but only once the current owner's label is gone (or it is the owner):
-            // one label at a time, no swapping between hands.
+            // one label at a time, no swapping between hands. A second-grip ring gives way, but only while hover text
+            // can show (UI.ActionHintText): with it off the two would swap the label every other frame.
             bool ownerLive =
                 labelOwner >= 0
-                    ? labelOwner != i && HoverAlpha(hovers[labelOwner], now) > 0f
-                    : denyAlpha > 0f;
+                    ? labelOwner != i
+                        && OwnerAlpha(now) > 0f
+                        && (labelOwner < 2 || !AffordanceFeature.ActionHintText.Value)
+                    : refusal || denyAlpha > 0f;
             // A mark whose text is the message takes the label at once on every frame it is written, whatever owns it
             // (the triggers are taken while it shows). Once it stops it only fades: the notice that follows it keeps
             // the label, which a fading hover would otherwise take back on the frame the notice is shown.
@@ -907,6 +929,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             if (alpha > 0f && takes && HasText(h.Reason, h.Text))
                 SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
         }
+        // One label, and a second-grip ring is last in line for it (#447): it takes the label only when none is on show,
+        // and never from a refusal.
+        bool none = labelRoot == null || !labelRoot.activeSelf;
         for (int i = 0; i < 2; i++)
         {
             var g = grips[i];
@@ -919,6 +944,12 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 g.Hint.widthMultiplier * GripRimWidth;
             SetLine(g.HintRim, on, alpha, GripRimColor);
             SetLine(g.InnerRim, on, alpha, GripRimColor);
+            if (on && g.Text != null && (labelOwner == 2 + i || (none && !refusal)))
+            {
+                SetLabel(2 + i, DenyReason.Coach, 0f, g.Text);
+                // Taken in this pose, shown in this pose: a refusal with no text to show leaves no blank frame.
+                textOn = true;
+            }
         }
 
         PoseLabel(rig, eye, now, denyAlpha);
@@ -1038,8 +1069,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         bool atEdge = false;
         if (labelOwner >= 0)
         {
-            var h = hovers[labelOwner];
-            alpha = h.Reason == labelReason ? (h.ForceText ? 1f : 0.85f) * HoverAlpha(h, now) : 0f;
+            var h = OwnerCue;
+            alpha = h.Reason == labelReason ? (h.ForceText ? 1f : 0.85f) * OwnerAlpha(now) : 0f;
             anchor = h.Position;
         }
         else
@@ -1062,14 +1093,14 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (!labelRoot.activeSelf)
             labelRoot.SetActive(true);
         // An overhang refusal is on a ceiling: its label hangs below it, not inside the rock.
-        var reason = labelOwner >= 0 ? hovers[labelOwner].Reason : denied.Reason;
+        var reason = labelOwner >= 0 ? OwnerCue.Reason : denied.Reason;
         var p =
             anchor
             + Vector3.up
                 * (
                     reason == DenyReason.Overhang ? -0.12f
                     : atHand ? CueLayout.AboveHand + 0.07f
-                    : labelOwner >= 0 && hovers[labelOwner].ForceText ? PromptRise(anchor, eye)
+                    : labelOwner >= 0 && OwnerCue.ForceText ? PromptRise(anchor, eye)
                     : 0.1f
                 );
         // Toward the eye, off the surface it is about (more for far spots), and never closer than a comfortable focus.
@@ -1102,7 +1133,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         );
         labelRoot.transform.SetPositionAndRotation(p, SpatialRuntime.FaceEye(p, eye, rig.Head.up));
         labelRoot.transform.localScale = new Vector3(mpp, mpp, mpp);
-        bool notice = labelOwner < 0 ? denied.Notice : hovers[labelOwner].Notice;
+        bool notice = labelOwner < 0 ? denied.Notice : OwnerCue.Notice;
         var tc = ColorOf(notice);
         tc.a = alpha;
         label.color = tc;
@@ -1117,7 +1148,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 * SpatialMath.SpanMeters(
                     Vector3.Distance(ring, eye),
                     label.preferredHeight * SpatialRuntime.DegreesPerPixel
-                        + CueLayout.HoverDegrees
+                        + OwnerCue.Degrees
                         + 2f * PromptRingGap
                 )
         );
@@ -1328,7 +1359,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (label == null)
             return;
         // A mark whose text is the message reads as a prompt: the game's prompt size on the full dark halo.
-        bool prompt = owner >= 0 && hovers[owner].ForceText;
+        bool prompt = owner >= 0 && OwnerCue.ForceText;
         label.fontSize = prompt ? PromptPixels : LabelPixels;
         if (fontClone != null)
             label.fontSharedMaterial = prompt && promptClone != null ? promptClone : fontClone;

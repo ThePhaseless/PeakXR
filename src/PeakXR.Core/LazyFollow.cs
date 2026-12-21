@@ -7,8 +7,8 @@ namespace PeakXR.Core;
 /// looks around it, so a menu never swims under the laser; once the head has been more than <see cref="Threshold"/>
 /// off it for <see cref="Dwell"/> seconds, or at once past <see cref="UrgentMargin"/> more, it glides back in front on
 /// a critically damped spring, which starts and stops gently, never overshoots and is capped at
-/// <see cref="MaxSpeed"/>: back within <see cref="CatchUpBudget"/>. While held (the laser is on a menu or a control
-/// is pressed) it never starts a glide and stops one where it is.
+/// <see cref="MaxSpeed"/>: back within <see cref="CatchUpBudget"/>. While held (a control is pressed, a fingertip is
+/// on one or the keyboard is up) it never starts a glide and stops one where it is.
 /// </summary>
 public sealed class LazyFollow
 {

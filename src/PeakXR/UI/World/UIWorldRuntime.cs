@@ -138,15 +138,12 @@ internal sealed class UIWorldRuntime : MonoBehaviour
         split.PoseWrist(rig, cfg);
         split.PoseTop(rig.Head, cfg, dt);
         split.PoseReticle(rig.Head, hud, cfg);
+        // No laser or poke while the head camera draws the window (nobody aims with the headset off, the mouse has the
+        // panels), nor while the runtime has focus away (the dashboard): its own pointer is up (#430).
+        bool pointers = Rig.DesktopMirror.Flat == null && VRSession.HasFocus;
         // Before the laser, so LaserPointer.Engaged sees this frame's poke. Wheels (ForceShow) are no menu to poke.
-        poke.Tick(interactive && Rig.DesktopMirror.Flat == null, cfg, rig);
-        // No laser while the head camera draws the window: nobody aims with the headset off, the mouse has the panels.
-        pointer.Process(
-            (interactive || LaserPointer.ForceShow) && Rig.DesktopMirror.Flat == null,
-            cfg,
-            rig,
-            dt
-        );
+        poke.Tick(interactive && pointers, cfg, rig);
+        pointer.Process((interactive || LaserPointer.ForceShow) && pointers, cfg, rig, dt);
         MirrorTransitions();
     }
 

@@ -643,7 +643,10 @@ internal sealed partial class SelfTestRunner
         if (!drawnBefore && AffordanceRuntime.CueDrawn(out var reason, out var text))
             return $"ring {reason} '{text}'";
         var label = LabelNow();
-        return label != null && label != labelBefore ? $"label '{label}'" : null;
+        // The second-grip ring's label says nothing about opening the passport (#432 part a).
+        return label != null && label != labelBefore && label != SecondGripRing.Label
+            ? $"label '{label}'"
+            : null;
     }
 
     /// <summary>The <paramref name="left"/> hand's latest reason since <paramref name="since"/> is Coach and the label

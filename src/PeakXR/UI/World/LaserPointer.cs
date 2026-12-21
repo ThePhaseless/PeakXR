@@ -3,6 +3,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
+using PeakXR.UI.Keyboard;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -89,12 +90,17 @@ internal sealed class LaserPointer
     internal static float SelfTestEdgeWidth { get; set; }
 
     /// <summary>The laser or a fingertip (<see cref="MenuPoke"/>) is on a panel or a trigger is held (a slider drag can
-    /// leave the panel): lazily following menus stay put meanwhile (<see cref="Core.LazyFollow"/>).</summary>
+    /// leave the panel). Read by the self-test; it holds no panel, <see cref="HoldsPanels"/> does.</summary>
     public static bool Engaged { get; private set; }
 
     /// <summary>A trigger of either hand is held or a fingertip is on a control: a press is on its way, without the
     /// laser that only rests on a panel as wide as the title's (<see cref="Engaged"/> counts it).</summary>
     public static bool Pressing { get; private set; }
+
+    /// <summary>Lazily following panels (menus, the title, the end screen) stay put: a press is on its way
+    /// (<see cref="Pressing"/>) or the keyboard is up, typed on where it was placed. A laser that only rests on a panel
+    /// is no hold: it pinned a screen the player had turned away from (#8).</summary>
+    public static bool HoldsPanels => Pressing || VRKeyboard.IsOpen;
 
     /// <summary>Laser clicks dropped so far: released off the control they pressed while it was still shown
     /// (self-test vr.19 checks its clicks drop none).</summary>
