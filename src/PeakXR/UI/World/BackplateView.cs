@@ -145,8 +145,8 @@ internal static class BackplateView
     }
 
     /// <summary>The content is spread over more than <see cref="MenuBackplate.MaxSpanDegrees"/> of view (the title's
-    /// sign, logo and credits): one plate around it would be the full-view 2D panel, so the menu gets none. Logged when
-    /// that changes.</summary>
+    /// sign, logo and credits): one plate around it would be the full-view 2D panel, so the menu gets none. Only canvases
+    /// another feature places (<see cref="CanvasKind.Custom"/>) can be; logged when that changes.</summary>
     private static bool Scattered(
         TrackedCanvas t,
         System.Numerics.Vector2 center,
@@ -163,7 +163,11 @@ internal static class BackplateView
             Mathf.Max(size.X, size.Y) * mpp,
             Mathf.Max(distance, 1e-3f)
         );
-        bool scattered = MenuBackplate.Scattered(size.X * mpp, size.Y * mpp, distance);
+        // A menu PlaceMenu sizes is held to UI.MenuWidth (67 deg by default, about 69 with the margin), so it is
+        // never scattered: judged from the live head, a menu pulled to a wall flickered across the 70 deg line.
+        bool scattered =
+            t.Kind != CanvasKind.Menu
+            && MenuBackplate.Scattered(size.X * mpp, size.Y * mpp, distance);
         if (scattered != t.PlateScattered)
         {
             t.PlateScattered = scattered;

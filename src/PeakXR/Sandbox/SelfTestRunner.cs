@@ -650,6 +650,33 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         VRTabGrid.Select(settings, SettingCatalog.ComfortTurningPage);
         yield return Wait(0.8f);
         yield return ShotAt("02-settings-vr-comfort", CentreOf(settings.transform));
+        // The plate behind the whole window: pulled to a wall, the menu once lost it (judged spread past 70 deg).
+        string plateMiss = null;
+        var settingsRoot = RootCanvasOf(settings);
+        if (settingsRoot != null && UI.World.UIWorldFeature.Settings?.MenuBackplate.Value == true)
+        {
+            var rootRect = (RectTransform)settingsRoot.transform;
+            var nav = NavCell(settings);
+            if (
+                !UI.World.WorldCanvases.TryBackplate(
+                    settingsRoot,
+                    out var core,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                )
+            )
+                plateMiss = "no menu plate behind Turning and vignette";
+            else if (nav != null && !OnPlate((RectTransform)nav.transform, rootRect, core))
+                plateMiss = "the menu plate leaves the BACK row bare";
+            else if (
+                VRTabGrid.Footer != null
+                && !OnPlate(VRTabGrid.Footer.rectTransform, rootRect, core)
+            )
+                plateMiss = "the menu plate leaves the description strip bare";
+        }
 
         // A Comfort row rested on: its description in the strip.
         ConfigEntryBase hovered = null;
@@ -690,7 +717,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
         var note =
             $"{groups.Count} pages, longest {longest} ({most} rows), preview row {hovered?.Definition.Key ?? "none"}, {cardView ?? "strip not read"}";
-        if (outside.Count > 0)
+        if (plateMiss != null)
+            Fail($"{plateMiss}; {note}");
+        else if (outside.Count > 0)
             Fail($"rows outside the settings window: {string.Join(", ", outside)}; {note}");
         else if (cut.Count > 0)
             Fail(

@@ -86,9 +86,13 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218), the VR tab on its Practice and demos page, and
-    /// the Grab and Climb demos each played for a loop beside their row with their cue sounds.</summary>
+    /// the Grab and Climb demos each played for a loop beside their row with their cue sounds. Each row is scrolled to
+    /// the top of the view first, as a player must before pointing at it: Climb sits under the fold at the title.</summary>
     IEnumerator GuideStep()
     {
+        // An offline rig's "Failed to connect" modal would cover the shots (vr.30b closes it the same way).
+        if (Zorro.UI.Modal.Modal.IsOpen)
+            Zorro.UI.Modal.Modal.CloseModal();
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
@@ -108,6 +112,19 @@ internal sealed partial class SelfTestRunner
             {
                 fails.Add($"no {topic} row");
                 continue;
+            }
+            var view = PageScroll(GuideRows.Menu);
+            if (view != null)
+            {
+                var rows = view.content;
+                rows.anchoredPosition = new Vector2(
+                    rows.anchoredPosition.x,
+                    VRTabColumn.ClampScroll(
+                        -((RectTransform)row.Cell.transform).anchoredPosition.y,
+                        rows.rect.height,
+                        view.viewport.rect.height
+                    )
+                );
             }
             GuideRows.Click(row);
             yield return Wait(GuideTable.Get(topic).Loop + 0.3f);
@@ -562,9 +579,13 @@ internal sealed partial class SelfTestRunner
                     fails.Add("the empty strip lies off the canvas plate");
             }
             var begin = GuideRowOf(GuideAction.Begin, GuideTopic.Count);
+            var view = PageScroll(menu);
             if (begin == null || begin.Cell == null)
                 fails.Add("no VR PRACTICE row with START");
-            else if (begin.Cell.GetComponentInParent<UnityEngine.UI.RectMask2D>() != null)
+            // The page's own scroll view, not any mask above it: TitleMenuDepth.Crop masks the whole title canvas.
+            else if (view == null)
+                fails.Add("the comfort-first view has no scroll view");
+            else if (begin.Cell.transform.IsChildOf(view.viewport))
                 fails.Add("the START row scrolls with the rows, not fixed on top");
             else if (
                 root != null
