@@ -20,14 +20,31 @@ internal sealed partial class SelfTestRunner
     /// push).</summary>
     const float RestMoveOnHold = 8f;
 
+    /// <summary>The rest the step steers the walk onto (m of debt), as in #425's session (a 0.114-0.135 m leftover):
+    /// past the band, under <see cref="StanceWalk.Start"/>.</summary>
+    const float RestMoveOnRest = 0.13f;
+
+    /// <summary>How far past the rest point the head moves on (m of debt): past Start from the view, yet short of the
+    /// step warning's stretch from the rest point (<see cref="StepWarn.Stretch"/> and its margin), where the rest
+    /// would read 0.07 m from re-arming and a tick before the step's last 0.5 s is no fault.</summary>
+    const float RestMoveOnBeyond = 0.08f;
+
+    /// <summary>The sway on the rest: amplitude (m of debt) and period (s). Its peaks pass Start while staying 0.04 m
+    /// from the rest point; above Start for a third of each period (0.67 s), under the delay less the warning's lead.</summary>
+    const float RestSwayAmplitude = 0.04f;
+
+    const float RestSwayPeriod = 2f;
+
     /// <summary>
     /// <c>vr.301b-rest-move-on</c> (#425): a walk that rests short of the view must walk again once the head moves on
-    /// from that rest and stands still. The scripted head steps 0.3 m forward, creeps on at 0.06 m/s through the
-    /// settle so the walk ends in a rest short of <see cref="StanceWalk.Start"/>, then moves on along the rest until
-    /// the debt reads the rest plus 0.12 m (under <see cref="StanceWalk.AtOnce"/> less 0.03) and holds still 8 s. A push
-    /// must begin within <see cref="StanceWalk.Delay"/> plus 1 s, then I3 at the next rest. Reproduced: no push while
-    /// the debt stays past Start plus the hold band and the hold outlives the delay, the rested leftover blocking the
-    /// walk (BodyStance.cs Idle: <c>!Rested || dist &gt; AtOnce</c>).
+    /// from that rest and stands still. The scripted head steps 0.3 m forward; through each settle it steers the debt
+    /// (closed loop on <see cref="RigDriver.StanceDebt"/>) to <see cref="RestMoveOnRest"/>, so the first settle pushes
+    /// again and the last push's leftover rests there (<see cref="StanceWalk.MaxPushes"/>: a leftover inside Start
+    /// rests). Then it sways 0.04 m about the rest for 6 s (no step warning tick, no push), moves on
+    /// <see cref="RestMoveOnBeyond"/> along the rest and holds still 8 s. A push must begin within
+    /// <see cref="StanceWalk.Delay"/> plus 1 s, every tick of the hold within the warning's lead before it
+    /// (<see cref="StanceWalk.RestWarnLead"/>), then I3 at the next rest. Before the fix no push came: the rest held
+    /// any debt under Start from its point, where it now holds only one inside the band (<see cref="StanceWalk.Holds"/>).
     /// </summary>
     IEnumerator RestMoveOnStep()
     {
@@ -44,44 +61,103 @@ internal sealed partial class SelfTestRunner
         var walk = LocomotionInput.StanceWalkForTrace;
         var fails = new List<string>();
         var notes = new List<string>();
+        // The debt is world, the scripted head tracking space.
+        var worldForward = rig.Origin.TransformDirection(forward);
+        var along = new Vector2(worldForward.x, worldForward.z).normalized;
+        float Along() => Vector2.Dot(RestMoveOnDebtVector(), along);
+        var at = Vector3.zero;
+        void Head(Vector3 to)
+        {
+            at = to;
+            ScriptHead(home + at, level);
+            PlaceHands(hands, home, Quaternion.identity, at);
+        }
 
-        var near = forward * 0.3f;
-        yield return MoveHead(home, level, hands, Vector3.zero, near, 0.5f, linear: true);
-        yield return WaitFor(() => walk.State == StanceWalkPhase.Settle, StanceWaitMax);
-        if (walk.State != StanceWalkPhase.Settle)
+        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.3f, 0.5f, linear: true);
+        at = forward * 0.3f;
+        // 0.3 m of head reads about 0.30 m of debt, under the at-once distance at 1.10 (0.319 m): the walk waits its delay
+        // (rig: no walk 1 s after the step, where the steering gave up and read the unwalked 0.27 m).
+        yield return WaitFor(() => walk.Walking, StanceWaitMax);
+        if (!walk.Walking)
         {
-            yield return RestMoveOnHome(home, level, hands, near);
-            SetupSkip(F($"setup failed: the 0.3 m step never reached a settle ({walk.State})"));
-            yield break;
-        }
-        // Creeping through the settle keeps the view off its hold band, so the settle ends at its max in a rest; the
-        // head stops on the frame it rests, where the rest point is read.
-        var crept = near;
-        for (float t0 = Now; Now - t0 < 2f && walk.Walking; )
-        {
-            yield return null;
-            crept += forward * (0.06f * Time.deltaTime);
-            ScriptHead(home + crept, level);
-            PlaceHands(hands, home, Quaternion.identity, crept);
-        }
-        yield return WaitFor(() => !walk.Walking, StanceWaitMax);
-        var restAt = RestMoveOnDebtVector();
-        float rest = restAt.magnitude;
-        int pushes = walk.Pushes;
-        if (walk.Walking || !walk.Rested || rest < 0.1f || rest > walk.Start)
-        {
-            yield return RestMoveOnHome(home, level, hands, crept);
+            yield return RestMoveOnHome(home, level, hands, at);
             SetupSkip(
                 F(
-                    $"setup failed: the walk ended {(walk.Walking ? "still walking" : walk.Rested ? "rested" : "not rested")} at debt {rest:0.000} m after {pushes} pushes, not a rest within 0.10-{walk.Start:0.00} m"
+                    $"setup failed: the 0.3 m step never started a walk in {StanceWaitMax:0.0} s (debt {RestMoveOnDebtVector().magnitude:0.000} m)"
                 )
             );
             yield break;
         }
+        // Each settle steered to the rest's debt at 0.3 m/s; still through the pushes, so each push closes on it.
+        for (float t0 = Now; Now - t0 < 3f * StanceWaitMax && walk.Walking; )
+        {
+            yield return null;
+            if (walk.State != StanceWalkPhase.Settle)
+                continue;
+            float step = Mathf.Clamp(
+                (RestMoveOnRest - Along()) / DebtPerHeadMetre,
+                -0.3f * Time.deltaTime,
+                0.3f * Time.deltaTime
+            );
+            Head(at + forward * step);
+        }
+        var restAt = RestMoveOnDebtVector();
+        float rest = restAt.magnitude;
+        int pushes = walk.Pushes;
+        if (walk.Walking || !walk.Rested || Mathf.Abs(rest - RestMoveOnRest) > 0.03f)
+        {
+            yield return RestMoveOnHome(home, level, hands, at);
+            SetupSkip(
+                F(
+                    $"setup failed: the steered walk ended {(walk.Walking ? "still walking" : walk.Rested ? "rested" : "not rested")} at debt {rest:0.000} m after {pushes} pushes, not a rest at {RestMoveOnRest:0.00} m (within 0.03)"
+                )
+            );
+            yield break;
+        }
+        var restHead = at;
+        var restDir = new Vector3(restAt.x, 0f, restAt.y) / rest;
+        var restDirTracking = rig.Origin.InverseTransformDirection(restDir);
+
+        // On the rest: a sway that passes Start, never more than its amplitude from the rest point.
+        int ticks0 = StanceCounters.WarnTicks;
+        int swayPushes = 0;
+        bool swayRested = true;
+        float swayMost = 0f;
+        float swayLeast = float.PositiveInfinity;
+        for (float t0 = Now; Now - t0 < 3f * RestSwayPeriod; )
+        {
+            yield return null;
+            float k = Mathf.Sin((Now - t0) * 2f * Mathf.PI / RestSwayPeriod);
+            Head(restHead + restDirTracking * (RestSwayAmplitude * k / DebtPerHeadMetre));
+            if (walk.State == StanceWalkPhase.Push)
+                swayPushes++;
+            swayRested &= walk.Rested;
+            float debt = RestMoveOnDebtVector().magnitude;
+            swayMost = Mathf.Max(swayMost, debt);
+            swayLeast = Mathf.Min(swayLeast, debt);
+        }
+        Head(restHead);
+        int swayTicks = StanceCounters.WarnTicks - ticks0;
+        string sway = F(
+            $"sway on the {rest:0.000} m rest: debt {swayLeast:0.000}-{swayMost:0.000} m, {swayTicks} ticks, {swayPushes} push frames, rested {swayRested}"
+        );
+        StanceJudges.Judge(
+            "vr.301b-sway",
+            swayTicks == 0 && swayPushes == 0 && swayRested,
+            sway
+                + (
+                    swayMost <= walk.Start
+                        ? F($" (never past Start {walk.Start:0.00}: proves nothing)")
+                        : ""
+                ),
+            "no tick, no push, still rested",
+            fails,
+            notes
+        );
+        yield return Wait(0.5f);
 
         float atOnce = LocomotionInput.StanceAtOnce;
-        float target = Mathf.Min(rest + 0.12f, atOnce - 0.03f);
-        var at = crept;
+        float target = Mathf.Min(rest + RestMoveOnBeyond, atOnce - 0.03f);
         // Until the push: past Start off the rest point the rest clears by design, past AtOnce the walk goes at once;
         // either makes the run say nothing about #425.
         float fromRestMost = 0f;
@@ -96,9 +172,7 @@ internal sealed partial class SelfTestRunner
         for (float t0 = Now; RestMoveOnDebtVector().magnitude < target && Now - t0 < 1f; )
         {
             yield return null;
-            at += forward * (0.3f * Time.deltaTime);
-            ScriptHead(home + at, level);
-            PlaceHands(hands, home, Quaternion.identity, at);
+            Head(at + restDirTracking * (0.3f * Time.deltaTime));
             Track();
         }
         float stopped = Now;
@@ -107,9 +181,17 @@ internal sealed partial class SelfTestRunner
         float debtLeast = float.PositiveInfinity;
         float headBody = 0f;
         bool restedThrough = true;
+        // Every step warning tick of the hold, seconds after the head stopped.
+        var tickAt = new List<float>();
+        int ticks = StanceCounters.WarnTicks;
         while (Now - stopped < RestMoveOnHold)
         {
             yield return null;
+            if (StanceCounters.WarnTicks != ticks)
+            {
+                ticks = StanceCounters.WarnTicks;
+                tickAt.Add(Now - stopped);
+            }
             if (walk.State == StanceWalkPhase.Push)
             {
                 firstPush = Now - stopped;
@@ -125,7 +207,9 @@ internal sealed partial class SelfTestRunner
         string read = F(
             $"rest {rest:0.000} m after {pushes} pushes, moved on to {target:0.000} m (at-once {atOnce:0.000}); held still: debt {debtLeast:0.000}-{debtMost:0.000} m, at most {fromRestMost:0.000} m off the rest point (start {walk.Start:0.00}), head-body {headBody:0.000} m, held up to {heldMost:0.00} s (delay {walk.Delay:0.00}), rested {restedThrough}"
         );
-        Plugin.Log.LogInfo($"[selftest] rest-move-on {read}, first push {firstPush:0.00} s");
+        Plugin.Log.LogInfo(
+            $"[selftest] rest-move-on {sway}; {read}, first push {firstPush:0.00} s, ticks at {string.Join(" ", tickAt.ConvertAll(t => F($"{t:0.00}")))} s"
+        );
         if (fromRestMost > walk.Start || debtMost > atOnce)
         {
             yield return RestMoveOnHome(home, level, hands, at);
@@ -143,7 +227,7 @@ internal sealed partial class SelfTestRunner
                     + F($": no push in {RestMoveOnHold:0} s, ")
                     + (
                         restedThrough && heldMost > walk.Delay
-                            ? "the rested leftover blocks the walk (Idle walks only when not Rested or past AtOnce, #425)"
+                            ? "the rest still holds a debt past the band (StanceWalk.Holds, #425)"
                         : heldMost <= walk.Delay
                             ? "the hold kept restarting before the delay (HoldBand or HeldMoving)"
                         : "the rest cleared yet no push"
@@ -155,6 +239,19 @@ internal sealed partial class SelfTestRunner
         );
         if (!float.IsNaN(firstPush))
         {
+            // 0.1 s for the frames either way: the warning reads the hold the last update left (BodyStance ToStep).
+            float from = firstPush - StanceWalk.RestWarnLead - 0.1f;
+            int early = tickAt.FindAll(t => t < from).Count;
+            StanceJudges.Judge(
+                "vr.301b-warn",
+                early == 0 && (!LocomotionConfig.StepWarning || tickAt.Count > 0),
+                F(
+                    $"{tickAt.Count} ticks in the hold, {early} before {from:0.00} s (the push at {firstPush:0.00} s less the {StanceWalk.RestWarnLead:0.0} s lead){(LocomotionConfig.StepWarning ? "" : ", Locomotion.StepWarning off")}"
+                ),
+                F($"ticks only in the last {StanceWalk.RestWarnLead:0.0} s, at least one"),
+                fails,
+                notes
+            );
             yield return WaitFor(() => StanceQuiet, StanceWaitMax);
             yield return StanceRest(7f);
             StanceJudges.I3(

@@ -21,6 +21,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - When you grip a held item with your free hand, that hand now rests on the item's surface, whatever the item. Closed into the item, it used to sink in. Both hands still hold the item, and you can still pass it from hand to hand. (#452)
 - Waving no longer plays the wave emote again and again, with a buzz in the controller each time, for as long as you keep waving. One wave plays it once. A raised hand held still no longer waves when you turn your head or walk. (#440)
 - Reaching out to help a friend up is easier. Hold an open hand out toward them, from your shoulder or where you see them; it no longer takes a full stretch. The reach keeps pulling while your grip stays closed. If you grip and the hand was not out far enough or not on them, your hand says "Reach toward them" and a ring shows where. `Social.ReachOutStretch` is now 0.6 (a saved 0.75 moves to 0.6 once). (#451)
+- Your character walks back under you when you stand more than 15 cm away from them. After a step that left them a little short, moving on by less than 15 cm used to leave them up to 30 cm away until you walked with the stick, while the step warning kept ticking for a step that never came. (#425)
 
 ## 0.4.0
 

@@ -306,10 +306,11 @@ public sealed class StanceHoldBody
 /// <see cref="StillSeconds"/> (at most <see cref="SettleMax"/>) and judges the debt: within <see cref="HoldBand"/> the
 /// walk is done and the leftover is the rest (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it or
 /// a push begins); past it the same walk pushes again without another delay (I3), and after <see cref="MaxPushes"/>
-/// pushes a leftover inside Start rests too. A view that moves on during the settle restarts its still time, so the
-/// walk is judged once the head holds too (#123; past <see cref="AtOnce"/> a new walk begins at once); one still
-/// moving at <see cref="SettleMax"/> ends the walk, resting inside Start and waiting its delay past it. A push with no
-/// headway stalls (<see cref="StanceBlock.Stalled"/>);
+/// pushes a leftover inside Start rests too. A rest holds its debt only inside the band: past Start the body is owed
+/// again after the delay, as for any debt (<see cref="Holds"/>, #425). A view that moves on during the settle restarts
+/// its still time, so the walk is judged once the head holds too (#123; past <see cref="AtOnce"/> a new walk begins at
+/// once); one still moving at <see cref="SettleMax"/> ends the walk, resting inside Start and waiting its delay past
+/// it. A push with no headway stalls (<see cref="StanceBlock.Stalled"/>);
 /// <see cref="MaxPushes"/> pushes that leave the body past Start exhaust the walk
 /// (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167). A push
 /// within <see cref="SlideBound"/> reaches peers as a slide, one past it as a step (<see cref="PushStepped"/>, #50).
@@ -317,10 +318,10 @@ public sealed class StanceHoldBody
 public sealed class StanceWalk
 {
     /// <summary>The band (m, world): the offset tolerated standing still, on flat ground and at edges (the user's
-    /// decision). A debt past it walks; a settled walk is done only within <see cref="HoldBand"/>; a rest re-arms only
-    /// once the debt moves this far from it. In two runs of the removed vr.313 probe (#169), one push of MinInput
-    /// closed it to within HoldBand in 2 and 4 of 4 tries, run-to-run noise as wide as HoldBand, so it stays at the
-    /// band: the walk takes a second push where one falls short.</summary>
+    /// decision). A debt past it walks, from a rest too (<see cref="Holds"/>); a settled walk is done only within
+    /// <see cref="HoldBand"/>; a rest re-arms only once the debt moves this far from it. In two runs of the removed
+    /// vr.313 probe (#169), one push of MinInput closed it to within HoldBand in 2 and 4 of 4 tries, run-to-run noise as
+    /// wide as HoldBand, so it stays at the band: the walk takes a second push where one falls short.</summary>
     public float Start = 0.15f;
 
     /// <summary>The distance (m) a walk closes to (I3): a settle past it pushes again. Also how close the debt
@@ -521,15 +522,23 @@ public sealed class StanceWalk
 
     /// <summary>The last walk ended within <see cref="HoldBand"/>, or inside <see cref="Start"/> after
     /// <see cref="MaxPushes"/> pushes, with its leftover as the rest, or the walk rests on a refused chord
-    /// (<see cref="Refused"/>); the next waits for the debt to move. The rest point outlives its re-arm until a push: a
-    /// debt that comes back within <see cref="HoldBand"/> of it rests again, unless a frame the body could not be walked
-    /// came between. A push clears it, so a stalled or exhausted push is only <see cref="Blocked"/> (#191).</summary>
+    /// (<see cref="Refused"/>); the next waits for the debt to move, or to pass <see cref="Start"/>
+    /// (<see cref="Holds"/>). The rest point outlives its re-arm until a push: a debt that comes back within
+    /// <see cref="HoldBand"/> of it rests again, unless a frame the body could not be walked came between. A push clears
+    /// it, so a stalled or exhausted push is only <see cref="Blocked"/> (#191).</summary>
     public bool Rested { get; private set; }
 
     /// <summary>The last walk rested within <see cref="HoldBand"/> (I3): a rest after <see cref="MaxPushes"/>
     /// pushes that fell short is <see cref="Rested"/> but not closed, and its body stands up to <see cref="Start"/>
     /// off the view.</summary>
     public bool Closed => Rested && _rest.Closed;
+
+    /// <summary>The rest holds this debt, however long it stays: a walk's own leftover inside <see cref="Start"/>, and a
+    /// refused chord's rest anywhere (its point stands over an edge, vr.307). A leftover's debt past Start is owed a
+    /// step after <see cref="Delay"/> like any other (#425: held by the rest until it was Start off the rest point, a
+    /// head that moved on 0.13 m from a 0.114 m rest stood 0.24 m from its body for good). The rest still keeps its
+    /// point until that walk's push, so a head that comes back inside the band is on its rest again.</summary>
+    public bool Holds(Vector2 debt) => Rested && (_rest.Refusal || !(debt.Length() > Start));
 
     /// <summary>A walk gave up with the body further from the view (<paramref name="owed"/>, m) than the lean's
     /// <paramref name="limit"/>: the view has to come to the body. Pushes that ran out inside the limit did bring the
@@ -562,8 +571,17 @@ public sealed class StanceWalk
 
     /// <summary>How far (m) the debt still is from the step: <see cref="Start"/> less the debt, or after a rest or a
     /// block less its distance from where it rested, as the walk arms. Zero or less once past it. The step warning
-    /// reads it.</summary>
+    /// reads it. A rest's debt past the band (<see cref="Holds"/>) is stepped once it has held still for
+    /// <see cref="Delay"/>, which a head swaying on its rest never does: it reads from the rest point until the hold is
+    /// within <see cref="RestWarnLead"/> of the delay, and as past the step from there (#425: read as past it from the
+    /// first frame past the band, a 0.04 m sway about a 0.13 m rest ticked 7 times every 3 s for no step).</summary>
     public float ToStep { get; private set; }
+
+    /// <summary>Seconds before the step of a rest's debt past the band from which <see cref="ToStep"/> reads it as
+    /// owed: <see cref="StepWarn.Dwell"/> and three ticks at the pace the warning holds past the step's distance
+    /// (<see cref="StepWarn.Interval"/> of 1), the last 0.3 s of what any delayed step gets. A hold shorter than the
+    /// rest of <see cref="Delay"/>, two thirds of it, reads as on the rest.</summary>
+    public const float RestWarnLead = 0.5f;
 
     /// <summary>Debt speed (m/s, smoothed over <see cref="WarnSpeedSeconds"/>) past which the head is still moving: it
     /// waits out no <see cref="Delay"/>, so only the at-once step can come (<see cref="WarnToStep"/>).</summary>
@@ -722,10 +740,12 @@ public sealed class StanceWalk
             _rest.Refusal = _kept.Refusal;
             ForgetKept();
         }
+        // The hold as the last update left it: the warning starts a frame late at most.
+        bool onRest = Rested && (Holds(debt) || _heldFor < Delay - RestWarnLead);
         ToStep =
             Start
             - (
-                Blocked || Rested ? Vector2.Distance(debt, _rest.At)
+                Blocked || onRest ? Vector2.Distance(debt, _rest.At)
                 : _left && dist > HoldBand ? MathF.Max(dist, FromLeft(debt))
                 : dist
             );
@@ -834,11 +854,11 @@ public sealed class StanceWalk
             case StanceWalkPhase.Idle:
                 // A refusal's rest can be past AtOnce by itself, so it is never walked at once. After it re-arms, the
                 // at-once step reads from its point until a push (a 0.37 m refused chord and a 0.15 m lean would have
-                // walked at once).
+                // walked at once). A walk's own rest holds only a debt inside Start (#425).
                 float fromRest = _kept.Refusal ? Vector2.Distance(debt, _kept.At) : dist;
                 if (
                     !Blocked
-                    && (!Rested || !_rest.Refusal && dist > AtOnce)
+                    && !Holds(debt)
                     && (dist > Start && fromRest > AtOnce || Owes(debt) && HeldLongEnough)
                 )
                     return BeginWalk(debt, velocity, eased, dt);
