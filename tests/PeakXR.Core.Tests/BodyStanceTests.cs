@@ -1276,18 +1276,20 @@ public class StanceWalkTests
     public void ALeftoverInsideTheBand_IsTheRest_UntilTheDebtMoves()
     {
         // Follow-up pushes on 0.07-0.2 m mostly sprang back whole. What a settled walk leaves within HoldBand
-        // stays with the lean, and a body creeping back over its feet afterwards, past Start but under Start from the
-        // rest, starts no new walk.
+        // stays with the lean, and a body creeping back over its feet afterwards starts no new walk while the debt
+        // stays in the band.
         var rest = new Vector2(0.04f, 0f);
         var w = Settling(rest);
         Hold(w, rest, w.SettleMax + Dt);
         Assert.False(w.Walking);
         Assert.True(w.Rested);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.18f, 0f), w.Delay + 1f));
-        Assert.False(w.Walking);
-        // The head moves on: a new debt, walked after its delay.
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.04f, 0.2f), w.Delay - 0.1f));
-        Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.04f, 0.2f), 0.2f));
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.14f, 0f), w.Delay + 1f));
+        Assert.True(w.Rested);
+        // Past the band the body is owed, rest or not (#425: under Start from the rest this debt stood for good): a
+        // walk after its delay.
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.18f, 0f), w.Delay - 0.1f));
+        Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.18f, 0f), 0.2f));
+        Assert.False(w.Rested);
     }
 
     [Fact]
@@ -1300,7 +1302,11 @@ public class StanceWalkTests
         Assert.True(w.Rested);
         w.Update(rest, Vector2.Zero, 0f, canWalk: false, Dt);
         Assert.True(w.Rested);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.18f, 0f), w.Delay + 1f));
+        // In the warning's stretch for a fresh debt (0.01 m to the step); from the rest it is 0.05 m to it.
+        var lean = new Vector2(0.14f, 0f);
+        Assert.Equal(Vector2.Zero, Hold(w, lean, w.Delay + 1f));
+        Assert.True(w.Holds(lean));
+        TestUtil.Near(w.Start - 0.1f, w.ToStep, 1e-5f);
     }
 
     [Fact]
@@ -2578,8 +2584,9 @@ public class StanceWalkTests
     public void ARestedLeftover_StaysInTheBand_AndReArmsOnlyPastStart(float hz)
     {
         float dt = 1f / hz;
-        // A walk rests 0.04 m off; the head sways 0.12 m out and back over a second, past Start: no push. A debt past
-        // the band but under Start from the rest point is still the rest's; only past Start from it does the walk re-arm.
+        // A walk rests 0.04 m off; the head sways 0.12 m out and back over a second, past Start: no push. A debt in the
+        // band is still the rest's, wherever it lies from the rest point; only past Start from that point does the walk
+        // re-arm. (Past the band and under Start from the point it is owed without a re-arm, #425.)
         var rest = new Vector2(0.04f, 0f);
         var w = Settling(rest);
         Hold(w, rest, w.SettleMax + dt, dt);
@@ -2592,8 +2599,8 @@ public class StanceWalkTests
                 w.Update(rest + new Vector2(k, 0f), Vector2.Zero, 0f, canWalk: true, dt)
             );
         }
-        var near = rest + new Vector2(w.Start - 0.01f, 0f);
-        Assert.True(near.Length() > w.Start);
+        var near = new Vector2(0f, w.Start - 0.01f);
+        Assert.True(Vector2.Distance(near, rest) < w.Start);
         Assert.Equal(Vector2.Zero, Hold(w, near, w.Delay + 1f, dt));
         Assert.True(w.Rested);
         var past = rest + new Vector2(w.Start + 0.02f, 0f);
@@ -3721,6 +3728,295 @@ public class StanceWalkTests
         w.Turn(90f);
         Hold(w, TurnDebt(w, p, 90f), 1f);
         Assert.True(w.Rested);
+    }
+
+    // ---------------------------------------------------------------- a rest whose debt is past the band (#425)
+
+    /// <summary>A walk on a body point, rested <paramref name="left"/> m short of a head ahead along +x after its one
+    /// push; the body stands at <paramref name="body"/>.</summary>
+    static StanceWalk RestedShortOnABody(float left, out Vector2 body)
+    {
+        var w = new StanceWalk { MaxPushes = 1 };
+        body = Vector2.Zero;
+        Body(w, new Vector2(0.5f, 0f), body);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        body = new Vector2(0.5f - left, 0f);
+        Body(w, new Vector2(left, 0f), body, new Vector2(2f, 0f));
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        for (float t = 0f; t < w.SettleMax + Dt; t += Dt)
+            Body(w, new Vector2(left, 0f), body);
+        Assert.True(w.Rested && !w.Closed);
+        w.MaxPushes = 2;
+        return w;
+    }
+
+    [Fact]
+    public void AHeadThatMovesOnFromAShortRest_InsideStartOfIt_IsStillWalked()
+    {
+        // #425, vr.301b: a walk rested 0.114 m short, the head moved on to 0.24 m and stood still, 0.13 m off the rest
+        // point and under AtOnce: no push in 8 s, and the body stayed behind until something else moved it.
+        var w = RestedShortOnABody(0.13f, out var body);
+        var debt = new Vector2(0.13f, 0f);
+        for (; debt.X < 0.26f; debt.X += 0.3f * Dt)
+            Assert.Equal(Vector2.Zero, Body(w, debt, body));
+        Assert.True(debt.Length() < w.AtOnce);
+        Assert.True(Vector2.Distance(debt, new Vector2(0.13f, 0f)) < w.Start);
+        float first = float.NaN;
+        for (float t = 0f; t < 8f && float.IsNaN(first); t += Dt)
+        {
+            if (Body(w, debt, body) != Vector2.Zero)
+                first = t;
+        }
+        // vr.301b's limit: the delay and a second.
+        Assert.True(
+            first <= w.Delay + 1f,
+            $"first push {first:0.00} s after the head stopped; rested {w.Rested}, held {w.HeldSeconds:0.00} s, to-step {w.ToStep:0.000}"
+        );
+        Assert.False(w.Rested);
+        Assert.Equal(1, w.Pushes);
+        Assert.True(w.Heading.X > 0f);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ARestsDebtPastTheBand_IsWalkedAfterTheDelay_AsANewWalk(float hz)
+    {
+        float dt = 1f / hz;
+        // 0.03 m on from a 0.13 m rest: past the band, so the body is owed as for any debt.
+        var w = RestedAt(new Vector2(0.13f, 0f));
+        w.MaxPushes = 2;
+        var debt = new Vector2(0.16f, 0f);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, w.Delay - 0.1f, dt));
+        Assert.True(w.Rested);
+        Assert.False(w.Holds(debt));
+        Assert.True(w.ToStep <= 0f, $"to-step {w.ToStep:0.000}");
+        Assert.NotEqual(Vector2.Zero, Hold(w, debt, 0.2f + 2f * dt, dt));
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.False(w.Rested);
+        Assert.Equal(1, w.Pushes);
+    }
+
+    /// <summary>The step warning on a walk as LocomotionInput drives it (<see cref="StanceWalk.WarnToStep"/>, quiet
+    /// while the walk is blocked, suppressed or walking), noting the first tick.</summary>
+    sealed class WarnLog
+    {
+        readonly StepWarn _warn = new();
+
+        internal int Ticks => _warn.Ticks;
+
+        /// <summary>When the first tick went out, and how long the debt had then held (s); NaN before it.</summary>
+        internal float FirstAt { get; private set; } = float.NaN;
+        internal float FirstHeld { get; private set; } = float.NaN;
+
+        internal void Read(StanceWalk w, float now)
+        {
+            bool quiet = w.Blocked || w.Reason == StanceBlock.Suppressed;
+            if (!_warn.Update(now, w.WarnToStep, quiet, w.Walking) || Ticks > 1)
+                return;
+            FirstAt = now;
+            FirstHeld = w.HeldSeconds;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ARestsDebtHeldPastTheBand_IsWarnedForTheLeadOnly_ThenStepped(float hz)
+    {
+        float dt = 1f / hz;
+        // The user's rule: a tick means a step is coming. A head 0.05 m on from a 0.13 m rest, as far as a sway takes
+        // it, is stepped after the delay like any debt once it stands still, and warned only for the last RestWarnLead
+        // of it (a fresh debt ticks through its whole delay: 13 ticks over 1.29 s at 90 Hz).
+        var w = RestedShortOnABody(0.13f, out var body);
+        var log = new WarnLog();
+        var debt = new Vector2(0.13f, 0f);
+        float now = 0f;
+        float pushAt = float.NaN;
+        for (int i = 0; i < 20f * hz && float.IsNaN(pushAt); i++)
+        {
+            now += dt;
+            debt.X = MathF.Min(0.18f, debt.X + 0.3f * dt);
+            if (w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt, body: body) != Vector2.Zero)
+                pushAt = now;
+            log.Read(w, now);
+        }
+        Assert.False(float.IsNaN(pushAt), $"{hz} Hz: no push");
+        float quiet = w.Delay - StanceWalk.RestWarnLead;
+        Assert.InRange(log.Ticks, 2, 4);
+        Assert.InRange(
+            log.FirstHeld,
+            quiet + StepWarn.Dwell - 1e-3f,
+            quiet + StepWarn.Dwell + 3f * dt
+        );
+        // Every tick is followed by its step within the lead.
+        Assert.InRange(
+            pushAt - log.FirstAt,
+            dt,
+            StanceWalk.RestWarnLead - StepWarn.Dwell + 2f * dt
+        );
+        Assert.Equal(1, w.Pushes);
+    }
+
+    [Fact]
+    public void AHeadThatMovedOnFromItsRest_PastTheBand_IsWarnedThroughItsDelay_LikeAnyStep()
+    {
+        // #425's own case: 0.13 m on from the rest the debt reads in the warning's stretch from the rest point, as it
+        // did before, and now the step it warns of comes (it ticked for 8 s and no step came).
+        var w = RestedShortOnABody(0.13f, out var body);
+        var log = new WarnLog();
+        var debt = new Vector2(0.13f, 0f);
+        float now = 0f;
+        float pushAt = float.NaN;
+        for (int i = 0; i < 20f / Dt && float.IsNaN(pushAt); i++)
+        {
+            now += Dt;
+            debt.X = MathF.Min(0.26f, debt.X + 0.3f * Dt);
+            if (Body(w, debt, body) != Vector2.Zero)
+                pushAt = now;
+            log.Read(w, now);
+        }
+        Assert.False(float.IsNaN(pushAt));
+        Assert.InRange(log.FirstHeld, 0f, StepWarn.Dwell + 0.1f);
+        Assert.InRange(pushAt - log.FirstAt, 1f, w.Delay);
+        Assert.True(log.Ticks >= 6, $"{log.Ticks} ticks");
+    }
+
+    [Theory]
+    [InlineData(0.04f, 3f)]
+    [InlineData(0.03f, 3f)]
+    [InlineData(0.04f, 2f)]
+    [InlineData(0.06f, 3f)]
+    public void AHeadSwayingPastTheBandOnAShortRest_IsNeitherWarnedNorStepped(
+        float sway,
+        float period
+    )
+    {
+        // A head swaying about a 0.13 m rest stands past the band 0.7 to 1.2 s of every cycle (0.04 m every 3 s: 1 s),
+        // never for the delay: no step comes, so no tick may (read as owed from the first frame past the band, the
+        // 0.04 m sway ticked 7 times a cycle). The warning covers a stand past the band up to the delay less
+        // RestWarnLead, and its own dwell after that.
+        foreach (float hz in Hz)
+        {
+            float dt = 1f / hz;
+            var w = RestedShortOnABody(0.13f, out var body);
+            var log = new WarnLog();
+            float past = 0f;
+            float pastMost = 0f;
+            for (float t = 0f; t < 30f; t += dt)
+            {
+                var debt = new Vector2(0.13f + sway * MathF.Sin(MathF.PI * 2f * t / period), 0f);
+                var request = w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt, body: body);
+                Assert.Equal(Vector2.Zero, request);
+                log.Read(w, t);
+                past = debt.X > w.Start ? past + dt : 0f;
+                pastMost = MathF.Max(pastMost, past);
+            }
+            Assert.True(w.Rested, $"{hz} Hz");
+            Assert.InRange(pastMost, 0.6f, w.Delay - StanceWalk.RestWarnLead + StepWarn.Dwell);
+            Assert.True(
+                log.Ticks == 0,
+                $"{hz} Hz: {log.Ticks} ticks, past the band {pastMost:0.00} s at most"
+            );
+        }
+    }
+
+    [Fact]
+    public void ABodyCreepingPastTheBandFromItsRest_UnderAStillHead_IsWarnedThenWalked()
+    {
+        // A body that creeps on after its rest, as the neon session's did (0.135 m rested, 0.165-0.19 m 1.5 s later):
+        // the view is still through the creep, so the hold runs from the frame the debt passes the band.
+        var w = RestedShortOnABody(0.13f, out var body);
+        var debt = new Vector2(0.13f, 0f);
+        var log = new WarnLog();
+        float past = float.NaN;
+        float first = float.NaN;
+        for (float t = 0f; t < 8f && float.IsNaN(first); t += Dt)
+        {
+            bool creeping = debt.X < 0.19f;
+            if (creeping)
+            {
+                debt.X += 0.03f * Dt;
+                body.X -= 0.03f * Dt;
+            }
+            if (float.IsNaN(past) && debt.X > w.Start)
+                past = t;
+            if (Body(w, debt, body, new Vector2(creeping ? -0.03f : 0f, 0f)) != Vector2.Zero)
+                first = t;
+            log.Read(w, t);
+        }
+        Assert.InRange(first - past, w.Delay - 0.05f, w.Delay + 0.05f);
+        Assert.InRange(log.Ticks, 2, 4);
+        Assert.InRange(first - log.FirstAt, Dt, StanceWalk.RestWarnLead - StepWarn.Dwell + 2f * Dt);
+    }
+
+    [Theory]
+    [InlineData(0.1f, 0.04f)]
+    [InlineData(0.13f, 0.015f)]
+    public void AHeadSwayingOnAShortRest_InsideTheBand_IsNeitherSteppedNorWarned(
+        float left,
+        float sway
+    )
+    {
+        // The user's rule (vr.45b): a head standing where its walk rested gets no tick and no step, though the
+        // leftover lies in the warning's stretch.
+        var rest = new Vector2(left, 0f);
+        var w = RestedAt(rest);
+        w.MaxPushes = 2;
+        var log = new WarnLog();
+        for (float t = 0f; t < 30f; t += Dt)
+        {
+            var debt = rest + new Vector2(sway * MathF.Sin(MathF.PI * 2f * t / 3f), 0f);
+            Assert.Equal(Vector2.Zero, w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt));
+            log.Read(w, t);
+        }
+        Assert.True(w.Rested);
+        Assert.Equal(0, log.Ticks);
+    }
+
+    [Fact]
+    public void Holds_IsARestsDebtInTheBand_AndARefusalsAnywhere()
+    {
+        var w = RestedAt(new Vector2(0.13f, 0f));
+        Assert.True(w.Holds(new Vector2(0.14f, 0f)));
+        Assert.False(w.Holds(new Vector2(0.16f, 0f)));
+        Assert.False(new StanceWalk().Holds(new Vector2(0.1f, 0f)));
+        // A refused chord's rest stands over an edge (vr.307): past the band it is no step toward it, however long.
+        var chord = new Vector2(-0.2f, 0.05f);
+        var r = RefusedIdle(chord, out _);
+        var debt = chord + new Vector2(0f, 0.074f);
+        Assert.True(debt.Length() > r.Start && debt.Length() < r.AtOnce);
+        Assert.True(r.Holds(debt));
+        NoStep(r, debt, 10f);
+        Assert.True(r.Rested);
+        TestUtil.Near(r.Start - 0.074f, r.ToStep, 1e-3f);
+        Assert.Equal(r.ToStep, r.WarnToStep);
+    }
+
+    [Theory]
+    [MemberData(nameof(SettleRates))]
+    public void ABodyThatCreepsBackEveryTime_IsWalkedAgainOnlyEveryFewSeconds(float hz)
+    {
+        // The worst case for a rest that ends past the band: feet that pull the body all the way back, slowly, after
+        // every walk. Each new walk waits for the creep to pass the band and then its delay, so peers see a walk about
+        // every 5 s, never a shuffle; the old rule left this body 0.25 m behind for good after one walk (pull 0.5).
+        foreach (float pull in new[] { 0.3f, 0.5f })
+        {
+            var r = new RoomWalker(hz) { PullBack = pull };
+            r.Move(StepSpeed, 0.25f / 0.6f);
+            r.Hold(30f);
+            Assert.True(
+                r.Walks <= 7 && r.Pushes <= 14,
+                $"{hz} Hz, pull {pull}: {r.Walks} walks, {r.Pushes} pushes in 30 s"
+            );
+            Assert.False(r.EverBlocked);
+            if (pull == 0.5f)
+                Assert.True(r.Walks >= 2, $"{hz} Hz: {r.Walks} walks");
+            // No more ticks a walk than a fresh debt's stretch and delay give (13.4 at most here); at 36 and 90 Hz the
+            // old rule ticked 85 to 99 times for one to three walks.
+            Assert.True(
+                r.Ticks <= 15 * r.Walks,
+                $"{hz} Hz, pull {pull}: {r.Ticks} ticks for {r.Walks} walks"
+            );
+        }
     }
 
     // ---------------------------------------------------------------- the hold's body point (body mode)
