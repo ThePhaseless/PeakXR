@@ -502,12 +502,32 @@ internal static class Affordance
 
     /// <summary>A coaching mark while called every frame (<see cref="DenyReason.Coach"/>): a teal ring where the hand
     /// should go (<paramref name="hint"/>'s spot, else <paramref name="worldPos"/>), no haptic, no sound;
-    /// <paramref name="text"/> is its label when set, else it has none.</summary>
-    public static void Mark(bool left, Vector3 worldPos, DenyHint hint, string text = null)
+    /// <paramref name="text"/> is its label when set, else it has none. <paramref name="forceText"/> is for a mark whose
+    /// text is the message: it shows with <c>UI.ActionHintText</c> off, at once, and keeps the label while it is
+    /// called; call it only while <see cref="MarkFree"/>.</summary>
+    public static void Mark(
+        bool left,
+        Vector3 worldPos,
+        DenyHint hint,
+        string text = null,
+        bool forceText = false
+    )
     {
         if (Enabled)
-            AffordanceRuntime.Hover(left, worldPos, DenyReason.Coach, hint, notice: true, text);
+            AffordanceRuntime.Hover(
+                left,
+                worldPos,
+                DenyReason.Coach,
+                hint,
+                notice: true,
+                text,
+                forceText
+            );
     }
+
+    /// <summary>ui.affordance can draw, and no other feature marks the <paramref name="left"/> hand this frame or
+    /// the last: a forced-text <see cref="Mark"/> goes up, and stays up, only while this holds.</summary>
+    public static bool MarkFree(bool left) => Enabled && AffordanceRuntime.HoverFree(left);
 
     /// <summary>Colour of the "this would work" part of a cue (the valid spot, the end of the real range).</summary>
     public static readonly Color HintColor = new(0.45f, 0.9f, 0.82f, 0.75f);
