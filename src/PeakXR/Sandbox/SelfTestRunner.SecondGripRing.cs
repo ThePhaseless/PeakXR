@@ -9,8 +9,8 @@ using Vector3 = UnityEngine.Vector3;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>vr.14c: the second grip shows its ring alone, and only with the free hand near (Core
-/// <see cref="SecondGripRing"/>).</summary>
+/// <summary>vr.14c: the second grip shows its ring and label with no hover cue, and only with the free hand near
+/// (Core <see cref="SecondGripRing"/>).</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>Items vr.14c tries, each with its main hand: a single second grip (BingBong) and a second-grip line
@@ -48,9 +48,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.14c: with the item held naturally, the free hand comes in square to the item's second grip (on a line, to a
     /// point of it away from <c>Hand_L</c>): 0.60 m off, no ring; in the 0.35-0.40 m edge band from outside, still
-    /// none; 0.20 m, the ring alone at the point, faded in, with no second-grip hover (line, chevron) or its label
-    /// though <c>UI.ActionHintText</c> is on; back in the band, it stays; 0.60 m, gone; a closed (busy) hand brought
-    /// to 0.20 m, none, and it comes back once the hand opens; <c>UI.ActionHints</c> off, none; then the hand closes
+    /// none; 0.20 m, the ring at the point, faded in, with no second-grip hover (line, chevron) or its "Needs both
+    /// hands" label though <c>UI.ActionHintText</c> is on (the ring's own label is vr.597b's to check);
+    /// back in the band, it stays; 0.60 m, gone; a closed (busy) hand brought to 0.20 m, none, and it comes back once the hand opens; <c>UI.ActionHints</c> off, none; then the hand closes
     /// on the point and joins, and the ring is gone. Shots far, near and joined per pass.
     /// </summary>
     IEnumerator SecondGripRingStep()
@@ -70,7 +70,7 @@ internal sealed partial class SelfTestRunner
             text.Value = savedText;
         };
         hints.Value = true;
-        // A label would be up after 0.4 s if the ring still brought the hover cue with it.
+        // The hover cue's label would be up after 0.4 s if the ring still brought that cue with it.
         text.Value = true;
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
@@ -225,7 +225,8 @@ internal sealed partial class SelfTestRunner
         Expect("edge from outside", false, bandLo, bandHi);
         yield return At(0.2f);
         Expect("near", true, 0f, SecondGripRing.ShowWithin);
-        // The old second-grip cue was a NeedsTwoHands hover with its label; a climb hover from rock nearby is not it.
+        // The old second-grip cue was a NeedsTwoHands hover with its label; a climb hover from
+        // rock nearby is not it, nor is the ring's own label.
         bool hover = AffordanceRuntime.HoverDrawn(free, out var reason);
         string label = AffordanceRuntime.LabelShown ? AffordanceRuntime.LabelText : null;
         line += F(
@@ -240,7 +241,9 @@ internal sealed partial class SelfTestRunner
             (hover && reason == DenyReason.NeedsTwoHands)
             || (label != null && label.Contains(twoHands, System.StringComparison.Ordinal))
         )
-            failures.Add($"{item} near: more than the ring (hover {reason}, label '{label}')");
+            failures.Add(
+                $"{item} near: more than the ring and its label (hover {reason}, label '{label}')"
+            );
         yield return Wait(shotHold);
         yield return ShotAt(shot + "near", Target());
         yield return InBand();

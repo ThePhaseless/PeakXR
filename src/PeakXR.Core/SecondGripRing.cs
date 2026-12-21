@@ -3,9 +3,10 @@ using System;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The small teal ring at a held item's second grip, and nothing else: it marks where the free hand would join only
-/// once that hand is near, so a hand at rest or busy elsewhere sees no clutter. Two radii (metres from the free hand to
-/// the nearest point of the grip) keep it from flickering at the edge, and it fades in and out.
+/// The small teal ring at a held item's second grip with its one-line label, no line, chevron or sound: it
+/// marks where the free hand would join only once that hand is near, so a hand at rest or busy elsewhere sees no
+/// clutter. Two radii (metres from the free hand to the nearest point of the grip) keep it from flickering at the edge,
+/// and it fades in and out.
 /// </summary>
 public sealed class SecondGripRing
 {
@@ -18,6 +19,9 @@ public sealed class SecondGripRing
 
     /// <summary>Seconds from hidden to full and back, as long as a hover cue's fade.</summary>
     public const float FadeSeconds = 0.15f;
+
+    /// <summary>What the ring is for, shown with it: alone it read as an unexplained mark (#447).</summary>
+    public const string Label = "Grip to hold with both hands";
 
     private bool on;
 
