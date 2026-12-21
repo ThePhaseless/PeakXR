@@ -333,6 +333,7 @@ public static class SelfTestIds
         "vr.252-flare-cap-pull",
         "vr.260-headset-off",
         "vr.265-hand-reticle",
+        "vr.265b-reticle-steady",
         "vr.266-menu-plate-masks",
         "vr.267-piton-close-wall",
         "vr.393-hand-change-at-wall",
