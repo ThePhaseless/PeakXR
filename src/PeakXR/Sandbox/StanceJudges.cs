@@ -26,6 +26,8 @@ internal static class StanceJudges
         "vr.302-head-bone",
         // #425: a walk that rested short of the view walks again once the head moves on from the rest.
         "vr.301b-push",
+        "vr.301b-sway",
+        "vr.301b-warn",
         // #169 M2: climb forces mark nothing, steady forces walk on the own share, outside forces are never walked
         // back.
         "vr.54-topout",
