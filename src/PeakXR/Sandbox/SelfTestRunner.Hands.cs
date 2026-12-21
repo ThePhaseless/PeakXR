@@ -129,6 +129,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.32-shoulder-stash", 70f, ShoulderStashStep());
         // Restoring: it scripts the head and wears a pack, which go back after it.
         yield return Restoring("vr.442-shoulder-body-ahead", Budget(30f), ShoulderBodyAheadStep());
+        // Restoring: 32 releases at spots set from the eyes, with a scripted head and a snap turn (#443).
+        yield return Restoring("vr.443-pack-wear-spots", Budget(300f), PackWearSpotsStep());
         yield return HandStep("vr.284-ground-pack-stash", 35f, GroundPackStashStep());
         yield return Restoring("vr.588-pack-carried-panel", 150f, CarriedPanelStep());
         // Restoring: its #253 part turns Inventory.PackPanel off, which goes back after it.
