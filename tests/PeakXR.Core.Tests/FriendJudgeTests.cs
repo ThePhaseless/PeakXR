@@ -106,6 +106,7 @@ public class FriendJudgeTests
     [InlineData("reach")]
     [InlineData("vr.424-reach-out-far")]
     [InlineData("vr.420-reach-out-ledge")]
+    [InlineData("vr.451-reach-out-real-arm")]
     [InlineData("vr.421-reach-out-cone")]
     [InlineData("vr.422-reach-out-idle")]
     [InlineData("vr.423-reach-out-hands-full")]
@@ -241,7 +242,9 @@ public class FriendJudgeTests
     [Fact]
     public void DummySteps_AreTheTwoClientStepsTheyMirror()
     {
-        var ids = DummyIds();
+        var ids = DummyIds()
+            .Where(id => Array.IndexOf(MpSteps.DummyOnly, MpSteps.MpId(id)) < 0)
+            .ToArray();
         Assert.Equal(26, ids.Length);
         foreach (var id in ids)
             Assert.Contains(MpSteps.MpId(id), MpSteps.All);

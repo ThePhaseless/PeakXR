@@ -85,6 +85,7 @@ public static class SelfTestIds
         "dummy.vr.423-reach-out-hands-full",
         "dummy.vr.424-reach-out-far",
         "dummy.vr.425-reach-out-grace-fist",
+        "dummy.vr.451-reach-out-real-arm",
         "dummy.vr.586-cannibal-hold",
         "dummy.walk-to-host",
         "eat",

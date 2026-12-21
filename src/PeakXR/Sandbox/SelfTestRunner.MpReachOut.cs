@@ -715,7 +715,12 @@ internal sealed partial class SelfTestRunner
     /// helpable (TargetCanBeHelped: climbing below, CharacterGrabbing.cs:304). A looks down at them and reaches; the
     /// grip holds the game's reach, which catches and drags them up (CharacterGrabbing.Reach, :269-275).
     /// </summary>
-    IEnumerator MpReachOutLedge()
+    IEnumerator MpReachOutLedge() => MpReachOutLedge(LedgeReach);
+
+    /// <summary><see cref="MpReachOutLedge()"/> with another <paramref name="reach"/> from the lip, the host climbing
+    /// below (dummy.vr.451's pose matrix, #451). A reach sets <see cref="ledgeHostLeft"/> when the host left the
+    /// face before its grip.</summary>
+    IEnumerator MpReachOutLedge(Func<Character, Character, IEnumerator> reach)
     {
         yield return FreeHands();
         if (!stepOk)
@@ -782,7 +787,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             ledgeHostLeft = null;
-            yield return LedgeReach(c, host);
+            yield return reach(c, host);
             if (ledgeHostLeft == null)
                 break;
         }
@@ -801,7 +806,7 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary>
-    /// The lip <see cref="MpReachOutLedge"/> reaches over, A warped onto the level ground <see cref="LedgeBack"/> m behind
+    /// The lip <see cref="MpReachOutLedge()"/> reaches over, A warped onto the level ground <see cref="LedgeBack"/> m behind
     /// it and facing out. A warp, not a walk: from the beach every walk stalled in the plane wreck south-west of the
     /// start, and lips it found by a straight walkable line were the wreck's roof (#95). The game's warp RPC counts only
     /// from the master (Character.cs:1867-1876), and a warp A makes locally leaves B's copy of A behind
@@ -890,7 +895,7 @@ internal sealed partial class SelfTestRunner
             Fail("the view stayed off the body after the warp to " + place);
     }
 
-    /// <summary>After a step that warped A off (<see cref="MpReachOutLedge"/>'s lip, up to 60 m;
+    /// <summary>After a step that warped A off (<see cref="MpReachOutLedge()"/>'s lip, up to 60 m;
     /// <see cref="CampfireFar"/>'s fire, some 550 m), A warped back to where it began (the same master or
     /// <see cref="MpRequest.WarpRemote"/> split). Never touches the verdict: only logs when the warp is refused.</summary>
     IEnumerator WarpHome()
@@ -920,7 +925,7 @@ internal sealed partial class SelfTestRunner
     Vector3? warpHome;
 
     /// <summary>vr.420b (#95): <see cref="LedgeSpot"/> on one client, from the beach spawn. Offline A is the master, so
-    /// the local warp is the one <see cref="MpReachOutLedge"/> makes when A hosts; with B hosting that step asks B
+    /// the local warp is the one <see cref="MpReachOutLedge()"/> makes when A hosts; with B hosting that step asks B
     /// (<see cref="MpRequest.WarpRemote"/>), which this step cannot show.</summary>
     IEnumerator LedgeSpotStep()
     {
@@ -934,7 +939,7 @@ internal sealed partial class SelfTestRunner
         yield return LedgeSpot(c);
     }
 
-    /// <summary><see cref="MpReachOutLedge"/> from the lip, the host climbing below.</summary>
+    /// <summary><see cref="MpReachOutLedge()"/> from the lip, the host climbing below.</summary>
     IEnumerator LedgeReach(Character c, Character host)
     {
         LookAtPoint(host.Center);

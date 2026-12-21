@@ -126,7 +126,7 @@ public static class FriendJudge
                     out note
                 );
             // mp-check.sh:565-568.
-            case "vr.420-reach-out-ledge":
+            case "vr.420-reach-out-ledge" or "vr.451-reach-out-real-arm":
                 if (o.SinceGrab is not { } grabbed)
                     return Verdict(false, "no grab state read on the friend", out note);
                 return Verdict(
