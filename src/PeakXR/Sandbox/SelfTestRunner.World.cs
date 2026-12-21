@@ -2847,6 +2847,7 @@ internal sealed partial class SelfTestRunner
             foreach (var id in EndOfRunIds)
                 Skip(id, why);
             Skip(CinemaEndId, why);
+            Skip(DefeatEndId, why);
             foreach (var id in NadirIds)
                 Skip(id, why);
             yield break;
@@ -2862,6 +2863,7 @@ internal sealed partial class SelfTestRunner
             foreach (var id in EndOfRunIds)
                 Skip(id, why);
             Skip(CinemaEndId, why);
+            Skip(DefeatEndId, why);
             foreach (var id in NadirIds)
                 Skip(id, why);
             yield break;
@@ -2885,6 +2887,7 @@ internal sealed partial class SelfTestRunner
         yield return Run("vr.86b-no-flat-screens", 5f, FlatScreensVerdict());
         yield return CinemaEndScreen();
         yield return NadirSteps();
+        yield return DefeatEndScreen();
     }
 
     /// <summary>
