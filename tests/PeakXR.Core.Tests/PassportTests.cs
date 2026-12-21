@@ -1044,6 +1044,16 @@ public class PageSwipeTests
         s.Update(new Vector3(0.08f, 0.6f, -0.08f), false, Dt);
         Assert.Equal(0, Sweep(s, 0.08f, 0.0f, 1.2f));
     }
+
+    [Fact]
+    public void AHandThatChangedPoseMidStroke_IsNoStroke()
+    {
+        // #432: the passport's second detector sees only the pose-blocked frames, so a stroke split between a
+        // blocked and a free stretch must count in neither detector.
+        var s = Make();
+        Assert.Equal(0, Sweep(s, 0.18f, 0.02f, 1.2f, blocked: true));
+        Assert.Equal(0, Sweep(s, 0.02f, -0.08f, 1.2f));
+    }
 }
 
 public class PassportPagingTests
@@ -1115,6 +1125,94 @@ public class PassportPagingTests
             PassportFlip.None,
             PassportPaging.Decide(0, hasNextPage: true, hasPrevPage: true, 2, 7, out _)
         );
+    }
+}
+
+public class ClosedPassportHintTests
+{
+    const float Far = 0.3f;
+    const float Touch = 0.01f;
+
+    /// <summary>A hint that has seen the free hand away from a closed passport in the right hand.</summary>
+    static ClosedPassportHint Away()
+    {
+        var h = new ClosedPassportHint();
+        Assert.False(h.Update(closed: false, bookLeft: false, Far, joined: false));
+        Assert.False(h.Update(closed: true, bookLeft: false, Far, joined: false));
+        return h;
+    }
+
+    [Fact]
+    public void ATouch_IsDueUntilTold()
+    {
+        var h = Away();
+        Assert.True(h.Update(true, false, Touch, false));
+        Assert.True(h.Update(true, false, Touch, false));
+        h.Told();
+        Assert.False(h.Update(true, false, Touch, false));
+    }
+
+    [Fact]
+    public void TremblingAtTheEdge_IsToldOnce()
+    {
+        var h = Away();
+        Assert.True(h.Update(true, false, Touch, false));
+        h.Told();
+        foreach (float gap in new[] { 0.03f, 0.05f, 0.03f })
+            Assert.False(h.Update(true, false, gap, false));
+    }
+
+    [Fact]
+    public void LeavingAndComingBack_IsDueAgain()
+    {
+        var h = Away();
+        Assert.True(h.Update(true, false, Touch, false));
+        h.Told();
+        Assert.False(h.Update(true, false, 0.2f, false));
+        Assert.True(h.Update(true, false, Touch, false));
+    }
+
+    [Fact]
+    public void AJoiningGrip_IsDue() => Assert.True(Away().Update(true, false, 0.2f, joined: true));
+
+    [Fact]
+    public void AJustClosedPassport_StartsAsTold()
+    {
+        var h = Away();
+        Assert.False(h.Update(closed: false, false, Touch, false));
+        Assert.False(h.Update(closed: true, false, Touch, false));
+        Assert.False(h.Update(true, false, Far, false));
+        Assert.True(h.Update(true, false, Touch, false));
+    }
+
+    [Fact]
+    public void AHandChange_StartsAsTold()
+    {
+        var h = Away();
+        Assert.False(h.Update(true, bookLeft: true, Touch, false));
+        Assert.False(h.Update(true, bookLeft: true, Touch, false));
+        Assert.False(h.Update(true, bookLeft: true, Far, false));
+        Assert.True(h.Update(true, bookLeft: true, Touch, false));
+    }
+
+    [Fact]
+    public void AFirstFrameUnderTheHand_StartsAsTold()
+    {
+        var h = new ClosedPassportHint();
+        Assert.False(h.Update(true, false, Touch, false));
+        Assert.False(h.Update(true, false, Far, false));
+        Assert.True(h.Update(true, false, Touch, false));
+    }
+
+    [Fact]
+    public void Reset_StartsAsANewHint()
+    {
+        var h = Away();
+        Assert.True(h.Update(true, false, Touch, false));
+        h.Reset();
+        Assert.False(h.Update(true, false, Touch, false));
+        Assert.False(h.Update(true, false, Far, false));
+        Assert.True(h.Update(true, false, Touch, false));
     }
 }
 
