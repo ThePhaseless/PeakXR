@@ -13,7 +13,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Passed out in VR, the give-up prompt names the controls to hold (both grips and both triggers), and closing both grips without the triggers tells you to pull the triggers too. (#437)
 - On a Steam Frame, the labels by your buttons name the buttons you have: the left D-pad and the right B, X and Y. When you tap drop with nothing in hand, its label now shows every time and says which hand pings, such as "Ping: left D-PAD UP". With `UI.ActionHintText` on, the VR Guide's ping and emote captions name the button too. Left Touch, Reverb, Cosmos and Focus controllers show X and Y. Vive wands and WMR controllers, which have no such buttons, keep "Ping on the other hand", and their captions name the pad. (#448)
 - The emote picture above your controller and the ping's aim dots no longer stay up while your thumb rests on the button. On a Steam Frame they show only while you press it. On other controllers a resting thumb shows them for about 1.5 s; lift your thumb and touch the button again to bring them back. (#438)
-- When you grip a held item at one point with your free hand, as with an apple, that hand now rests on the item's surface. Closed from the side, it used to sink in. Both hands still hold the item, and you can still pass it from hand to hand. (#452)
+- When you grip a held item with your free hand, that hand now rests on the item's surface, whatever the item. Closed into the item, it used to sink in. Both hands still hold the item, and you can still pass it from hand to hand. (#452)
 
 ## 0.4.0
 
