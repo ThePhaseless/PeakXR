@@ -48,6 +48,17 @@ public class FoveationPolicyTests
     }
 
     [Fact]
+    public void Direct3D11_FeatureOff_SaysTheApiCannotFoveate()
+    {
+        // The feature is only added on Direct3D12 or Vulkan, so a restart would not help on Direct3D11.
+        Assert.Equal(
+            FoveationMode.Unsupported,
+            FoveationPolicy.Decide(Facts(featureOn: false, api: "Direct3D11"), out var why)
+        );
+        Assert.Contains("Direct3D11 cannot foveate", why);
+    }
+
+    [Fact]
     public void FeatureOff_NeedsRestart()
     {
         Assert.Equal(

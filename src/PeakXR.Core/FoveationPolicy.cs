@@ -76,16 +76,17 @@ public static class FoveationPolicy
             why = "Render.Foveation is 0";
             return FoveationMode.Off;
         }
+        // The API first: the feature is only added on Direct3D12 or Vulkan, so a restart cannot help elsewhere.
+        if (!ApiCanFoveate(f.Api))
+        {
+            why = $"{f.Api} cannot foveate; it needs Direct3D12 or Vulkan";
+            return FoveationMode.Unsupported;
+        }
         if (!f.FeatureOn)
         {
             why =
                 "foveation was off when VR started, or VR runs on OpenVR; restart the game with Render.Foveation above 0 on OpenXR";
             return FoveationMode.NeedsRestart;
-        }
-        if (!ApiCanFoveate(f.Api))
-        {
-            why = $"{f.Api} cannot foveate; it needs Direct3D12 or Vulkan";
-            return FoveationMode.Unsupported;
         }
         if (f.Caps == 0)
         {
