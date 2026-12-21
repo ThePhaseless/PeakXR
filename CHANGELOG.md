@@ -28,6 +28,9 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Waving no longer plays the wave emote again and again, with a buzz in the controller each time, for as long as you keep waving. One wave plays it once. A raised hand held still no longer waves when you turn your head or walk. (#440)
 - Reaching out to help a friend up is easier. Hold an open hand out toward them, from your shoulder or where you see them; it no longer takes a full stretch. The reach keeps pulling while your grip stays closed. If you grip and the hand was not out far enough or not on them, your hand says "Reach toward them" and a ring shows where. `Social.ReachOutStretch` is now 0.6 (a saved 0.75 moves to 0.6 once). (#451)
 - Your character walks back under you when you stand more than 15 cm away from them. After a step that left them a little short, moving on by less than 15 cm used to leave them up to 30 cm away until you walked with the stick, while the step warning kept ticking for a step that never came. (#425)
+- The end screen and menus no longer stay behind you when your laser happens to rest on a panel. They follow you again once you look or step away, and hold still only while you press, touch a control or type. (#8)
+- The reticle at your hand no longer jumps to the far distance and back when your aim slips off an edge. It keeps its depth for a moment, then glides. The menu laser, the fingertip press and the reticle are hidden while the headset's own menu has focus. (#430)
+- The teal ring on a held item's second grip now says what it is for: "Grip to hold with both hands". (#447)
 
 ### Removed
 
