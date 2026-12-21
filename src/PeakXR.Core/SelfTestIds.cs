@@ -222,6 +222,7 @@ public static class SelfTestIds
         "vr.14c-second-grip-ring",
         "vr.14d-grip-ring-shots",
         "vr.597-fore-grip",
+        "vr.597b-launcher-rings",
         "vr.596-grip-choice",
         "vr.598-book-grips",
         "vr.628-step-hands",

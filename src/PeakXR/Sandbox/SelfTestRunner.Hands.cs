@@ -102,6 +102,8 @@ internal sealed partial class SelfTestRunner
         );
         // Restoring: it turns Interaction.RequireTwoHands and UI.ActionHints on, which go back after it.
         yield return Restoring("vr.597-fore-grip", 300f, ForeGripStep());
+        // Restoring: it turns UI.HeldItemGauges and UI.ActionHints on, which go back after it (#447).
+        yield return Restoring("vr.597b-launcher-rings", 120f, LauncherRingsStep());
         // Restoring: it turns UI.ActionHints and the use block on, which go back after it.
         yield return Restoring("vr.596-grip-choice", 450f, GripChoiceStep());
         // Restoring: it turns the use block on, which goes back after it, and closes any Book of Bones it opened.
