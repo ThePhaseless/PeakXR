@@ -37,6 +37,12 @@ internal sealed partial class SelfTestRunner
             Fail("no pose driver");
             yield break;
         }
+        // Without PeakXR's hold there is no hold target to read the joined hand in (vr.504 skips alike).
+        if (!AvatarConfig.Instance.RetargetItems)
+        {
+            stepSkip = "Avatar.RetargetItems off: the game's own hold, not PeakXR's";
+            yield break;
+        }
         var passed = new List<string>();
         var failed = new List<string>();
         var skipped = new List<string>();
@@ -79,6 +85,8 @@ internal sealed partial class SelfTestRunner
             // Taken out of the game before any grip opens: a closed primary that opens drops it.
             if (HeldItem() != null)
                 yield return Guard(SweepRelease(c), Now + 5f, _ => { });
+            // The join's look at its grip would aim the next item's natural hold.
+            EndGlance();
             if (broke)
             {
                 yield return GripTo(false, 0f, 0.05f);
@@ -185,7 +193,7 @@ internal sealed partial class SelfTestRunner
                     PhysicalInteraction.BothHandsInGame(c, held),
                     held is Backpack
                 )
-                    ? $"the join refuses it: {info.Profile.Handedness}, not held in both hands by the game"
+                    ? $"the join's gate refuses it ({info.Profile.Handedness}; not rightHandOnly, so the parasol runner claims the free hand's press)"
                 : null;
             if (refused != null)
             {

@@ -231,10 +231,16 @@ internal sealed partial class SelfTestRunner
             );
             Plugin.Log.LogInfo("[selftest] " + line);
             notes?.Add(line);
-            if (!(LocalHold.TwoHand && PoseOf(c).TwoHandHold))
-                fails.Add("the join did not hold: " + line);
+            // One fail per join, so a sweep's note gives each line once.
+            string bad = !(LocalHold.TwoHand && PoseOf(c).TwoHandHold)
+                ? "the join did not hold"
+                : null;
             if (!(fist >= FistClearMin))
-                fails.Add(F($"the fist under {FistClearMin:0.00} m off the item: ") + line);
+                bad =
+                    (bad != null ? bad + ", " : "")
+                    + F($"the fist under {FistClearMin:0.00} m off the item");
+            if (bad != null)
+                fails.Add(bad + ": " + line);
         }
     }
 }
