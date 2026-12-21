@@ -9,6 +9,7 @@ using PeakXR.VR;
 using PeakXR.XR;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.XR;
 
 namespace PeakXR.Sandbox;
 
@@ -111,6 +112,7 @@ internal sealed partial class SelfTestRunner
         RenderPipelineManager.beginCameraRendering -= CountWitnessHead;
         witness?.Destroy();
         witness = null;
+        DisposeFilm();
         shots?.Destroy();
         shots = null;
     }
@@ -355,19 +357,7 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     void ShotContextEnd(ScriptableRenderContext context, List<Camera> cameras)
     {
-        if (shotQueue.Count == 0 || !VRSession.Active)
-            return;
-        var rig = VRRig.Instance;
-        var head = rig != null ? rig.HeadCamera : null;
-        var display = XRRuntimeInfo.Display;
-        if (
-            head == null
-            || display == null
-            || !cameras.Contains(head)
-            // The flat view draws the window: another headset camera here (LoadingCamera) leaves the eye stale.
-            || Rig.DesktopMirror.Flat != null
-            || !Rig.HeadsetContext.Renders(cameras)
-        )
+        if (shotQueue.Count == 0 || !DrewEyes(cameras, out var head, out var display))
             return;
         bool clear = ViewClear;
         batch.Clear();
@@ -376,30 +366,11 @@ internal sealed partial class SelfTestRunner
                 batch.Add(r);
         if (batch.Count == 0)
             return;
-        RenderTexture target;
-        // In the try: a throw would escape into URP's endContextRendering and skip the handlers after this one.
-        try
+        if (EyeTarget(display, out var target) is { } why)
         {
-            if (display.GetRenderPassCount() == 0)
-            {
-                // No eye will come from this display: ServeScreen shoots the window at once.
-                foreach (var r in batch)
-                    r.Fallback = "no render pass";
-                return;
-            }
-            target = display.GetRenderTextureForRenderPass(0);
-        }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
+            // No eye will come from this display: ServeScreen shoots the window at once.
             foreach (var r in batch)
-                r.Fallback = "eye target: " + e.Message;
-            return;
-        }
-        if (target == null || target.antiAliasing > 1)
-        {
-            foreach (var r in batch)
-                r.Fallback =
-                    target == null ? "render pass 0 has no texture" : "eye target has MSAA";
+                r.Fallback = why;
             return;
         }
         var region = EyeViewport(target);
@@ -409,6 +380,40 @@ internal sealed partial class SelfTestRunner
             null,
             targets => shots.FromTexture(target, ShotWriter.TopRowFirst, region, targets)
         );
+    }
+
+    /// <summary>Whether this render context drew the headset's eyes, with the head camera and display: not while the
+    /// head camera draws the window (the flat view with the headset off, DesktopMirror.FlatView).</summary>
+    static bool DrewEyes(List<Camera> cameras, out Camera head, out XRDisplaySubsystem display)
+    {
+        var rig = VRSession.Active ? VRRig.Instance : null;
+        head = rig != null ? rig.HeadCamera : null;
+        display = head != null ? XRRuntimeInfo.Display : null;
+        return display != null
+            && cameras.Contains(head)
+            // The flat view draws the window: another headset camera here (LoadingCamera) leaves the eye stale.
+            && Rig.DesktopMirror.Flat == null
+            && Rig.HeadsetContext.Renders(cameras);
+    }
+
+    /// <summary>The left eye's render target (pass 0), or why it cannot be read back.</summary>
+    static string EyeTarget(XRDisplaySubsystem display, out RenderTexture target)
+    {
+        target = null;
+        // In the try: a throw would escape into URP's endContextRendering and skip the handlers after this one.
+        try
+        {
+            if (display.GetRenderPassCount() == 0)
+                return "no render pass";
+            target = display.GetRenderTextureForRenderPass(0);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return "eye target: " + e.Message;
+        }
+        return target == null ? "render pass 0 has no texture"
+            : target.antiAliasing > 1 ? "eye target has MSAA"
+            : null;
     }
 
     /// <summary>

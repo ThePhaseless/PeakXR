@@ -153,6 +153,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             )
             foreach (var old in Directory.GetFiles(shotDir, pattern))
                 File.Delete(old);
+            // The step films of an earlier run (-peakxr-film), so tools/film.sh never encodes a stale one.
+            foreach (var old in Directory.GetDirectories(shotDir, "film-*"))
+                Directory.Delete(old, true);
             File.WriteAllText(logPath, Header() + "\n");
         }
         catch (Exception e)
@@ -198,6 +201,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             }
             heldScale = scale;
         }
+        if (!ParseFilm())
+            return;
         // The boot splash is over before the script's first step: vr.05c watches it from here.
         if (VRRun && !Filtered("vr.05c-splash"))
             StartSplashWatch();
@@ -1506,8 +1511,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         int pulseMark = Interact.PulseTrace.Mark;
         int resizeMark = Render.RenderDriver.UnplannedEyeResizes;
         BeginElbows(id);
+        BeginFilm(id);
         yield return Guard(body, Now + timeout, OnStepFailure);
         EndElbows();
+        if (EndFilm())
+            yield return DrainFilm();
         // A VR session keeps its eye size (#316); only the perf sweep's live render scale may change it.
         if (Render.RenderDriver.UnplannedEyeResizes != resizeMark)
             Fail(

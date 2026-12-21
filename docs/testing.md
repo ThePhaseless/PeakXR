@@ -1132,6 +1132,20 @@ The reviewer, for each line of the list from the top:
 
 Split the list between agents by step, never by view, so one reader sees a step's whole set. Before trusting an agent's OK lines, test it: copy the run, paint a hand out of one eye shot, paint a panel over in a second and blacken a third, put them among 20 untouched images and give it those. It must call all three WRONG and at most one of the 20. Do it again when the model or these instructions change.
 
+### Step films
+
+A bug that plays out over time, such as an emote that loops (#440), needs a video on its issue, and the rig has no screen to record. `-peakxr-film` takes a comma-separated list of step ids, written as for `-peakxr-selftest-only` (`*` ends a prefix). While a listed step runs, the single-player script saves frames to `film-<step>-<view>/00001.jpg`, `00002.jpg` and so on, next to the shots:
+
+```
+-force-vulkan -peakxr-selftest -peakxr-selftest-only vr.447b-wave-loop-haptics -peakxr-film vr.447b-wave-loop-haptics
+```
+
+`-peakxr-film-view` chooses the view: `front` (the default) or `side` from a witness camera of the film's own, or `eye` for the left eye as the headset rendered it. A flat launch films `front` in place of `eye`. The witness camera is placed once, along the direction the head faced when the step started, and then moves with the body without turning, so a head turn does not swing the picture. It looks for a clear view again only when the body has moved 2 m. `-peakxr-film-fps` sets the rate from 1 to 30 (default 15). A late frame does not bring a burst of catch-up frames, and a frame that comes due while two earlier ones are still on their way to disk is skipped. A film stops after 90 s with a `[selftest] film <step>: stopped at 90 s` line. At the end of the step the log says how many frames were written and how many were skipped.
+
+Each written frame gets a line in the folder's `index.jsonl`: `n` (the file's number), `file`, `t` (realtime at capture), `frame`, `step`, `view` and `cam` for the witness views. A failed capture gets `file: null` and an `error`. Frames stay out of `shots.jsonl` and its counts. A run deletes the `film-*` folders of the run before it. Filming costs frame time, so take the step's verdict from a run without it, the same rule as for `-peakxr-selftest-elbow-shots`.
+
+`tools/film.sh RUN...` turns every film under a rig run folder (`RUN/shots/film-*`) or a `PeakXR-selftest` folder into `film-<step>-<view>.mp4` beside its frames. It writes H.264 in yuv420p with `+faststart`, at 30 fps and at most 960 px wide. Each frame lasts until the next frame's `t`, so the video runs in real time even when the rig dropped frames. The step id and the elapsed time are burnt into the top left corner; `--plain` leaves them out. Bitrate is capped so the file stays under GitHub's 10 MB attachment limit. A file that comes out larger is encoded again smaller, up to three tries. The script prints each video's path, length and size. A 90 s witness film comes to about 3-4 MB, and 90 s of pure noise to 9 MB. The frames themselves take 70-200 MB. Witness pictures can show Steam names on nameplates, so check a video before attaching it to a public issue.
+
 ### Settings sweep and coverage
 
 A run sets every PeakXR setting to its default before the first step and puts back the tester's values at its end (#170 item 8), so a verdict never rests on one machine's choices. Then `set.<Section>` steps flip every setting off its default and back (#215), and the run ends with a line naming the settings it never set off default.
