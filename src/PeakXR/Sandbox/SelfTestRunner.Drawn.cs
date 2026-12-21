@@ -34,7 +34,8 @@ internal sealed partial class SelfTestRunner
     private const float FadedAbove = 0.001f;
 
     /// <summary>vr.02c: the title menu with its buttons is in both eyes' pixels; offline, the connection popup is too,
-    /// before it is answered (<see cref="AnswerConnectPopup"/>, by vr.02 in a full run).</summary>
+    /// before it is answered (<see cref="AnswerConnectPopup"/>, by vr.02 in a full run). The main page must show no menu
+    /// plate (#435) and is proved by its button group's own patch of each eye; any other page by the whole panel.</summary>
     IEnumerator TitleDrawnCheck()
     {
         if (SelfTestFeature.Hold)
@@ -72,13 +73,45 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return Wait(0.5f);
         }
-        stepNote = TitlePlateNote(root);
-        yield return PanelInEyes(root, "vr-02c-title");
+        var handler = FindAnyObjectByType<MainMenuPageHandler>();
+        var page = handler != null ? handler.currentPage : null;
+        bool mainPage = page is MainMenuMainPage;
+        stepNote = TitlePlateNote(root, mainPage);
+        if (!mainPage)
+        {
+            // A page with a plate (first-time setup) fills enough of the eye for the whole-panel proof.
+            yield return PanelInEyes(root, "vr-02c-title");
+            yield break;
+        }
+        // No plate on the main page (#435): the logo and signpost cover about 1.5 % of an eye, at PanelInEyes' bar,
+        // so the button group is proved in its own patch of each eye, as vr.138 does.
+        var menu = FindAnyObjectByType<MainMenu>();
+        var group = TitlePageGroup(
+            page.transform,
+            menu != null && menu.creditsButton != null ? menu.creditsButton.transform : null
+        );
+        // The proof hides through cull, which the screen's crop (TitleMenuDepth.Crop, a RectMask2D) rewrites every
+        // frame (RectMask2D.PerformClipping): off for the reads, as vr.138 has it at hand's reach.
+        var crop = root.GetComponent<UnityEngine.UI.RectMask2D>();
+        bool cropped = crop != null && crop.enabled;
+        if (cropped)
+            crop.enabled = false;
+        // Guard's Unwind only disposes a cut-off step, so the restore must sit in finally.
+        try
+        {
+            yield return DrawnOrRecordOnly(group, "vr-02c-title");
+        }
+        finally
+        {
+            if (cropped && crop != null)
+                crop.enabled = true;
+        }
     }
 
-    /// <summary>The title's plate core, rim and clipping: the screen's crop (TitleMenuDepth.Crop) must not cut its
-    /// rounded corners and rim back to the canvas rect (#420).</summary>
-    string TitlePlateNote(Canvas root)
+    /// <summary>The title's plate core, rim and clipping. The main page (<paramref name="mainPage"/>) must show no
+    /// plate (#435); on a page that keeps one, the screen's crop (TitleMenuDepth.Crop) must not cut its rounded corners
+    /// and rim back to the canvas rect (#420).</summary>
+    string TitlePlateNote(Canvas root, bool mainPage)
     {
         var id = root.GetInstanceID();
         foreach (var t in WorldCanvases.Tracked)
@@ -87,6 +120,10 @@ internal sealed partial class SelfTestRunner
                 continue;
             if (t.Plate == null || !t.Plate.isActiveAndEnabled)
                 return "no title plate shown";
+            if (mainPage)
+                Fail(
+                    "the title's main page shows a menu plate: the game draws that page straight over the beach (#435)"
+                );
             var rt = t.Plate.rectTransform;
             var r = t.Plate.canvasRenderer;
             if (r.hasRectClipping)

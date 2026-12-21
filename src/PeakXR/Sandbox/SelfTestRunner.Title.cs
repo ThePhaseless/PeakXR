@@ -125,6 +125,16 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>The direct child of <paramref name="page"/> that holds <paramref name="inside"/> (the title's
+    /// signpost group for one of its buttons); null when it is not on that page.</summary>
+    static RectTransform TitlePageGroup(Transform page, Transform inside)
+    {
+        for (var t = inside; t != null && page != null; t = t.parent)
+            if (t.parent == page)
+                return t as RectTransform;
+        return null;
+    }
+
     /// <summary>The title as vr.02c, vr.134 and vr.137 read it: the popup answered, and with the stage on, the
     /// buttons up (the wait vr.02 has).</summary>
     IEnumerator TitleMenuUp()
@@ -258,7 +268,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.138 (#335): the title menu at hand, <c>UI.TitleReach</c> set to <see cref="TitleLayout.TouchReach"/> for the
     /// step; every other title step sees the default far screen. vr.02's checks at that reach, then every labelled
-    /// button within it and not only the nearest, the panel and the menu's own group in the eyes' pixels, and CREDITS
+    /// button within it and not only the nearest, the menu's own group in the eyes' pixels, and CREDITS
     /// poked with the left fingertip and back with the right: one onClick each, from the poke, with no dropped laser
     /// click. The menu must go back to the far screen with the setting.
     /// </summary>
@@ -315,16 +325,13 @@ internal sealed partial class SelfTestRunner
             notes.Add(TitleButtonsAtHand(stage.Eye));
             if (!stepOk)
                 yield break;
-            // PanelInEyes appends to the step's note, which is kept in notes here.
-            stepNote = null;
-            // The whole panel would show by its logo alone: the group the fingers go to gets its own proof.
-            yield return PanelInEyes(RootCanvasOf(handler), "vr-138-title-touch");
-            notes.Add(stepNote);
-            var group = button.transform;
-            while (group.parent != null && group.parent != handler.currentPage.transform)
-                group = group.parent;
+            // The main page has no menu plate (#435): its art alone is under PanelInEyes' 1 % of an eye, so the group
+            // the fingers go to is the proof.
             if (stepOk)
-                yield return DrawnOrRecordOnly(group as RectTransform, "vr-138-title-touch-menu");
+                yield return DrawnOrRecordOnly(
+                    TitlePageGroup(handler.currentPage.transform, button.transform),
+                    "vr-138-title-touch-menu"
+                );
             foreach (bool left in new[] { true, false })
             {
                 if (!stepOk)
