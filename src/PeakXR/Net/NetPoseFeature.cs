@@ -1,3 +1,4 @@
+using System.Globalization;
 using BepInEx.Configuration;
 using PeakXR.Framework;
 using Photon.Pun;
@@ -32,7 +33,6 @@ public sealed class NetPoseFeature : Feature
     internal static ConfigEntry<bool> SendPose;
     internal static ConfigEntry<bool> SendEyeGaze;
     internal static ConfigEntry<bool> ShowRemotePoses;
-    internal static ConfigEntry<int> SendRate;
     internal static ConfigEntry<int> InterpolationDelayMs;
 
     protected internal override void Install()
@@ -42,7 +42,7 @@ public sealed class NetPoseFeature : Feature
             "SendPose",
             true,
             new ConfigDescription(
-                "Send your tracked head, hands and fingers to other PeakXR players while in VR. Vanilla players' games ignore it."
+                "Shares your tracked head, hands and fingers with other PeakXR players; players without it ignore them."
             )
         );
         // On by default, a setting to turn it off: the owner's decision on #303.
@@ -51,7 +51,7 @@ public sealed class NetPoseFeature : Feature
             "SendEyeGaze",
             true,
             new ConfigDescription(
-                "Send where your eyes look to other PeakXR players in your lobby while in VR on an eye-tracked headset, so your scout's eyes follow your gaze. Only a coarse eye direction relative to your head is sent. Off: your scout uses the game's own eye look for everyone, you included."
+                "Shares where your eyes look with other PeakXR players, so your scout's eyes follow your gaze."
             )
         );
         ShowRemotePoses = Plugin.Settings.Bind(
@@ -62,21 +62,22 @@ public sealed class NetPoseFeature : Feature
                 "Show the tracked heads, hands and fingers of other PeakXR VR players."
             )
         );
-        SendRate = Plugin.Settings.Bind(
-            "Multiplayer",
-            "PoseSendRate",
-            25,
-            new ConfigDescription(
-                "Most pose packets per second sent to players on older PeakXR builds. Newer builds get the pose inside the game's own character update (30-40 a second) at no extra Photon messages.",
-                new AcceptableValueRange<int>(20, 30)
-            )
-        );
+        // The event rate to older builds became a fixed value (#455): the saved text leaves the file, and a changed one
+        // is logged once.
+        string rate = ConfigMigration.Removed(Plugin.Settings, "Multiplayer", "PoseSendRate");
+        if (
+            rate != null
+            && rate.Trim() != NetPoseSync.SendRate.ToString(CultureInfo.InvariantCulture)
+        )
+            Plugin.Log.LogInfo(
+                $"[config] Multiplayer.PoseSendRate is removed: PeakXR uses {NetPoseSync.SendRate.ToString(CultureInfo.InvariantCulture)}"
+            );
         InterpolationDelayMs = Plugin.Settings.Bind(
             "Multiplayer",
             "PoseInterpolationDelayMs",
             100,
             new ConfigDescription(
-                "How far behind real time remote hands are shown, in milliseconds. Higher is smoother on bad connections.",
+                "How far behind real time other players' hands are shown; more is smoother on a bad connection.",
                 new AcceptableValueRange<int>(50, 250)
             )
         );

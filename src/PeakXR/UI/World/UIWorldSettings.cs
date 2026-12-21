@@ -144,9 +144,7 @@ internal sealed class UIWorldSettings
                 "MenuWidth",
                 PanelMath.DefaultMenuWidth,
                 Range(
-                    "Width of the widest menu (settings), in metres: menus grow with it, text and all. 2.4 spans "
-                        + "about 67 degrees at 1.8 m, so settings text is about 1 degree tall. Smaller menus (pause) "
-                        + "grow until their text is comfortable to read.",
+                    "Width of the widest menu, in metres; menus and their text grow with it.",
                     0.8f,
                     3f
                 )
@@ -161,18 +159,14 @@ internal sealed class UIWorldSettings
                 ui,
                 "MenuFollow",
                 MenuFollowMode.LazyFollow,
-                "How menus and popups stay in view. LazyFollow: a menu stays put while you look around it; once you "
-                    + "look more than MenuFollowAngle away from it for a moment (at once when you look 15 degrees "
-                    + "further) it glides back in front of you within about 0.7 s (never while the laser is on it or "
-                    + "a trigger is held). Fixed: it stays where it opened."
+                "How menus stay in view. LazyFollow: glides back in front after you look away; Fixed: stays where it opened."
             ),
             MenuFollowAngle = cfg.Bind(
                 ui,
                 "MenuFollowAngle",
                 LazyFollow.DefaultThreshold,
                 Range(
-                    "Degrees you can look away from a menu's centre before it follows (LazyFollow). A menu wider "
-                        + "than that follows only once you look past its edge.",
+                    "Degrees you can look away from a menu's centre before it follows you.",
                     15f,
                     60f
                 )
@@ -181,32 +175,26 @@ internal sealed class UIWorldSettings
                 ui,
                 "MenuPanels",
                 true,
-                "Show the game's own panel backgrounds behind menus (full-screen dimmers stay hidden); menus without a "
-                    + "game panel get the PeakXR plate. Off: buttons, text and icons float in the world on their own, "
-                    + "on the plate or with a thin outline."
+                "Show the game's own panel backgrounds behind menus; off, buttons and text float on their own."
             ),
             MenuBackplate = cfg.Bind(
                 ui,
                 "MenuBackplate",
                 true,
-                "A dark rounded plate behind each menu, sized to the buttons and text it holds (it grows and shrinks "
-                    + "with pages, tabs and open lists), so text stays readable over sand, snow or sky. Off: menus "
-                    + "float with nothing behind them."
+                "A dark rounded plate behind each menu, sized to what it holds, keeps text readable over snow or sky."
             ),
             MenuBackplateAdaptive = cfg.Bind(
                 ui,
                 "MenuBackplateAdaptive",
                 true,
-                "Fit the menu plate to what is behind it as seen from your eyes: as dark as MenuBackplateOpacity over "
-                    + "bright snow or sky, lighter over a dark background, so text keeps the same contrast either way. "
-                    + "Off: always MenuBackplateOpacity."
+                "Fit the menu plate to what is behind it, so text keeps the same contrast over bright snow and dark rock."
             ),
             MenuBackplateOpacity = cfg.Bind(
                 ui,
                 "MenuBackplateOpacity",
                 MenuBackplateMath.DefaultOpacity,
                 Range(
-                    "How opaque the menu plate is (with MenuBackplateAdaptive, the most it gets). 0.85 keeps white text readable even against snow in sunlight.",
+                    "How opaque the menu plate is; with the adaptive plate, the most it gets.",
                     0.5f,
                     1f
                 )
@@ -228,8 +216,7 @@ internal sealed class UIWorldSettings
                 "TextScale",
                 1f,
                 Range(
-                    "Size of the text the mod puts in the world: the target prompt, item labels by the buttons, "
-                        + "refusal labels and the wrist HUD. 1 is the readable minimum; it only grows from there.",
+                    "Size of the text PeakXR puts in the world, such as prompts, button labels and the wrist HUD.",
                     1f,
                     ReadableText.MaxTextScale
                 )
@@ -238,15 +225,14 @@ internal sealed class UIWorldSettings
                 ui,
                 "StatusOverlays",
                 StatusOverlayMode.Peripheral,
-                "Full-screen status effects (poison, cold, injury, spore warning...). Peripheral turns them into a soft glow at the edge of your view; HeadLocked draws the game's flashes on a quad in front of your eyes."
+                "How status flashes show. Peripheral: a soft glow at the view's edge; HeadLocked: the game's own; Off: none."
             ),
 
             Hud = cfg.Bind(
                 hud,
                 "HudMode",
                 HudMode.Wrist,
-                "Wrist: stamina, afflictions and the dying bar on your off-hand wrist, readable while your hands are "
-                    + "on a wall. Body: one HUD panel that follows you."
+                "Where the HUD sits. Wrist: status on your off-hand wrist; Body: one panel that follows you."
             ),
             HudDistance = cfg.Bind(
                 hud,
@@ -276,21 +262,20 @@ internal sealed class UIWorldSettings
                 hud,
                 "StaminaView",
                 World.StaminaView.Wrist,
-                "Where the stamina bar reads. Wrist: on your wrist (the body panel in HudMode Body). TopOfView: a "
-                    + "small meter high in your view that follows your head lazily. Both: on the wrist and at the top."
+                "Where the stamina bar reads. Wrist: with the HUD; TopOfView: a small meter high in view; Both: in both."
             ),
             WristHand = cfg.Bind(
                 hud,
                 "WristHand",
                 WristSide.OffHand,
-                "Wrist that carries the status bar in Wrist mode."
+                "Wrist that carries the status bar. OffHand: the hand that is not your main hand."
             ),
             WristWidth = cfg.Bind(
                 hud,
                 "WristWidth",
                 0.16f,
                 Range(
-                    "Width of the wrist HUD in metres when the wrist is 40 cm from the eyes; it keeps that angular size nearer or farther.",
+                    "Width of the wrist HUD, in metres; it looks the same size nearer or farther.",
                     0.08f,
                     0.35f
                 )
@@ -299,10 +284,7 @@ internal sealed class UIWorldSettings
                 hud,
                 "Reticle",
                 ReticleMode.Hand,
-                "Where the aiming reticle is shown. Hand: where your aiming hand points, in the game's shape for what "
-                    + "you can do there (climb, rope, vine, shoot), at the end of an aim line, throw arc or ping preview while "
-                    + "one shows; hidden while the menu laser or a refused aim shows. Head pins it to your view; "
-                    + "Hidden turns it off."
+                "Where the reticle shows. Hand: where your hand points; Head: fixed in view; Hud: on the HUD; Hidden: off."
             ),
 
             PointerHand = cfg.Bind(
@@ -315,9 +297,7 @@ internal sealed class UIWorldSettings
                 pointer,
                 "PokeMenus",
                 true,
-                "Press menu buttons by touching them with your index fingertip when a menu is within arm's reach: a "
-                    + "menu pulled in by a wall, the check-in kiosk up close, the title buttons with UI.TitleReach "
-                    + "0.45. The laser works at any distance; sliders and scroll bars take the laser only."
+                "Press menu buttons by touching them with your index fingertip when a menu is within arm's reach."
             ),
             ScrollSpeed = cfg.Bind(
                 pointer,
@@ -334,8 +314,7 @@ internal sealed class UIWorldSettings
                 "HoverHaptics",
                 0.2f,
                 new ConfigDescription(
-                    "Hidden: 0 turns off the controller tick when the laser moves onto a button. Any other value "
-                        + "plays it at the fixed haptic vocabulary strength.",
+                    "Hidden: 0 turns off the tick when the laser moves onto a button; any other value plays it.",
                     new AcceptableValueRange<float>(0f, 1f),
                     UI.Settings.VRTab.HiddenTag
                 )
@@ -344,9 +323,7 @@ internal sealed class UIWorldSettings
                 ui,
                 "TickHaptics",
                 true,
-                "Controller ticks from menus and hand UI: laser hover, boot splash, title menu, radial wheels, "
-                    + "keyboard, hand progress ring, passport book, interact prompt, guide and practice. Off "
-                    + "silences them all; status alerts, stamina gains and setting previews still play."
+                "Controller ticks from menus, wheels, the keyboard and hand UI; alerts and stamina gains still play."
             ),
         };
         Migrate(cfg, s, hud);

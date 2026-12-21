@@ -1,6 +1,8 @@
 using BepInEx.Configuration;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.VR;
+using PeakXR.XR;
 using UnityEngine;
 
 namespace PeakXR.Render;
@@ -31,7 +33,9 @@ public enum VRAntialiasing
 /// of each eye by <see cref="EyeMatrixFeature"/> (<c>Render.EyeLockedOverlays</c>). Big sheets of hazard smoke fade near
 /// the eyes, with a haze in their place (<see cref="SmokeNearFade"/>, <c>Render.NearSmokeFade</c>).
 /// Foveated rendering is on by default (<c>Render.Foveation</c> 0.5) where the graphics API and runtime allow it: see
-/// <see cref="FoveationDriver"/>.
+/// <see cref="FoveationDriver"/>. While foveation is on and can run here, MSAA is held at 1 at runtime
+/// (<see cref="EffectiveMsaa"/>): Unity refuses foveation on Direct3D12 with MSAA above 1, and the saved
+/// <c>Render.MSAA</c> is kept, so turning foveation off gives it back.
 /// </summary>
 public sealed class RenderFixesFeature : Feature
 {
@@ -54,6 +58,54 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<float> PerfLogSeconds;
     internal static ConfigEntry<float> Foveation;
     internal static ConfigEntry<bool> FoveationEyeTracked;
+
+    /// <summary>Self-test seam (vr.663): the machine <see cref="Facts"/> reports instead of the live one; null for live.</summary>
+    internal static (
+        string Api,
+        int Caps,
+        bool FbFoveation,
+        bool OpenXR
+    )? ForcedMachine { get; set; }
+
+    /// <summary>The graphics API name, read once: the lock is checked on every setting change.</summary>
+    private static string liveApi;
+
+    /// <summary>The settings and this machine, for the <see cref="FoveationPolicy"/> rules. Safe before
+    /// <see cref="Install"/>; <paramref name="openXr"/> is the running runtime, else the requested one.</summary>
+    internal static FoveationFacts Facts(out bool openXr)
+    {
+        var f = new FoveationFacts
+        {
+            Level = Foveation?.Value ?? 0f,
+            EyeTracked = FoveationEyeTracked?.Value ?? false,
+            Msaa = Msaa?.Value ?? 1,
+            FeatureOn = XRRuntimeInfo.FoveationFeature,
+            GazeExtension = XRRuntimeInfo.GazeExtension,
+        };
+        if (ForcedMachine is { } m)
+        {
+            (f.Api, f.Caps, f.FbFoveation, openXr) = m;
+            return f;
+        }
+        f.Api = liveApi ??= SystemInfo.graphicsDeviceType.ToString();
+        f.Caps = (int)SystemInfo.foveatedRenderingCaps;
+        f.FbFoveation = XRRuntimeInfo.FbFoveation;
+        var runtime =
+            VRSession.Running != VRRuntime.Disabled ? VRSession.Running : VRSession.Requested;
+        openXr = runtime == VRRuntime.OpenXR;
+        return f;
+    }
+
+    /// <summary>Whether the setup page offers foveated rendering here (<see cref="FoveationPolicy.Offered"/>).</summary>
+    internal static bool FoveationOffered =>
+        FoveationPolicy.Offered(Facts(out bool openXr), openXr);
+
+    /// <summary>Whether MSAA is held at 1 because foveation is on and can run (<see cref="FoveationPolicy.MsaaLocked"/>).</summary>
+    internal static bool MsaaLocked => FoveationPolicy.MsaaLocked(Facts(out bool openXr), openXr);
+
+    /// <summary>The MSAA count to render with: 1 while <see cref="MsaaLocked"/>, else the saved <c>Render.MSAA</c>.</summary>
+    internal static int EffectiveMsaa =>
+        FoveationPolicy.EffectiveMsaa(Facts(out bool openXr), openXr, Msaa?.Value ?? 1);
 
     /// <summary>The automatic render scale's keys (#305), dropped from the saved file.</summary>
     private static readonly string[] RemovedAutoScaleKeys =
@@ -78,9 +130,7 @@ public sealed class RenderFixesFeature : Feature
             "RenderScale",
             1f,
             new ConfigDescription(
-                "Eye buffer resolution multiplier in VR (on top of SteamVR's own resolution setting). Lower it, "
-                    + "down to 0.5, when the headset drops frames; nothing changes it on its own. Higher is sharper "
-                    + "but costs frame rate.",
+                "How sharp the headset picture is; higher is sharper and costs frame rate.",
                 new AcceptableValueRange<float>(0.5f, 2f)
             )
         );
@@ -91,12 +141,7 @@ public sealed class RenderFixesFeature : Feature
             "MSAA",
             2,
             new ConfigDescription(
-                "Hardware anti-aliasing samples on the eye buffers in VR. 2 with the FXAA below is the default: 4 "
-                    + "smooths edges a little more for about a tenth of the GPU's frame, 1 is the cheapest. Has no "
-                    + "effect while the game's renderer is in Deferred mode (URP cannot use MSAA there, so it is "
-                    + "forced to 1); then Antialiasing below is what smooths edges. The log line "
-                    + "'[render.fixes] Applied' shows the effective count. Foveation on Direct3D12 needs 1: with 2 "
-                    + "or 4 Unity turns it off.",
+                "Smooths edges with extra samples. Held at off while foveated rendering is on.",
                 new AcceptableValueList<int>(1, 2, 4)
             )
         );
@@ -133,14 +178,7 @@ public sealed class RenderFixesFeature : Feature
             "IncrementalGC",
             "Auto",
             new ConfigDescription(
-                "Unity's incremental collector frees memory a little every frame, so no frame stalls for it. The "
-                    + "game ships with it off, and it can only be switched on before the game starts. Auto adds the "
-                    + "line gc-max-time-slice=3 to PEAK_Data/boot.config and, the one time it does, starts the "
-                    + "game again right away so it applies at once (also after a game update or a Steam file "
-                    + "check removed the line). NoRestart adds the line only; it applies from the next launch. Off "
-                    + "removes that line again and changes nothing else; the launch option -gc-max-time-slice 3 "
-                    + "then gives the same without a file change. Read when the game starts, in VR launches only "
-                    + "(Off also in flat ones).",
+                "Frees memory a bit every frame so no frame stalls. Auto restarts the game once; NoRestart waits a launch.",
                 new AcceptableValueList<string>("Auto", "NoRestart", "Off")
             )
         );
@@ -150,8 +188,7 @@ public sealed class RenderFixesFeature : Feature
             "Antialiasing",
             VRAntialiasing.FXAA,
             new ConfigDescription(
-                "Post-process anti-aliasing on the headset camera, replacing the game's TAA (TAA smears in VR). "
-                    + "Choose None if edges flicker or the image looks wrong."
+                "Smooths jagged edges in the headset; choose None if edges flicker or the picture looks wrong."
             )
         );
         FrameTimingLogSeconds = Plugin.Settings.Bind(
@@ -159,8 +196,7 @@ public sealed class RenderFixesFeature : Feature
             "FrameTimingLogSeconds",
             10f,
             new ConfigDescription(
-                "In VR, write frame-time percentiles, GPU time and dropped frames to the log this often (seconds). "
-                    + "0 turns the log line off.",
+                "How often frame times go to the log for a performance report; 0 turns it off.",
                 new AcceptableValueRange<float>(0f, 120f)
             )
         );
@@ -169,8 +205,7 @@ public sealed class RenderFixesFeature : Feature
             "AmbientOcclusion",
             false,
             new ConfigDescription(
-                "Keep the game's HBAO ambient occlusion in VR. Off by default: it is screen-space and runs once per "
-                    + "eye, roughly doubling its cost, and its halo differs between the eyes at depth edges."
+                "Soft shading in corners and creases; costly in VR, as it is drawn once per eye."
             )
         );
         EdgeDetection = Plugin.Settings.Bind(
@@ -178,8 +213,7 @@ public sealed class RenderFixesFeature : Feature
             "EdgeDetection",
             false,
             new ConfigDescription(
-                "Keep the game's outline (edge detection) pass in VR. Off by default: it runs full screen once per "
-                    + "eye. It works per eye in MultiPass; turn it on for the game's outlined look."
+                "The game's outlined look; costs GPU time, as it is drawn once per eye."
             )
         );
         ShadowDistance = Plugin.Settings.Bind(
@@ -187,8 +221,7 @@ public sealed class RenderFixesFeature : Feature
             "ShadowDistance",
             60f,
             new ConfigDescription(
-                "Furthest distance (m) that casts shadows in VR, capping the game's Shadow Distance setting (150 m on "
-                    + "Medium). Shadow maps render once per eye, so a shorter distance saves GPU time.",
+                "How far away things still cast shadows; shorter saves GPU time.",
                 new AcceptableValueRange<float>(0f, 200f)
             )
         );
@@ -197,8 +230,7 @@ public sealed class RenderFixesFeature : Feature
             "ShadowCascades",
             0,
             new ConfigDescription(
-                "Most shadow cascades in VR (1-4); 0 keeps the game's (2 on High and Medium, 1 on Low). Fewer cascades "
-                    + "draw the shadow casters fewer times per eye, with blurrier shadows up close (#6).",
+                "Shadow detail steps; fewer is faster, with blurrier shadows up close, and 0 keeps the game's.",
                 new AcceptableValueRange<int>(0, 4)
             )
         );
@@ -207,8 +239,7 @@ public sealed class RenderFixesFeature : Feature
             "ShadowResolution",
             0,
             new ConfigDescription(
-                "Largest sun shadow map in VR, in pixels; 0 keeps the game's 2048. A smaller map is cheaper to draw and "
-                    + "to read, with softer, blockier shadow edges (#6).",
+                "Sun shadow detail; smaller is faster, with softer, blockier shadow edges, and 0 keeps the game's.",
                 new AcceptableValueList<int>(0, 512, 1024, 2048, 4096)
             )
         );
@@ -217,8 +248,7 @@ public sealed class RenderFixesFeature : Feature
             "ShadowSoftness",
             0,
             new ConfigDescription(
-                "Most soft-shadow filtering in VR: 1 low, 2 medium, 3 high; 0 keeps the game's. Lower filtering costs "
-                    + "less on every lit pixel, with harder shadow edges. No effect if the sun sets its own quality (#6).",
+                "Soft-shadow filtering from low to high; lower is faster, with harder edges, and 0 keeps the game's.",
                 new AcceptableValueRange<int>(0, 3)
             )
         );
@@ -227,8 +257,7 @@ public sealed class RenderFixesFeature : Feature
             "ForceComfortSettings",
             true,
             new ConfigDescription(
-                "While in VR, turn on the game's 'Reduce Camera Bobbing' and photosensitive mode (halved shake, "
-                    + "softer screen flashes). Your saved game settings are restored when VR stops."
+                "In VR, turns on the game's reduced camera bobbing and photosensitive mode; restored when VR stops."
             )
         );
 
@@ -237,9 +266,7 @@ public sealed class RenderFixesFeature : Feature
             "LensFlare",
             false,
             new ConfigDescription(
-                "Keep the sun's lens flare in VR. Off by default: a lens flare is a camera artifact eyes do not see, and "
-                    + "URP draws it from the mono camera in each MultiPass eye, so it lands in a different place per eye "
-                    + "or in one eye only, which strains the eyes. The sun itself still shines in the sky."
+                "Shows the sun's lens flare, which lands in a different place in each eye and strains them."
             )
         );
 
@@ -248,10 +275,7 @@ public sealed class RenderFixesFeature : Feature
             "SharedEyeCulling",
             true,
             new ConfigDescription(
-                "Cull both eyes with one frustum that holds them both, so shadows, level of detail and lights are the "
-                    + "same in each eye. The eyes are drawn in two passes (MultiPass), and culled one by one each eye fits "
-                    + "the sun's shadow cascades to itself, so shadow edges and detail differ between the eyes. Turn off "
-                    + "only to compare."
+                "Makes shadows, detail and lights match in both eyes; turn off only to compare."
             )
         );
         SteadyShadows = Plugin.Settings.Bind(
@@ -259,8 +283,7 @@ public sealed class RenderFixesFeature : Feature
             "SteadyShadows",
             true,
             new ConfigDescription(
-                "Line the sun's shadow map up with a point near your head instead of the world's origin, so the "
-                    + "turning sun does not drag a crawling pattern over lit ground. Turn off only to compare."
+                "Stops a crawling pattern on lit ground as the sun turns; turn off only to compare."
             )
         );
         SharedShadowMap.Setting = Plugin.Settings.Bind(
@@ -268,9 +291,7 @@ public sealed class RenderFixesFeature : Feature
             "SharedShadowMap",
             true,
             new ConfigDescription(
-                "Draw the sun's shadow map once a frame for both eyes instead of once per eye (#6): a few frames a "
-                    + "second faster, same picture. Only takes effect with SharedEyeCulling on, on frames where both eyes "
-                    + "fit the same shadow cascades. Turn off only to compare."
+                "Draws the sun's shadows once for both eyes: a little faster, same picture; turn off only to compare."
             )
         );
         // Off was the default while #6's rig A/B was pending; it showed a gain with the same picture.
@@ -280,10 +301,7 @@ public sealed class RenderFixesFeature : Feature
             "LeanPrepass",
             LeanPrepass.Mode.DepthOnly,
             new ConfigDescription(
-                "A lighter extra pass before each eye's scene (#6). The game asks for a depth-and-normals pass it does "
-                    + "not need in VR. DepthOnly draws a depth-only pass instead: a few frames a second faster, same "
-                    + "picture. NoPrepass drops the pass: faster still, but distant sky, hills and foliage look different. "
-                    + "Off draws the game's own pass; use it only to compare."
+                "A lighter pass before each eye's scene. DepthOnly is faster with the same look, NoPrepass faster still."
             )
         );
         // Off was the default while #6's rig A/B was pending; it showed a gain with the same picture.
@@ -295,8 +313,7 @@ public sealed class RenderFixesFeature : Feature
             "EyeLockedOverlays",
             true,
             new ConfigDescription(
-                "Draw head-locked effects (storm, rain, status flashes) once per eye so their pattern has no stereo "
-                    + "offset. Turn off only to compare."
+                "Draws storm, rain and status flashes once per eye so they look the same in both; off only to compare."
             )
         );
         NearSmokeFade = Plugin.Settings.Bind(
@@ -304,9 +321,7 @@ public sealed class RenderFixesFeature : Feature
             "NearSmokeFade",
             true,
             new ConfigDescription(
-                "Fade big sheets of hazard smoke (poison, spores, gas) within about a metre of your eyes and show a "
-                    + "haze instead. A flat sheet that close looks different in each eye. Campfire and flare smoke stay "
-                    + "as they are. Only your own view changes."
+                "Fades hazard smoke right at your eyes and shows a haze instead, so both eyes see the same."
             )
         );
         PerfLogSeconds = Plugin.Settings.Bind(
@@ -314,9 +329,7 @@ public sealed class RenderFixesFeature : Feature
             "PerfLogSeconds",
             1f,
             new ConfigDescription(
-                "In VR, write a line this often (seconds) that shows where each frame's time goes: frame rate, main "
-                    + "thread work and waits, render thread, GPU and compositor times, draw calls, frame cap and VSync. "
-                    + "Send it with a performance report. 0 turns it off.",
+                "How often a line on where each frame's time goes is written to the log; 0 turns it off.",
                 new AcceptableValueRange<float>(0f, 60f)
             )
         );
@@ -325,11 +338,7 @@ public sealed class RenderFixesFeature : Feature
             "Foveation",
             0.5f,
             new ConfigDescription(
-                "Foveated rendering in VR: draws the edges of each eye at a lower shading rate to save GPU time. 0 is "
-                    + "off, 0.5 the default, 1 the strongest. Needs "
-                    + "Direct3D12 with MSAA 1 (with MSAA 2 or 4 Unity turns it off) or Vulkan, not Direct3D11, an RTX 20 / RX 6000 or newer GPU and the OpenXR runtime. "
-                    + "Turning it on from 0 takes effect after a game restart; other changes apply at once. The log line "
-                    + "'[render.fixes] foveation' says whether it runs and why not.",
+                "Draws the edges of your view in less detail to save GPU time. Turning it on needs a restart.",
                 new AcceptableValueRange<float>(0f, 1f)
             )
         );
@@ -338,9 +347,7 @@ public sealed class RenderFixesFeature : Feature
             "FoveationEyeTracked",
             true,
             new ConfigDescription(
-                "On headsets with eye tracking (Steam Frame), keep the sharp area where you look. Only acts when "
-                    + "Foveation is above 0, the game runs on Vulkan (-force-vulkan) and the runtime offers eye-tracked "
-                    + "foveation; otherwise the sharp area stays in the middle."
+                "On headsets with eye tracking, keeps the sharp area where you look."
             )
         );
 

@@ -98,6 +98,7 @@ public class SettingSweepTests
     [InlineData("Render", "IncrementalGC")]
     [InlineData("UI", "SeenRefusals")]
     [InlineData("Guide", "PracticeOffered")]
+    [InlineData("Guide", "SetupDone")]
     [InlineData("UI.HUD", "LayoutVersion")]
     [InlineData("Interaction", "DropButtonRoles")]
     public void StartingExclusionsHaveAReason(string section, string key)

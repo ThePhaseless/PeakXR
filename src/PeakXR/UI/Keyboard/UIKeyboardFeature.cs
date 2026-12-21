@@ -34,7 +34,7 @@ public sealed class UIKeyboardFeature : Feature
             0.55f,
             // The floor is PanelMath.ComfortFloor; BepInEx clamps a saved 0.3-0.5 m into range on load.
             Range(
-                "Distance of the keyboard from your head, in metres. Within arm's reach you can poke the keys.",
+                "Distance of the keyboard from your head, in metres; within arm's reach you can poke the keys.",
                 0.5f,
                 1.5f
             )
@@ -52,7 +52,7 @@ public sealed class UIKeyboardFeature : Feature
             "KeyboardTilt",
             40f,
             Range(
-                "Degrees below eye level where the keyboard appears. It lies back like a desk, below where your hands point.",
+                "Degrees below eye level where the keyboard appears, lying back like a desk below your hands.",
                 0f,
                 60f
             )
@@ -70,8 +70,7 @@ public sealed class UIKeyboardFeature : Feature
             "Haptics",
             0.3f,
             new ConfigDescription(
-                "Hidden: 0 turns off the tick when you poke a key. Any other value plays it at the fixed haptic "
-                    + "vocabulary strength.",
+                "Hidden: 0 turns off the tick when you poke a key; any other value plays it at the usual strength.",
                 new AcceptableValueRange<float>(0f, 1f),
                 UI.Settings.VRTab.HiddenTag
             )

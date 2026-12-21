@@ -32,6 +32,13 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Same cap as vanilla characterPovMaxDistance (MainCameraMovement.cs:21).</summary>
     private const float MaxBodyLag = 0.1f;
 
+    /// <summary>How tightly the view follows the body it rides on (per second): filters the body's physics jitter
+    /// while <see cref="MaxBodyLag"/> caps the trail.</summary>
+    internal const float BodySmoothing = 20f;
+
+    /// <summary>Near plane in real metres, so hands and held items close to the face stay visible.</summary>
+    internal const float NearClip = 0.03f;
+
     /// <summary>Eyes in front of (x) the mass centre and above (y) the hip until the first upright sample of the character; a
     /// guess near the scout's measured (0.25-0.32, 0.95-0.99), so the view starts at the avatar's eyes and the first
     /// sample, which can land seconds after the wake-up fade, needs no blink.</summary>
@@ -3065,7 +3072,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Where the player's calibrated eyes go this frame, and how the anchor follows it.</summary>
     private bool TryGoal(Character c, float yaw, out Vector3 goal, out float rate, out float maxLag)
     {
-        rate = CameraFeature.BodySmoothing.Value;
+        rate = BodySmoothing;
         maxLag = MaxBodyLag;
         goal = anchor;
         var target = shownTarget != null ? shownTarget : c;
@@ -3579,7 +3586,7 @@ internal sealed class RigDriver : MonoBehaviour
         // scenes) whatever the UI shows keeps rendering.
         SetFallback(boundCam != null && !mainLive && VRSession.Active);
         // Real centimetres in front of the eye, at any world scale.
-        float near = CameraFeature.NearClip.Value * rig.Scale;
+        float near = NearClip * rig.Scale;
         if (mainLive)
         {
             if (boundCam.nearClipPlane != near)

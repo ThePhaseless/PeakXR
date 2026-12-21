@@ -7,10 +7,16 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 ### New
 
 - Each time VR starts, PeakXR asks you to stand straight and pull the trigger, then measures your eye height over 2 s and shows it. The other trigger skips it, and `Camera.CalibrateHeightOnStart` turns it off. (#456, #426)
+- The first time you start in VR, the title opens a short setup page in the VR tab: comfort preset, turning, seated play, main hand, foveated rendering and anti-aliasing. Your current values are already picked, and leaving the page by any route counts as done. Players coming from 0.4.0 see it once too, with their own values kept. You can open it again from Guide and help. The practice offer comes after it. (#455)
+- The VR tab is one page in the settings window instead of a list of 21 config sections. It opens on seven categories (Comfort, Controls, Graphics, Interface, Items and gestures, Body and multiplayer, Guide and help). Each page has its title and a BACK button in the first row, and a strip at the bottom that explains the row you point at in one sentence. Fine-tuning settings sit behind an Advanced row on each page. (#455)
+
+### Changed
+
+- `Render.MSAA` is held at 1 (off) while foveated rendering is on and can run: on OpenXR with Direct3D 12 or Vulkan and a GPU that supports it. The saved MSAA value is kept and applies again when you turn foveated rendering off. On Direct3D 12 with default settings this changes the picture: foveated rendering now runs for the first time and MSAA is off, where 0.4.0 ran MSAA 2 and no foveation. On Vulkan, where both used to run together, MSAA is now off as well. Direct3D 11 and OpenVR cannot foveate and keep MSAA as set. (#6)
 
 ### Fixed
 
-- On Direct3D 12 with `Render.MSAA` 2 or 4, PeakXR no longer asks Unity for foveated rendering. Unity refused it in every pass there and wrote about 1,300 error lines a second to its log, so the picture stays the same. For fixed foveation on Direct3D 12, set `Render.MSAA` to 1; the `[render.fixes] foveation` log line says which applies. (#6)
+- On Direct3D 12 with `Render.MSAA` 2 or 4, PeakXR no longer asks Unity for foveated rendering. Unity refused it in every pass there and wrote about 1,300 error lines a second to its log, so the picture stays the same. PeakXR now holds MSAA at 1 there instead, see Changed. (#6)
 - On Direct3D 12 and 11, the perf line in the log names the GPU when the GPU misses the headset's frame budget. It used to blame the main thread on Direct3D 12 and judge nothing on Direct3D 11. (#6)
 - Your character is your height from the moment you start. Until it had stood still on flat ground, PeakXR sized the world for a taller character, so you stood about 20 cm too low. (#426)
 - The backpack spots over your shoulders now follow your own head, not your character. When your character walked ahead of you, their markers no longer show in front of your face, and an item let go near your mouth no longer goes into your pack. (#442)
@@ -22,6 +28,10 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Waving no longer plays the wave emote again and again, with a buzz in the controller each time, for as long as you keep waving. One wave plays it once. A raised hand held still no longer waves when you turn your head or walk. (#440)
 - Reaching out to help a friend up is easier. Hold an open hand out toward them, from your shoulder or where you see them; it no longer takes a full stretch. The reach keeps pulling while your grip stays closed. If you grip and the hand was not out far enough or not on them, your hand says "Reach toward them" and a ring shows where. `Social.ReachOutStretch` is now 0.6 (a saved 0.75 moves to 0.6 once). (#451)
 - Your character walks back under you when you stand more than 15 cm away from them. After a step that left them a little short, moving on by less than 15 cm used to leave them up to 30 cm away until you walked with the stick, while the step warning kept ticking for a step that never came. (#425)
+
+### Removed
+
+- Eight settings are now fixed values: `Camera.BodySmoothing` (20), `Camera.NearClip` (0.03 m), `Comfort.VignetteStartSpeed` (0.2 m/s), `Comfort.VignetteFullSpeed` (2.5 m/s), `Multiplayer.PoseSendRate` (25 a second), `XR.RuntimePredictedTime` (off), `XR.LogInputDevices` (on) and `UI.Lobby.InviteNoteSeconds` (8 s). A config file that still holds one loads as before and drops it at its next save; the log names any you had changed. (#455)
 
 ## 0.4.0
 

@@ -3,6 +3,7 @@ using System.Reflection;
 using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.Render;
 using PeakXR.VR;
 using UnityEngine;
 using Zorro.Settings;
@@ -57,6 +58,13 @@ public sealed class UISettingsFeature : Feature
         );
 
         Plugin.Settings.SettingChanged += VRTab.OnSettingChanged;
+        // render.fixes installs first (order -800): the MSAA row reads Off while foveation holds it at 1.
+        if (FeatureManager.IsActive<RenderFixesFeature>())
+            VRTab.LockWhen(
+                RenderFixesFeature.Msaa,
+                1,
+                () => RenderFixesFeature.MsaaLocked ? "Off (foveation on)" : null
+            );
         var saver = new GameObject("PeakXR_SettingsSaver");
         Object.DontDestroyOnLoad(saver);
         saver.AddComponent<ConfigSaver>();
@@ -169,19 +177,21 @@ internal static class ShowSettingsPatch
         if (category != VRTab.Category)
             return;
         Guide.GuideRows.Menu = __instance;
-        // VR: category rail and a grid of pages; the comfort-first practice view stays its short single column.
-        if (
-            VRSession.Active
-            && !(Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown)
-            && VRTabGrid.TryShow(__instance)
-        )
-            return;
-        // A forced start that is not rendering, and the VR fallback: one column paged to the window, which
-        // does not scroll.
-        VRTab.PageRows = VRTabGrid.FallbackRows(__instance);
-        var first = true;
-        foreach (var setting in VRTab.BuildRows())
-            Spawn(__instance, setting, ref first);
+        // One page laid out for the headset, or at scale 1 on a forced start that is not rendering.
+        if (!VRTabGrid.TryShow(__instance))
+        {
+            // The fallback: the fixed row and the page's rows straight into the game's list, which does not scroll.
+            var rows = VRTab.ShownRows();
+#pragma warning disable CA2000 // the spawned cell holds the row, as it holds every other generated row
+            var nav = VRTab.NavRow();
+#pragma warning restore CA2000
+            var first = true;
+            if (nav != null)
+                Spawn(__instance, nav, ref first);
+            foreach (var setting in rows)
+                Spawn(__instance, setting, ref first);
+        }
+        VRTab.Filled();
     }
 
     /// <summary>One row in the game's own cell prefab, registered in its cell list so the next tab switch clears it;
@@ -207,8 +217,11 @@ internal static class ShowSettingsPatch
         }
         if (setting is IConfigRow configRow)
             SettingPreviews.Track(configRow.Entry, cell);
-        if (setting is ChoiceRow)
+        if (setting is ChoiceRow choice)
+        {
             DropdownContrast.Apply(cell);
+            choice.ShowHold(cell);
+        }
         else if (setting is Guide.GuideRow guideRow)
             Guide.GuideRows.Spawned(guideRow, cell);
         // The game staggers fade-ins 50 ms apart; all at once, only the first cell plays its sound.

@@ -34,22 +34,19 @@ public sealed class DebugFeature : Feature
             section,
             "Mode",
             false,
-            "Debug mode for bug reports: turns on the detailed traces, writes BepInEx/PeakXR-trace.log and records "
-                + "the last 30 s of head and hand poses, buttons and body state into each report. Costs a little "
-                + "frame time; leave it off unless you are chasing a bug."
+            "Records detailed traces and your last 30 s of movement into bug reports, at a small frame time cost."
         );
         ShowFrameStats = Plugin.Settings.Bind(
             section,
             "ShowFrameStats",
             false,
-            "With debug mode on, show frames per second and frame time on your off-hand wrist."
+            "With debug mode on, shows frames per second and frame time on your off-hand wrist."
         );
         var pingProbe = Plugin.Settings.Bind(
             section,
             "PingProbe",
             false,
-            "Log what came of each ping this client receives: distance, line of sight, whether a marker exists and "
-                + "is drawn. Read only, for pings a friend did not see. Takes effect on the next launch."
+            "Logs what came of each ping you receive, to explain a ping a friend did not see; applies at next launch."
         );
         // Both test runs read it (MP ping-seen, vr.110).
         var args = Environment.GetCommandLineArgs();

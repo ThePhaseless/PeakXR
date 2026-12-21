@@ -73,9 +73,7 @@ internal sealed class PingConfig
                 "Hand",
                 "Pointing",
                 new ConfigDescription(
-                    "Which hand aims the button ping. Pointing: a hand that points (index out, thumb lifted) aims it, "
-                        + "else the hand with the ping button (B/Y on the off hand, the left D-pad on a right-handed Steam Frame). "
-                        + "Right or Left: always that hand.",
+                    "Which hand aims the ping button. Pointing: a pointing hand, else the button's own. Right or Left: that one.",
                     new AcceptableValueList<string>(Hands)
                 )
             ),
@@ -83,19 +81,14 @@ internal sealed class PingConfig
                 Section,
                 "AimPreview",
                 true,
-                "While your thumb rests on the ping button, a dotted line runs from that hand to a small dot where the "
-                    + "ping would land, so you see the spot before you tap. The dot turns red where the ray finds no "
-                    + "ground (the sky)."
+                "While your thumb rests on the ping button, a dotted line shows where the ping would land."
             ),
             pingButton = file.Bind(
                 Section,
                 "PingButton",
                 "None",
                 new ConfigDescription(
-                    "An extra ping button besides the off hand's B/Y tap (the left D-pad on a right-handed Steam Frame), "
-                        + "aimed with the hand chosen in Hand. None by "
-                        + "default because the face buttons and stick clicks already drive movement, drop and menus; "
-                        + "pick one that no other setting uses.",
+                    "An extra button that pings; pick one no other setting uses.",
                     new AcceptableValueList<string>(Buttons)
                 )
             ),
@@ -104,9 +97,7 @@ internal sealed class PingConfig
                 "MarkerAngle",
                 8f,
                 new ConfigDescription(
-                    "Apparent size of the ping marker in degrees of view near you; far away the game's own size "
-                        + "limit takes over, as in flat play. The flat game sizes it from the monitor's field of view "
-                        + "(8 degrees matches a 70 degree monitor view), which the headset's wide eye view makes look wrong.",
+                    "How big the ping marker looks near you.",
                     new AcceptableValueRange<float>(2f, 15f)
                 )
             ),

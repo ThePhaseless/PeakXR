@@ -34,12 +34,14 @@ internal sealed partial class SelfTestRunner
         var wrong = new List<string>();
         foreach (var group in VRTab.BuildGroups())
         {
-            VRTabGrid.Select(menu, group.Key);
+            if (!group.Rows.Exists(r => r is SliderRow))
+                continue;
+            SelectWithAdvanced(menu, group.Key);
             yield return Wait(0.3f);
             RecordOnly("VRTabGrid.Shown");
             if (!VRTabGrid.Shown)
             {
-                Fail("the VR tab fell back to one column (see the [ui.settings] warning)");
+                Fail("the VR tab fell back to plain rows (see the [ui.settings] warning)");
                 yield break;
             }
             foreach (var row in group.Rows)

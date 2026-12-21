@@ -2,7 +2,7 @@ namespace PeakXR.Core.Tests;
 
 public class EyeOverlayFitTests
 {
-    /// <summary>Today's distance ahead of the head, Camera.NearClip's default 0.03 + 0.03.</summary>
+    /// <summary>Today's distance ahead of the head, rig.camera's 0.03 m near plane + 0.03.</summary>
     private const float D = 0.06f;
 
     /// <summary>Half-size in tangents, which the quad keeps so the overlays keep today's density.</summary>
