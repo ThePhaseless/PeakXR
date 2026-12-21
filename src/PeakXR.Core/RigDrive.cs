@@ -129,6 +129,11 @@ public static class RigDrive
     public static string MoveHead(float at, float yaw, float pitch) =>
         Step(at, "move_head", "{\"yaw\":" + Num(yaw) + ",\"pitch\":" + Num(pitch) + "}");
 
+    /// <summary>Moves the head by <paramref name="dy"/> metres up in the playspace (down when negative). Relative to where
+    /// it is, so a caller reads the head first and writes the undo (<c>LiftHead(at, -dy)</c>).</summary>
+    public static string LiftHead(float at, float dy) =>
+        Step(at, "move_head", "{\"offset\":[0," + Num(dy) + ",0],\"frame\":\"playspace\"}");
+
     /// <summary>Points the eyes <paramref name="yaw"/> then <paramref name="pitch"/> degrees off the head's forward, with
     /// <see cref="MoveHead"/>'s signs; <paramref name="tracked"/> false loses the gaze.</summary>
     public static string EyeGaze(float at, float yaw, float pitch, bool tracked = true) =>
