@@ -11,16 +11,16 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// <c>vr.447b-wave-loop-haptics</c> (#440, "the emoting is glitching on me" and "the pad vibrates a lot"): measures
-/// what a raised hand that keeps waving, and a still hand under a turning head, do to the wave emote and to the
-/// controllers. Arm A waves 10 s on one raise: every three swings (WaveGesture) complete a wave, which plays or, inside
-/// the 2 s cooldown, buzzes TooSoon (GestureEmotes.cs:233-241). Arm B holds an open hand still at chin height while the
-/// head yaws 15 degrees either way: the wave's sideways input is head-relative (GestureEmotes.cs:190-210), so a turn
-/// alone can swing it past WaveGesture's 0.07 m, standing and then walking (the game cuts an emote 0.7 s after the stick
-/// moves, CharacterAnimations.cs:278). Arm C turns the head with the hands at the hips: any pulse there is a haptic
-/// source with nothing asked of the hands. Every arm counts plays, emote starts and their lengths, TooSoon reports and
-/// buzzes, CueLog pulses and every pulse sent per priority (<see cref="Haptics.LastSent"/>), and names the senders
-/// (<see cref="PulseTrace.Since"/>).
+/// <c>vr.447b-wave-loop-haptics</c> (#440, "the emoting is glitching on me" and "the pad vibrates a lot"): guards that
+/// one wave plays its emote once and that a head turn is not a wave. WaveGesture fires once per wave and stays
+/// <see cref="WaveGesture.Ongoing"/> until a whole Window passes with no swing, and it reads the hand's own travel in
+/// tracking space, so a still hand never waves however the head turns. Arm A waves 10 s on one raise: one play, no
+/// TooSoon. Arm B holds an open hand still at chin height while the head yaws 15 degrees either way, standing and then
+/// walking (the game cuts an emote 0.7 s after the stick moves, CharacterAnimations.cs:278): no play, no TooSoon. Arm C
+/// turns the head with the hands at the hips: any pulse there is a haptic source with nothing asked of the hands. Arm D
+/// waves both hands on one raise, the second 0.4 s late: one wave, so one play and no TooSoon. Every arm counts plays,
+/// emote starts and their lengths, TooSoon reports and buzzes, CueLog pulses and every pulse sent per priority
+/// (<see cref="Haptics.LastSent"/>), and names the senders (<see cref="PulseTrace.Since"/>).
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -101,7 +101,8 @@ internal sealed partial class SelfTestRunner
         {
             Script(hand).Grip = 0f;
             Script(hand).TriggerTouch = false;
-            // Past the 2 s emote cooldown an earlier step may have started.
+            // Past the 2 s emote cooldown an earlier step may have started, and past the wave vr.447 left going on
+            // the other hand (WaveGesture.Window, 1.6 s), which would make arm A's wave a joining hand that plays nothing.
             yield return Wait(2.5f);
 
             // Arm A: one raise, waving 10 s.
@@ -151,6 +152,33 @@ internal sealed partial class SelfTestRunner
             yield return WaveArmRun(cArm, hand, c, emoting, 6f, Yaw);
             arms.Add(cArm);
             ScriptHead(head, baseTurn);
+
+            // Arm D: both hands wave on one raise, the second starting 0.4 s late: one wave, so one play and no TooSoon.
+            var otherAt = head - side * 0.25f + forward * 0.2f - Vector3.up * 0.05f;
+            Script(!hand).Grip = 0f;
+            Script(!hand).TriggerTouch = false;
+            yield return MoveTrack(hand, waveAt, 0.3f);
+            yield return MoveTrack(!hand, otherAt, 0.3f);
+            var d = new WaveArm { Name = "D both hands wave" };
+            yield return WaveArmRun(
+                d,
+                hand,
+                c,
+                emoting,
+                4f,
+                t =>
+                {
+                    Script(hand).Position =
+                        waveAt + right * (0.12f * Mathf.Sin(2f * Mathf.PI * 1.5f * t));
+                    Script(!hand).Position =
+                        otherAt
+                        + right
+                            * (0.12f * Mathf.Sin(2f * Mathf.PI * 1.5f * Mathf.Max(0f, t - 0.4f)));
+                }
+            );
+            arms.Add(d);
+            yield return MoveTrack(true, hips - right * 0.2f, 0.3f);
+            yield return MoveTrack(false, hips + right * 0.2f, 0.3f);
         }
         finally
         {
@@ -168,25 +196,29 @@ internal sealed partial class SelfTestRunner
             Plugin.Log.LogInfo($"[selftest] {WaveLoopId}: {arm.Line(hand)}");
             notes.Add(arm.Line(hand));
         }
-        if (arms.Count < 4)
+        if (arms.Count < 5)
         {
             Conclude(fails, notes);
             yield break;
         }
-        var (armA, armB, armBw, armC) = (arms[0], arms[1], arms[2], arms[3]);
+        var (armA, armB, armBw, armC, armD) = (arms[0], arms[1], arms[2], arms[3], arms[4]);
         int i = hand ? 0 : 1;
-        if (armA.TooSoonBuzzes[i] > 1 || armA.Plays > 1)
+        if (armA.Plays != 1 || armA.TooSoonBuzzes[i] > 0)
             fails.Add(
-                $"arm A: one raise waved 10 s gave {armA.Plays} wave plays and {armA.TooSoonBuzzes[i]} TooSoon buzzes (want at most 1 each): every three swings replay or buzz, the play-and-buzz loop the triage named (#440, GestureEmotes.cs:233-241)"
+                $"arm A: one raise waved 10 s gave {armA.Plays} wave plays and {armA.TooSoonBuzzes[i]} TooSoon buzzes (want 1 play, no buzz): one wave plays its emote once (WaveGesture, #440); 0 plays means a dead detector, a cooldown still running or another hand's wave still going"
             );
         foreach (var arm in new[] { armB, armBw })
             if (arm.Plays > 0 || arm.TooSoonBuzzes[i] > 0)
                 fails.Add(
-                    $"arm {arm.Name}: a still hand under a 15 deg head yaw gave {arm.Plays} wave plays, {arm.Starts} emote starts and {arm.TooSoonBuzzes[i]} TooSoon buzzes (want none): the wave's head-relative sideways input reads a turn as a swing (#440 hypothesis a, GestureEmotes.cs:190-210)"
+                    $"arm {arm.Name}: a still hand under a 15 deg head yaw gave {arm.Plays} wave plays, {arm.Starts} emote starts and {arm.TooSoonBuzzes[i]} TooSoon buzzes (want none): the wave must read the hand's own travel, not the head's turn (#440)"
                 );
         if (armC.SendsOn(true) + armC.SendsOn(false) > 0)
             fails.Add(
-                $"arm C: with the hands at the hips and only the head turning, {armC.SendsOn(true)} pulses went to the left hand and {armC.SendsOn(false)} to the right ({armC.Unlogged[0] + armC.Unlogged[1]} with no CueLog cue), from {armC.Senders}: a haptic source nothing in the hands asked for (#440 hypothesis b)"
+                $"arm C: with the hands at the hips and only the head turning, {armC.SendsOn(true)} pulses went to the left hand and {armC.SendsOn(false)} to the right ({armC.Unlogged[0] + armC.Unlogged[1]} with no CueLog cue), from {armC.Senders}: a haptic source nothing in the hands asked for (#440)"
+            );
+        if (armD.Plays != 1 || armD.TooSoonBuzzes[0] + armD.TooSoonBuzzes[1] > 0)
+            fails.Add(
+                $"arm D: both hands waving on one raise gave {armD.Plays} wave plays and TooSoon buzzes L {armD.TooSoonBuzzes[0]} R {armD.TooSoonBuzzes[1]} (want 1 play, no buzz): a second hand joining is the same wave (#440)"
             );
         if (armB.RaisedFrames < armB.Frames / 2)
             notes.Add(
