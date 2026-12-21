@@ -10,8 +10,8 @@ namespace PeakXR.Sandbox;
 /// <summary><c>vr.14e-second-hand-surface</c> (#452): a joined second hand rests on a held Apple, not inside it.</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>How far (m) the joined free hand's drawn fist stays off the Apple, at least: the game's own second fist
-    /// sits 0.034 m off its colliders (<c>hold-points.csv</c> <c>second_drawn</c>); a fist turned into it reads 0.</summary>
+    /// <summary>How far (m) the joined free hand's drawn fist stays off the Apple, at least: the hold seats it
+    /// <c>TwoHandPose.FistClear</c> (0.031 m) off; a fist turned into it reads 0.</summary>
     const float FistClearMin = 0.02f;
 
     /// <summary>Where the free hand closes from, drawn out from the second grip away from the Apple's centre (m): the
@@ -22,8 +22,8 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.14e-second-hand-surface</c> (#452): an Apple in the right hand, then the left, held naturally. The free hand,
     /// turned so its fist points at the Apple's drawn centre, closes with its bone 0.15 m out from the drawn second grip,
     /// then on the grip. Each time it joins and its drawn fist, read in the frame of the item's hold target as vr.14b
-    /// does, is at least <see cref="FistClearMin"/> off the Apple (ItemHoldInfo.SecondBoneClear seats it on the game's
-    /// own second fist). Still joined on the grip, the holding hand opens and the Apple passes to the free hand.
+    /// does, is at least <see cref="FistClearMin"/> off the Apple (ItemHoldInfo.SecondFistOut draws it out of the
+    /// item). Still joined on the grip, the holding hand opens and the Apple passes to the free hand.
     /// </summary>
     IEnumerator SecondHandSurfaceStep()
     {
@@ -210,11 +210,24 @@ internal sealed partial class SelfTestRunner
                 return info.SurfaceGapWorld(HeldItemScale.FromVisual(held, onItem), out _, out _)
                     * s;
             }
-            float fist = Gap(DrawnFist(c, driver, free));
+            var rig = driver.HandRigOf(free);
+            var drawnFist = DrawnFist(c, driver, free);
+            float fist = Gap(drawnFist);
+            // Where the hold seats the hand, beside where the arm drew it: an arm short of its seat is the pose's (#457).
+            string seat = info.Aimed
+                ? "no seat (a launcher: the join does not place its support hand)"
+                : "no seat (the hold did not join)";
+            if (driver.SecondHandSeat(out var seatBone, out var seatRot))
+            {
+                rig.ControllerToBone(out var offPos, out var offRot);
+                var seatFist = seatBone - seatRot * (Quaternion.Inverse(offRot) * offPos);
+                seat = F(
+                    $"seat fist {Gap(seatFist):0.0000} m, drawn fist {Vector3.Distance(drawnFist, seatFist):0.0000} m off its seat"
+                );
+            }
             var drawn = DrawnHands.DrawnBone(hand.transform);
             float bone = Gap(drawn.position);
             var t = VRRig.Instance.Hand(free);
-            var rig = driver.HandRigOf(free);
             rig.BoneFromController(t.position, t.rotation, out _, out var cr);
             float angle = Quaternion.Angle(drawn.rotation, cr);
             float tips = float.PositiveInfinity;
@@ -227,7 +240,7 @@ internal sealed partial class SelfTestRunner
                 }
             float lag = Vector3.Distance(held.transform.position, tp);
             string line = F(
-                $"{label}: fist {fist:0.000} m, bone {bone:0.000} m, fingertips {tips:0.000} m, item {lag:0.000} m off its hold, hand {angle:0} deg off its controller, surface {info.SurfaceSource}; grip note {PhysicalInteraction.LastGripNote}"
+                $"{label}: fist {fist:0.000} m, bone {bone:0.000} m, fingertips {tips:0.000} m, item {lag:0.000} m off its hold, hand {angle:0} deg off its controller, surface {info.SurfaceSource}, {seat}; grip note {PhysicalInteraction.LastGripNote}"
             );
             Plugin.Log.LogInfo("[selftest] " + line);
             notes?.Add(line);
