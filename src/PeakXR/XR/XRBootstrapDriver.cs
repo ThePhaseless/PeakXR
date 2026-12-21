@@ -255,7 +255,8 @@ sealed class XRBootstrapDriver : MonoBehaviour
         var options = new XRStartOptions
         {
             DepthSubmission = (int)BootstrapFeature.DepthSubmissionEntry.Value,
-            UseRuntimePredictedTime = BootstrapFeature.PredictedTime.Value,
+            // Unity predicts the display time; set explicitly, because the OpenXR package flipped its default in 1.17.
+            UseRuntimePredictedTime = false,
             // Load the foveation feature only where Unity can foveate, so Direct3D11 sessions keep the plain loader.
             Foveation =
                 FoveationWanted
@@ -351,11 +352,9 @@ sealed class XRBootstrapDriver : MonoBehaviour
                 + $"stereo mode {XRSettings.stereoRenderingMode}, refresh {RefreshRate():0.#} Hz, floor tracking {XRRuntimeInfo.FloorTracking}"
         );
 
-        if (BootstrapFeature.LogInputDevices.Value)
-        {
-            XRDeviceDump.DumpAll();
-            InputDevices.deviceConnected += OnDeviceConnected;
-        }
+        // Every connected XR device and its input usages, for reports of a button that does not work.
+        XRDeviceDump.DumpAll();
+        InputDevices.deviceConnected += OnDeviceConnected;
         VRSession.SetActive(true);
     }
 
@@ -426,10 +425,10 @@ sealed class XRBootstrapDriver : MonoBehaviour
             $"GPU vendor 0x{vendor:X4} \"{device}\"; NVIDIA {verdict} ({how}); "
             + $"Proton Wayland driver {(wayland ? "on" : "off")}";
         // Direct3D12 with MSAA above 1 cannot foveate, so the speed advice (-force-d3d11) applies again (#6).
-        // shortcut: reads the Render.MSAA setting, not the effective count; differs only under Deferred, which PEAK does not use
+        // shortcut: reads the held count (RenderFixesFeature.EffectiveMsaa), not URP's; differs only under Deferred, which PEAK does not use
         bool foveation =
             FoveationWanted
-            && !FoveationPolicy.MsaaBlocks(api.ToString(), RenderFixesFeature.Msaa?.Value ?? 1);
+            && !FoveationPolicy.MsaaBlocks(api.ToString(), RenderFixesFeature.EffectiveMsaa);
         return GraphicsAdvice.For(api.ToString(), wine, nvidia, wayland, foveation);
     }
 

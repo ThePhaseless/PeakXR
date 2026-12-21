@@ -44,37 +44,31 @@ public sealed class WorldHoldsFeature : Feature
             "Interaction",
             "BookOverBones",
             true,
-            "Hold the Book of Bones open and still just above a skeleton's hips to revive that scout; the revive runs "
-                + "while the book stays there. Gripping the skeleton still works."
+            "Hold the Book of Bones open just above a skeleton's hips to revive that scout."
         );
         GuardWaste = Plugin.Settings.Bind(
             "Interaction",
             "GuardWastedItems",
             true,
-            "Refuse, with the usual cue, two actions the game would waste: putting an amulet into a full altar (it "
-                + "is lost) and placing a scout effigy when nobody is down (it does nothing). Only your own action is "
-                + "stopped."
+            "Stops you wasting an amulet on a full altar or an effigy when nobody is down."
         );
         AmuletInSocket = Plugin.Settings.Bind(
             "Interaction",
             "AmuletInSocket",
             true,
-            "Put an amulet into the summit altar by bringing it to its socket; the insert runs while it stays there. "
-                + "Gripping the statue still works."
+            "Bring an amulet to the summit altar's socket to put it in."
         );
         PalmsOnPillar = Plugin.Settings.Bind(
             "Interaction",
             "PalmsOnPillar",
             true,
-            "Commune with the soul pillar by laying both open palms on it; the hold runs while they stay there. "
-                + "Gripping it still works."
+            "Lay both open palms on the soul pillar to commune with it."
         );
         HandIntoPortal = Plugin.Settings.Bind(
             "Interaction",
             "HandIntoPortal",
             true,
-            "Enter the summit portal by pushing a hand into it and keeping it there; pull the hand out to stop. "
-                + "Gripping it still works."
+            "Push a hand into the summit portal and keep it there to enter."
         );
         WorldHolds.HasAmulets = GameMember.Field<ScoutStatue, int[]>("hasAmulets");
         WorldHolds.Usability = GameMember.Field<Item, Optionable<bool>>("overrideUsability");

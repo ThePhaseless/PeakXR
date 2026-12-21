@@ -98,6 +98,9 @@ internal sealed class RenderDriver : MonoBehaviour
     private const float QualityDelay = 0.4f;
     private float qualityDueAt = -1f;
 
+    /// <summary>The saved Render.MSAA last logged as held at 1 by foveation (0: none), so the line shows once per value.</summary>
+    private int loggedHold;
+
     private EyeMatrixFeature eyeMatrices;
     private ScriptableRendererData eyeMatricesOn;
 
@@ -117,6 +120,8 @@ internal sealed class RenderDriver : MonoBehaviour
         SceneManager.sceneLoaded += OnSceneLoaded;
         RenderFixesFeature.RenderScale.SettingChanged += OnQualityChanged;
         RenderFixesFeature.Msaa.SettingChanged += OnQualityChanged;
+        // Foveation on holds MSAA at 1, off gives the saved count back (RenderFixesFeature.EffectiveMsaa).
+        RenderFixesFeature.Foveation.SettingChanged += OnQualityChanged;
         RenderFixesFeature.EdgeDetection.SettingChanged += OnQualityChanged;
         RenderFixesFeature.ShadowDistance.SettingChanged += OnQualityChanged;
         RenderFixesFeature.ShadowCascades.SettingChanged += OnQualityChanged;
@@ -136,6 +141,7 @@ internal sealed class RenderDriver : MonoBehaviour
         SceneManager.sceneLoaded -= OnSceneLoaded;
         RenderFixesFeature.RenderScale.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.Msaa.SettingChanged -= OnQualityChanged;
+        RenderFixesFeature.Foveation.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.EdgeDetection.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.ShadowDistance.SettingChanged -= OnQualityChanged;
         RenderFixesFeature.ShadowCascades.SettingChanged -= OnQualityChanged;
@@ -190,7 +196,7 @@ internal sealed class RenderDriver : MonoBehaviour
         XRSettings.renderViewportScale = 1f;
         Plugin.Log.LogInfo(
             $"{Tag} Applied: renderScale {sessionScale:0.00} (XR display {(XRRuntimeInfo.Display != null ? XRRuntimeInfo.Display.scaleOfAllRenderTargets : 0f):0.00}), MSAA {(urp != null ? urp.msaaSampleCount : 0)}x "
-                + $"(configured {RenderFixesFeature.Msaa.Value}x{(urp != null && IsDeferred(urp) ? ", Deferred forces 1" : "")}), "
+                + $"(configured {RenderFixesFeature.Msaa.Value}x{(urp != null && IsDeferred(urp) ? ", Deferred forces 1" : "")}{(RenderFixesFeature.MsaaLocked ? ", held at 1 by foveation" : "")}), "
                 + $"upscaling Linear, AA {RenderFixesFeature.Antialiasing.Value}, "
                 + "FPS cap and VSync off (the runtime paces frames)"
         );
@@ -268,6 +274,7 @@ internal sealed class RenderDriver : MonoBehaviour
         IdlePacing = false;
         sessionScale = -1f;
         loggedPending = -1f;
+        loggedHold = 0;
 
         Application.targetFrameRate = savedTargetFrameRate;
         QualitySettings.vSyncCount = savedVSync;
@@ -423,7 +430,18 @@ internal sealed class RenderDriver : MonoBehaviour
         XRSystem.SetRenderScale(XrRenderScale.Display(urp.renderScale));
         urp.upscalingFilter = UpscalingFilterSelection.Linear;
         // Deferred renders without MSAA, but XR would still allocate multisampled eye textures and resolve them.
-        urp.msaaSampleCount = IsDeferred(urp) ? 1 : RenderFixesFeature.Msaa.Value;
+        int msaa = RenderFixesFeature.EffectiveMsaa;
+        urp.msaaSampleCount = IsDeferred(urp) ? 1 : msaa;
+        int saved = RenderFixesFeature.Msaa.Value;
+        if (msaa == saved)
+            loggedHold = 0;
+        else if (saved != loggedHold)
+        {
+            loggedHold = saved;
+            Plugin.Log.LogInfo(
+                $"{Tag} Render.MSAA {saved} held at 1 while foveated rendering is on"
+            );
+        }
         urp.shadowDistance = Mathf.Min(
             savedShadowDistance,
             RenderFixesFeature.ShadowDistance.Value

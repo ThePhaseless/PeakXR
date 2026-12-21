@@ -28,8 +28,7 @@ public sealed class XRInputFeature : Feature
             "DominantHand",
             "Right",
             new ConfigDescription(
-                "Your main hand. Left mirrors the controller layout: move and turn sticks swap, jump and drop move "
-                    + "to the left controller.",
+                "Your main hand; left swaps the move and turn sticks and moves jump and drop to the left controller.",
                 new AcceptableValueList<string>("Right", "Left")
             )
         );

@@ -443,13 +443,6 @@ internal static class BackdropStrip
     /// centre. Structural, so a closed page is judged the same as an open one.</summary>
     private static bool OnKeptBacking(TrackedCanvas t, TMP_Text text)
     {
-        // A VR panel plate (the VR tab's column and rail) is a sibling image drawn under the whole panel.
-        // Structural like the rest: the plate shows whenever UI.MenuBackplate is on, and a change restrips.
-        if (
-            UIWorldFeature.Settings.MenuBackplate.Value
-            && text.GetComponentInParent<PanelPlate>(true) != null
-        )
-            return true;
         var rt = text.rectTransform;
         var centre = rt.TransformPoint(rt.rect.center);
         for (var p = rt.parent; p != null && p != t.Rect; p = p.parent)

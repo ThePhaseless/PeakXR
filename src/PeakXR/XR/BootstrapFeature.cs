@@ -25,11 +25,9 @@ public enum DepthSubmission
 public sealed class BootstrapFeature : Feature
 {
     internal static ConfigEntry<DepthSubmission> DepthSubmissionEntry;
-    internal static ConfigEntry<bool> PredictedTime;
     internal static ConfigEntry<float> StartTimeout;
     internal static ConfigEntry<bool> FallbackToOpenVR;
     internal static ConfigEntry<bool> PauseOnFocusLoss;
-    internal static ConfigEntry<bool> LogInputDevices;
 
     public override string Id => "xr.bootstrap";
 
@@ -43,17 +41,7 @@ public sealed class BootstrapFeature : Feature
             "DepthSubmission",
             DepthSubmission.None,
             new ConfigDescription(
-                "Depth buffer sent to the VR runtime with each frame (OpenXR). Runtimes can use it for "
-                    + "reprojection. None is the safest under Proton; try Depth24Bit if reprojection wobbles."
-            )
-        );
-        PredictedTime = Plugin.Settings.Bind(
-            "XR",
-            "RuntimePredictedTime",
-            false,
-            new ConfigDescription(
-                "Let the OpenXR runtime predict the display time of each frame instead of Unity. "
-                    + "Set explicitly so an OpenXR package update cannot change it (its default flipped in 1.17)."
+                "Depth sent to the runtime for reprojection. None is safest under Proton; try Depth24Bit if it wobbles."
             )
         );
         StartTimeout = Plugin.Settings.Bind(
@@ -61,7 +49,7 @@ public sealed class BootstrapFeature : Feature
             "StartTimeoutSeconds",
             20f,
             new ConfigDescription(
-                "How long to wait for the headset to start rendering before trying the next runtime.",
+                "How long to wait for the headset to show the game before trying the next VR runtime.",
                 new AcceptableValueRange<float>(5f, 120f)
             )
         );
@@ -70,8 +58,7 @@ public sealed class BootstrapFeature : Feature
             "FallbackToOpenVR",
             true,
             new ConfigDescription(
-                "When OpenXR does not start, try SteamVR's OpenVR plugin before falling back to flat play. "
-                    + "Needs the preloader setting Runtime.OpenVRFallback (on by default)."
+                "When OpenXR does not start, tries SteamVR's OpenVR before playing flat."
             )
         );
         PauseOnFocusLoss = Plugin.Settings.Bind(
@@ -79,18 +66,17 @@ public sealed class BootstrapFeature : Feature
             "PauseInputOnFocusLoss",
             true,
             new ConfigDescription(
-                "Ignore controller and keyboard input for your character while the VR runtime has input "
-                    + "focus (SteamVR dashboard open, headset off) or the headset's wear sensor reads it taken off."
+                "Ignores input for your character while the SteamVR dashboard is open or the headset is off."
             )
         );
-        LogInputDevices = Plugin.Settings.Bind(
-            "XR",
-            "LogInputDevices",
-            true,
-            new ConfigDescription(
-                "Write every connected XR device and its input usages to the log (helps when a button does not work)."
-            )
-        );
+        // Fixed values now (#455): Unity predicts the display time (set in XRBootstrapDriver.TryInitialize, so an
+        // OpenXR package update cannot flip it), and the XR device list is always logged.
+        string predicted = ConfigMigration.Removed(Plugin.Settings, "XR", "RuntimePredictedTime");
+        if (predicted != null && !IsBool(predicted, false))
+            Plugin.Log.LogInfo("[config] XR.RuntimePredictedTime is removed: PeakXR uses false");
+        string devices = ConfigMigration.Removed(Plugin.Settings, "XR", "LogInputDevices");
+        if (devices != null && !IsBool(devices, true))
+            Plugin.Log.LogInfo("[config] XR.LogInputDevices is removed: PeakXR uses true");
 
         // Missing XR Management means no backend can work: fail this feature, keep the game flat.
         if (!XRAssemblyLoader.TryLoad(XRAssemblyLoader.Management))
@@ -122,6 +108,10 @@ public sealed class BootstrapFeature : Feature
         Object.DontDestroyOnLoad(go);
         go.AddComponent<XRBootstrapDriver>();
     }
+
+    /// <summary>Whether a saved config text reads as <paramref name="value"/> (trimmed, any case).</summary>
+    private static bool IsBool(string text, bool value) =>
+        bool.TryParse(text.Trim(), out bool read) && read == value;
 }
 
 /// <summary>

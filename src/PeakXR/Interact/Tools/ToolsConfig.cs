@@ -32,8 +32,7 @@ internal sealed class ToolsConfig
                 "TwistScroll",
                 true,
                 new ConfigDescription(
-                    "Twist the wrist like a knob to scroll: the holding hand pays rope out of a spool or reels it in, "
-                        + "either hand tilts a scout cannon's barrel. Thumbstick scroll keeps working."
+                    "Twist your wrist like a knob to pay rope out of a spool or tilt a scout cannon's barrel."
                 )
             ),
             twistStepDegrees = file.Bind(
@@ -41,7 +40,7 @@ internal sealed class ToolsConfig
                 "TwistStepDegrees",
                 30f,
                 new ConfigDescription(
-                    "Degrees of wrist twist per scroll step (one cannon angle step).",
+                    "How far to twist your wrist for one scroll step.",
                     new AcceptableValueRange<float>(10f, 90f)
                 )
             ),
@@ -50,7 +49,7 @@ internal sealed class ToolsConfig
                 "PullRope",
                 true,
                 new ConfigDescription(
-                    "Close the free hand's grip at a held rope spool and pull away to pay rope out, push back to reel it in."
+                    "Grip a held rope spool with your free hand and pull away to pay rope out, or push back to reel it in."
                 )
             ),
             hammerSpikes = file.Bind(
@@ -58,9 +57,7 @@ internal sealed class ToolsConfig
                 "HammerSpikes",
                 true,
                 new ConfigDescription(
-                    "While you hold the use button, striking the preview with either hand drives a climbing spike in "
-                        + "sooner, up to a third faster than the hold timer. Holding alone still places it on time. "
-                        + "Off: the game's hold timer only."
+                    "While you hold use, strike a climbing spike's preview with a hand to drive it in sooner."
                 )
             ),
             hammerStrikes = file.Bind(
@@ -68,7 +65,7 @@ internal sealed class ToolsConfig
                 "HammerStrikes",
                 3,
                 new ConfigDescription(
-                    "Strikes that drive a climbing spike in.",
+                    "How many strikes drive a climbing spike in.",
                     new AcceptableValueRange<int>(1, 8)
                 )
             ),
@@ -77,8 +74,7 @@ internal sealed class ToolsConfig
                 "HandSteerGlider",
                 true,
                 new ConfigDescription(
-                    "While gliding with both grips closed, the glide heads where your spread arms face (lean to turn) "
-                        + "instead of where your body faces. Your view never turns."
+                    "While gliding with both grips closed, you head where your spread arms face instead of your body."
                 )
             ),
         };

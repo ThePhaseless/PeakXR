@@ -48,50 +48,43 @@ internal sealed class SpatialSettings
                 ui,
                 "TargetPrompt",
                 true,
-                "The interact prompt (name and action) floats at the thing you point at, and a held interaction's "
-                    + "progress ring shows there too. Off: they stay on the HUD."
+                "The interact prompt and a held interaction's progress ring float at the thing you point at."
             ),
             TargetNames = cfg.Bind(
                 ui,
                 "TargetNames",
                 false,
-                "In VR, show the name of the item or object you are about to pick up or use. Off: it just glows."
+                "Show the name of the item or object you are about to pick up or use; off, it just glows."
             ),
             ColorBlindNames = cfg.Bind(
                 ui,
                 "ColorBlindNames",
                 Core.ColorBlindNames.FollowGame,
-                "Show item names even with TargetNames off, for items that differ only by colour (berries). "
-                    + "FollowGame: while the game's colour-blind mode is on."
+                "Name items that differ only by colour, such as berries. FollowGame: while the game's colour-blind mode is on."
             ),
             ButtonLabels = cfg.Bind(
                 ui,
                 "ButtonLabels",
                 true,
-                "A held item's prompts (use, drop, scroll...) show as small labels beside the controller buttons for "
-                    + "a few seconds after you draw it and while you look at your hand. Off: they stay on the HUD."
+                "A held item's prompts show as labels beside your controller buttons when you draw it or look at your hand."
             ),
             WorldBanners = cfg.Bind(
                 ui,
                 "WorldBanners",
                 true,
-                "The biome title and the 'fog rises' style banners appear as a card in front of your view, drawn "
-                    + "over everything until the game hides them. Off: they show on the HUD."
+                "Biome titles and banners such as 'fog rises' show as a card in front of your view, not on the HUD."
             ),
             HeldItemGauges = cfg.Bind(
                 ui,
                 "HeldItemGauges",
                 true,
-                "The rope length shows next to a held rope spool, a held item's fuel or uses as a ring by your hand, "
-                    + "and a worn pack's fuel (Jetpack) as a ring by your stamina bar. Off: rope length stays on the "
-                    + "HUD and neither ring shows."
+                "Rope length, fuel and uses show by the held item, and a worn pack's fuel by your stamina bar."
             ),
             SpectateOnPlayer = cfg.Bind(
                 ui,
                 "SpectateOnPlayer",
                 true,
-                "While spectating, the friend's name, status bar and hotbar float above them, and arrows on your "
-                    + "controller show how to switch. Off: the HUD shows them."
+                "While spectating, the friend's name, status bar and items float above them instead of on the HUD."
             ),
             StatusAlerts = cfg.Bind(
                 ui,

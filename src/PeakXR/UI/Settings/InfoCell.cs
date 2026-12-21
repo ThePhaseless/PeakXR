@@ -41,7 +41,7 @@ internal sealed class InfoCell : SettingInputUICell
     private float buttonWidth;
 
     /// <summary>Width the action button wants (caption plus padding, at least the game's Back button); 0 without one.
-    /// The VR column reads it to widen a narrowed control area (<see cref="SettingsRows.ControlWidth"/>).</summary>
+    /// The VR page reads it to size a narrowed control area (<see cref="SettingsRows.ControlWidth"/>).</summary>
     public float ButtonWidth => buttonRect != null ? buttonWidth : 0f;
 
     /// <summary>Inactive prefab the game's SettingsUICell instantiates for these rows.</summary>
@@ -217,7 +217,7 @@ internal sealed class InfoCell : SettingInputUICell
         return true;
     }
 
-    /// <summary>Sizes the action button for the control area as it is now. Again after the VR column narrows the row:
+    /// <summary>Sizes the action button for the control area as it is now. Again after the VR page narrows the row:
     /// an anchor measured against the game's wide area shrank with it and cut the caption ("ENTE~").</summary>
     public void FitButton()
     {
@@ -259,13 +259,15 @@ internal sealed class InfoCell : SettingInputUICell
             DestroyImmediate(localized);
     }
 
-    /// <summary>At the size the prefab was authored for: the VR column is scaled for its smallest text, so it must
-    /// not shrink after that.</summary>
+    /// <summary>At the size the prefab was authored for, and never under <see cref="VRTabGrid.SmallTextSize"/>: the VR
+    /// page is scaled for its smallest text, so it must not shrink after that, and every page gets the same scale.</summary>
     private static void FixSize(TMP_Text text)
     {
-        if (!text.enableAutoSizing)
-            return;
-        text.fontSize = Mathf.Max(text.fontSize, text.fontSizeMax);
-        text.enableAutoSizing = false;
+        if (text.enableAutoSizing)
+        {
+            text.fontSize = Mathf.Max(text.fontSize, text.fontSizeMax);
+            text.enableAutoSizing = false;
+        }
+        text.fontSize = Mathf.Max(text.fontSize, VRTabGrid.SmallTextSize);
     }
 }

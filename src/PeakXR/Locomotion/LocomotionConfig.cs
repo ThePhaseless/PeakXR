@@ -33,7 +33,7 @@ internal static class LocomotionConfig
             "MoveRelativeTo",
             "Head",
             new ConfigDescription(
-                "Pushing the move stick forward walks where you look (Head) or where the move hand points (Hand).",
+                "Pushing the move stick forward walks where you look (Head) or where your move hand points (Hand).",
                 new AcceptableValueList<string>("Head", "Hand")
             )
         );
@@ -60,7 +60,7 @@ internal static class LocomotionConfig
             "StickDeadzone",
             0.15f,
             new ConfigDescription(
-                "Move stick travel ignored around the centre (stick drift).",
+                "How far the move stick can drift around its centre without moving you.",
                 new AcceptableValueRange<float>(0.05f, 0.4f)
             )
         );
@@ -80,10 +80,7 @@ internal static class LocomotionConfig
             "LeanLimit",
             0.35f,
             new ConfigDescription(
-                "How far (metres) your head can move from your character before it steps after you at once. "
-                    + "Inside it the character's upper body leans with you, and it steps under your head only once "
-                    + "you hold still for a moment, so a glance or a quick lean does not move its feet. Below about "
-                    + "0.2 m it only tightens the lean; the character still steps at once from about 0.2 m.",
+                "How far your head can lean away from your character before it steps after you at once.",
                 new AcceptableValueRange<float>(0.15f, 0.6f)
             )
         );
@@ -91,8 +88,7 @@ internal static class LocomotionConfig
             s,
             "StepWarning",
             true,
-            "A faint vibration on your off-hand controller as your lean nears the point where your character steps "
-                + "after you. Off keeps every other vibration."
+            "A faint vibration in your off hand as your lean nears the point where your character steps after you."
         );
     }
 }

@@ -76,7 +76,8 @@ public static class PoseRate
     /// <summary>Floor: an interval under the 0.25 s gap <see cref="PoseBuffer"/> learns and the keepalive.</summary>
     public const float MinRate = 5f;
 
-    /// <summary>Highest configurable rate (Multiplayer.PoseSendRate).</summary>
+    /// <summary>Highest event rate a sender may use: older builds let the player set up to this, so
+    /// <see cref="Delay"/> sizes the playback for it.</summary>
     public const float MaxRate = 30f;
 
     /// <param name="configured">The configured rate, the ceiling.</param>

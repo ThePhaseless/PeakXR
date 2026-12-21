@@ -12,9 +12,7 @@ namespace PeakXR.UI.World;
 /// (<c>UI.MenuBackplateAdaptive</c>, <see cref="BackdropContrast"/>): full over sunlit snow or sky, light over a dark
 /// interior. A hidden 32x32 camera at the eye, framed on the plate and starting just short of it, renders the scene
 /// behind it (no hands, laser, fade sphere or menu, no shadows or AA) once every <see cref="ProbeSeconds"/>, one
-/// plate per probe, taking turns between the menu canvases' plates and the panels' own (<see cref="PanelPlate"/>: the
-/// VR tab's column, category rail and setting preview card), so with the VR tab open each plate is measured about every
-/// 2 s; an async GPU readback brings the pixels back without a stall. The plate then eases toward the
+/// plate per probe, taking turns between the open menus' plates; an async GPU readback brings the pixels back without a stall. The plate then eases toward the
 /// measured opacity every frame: quickly when it must darken, slowly when it may lighten. Nothing allocates per frame.
 /// </summary>
 internal sealed class BackdropProbe
@@ -43,8 +41,8 @@ internal sealed class BackdropProbe
     private Camera cam;
     private RenderTexture texture;
 
-    /// <summary>The plate being rendered: a <see cref="TrackedCanvas"/> or a <see cref="PanelPlate"/>.</summary>
-    private object rendering;
+    /// <summary>The plate being rendered.</summary>
+    private TrackedCanvas rendering;
 
     /// <summary>The readback in flight that may still set its plate; one that timed out is abandoned.</summary>
     private Readback reading;
@@ -59,7 +57,7 @@ internal sealed class BackdropProbe
         public readonly System.Action<AsyncGPUReadbackRequest> Done;
 
         /// <summary>The plate to set; null once abandoned or done.</summary>
-        public object Target;
+        public TrackedCanvas Target;
         public bool Busy;
 
         public Readback() => Done = OnDone;
@@ -78,17 +76,11 @@ internal sealed class BackdropProbe
     public void Tick(VRRig rig, UIWorldSettings cfg, float dt)
     {
         var list = WorldCanvases.Tracked;
-        var panels = PanelPlate.Live;
         bool adaptive = cfg.MenuBackplateAdaptive.Value;
         for (int i = 0; i < list.Count; i++)
         {
             var t = list[i];
             Ease(t.Plate, ref t.PlateTarget, ref t.PlateAlpha, adaptive, cfg, dt);
-        }
-        for (int i = 0; i < panels.Count; i++)
-        {
-            var p = panels[i];
-            Ease(p.Image, ref p.Target, ref p.Alpha, adaptive, cfg, dt);
         }
 
         if (rendering != null && Time.frameCount - startedFrame > RenderFrames)
@@ -105,21 +97,12 @@ internal sealed class BackdropProbe
         }
         if (!adaptive || rendering != null || reading != null || Time.unscaledTime < probeAt)
             return;
-        int total = list.Count + panels.Count;
+        int total = list.Count;
         for (int n = 0; n < total; n++)
         {
             next = (next + 1) % total;
-            bool framed =
-                next < list.Count
-                    ? list[next].IsOpen
-                        && Frame(
-                            list[next],
-                            list[next].Plate,
-                            list[next].Canvas.gameObject.layer,
-                            rig
-                        )
-                    : Frame(panels[next - list.Count], panels[next - list.Count].Image, -1, rig);
-            if (framed)
+            var t = list[next];
+            if (t.IsOpen && Frame(t, t.Plate, t.Canvas.gameObject.layer, rig))
             {
                 probeAt = Time.unscaledTime + ProbeSeconds;
                 return;
@@ -167,13 +150,11 @@ internal sealed class BackdropProbe
     }
 
     /// <summary>Frames the probe on <paramref name="plate"/> from the eye and lets it render this frame;
-    /// <paramref name="owner"/> gets the measure. <paramref name="layer"/>, when set, is culled with the UI layer.</summary>
-    private bool Frame(object owner, Image plate, int layer, VRRig rig)
+    /// <paramref name="owner"/> gets the measure. <paramref name="layer"/> is culled with the UI layer.</summary>
+    private bool Frame(TrackedCanvas owner, Image plate, int layer, VRRig rig)
     {
         if (rig.Head == null || plate == null || !plate.gameObject.activeInHierarchy)
             return false;
-        if (layer < 0)
-            layer = plate.gameObject.layer;
         plate.rectTransform.GetWorldCorners(corners);
         var center = (corners[0] + corners[2]) * 0.5f;
         float width = Vector3.Distance(corners[0], corners[3]);
@@ -273,11 +254,9 @@ internal sealed class BackdropProbe
     }
 
     /// <summary>Sets the measure on <paramref name="target"/>, unless that plate was destroyed meanwhile.</summary>
-    private static void Apply(object target, AsyncGPUReadbackRequest request)
+    private static void Apply(TrackedCanvas target, AsyncGPUReadbackRequest request)
     {
-        if (target is PanelPlate p && (p == null || p.Image == null))
-            return;
-        if (target is TrackedCanvas c && c.Plate == null)
+        if (target.Plate == null)
             return;
         var data = request.GetData<byte>();
         var meter = Meter;
@@ -286,9 +265,6 @@ internal sealed class BackdropProbe
             meter.Add(data[i], data[i + 1], data[i + 2]);
         // Unclamped by the setting here; BackplateView.Alpha caps it when drawn.
         var needed = BackdropContrast.NeededOpacity(meter.Bright(), 1f);
-        if (target is TrackedCanvas canvas)
-            canvas.PlateTarget = needed;
-        else if (target is PanelPlate panel)
-            panel.Target = needed;
+        target.PlateTarget = needed;
     }
 }

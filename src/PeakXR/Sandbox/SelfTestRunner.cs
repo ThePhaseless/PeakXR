@@ -282,7 +282,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
         if (!hold)
         {
-            yield return Run("02-settings-vr", 30f, SettingsVR());
+            yield return Run("02-settings-vr", 45f, SettingsVR());
             ClosePause();
             yield return VRStep("vr.04-settings-panel", 70f, SettingsPanel());
             ClosePause();
@@ -294,14 +294,27 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.224-quit-confirm", 20f, QuitConfirmCheck());
             ClosePause();
-            yield return VRStep("vr.223-vr-tab-layout", 30f, VRTabLayoutCheck());
+            yield return VRStep("vr.223-vr-tab-layout", 60f, VRTabLayoutCheck());
             // Its shots hold the hands aside (HandsAside), also on a failed or timed-out step.
             if (VRRun)
                 EndHands();
             ClosePause();
-            yield return VRStep("vr.223b-vr-tab-column-pages", 40f, VRTabColumnPagesStep());
-            ClosePause();
             yield return VRStep("vr.176-slider-decimals", 30f, SliderDecimalsCheck());
+            ClosePause();
+            // Their shots hold the hands aside (HandsAside), also on a failed or timed-out step.
+            yield return VRStep("vr.660-settings-nav", 40f, SettingsNavStep());
+            if (VRRun)
+                EndHands();
+            ClosePause();
+            yield return VRStep("vr.661-settings-advanced", 30f, SettingsAdvancedStep());
+            if (VRRun)
+                EndHands();
+            ClosePause();
+            yield return VRStep("vr.662-settings-setup", 30f, SettingsSetupStep());
+            // A timed-out or thrown step skips its own restore.
+            SetupRestore();
+            if (VRRun)
+                EndHands();
             ClosePause();
             yield return AirportScreenSteps();
         }
@@ -350,6 +363,12 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
             yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
+            yield return VRStep("vr.663-msaa-lock", 40f, MsaaLockStep());
+            // A timed-out or thrown step skips its own end: the live machine and the saved MSAA come back here.
+            MsaaLockRestore();
+            if (VRRun)
+                EndHands();
+            ClosePause();
             yield return VRStep("vr.279-perf-line", 65f, PerfProbeCheck());
             yield return VRStep(
                 "vr.507-perf-ab-beach",
@@ -516,6 +535,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
             yield break;
         }
+        // The main page first, whatever page an earlier step left on show.
+        VRTab.Group = SettingCatalog.MainPage;
         yield return OpenVRTab();
         if (!stepOk)
             yield break;
@@ -602,44 +623,72 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     SharedSettingsMenu vrTabMenu;
 
     /// <summary>
-    /// 02-settings-vr in VR: every rail entry's column stays inside the settings window (rows past the column's
-    /// viewport are scrolled away, not hanging below it). Aimed shots of the Comfort column and a preview opening
-    /// beside one of its rows.
+    /// 02-settings-vr in VR: every page of the VR tab stays inside the settings window (rows past the page's viewport
+    /// are scrolled away, not hanging below it). Aimed shots of the Comfort / Turning and vignette page and of a row's
+    /// description in the strip.
     /// </summary>
     IEnumerator VRTabPages(SharedSettingsMenu settings)
     {
         var outside = new List<string>();
         var cut = new List<string>();
+        var longText = new List<string>();
         string longest = null;
         int most = 0;
         var groups = VRTab.BuildGroups();
         foreach (var group in groups)
         {
-            VRTabGrid.Select(settings, group.Key);
+            SelectWithAdvanced(settings, group.Key);
             yield return Wait(0.3f);
             RecordOnly("VRTabGrid.Shown");
             if (!VRTabGrid.Shown)
             {
-                Fail("the VR tab fell back to one column (see the [ui.settings] warning)");
+                Fail("the VR tab fell back to plain rows (see the [ui.settings] warning)");
                 yield break;
             }
             int n = RowsOutside(settings);
             if (n > 0)
                 outside.Add($"{group.Title} {n}");
             CutCaptions(settings, group.Title, "PeakXR_Action", cut);
+            CutLabels(settings, group.Title, cut);
+            LongDescriptions(group, longText);
             if (group.Rows.Count > most)
             {
                 most = group.Rows.Count;
                 longest = group.Title;
             }
         }
-        // Every fill rebuilds the rail with the same chips, so one look at them is enough.
-        CutCaptions(settings, "rail", "PeakXR_Chip_", cut);
-        VRTabGrid.Select(settings, "PEAKXR_GROUP_Comfort");
+        VRTabGrid.Select(settings, SettingCatalog.ComfortTurningPage);
         yield return Wait(0.8f);
         yield return ShotAt("02-settings-vr-comfort", CentreOf(settings.transform));
+        // The plate behind the whole window: pulled to a wall, the menu once lost it (judged spread past 70 deg).
+        string plateMiss = null;
+        var settingsRoot = RootCanvasOf(settings);
+        if (settingsRoot != null && UI.World.UIWorldFeature.Settings?.MenuBackplate.Value == true)
+        {
+            var rootRect = (RectTransform)settingsRoot.transform;
+            var nav = NavCell(settings);
+            if (
+                !UI.World.WorldCanvases.TryBackplate(
+                    settingsRoot,
+                    out var core,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                )
+            )
+                plateMiss = "no menu plate behind Turning and vignette";
+            else if (nav != null && !OnPlate((RectTransform)nav.transform, rootRect, core))
+                plateMiss = "the menu plate leaves the BACK row bare";
+            else if (
+                VRTabGrid.Footer != null
+                && !OnPlate(VRTabGrid.Footer.rectTransform, rootRect, core)
+            )
+                plateMiss = "the menu plate leaves the description strip bare";
+        }
 
-        // A preview opening beside a Comfort row.
+        // A Comfort row rested on: its description in the strip.
         ConfigEntryBase hovered = null;
         string cardView = null;
         foreach (var pair in Plugin.Settings)
@@ -661,73 +710,81 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             var row = SettingPreviews.CellOf(hovered);
             if (row != null)
             {
-                // The card's text must read at the row label's size: both sizes, as set and as drawn.
-                var rowLabel = row.m_text;
-                var cardLabel = PreviewStage.Instance.CardLabel;
-                if (
-                    rowLabel != null
-                    && cardLabel != null
-                    && PreviewStage.Instance.Card is { } shown
-                )
-                    Plugin.Log.LogInfo(
-                        F(
-                            $"[selftest] preview card text: row label {rowLabel.fontSize:0.#} at scale {rowLabel.transform.lossyScale.y:0.00000} ({rowLabel.fontSize * rowLabel.transform.lossyScale.y * 1000f:0.0} mm), row scale {row.transform.lossyScale.y:0.00000}; card text {cardLabel.fontSize:0.#} at scale {cardLabel.transform.lossyScale.y:0.00000} ({cardLabel.fontSize * cardLabel.transform.lossyScale.y * 1000f:0.0} mm), card canvas scale {shown.lossyScale.y:0.00000}, card {((RectTransform)shown).rect.size}, wrap {cardLabel.textWrappingMode}, overflow {cardLabel.overflowMode}, autosize {cardLabel.enableAutoSizing}"
-                        )
-                    );
-                // The whole settings window and the preview card beside it, both in frame (run 7 cut the title and
-                // rail off at the left).
+                var footer = VRTabGrid.Footer;
+                cardView =
+                    PreviewStage.Instance.ShowsText && footer != null
+                        ? $"strip text '{footer.text.Replace('\n', '|')}'"
+                        : "no description in the strip";
+                // The whole settings window, its strip inside it.
                 var frame = new List<Vector3>();
                 var canvas = row.GetComponentInParent<Canvas>();
                 if (canvas != null)
                     VisibleCorners((RectTransform)canvas.rootCanvas.transform, frame);
-                if (PreviewStage.Instance.Card is RectTransform card)
-                {
-                    // In both eyes as the headset shows it, before the framed shot re-aims (#316 b52: past the left eye).
-                    var cardPoints = new List<Vector3>();
-                    CardOutline(card, cardPoints);
-                    if (EyeMargins(cardPoints, out float leftEye, out float rightEye))
-                        cardView = F(
-                            $"card margin left eye {leftEye:0.00}, right eye {rightEye:0.00}"
-                        );
-                    else
-                        Fail(
-                            "could not measure the preview card in the eyes (no stereo head camera)"
-                        );
-                    if (leftEye < 0f || rightEye < 0f)
-                        Fail($"the preview card runs past an eye's view; {cardView}");
-                    // Beside a top row it reached up over the header: the tab names, or Back and the title (#316 b53).
-                    var header = new List<(string Name, Rect Rect)>();
-                    var space = HeaderRects(row, header);
-                    if (space != null && CoveredHeader(card, space, header) is { } covered)
-                        Fail("the preview card covers the menu header: " + covered);
-                    if (
-                        space != null
-                        && TooLow(card, (RectTransform)row.transform, space, header) is { } low
-                    )
-                        Fail("the preview card sits lower than its side needs: " + low);
-                    frame.AddRange(cardPoints);
-                }
                 yield return ShotFraming("02-settings-vr-preview", frame);
             }
             PreviewStage.Instance.HoverExit(hovered);
         }
 
         var note =
-            $"{groups.Count} rail entries, longest {longest} ({most} rows), preview row {hovered?.Definition.Key ?? "none"}, {cardView ?? "card view not measured"}";
-        if (outside.Count > 0)
+            $"{groups.Count} pages, longest {longest} ({most} rows), preview row {hovered?.Definition.Key ?? "none"}, {cardView ?? "strip not read"}";
+        if (plateMiss != null)
+            Fail($"{plateMiss}; {note}");
+        else if (outside.Count > 0)
             Fail($"rows outside the settings window: {string.Join(", ", outside)}; {note}");
         else if (cut.Count > 0)
             Fail(
-                $"button captions cut short or wider than their button: {string.Join(", ", cut)}; {note}"
+                $"captions cut short or wider than their button: {string.Join(", ", cut)}; {note}"
+            );
+        else if (longText.Count > 0)
+            Fail(
+                $"descriptions over {MaxDescription} characters: {string.Join(", ", longText)}; {note}"
             );
         else
             stepNote = note;
     }
 
+    /// <summary>The description strip's budget: one sentence of at most this many characters.</summary>
+    const int MaxDescription = 110;
+
+    /// <summary>Settings of <paramref name="group"/> whose description is longer than the strip's budget. Internal
+    /// entries never show, so they are not read.</summary>
+    static void LongDescriptions(VRGroup group, List<string> into)
+    {
+        foreach (var row in group.Rows)
+        {
+            if (
+                row is not IConfigRow { Entry: { } entry }
+                || entry.Description?.Description is not { Length: > MaxDescription } text
+            )
+                continue;
+            var line = $"{entry.Definition.Section}.{entry.Definition.Key} ({text.Length})";
+            // A setup key shows on its own page and on the setup page.
+            if (!into.Contains(line))
+                into.Add(line);
+        }
+    }
+
+    /// <summary>Row labels of the page on show that end cut short (a label never shrinks; one too long for two lines
+    /// ends in an ellipsis), scrolled-away rows included.</summary>
+    static void CutLabels(SharedSettingsMenu settings, string page, List<string> cut)
+    {
+        var cells =
+            UISettingsFeature.CellsRef != null ? UISettingsFeature.CellsRef(settings) : null;
+        if (cells == null)
+            return;
+        foreach (var cell in cells)
+        {
+            if (cell == null || cell.m_text == null || !cell.gameObject.activeInHierarchy)
+                continue;
+            cell.m_text.ForceMeshUpdate();
+            if (cell.m_text.isTextTruncated)
+                cut.Add($"{page} label \"{cell.m_text.text}\"");
+        }
+    }
+
     /// <summary>Buttons of the window on show whose name starts with <paramref name="namePrefix"/> ("PeakXR_Action"
-    /// for <c>InfoCell</c> clones, "PeakXR_Chip_" for rail chips) whose caption ends in an ellipsis or is drawn wider
-    /// than the button: the Sandbox page's Item room button read "ENTE~" in the headset, and a NoWrap chip caption
-    /// spills past its chip without any ellipsis (#19).</summary>
+    /// for <c>InfoCell</c> clones) whose caption ends in an ellipsis or is drawn wider than the button: the Sandbox
+    /// page's Item room button read "ENTE~" in the headset (#19).</summary>
     static void CutCaptions(
         SharedSettingsMenu settings,
         string page,

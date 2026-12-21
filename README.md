@@ -90,8 +90,8 @@ For a higher frame rate add `-force-d3d11` to PEAK's launch options in Steam (Pr
 Launch options), or pick "PEAK using DX11" when Steam asks. If you launch from a mod manager, put it in
 the manager's launch arguments setting instead. The log line `[xr.bootstrap] Graphics API` says which
 one is running; see [Check that it works](#check-that-it-works). Foveated rendering (`Render.Foveation`, on by
-default) needs Direct3D12 (with `Render.MSAA` 1) or Vulkan, so it is off under `-force-d3d11`; on a Steam Frame, eye-tracked
-foveation needs `-force-vulkan`.
+default) needs Direct3D12 or Vulkan, so it is off under `-force-d3d11`; while it is on, PeakXR holds MSAA at 1
+and keeps your `Render.MSAA` for when you turn it off. On a Steam Frame, eye-tracked foveation needs `-force-vulkan`.
 
 ### Linux (Steam with Proton)
 
@@ -250,8 +250,10 @@ warning and the game keeps its own collector timing.
 When SteamVR quits during play, OpenXR leaves the game running flat. Valve's OpenVR plugin quits the game
 instead, as SteamVR expects of its apps.
 
-Every other option is in `BepInEx/config/com.thephaseless.peakxr.cfg`, and in VR also in the VR tab of
-the game's settings: camera under `[Camera]`, rendering under `[Render]`, runtime start-up under `[XR]`,
-and comfort under `[Comfort]` and `[ComfortEvents]`. [docs/controls.md](docs/controls.md) lists the
+Every other option is in `BepInEx/config/com.thephaseless.peakxr.cfg`: camera under `[Camera]`, rendering
+under `[Render]`, runtime start-up under `[XR]`, and comfort under `[Comfort]` and `[ComfortEvents]`. In VR
+the VR tab of the game's settings shows them by category (Comfort, Controls, Graphics, Interface, Items and
+gestures, Body and multiplayer, Guide and help), with the fine-tuning ones behind each page's Advanced row;
+the first VR launch opens its setup page once. [docs/controls.md](docs/controls.md) lists the
 controls and the settings behind them. To report a bug, see [docs/debugging.md](docs/debugging.md): click
 both sticks in and keep holding them past the recenter, 2.5 s in all, then send the folder it saves.

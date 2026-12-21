@@ -103,7 +103,7 @@ public static class GraphicsAdvice
         if (foveation)
             return api == "Direct3D11"
                 ? "Direct3D11 cannot foveate (Render.Foveation is on): remove -force-d3d11 (and don't pick \"PEAK using "
-                    + "DX11\") so PEAK starts on Direct3D12 for fixed foveation (with Render.MSAA 1), or add -force-vulkan for eye-tracked "
+                    + "DX11\") so PEAK starts on Direct3D12 for fixed foveation, or add -force-vulkan for eye-tracked "
                     + $"foveation on a Steam Frame, in PEAK's Launch options {Where}."
                 : null;
         if (api == "Direct3D11")

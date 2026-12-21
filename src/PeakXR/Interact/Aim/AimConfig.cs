@@ -31,18 +31,14 @@ internal sealed class AimConfig
                 Section,
                 "HandAim",
                 true,
-                "Rope tie-off, rope and vine shooters, rescue hook, pitons, darts, antizooka, clone staff and "
-                    + "placeable items aim where the holding hand points instead of where you look; "
-                    + "a launcher fires along its barrel as you see it. "
-                    + "Off: they aim from your head like the flat game."
+                "Ropes, launchers, pitons, darts and placed items aim where your hand points instead of where you look."
             ),
             twoHandMinSeparation = file.Bind(
                 Section,
                 "TwoHandMinSeparation",
                 0.15f,
                 new ConfigDescription(
-                    "While your free hand also grips the held tool, it aims along the line between your hands. "
-                        + "Hands closer than this (metres) aim with the holding hand alone.",
+                    "With your free hand also on a tool, it aims along the line between your hands once they are this far apart.",
                     new AcceptableValueRange<float>(0.05f, 0.5f)
                 )
             ),
@@ -50,7 +46,7 @@ internal sealed class AimConfig
                 Section,
                 "AimLine",
                 true,
-                "Show a thin line from the holding hand to the aim point while your finger is on the trigger of an aimed tool."
+                "Shows a thin line from your hand to the aim point while your finger is on an aimed tool's trigger."
             ),
             // Folded into HapticDetail (Full plays it): hidden from the VR tab, still read from the file.
             shotHaptics = file.Bind(
@@ -58,8 +54,7 @@ internal sealed class AimConfig
                 "ShotHaptics",
                 true,
                 new ConfigDescription(
-                    "A thump in the holding hand when a launcher fires, heavier for a heavier launcher. Plays only "
-                        + "with Interaction.HapticDetail at Full.",
+                    "A thump in the holding hand when a launcher fires; plays only with full vibration detail.",
                     null,
                     UI.Settings.VRTab.HiddenTag
                 )

@@ -5,6 +5,7 @@ using System.Linq;
 using BepInEx.Configuration;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.Render;
 using PeakXR.VR;
 using UnityEngine;
 using Zorro.Settings;
@@ -13,9 +14,11 @@ namespace PeakXR.UI.Settings;
 
 /// <summary>
 /// Content of the "VR" settings tab, generated from <see cref="Plugin.Settings"/> every time the tab is
-/// shown, so a feature only binds config entries and never touches UI code. Rows are grouped by config
-/// section and end with a read-only compatibility report: the active runtime, then every feature with
-/// failed ones first.
+/// shown, so a feature only binds config entries and never touches UI code. Pages come from
+/// <see cref="SettingCatalog"/>: a main page of categories, category pages of subcategories, and leaf pages of
+/// settings with their Advanced rows behind an expander. An entry the catalog does not list still shows, under
+/// Advanced of a page picked by its section. The Help page holds the VR setup page (opened once by ui.guide on the
+/// first VR launch) and ends with a read-only compatibility report.
 /// </summary>
 internal static class VRTab
 {
@@ -37,6 +40,12 @@ internal static class VRTab
 
     private static readonly Dictionary<ConfigEntryBase, Setting> rows = new();
 
+    /// <summary>Rows shown read-only while their caption function returns text (<see cref="LockWhen"/>).</summary>
+    private static readonly Dictionary<
+        ConfigEntryBase,
+        (object Value, Func<string> Caption)
+    > holds = new();
+
     private sealed class Button
     {
         public string Key,
@@ -47,6 +56,37 @@ internal static class VRTab
     }
 
     private static readonly Dictionary<ConfigEntryBase, Button> buttons = new();
+
+    private static bool catalogLogged;
+
+    /// <summary>The setup page's rows were spawned and it was not marked done since: "shown" means really filled,
+    /// not only that <see cref="Nav"/> points at it.</summary>
+    internal static bool SetupFilled { get; private set; }
+
+    /// <summary>The first run opened the setup page (ui.guide): leaving it returns to the category list, and DONE to
+    /// the title's main page.</summary>
+    internal static bool SetupFirstRun;
+
+    /// <summary>The setup page was shown and closed in this launch: the practice need not ask the comfort choices
+    /// again.</summary>
+    internal static bool SetupSeenThisLaunch { get; private set; }
+
+    /// <summary>The page on show, its expander and scroll offset; kept for the session, so the menu reopens where
+    /// you left it.</summary>
+    public static readonly SettingsNav Nav = new();
+
+    /// <summary>The page on show, by catalog page id (self-tests and <see cref="VRTabGrid.Select"/>).</summary>
+    public static string Group
+    {
+        get => Nav.Current;
+        set => Nav.Open(value);
+    }
+
+    /// <summary>Page key of the guide's practice and demos.</summary>
+    public const string GuideGroup = SettingCatalog.GuidePage;
+
+    /// <summary>Page key of the compatibility report.</summary>
+    public const string CompatGroup = SettingCatalog.CompatPage;
 
     /// <summary>A button row right after <paramref name="entry"/>'s row (a reset beside its switch). The action gets
     /// the row's position and whether the left hand clicked, for its cue.</summary>
@@ -86,155 +126,328 @@ internal static class VRTab
         list.Add(b.Row);
     }
 
-    /// <summary>Keeps open rows in sync when an entry changes elsewhere.</summary>
+    /// <summary>Keeps open rows in sync when an entry changes elsewhere, also while another row writes (a preset
+    /// moves the rows beside it). Only the writing row's own entry is not echoed back into it: a dragged slider would
+    /// snap to the rounded value. Both game cells refresh with SetValueWithoutNotify, so no second write starts.</summary>
     public static void OnSettingChanged(object sender, SettingChangedEventArgs e)
     {
+        // Before the guard: the write that flips a hold comes from another row.
+        ShowHolds();
         if (
-            !ConfigWriter.Writing
+            e.ChangedSetting != ConfigWriter.Writing
             && rows.TryGetValue(e.ChangedSetting, out var row)
             && row is IConfigRow configRow
         )
             configRow.Refresh();
     }
 
-    /// <summary>Every visible entry by display section (<see cref="SettingsGrid.DisplaySection"/>), in the order they
-    /// were bound.</summary>
-    private static List<KeyValuePair<string, List<ConfigEntryBase>>> Sections()
-    {
-        var sections = new List<KeyValuePair<string, List<ConfigEntryBase>>>();
-        var bySection = new Dictionary<string, List<ConfigEntryBase>>(StringComparer.Ordinal);
-        foreach (var pair in Plugin.Settings)
-        {
-            var entry = pair.Value;
-            if (IsHidden(entry))
-                continue;
-            // Display grouping only (all vibration under Haptics, item gestures under Items); keys stay where saved.
-            var section = SettingsGrid.DisplaySection(
-                entry.Definition.Section,
-                entry.Definition.Key
-            );
-            if (!bySection.TryGetValue(section, out var list))
-            {
-                bySection[section] = list = new List<ConfigEntryBase>();
-                sections.Add(new KeyValuePair<string, List<ConfigEntryBase>>(section, list));
-            }
-            list.Add(entry);
-        }
-        return sections;
-    }
-
-    public static List<Setting> BuildRows()
-    {
-        if (!Refilling)
-            Page = 0;
-        Refilling = false;
-        Loc.Set(TabKey, "VR");
-        if (Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown)
-            return Guide.GuideRows.Comfort(RowFor);
-
-        var result = new List<Setting>();
-        Guide.GuideRows.Append(result);
-        foreach (var section in Sections())
-        {
-            result.Add(Header("PEAKXR_SECTION_" + section.Key, section.Key));
-            foreach (var entry in section.Value)
-                AddRows(result, entry);
-        }
-
-        result.Add(Header("PEAKXR_SECTION_COMPAT", "Compatibility"));
-        AppendCompat(result);
-        return OnePage(result);
-    }
-
-    /// <summary>Fills the VR tab again when it is on show, so starting or stopping VR with it open swaps the headset
-    /// grid and the flat paged column (ui.world calls this once the menu is placed in, or put back from, the world).</summary>
-    public static void RelayIfShown()
+    /// <summary>The settings menu showing the VR tab, or null when the tab is not on show in an open menu.</summary>
+    private static SharedSettingsMenu MenuShowingTab()
     {
         var menu = Guide.GuideRows.Menu;
         if (menu == null || !menu.isActiveAndEnabled)
-            return;
+            return null;
         var tabs = UISettingsFeature.TabsRef(menu);
-        if (tabs != null && tabs.selectedButton != null && tabs.selectedButton.category == Category)
+        return
+            tabs != null && tabs.selectedButton != null && tabs.selectedButton.category == Category
+            ? menu
+            : null;
+    }
+
+    /// <summary>Fills the VR tab again when it is on show, so starting or stopping VR with it open lays it out for
+    /// the headset or the monitor (ui.world calls this once the menu is placed in, or put back from, the world).</summary>
+    public static void RelayIfShown()
+    {
+        var menu = MenuShowingTab();
+        if (menu != null)
             menu.ShowSettings(Category);
     }
 
-    /// <summary>Rail key of the VR Guide page.</summary>
-    public const string GuideGroup = "PEAKXR_GROUP_GUIDE";
-
-    /// <summary>Rail key of the compatibility report page.</summary>
-    public const string CompatGroup = "PEAKXR_GROUP_COMPAT";
-
-    /// <summary>The rail entry on show in VR; kept for the session, so the menu reopens where you left it.</summary>
-    public static string Group;
+    /// <summary>The setup page is the page on show in an open menu's VR tab.</summary>
+    internal static bool SetupOnShow =>
+        string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal)
+        && MenuShowingTab() != null;
 
     /// <summary>
-    /// The VR layout's rail entries: the VR Guide, one per config group (the section up to its first dot, so
-    /// <c>UI.HUD</c> joins <c>UI</c>, and a feature's new section joins or adds an entry by itself), then the
-    /// compatibility report. Inside a group with several sections each section starts with its own header.
+    /// The setup page was left (DONE, the game's Back, another tab, the menu closing): its choices applied as they
+    /// were made, so it counts as done. Sets <c>Guide.SetupDone</c> (the file saves itself, SaveOnConfigSet) and moves
+    /// <see cref="Nav"/> off the page; never touches the menu. Does nothing unless the page was really filled, so a
+    /// second call does nothing.
     /// </summary>
-    public static List<VRGroup> BuildGroups()
+    internal static void MarkSetupDone()
     {
-        if (!Refilling)
-            Page = 0;
-        Refilling = false;
+        if (!SetupFilled)
+            return;
+        SetupFilled = false;
+        var done = Guide.GuideFeature.SetupDone;
+        if (done != null && !done.Value)
+            done.Value = true;
+        if (string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal))
+        {
+            if (SetupFirstRun)
+                Nav.Open(SettingCatalog.MainPage);
+            else
+                Nav.Back();
+        }
+        SetupFirstRun = false;
+        SetupSeenThisLaunch = true;
+    }
+
+    /// <summary>The DONE button: marks the setup done, then leaves it. After the first run the title's settings page
+    /// goes back to the title's main page through its own Back button (A/MainMenuSettingsPage.cs:10,17-20); otherwise
+    /// the tab shows the Help page.</summary>
+    internal static void FinishSetup()
+    {
+        bool firstRun = SetupFirstRun;
+        MarkSetupDone();
+        var menu = Guide.GuideRows.Menu;
+        var page =
+            firstRun && menu != null ? menu.GetComponentInParent<MainMenuSettingsPage>(true) : null;
+        if (page != null && page.backButton != null)
+            page.backButton.onClick.Invoke();
+        else
+            Guide.GuideRows.Rebuild();
+    }
+
+    /// <summary>The rows of the view on show: the comfort-first practice view, else the current page. A page with no
+    /// rows in this launch (the guide's page while the guide is not shown) gives way to the main page.</summary>
+    public static List<Setting> ShownRows()
+    {
+        if (Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown)
+            return Guide.GuideRows.Comfort(RowFor);
+        var groups = BuildGroups(Nav.AdvancedOpen);
+        var group = groups.Find(g => string.Equals(g.Key, Nav.Current, StringComparison.Ordinal));
+        if (group == null)
+        {
+            Nav.Open(SettingCatalog.MainPage);
+            group = groups.Find(g =>
+                string.Equals(g.Key, SettingCatalog.MainPage, StringComparison.Ordinal)
+            );
+        }
+        return group != null ? group.Rows : new List<Setting>();
+    }
+
+    /// <summary>The fixed first row of the view on show, or null for none (the main page). Built anew on each call:
+    /// the comfort-first view starts the practice from it, every other page goes up one level.</summary>
+    public static Guide.GuideRow NavRow()
+    {
+        if (Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown)
+            return new Guide.GuideRow(
+                Guide.GuideAction.Begin,
+                GuideTopic.Count,
+                Loc.Set("PEAKXR_NAV_PRACTICE", "VR practice"),
+                "Start"
+            );
+        if (string.Equals(Nav.Current, SettingCatalog.MainPage, StringComparison.Ordinal))
+            return null;
+        // A forward action keeps the green button; only the button finishes, not the whole row.
+        if (string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal))
+            return new Guide.GuideRow(
+                Guide.GuideAction.Run,
+                GuideTopic.Count,
+                Loc.Set("PEAKXR_NAV_SETUP", "VR setup"),
+                "Done"
+            )
+            {
+                Run = (_, _) => FinishSetup(),
+            };
+        return new Guide.GuideRow(
+            Guide.GuideAction.Back,
+            GuideTopic.Count,
+            Loc.Set("PEAKXR_NAV_" + Nav.Current, Nav.Title),
+            "Back"
+        )
+        {
+            WholeRow = true,
+        };
+    }
+
+    /// <summary>After every fill of the VR tab: notes that the setup page's rows were spawned. Once per launch, when
+    /// every feature has installed, logs the settings the catalog does not know (they show under Advanced of a page
+    /// picked by their section).</summary>
+    public static void Filled()
+    {
+        if (
+            string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal)
+            && !(Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown)
+        )
+            SetupFilled = true;
+        if (!catalogLogged)
+        {
+            catalogLogged = true;
+            var unknown = new List<string>();
+            foreach (var pair in Plugin.Settings)
+                if (
+                    !IsHidden(pair.Value)
+                    && !SettingCatalog.Of(pair.Key.Section, pair.Key.Key).IsKnown
+                )
+                    unknown.Add(pair.Key.Section + "." + pair.Key.Key);
+            if (unknown.Count > 0)
+                Plugin.Log.LogInfo(
+                    "[ui.settings] not in the catalog (shown under Advanced): "
+                        + string.Join(", ", unknown)
+                );
+        }
+    }
+
+    /// <summary>
+    /// One group per catalog page that has rows in this launch, in catalog order. A leaf lists its Main rows, then the
+    /// Advanced expander and, when <paramref name="advanced"/>, its Advanced rows; a category lists a row per child
+    /// page that has rows. <paramref name="advanced"/> true (the self-tests) includes Advanced rows whatever the
+    /// expander shows; the layout passes <see cref="SettingsNav.AdvancedOpen"/>.
+    /// </summary>
+    public static List<VRGroup> BuildGroups(bool advanced = true)
+    {
         Loc.Set(TabKey, "VR");
-        var groups = new List<VRGroup>();
-        if (Guide.GuideRows.Shown)
+        var main = new Dictionary<string, List<ConfigEntryBase>>(StringComparer.Ordinal);
+        var more = new Dictionary<string, List<ConfigEntryBase>>(StringComparer.Ordinal);
+        foreach (var placement in SettingCatalog.Rows)
         {
-            var guide = new VRGroup(GuideGroup, "VR Guide");
-            Guide.GuideRows.AppendAll(guide.Rows);
-            groups.Add(guide);
+            var def = new ConfigDefinition(placement.Section, placement.Key);
+            if (
+                Plugin.Settings.ContainsKey(def)
+                && Plugin.Settings[def] is { } entry
+                && !IsHidden(entry)
+            )
+                Place(placement.Tier == SettingTier.Main ? main : more, placement.Page, entry);
+        }
+        // Bind order for what the catalog does not know: a new feature's settings still reach the player.
+        foreach (var pair in Plugin.Settings)
+            if (!IsHidden(pair.Value))
+            {
+                var placement = SettingCatalog.Of(pair.Key.Section, pair.Key.Key);
+                if (!placement.IsKnown)
+                    Place(more, placement.Page, pair.Value);
+            }
+
+        var byPage = new Dictionary<string, VRGroup>(StringComparer.Ordinal);
+        var pages = SettingCatalog.Pages;
+        // Children before parents, so a category lists only the pages that have rows.
+        for (int i = pages.Count - 1; i >= 0; i--)
+        {
+            var page = pages[i];
+            var group = new VRGroup(page.Id, page.Title);
+            var children = SettingCatalog.Children(page.Id);
+            if (children.Count > 0)
+                foreach (var child in children)
+                {
+                    if (!byPage.TryGetValue(child.Id, out var shown))
+                        continue;
+                    group.Rows.Add(PageRow(child, shown.Title));
+                }
+            else if (page.Id == SettingCatalog.GuidePage)
+            {
+                if (Guide.GuideRows.Shown)
+                    Guide.GuideRows.AppendAll(group.Rows);
+            }
+            else if (page.Id == SettingCatalog.SetupPage)
+            {
+                if (Guide.GuideRows.Shown)
+                    AppendSetup(group.Rows);
+            }
+            else if (page.Id == SettingCatalog.CompatPage)
+            {
+                int failed = AppendCompat(group.Rows);
+                if (failed > 0)
+                    group.Title = $"Compat: {failed} failed";
+            }
+            else
+            {
+                if (main.TryGetValue(page.Id, out var list))
+                    foreach (var entry in list)
+                        AddRows(group.Rows, entry);
+                if (more.TryGetValue(page.Id, out var extra))
+                {
+                    group.Rows.Add(AdvancedRow(page.Id));
+                    if (advanced)
+                        foreach (var entry in extra)
+                            AddRows(group.Rows, entry);
+                }
+            }
+            if (group.Rows.Count > 0)
+                byPage[page.Id] = group;
         }
 
-        var byGroup = new Dictionary<string, VRGroup>(StringComparer.Ordinal);
-        var sectionCount = new Dictionary<VRGroup, int>();
-        var sections = Sections();
-        foreach (var section in sections)
-        {
-            var name = SettingsGrid.GroupOf(section.Key);
-            if (!byGroup.TryGetValue(name, out var group))
-            {
-                byGroup[name] = group = new VRGroup(
-                    "PEAKXR_GROUP_" + name,
-                    SettingsRows.Prettify(name)
-                );
+        var groups = new List<VRGroup>(byPage.Count);
+        foreach (var page in pages)
+            if (byPage.TryGetValue(page.Id, out var group))
                 groups.Add(group);
-                sectionCount[group] = 0;
-            }
-            sectionCount[group]++;
-        }
-        foreach (var section in sections)
-        {
-            var group = byGroup[SettingsGrid.GroupOf(section.Key)];
-            if (sectionCount[group] > 1)
-            {
-                var sub = SettingsGrid.SubsectionOf(section.Key);
-                group.Rows.Add(
-                    Header(
-                        "PEAKXR_SUBSECTION_" + section.Key,
-                        sub.Length == 0 ? group.Title : SettingsRows.Prettify(sub.Replace('.', ' '))
-                    )
-                );
-            }
-            foreach (var entry in section.Value)
-                AddRows(group.Rows, entry);
-        }
-        groups.RemoveAll(g => !HasSetting(g.Rows));
-
-        var compat = new VRGroup(CompatGroup, "Compatibility");
-        int failed = AppendCompat(compat.Rows);
-        if (failed > 0)
-            compat.Title = $"Compat: {failed} failed";
-        groups.Add(compat);
         return groups;
     }
 
-    private static bool HasSetting(List<Setting> rows)
+    /// <summary>The first-run page: the catalog's setup keys through the usual rows. Foveated rendering only where it
+    /// is offered (it shows on Vulkan before XR_FB_foveation is known), the graphics rows only with render.fixes.</summary>
+    private static void AppendSetup(List<Setting> list)
     {
-        foreach (var row in rows)
-            if (row is not InfoRow { IsHeader: true })
-                return true;
-        return false;
+        bool render = FeatureManager.IsActive<RenderFixesFeature>();
+        foreach (var (section, key) in SettingCatalog.SetupKeys)
+        {
+            if (
+                section == "Render"
+                && (!render || (key == "Foveation" && !RenderFixesFeature.FoveationOffered))
+            )
+                continue;
+            var def = new ConfigDefinition(section, key);
+            if (
+                Plugin.Settings.ContainsKey(def)
+                && Plugin.Settings[def] is { } entry
+                && !IsHidden(entry)
+            )
+                AddRows(list, entry);
+        }
+    }
+
+    private static void Place(
+        Dictionary<string, List<ConfigEntryBase>> into,
+        string page,
+        ConfigEntryBase entry
+    )
+    {
+        if (!into.TryGetValue(page, out var list))
+            into[page] = list = new List<ConfigEntryBase>();
+        list.Add(entry);
+    }
+
+    /// <summary>A row that opens <paramref name="page"/>; a click anywhere on it does, and resting on it shows the
+    /// page's hint in the description strip.</summary>
+    private static Guide.GuideRow PageRow(SettingPage page, string title)
+    {
+        var id = page.Id;
+        return new Guide.GuideRow(
+            Guide.GuideAction.Run,
+            GuideTopic.Count,
+            Loc.Set("PEAKXR_ROW_" + id, title),
+            "Open"
+        )
+        {
+            WholeRow = true,
+            Hint = page.Hint,
+            Run = (_, _) =>
+            {
+                Nav.Open(id);
+                Guide.GuideRows.Rebuild();
+            },
+        };
+    }
+
+    /// <summary>The expander of <paramref name="page"/>'s Advanced rows.</summary>
+    private static Guide.GuideRow AdvancedRow(string page)
+    {
+        bool open = Nav.AdvancedOpen && string.Equals(Nav.Current, page, StringComparison.Ordinal);
+        return new Guide.GuideRow(
+            Guide.GuideAction.Run,
+            GuideTopic.Count,
+            Loc.Set("PEAKXR_ADVANCED", "Advanced"),
+            open ? "Hide" : "Show"
+        )
+        {
+            WholeRow = true,
+            Run = (_, _) =>
+            {
+                Nav.ToggleAdvanced();
+                Guide.GuideRows.Rebuild();
+            },
+        };
     }
 
     /// <summary>The runtime, then every feature with failed ones first; returns how many failed.</summary>
@@ -277,64 +490,6 @@ internal static class VRTab
         return failed;
     }
 
-    /// <summary>Rows per page of the single column (a forced start that is not rendering, or <see cref="VRTabGrid"/> could not lay the tab out):
-    /// the settings window has no scroll view (SettingsPageShared/Content/Parent is a bare VerticalLayoutGroup), and on a world panel the rows past the screen's bottom edge hang below
-    /// it into the scene instead of being cut off. Measured from the window when it fills.</summary>
-    public static int PageRows = 7;
-
-    /// <summary>The VR tab page on show; kept while the tab is refilled (<see cref="Refilling"/>), clamped when the
-    /// list shrinks, and back to the first page whenever the tab is opened.</summary>
-    public static int Page;
-
-    /// <summary>Set by a refill of the open tab (page buttons, demo switch), so the page is kept.</summary>
-    public static bool Refilling;
-
-    /// <summary>The current page, its section header repeated when it starts mid-section, then the page buttons.</summary>
-    private static List<Setting> OnePage(List<Setting> all)
-    {
-        if (SettingsRows.PageCount(all.Count, PageRows) == 1)
-            return all;
-        // Listed demos repeat their Expand row on pages that do not hold it: one row more than FallbackRows reserves.
-        int perPage = Guide.GuideRows.Expanded ? PageRows - 1 : PageRows;
-        int pages = SettingsRows.PageCount(all.Count, perPage);
-        Page = SettingsRows.ClampPage(Page, all.Count, perPage);
-        SettingsRows.PageSlice(all.Count, perPage, Page, out int start, out int count);
-        var page = new List<Setting>(count + 4);
-        if (all[start] is not InfoRow { IsHeader: true })
-            for (int i = start - 1; i >= 0; i--)
-                if (all[i] is InfoRow { IsHeader: true } header)
-                {
-                    page.Add(header);
-                    break;
-                }
-        page.AddRange(all.GetRange(start, count));
-        // The demo switch stays in reach on every page while the demos are listed, so they can be folded anywhere.
-        if (Guide.GuideRows.Expanded)
-            for (int i = 0; i < all.Count; i++)
-                if (
-                    all[i] is Guide.GuideRow { Action: Guide.GuideAction.Expand } expand
-                    && (i < start || i >= start + count)
-                )
-                    page.Add(expand);
-        // The page count rides on the last button row, so every page says where it is.
-        bool last = Page == pages - 1;
-        var where = Loc.Set("PEAKXR_PAGE_OF", $"Page {Page + 1} of {pages}");
-        if (Page > 0)
-            page.Add(
-                new Guide.GuideRow(
-                    Guide.GuideAction.PagePrevious,
-                    GuideTopic.Count,
-                    last ? where : Loc.Set("PEAKXR_PAGE_PREVIOUS", "Previous page"),
-                    "Back"
-                )
-            );
-        if (!last)
-            page.Add(
-                new Guide.GuideRow(Guide.GuideAction.PageNext, GuideTopic.Count, where, "Next")
-            );
-        return page;
-    }
-
     /// <summary>Requested runtime, whether it is rendering, the XR device name when there is one, and why the preloader
     /// started it (detected or forced, #260).</summary>
     private static string RuntimeText()
@@ -351,10 +506,7 @@ internal static class VRTab
             : $"{requested} ({device}), {state}";
     }
 
-    private static InfoRow Header(string key, string title) =>
-        new(Loc.Set(key, title.ToUpperInvariant()), null, Color.white, true);
-
-    private static bool IsHidden(ConfigEntryBase entry)
+    internal static bool IsHidden(ConfigEntryBase entry)
     {
         var tags = entry.Description?.Tags;
         if (tags == null)
@@ -363,6 +515,30 @@ internal static class VRTab
             if (tag is string s && string.Equals(s, HiddenTag, StringComparison.OrdinalIgnoreCase))
                 return true;
         return false;
+    }
+
+    /// <summary>Shows <paramref name="entry"/>'s row read-only at <paramref name="heldValue"/> while
+    /// <paramref name="caption"/> returns text, the caption replacing that choice's label (the MSAA row while
+    /// foveation holds it at 1). The setting itself is never written.</summary>
+    public static void LockWhen(ConfigEntryBase entry, object heldValue, Func<string> caption) =>
+        holds[entry] = (heldValue, caption);
+
+    /// <summary>Redraws in place every held row on show whose hold changed; a row not on show is drawn at its next
+    /// spawn. One comparison per hold per setting change, nothing per frame.</summary>
+    private static void ShowHolds()
+    {
+        foreach (var pair in holds)
+        {
+            if (
+                !rows.TryGetValue(pair.Key, out var row)
+                || row is not ChoiceRow choice
+                || choice.Held == choice.ShownHeld
+            )
+                continue;
+            var cell = SettingPreviews.CellOf(pair.Key);
+            if (cell != null)
+                choice.ShowHold(cell);
+        }
     }
 
     internal static Setting RowFor(ConfigEntryBase entry)
@@ -378,48 +554,76 @@ internal static class VRTab
             : null;
         var hasRange = generic == typeof(AcceptableValueRange<>);
         var hasList = generic == typeof(AcceptableValueList<>);
+        var placement = SettingCatalog.Of(entry.Definition.Section, entry.Definition.Key);
         var nameKey = Loc.Set(
             $"PEAKXR_CFG_{entry.Definition.Section}_{entry.Definition.Key}",
-            SettingsRows.Prettify(entry.Definition.Key)
+            placement.Label ?? SettingsRows.Prettify(entry.Definition.Key)
         );
 
-        Setting row = SettingsRows.Classify(
-            type,
-            hasRange,
-            hasList,
-            TomlTypeConverter.CanConvert(type)
-        ) switch
-        {
-            RowKind.Toggle => new ChoiceRow(
-                entry,
-                nameKey,
-                new object[] { false, true },
-                new List<string> { OnOff("OFF", "Off"), OnOff("ON", "On") }
-            ),
-            RowKind.Choice when hasList => ListRow(
-                entry,
-                nameKey,
-                acceptableType.GetProperty("AcceptableValues")?.GetValue(acceptable) as Array
-            ),
-            RowKind.Choice => EnumRow(entry, nameKey),
-            RowKind.Slider => new SliderRow(
-                entry,
-                nameKey,
-                Convert.ToSingle(
-                    acceptableType.GetProperty("MinValue")?.GetValue(acceptable),
-                    CultureInfo.InvariantCulture
+        Setting row = placement.Steps is { } steps
+            ? StepRow(entry, nameKey, steps)
+            : SettingsRows.Classify(
+                type,
+                hasRange,
+                hasList,
+                TomlTypeConverter.CanConvert(type)
+            ) switch
+            {
+                RowKind.Toggle => new ChoiceRow(
+                    entry,
+                    nameKey,
+                    new object[] { false, true },
+                    new List<string> { OnOff("OFF", "Off"), OnOff("ON", "On") }
                 ),
-                Convert.ToSingle(
-                    acceptableType.GetProperty("MaxValue")?.GetValue(acceptable),
-                    CultureInfo.InvariantCulture
-                )
-            ),
-            RowKind.Text => new TextRow(entry, nameKey),
-            _ => null,
-        };
+                RowKind.Choice when hasList => ListRow(
+                    entry,
+                    nameKey,
+                    acceptableType.GetProperty("AcceptableValues")?.GetValue(acceptable) as Array
+                ),
+                RowKind.Choice => EnumRow(entry, nameKey),
+                RowKind.Slider => new SliderRow(
+                    entry,
+                    nameKey,
+                    Convert.ToSingle(
+                        acceptableType.GetProperty("MinValue")?.GetValue(acceptable),
+                        CultureInfo.InvariantCulture
+                    ),
+                    Convert.ToSingle(
+                        acceptableType.GetProperty("MaxValue")?.GetValue(acceptable),
+                        CultureInfo.InvariantCulture
+                    )
+                ),
+                RowKind.Text => new TextRow(entry, nameKey),
+                _ => null,
+            };
         if (row != null)
             rows[entry] = row;
+        // The entry's one cached row, so the hold is the same on every page it shows on.
+        if (row is ChoiceRow choice && holds.TryGetValue(entry, out var hold))
+            choice.HoldAt(hold.Value, hold.Caption);
         return row;
+    }
+
+    /// <summary>The catalog's named choices, each value in the entry's own type: the row writes it straight into
+    /// <see cref="ConfigEntryBase.BoxedValue"/>, which takes no other.</summary>
+    private static Setting StepRow(
+        ConfigEntryBase entry,
+        string nameKey,
+        IReadOnlyList<SettingStep> steps
+    )
+    {
+        var values = new object[steps.Count];
+        var labels = new List<string>(steps.Count);
+        for (int i = 0; i < steps.Count; i++)
+        {
+            values[i] = Convert.ChangeType(
+                steps[i].Value,
+                entry.SettingType,
+                CultureInfo.InvariantCulture
+            );
+            labels.Add(steps[i].Label);
+        }
+        return new ChoiceRow(entry, nameKey, values, labels, steps);
     }
 
     private static Setting EnumRow(ConfigEntryBase entry, string nameKey)
@@ -454,7 +658,7 @@ internal static class VRTab
         LocalizedText.mainTable.ContainsKey(id) ? LocalizedText.GetText(id) : fallback;
 }
 
-/// <summary>One rail entry of the VR layout and its rows (section headers included).</summary>
+/// <summary>One page of the VR tab and its rows.</summary>
 internal sealed class VRGroup
 {
     public readonly string Key;

@@ -3,113 +3,134 @@ using System.Collections.Generic;
 using Peak.UI.SettingsMenu;
 using PeakXR.Core;
 using PeakXR.UI.Common;
+using PeakXR.VR;
 using TMPro;
 using UnityEngine;
-using UnityEngine.Events;
 using UnityEngine.UI;
-using Zorro.UI;
 using Object = UnityEngine.Object;
 
 namespace PeakXR.UI.Settings;
 
 /// <summary>
-/// The VR tab laid out for a headset instead of the game's 16:9 page: the chosen category's rows in one column about
-/// 30 degrees wide at the menu's distance, scrolled vertically (thumbstick or laser drag, through a plain
-/// <see cref="ScrollRect"/>), and the category rail as its own small panel beside it, turned toward the eye. Both are
-/// scaled so their smallest text meets <see cref="ReadableText.MinDegrees"/>, and each gets its own plate
-/// (<see cref="World.PanelPlate"/>). Rows are the game's own cells and chips clones of its tab button, so a game
-/// update restyles both. The game's own tabs keep the game's layout. Anything missing falls back to the single paged
-/// column. Built once per fill; nothing here runs per frame.
+/// The VR tab laid out as one page across the settings window: a fixed first row (the page's title and BACK, or the
+/// comfort-first view's START), the page's rows scrolled vertically under it (thumbstick or laser drag, through a plain
+/// <see cref="ScrollRect"/>, with a slim scrollbar when they do not fit), and a description strip under them. The page is
+/// scaled so its smallest text meets <see cref="ReadableText.MinDegrees"/> at its far corner, and sits on the menu's own
+/// canvas plate as the game's tabs do. Rows are the game's own cells, so a game update restyles them. Anything missing
+/// falls back to plain rows. Built once per fill; nothing here runs per frame.
 /// </summary>
 internal static class VRTabGrid
 {
-    /// <summary>A narrowed row gives its control at most this share of the column.</summary>
+    /// <summary>The game's dropdown and tab text, the smallest regular text on the page: the strip, the read-only
+    /// lines and button captions use at least this, so every page gets the same scale.</summary>
+    internal const float SmallTextSize = 24f;
+
+    /// <summary>A narrowed row gives its control at most this share of the row.</summary>
     private const float ControlShare = 0.5f;
 
     /// <summary>An action button's share: its caption cannot wrap or shrink (the text floor), the label beside it
     /// wraps. Half a 502 px column cut "SAVE BUG REPORT" (VR run 7); 0.65 holds about 19 capitals.</summary>
     private const float ActionShare = 0.65f;
     private const float LabelGap = 16f;
-    private const float RailGap = 24f;
-    private const float ChipPad = 20f;
-    private const float ChipGap = 6f;
-    private const float ChipFallbackHeight = 44f;
+
+    /// <summary>The description strip's height in row heights: three lines of <see cref="SmallTextSize"/>.</summary>
+    private const float StripRows = 1.2f;
+    private const float StripMargin = 16f;
+    private const float ScrollbarWidth = 12f;
+    private const float ScrollbarGap = 4f;
+
+    // The settings menu's own accent (#EFBB39: a selected dropdown, the slider handle).
+    private static readonly Color Accent = new(0.937f, 0.733f, 0.224f, 1f);
 
     private static readonly List<TMP_Text> texts = new();
-    private static readonly Vector3[] corners = new Vector3[4];
     private static readonly List<RectTransform> spawned = new();
     private static string lastFallback;
 
-    /// <summary>The last VR fill used this layout (false: the single-column fallback); for the self-test.</summary>
+    /// <summary>The last fill used this layout (false: the plain-rows fallback); for the self-test.</summary>
     public static bool Shown { get; private set; }
 
-    /// <summary>Pages of the category on show: always one, the column scrolls. Kept for the self-test.</summary>
-    public static int Pages { get; private set; }
+    /// <summary>The description strip of the page on show: null on the main page, on the fallback and after
+    /// <see cref="Clear"/>. A scene object, so readers test it with <c>!= null</c>.</summary>
+    public static TMP_Text Footer { get; private set; }
 
-    /// <summary>Removes the rail and column of the last fill; every tab switch calls it before filling.</summary>
+    /// <summary>Removes the page of the last fill; every tab switch calls it before filling.</summary>
     public static void Clear(SharedSettingsMenu menu)
     {
+        Footer = null;
+        // The row the laser was on goes without a pointer-exit event: its hint must not reach the next page's strip.
+        if (PreviewStage.Instance != null)
+            PreviewStage.Instance.Hint(null);
         var parent = menu != null ? menu.m_settingsContentParent : null;
         if (parent != null && parent.TryGetComponent<VRTabLayout>(out var layout))
             layout.Clear();
     }
 
-    /// <summary>Rows a page of the single-column fallback can hold under its header and page buttons.</summary>
-    public static int FallbackRows(SharedSettingsMenu menu)
-    {
-        var content = menu.m_settingsContentParent as RectTransform;
-        if (!Measure(menu, content, out float cellHeight, out float spacing))
-            return VRTab.PageRows;
-        return Math.Max(4, SettingsGrid.Fit(content.rect.height, cellHeight, spacing) - 3);
-    }
-
-    /// <summary>Fills the VR tab as rail and column; false (nothing spawned) when the window lacks what it needs.</summary>
+    /// <summary>Fills the VR tab as one page; false (nothing spawned) when the window lacks what it needs.</summary>
     public static bool TryShow(SharedSettingsMenu menu)
     {
         var content = menu.m_settingsContentParent as RectTransform;
-        var chip = ChipSource(UISettingsFeature.TabsRef(menu));
-        if (chip == null || !Measure(menu, content, out float cellHeight, out float spacing))
-            return Fallback("no content parent, tab button or row prefab");
+        if (!Measure(menu, content, out float cellHeight, out float spacing))
+            return Fallback("no content parent or row prefab");
         var area = content.rect;
         float mpu = Mathf.Abs(content.lossyScale.x);
         if (area.height < 2f * cellHeight || mpu < 1e-6f)
             return Fallback($"window {area.width:0}x{area.height:0} for {cellHeight:0} px rows");
-        // Angles are judged where the menu stands now; a wall that pulls it closer shrinks it to the same angles.
-        var head = VR.VRRig.Instance != null ? VR.VRRig.Instance.Head : null;
-        float distance =
-            head != null
-                ? Vector3.Distance(head.position, content.TransformPoint(area.center))
-                : World.UIWorldFeature.Settings.MenuDistanceWorld;
+        // A forced start that is not rendering shows the page at scale 1 on the monitor: no head, and ui.world's
+        // settings may not exist.
+        bool vr = VRSession.Active;
+        float distance = 0f;
+        if (vr)
+        {
+            // Angles are judged where the menu stands now; a wall that pulls it closer shrinks it to the same angles.
+            var head = VR.VRRig.Instance != null ? VR.VRRig.Instance.Head : null;
+            distance =
+                head != null
+                    ? Vector3.Distance(head.position, content.TransformPoint(area.center))
+                    : World.UIWorldFeature.Settings?.MenuDistanceWorld ?? 1.6f;
+        }
 
-        var groups = VRTab.BuildGroups();
-        int selected = groups.FindIndex(g =>
-            string.Equals(g.Key, VRTab.Group, StringComparison.Ordinal)
-        );
-        if (selected < 0)
-            selected = 0;
-        var group = groups[selected];
-        VRTab.Group = group.Key;
-        VRTab.Page = 0;
+        var pageRows = VRTab.ShownRows();
+        // After ShownRows: it may have moved the page on show to the main page.
+#pragma warning disable CA2000 // the spawned cell holds the row, as it holds every other generated row
+        var navRow = VRTab.NavRow();
+#pragma warning restore CA2000
+        bool comfort = Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown;
+        string title = comfort ? "comfort first" : VRTab.Nav.Title;
 
         var layout = content.GetComponent<VRTabLayout>();
         if (layout == null)
             layout = content.gameObject.AddComponent<VRTabLayout>();
         var cells = UISettingsFeature.CellsRef(menu);
         int before = cells.Count;
-        float columnScale,
-            railScale,
-            rowWidth;
+        float scale = 1f,
+            rowWidth,
+            viewHeight,
+            rowsHeight;
         try
         {
-            // The column: its plate, then a masked viewport that scrolls the rows.
-            var column = NewRoot("PeakXR_VRColumn", content);
-            layout.Grid = column.gameObject;
-            var rows = Scroller(column, "PeakXR_VRRows");
+            var page = NewRect("PeakXR_VRPage", content);
+            page.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            layout.Grid = page.gameObject;
 
             bool first = true;
             float minFont = float.MaxValue;
+            TMP_Text labelFont = null;
+            RectTransform nav = null;
+            if (navRow != null)
+            {
+                var cell = ShowSettingsPatch.Spawn(menu, navRow, ref first);
+                if (cell != null)
+                {
+                    nav = (RectTransform)cell.transform;
+                    nav.SetParent(page, false);
+                    MinFont(cell, ref minFont);
+                    labelFont = cell.m_text;
+                }
+            }
+            var scroll = Scroller(page, out var viewport, out var rows);
+            layout.Scroll = scroll;
             spawned.Clear();
-            foreach (var row in group.Rows)
+            foreach (var row in pageRows)
             {
                 var cell = ShowSettingsPatch.Spawn(menu, row, ref first);
                 if (cell == null)
@@ -117,114 +138,66 @@ internal static class VRTabGrid
                 var rt = (RectTransform)cell.transform;
                 rt.SetParent(rows, false);
                 spawned.Add(rt);
-                cell.GetComponentsInChildren(false, texts);
-                foreach (var t in texts)
-                    if (t.fontSize > 1f)
-                        minFont = Mathf.Min(minFont, t.fontSize);
-                texts.Clear();
+                MinFont(cell, ref minFont);
+                if (labelFont == null)
+                    labelFont = cell.m_text;
             }
-            if (minFont == float.MaxValue)
-                minFont = cellHeight * 0.5f;
+            // Never measured above the smallest regular text, so a page of headers and buttons (the main page) gets
+            // the same scale as a page of dropdowns.
+            minFont = Mathf.Min(minFont, SmallTextSize);
 
-            // Both panels are scaled for their farthest corner from the eye, so the floor holds at every edge.
-            float chipWidth = 0f;
-            foreach (var g in groups)
-                chipWidth = Mathf.Max(
-                    chipWidth,
-                    chip.text.GetPreferredValues(g.Title.ToUpperInvariant()).x + 2f * ChipPad
+            if (vr)
+            {
+                // UI.TextScale on top of the floor: the page keeps the window's width, so its rows narrow and wrap.
+                float userScale = ReadableText.Scale(
+                    World.UIWorldFeature.Settings?.TextScale.Value ?? 1f
                 );
-            // UI.TextScale on top of the floor: the column keeps its width, so its rows narrow and wrap instead.
-            float userScale = ReadableText.Scale(
-                World.UIWorldFeature.Settings?.TextScale.Value ?? 1f
-            );
-            float columnMeters = VRTabColumn.Width(VRTabColumn.ColumnDegrees, distance, mpu) * mpu;
-            float railMeters =
-                chipWidth
-                * mpu
-                * VRTabColumn.TextScale(chip.text.fontSize, distance, mpu)
-                * userScale;
-            float far = VRTabColumn.FarDistance(
-                distance,
-                columnMeters + railMeters,
-                area.height * mpu
-            );
-            columnScale = VRTabColumn.TextScale(minFont, far, mpu) * userScale;
-            railScale = VRTabColumn.TextScale(chip.text.fontSize, far, mpu) * userScale;
-            rowWidth = columnMeters / mpu / columnScale;
+                float far = VRTabColumn.FarDistance(distance, area.width * mpu, area.height * mpu);
+                scale = VRTabColumn.TextScale(minFont, far, mpu) * userScale;
+            }
+            float width = area.width / scale;
+            float height = area.height / scale;
+            Place(page, area, area.xMin, area.yMax, width, height);
+            page.localScale = new Vector3(scale, scale, scale);
+
             float pitch = cellHeight + spacing;
+            float top = 0f;
+            if (nav != null)
+            {
+                SetRow(nav, width, cellHeight, 0f);
+                Narrow(nav.GetComponent<SettingsUICell>(), width);
+                top = pitch;
+            }
+            bool strip = navRow != null;
+            float stripHeight = StripRows * cellHeight;
+            float available = height - top - (strip ? stripHeight + spacing : 0f);
+            rowsHeight = Mathf.Max(0f, spawned.Count * pitch - spacing);
+            bool overflow = rowsHeight > available + 0.5f;
+            // Sized after the rows' height is known, so the scrollbar never covers a dropdown or a slider.
+            rowWidth = overflow ? width - ScrollbarWidth - ScrollbarGap : width;
             for (int i = 0; i < spawned.Count; i++)
             {
-                var rt = spawned[i];
-                rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
-                rt.pivot = new Vector2(0f, 1f);
-                rt.sizeDelta = new Vector2(rowWidth, cellHeight);
-                rt.anchoredPosition = new Vector2(0f, -i * pitch);
-                Narrow(rt.GetComponent<SettingsUICell>(), rowWidth);
+                SetRow(spawned[i], rowWidth, cellHeight, -i * pitch);
+                Narrow(spawned[i].GetComponent<SettingsUICell>(), rowWidth);
             }
-            float rowsHeight = Mathf.Max(0f, spawned.Count * pitch - spacing);
-            rows.sizeDelta = new Vector2(0f, rowsHeight);
             spawned.Clear();
+            viewHeight = Mathf.Max(0f, Mathf.Min(available, rowsHeight));
+            SetRect(viewport, 0f, -top, rowWidth, viewHeight);
+            rows.sizeDelta = new Vector2(0f, rowsHeight);
+            if (overflow)
+                AddScrollbar(page, scroll, width - ScrollbarWidth, -top, viewHeight);
 
-            // Side by side about the window's centre (the row area sits off it, right of the game's own margin).
-            var window = (RectTransform)menu.transform;
-            window.GetWorldCorners(corners);
-            float centre = content.InverseTransformPoint((corners[0] + corners[2]) * 0.5f).x;
-            var chipRect = ((RectTransform)chip.transform).rect;
-            float chipHeight = chipRect.height > 1f ? chipRect.height : ChipFallbackHeight;
-            float railWidth = chipWidth * railScale;
-            float left = centre - (railWidth + RailGap + rowWidth * columnScale) * 0.5f;
-            // As tall as the window allows, or as the rows when they are fewer: the plate hugs what is there.
-            Place(
-                column,
-                area,
-                left + railWidth + RailGap,
-                area.yMax,
-                rowWidth,
-                Mathf.Min(area.height / columnScale, rowsHeight)
-            );
-            column.localScale = new Vector3(columnScale, columnScale, columnScale);
-            World.PanelPlate.Add(column, columnScale);
+            if (strip)
+                Footer = Strip(page, labelFont, -(top + viewHeight + spacing), width, stripHeight);
 
-            // The rail scrolls too, in a view no taller than the window, opened on the chosen category.
-            var rail = NewRoot("PeakXR_VRRail", content);
-            layout.Rail = rail.gameObject;
-            float chipPitch = chipHeight + ChipGap;
-            float chipsHeight = groups.Count * chipPitch - ChipGap;
-            float railView = Mathf.Min(area.height / railScale, chipsHeight);
-            rail.anchorMin = rail.anchorMax = new Vector2(0f, 1f);
-            rail.pivot = Vector2.one;
-            rail.sizeDelta = new Vector2(chipWidth, railView);
-            rail.anchoredPosition = new Vector2(left + railWidth - area.xMin, 0f);
-            rail.localScale = new Vector3(railScale, railScale, railScale);
-            rail.localRotation = Quaternion.Euler(0f, VRTabColumn.RailYaw(left: true), 0f);
-            World.PanelPlate.Add(rail, railScale);
-            var chips = Scroller(rail, "PeakXR_VRChips");
-            chips.sizeDelta = new Vector2(0f, chipsHeight);
-            chips.anchoredPosition = new Vector2(
+            // A refill of the same page (the expander, VR starting) keeps its place; a new page starts at its top
+            // (SettingsNav resets the offset). Saved as the rows move, never at clear time: that runs after Nav.Open.
+            rows.anchoredPosition = new Vector2(
                 0f,
-                VRTabColumn.ClampScroll(
-                    selected * chipPitch - (railView - chipHeight) * 0.5f,
-                    chipsHeight,
-                    railView
-                )
+                comfort ? 0f : VRTabColumn.ClampScroll(VRTab.Nav.Scroll, rowsHeight, viewHeight)
             );
-            for (int i = 0; i < groups.Count; i++)
-            {
-                var key = groups[i].Key;
-                var rt = (RectTransform)
-                    Chip(
-                        chip,
-                        chips,
-                        key,
-                        groups[i].Title,
-                        i == selected,
-                        () => Select(menu, key)
-                    ).transform;
-                rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
-                rt.pivot = new Vector2(0f, 1f);
-                rt.sizeDelta = new Vector2(chipWidth, chipHeight);
-                rt.anchoredPosition = new Vector2(0f, -i * chipPitch);
-            }
+            if (!comfort)
+                scroll.onValueChanged.AddListener(_ => VRTab.Nav.Scroll = rows.anchoredPosition.y);
         }
         catch (Exception e)
         {
@@ -236,35 +209,60 @@ internal static class VRTabGrid
                 cells.RemoveAt(i);
             }
             layout.Clear();
+            Footer = null;
             return Fallback($"layout failed: {e.GetBaseException().Message}");
         }
 
         lastFallback = null;
         Shown = true;
-        Pages = 1;
+        if (PreviewStage.Instance != null)
+            PreviewStage.Instance.FillFooter();
         World.WorldCanvases.MarkOnTop(content);
         Plugin.Log.LogInfo(
-            $"[ui.settings] VR tab: '{group.Title}', {group.Rows.Count} rows in a {VRTabColumn.ColumnDegrees:0} deg "
-                + $"column ({rowWidth:0} px at x{columnScale:0.00}), rail of {groups.Count} at x{railScale:0.00} "
-                + $"turned {VRTabColumn.RailDegrees:0} deg, {distance:0.00} m away"
+            $"[ui.settings] VR tab: '{title}', {pageRows.Count} rows, {viewHeight / (cellHeight + spacing):0.0} "
+                + $"on show, {rowWidth:0} px wide at x{scale:0.00}, {distance:0.00} m away"
         );
         return true;
     }
 
-    /// <summary>A masked viewport filling <paramref name="panel"/> that scrolls vertically (stick or laser drag), and
-    /// the content to fill, anchored to its top.</summary>
-    private static RectTransform Scroller(RectTransform panel, string name)
+    private static void MinFont(SettingsUICell cell, ref float minFont)
     {
-        var viewport = NewRect(name + "View", panel);
-        UIBuild.Stretch(viewport);
+        cell.GetComponentsInChildren(false, texts);
+        foreach (var t in texts)
+            if (t.fontSize > 1f)
+                minFont = Mathf.Min(minFont, t.fontSize);
+        texts.Clear();
+    }
+
+    /// <summary>A row anchored to its parent's top-left, <paramref name="y"/> down from it.</summary>
+    private static void SetRow(RectTransform rt, float width, float height, float y) =>
+        SetRect(rt, 0f, y, width, height);
+
+    private static void SetRect(RectTransform rt, float x, float y, float width, float height)
+    {
+        rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+        rt.pivot = new Vector2(0f, 1f);
+        rt.sizeDelta = new Vector2(width, height);
+        rt.anchoredPosition = new Vector2(x, y);
+    }
+
+    /// <summary>A masked viewport on <paramref name="page"/> that scrolls vertically (stick or laser drag), and the
+    /// rows' parent, anchored to its top; the caller sizes both.</summary>
+    private static ScrollRect Scroller(
+        RectTransform page,
+        out RectTransform viewport,
+        out RectTransform content
+    )
+    {
+        viewport = NewRect("PeakXR_VRRowsView", page);
         // Invisible, but it takes the laser between items, so a drag or the stick scrolls there too.
         var hit = viewport.gameObject.AddComponent<Image>();
         hit.color = new Color(0f, 0f, 0f, 0f);
-        // A column-sized quad drawn at alpha 0 would cost fill in both eyes: hit-tested by rect, drawn as nothing.
+        // A page-sized quad drawn at alpha 0 would cost fill in both eyes: hit-tested by rect, drawn as nothing.
         World.HiddenMesh.Add(hit);
         viewport.gameObject.AddComponent<World.PanelPart>();
         viewport.gameObject.AddComponent<RectMask2D>();
-        var content = NewRect(name, viewport);
+        content = NewRect("PeakXR_VRRows", viewport);
         content.anchorMin = new Vector2(0f, 1f);
         content.anchorMax = Vector2.one;
         content.pivot = new Vector2(0.5f, 1f);
@@ -275,7 +273,66 @@ internal static class VRTabGrid
         scroll.horizontal = false;
         scroll.vertical = true;
         scroll.movementType = ScrollRect.MovementType.Clamped;
-        return content;
+        return scroll;
+    }
+
+    /// <summary>A slim scrollbar beside the viewport, in the game's row box colour with the menu's accent handle;
+    /// built only when the rows are taller than the view.</summary>
+    private static void AddScrollbar(
+        RectTransform page,
+        ScrollRect scroll,
+        float x,
+        float y,
+        float height
+    )
+    {
+        var track = NewRect("PeakXR_VRScrollbar", page);
+        SetRect(track, x, y, ScrollbarWidth, height);
+        var trackImage = track.gameObject.AddComponent<Image>();
+        trackImage.color = SettingsColors.BoxColor;
+        // Ours: the backdrop rules must not hide it as a panel.
+        track.gameObject.AddComponent<World.PanelPart>();
+        var area = NewRect("Sliding Area", track);
+        UIBuild.Stretch(area);
+        var handle = NewRect("Handle", area);
+        UIBuild.Stretch(handle);
+        var handleImage = handle.gameObject.AddComponent<Image>();
+        handleImage.color = Accent;
+        handle.gameObject.AddComponent<World.PanelPart>();
+        var bar = track.gameObject.AddComponent<UnityEngine.UI.Scrollbar>();
+        bar.handleRect = handle;
+        bar.targetGraphic = handleImage;
+        bar.direction = UnityEngine.UI.Scrollbar.Direction.BottomToTop;
+        scroll.verticalScrollbar = bar;
+        scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+    }
+
+    /// <summary>The description strip: one text in the row label's font, three lines at most. Its rect spans the whole
+    /// strip (the side space is the text's margin), so the canvas plate covers the strip also while it is empty.</summary>
+    private static TMP_Text Strip(
+        RectTransform page,
+        TMP_Text font,
+        float y,
+        float width,
+        float height
+    )
+    {
+        var rt = NewRect("PeakXR_VRStrip", page);
+        SetRect(rt, 0f, y, width, height);
+        var text = rt.gameObject.AddComponent<TextMeshProUGUI>();
+        if (font != null)
+            text.font = font.font;
+        text.enableAutoSizing = false;
+        text.fontSize = SmallTextSize;
+        text.color = Color.white;
+        text.alignment = TextAlignmentOptions.TopLeft;
+        text.textWrappingMode = TextWrappingModes.Normal;
+        text.maxVisibleLines = 3;
+        text.overflowMode = TextOverflowModes.Ellipsis;
+        text.margin = new Vector4(StripMargin, 0f, StripMargin, 0f);
+        text.raycastTarget = false;
+        text.text = "";
+        return text;
     }
 
     /// <summary>Row height from the game's row prefab, and the gap its list leaves between rows.</summary>
@@ -303,19 +360,11 @@ internal static class VRTabGrid
     {
         Shown = false;
         if (!string.Equals(reason, lastFallback, StringComparison.Ordinal))
-            Plugin.Log.LogWarning($"[ui.settings] VR tab as one paged column: {reason}");
+            Plugin.Log.LogWarning(
+                $"[ui.settings] VR tab as plain rows, rows past the window cannot be reached: {reason}"
+            );
         lastFallback = reason;
         return false;
-    }
-
-    private static SettingsTABSButton ChipSource(SettingsTABS tabs)
-    {
-        if (tabs == null)
-            return null;
-        foreach (var b in tabs.buttons)
-            if (b != null && b.text != null)
-                return b;
-        return null;
     }
 
     private static RectTransform NewRect(string name, Transform parent)
@@ -323,18 +372,6 @@ internal static class VRTabGrid
         var go = new GameObject(name, typeof(RectTransform));
         var rt = (RectTransform)go.transform;
         rt.SetParent(parent, false);
-        return rt;
-    }
-
-    /// <summary>A layout-free child covering the content exactly, so its space is the content's.</summary>
-    private static RectTransform NewRoot(string name, RectTransform content)
-    {
-        var rt = NewRect(name, content);
-        rt.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.pivot = content.pivot;
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
         return rt;
     }
 
@@ -355,8 +392,8 @@ internal static class VRTabGrid
     }
 
     /// <summary>
-    /// A row narrower than the game drew it for: the control keeps at most half the column (an action button, widened
-    /// for its caption, <see cref="ActionShare"/>), the label takes the rest and wraps. Only rects anchored to one edge are touched.
+    /// A row narrower than the game drew it for: the control keeps at most half the row (an action button, as wide as
+    /// its caption, <see cref="ActionShare"/>), the label takes the rest and wraps. Only rects anchored to one edge are touched.
     /// </summary>
     private static void Narrow(SettingsUICell cell, float width)
     {
@@ -367,8 +404,9 @@ internal static class VRTabGrid
             return;
         var info = input.GetComponentInChildren<InfoCell>(true);
         float wanted = info != null ? info.ButtonWidth : 0f;
+        // A button's control is as wide as the button, so the label (a page title) keeps the rest of the row.
         float control = SettingsRows.ControlWidth(
-            input.sizeDelta.x,
+            wanted > 0f ? wanted : input.sizeDelta.x,
             wanted,
             width,
             wanted > 0f ? ActionShare : ControlShare
@@ -379,7 +417,7 @@ internal static class VRTabGrid
         SetWidth(input, control, keepLeft: false);
         SetWidth(label, room, keepLeft: true);
         text.textWrappingMode = TextWrappingModes.Normal;
-        // Never shrinks: the column's scale holds the text at the size floor; a label too long ends in an ellipsis.
+        // Never shrinks: the page's scale holds the text at the size floor; a label too long ends in an ellipsis.
         text.overflowMode = TextOverflowModes.Ellipsis;
         if (info != null)
             info.FitButton();
@@ -398,70 +436,16 @@ internal static class VRTabGrid
         rt.anchoredPosition = pos;
     }
 
-    /// <summary>
-    /// A chip: a clone of the game's tab button without its tab behaviour (it would look for a tab bar to select
-    /// in), its selected look set once, clicking <paramref name="onClick"/>.
-    /// </summary>
-    private static Button Chip(
-        SettingsTABSButton source,
-        Transform parent,
-        string key,
-        string title,
-        bool selected,
-        UnityAction onClick
-    )
+    /// <summary>Shows the page <paramref name="key"/> (a catalog page id) and fills the tab again (the self-test).</summary>
+    internal static void Select(SharedSettingsMenu menu, string key)
     {
-        var clone = Object.Instantiate(source, parent, false);
-        var go = clone.gameObject;
-        var selectedGraphic = clone.SelectedGraphic;
-        var text = clone.text;
-        foreach (var tab in go.GetComponents<TAB_Button>())
-            Object.DestroyImmediate(tab);
-        go.name = "PeakXR_Chip_" + key;
-        if (selectedGraphic != null)
-            selectedGraphic.SetActive(selected);
-        if (text != null)
-        {
-            var localized = text.GetComponent<LocalizedText>();
-            var id = Loc.Set(key, title.ToUpperInvariant());
-            if (localized != null)
-                localized.SetIndex(id);
-            else
-                text.text = title.ToUpperInvariant();
-            // The game's settings text colours: navy on the selected chip's cream, cream on the rail.
-            text.color = selected
-                ? SettingsColors.TextSelectedColor
-                : SettingsColors.TextDefaultColor;
-            // Kept at the size the rail's scale was measured for.
-            text.enableAutoSizing = false;
-            text.textWrappingMode = TextWrappingModes.NoWrap;
-        }
-        if (!go.TryGetComponent<Button>(out var button))
-            button = go.AddComponent<Button>();
-        button.onClick.RemoveAllListeners();
-        button.onClick.AddListener(onClick);
-        go.SetActive(true);
-        return button;
+        VRTab.Nav.Open(key);
+        if (menu != null && menu.isActiveAndEnabled)
+            menu.ShowSettings(VRTab.Category);
     }
 
-    /// <summary>Shows <paramref name="page"/> of rail entry <paramref name="key"/> (a chip click, or the self-test).</summary>
-    internal static void Select(SharedSettingsMenu menu, string key, int page = 0)
-    {
-        VRTab.Group = key;
-        VRTab.Page = page;
-        Refill(menu);
-    }
-
-    private static void Refill(SharedSettingsMenu menu)
-    {
-        if (menu == null || !menu.isActiveAndEnabled)
-            return;
-        VRTab.Refilling = true;
-        menu.ShowSettings(VRTab.Category);
-    }
-
-    /// <summary>Middle of the row's right edge and the direction away from the column there: previews and guide
-    /// demos stand beside the row they belong to, clear of the rail on the column's left.</summary>
+    /// <summary>Middle of the row's right edge and the direction away from the page there: guide demos stand beside
+    /// the row they belong to.</summary>
     internal static void RowOuterEdge(
         RectTransform row,
         Vector3[] scratch,
@@ -478,18 +462,20 @@ internal static class VRTabGrid
 /// <summary>The VR layout's objects on a settings window, so the next fill removes them.</summary>
 internal sealed class VRTabLayout : MonoBehaviour
 {
-    /// <summary>The row column (its plate, the scrolled viewport and rows).</summary>
+    /// <summary>The page root (fixed row, scrolled viewport and rows, scrollbar, strip).</summary>
     public GameObject Grid;
 
-    /// <summary>The category rail, a panel of its own beside the column.</summary>
-    public GameObject Rail;
+    /// <summary>The page's scroll view; its offset listener goes with the page.</summary>
+    public ScrollRect Scroll;
 
     public void Clear()
     {
+        // Destroy waits for the frame's end: a flick still moving the old rows must not write over the new page's offset.
+        if (Scroll != null)
+            Scroll.onValueChanged.RemoveAllListeners();
         if (Grid != null)
             Destroy(Grid);
-        if (Rail != null)
-            Destroy(Rail);
-        Grid = Rail = null;
+        Grid = null;
+        Scroll = null;
     }
 }

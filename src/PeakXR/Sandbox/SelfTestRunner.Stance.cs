@@ -1238,7 +1238,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Most the drawn eyes may lead the view while walking forward (m, along the walk): the view trails a
-    /// stick walk by at most the 0.1 m <c>Camera.BodySmoothing</c> lag, and room-scale's walk may coast a little past.</summary>
+    /// stick walk by at most rig.camera's 0.1 m body follow lag, and room-scale's walk may coast a little past.</summary>
     const float MaxWalkLead = 0.15f;
 
     /// <summary>vr.395: seconds into the stick walk before its torso is judged: the walk fade has taken the held lean

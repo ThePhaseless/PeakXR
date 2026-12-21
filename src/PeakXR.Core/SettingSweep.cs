@@ -31,6 +31,7 @@ public static class SettingSweep
                 return "restarts the game when changed";
             case "UI.SeenRefusals":
             case "Guide.PracticeOffered":
+            case "Guide.SetupDone":
                 return "player state";
             case "UI.HUD.LayoutVersion":
             case "Interaction.DropButtonRoles":

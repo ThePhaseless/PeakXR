@@ -117,15 +117,14 @@ internal sealed class InteractConfig
                 s,
                 "GrabToPickUp",
                 true,
-                "Close your grip near an item, rope, vine or handle to grab it through the game's normal pickup. "
-                    + "Off, or with nothing in reach: grip works as the interact button (aimed by head, or by a pointing hand)."
+                "Close your grip near an item, rope, vine or handle to grab it."
             ),
             grabRadius = file.Bind(
                 s,
                 "GrabRadius",
                 0.12f,
                 new ConfigDescription(
-                    "How far from the hand (metres) things can be grabbed.",
+                    "How far from your hand things can be grabbed.",
                     new AcceptableValueRange<float>(0.05f, 0.3f)
                 )
             ),
@@ -133,27 +132,26 @@ internal sealed class InteractConfig
                 s,
                 "HandAimedInteract",
                 true,
-                "Aim interaction with your hand instead of your head: point (grip closed, index straight) at a target, or aim an open hand at a loose item within the game's reach and grip to take it into that hand."
+                "Point at things to interact with them, or aim an open hand at a loose item and grip to take it."
             ),
             eatAtMouth = file.Bind(
                 s,
                 "EatAtMouth",
                 true,
-                "Hold food or drink still at your mouth to eat or drink it (holds primary use while it stays there). The trigger "
-                    + "alone does not eat unless Interaction.TriggerEats is on."
+                "Hold food or drink still at your mouth to eat or drink it."
             ),
             physicalThrow = file.Bind(
                 s,
                 "ThrowByHand",
                 true,
-                "Let go of the grip while swinging the holding hand to throw the item with your hand's velocity."
+                "Let go of the grip while swinging your hand to throw the item at your hand's speed."
             ),
             throwSpeed = file.Bind(
                 s,
                 "ThrowMinSpeed",
                 2f,
                 new ConfigDescription(
-                    "Hand speed (m/s) at release that counts as a throw.",
+                    "How fast your hand must move as you let go for it to count as a throw.",
                     new AcceptableValueRange<float>(0.5f, 6f)
                 )
             ),
@@ -162,7 +160,7 @@ internal sealed class InteractConfig
                 "ThrowVelocityScale",
                 1f,
                 new ConfigDescription(
-                    "Multiplier on the hand's release velocity, capped at a full-charge throw of the game.",
+                    "Multiplies how fast a thrown item leaves your hand.",
                     new AcceptableValueRange<float>(0.5f, 2.5f)
                 )
             ),
@@ -171,9 +169,7 @@ internal sealed class InteractConfig
                 "ThrowFullSpeed",
                 7f,
                 new ConfigDescription(
-                    "Hand speed (m/s) at release that throws as hard as a fully charged throw of the game. Slower swings "
-                        + "throw in between, from ThrowMinSpeed (your hand's own speed) up. A real arm is far slower than "
-                        + "the game's charged throw, so without this a coconut never broke and a throw never bonked.",
+                    "How fast your hand must move as you let go to throw as hard as the game's fully charged throw.",
                     new AcceptableValueRange<float>(3f, 15f)
                 )
             ),
@@ -181,24 +177,20 @@ internal sealed class InteractConfig
                 s,
                 "GripMode",
                 GripMode.Hold,
-                "Hold: keep the grip closed to hang on a wall, rope, vine or handle, to lift a friend, and (with "
-                    + "ReleaseToDrop) to keep an item. Toggle, for weak or tired hands: a grip that closes on one of "
-                    + "these stays closed when you open your hand, with a tick. Squeeze firmly again and open to let go, "
-                    + "with a softer tick."
+                "Hold the grip to hang on, or press once to hold and again to let go."
             ),
             releaseToDrop = file.Bind(
                 s,
                 "ReleaseToDrop",
                 true,
-                "A slow grip release drops the held item. Off: the item stays in hand until thrown or dropped with the button."
+                "Open your hand slowly to drop the held item."
             ),
             dropButton = file.Bind(
                 s,
                 "DropButton",
                 DefaultDropButton,
                 new ConfigDescription(
-                    "Button fallback for the game's drop: hold to charge a throw, release to throw or drop. "
-                        + "Dominant and OffHand follow Input.DominantHand; Left and Right stay on one controller.",
+                    "A button that drops the held item, or throws it when held. Dominant and OffHand follow your main hand.",
                     new AcceptableValueList<string>(ButtonName.All)
                 )
             ),
@@ -206,15 +198,14 @@ internal sealed class InteractConfig
                 s,
                 "GrabToClimb",
                 true,
-                "Grip a wall to start climbing and pull yourself with your arms. Uses the game's climbing and stamina. "
-                    + "Let go with both hands to fall. The trigger climb (game button) keeps working."
+                "Grip a wall to climb it and pull yourself up with your arms."
             ),
             climbRadius = file.Bind(
                 s,
                 "ClimbGrabRadius",
                 0.1f,
                 new ConfigDescription(
-                    "How close (metres) a hand must be to a wall to grab it.",
+                    "How close your hand must be to a wall to grab it.",
                     new AcceptableValueRange<float>(0.03f, 0.25f)
                 )
             ),
@@ -223,9 +214,7 @@ internal sealed class InteractConfig
                 "ClimbReachAssist",
                 0.2f,
                 new ConfigDescription(
-                    "How far (metres) past an outstretched hand a grip still catches rock along your reach, so a sloped "
-                        + "face needs no lean. The chalk ring shows where it catches. A bent arm gets none; the hold must "
-                        + "still be within the game's reach of your head. 0: the hand must be on the rock.",
+                    "How far past an outstretched hand a grip still catches rock, so a sloped face needs no lean.",
                     new AcceptableValueRange<float>(0f, 0.35f)
                 )
             ),
@@ -234,7 +223,7 @@ internal sealed class InteractConfig
                 "ClimbArmGain",
                 1f,
                 new ConfigDescription(
-                    "Body movement per metre of arm pull while climbing.",
+                    "How far your body moves for each metre your arms pull while climbing.",
                     new AcceptableValueRange<float>(0.5f, 2f)
                 )
             ),
@@ -243,8 +232,7 @@ internal sealed class InteractConfig
                 "ClimbRegripGrace",
                 0.25f,
                 new ConfigDescription(
-                    "Seconds a grip climb survives with no hand on the wall, so hand-over-hand regrips do not drop you. "
-                        + "0 ends the climb the moment both hands let go.",
+                    "How long a climb lasts with no hand on the wall, so a hand-over-hand regrip does not drop you.",
                     new AcceptableValueRange<float>(0f, 0.6f)
                 )
             ),
@@ -252,21 +240,20 @@ internal sealed class InteractConfig
                 s,
                 "StaminaHaptics",
                 true,
-                "While climbing, a gripping hand feels a slip and a tick when you start sliding down the wall."
+                "A gripping hand feels a slip when you start sliding down the wall."
             ),
             armLunge = file.Bind(
                 s,
                 "ArmLunge",
                 true,
-                "Throw your last climbing hand upward as you let go to do the game's climb jump (lunge) in that direction. "
-                    + "Sprint plus stick keeps working."
+                "Throw your last climbing hand upward as you let go to lunge that way."
             ),
             lungeSpeed = file.Bind(
                 s,
                 "LungeSpeed",
                 2.5f,
                 new ConfigDescription(
-                    "Upward hand speed (m/s, relative to your body) at release that counts as a lunge.",
+                    "How fast your hand must rise as you let go for a lunge to count.",
                     new AcceptableValueRange<float>(1f, 6f)
                 )
             ),
@@ -274,14 +261,13 @@ internal sealed class InteractConfig
                 s,
                 "ClimbGrabFromHand",
                 true,
-                "A wall grab checks the rock right at your hand instead of along your view, so a hand on a hold grabs it. "
-                    + "Reach stays the game's: the hold must be within 1.25 m of your head. Off: the game's view ray."
+                "A wall grab looks for rock at your hand instead of along your view."
             ),
             climbHoverRing = file.Bind(
                 s,
                 "ClimbHoverRing",
                 true,
-                "A faint chalk ring under an open hand marks rock you can grab, with a light tick when the hand first meets it."
+                "A faint chalk ring under an open hand marks rock you can grab."
             ),
             // Folded into HapticDetail (Full plays it): hidden from the VR tab, still read from the file.
             climbSurfaceFeel = file.Bind(
@@ -289,8 +275,7 @@ internal sealed class InteractConfig
                 "ClimbSurfaceFeel",
                 true,
                 new ConfigDescription(
-                    "A grab that stops a fall ratchets in the hand, and a sliding vine whirrs (you hear it; with "
-                        + "HapticDetail Full one hand feels it too). The catch plays only with HapticDetail Full.",
+                    "A caught fall ratchets in your hand and a sliding vine whirrs, felt only with full vibration detail.",
                     null,
                     UI.Settings.VRTab.HiddenTag
                 )
@@ -299,22 +284,20 @@ internal sealed class InteractConfig
                 s,
                 "RequireTwoHands",
                 true,
-                "Two-handed tools (the rescue hook, the antizooka) need your other hand on them before they work. "
-                    + "Off: they work in one hand, as in the flat game."
+                "Two-handed tools such as the rescue hook need your other hand on them before they work."
             ),
             haptics = file.Bind(
                 s,
                 "Haptics",
                 true,
-                "Controller vibration: grab, use, climb grip, refusal cues and menu ticks. Off mutes them all; refusal rings and sounds still show."
+                "Controller vibration for grabs, uses, climbing, refusals and menus."
             ),
             hapticStrength = file.Bind(
                 s,
                 "HapticStrength",
                 HapticScale.DefaultStrength,
                 new ConfigDescription(
-                    "Strength of every controller vibration, gameplay and menus alike. 1 is normal, 2 is twice as "
-                        + "strong, 0 is off.",
+                    "How strong every controller vibration is, in play and in menus.",
                     new AcceptableValueRange<float>(0f, HapticScale.MaxStrength)
                 )
             ),
@@ -322,9 +305,7 @@ internal sealed class InteractConfig
                 s,
                 "HapticDetail",
                 HapticDetail.Full,
-                "Full: every vibration, including the extras: wind gusts, near-wall tick, climb catch and "
-                    + "vine feel, grasp and pal-jump thumps, launcher recoil, fire warmth. Essential: only grabs, uses, progress, "
-                    + "refusals and danger."
+                "Which vibrations play. Full: all of them, extras included. Essential: grabs, uses, refusals and danger."
             ),
         };
         // Before hand roles existed the default was written to every config file as RightSecondary. That is the
@@ -335,7 +316,7 @@ internal sealed class InteractConfig
             "DropButtonRoles",
             false,
             new ConfigDescription(
-                "Internal: DropButton was moved to hand-role names.",
+                "Internal: the drop button was moved to hand-role names.",
                 null,
                 UI.Settings.VRTab.HiddenTag
             )

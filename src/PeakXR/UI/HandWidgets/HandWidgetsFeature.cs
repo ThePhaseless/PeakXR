@@ -62,7 +62,7 @@ internal sealed class HandWidgetsSettings
                 section,
                 "ProgressRing",
                 RingPlacement.Hand,
-                "Where the hold-to-use progress ring shows: above the acting hand, or on the HUD."
+                "Where the hold-to-use progress ring shows. Hand: above the acting hand; Hud: on the HUD."
             ),
             RingSize = cfg.Bind(
                 section,
@@ -75,8 +75,7 @@ internal sealed class HandWidgetsSettings
                 "ProgressHaptics",
                 0.3f,
                 new ConfigDescription(
-                    "Hidden: 0 turns off the controller tick at each quarter of a hold and on completion. Any other "
-                        + "value plays them at the fixed haptic vocabulary strength.",
+                    "Hidden: 0 turns off the ticks during a hold; any other value plays them at the usual strength.",
                     new AcceptableValueRange<float>(0f, 1f),
                     UI.Settings.VRTab.HiddenTag
                 )
@@ -85,8 +84,7 @@ internal sealed class HandWidgetsSettings
                 section,
                 "FriendFeed",
                 FeedPlacement.OffHand,
-                "Where the progress of friends using items on you shows. OffHand: the hand that is not your "
-                    + "dominant one."
+                "Where you see friends using items on you. OffHand: the hand that is not your main hand."
             ),
             FeedWidth = cfg.Bind(
                 section,

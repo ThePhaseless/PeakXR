@@ -20,6 +20,9 @@ namespace PeakXR.UI.Lobby;
 internal sealed class InviteNote : MonoBehaviour
 {
     private const float WidthMeters = 0.6f;
+
+    /// <summary>How long the note stays up. <see cref="UILobbySettings.Bind"/> names the same number for the removed setting.</summary>
+    private const float ShowSeconds = 8f;
     private static readonly Vector2 Size = new(900f, 300f);
 
     private readonly LobbyDockLimits limits = new() { ScreenDrop = -0.15f };
@@ -91,7 +94,7 @@ internal sealed class InviteNote : MonoBehaviour
         );
 
         kiosk = pressed;
-        hideAt = Time.unscaledTime + cfg.InviteNoteSeconds.Value;
+        hideAt = Time.unscaledTime + ShowSeconds;
         panel.SetActive(true);
         enabled = true;
     }

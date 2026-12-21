@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using BepInEx.Configuration;
 using PeakXR.Core;
 
@@ -27,8 +28,6 @@ internal static class ComfortConfig
     private static ConfigEntry<bool> vignette;
     private static ConfigEntry<float> vignetteStrength;
     private static ConfigEntry<float> moveSmoothing;
-    private static ConfigEntry<float> vignetteStart;
-    private static ConfigEntry<float> vignetteFull;
     private static ConfigEntry<bool> seated;
     private static ConfigEntry<float> seatedReachGain;
     private static bool applying;
@@ -42,8 +41,13 @@ internal static class ComfortConfig
     public static bool Vignette => vignette?.Value ?? true;
     public static float VignetteStrength => vignetteStrength?.Value ?? 0.5f;
     public static float MoveSmoothing => moveSmoothing?.Value ?? 0f;
-    public static float VignetteStartSpeed => vignetteStart?.Value ?? 0.2f;
-    public static float VignetteFullSpeed => vignetteFull?.Value ?? 2.5f;
+
+    /// <summary>Speed (m/s) at which the vignette starts to close: any artificial motion shows it.</summary>
+    public const float VignetteStartSpeed = 0.2f;
+
+    /// <summary>Speed (m/s) at which the vignette reaches its full strength: walking speed.</summary>
+    public const float VignetteFullSpeed = 2.5f;
+
     public static bool Seated => seated?.Value ?? false;
     public static float SeatedReachGain => seatedReachGain?.Value ?? 1f;
 
@@ -61,9 +65,7 @@ internal static class ComfortConfig
             "Preset",
             "Moderate",
             new ConfigDescription(
-                "Sets turning, vignette and movement smoothing at once. Comfortable: snap turn, strong vignette, "
-                    + "instant start and stop. Moderate: snap turn, medium vignette, instant moves. Intense: smooth "
-                    + "turn, no vignette. Changing any of those settings makes this Custom.",
+                "Sets turning and vignette for how easily you get motion sick.",
                 new AcceptableValueList<string>(PresetNames)
             )
         );
@@ -72,7 +74,7 @@ internal static class ComfortConfig
             "TurnMode",
             "Snap",
             new ConfigDescription(
-                "Right stick (left stick when left-handed) turns you in steps (Snap) or continuously (Smooth).",
+                "Turn in steps (Snap) or continuously (Smooth) with the turn stick.",
                 new AcceptableValueList<string>(TurnModes)
             )
         );
@@ -81,7 +83,7 @@ internal static class ComfortConfig
             "SnapTurnAngle",
             defaults.SnapAngle,
             new ConfigDescription(
-                "Degrees per snap turn.",
+                "How far each snap turn turns you.",
                 new AcceptableValueRange<float>(15f, 90f)
             )
         );
@@ -90,7 +92,7 @@ internal static class ComfortConfig
             "SmoothTurnSpeed",
             defaults.SmoothTurnSpeed,
             new ConfigDescription(
-                "Smooth turn speed at full stick, degrees per second. Comfort research puts 60 as the ceiling.",
+                "How fast a smooth turn turns you at full stick.",
                 new AcceptableValueRange<float>(30f, 360f)
             )
         );
@@ -98,7 +100,7 @@ internal static class ComfortConfig
             s,
             "Vignette",
             defaults.Vignette,
-            "Darken the edges of your view while your character moves, falls or smooth-turns without you moving."
+            "Darkens the edges of your view while your character moves without you moving."
         );
         vignetteStrength = file.Bind(
             s,
@@ -114,29 +116,22 @@ internal static class ComfortConfig
             "MoveSmoothing",
             defaults.MoveSmoothing,
             new ConfigDescription(
-                "Seconds the move stick takes to reach full speed. 0 (instant) is the most comfortable: a ramp "
-                    + "stretches the acceleration that causes motion sickness.",
+                "How long the move stick takes to reach full speed; instant is the most comfortable.",
                 new AcceptableValueRange<float>(0f, 1f)
             )
         );
-        vignetteStart = file.Bind(
-            s,
-            "VignetteStartSpeed",
-            0.2f,
-            new ConfigDescription(
-                "Speed (m/s) at which the vignette starts to close; at the default any artificial motion shows it.",
-                new AcceptableValueRange<float>(0f, 2f)
-            )
-        );
-        vignetteFull = file.Bind(
-            s,
-            "VignetteFullSpeed",
-            2.5f,
-            new ConfigDescription(
-                "Speed (m/s) at which the vignette reaches its full strength; the default is walking speed.",
-                new AcceptableValueRange<float>(0.5f, 8f)
-            )
-        );
+        // The two vignette speeds became fixed values (#455): the saved text leaves the file, and a changed one is
+        // logged once.
+        string start = Framework.ConfigMigration.Removed(file, s, "VignetteStartSpeed");
+        if (start != null && !SameSpeed(start, VignetteStartSpeed))
+            Plugin.Log.LogInfo(
+                $"[config] Comfort.VignetteStartSpeed is removed: PeakXR uses {VignetteStartSpeed.ToString(CultureInfo.InvariantCulture)}"
+            );
+        string full = Framework.ConfigMigration.Removed(file, s, "VignetteFullSpeed");
+        if (full != null && !SameSpeed(full, VignetteFullSpeed))
+            Plugin.Log.LogInfo(
+                $"[config] Comfort.VignetteFullSpeed is removed: PeakXR uses {VignetteFullSpeed.ToString(CultureInfo.InvariantCulture)}"
+            );
         seated = file.Bind(
             s,
             "SeatedMode",
@@ -150,8 +145,7 @@ internal static class ComfortConfig
             "SeatedReachGain",
             2f,
             new ConfigDescription(
-                "Seated mode only: below your hips, a lowered hand reaches this many times further down, so a hand "
-                    + "near the real floor reaches the ground in game. 1 turns it off.",
+                "In seated mode, a hand lowered below your hips reaches further down, so you can reach the ground.",
                 new AcceptableValueRange<float>(1f, 3f)
             )
         );
@@ -198,6 +192,11 @@ internal static class ComfortConfig
         else
             OnValueChanged(null, EventArgs.Empty);
     }
+
+    /// <summary>Whether a saved speed's text holds <paramref name="value"/>.</summary>
+    private static bool SameSpeed(string text, float value) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float saved)
+        && saved == value;
 
     private static ComfortProfile Current() =>
         new()

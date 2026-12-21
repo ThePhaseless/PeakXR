@@ -34,22 +34,23 @@ internal static class ConfigWriter
     private static ConfigFile dirty;
     private static float changedAt;
 
-    /// <summary>True while a row is writing, so the change event does not echo back into the UI.</summary>
-    public static bool Writing { get; private set; }
+    /// <summary>The entry a row is writing, null otherwise: that row's own change does not echo back into it (a
+    /// dragged slider would snap), while every other open row still follows (a preset's writes).</summary>
+    public static ConfigEntryBase Writing { get; private set; }
 
     public static void Set(ConfigEntryBase entry, object value)
     {
         var file = entry.ConfigFile;
         var save = file.SaveOnConfigSet;
         file.SaveOnConfigSet = false;
-        Writing = true;
+        Writing = entry;
         try
         {
             entry.BoxedValue = value;
         }
         finally
         {
-            Writing = false;
+            Writing = null;
             file.SaveOnConfigSet = save;
         }
         dirty = file;
@@ -78,13 +79,25 @@ internal sealed class ChoiceRow
     private readonly object[] values;
     private readonly List<string> labels;
     private readonly string nameKey;
+    private readonly IReadOnlyList<SettingStep> steps;
+    private int heldIndex = -1;
+    private Func<string> holdCaption;
 
-    public ChoiceRow(ConfigEntryBase entry, string nameKey, object[] values, List<string> labels)
+    /// <param name="steps">The catalog's named choices (<see cref="SettingCatalog"/>): the shown choice is the step
+    /// nearest the value, so a hand-typed value between two steps still shows one.</param>
+    public ChoiceRow(
+        ConfigEntryBase entry,
+        string nameKey,
+        object[] values,
+        List<string> labels,
+        IReadOnlyList<SettingStep> steps = null
+    )
     {
         this.entry = entry;
         this.nameKey = nameKey;
         this.values = values;
         this.labels = labels;
+        this.steps = steps;
     }
 
     public override void Load(ISettingsSaveLoad loader) { }
@@ -103,7 +116,17 @@ internal sealed class ChoiceRow
 
     public List<string> GetUnlocalizedChoices() => labels;
 
-    public List<string> GetCustomLocalizedChoices() => labels;
+    /// <summary>While held, the held choice reads the hold's caption; allocates only when the cell asks (its setup
+    /// and <see cref="ShowHold"/>).</summary>
+    public List<string> GetCustomLocalizedChoices()
+    {
+        var caption = HoldCaption;
+        if (caption == null)
+            return labels;
+        var shown = new List<string>(labels);
+        shown[heldIndex] = caption;
+        return shown;
+    }
 
     public void RegisterCustomLocalized(Action action) { }
 
@@ -111,7 +134,14 @@ internal sealed class ChoiceRow
 
     public int GetValue()
     {
+        if (Held)
+            return heldIndex;
         var current = entry.BoxedValue;
+        if (steps != null)
+            return SettingCatalog.NearestStep(
+                steps,
+                Convert.ToDouble(current, CultureInfo.InvariantCulture)
+            );
         for (int i = 0; i < values.Length; i++)
             if (Equals(values[i], current))
                 return i;
@@ -135,6 +165,43 @@ internal sealed class ChoiceRow
     public void Refresh() => OnSettingChangedExternal();
 
     public ConfigEntryBase Entry => entry;
+
+    /// <summary>Shows <paramref name="value"/> (in the entry's own type) read-only while <paramref name="caption"/>
+    /// returns text, the way the game shows a setting it cannot change right now (see <see cref="ShowHold"/>).</summary>
+    public void HoldAt(object value, Func<string> caption)
+    {
+        heldIndex = Array.FindIndex(values, v => Equals(v, value));
+        holdCaption = caption;
+    }
+
+    private string HoldCaption => heldIndex >= 0 ? holdCaption?.Invoke() : null;
+
+    /// <summary>The hold applies now; the saved value is kept and shows again when it ends.</summary>
+    public bool Held => HoldCaption != null;
+
+    /// <summary>The hold state last drawn on a cell by <see cref="ShowHold"/>.</summary>
+    internal bool ShownHeld { get; private set; }
+
+    /// <summary>
+    /// Draws the hold on <paramref name="cell"/> in place: the game's own disabled dropdown, as SharedSettingsMenu
+    /// shows a setting it cannot change now (A/SharedSettingsMenu.cs:59-62, EnumSettingUI.cs:52-55). RefreshText
+    /// asks this row for its choices again and sets the options, which redraws the caption (EnumSettingUI.cs:85-99).
+    /// A dropdown that is not interactable opens no list, so <see cref="SetValue"/> needs no guard.
+    /// </summary>
+    public void ShowHold(SettingsUICell cell)
+    {
+        if (heldIndex < 0)
+            return;
+        var ui = cell.GetComponentInChildren<Zorro.Settings.UI.EnumSettingUI>(true);
+        var dropdown = ui != null ? ui.dropdown : null;
+        if (dropdown == null)
+            return;
+        bool held = Held;
+        ui.RefreshText();
+        dropdown.SetValueWithoutNotify(GetValue());
+        dropdown.interactable = !held;
+        ShownHeld = held;
+    }
 }
 
 /// <summary>Number with an acceptable range: the game's slider cell. Integers snap to whole values.</summary>
