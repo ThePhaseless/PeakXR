@@ -30,6 +30,7 @@ internal sealed partial class SelfTestRunner
         "Interaction.GripMode",
         "Locomotion.MoveRelativeTo",
         "Interaction.Binoculars.Mode",
+        "Camera.CalibrateHeightOnStart",
     };
 
     /// <summary>Every config entry by <c>Section.Key</c>, refreshed by <see cref="Entries"/>.</summary>

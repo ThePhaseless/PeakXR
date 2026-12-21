@@ -106,6 +106,13 @@ public sealed class StandingEye
         return true;
     }
 
+    /// <summary>How far (0..1) the stand running at <paramref name="now"/> is toward a measure, for a progress ring:
+    /// 0 while not steady, back to the sample second's start when the spread restarts it.</summary>
+    public float Progress(float now) =>
+        Measured ? 1f
+        : steadySince < 0f ? 0f
+        : Math.Clamp((now - steadySince) / (SettleSeconds + SampleSeconds), 0f, 1f);
+
     public void Reset()
     {
         Measured = false;

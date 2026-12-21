@@ -112,6 +112,13 @@ public class RigDriveTests
         );
 
     [Fact]
+    public void LiftHead_IsTheExactStep() =>
+        Assert.Equal(
+            """{"at_s":0,"action":"move_head","args":{"offset":[0,-0.1,0],"frame":"playspace"}}""",
+            RigDrive.LiftHead(0f, -0.1f)
+        );
+
+    [Fact]
     public void EyeGaze_IsTheExactStep() =>
         Assert.Equal(
             """{"at_s":0.1,"action":"set_eye_gaze","args":{"yaw":-20,"pitch":10,"tracked":true}}""",

@@ -1964,6 +1964,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Pin("Interaction", "GripMode", GripMode.Hold);
         Pin("Locomotion", "MoveRelativeTo", "Head");
         Pin("Interaction.Binoculars", "Mode", "Lens");
+        // Nobody pulls the trigger in a run; vr.456 turns it on for itself.
+        Pin("Camera", "CalibrateHeightOnStart", false);
         if (!SelfTestFeature.Hold)
             PinDefaults();
         // After PinDefaults, which would put it back to the default.

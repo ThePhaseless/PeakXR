@@ -503,6 +503,7 @@ public static class SelfTestIds
         "vr.614-keyboard-from-field",
         "vr.615-lobby-options-dock",
         "vr.616-world-scale-auto",
+        "vr.456-start-height",
         "vr.617-touch-orbs",
         "vr.618-feed-front",
         "vr.652-spawned-dagger-grab",

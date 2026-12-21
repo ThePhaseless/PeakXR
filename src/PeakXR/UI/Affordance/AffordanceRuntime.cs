@@ -102,6 +102,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
         // Hover bookkeeping.
         public int Frame = -10;
+
+        /// <summary>The mark's text is the message itself: it shows with <c>UI.ActionHintText</c> off, at once,
+        /// whatever else owns the label.</summary>
+        public bool ForceText;
         public float Since,
             SeenAt = -100f;
 
@@ -521,6 +525,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         return ring.sharedMaterial.color.a > 0.3f;
     }
 
+    /// <summary>Nobody else marks the <paramref name="left"/> hand's hover slot: it was last written over a frame
+    /// ago, or by a mark that forces its text. The slot is last-writer-wins and the reach ray writes it after
+    /// rig.camera, so a mark that must not be replaced goes up, and stays up, only while this holds.</summary>
+    public static bool HoverFree(bool left)
+    {
+        var self = instance;
+        if (self == null)
+            return false;
+        var h = self.hovers[left ? 0 : 1];
+        return h.ForceText || h.Frame < Time.frameCount - 1;
+    }
+
     /// <summary>Per frame while it holds; silent (a refusal that follows sounds once, with its own ring).</summary>
     public static void Hover(
         bool left,
@@ -528,7 +544,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         DenyReason reason,
         DenyHint hint,
         bool notice = false,
-        string text = null
+        string text = null,
+        bool forceText = false
     )
     {
         var self = instance;
@@ -544,6 +561,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         h.Spot = hint;
         h.Notice = notice;
         h.Text = text;
+        h.ForceText = forceText && text != null;
         h.Frame = Time.frameCount;
         h.SeenAt = now;
     }
@@ -665,7 +683,21 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             Build();
         // Text is optional (UI.ActionHintText, or a reason's first firing): the label is built only when asked for.
         bool hintText = AffordanceFeature.ActionHintText.Value;
-        textOn = hintText || (firstLabel != null && labelOwner < 0 && denied == firstLabel);
+        // The clock Hover stamps SeenAt with.
+        float now = Time.unscaledTime;
+        textOn =
+            hintText
+            || (firstLabel != null && labelOwner < 0 && denied == firstLabel)
+            // A mark whose text is the message (rig.camera's start height prompt). Written this frame, it takes the
+            // label in Pose below, so the gate cannot wait for labelOwner; after its last frame the label fades with
+            // it, and only while it fades: ForceText stays set on a slot nobody writes any more.
+            || Forced(hovers[0])
+            || Forced(hovers[1])
+            || (
+                labelOwner >= 0
+                && hovers[labelOwner].ForceText
+                && HoverAlpha(hovers[labelOwner], now) > 0f
+            );
         if (
             (hintText || AffordanceFeature.FirstTimeRefusalLabels.Value || textOn)
             && labelRoot == null
@@ -841,8 +873,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         {
             var h = hovers[i];
             float alpha = HoverAlpha(h, now);
-            // The live refusal of this hand already says it, bigger: no second ring inside it.
-            if (denials[i].Alpha > 0f && h.Reason == denials[i].Reason)
+            // The live refusal of this hand already says it, bigger: no second ring inside it. A mark whose text is the
+            // message says something else than a coaching notice at the same hand, and stays.
+            if (!h.ForceText && denials[i].Alpha > 0f && h.Reason == denials[i].Reason)
                 alpha = 0f;
             PoseCue(h, eye, alpha);
             // A steady hover earns the label, but only once the current owner's label is gone (or it is the owner):
@@ -851,12 +884,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 labelOwner >= 0
                     ? labelOwner != i && HoverAlpha(hovers[labelOwner], now) > 0f
                     : denyAlpha > 0f;
-            if (
-                alpha > 0f
-                && now - h.Since >= HoverLabelAfter
-                && !ownerLive
-                && HasText(h.Reason, h.Text)
-            )
+            // A mark whose text is the message takes the label at once on every frame it is written, whatever owns it
+            // (the triggers are taken while it shows). Once it stops it only fades: the notice that follows it keeps
+            // the label, which a fading hover would otherwise take back on the frame the notice is shown.
+            bool takes = h.ForceText ? Forced(h) : now - h.Since >= HoverLabelAfter && !ownerLive;
+            if (alpha > 0f && takes && HasText(h.Reason, h.Text))
                 SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
         }
         for (int i = 0; i < 2; i++)
@@ -968,6 +1000,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     /// <summary>A second-grip ring's opacity: what its caller set this frame or the last, else 0.</summary>
     private static float GripAlpha(Cue g) => g.Frame >= Time.frameCount - 1 ? g.Alpha : 0f;
+
+    /// <summary>A mark whose text is the message, written this frame: it takes the label at once. Frame order: the
+    /// writer (rig.camera, order 600) marks in frame N; this LateUpdate (31300) of N opens the text gate and builds the
+    /// label, and Pose sets and shows it, so frame N renders ring and text.</summary>
+    private static bool Forced(Cue h) => h.ForceText && h.Frame == Time.frameCount;
 
     private static float HoverAlpha(Cue h, float now)
     {

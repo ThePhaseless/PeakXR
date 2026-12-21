@@ -150,6 +150,8 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator MpScript()
     {
+        // This run pins no settings and scripts the triggers: no start height prompt.
+        Rig.RigDriver.NoStartHeight = true;
         yield return Run("mp.title", 180f, Title());
         if (VRRun)
             yield return Run("vr.00-session", 60f, Session());

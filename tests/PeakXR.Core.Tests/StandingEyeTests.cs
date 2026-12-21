@@ -144,4 +144,36 @@ public class StandingEyeTests
         // A scout that stands more than the deadband off still replaces it.
         TestUtil.Near(1.50f, StandingEye.Keep(StandingEye.DefaultScoutEye, 1.50f));
     }
+
+    [Fact]
+    public void Progress_IsZeroUntilSteady_FillsOverSettleAndSample_AndFallsBackWhenTheStandBreaks()
+    {
+        var eye = new StandingEye();
+        float t = 0f;
+        Assert.Equal(0f, eye.Progress(t));
+        Feed(eye, ref t, 1f, _ => 1.45f);
+        TestUtil.Near(0.5f, eye.Progress(t - Dt), 0.02f);
+        Assert.False(eye.Update(false, 1.45f, t));
+        Assert.Equal(0f, eye.Progress(t));
+        t += Dt;
+
+        // A stand that spreads too wide starts its sample second again: back to the settle's end.
+        float prev = 0f;
+        bool restarted = false;
+        for (int i = 0; i < 300 && !restarted; i++, t += Dt)
+        {
+            eye.Update(true, i % 2 == 0 ? 1.40f : 1.50f, t);
+            float p = eye.Progress(t);
+            if (p < prev - 0.1f)
+            {
+                restarted = true;
+                TestUtil.Near(0.5f, p, 0.001f);
+            }
+            prev = p;
+        }
+        Assert.True(restarted);
+
+        Assert.True(Feed(eye, ref t, 1.5f, _ => 1.45f));
+        Assert.Equal(1f, eye.Progress(t));
+    }
 }
