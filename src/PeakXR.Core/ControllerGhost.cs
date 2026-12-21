@@ -96,6 +96,26 @@ public static class ControllerProfiles
         return Generic;
     }
 
+    /// <summary>A Steam Frame controller, which <see cref="For"/> sends to the generic model: its face buttons get
+    /// their own names (#448).</summary>
+    public static bool IsSteamFrame(string deviceName) =>
+        !string.IsNullOrEmpty(deviceName) && Has(deviceName, "Frame");
+
+    /// <summary>A controller whose left face buttons are printed X and Y (Touch, Reverb, Cosmos, Focus), for button
+    /// names (#448). Cosmos and Focus are read by name: <see cref="For"/> sends them to the generic model.</summary>
+    public static bool LeftXY(string deviceName)
+    {
+        string id = For(deviceName).Id;
+        return id == TouchV3.Id
+            || id == TouchPlus.Id
+            || id == TouchPro.Id
+            || id == Reverb.Id
+            || (
+                !string.IsNullOrEmpty(deviceName)
+                && (Has(deviceName, "Cosmos") || Has(deviceName, "Focus"))
+            );
+    }
+
     static bool Has(string name, string part) =>
         name.Contains(part, StringComparison.OrdinalIgnoreCase);
 }

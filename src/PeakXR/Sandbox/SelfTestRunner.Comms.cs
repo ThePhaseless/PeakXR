@@ -7,9 +7,11 @@ using PeakXR.Emotes;
 using PeakXR.Framework;
 using PeakXR.Interact.Ping;
 using PeakXR.UI.Affordances;
+using PeakXR.UI.Controllers;
 using PeakXR.UI.Wheels;
 using PeakXR.Voice;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
@@ -326,12 +328,56 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         yield return TapDrop();
         yield return ExpectCue(left, DenyReason.NothingHeld, mark);
+        // The label names the ping button and side for the controller in hand (#448); it is forced, so it shows on
+        // every firing, not only NothingHeld's first.
+        string labelNote = "";
+        if (stepOk)
+        {
+            ControllerLabels.ForAction(
+                VRAction.Ping,
+                VRInput.LeftHanded,
+                LocalHold.ItemInLeftHand,
+                out bool pingLeft,
+                out var pingControl
+            );
+            string device = XRInputSampler.ControllerName(pingLeft);
+            string glyph =
+                XRInputSampler.ControllerUsages(pingLeft).Length > 0
+                    ? ControllerGhosts.PrintedGlyph(pingControl, pingLeft)
+                    : null;
+            string want = glyph != null ? DenyText.NothingHeld(pingLeft, glyph) : null;
+            string frameName = pingLeft ? "Ping: left D-PAD UP" : "Ping: right B/X/Y";
+            if (want != null)
+                yield return WaitFor(
+                    () => AffordanceRuntime.LabelShown && AffordanceRuntime.LabelText == want,
+                    0.5f
+                );
+            // A Steam Frame always prints its face buttons, so a missing name there is the regression to catch.
+            if (want == null && ControllerProfiles.IsSteamFrame(device))
+                Fail(
+                    $"no printed ping button on a Steam Frame ('{device}'), expected '{frameName}'"
+                );
+            // No printed ping button (Vive wand, WMR) or no device: the stock first-time hint, nothing to compare.
+            else if (want == null)
+                labelNote = $"; no printed ping button on {device ?? "no device"}, stock hint";
+            else if (!AffordanceRuntime.LabelShown || AffordanceRuntime.LabelText != want)
+                Fail(
+                    $"NothingHeld label reads '{AffordanceRuntime.LabelText ?? "none"}' (shown {AffordanceRuntime.LabelShown}), not '{want}' for '{device ?? "no device"}'"
+                );
+            else if (
+                ControllerProfiles.IsSteamFrame(device)
+                && !want.Contains(frameName, System.StringComparison.Ordinal)
+            )
+                Fail($"NothingHeld label on a Steam Frame does not read '{frameName}': '{want}'");
+            else
+                labelNote = $"; label '{want.Replace('\n', ' ')}' on {device ?? "no device"}";
+        }
         EndGlance();
         if (stepOk && PingInput.LastPinged(pinger) != before)
             Fail("the tap on the drop button pinged");
         if (!stepOk)
             yield break;
-        string emptyNote = cueNote;
+        string emptyNote = cueNote + labelNote;
         // An item the game will not drop: said too, and still in the hand. The stock RescueHook_Infinite has it
         // off (#235); forced on an apple here.
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));

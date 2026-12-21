@@ -918,6 +918,23 @@ internal sealed partial class SelfTestRunner
             if (toHand > 0.1f)
                 fails.Add($"leader ends {toHand:0.00} m from the hand, not on its trigger");
         }
+        // The drop label names the drop button as printed on the controller in hand (#448: B/X/Y on a Frame's right).
+        string dropNote = "drop label not shown";
+        if (
+            ButtonName.TryParse(
+                InteractConfig.Instance.DropButton,
+                VRInput.LeftHanded,
+                out bool dropLeft,
+                out var dropControl
+            ) && ButtonLabels.TryShown(ItemPrompt.Drop, out var dropGlyph, out _, out _, out _)
+        )
+        {
+            string want = ControllerGhosts.Glyph(dropControl, dropLeft);
+            string device = XRInputSampler.ControllerName(dropLeft) ?? "no device";
+            if (dropGlyph != want)
+                fails.Add($"drop label names '{dropGlyph}', not '{want}' for '{device}'");
+            dropNote = $"drop label '{dropGlyph}' on {device}";
+        }
         // A finger on the trigger lights the use label and dims the rest on that hand. The scripted rest pose already
         // touches the trigger (Rest, SelfTestRunner.Hands.cs), so lift it first and see the labels even out
         // (ControllerLabels.Emphasis: 0.85 untouched), or the touch below proves nothing.
@@ -959,6 +976,7 @@ internal sealed partial class SelfTestRunner
             new List<string>
             {
                 $"'{prompt.text}' {d:0.000} m from the hand, on top {onTop}, name '{glyph}', leader to {toHand:0.000} m from the grip, untouched {idle:0.00}, touched {lit:0.00} vs throw {(throwShown ? dim.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "hidden")}, {read}",
+                dropNote,
             }
         );
     }

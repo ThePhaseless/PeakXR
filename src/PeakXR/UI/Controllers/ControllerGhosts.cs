@@ -41,6 +41,20 @@ internal sealed class ControllerGhosts : MonoBehaviour
     internal static NVector3 Spot(VRControl c, bool left) =>
         ControllerLabels.Spot(c, left, Instance != null ? Instance.Model(left) : null);
 
+    /// <summary>The name printed on <paramref name="left"/>'s controller for <paramref name="c"/> (#448).</summary>
+    internal static string Glyph(VRControl c, bool left) =>
+        ControllerLabels.Glyph(c, left, XRInputSampler.ControllerName(left));
+
+    /// <summary>As <see cref="Glyph"/> for a text naming the button to press, null where <paramref name="left"/>'s
+    /// connected controller has no printed face buttons (Vive wand, WMR) (#448). Allocates; call on a change.</summary>
+    internal static string PrintedGlyph(VRControl c, bool left) =>
+        ControllerLabels.PrintedGlyph(
+            c,
+            left,
+            XRInputSampler.ControllerName(left),
+            XRInputSampler.ControllerUsages(left)
+        );
+
     /// <summary>The loaded model's own spot for <paramref name="c"/>, with no table fallback; false with no model or
     /// no node for it.</summary>
     internal static bool TryModelSpot(bool left, VRControl c, out NVector3 grip)

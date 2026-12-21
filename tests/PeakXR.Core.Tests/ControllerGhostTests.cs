@@ -444,6 +444,36 @@ public class ControllerGhostTests
         Assert.Equal(id, ControllerProfiles.For(name).Id);
     }
 
+    [Theory]
+    [InlineData("Steam Frame Controller OpenXR", true)]
+    [InlineData("frame_controller", true)]
+    [InlineData("Index Controller OpenXR", false)]
+    [InlineData("Oculus Touch Controller OpenXR", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsSteamFrame_ByDeviceName(string name, bool frame)
+    {
+        Assert.Equal(frame, ControllerProfiles.IsSteamFrame(name));
+    }
+
+    [Theory]
+    [InlineData("Oculus Touch Controller OpenXR", true)]
+    [InlineData("Meta Quest Touch Plus Controller OpenXR", true)]
+    [InlineData("Meta Quest Pro Touch Controller OpenXR", true)]
+    [InlineData("HP Reverb G2 Controller OpenXR", true)]
+    [InlineData("vive_cosmos", true)]
+    [InlineData("VIVE Focus 3", true)]
+    [InlineData("Index Controller OpenXR", false)]
+    [InlineData("Steam Frame Controller OpenXR", false)]
+    [InlineData("frame_controller", false)]
+    [InlineData("HTC Vive Controller OpenXR", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void LeftXY_ByDeviceName(string name, bool xy)
+    {
+        Assert.Equal(xy, ControllerProfiles.LeftXY(name));
+    }
+
     [Fact]
     public void Profiles_KeysAndShippedTable()
     {

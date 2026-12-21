@@ -2274,7 +2274,8 @@ internal static class PhysicalInteraction
 
     /// <summary>A drop the game ignores (CharacterItems.cs:259): an item it keeps says so. With nothing in hand the
     /// button shares the upper row with the ping on the other hand, so a player pinging with the wrong hand hears why
-    /// and sees where (#130); not where that is untrue, nor in the credits, whose skip takes any button
+    /// and sees where, the label naming the ping button and its side (#130, #448), or only "the other hand" on a
+    /// controller with no printed one; not where that is untrue, nor in the credits, whose skip takes any button
     /// (<see cref="UI.RunFlow.RunFlowRuntime"/>).</summary>
     private static void CueIgnoredDrop(Character c, VRRig rig, InteractConfig cfg)
     {
@@ -2299,7 +2300,7 @@ internal static class PhysicalInteraction
                 VRInput.LeftHanded,
                 LocalHold.ItemInLeftHand,
                 out bool pingLeft,
-                out _
+                out var pingControl
             )
             && PingRules.EmptyDropNamesPing(
                 drop,
@@ -2309,11 +2310,21 @@ internal static class PhysicalInteraction
                 c.data.carriedPlayer != null
             )
         )
+        {
+            // Allocates, on a refusal only, which Affordance's gate rate-limits. No printed button (Vive wand, WMR)
+            // or no device on the ping hand: the stock "Ping on the other hand" hint, rather than a guessed name.
+            string glyph =
+                XRInput.XRInputSampler.ControllerUsages(pingLeft).Length > 0
+                    ? UI.Controllers.ControllerGhosts.PrintedGlyph(pingControl, pingLeft)
+                    : null;
             Affordance.DenyAtHand(
                 dropLeft,
                 DenyReason.NothingHeld,
-                DenyHint.On(rig.Hand(!dropLeft))
+                DenyHint.On(rig.Hand(!dropLeft)),
+                tint: null,
+                text: glyph != null ? DenyText.NothingHeld(pingLeft, glyph) : null
             );
+        }
     }
 
     private static Hand Other(Hand hand) => hand.Left ? RightHand : LeftHand;

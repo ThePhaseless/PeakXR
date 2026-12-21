@@ -26,6 +26,51 @@ public class GuideTests
     }
 
     [Fact]
+    public void PingAndEmoteCaptions_NameThePingButtonOfTheControllerInHand()
+    {
+        foreach (var t in new[] { GuideTopic.Ping, GuideTopic.Emote })
+        {
+            var raw = GuideTable.Get(t).Caption;
+            Assert.Contains(GuideTable.PingButton, raw, System.StringComparison.Ordinal);
+            Assert.DoesNotContain("upper button", raw, System.StringComparison.Ordinal);
+        }
+        Assert.Equal(
+            "Point the hand, tap left D-PAD UP to ping.",
+            GuideTable.Caption(GuideTopic.Ping, true, "D-PAD UP")
+        );
+        Assert.Equal(
+            "Hold right B/X/Y, move your hand to an emote, let go.",
+            GuideTable.Caption(GuideTopic.Emote, false, "B/X/Y")
+        );
+        // A Vive wand or WMR has no printed ping button: it clicks the pad (#448).
+        Assert.Equal(
+            "Point the hand, tap the left pad to ping.",
+            GuideTable.Caption(GuideTopic.Ping, true, null)
+        );
+        Assert.Equal(
+            "Hold the right pad, move your hand to an emote, let go.",
+            GuideTable.Caption(GuideTopic.Emote, false, null)
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Topics))]
+    public void EveryCaption_FilledIn_IsShortAndHasNoPlaceholder(GuideTopic topic)
+    {
+        foreach (
+            var caption in new[]
+            {
+                GuideTable.Caption(topic, false, "D-PAD UP"),
+                GuideTable.Caption(topic, false, null),
+            }
+        )
+        {
+            Assert.DoesNotContain("{", caption, System.StringComparison.Ordinal);
+            Assert.InRange(caption.Length, 1, 60);
+        }
+    }
+
+    [Fact]
     public void Recenter_ShownOnBothSticks_TheChordEveryControllerHas()
     {
         var demo = GuideTable.Get(GuideTopic.PauseRecenter);

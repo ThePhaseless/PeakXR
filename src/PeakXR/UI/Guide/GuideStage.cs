@@ -4,6 +4,7 @@ using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Sandbox;
 using PeakXR.UI.Affordances;
+using PeakXR.UI.Controllers;
 using PeakXR.UI.Settings;
 using PeakXR.UI.World;
 using PeakXR.VR;
@@ -204,7 +205,11 @@ internal sealed class GuideStage : MonoBehaviour
             if (label != null)
                 captionText.font = label.font;
         }
-        captionText.text = GuideTable.Get(target.Topic).Caption;
+        captionText.text = GuideTable.Caption(
+            target.Topic,
+            VRInput.OffHandLeft,
+            ControllerGhosts.PrintedGlyph(VRControl.Secondary, VRInput.OffHandLeft)
+        );
     }
 
     private void End()

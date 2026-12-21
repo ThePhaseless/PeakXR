@@ -218,6 +218,137 @@ public class ButtonSpotTests
         }
     }
 
+    /// <summary>Device names the face-button names are checked over (#448), null for no device yet.</summary>
+    internal static readonly string[] Devices =
+    [
+        "Steam Frame Controller OpenXR",
+        "frame_controller",
+        "Oculus Touch Controller OpenXR",
+        "Meta Quest Touch Plus Controller OpenXR",
+        "HP Reverb G2 Controller OpenXR",
+        "vive_cosmos",
+        "VIVE Focus 3",
+        "Index Controller OpenXR",
+        "HTC Vive Controller OpenXR",
+        "KHR Simple Controller OpenXR",
+        null,
+    ];
+
+    [Theory]
+    [InlineData("Steam Frame Controller OpenXR", "D-PAD DN", "D-PAD UP", "A", "B/X/Y")]
+    [InlineData("frame_controller", "D-PAD DN", "D-PAD UP", "A", "B/X/Y")]
+    [InlineData("Oculus Touch Controller OpenXR", "X", "Y", "A", "B")]
+    [InlineData("Meta Quest Touch Plus Controller OpenXR", "X", "Y", "A", "B")]
+    [InlineData("HP Reverb G2 Controller OpenXR", "X", "Y", "A", "B")]
+    [InlineData("vive_cosmos", "X", "Y", "A", "B")]
+    [InlineData("VIVE Focus 3", "X", "Y", "A", "B")]
+    [InlineData("Index Controller OpenXR", "A", "B", "A", "B")]
+    [InlineData(null, "A", "B", "A", "B")]
+    public void Glyphs_NameTheFaceButtonsAsPrintedOnTheControllerInHand(
+        string device,
+        string leftPrimary,
+        string leftSecondary,
+        string rightPrimary,
+        string rightSecondary
+    )
+    {
+        Assert.Equal(leftPrimary, ControllerLabels.Glyph(VRControl.Primary, true, device));
+        Assert.Equal(leftSecondary, ControllerLabels.Glyph(VRControl.Secondary, true, device));
+        Assert.Equal(rightPrimary, ControllerLabels.Glyph(VRControl.Primary, false, device));
+        Assert.Equal(rightSecondary, ControllerLabels.Glyph(VRControl.Secondary, false, device));
+        Assert.Equal("TRIGGER", ControllerLabels.Glyph(VRControl.Trigger, true, device));
+        Assert.Equal("STICK UP", ControllerLabels.Glyph(VRControl.StickUp, false, device));
+    }
+
+    [Fact]
+    public void Glyphs_OnEveryDevice_AreShortAndTellTheFaceButtonsApart()
+    {
+        foreach (string device in Devices)
+        foreach (bool left in new[] { true, false })
+        {
+            foreach (var c in Enum.GetValues<VRControl>())
+            {
+                var g = ControllerLabels.Glyph(c, left, device);
+                Assert.False(string.IsNullOrEmpty(g), $"{device} {left} {c}");
+                Assert.True(g.Length <= 8, g);
+            }
+            Assert.NotEqual(
+                ControllerLabels.Glyph(VRControl.Primary, left, device),
+                ControllerLabels.Glyph(VRControl.Secondary, left, device)
+            );
+        }
+    }
+
+    [Fact]
+    public void PrintedGlyph_IsNullWhereTheFaceButtonsAreAPadClick()
+    {
+        const string frame = "Steam Frame Controller OpenXR";
+        Assert.Equal(
+            "D-PAD UP",
+            ControllerLabels.PrintedGlyph(
+                VRControl.Secondary,
+                true,
+                frame,
+                ControllerProfileTests.SteamFrame
+            )
+        );
+        Assert.Equal(
+            "B",
+            ControllerLabels.PrintedGlyph(
+                VRControl.Secondary,
+                true,
+                "Index Controller OpenXR",
+                ControllerProfileTests.Index
+            )
+        );
+        // Vive wand and WMR click their pad for B/Y: no printed name, so no "B" (#448).
+        foreach (
+            var (device, usages) in new[]
+            {
+                ("HTC Vive Controller OpenXR", ControllerProfileTests.ViveWand),
+                ("Windows MR Controller OpenXR", ControllerProfileTests.WindowsMotion),
+            }
+        )
+        foreach (bool left in new[] { true, false })
+        {
+            Assert.Null(ControllerLabels.PrintedGlyph(VRControl.Secondary, left, device, usages));
+            Assert.Null(ControllerLabels.PrintedGlyph(VRControl.Primary, left, device, usages));
+            Assert.Equal(
+                "TRIGGER",
+                ControllerLabels.PrintedGlyph(VRControl.Trigger, left, device, usages)
+            );
+        }
+        // No usages yet (the controller asleep): the plain name, never null, so a guide caption built then does not
+        // read "the left pad" for a controller whose pad click is the menu.
+        Assert.Equal(
+            "B",
+            ControllerLabels.PrintedGlyph(
+                VRControl.Secondary,
+                true,
+                "Index Controller OpenXR",
+                Array.Empty<string>()
+            )
+        );
+        Assert.Equal(
+            "D-PAD UP",
+            ControllerLabels.PrintedGlyph(VRControl.Secondary, true, frame, Array.Empty<string>())
+        );
+    }
+
+    [Fact]
+    public void MainGlyph_PassesTheDeviceToFaceButtons_AndKeepsTheTriggerRoutes()
+    {
+        const string frame = "Steam Frame Controller OpenXR";
+        Assert.Equal(
+            "D-PAD UP",
+            ControllerLabels.MainGlyph(VRControl.Secondary, TriggerUse.Use, true, frame)
+        );
+        Assert.Equal(
+            "TO MOUTH",
+            ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth, true, frame)
+        );
+    }
+
     [Fact]
     public void Touch_MapsCapacitiveSensorsToControls()
     {

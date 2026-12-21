@@ -10,6 +10,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Your character is your height from the moment you start. Until it had stood still on flat ground, PeakXR sized the world for a taller character, so you stood about 20 cm too low. (#426)
 - The backpack spots over your shoulders now follow your own head, not your character. When your character walked ahead of you, their markers no longer show in front of your face, and an item let go near your mouth no longer goes into your pack. (#442)
 - Passed out in VR, the give-up prompt names the controls to hold (both grips and both triggers), and closing both grips without the triggers tells you to pull the triggers too. (#437)
+- On a Steam Frame, the labels by your buttons name the buttons you have: the left D-pad and the right B, X and Y. When you tap drop with nothing in hand, its label now shows every time and says which hand pings, such as "Ping: left D-PAD UP". With `UI.ActionHintText` on, the VR Guide's ping and emote captions name the button too. Left Touch, Reverb, Cosmos and Focus controllers show X and Y. Vive wands and WMR controllers, which have no such buttons, keep "Ping on the other hand", and their captions name the pad. (#448)
 
 ## 0.4.0
 

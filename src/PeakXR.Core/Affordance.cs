@@ -127,7 +127,8 @@ public enum DenyReason : byte
     HappenedHere,
 
     /// <summary>The drop button with nothing in hand: on the upper button, where the other hand's pings, so a player
-    /// expecting a ping here gets told (#130).</summary>
+    /// expecting a ping here gets told (#130). The label names the ping button and its side
+    /// (<see cref="DenyText.NothingHeld"/>, #448).</summary>
     NothingHeld,
 
     /// <summary>A drop or throw of an item the game keeps (<c>UIData.canDrop</c> off, CharacterItems.cs:259).</summary>
@@ -264,10 +265,19 @@ public static class DenyText
                     + meters.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                     + " m closer"
                 : Hint(reason);
-        return hint.Length == 0
-            ? label
-            : label + "\n<size=72%><color=#d8f4ee>" + hint + "</color></size>";
+        return Lines(label, hint);
     }
+
+    /// <summary>The empty-hand drop's label, naming the ping button and its side (#448). Allocates; call on a
+    /// refusal only.</summary>
+    public static string NothingHeld(bool pingLeft, string pingGlyph) =>
+        Lines(
+            Label(DenyReason.NothingHeld),
+            (pingLeft ? "Ping: left " : "Ping: right ") + pingGlyph
+        );
+
+    static string Lines(string label, string hint) =>
+        hint.Length == 0 ? label : label + "\n<size=72%><color=#d8f4ee>" + hint + "</color></size>";
 }
 
 /// <summary>

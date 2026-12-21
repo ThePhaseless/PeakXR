@@ -405,6 +405,23 @@ public static class GuideTable
 
     public static GuideDemo Get(GuideTopic topic) => all[(int)topic];
 
+    /// <summary>Stands in a caption for the ping button, which differs per controller (#448).</summary>
+    public const string PingButton = "{ping}";
+
+    /// <summary>The caption with <see cref="PingButton"/> filled in as the ping hand's side and button name, as
+    /// printed on the controller in hand (#448). A null <paramref name="pingGlyph"/> (no printed button: a Vive wand or
+    /// WMR clicks its pad, <see cref="ControllerLabels.PrintedGlyph"/>) names that hand's pad. Allocates; call when the
+    /// caption changes.</summary>
+    public static string Caption(GuideTopic topic, bool pingLeft, string pingGlyph) =>
+        Get(topic)
+            .Caption.Replace(
+                PingButton,
+                pingGlyph == null
+                    ? (pingLeft ? "the left pad" : "the right pad")
+                    : (pingLeft ? "left " : "right ") + pingGlyph,
+                StringComparison.Ordinal
+            );
+
     /// <summary>A key with only the fields a demo needs named.</summary>
     public static GuideKey K(
         float t,
@@ -1062,7 +1079,7 @@ public static class GuideTable
             new GuideDemo(
                 GuideTopic.Emote,
                 "Emote wheel",
-                "Hold the upper button, move your hand to an emote, let go.",
+                "Hold {ping}, move your hand to an emote, let go.",
                 3f,
                 null,
                 T(
@@ -1225,7 +1242,7 @@ public static class GuideTable
             new GuideDemo(
                 GuideTopic.Ping,
                 "Ping",
-                "Point the hand, tap the upper button to ping.",
+                "Point the hand, tap {ping} to ping.",
                 2.8f,
                 null,
                 T(
