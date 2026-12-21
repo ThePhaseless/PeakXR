@@ -90,9 +90,36 @@ internal sealed partial class SelfTestRunner
                 }
                 bool armed = social.ReachOutArmedNow(false) && social.ReachOutFriend(false) == host;
                 string gates = RealArmGates(c, host, out float stretch, out float aim);
+                bool busy = PhysicalInteraction.HandBusy(c, false, out var probe);
+                if (gates.Contains("helpable", System.StringComparison.Ordinal))
+                {
+                    // The dummy left the face: MpReachOutLedge stages it once more, or SKIPs.
+                    ledgeHostLeft = LedgeHostState(c, host);
+                    yield break;
+                }
+                bool must = !pitched && d >= 0.55f && yaw <= 10f;
+                // An unarmed session pose presses as the session did, for what the grip fell to.
+                string press = "";
+                if (must && !armed)
+                {
+                    Script(false).SkeletalCurls = CurlsPointGrip;
+                    yield return GripTo(false, 1f, 0.1f);
+                    yield return Frames(2);
+                    press = F(
+                        $", press {PhysicalInteraction.HandAction(false)} reaching {c.data.isReaching}"
+                    );
+                    Script(false).SkeletalCurls = CurlsOpen;
+                    yield return GripTo(false, 0f, 0.1f);
+                    // A grip on the lip climbs; a climbing body has no reach-out.
+                    if (c.data.isClimbingAnything)
+                    {
+                        press += ", climbed";
+                        yield return WaitFor(() => !c.data.isClimbingAnything, 1f);
+                    }
+                }
                 rows.Append(
                     F(
-                        $" d{d:0.00} yaw{yaw:0} pitch{pitch:0}: {(armed ? "armed" : "not armed")}, stretch {stretch:0.00}, aim {aim:0} deg, failed {gates};"
+                        $" d{d:0.00} yaw{yaw:0} pitch{pitch:0}: {(armed ? "armed" : "not armed")}, stretch {stretch:0.00}, aim {aim:0} deg, failed {gates}{(busy ? F($", hand busy ({probe})") : "")}{press};"
                     )
                 );
                 if (armed && float.IsNaN(armedReach))
@@ -100,10 +127,11 @@ internal sealed partial class SelfTestRunner
                     armedReach = d;
                     armedYaw = yaw;
                 }
-                if (!pitched && d >= 0.55f && yaw <= 10f)
+                if (must)
                 {
                     mustArm++;
-                    if (!armed)
+                    // Only the aim and stretch gates are #451's; an unarmed pose they pass is noted in its row.
+                    if (!armed && gates != "none")
                         misses.Add(F($"d{d:0.00} yaw{yaw:0} ({gates})"));
                 }
             }

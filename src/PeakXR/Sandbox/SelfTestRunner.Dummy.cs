@@ -225,7 +225,7 @@ internal sealed partial class SelfTestRunner
         // vr.420's lip again, the reach judged in head terms after a long session's arm (#451).
         yield return DummyStep(
             "dummy.vr.451-reach-out-real-arm",
-            120f,
+            150f,
             () => MpReachOutLedge(RealArmReach)
         );
         yield return WarpHome();

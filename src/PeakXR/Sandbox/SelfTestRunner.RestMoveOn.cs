@@ -54,11 +54,19 @@ internal sealed partial class SelfTestRunner
             SetupSkip(F($"setup failed: the 0.3 m step never reached a settle ({walk.State})"));
             yield break;
         }
-        // Creeping through the settle keeps the view off its hold band, so the settle ends at its max in a rest.
-        var crept = near + forward * 0.12f;
-        yield return MoveHead(home, level, hands, near, crept, 2f, linear: true);
+        // Creeping through the settle keeps the view off its hold band, so the settle ends at its max in a rest; the
+        // head stops on the frame it rests, where the rest point is read.
+        var crept = near;
+        for (float t0 = Now; Now - t0 < 2f && walk.Walking; )
+        {
+            yield return null;
+            crept += forward * (0.06f * Time.deltaTime);
+            ScriptHead(home + crept, level);
+            PlaceHands(hands, home, Quaternion.identity, crept);
+        }
         yield return WaitFor(() => !walk.Walking, StanceWaitMax);
-        float rest = RestMoveOnDebt();
+        var restAt = RestMoveOnDebtVector();
+        float rest = restAt.magnitude;
         int pushes = walk.Pushes;
         if (walk.Walking || !walk.Rested || rest < 0.1f || rest > walk.Start)
         {
@@ -74,20 +82,29 @@ internal sealed partial class SelfTestRunner
         float atOnce = LocomotionInput.StanceAtOnce;
         float target = Mathf.Min(rest + 0.12f, atOnce - 0.03f);
         var at = crept;
-        float t0 = Now;
+        // Until the push: past Start off the rest point the rest clears by design, past AtOnce the walk goes at once;
+        // either makes the run say nothing about #425.
+        float fromRestMost = 0f;
+        float debtMost = 0f;
+        void Track()
+        {
+            var debt = RestMoveOnDebtVector();
+            fromRestMost = Mathf.Max(fromRestMost, Vector2.Distance(debt, restAt));
+            debtMost = Mathf.Max(debtMost, debt.magnitude);
+        }
         // Moved on at 0.3 m/s along the rest until the measured debt reads the target, at most 0.3 m.
-        while (RestMoveOnDebt() < target && Now - t0 < 1f)
+        for (float t0 = Now; RestMoveOnDebtVector().magnitude < target && Now - t0 < 1f; )
         {
             yield return null;
             at += forward * (0.3f * Time.deltaTime);
             ScriptHead(home + at, level);
             PlaceHands(hands, home, Quaternion.identity, at);
+            Track();
         }
         float stopped = Now;
         float firstPush = float.NaN;
         float heldMost = 0f;
         float debtLeast = float.PositiveInfinity;
-        float debtMost = 0f;
         float headBody = 0f;
         bool restedThrough = true;
         while (Now - stopped < RestMoveOnHold)
@@ -98,18 +115,26 @@ internal sealed partial class SelfTestRunner
                 firstPush = Now - stopped;
                 break;
             }
-            float debt = RestMoveOnDebt();
-            debtLeast = Mathf.Min(debtLeast, debt);
-            debtMost = Mathf.Max(debtMost, debt);
+            Track();
+            debtLeast = Mathf.Min(debtLeast, RestMoveOnDebtVector().magnitude);
             heldMost = Mathf.Max(heldMost, walk.HeldSeconds);
             headBody = Mathf.Max(headBody, RigDriver.HeadOffBodyDebt);
             restedThrough &= walk.Rested;
         }
         float limit = walk.Delay + 1f;
         string read = F(
-            $"rest {rest:0.000} m after {pushes} pushes, moved on to {target:0.000} m (at-once {atOnce:0.000}); held still: debt {debtLeast:0.000}-{debtMost:0.000} m, head-body {headBody:0.000} m, held up to {heldMost:0.00} s (delay {walk.Delay:0.00}), rested {restedThrough}"
+            $"rest {rest:0.000} m after {pushes} pushes, moved on to {target:0.000} m (at-once {atOnce:0.000}); held still: debt {debtLeast:0.000}-{debtMost:0.000} m, at most {fromRestMost:0.000} m off the rest point (start {walk.Start:0.00}), head-body {headBody:0.000} m, held up to {heldMost:0.00} s (delay {walk.Delay:0.00}), rested {restedThrough}"
         );
         Plugin.Log.LogInfo($"[selftest] rest-move-on {read}, first push {firstPush:0.00} s");
+        if (fromRestMost > walk.Start || debtMost > atOnce)
+        {
+            yield return RestMoveOnHome(home, level, hands, at);
+            SetupSkip(
+                "setup failed: the debt left the case (past Start off the rest, or past at-once): "
+                    + read
+            );
+            yield break;
+        }
         StanceJudges.Judge(
             "vr.301b-push",
             firstPush <= limit,
@@ -145,8 +170,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The stance walk's level debt now, world metres (what <see cref="StanceWalk.Update"/> is given).</summary>
-    static float RestMoveOnDebt() =>
-        new Vector2(RigDriver.StanceDebt.x, RigDriver.StanceDebt.z).magnitude;
+    static Vector2 RestMoveOnDebtVector() => new(RigDriver.StanceDebt.x, RigDriver.StanceDebt.z);
 
     IEnumerator RestMoveOnHome(Vector3 home, Quaternion level, HandPoses hands, Vector3 from)
     {

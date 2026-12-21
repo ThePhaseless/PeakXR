@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Interact;
 using PeakXR.Inventory;
 using PeakXR.Rig;
 using PeakXR.VR;
@@ -56,6 +57,13 @@ internal sealed partial class SelfTestRunner
                 p.EmptySlot(Optionable<byte>.Some(3));
         });
         OnRestore(ReleaseHead);
+        // With ReleaseToDrop off a Worn release wears anywhere (PackCarry), so the Worn half would pass for nothing.
+        var drop = InteractConfig.Instance.ReleaseToDropEntry;
+        if (drop != null && !drop.Value)
+        {
+            drop.Value = true;
+            OnRestore(() => drop.Value = false);
+        }
         var misses = new List<string>();
         var notes = new List<string>();
         foreach (bool worn in new[] { false, true })
@@ -75,7 +83,14 @@ internal sealed partial class SelfTestRunner
                         notes
                     );
                     if (!stepOk)
+                    {
+                        // The setup failure stands; the misses before it still go with it.
+                        if (misses.Count > 0)
+                            failNote +=
+                                F($" | {misses.Count} spots dropped the pack before it: ")
+                                + string.Join("; ", misses);
                         yield break;
+                    }
                 }
                 yield return StandUp(a);
             }
@@ -104,6 +119,13 @@ internal sealed partial class SelfTestRunner
         string carry = apple != null ? "Worn" : "Held";
         string label = F($"({spot}) {Side(a)} {carry}");
         ClearGroundPacks();
+        // The last spot's Apple is dropped, not left to the open hand (which may holster it), as vr.32 does.
+        if (HeldItem() is { } kept && kept is not Backpack)
+        {
+            yield return DropHeld();
+            if (!stepOk)
+                yield break;
+        }
         yield return WearNew(prefab);
         if (!stepOk)
             yield break;
@@ -173,7 +195,7 @@ internal sealed partial class SelfTestRunner
                 turned = true;
                 yield return Wait(0.3f);
                 read = SpotRead(a);
-                yield return GripTo(a, 0f, 0.4f);
+                yield return GripTo(a, 0f, 0.1f);
                 yield return Wait(0.2f);
                 break;
             case 'g':
@@ -197,7 +219,7 @@ internal sealed partial class SelfTestRunner
                 scripted = true;
                 yield return MoveHead(home, level, HandsNow(), Vector3.zero, moved, 0.3f);
                 read = SpotRead(a);
-                yield return GripTo(a, 0f, 0.2f);
+                yield return GripTo(a, 0f, 0.1f);
                 yield return Wait(0.1f);
                 break;
             }
@@ -284,6 +306,7 @@ internal sealed partial class SelfTestRunner
         lastSpotYaw = Mathf.DeltaAngle(headYaw, inv.SlotYaw);
         lastSpotNearest = nearest;
         lastSpotAhead = off.z;
+        lastSpotBody = new Vector2(body.x, body.z).magnitude;
         return F(
             $"at the anchor {inv.AtPackAnchor(left)}, nearest shoulder anchor {nearest:0.000} m (catch {SpotCatch:0.00}), ahead of the tracked neck {off.z:0.000} m (gate {BodySlotLayout.BackGateForward:0.00}), hand from the neck f{off.z:0.00} r{off.x:0.00} u{off.y:0.00}, slot yaw {lastSpotYaw:+0;-0} deg off the head, body-view f{body.z:0.00} r{body.x:0.00}"
         );
@@ -294,7 +317,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>The last <see cref="SpotRead"/>'s slot yaw off the head (deg), nearest anchor and ahead (m).</summary>
     static float lastSpotYaw,
         lastSpotNearest,
-        lastSpotAhead;
+        lastSpotAhead,
+        lastSpotBody;
 
     /// <summary>Which gate the last read missed and the #443 hypothesis that miss supports.</summary>
     static string MissCause(bool left, char spot)
@@ -310,7 +334,8 @@ internal sealed partial class SelfTestRunner
                 ? F($"H2: the slots turn with the body, {yaw:0} deg off the head")
             : spot is 'c' or 'd' && yaw <= 5f && far
                 ? "H3: the zone sits on the shoulder, not the back"
-            : spot == 'h' ? "H1: the body off the view moves the zone"
+            : spot == 'h' && lastSpotBody >= 0.1f
+                ? F($"H1: the body {lastSpotBody:0.00} m off the view moves the zone")
             : "no hypothesis singled out";
         return F($"{Side(left)} hand {gate}; {why}");
     }
