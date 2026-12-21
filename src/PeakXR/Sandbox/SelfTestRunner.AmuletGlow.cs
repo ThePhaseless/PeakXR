@@ -1,0 +1,532 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using Peak;
+using PeakXR.Core;
+using PeakXR.Render;
+using PeakXR.VR;
+using Photon.Pun;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// <c>vr.508b-amulet-glow-shimmer</c> (#436, an amulet's glow switching on and off): reads both eyes on an amulet's
+/// glow and, where the level has one, an amulet statue, with the head still and then turning, as shipped, with
+/// <c>Render.SharedEyeCulling</c> off and with the resident drawer's GPU occlusion culling off. The game's logic never
+/// toggles the glow (AmuletBase.oneWayUse skips OnGemVisualsUpdated, AmuletBase.cs:101-107): a real on/off is render-side
+/// or authored. The amulet's glow is two particle systems (AmuletGlow on Particles/Lit, AmuletGlow2 on
+/// FuckassAdditive), neither eye-keyed in the shader inventory; the statue (AmuletSpawner_*) adds flames on
+/// GD/FireParticle, whose distortion noise is keyed to the eye (FireSmall_Belltower, _Distortion 0.4), so its region is
+/// read on its own. Each renderer is logged with its shader and whether the inventory marks it eye-keyed.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    const string AmuletGlowId = "vr.508b-amulet-glow-shimmer";
+
+    /// <summary>Eye reads per phase (head still, head turning 10 degrees a second).</summary>
+    const int GlowReads = 48;
+
+    /// <summary>A grid pixel is the glow's when switching the glow off moves its luma by more than this.</summary>
+    const float GlowMaskStep = 6f;
+
+    /// <summary>Shaders the eye-diff inventory (2026-12-21) found keyed to the eye position or the screen: their pattern
+    /// differs per eye and moves with the head, a shimmer by design until that class is fixed.</summary>
+    static readonly string[] EyeKeyedShaders =
+    {
+        "GD/FireParticle",
+        "SmokeParticle",
+        "GD/SphereFog",
+        "Screenspace",
+        "Scouts/UI",
+        "GD/ScreenVFX",
+        "GD/UIScreenMesh",
+    };
+
+    IEnumerator AmuletGlowStep()
+    {
+        if (filter == null || !filter.Matches(AmuletGlowId))
+        {
+            stepSkip =
+                $"runs only when chosen by name ({SelfTestFeature.OnlyFlag} ...,{AmuletGlowId}): it takes a minute and a half";
+            yield break;
+        }
+        if (!EyesReady(out var cam, out var display))
+            yield break;
+        var urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+        var rig = VRRig.Instance;
+        var c = Character.localCharacter;
+        if (urp == null || c == null || !RenderFixesFeature.SharedEyeCulling.Value)
+        {
+            SetupSkip("no URP asset or local character, or Render.SharedEyeCulling off");
+            yield break;
+        }
+        bool occlusion = urp.gpuResidentDrawerEnableOcclusionCullingInCameras;
+        OnRestore(() =>
+        {
+            RenderFixesFeature.SharedEyeCulling.Value = true;
+            urp.gpuResidentDrawerEnableOcclusionCullingInCameras = occlusion;
+            if (warpedForProp)
+            {
+                warpedForProp = false;
+                WarpToSpawn(Character.localCharacter);
+            }
+        });
+        string avatar = HideAvatarFromReads();
+        var fails = new List<string>();
+        var notes = new List<string> { avatar };
+
+        // Every amulet prefab's renderers; the first is spawned 1.5 m ahead at eye height less 0.4 m and held still.
+        Item first = null;
+        foreach (var item in SandboxActions.Items)
+        {
+            if (item == null || item.GetComponentInChildren<AmuletBase>(true) == null)
+                continue;
+            if (first == null)
+                first = item;
+            Plugin.Log.LogInfo(
+                $"[selftest] {AmuletGlowId}: inventory {item.name}: {GlowInventory(item.gameObject)}"
+            );
+        }
+        if (first == null)
+        {
+            stepSkip = "no amulet prefab (AmuletBase) in the item database";
+            yield break;
+        }
+        var head = rig.Head;
+        var spot = head.position + Flat(head.forward) * 1.5f - Vector3.up * 0.4f;
+        if (!SandboxActions.SpawnItemAt(first, spot))
+        {
+            SetupSkip($"could not spawn {first.name}");
+            yield break;
+        }
+        var go = SandboxActions.LastSpawned;
+        OnRestore(() =>
+        {
+            if (go != null)
+                PhotonNetwork.Destroy(go);
+        });
+        yield return null;
+        var spawnedItem = go != null ? go.GetComponent<Item>() : null;
+        if (spawnedItem != null && spawnedItem.rig != null)
+        {
+            spawnedItem.rig.isKinematic = true;
+            spawnedItem.transform.position = spot;
+            Physics.SyncTransforms();
+        }
+        // The particles warm up and the eye model settles.
+        yield return Wait(1.5f);
+        yield return EyesSettled();
+        if (!stepOk)
+            yield break;
+        yield return GlowTarget(cam, display, first.name, go, fails, notes);
+
+        // An amulet statue, where the level has one: the player saw "that funny totem" with a shimmer round it.
+        var statue = Nearest<PropSpawner_AmuletStatues>(
+            c.Center,
+            s => s.transform.childCount > 0 && s.transform.GetChild(0).gameObject.activeInHierarchy
+        );
+        if (statue == null)
+            notes.Add(
+                "no amulet statue in this level (AmuletSpawner_* ship with sharedassets4, level4's map): statue not read"
+            );
+        else if (stepOk)
+        {
+            var root = statue.transform.GetChild(0).gameObject;
+            Plugin.Log.LogInfo(
+                $"[selftest] {AmuletGlowId}: inventory statue {root.name} at {root.transform.position}: {GlowInventory(root)}"
+            );
+            var centre = RendererBounds(root.GetComponentsInChildren<Renderer>()).center;
+            yield return WarpFacing(centre, 1.5f);
+            yield return EyesSettled();
+            if (stepOk)
+                yield return GlowTarget(cam, display, "statue " + root.name, root, fails, notes);
+        }
+        Conclude(fails, notes);
+    }
+
+    /// <summary>Reads one target in each variant and judges it. Glow is AmuletGlow*'s particles; fire is every other
+    /// particle renderer under the target (the statue's flames and smoke).</summary>
+    IEnumerator GlowTarget(
+        Camera cam,
+        UnityEngine.XR.XRDisplaySubsystem display,
+        string name,
+        GameObject root,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        var glow = new List<Renderer>();
+        var fire = new List<Renderer>();
+        foreach (var r in root.GetComponentsInChildren<ParticleSystemRenderer>())
+            (InGlow(r.transform) ? glow : fire).Add(r);
+        var urp = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
+        var variants = new (string Name, Action Apply)[]
+        {
+            ("shipped", null),
+            ("shared-cull-off", () => RenderFixesFeature.SharedEyeCulling.Value = false),
+            ("occlusion-off", () => urp.gpuResidentDrawerEnableOcclusionCullingInCameras = false),
+        };
+        bool occlusion = urp.gpuResidentDrawerEnableOcclusionCullingInCameras;
+        var regions = new (string Region, List<Renderer> Parts)[]
+        {
+            ("glow", glow),
+            ("fire", fire),
+        };
+        foreach (var (region, parts) in regions)
+        {
+            if (parts.Count == 0)
+                continue;
+            float shippedRatio = 0f;
+            bool shippedShimmers = false;
+            string calmer = null;
+            foreach (var v in variants)
+            {
+                RenderFixesFeature.SharedEyeCulling.Value = true;
+                urp.gpuResidentDrawerEnableOcclusionCullingInCameras = occlusion;
+                v.Apply?.Invoke();
+                yield return Wait(0.5f);
+                var m = new GlowMeasure();
+                yield return GlowReadsFor(
+                    cam,
+                    display,
+                    parts,
+                    m,
+                    $"{SafeTag(name)}-{region}-{v.Name}"
+                );
+                if (m.Problem != null)
+                {
+                    SetupSkip($"{name} {region} {v.Name}: {m.Problem}");
+                    yield break;
+                }
+                float ratio = m.Control > 1e-3f ? m.Shimmer / m.Control : 0f;
+                string line = F(
+                    $"{name} {region} {v.Name}: mask L {m.MaskL} R {m.MaskR} px, glow luma median L {Median(m.StillL):0.0} R {Median(m.StillR):0.0}, dropouts L {m.DropL} R {m.DropR} (under half the median, back within 6 reads), L/R off 0.7-1.4 on {m.RatioOff} of {GlowReads} still reads, shimmer {m.Shimmer:0.000} against control {m.Control:0.000} ({ratio:0.0}x), turning: box L/R {m.TurnRatioMin:0.00}-{m.TurnRatioMax:0.00}, box dropouts L {m.TurnDropL} R {m.TurnDropR}; renderers visible {m.Visible} of {2 * GlowReads} reads; {m.Reads} reads in {m.Seconds:0.0} s"
+                );
+                PerfLog("amulet-glow " + line);
+                notes.Add(line);
+                if (v.Name == "shipped")
+                {
+                    shippedRatio = ratio;
+                    shippedShimmers = ratio > 3f;
+                    if (m.DropL + m.DropR > 0)
+                        fails.Add(
+                            F(
+                                $"{name} {region}: the glow dropped under half its median and came back {m.DropL + m.DropR} times with the head still (#436 reproduced; read the variants for the cause)"
+                            )
+                        );
+                    if (m.RatioOff > 2)
+                        fails.Add(
+                            F(
+                                $"{name} {region}: the eyes disagree on the glow (L/R outside 0.7-1.4) on {m.RatioOff} still reads (#436: one eye culls or draws it differently)"
+                            )
+                        );
+                }
+                else if (shippedShimmers && ratio <= 3f)
+                    calmer = F($"{v.Name} ({ratio:0.0}x)");
+            }
+            if (shippedShimmers && calmer != null)
+                fails.Add(
+                    F(
+                        $"{name} {region}: shimmers {shippedRatio:0.0}x the rest of the picture as shipped and stays under 3x with {calmer}: {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "the shared eye culling (EyeCulling)" : "the resident drawer's GPU occlusion culling")} causes it (#436 hypothesis {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "2" : "3")})"
+                    )
+                );
+            else if (shippedShimmers)
+                notes.Add(
+                    F(
+                        $"{name} {region} shimmers {shippedRatio:0.0}x the rest in every variant: not the culling; authored, or a shader keyed to the eye"
+                    )
+                );
+        }
+        RenderFixesFeature.SharedEyeCulling.Value = true;
+        urp.gpuResidentDrawerEnableOcclusionCullingInCameras = occlusion;
+    }
+
+    sealed class GlowMeasure
+    {
+        public string Problem;
+        public int MaskL,
+            MaskR,
+            DropL,
+            DropR,
+            RatioOff,
+            TurnDropL,
+            TurnDropR,
+            Visible,
+            Reads;
+        public float Shimmer,
+            Control,
+            Seconds,
+            TurnRatioMin = float.MaxValue,
+            TurnRatioMax;
+        public readonly List<float> StillL = new(),
+            StillR = new();
+    }
+
+    /// <summary>The mask from a read with the region's renderers on and one with them off, then
+    /// <see cref="GlowReads"/> still reads (masked glow luma per eye, ShimmerScore on the first 16) and as many with
+    /// the rig turning 10 degrees a second (the box round the renderers' bounds, re-projected per read).</summary>
+    IEnumerator GlowReadsFor(
+        Camera cam,
+        UnityEngine.XR.XRDisplaySubsystem display,
+        List<Renderer> parts,
+        GlowMeasure m,
+        string shot
+    )
+    {
+        var rig = VRRig.Instance;
+        float began = Time.unscaledTime;
+        var on = new EyeImages(2);
+        yield return ReadEyes(cam, display, on);
+        foreach (var r in parts)
+            r.enabled = false;
+        var off = new EyeImages(2);
+        try
+        {
+            yield return ReadEyes(cam, display, off);
+        }
+        finally
+        {
+            foreach (var r in parts)
+                if (r != null)
+                    r.enabled = true;
+        }
+        if (ReadsProblem(on, off) is { } problem)
+        {
+            m.Problem = problem;
+            yield break;
+        }
+        int w = on.Width / ShimmerLumaStep,
+            h = on.Height / ShimmerLumaStep;
+        var offL = EyeImageMatch.Luma(off.Pixels[0], on.Width, on.Height, ShimmerLumaStep);
+        var offR = EyeImageMatch.Luma(off.Pixels[1], on.Width, on.Height, ShimmerLumaStep);
+        var maskL = GlowMask(
+            EyeImageMatch.Luma(on.Pixels[0], on.Width, on.Height, ShimmerLumaStep),
+            offL
+        );
+        var maskR = GlowMask(
+            EyeImageMatch.Luma(on.Pixels[1], on.Width, on.Height, ShimmerLumaStep),
+            offR
+        );
+        m.MaskL = Count(maskL);
+        m.MaskR = Count(maskR);
+        if (m.MaskL < 20 || m.MaskR < 20)
+        {
+            m.Problem =
+                $"the region is empty: switching it off moved {m.MaskL} / {m.MaskR} grid pixels (left/right) by over {GlowMaskStep} luma";
+            yield break;
+        }
+        SaveEye(on, $"shimmer-amulet-{shot}-first-left");
+        var frames = new List<float[]>(ShimmerReads);
+        for (int i = 0; i < GlowReads; i++)
+        {
+            var read = new EyeImages(2);
+            yield return ReadEyes(cam, display, read);
+            if (ReadsProblem(on, read) is { } bad)
+            {
+                m.Problem = bad;
+                yield break;
+            }
+            var l = EyeImageMatch.Luma(read.Pixels[0], read.Width, read.Height, ShimmerLumaStep);
+            var r = EyeImageMatch.Luma(read.Pixels[1], read.Width, read.Height, ShimmerLumaStep);
+            m.StillL.Add(MaskedGain(l, offL, maskL));
+            m.StillR.Add(MaskedGain(r, offR, maskR));
+            if (frames.Count < ShimmerReads)
+                frames.Add(l);
+            m.Visible += AllVisible(parts) ? 1 : 0;
+            m.Reads++;
+        }
+        m.DropL = ReproMeasures.Dropouts(m.StillL, 0.5f, 6);
+        m.DropR = ReproMeasures.Dropouts(m.StillR, 0.5f, 6);
+        m.RatioOff = ReproMeasures.RatioOutside(m.StillL, m.StillR, 0.7f, 1.4f, 1f);
+        var wasted = ShimmerScore.Wasted(frames);
+        (m.Shimmer, m.Control) = ShimmerScore.Flicker(wasted, maskL);
+        SaveShimmerMap(wasted, w, h, $"shimmer-amulet-{shot}-map");
+
+        // Turning: the box round the renderers in each eye, through the matrices that read used.
+        var boxL = new List<float>();
+        var boxR = new List<float>();
+        float turned = 0f;
+        float last = Time.unscaledTime;
+        try
+        {
+            for (int i = 0; i < GlowReads; i++)
+            {
+                float step = 10f * (Time.unscaledTime - last);
+                last = Time.unscaledTime;
+                rig.RotateYaw(step);
+                turned += step;
+                var read = new EyeImages(2);
+                yield return ReadEyes(cam, display, read);
+                if (ReadsProblem(on, read) is { } bad)
+                {
+                    m.Problem = bad;
+                    yield break;
+                }
+                var corners = Corners(RendererBounds(parts));
+                float bl = BoxLuma(read, 0, corners);
+                float br = BoxLuma(read, 1, corners);
+                boxL.Add(bl);
+                boxR.Add(br);
+                if (bl > 0f && br > 0f)
+                {
+                    m.TurnRatioMin = Mathf.Min(m.TurnRatioMin, bl / br);
+                    m.TurnRatioMax = Mathf.Max(m.TurnRatioMax, bl / br);
+                }
+                m.Visible += AllVisible(parts) ? 1 : 0;
+                m.Reads++;
+            }
+        }
+        finally
+        {
+            rig.RotateYaw(-turned);
+        }
+        m.TurnDropL = ReproMeasures.Dropouts(boxL, 0.5f, 6);
+        m.TurnDropR = ReproMeasures.Dropouts(boxR, 0.5f, 6);
+        m.Seconds = Time.unscaledTime - began;
+    }
+
+    static bool[] GlowMask(float[] on, float[] off)
+    {
+        var mask = new bool[on.Length];
+        for (int i = 0; i < on.Length; i++)
+            mask[i] = Mathf.Abs(on[i] - off[i]) > GlowMaskStep;
+        return mask;
+    }
+
+    static int Count(bool[] mask)
+    {
+        int n = 0;
+        foreach (bool b in mask)
+            n += b ? 1 : 0;
+        return n;
+    }
+
+    /// <summary>The mean luma the glow adds over the off read, on its own pixels.</summary>
+    static float MaskedGain(float[] read, float[] off, bool[] mask)
+    {
+        double sum = 0;
+        int n = 0;
+        for (int i = 0; i < read.Length; i++)
+            if (mask[i])
+            {
+                sum += Mathf.Abs(read[i] - off[i]);
+                n++;
+            }
+        return n > 0 ? (float)(sum / n) : 0f;
+    }
+
+    /// <summary>Mean luma of the box round <paramref name="corners"/> in one eye; 0 when it is behind the eye or empty.</summary>
+    static float BoxLuma(EyeImages read, int eye, List<Vector3> corners)
+    {
+        var box = EyeBox(read, eye, corners, out _);
+        if (box.Area <= 0)
+            return 0f;
+        var px = read.Pixels[eye];
+        double sum = 0;
+        for (int y = box.Y; y < box.Y + box.Height; y++)
+        for (int x = box.X; x < box.X + box.Width; x++)
+        {
+            int i = (y * read.Width + x) * 4;
+            sum += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+        }
+        return (float)(sum / box.Area);
+    }
+
+    static bool AllVisible(List<Renderer> parts)
+    {
+        foreach (var r in parts)
+            if (r != null && !r.isVisible)
+                return false;
+        return true;
+    }
+
+    static Bounds RendererBounds(IReadOnlyList<Renderer> parts)
+    {
+        var b = parts.Count > 0 ? parts[0].bounds : default;
+        foreach (var r in parts)
+            if (r != null)
+                b.Encapsulate(r.bounds);
+        return b;
+    }
+
+    static List<Vector3> Corners(Bounds b)
+    {
+        var list = new List<Vector3>(8);
+        for (int i = 0; i < 8; i++)
+            list.Add(
+                b.center
+                    + Vector3.Scale(
+                        b.extents,
+                        new Vector3(
+                            (i & 1) == 0 ? -1 : 1,
+                            (i & 2) == 0 ? -1 : 1,
+                            (i & 4) == 0 ? -1 : 1
+                        )
+                    )
+            );
+        return list;
+    }
+
+    static float Median(List<float> values)
+    {
+        if (values.Count == 0)
+            return 0f;
+        var sorted = values.ToArray();
+        Array.Sort(sorted);
+        return sorted[sorted.Length / 2];
+    }
+
+    static bool InGlow(Transform t)
+    {
+        for (; t != null; t = t.parent)
+            if (t.name.StartsWith("AmuletGlow", StringComparison.Ordinal))
+                return true;
+        return false;
+    }
+
+    static string SafeTag(string name) => name.Replace(' ', '-');
+
+    /// <summary>What "the glow" is: every renderer with its shader, queue, GPU-driven flag and whether the inventory
+    /// marks the shader eye-keyed (W/Peak_* only with a non-zero _ViewDirBlend), every particle system and light,
+    /// and any animator.</summary>
+    static string GlowInventory(GameObject root)
+    {
+        var sb = new StringBuilder();
+        foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+        {
+            var mat = r.sharedMaterial;
+            var shader = mat != null && mat.shader != null ? mat.shader.name : "none";
+            bool keyed =
+                Array.IndexOf(EyeKeyedShaders, shader) >= 0
+                || (
+                    shader.StartsWith("W/Peak_", StringComparison.Ordinal)
+                    && mat.HasFloat("_ViewDirBlend")
+                    && mat.GetFloat("_ViewDirBlend") != 0f
+                );
+            string distortion =
+                mat != null && mat.HasFloat("_Distortion")
+                    ? F($" distortion {mat.GetFloat("_Distortion"):0.##}")
+                    : "";
+            sb.Append(
+                F(
+                    $"{r.name} {r.GetType().Name} '{(mat != null ? mat.name : "none")}' [{shader}] queue {(mat != null ? mat.renderQueue : 0)} gpu-driven {ResidentDrawer.Allowed(r)?.ToString() ?? "unknown"} active {r.gameObject.activeInHierarchy}{distortion}{(keyed ? " EYE-KEYED" : "")}; "
+                )
+            );
+        }
+        foreach (var ps in root.GetComponentsInChildren<ParticleSystem>(true))
+            sb.Append(
+                F(
+                    $"particles {ps.name} playing {ps.isPlaying} {ps.main.simulationSpace} loop {ps.main.loop}; "
+                )
+            );
+        foreach (var light in root.GetComponentsInChildren<Light>(true))
+            sb.Append(F($"light {light.name} {light.intensity:0.##} enabled {light.enabled}; "));
+        foreach (var anim in root.GetComponentsInChildren<Animator>(true))
+            sb.Append($"animator {anim.name}; ");
+        return sb.ToString();
+    }
+}

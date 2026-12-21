@@ -832,6 +832,12 @@ internal sealed partial class Observer : MonoBehaviour
                     StartCoroutine(ArmEdgeRequest(id, t));
                 continue;
             }
+            if (what == MpRequest.HangRope)
+            {
+                if (!finished)
+                    StartCoroutine(HangRopeRequest(id, lines[requestLines.Next]));
+                continue;
+            }
             if (what == MpRequest.CopyWindow)
             {
                 var window = MpRequest.ReadTag(lines[requestLines.Next]);
@@ -969,6 +975,10 @@ internal sealed partial class Observer : MonoBehaviour
             case MpRequest.TestPropOff:
                 RemoveTestProp();
                 note = "test prop removed";
+                return true;
+            case MpRequest.HangRopeOff:
+                RemoveHungRope();
+                note = "rope removed";
                 return true;
             default:
                 note = "unknown request";
