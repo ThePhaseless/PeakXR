@@ -130,20 +130,6 @@ public class PracticeTests
             PracticeStart.Decide(inRoom, offline, atTitle, inAirport, loading, enteringRoom)
         );
 
-    [Theory]
-    [InlineData(true, false, false, true, true)]
-    [InlineData(false, false, false, true, false)]
-    [InlineData(true, true, false, true, false)]
-    [InlineData(true, false, true, true, false)]
-    [InlineData(true, false, false, false, false)]
-    public void Offer_OnceInVR_OnTheTitleMainPage_NeverInTheSelfTest(
-        bool vr,
-        bool offered,
-        bool selfTest,
-        bool titleMainPage,
-        bool expected
-    ) => Assert.Equal(expected, PracticeStart.ShouldOffer(vr, offered, selfTest, titleMainPage));
-
     [Fact]
     public void Dwell_FiresOnceAfterHolding_AndRearmsOnExit()
     {

@@ -26,23 +26,20 @@ internal sealed class LightsConfig
                 s,
                 "StrikeToLight",
                 true,
-                "Swipe your free hand quickly over a held flare to strike it, or over a held candle's wick to light "
-                    + "or snuff it. The trigger of the holding hand still works."
+                "Swipe your free hand fast over a held flare to strike it, or over a candle's wick to light or snuff it."
             ),
             pullToLight = file.Bind(
                 s,
                 "PullToLight",
                 true,
-                "Light a held flare like a real one: close your free hand on either end of it and pull that end "
-                    + "away along the flare (10 cm within a second), as if pulling off its cap or cord. The trigger "
-                    + "of the holding hand still works."
+                "Close your free hand on an end of a held flare and pull it away to light it, like pulling off a cap."
             ),
             strikeSpeed = file.Bind(
                 s,
                 "StrikeSpeed",
                 1.5f,
                 new ConfigDescription(
-                    "How fast (metres per second) the free hand must move for a strike to count.",
+                    "How fast your free hand must move for a strike to count.",
                     new AcceptableValueRange<float>(0.5f, 4f)
                 )
             ),
@@ -50,8 +47,7 @@ internal sealed class LightsConfig
                 s,
                 "HeldLightShadows",
                 false,
-                "Let the light in your hand cast shadows. Off keeps your own VR hand and arm, which sit right next "
-                    + "to the light, from throwing large moving shadows over the scene, and skips its shadow maps."
+                "The light in your hand casts shadows, big moving ones of your own arm too, at some GPU cost."
             ),
         };
     }

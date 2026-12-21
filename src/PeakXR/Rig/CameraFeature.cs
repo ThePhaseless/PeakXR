@@ -1,3 +1,4 @@
+using System.Globalization;
 using BepInEx.Configuration;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -27,10 +28,8 @@ public sealed class CameraFeature : Feature
     internal static ConfigEntry<float> ThirdPersonDistance;
     internal static ConfigEntry<float> ThirdPersonHeight;
     internal static ConfigEntry<float> ThirdPersonFollow;
-    internal static ConfigEntry<float> BodySmoothing;
     internal static ConfigEntry<float> FadeSeconds;
     internal static ConfigEntry<float> RecenterHoldSeconds;
-    internal static ConfigEntry<float> NearClip;
     internal static ConfigEntry<MirrorEye> Mirror;
     internal static ConfigEntry<float> WorldScaleEntry;
     internal static ConfigEntry<WorldScaleMode> WorldScaleModeEntry;
@@ -60,6 +59,11 @@ public sealed class CameraFeature : Feature
         rig.Recenter();
     }
 
+    /// <summary>Whether a removed key's saved text holds <paramref name="value"/>.</summary>
+    private static bool Holds(string text, float value) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float saved)
+        && saved == value;
+
     public override string Id => "rig.camera";
 
     /// <summary>Right after xr.bootstrap, so the rig exists before features that read it subscribe.</summary>
@@ -73,11 +77,7 @@ public sealed class CameraFeature : Feature
             "TakeoverView",
             TakeoverView.ThirdPerson,
             new ConfigDescription(
-                "View when the game takes the camera (ragdoll, passed out, spectating, rocket). ThirdPerson: a "
-                    + "detached view behind the body that follows slowly. FirstPerson: stay at the eyes with the "
-                    + "horizon locked. Both keep your own rotation and switch behind a fade. Comfort warning: "
-                    + "FirstPerson rides the body while it tumbles, and a teammate's head while spectating, so the "
-                    + "view moves without you; ThirdPerson is the comfortable choice."
+                "Your view when you ragdoll or spectate. ThirdPerson: behind the body, comfortable. FirstPerson: at the eyes."
             )
         );
         DetachOnRagdoll = Plugin.Settings.Bind(
@@ -85,7 +85,7 @@ public sealed class CameraFeature : Feature
             "DetachOnRagdoll",
             true,
             new ConfigDescription(
-                "With TakeoverView ThirdPerson, also leave the body while it tumbles (falls, knock-downs)."
+                "In the third-person view, also leave your body while it tumbles."
             )
         );
         ThirdPersonDistance = Plugin.Settings.Bind(
@@ -93,7 +93,7 @@ public sealed class CameraFeature : Feature
             "ThirdPersonDistance",
             3f,
             new ConfigDescription(
-                "Metres behind the followed body in the detached view.",
+                "How far behind the body the third-person view stands.",
                 new AcceptableValueRange<float>(1f, 8f)
             )
         );
@@ -102,7 +102,7 @@ public sealed class CameraFeature : Feature
             "ThirdPersonHeight",
             1f,
             new ConfigDescription(
-                "Metres above the followed body in the detached view.",
+                "How high above the body the third-person view stands.",
                 new AcceptableValueRange<float>(0f, 4f)
             )
         );
@@ -111,27 +111,22 @@ public sealed class CameraFeature : Feature
             "ThirdPersonFollow",
             0.8f,
             new ConfigDescription(
-                "How quickly the detached view follows the body (per second). 0 keeps it still and re-places "
-                    + "it behind a fade when the body gets far away.",
+                "How quickly the third-person view follows the body; at zero it holds still and moves behind a fade.",
                 new AcceptableValueRange<float>(0f, 5f)
             )
         );
-        BodySmoothing = Plugin.Settings.Bind(
-            section,
-            "BodySmoothing",
-            20f,
-            new ConfigDescription(
-                "Filters the physics jitter of the body the view rides on (per second; higher follows tighter). "
-                    + "The view never trails the body by more than 10 cm across or 10 cm in height.",
-                new AcceptableValueRange<float>(5f, 60f)
-            )
-        );
+        // Two tuning keys became fixed values (#455): the saved text leaves the file, and a changed one is logged once.
+        string smoothing = ConfigMigration.Removed(Plugin.Settings, section, "BodySmoothing");
+        if (smoothing != null && !Holds(smoothing, RigDriver.BodySmoothing))
+            Plugin.Log.LogInfo(
+                $"[config] Camera.BodySmoothing is removed: PeakXR uses {RigDriver.BodySmoothing.ToString(CultureInfo.InvariantCulture)}"
+            );
         FadeSeconds = Plugin.Settings.Bind(
             section,
             "FadeSeconds",
             0.25f,
             new ConfigDescription(
-                "Fade duration when the view switches (out and in).",
+                "How long the fade lasts when your view switches.",
                 new AcceptableValueRange<float>(0.05f, 1f)
             )
         );
@@ -140,8 +135,7 @@ public sealed class CameraFeature : Feature
             "RecenterHoldSeconds",
             1f,
             new ConfigDescription(
-                "Hold the menu button this long to recenter (position, heading and eye height). Shorter presses "
-                    + "pause.",
+                "Hold the menu button this long to recenter your view; shorter presses pause.",
                 new AcceptableValueRange<float>(0.5f, 3f)
             )
         );
@@ -152,24 +146,17 @@ public sealed class CameraFeature : Feature
             "Recenter now",
             RecenterNow
         );
-        NearClip = Plugin.Settings.Bind(
-            section,
-            "NearClip",
-            0.03f,
-            new ConfigDescription(
-                "Near clip plane in metres while in VR, so hands and held items close to the face stay visible.",
-                new AcceptableValueRange<float>(0.01f, 0.1f)
-            )
-        );
+        string near = ConfigMigration.Removed(Plugin.Settings, section, "NearClip");
+        if (near != null && !Holds(near, RigDriver.NearClip))
+            Plugin.Log.LogInfo(
+                $"[config] Camera.NearClip is removed: PeakXR uses {RigDriver.NearClip.ToString(CultureInfo.InvariantCulture)}"
+            );
         WorldScaleEntry = Plugin.Settings.Bind(
             section,
             "WorldScale",
             WorldScale.Default,
             new ConfigDescription(
-                "With WorldScaleMode Manual: how big the world looks in VR. At 1 you see it at the game's own size; "
-                    + "lower makes everything look smaller by growing you (higher by shrinking you): your eye "
-                    + "separation, head motion and hand reach all scale together, and your eyes stay at your "
-                    + "character's. Only you see it. Changing it applies behind a short fade.",
+                "How big the world looks when the world size is manual; only you see it.",
                 new AcceptableValueRange<float>(WorldScale.Min, WorldScale.Max)
             )
         );
@@ -178,10 +165,7 @@ public sealed class CameraFeature : Feature
             "WorldScaleMode",
             WorldScaleMode.Auto,
             new ConfigDescription(
-                "Auto sizes the world to your height, measured at each recenter: your eyes stay at your character's "
-                    + "and the game's floor sits on your real floor, so your head is as high above the ground in the "
-                    + "game as in your room. Seated mode uses a standing adult's height instead. Manual uses "
-                    + "WorldScale."
+                "How big the world looks. Auto: sized to your height at each recenter. Manual: the size you set."
             )
         );
         // The old fixed default (0.87) becomes Auto; a scale the player chose stays, as Manual.
@@ -199,7 +183,9 @@ public sealed class CameraFeature : Feature
             section,
             "DesktopMirror",
             MirrorEye.Left,
-            new ConfigDescription("Eye shown in the desktop window. Off saves a little GPU time.")
+            new ConfigDescription(
+                "Which eye the desktop window shows; off saves a little GPU time."
+            )
         );
 
         CameraPatches.Resolve();

@@ -102,8 +102,7 @@ internal static class HiddenAreaMask
             "HiddenAreaMask",
             false,
             new ConfigDescription(
-                "Skip drawing the corners of each eye that the lenses never show (#6), using the shape the headset "
-                    + "reports. Off until a test shows how much it saves; turn on to compare."
+                "Skips drawing the corners of each eye that the lenses never show; turn on to compare."
             )
         );
         Setting.SettingChanged += (_, _) => ApplyDisplay();

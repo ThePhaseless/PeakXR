@@ -10,6 +10,7 @@ using PeakXR.UI.Common;
 using PeakXR.UI.Guide;
 using PeakXR.UI.Settings;
 using PeakXR.UI.Spatial;
+using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
 using Zorro.UI;
@@ -84,25 +85,18 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
     }
 
-    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218), the VR tab on its VR Guide page (the demo list
-    /// opened in the single-column fallback), and the Grab and Climb demos each played for a loop beside their row
-    /// with their cue sounds.</summary>
+    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218), the VR tab on its Practice and demos page, and
+    /// the Grab and Climb demos each played for a loop beside their row with their cue sounds.</summary>
     IEnumerator GuideStep()
     {
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
-        // The VR layout lists every demo on the guide page; the single-column fallback folds them behind Demos.
-        var expand = GuideRowOf(GuideAction.Expand, GuideTopic.Count);
-        if (expand == null && GuideRowOf(GuideAction.Practice, GuideTopic.Count) == null)
+        // OpenTitleGuide opened the guide's own page, which lists every demo.
+        if (GuideRowOf(GuideAction.Practice, GuideTopic.Count) == null)
         {
             Fail("no VR Guide rows in the VR tab");
             yield break;
-        }
-        if (expand != null)
-        {
-            GuideRows.Click(expand);
-            yield return Wait(1f);
         }
 
         var fails = new List<string>();
@@ -147,8 +141,6 @@ internal sealed partial class SelfTestRunner
                 0.5f * (CentreOf(row.Cell.transform) + demo.Root.position)
             );
         }
-        if (expand != null)
-            GuideRows.Click(expand);
         Conclude(fails, notes);
     }
 
@@ -156,7 +148,8 @@ internal sealed partial class SelfTestRunner
     /// vr.30b: the practice offer opens in the game's yes/no modal (<see cref="GuideStage.OpenOffer"/>); its Practise
     /// button answers yes and closes it (ModalButtonsField.cs:22-29). A second modal replacing the offer destroys its
     /// header (Modal.cs:71), so <see cref="GuideStage.OfferOpen"/> turns false, and no offer opens over it. The test's
-    /// own answers stand in for the real ones, so no practice starts.
+    /// own answers stand in for the real ones, so no practice starts. The first-run order (<see cref="FirstRun.Next"/>)
+    /// puts the setup page before the offer.
     /// </summary>
     IEnumerator PracticeOfferStep()
     {
@@ -228,6 +221,11 @@ internal sealed partial class SelfTestRunner
             if (GuideStage.OpenOffer(() => yes = true, () => no = true))
                 fails.Add("OpenOffer opened over another modal");
             notes.Add($"Practise answered yes {yes}; offer ownership ends when replaced");
+            // The first VR launch runs the setup page before the offer, and the offer once the setup is done.
+            if (FirstRun.Next(true, false, true, false, false) != FirstRunStep.Setup)
+                fails.Add("a fresh config does not start with the setup page");
+            if (FirstRun.Next(true, false, true, true, false) != FirstRunStep.PracticeOffer)
+                fails.Add("a config with the setup done is not offered the practice");
             Conclude(fails, notes);
         }
         finally
@@ -237,12 +235,19 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.31: Practice, the comfort-first rows (turn mode, vignette strength, seated), Start; Play Solo loads the
-    /// airport; the right stick flicks until the turn station passes; a hand rests in the exit orb; the title returns.</summary>
+    /// <summary>vr.31: the comfort-first view from the main page (<see cref="ComfortFromMain"/>); then Practice, the
+    /// comfort-first view (the fixed VR PRACTICE row with START, turn mode, vignette strength, seated, "Not now" last);
+    /// START; Play Solo loads the airport; the right stick flicks until the turn station passes; a hand rests in the exit
+    /// orb; the title returns.</summary>
     IEnumerator PracticeStep()
     {
-        // vr.30's cleanup put the title back on its main page: open the VR tab again (OpenTitleGuide: guide page 1).
+        // vr.30's cleanup put the title back on its main page: open the VR tab again (OpenTitleGuide: the guide page).
         yield return OpenTitleGuide();
+        if (!stepOk)
+            yield break;
+        // A red here goes into the step's verdict at its end; the practice still runs.
+        var early = new List<string>();
+        yield return ComfortFromMain(early);
         if (!stepOk)
             yield break;
         var practice = GuideRowOf(GuideAction.Practice, GuideTopic.Count);
@@ -263,6 +268,30 @@ internal sealed partial class SelfTestRunner
             Fail(
                 $"comfort-first view missing (view {GuideRows.ComfortFirst}, turn row {comfortRow}, start row {begin != null})"
             );
+            yield break;
+        }
+        // "Not now" closes the scrolled rows; START sits in the fixed top row above them.
+        var view = PageScroll(GuideRows.Menu);
+        RectTransform lastRow = null;
+        if (view != null)
+            foreach (RectTransform row in view.content)
+                if (
+                    row.gameObject.activeSelf
+                    && (lastRow == null || row.anchoredPosition.y < lastRow.anchoredPosition.y)
+                )
+                    lastRow = row;
+        var lastHover =
+            lastRow != null ? lastRow.GetComponentInChildren<GuideRowHover>(true) : null;
+        if (
+            VRTabGrid.Shown
+            && (
+                lastHover == null
+                || lastHover.Row == null
+                || lastHover.Row.Action != GuideAction.Back
+            )
+        )
+        {
+            Fail("the comfort-first view does not end in its Not now row");
             yield break;
         }
         var beginCanvas = RootCanvasOf(begin.Cell);
@@ -294,7 +323,7 @@ internal sealed partial class SelfTestRunner
             stationAt != null ? stationAt.position : run.ExitOrbPosition
         );
 
-        var fails = new List<string>();
+        var fails = early;
         var zoneNote = PracticeZoneCheck(run, stationAt, fails);
 
         BeginHands();
@@ -479,6 +508,110 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>
+    /// vr.31's first part: the comfort-first view the practice offer opens (<c>GuideStage.OpenPractice</c>'s route, by
+    /// hand: it is private) with <see cref="VRTab.Nav"/> on the main page, which has no strip of its own. The view's
+    /// fixed top row (VR PRACTICE, START) stands outside the scroll view inside the window, the strip is there and
+    /// empty, on the canvas plate, and resting on Turning shows its description and the turn dial in it. On the
+    /// plain-rows fallback there is no strip: a note, vr.223 judges the layout. Leaves the view for the guide page.
+    /// Adds what fails to <paramref name="fails"/>; fails the step only when the view does not open.
+    /// </summary>
+    IEnumerator ComfortFromMain(List<string> fails)
+    {
+        var menu = GuideRows.Menu;
+        VRTab.Nav.Open(SettingCatalog.MainPage);
+        GuideRows.ComfortFirst = true;
+        if (!GuideStage.OpenVRTab(menu))
+        {
+            Fail("could not open the comfort-first view from the main page");
+            yield break;
+        }
+        // The idle hands point ahead; their laser would rest on a row and fill the strip.
+        yield return HandsAside();
+        // Past the fill and one slow plate re-measure (0.5 s).
+        yield return Wait(1f);
+        var notes = new List<string>();
+        var turnMode = new ConfigDefinition("Comfort", "TurnMode");
+        var turn = Plugin.Settings.ContainsKey(turnMode) ? Plugin.Settings[turnMode] : null;
+        if (!VRTabGrid.Shown)
+            notes.Add("fallback: no strip");
+        else
+        {
+            var footer = VRTabGrid.Footer;
+            var canvas = menu != null ? menu.GetComponentInParent<Canvas>() : null;
+            var root = canvas != null ? canvas.rootCanvas : null;
+            if (footer == null || !footer.isActiveAndEnabled)
+                fails.Add("the comfort-first view has no description strip");
+            else
+            {
+                if (footer.text.Length > 0)
+                    fails.Add($"the strip at rest reads '{footer.text}', want it empty");
+                if (
+                    root != null
+                    && WorldCanvases.TryBackplate(
+                        root,
+                        out var core,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out _
+                    )
+                    && !OnPlate(footer.rectTransform, (RectTransform)root.transform, core)
+                )
+                    fails.Add("the empty strip lies off the canvas plate");
+            }
+            var begin = GuideRowOf(GuideAction.Begin, GuideTopic.Count);
+            if (begin == null || begin.Cell == null)
+                fails.Add("no VR PRACTICE row with START");
+            else if (begin.Cell.GetComponentInParent<UnityEngine.UI.RectMask2D>() != null)
+                fails.Add("the START row scrolls with the rows, not fixed on top");
+            else if (
+                root != null
+                && !(
+                    Within((RectTransform)begin.Cell.transform, (RectTransform)root.transform, true)
+                    && Within(
+                        (RectTransform)begin.Cell.transform,
+                        (RectTransform)root.transform,
+                        false
+                    )
+                )
+            )
+                fails.Add("the START row runs past the window");
+            var turnCell = turn != null ? SettingPreviews.CellOf(turn) : null;
+            if (turnCell == null || !turnCell.gameObject.activeInHierarchy)
+                fails.Add("no Turning row on show");
+            else if (PreviewStage.Instance != null && footer != null)
+            {
+                int problems = report.CurrentProblems;
+                PreviewStage.Instance.HoverEnter(turn);
+                // The 0.25 s dwell plus margin.
+                yield return Wait(0.6f);
+                var stage = PreviewStage.Instance;
+                string description = turn.Description?.Description ?? "";
+                if (
+                    stage == null
+                    || !stage.ShowsText
+                    || !footer.text.Contains(description, System.StringComparison.Ordinal)
+                )
+                    fails.Add("resting on Turning shows no description in the strip");
+                if (stage == null || !stage.DialShown)
+                    fails.Add("resting on Turning shows no turn dial");
+                DrainModLog();
+                if (report.CurrentProblems > problems)
+                    fails.Add("resting on Turning logged: " + report.CurrentLastProblem);
+                yield return ShotAt("vr-31-comfort-from-main", CentreOf(turnCell.transform));
+                if (stage != null)
+                    stage.HoverExit(turn);
+            }
+        }
+        GuideRows.ComfortFirst = false;
+        VRTabGrid.Select(menu, VRTab.GuideGroup);
+        yield return Wait(0.5f);
+        if (notes.Count > 0)
+            Plugin.Log.LogInfo("[selftest] vr.31 comfort from main: " + string.Join("; ", notes));
+    }
+
     /// <summary>The title's settings page (MainMenuMainPage.cs:218) on the VR tab, in its normal view.</summary>
     IEnumerator OpenTitleGuide()
     {
@@ -491,9 +624,8 @@ internal sealed partial class SelfTestRunner
         var page = handler.TransistionToPage<MainMenuSettingsPage>(new SetActivePageTransistion());
         yield return Wait(0.5f);
         GuideRows.ComfortFirst = false;
-        // The VR layout's guide page, first page (Practice and the first demos).
+        // The guide's page: Practice and every demo.
         VRTab.Group = VRTab.GuideGroup;
-        VRTab.Page = 0;
         if (!GuideStage.OpenVRTab(page != null ? page.SharedSettingsMenu : null))
         {
             Fail("VR tab not found on the title settings page");

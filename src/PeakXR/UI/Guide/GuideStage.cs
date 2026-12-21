@@ -19,8 +19,8 @@ namespace PeakXR.UI.Guide;
 /// Plays VR Guide demos beside the settings panel, with the settings previews' timing (<see cref="PreviewClock"/>:
 /// a rest of the laser on a row starts it, a click restarts it) and placement (beside the row's right edge, see
 /// <see cref="VRTabGrid.RowOuterEdge"/>). The ghost and its caption are built when a demo starts and destroyed
-/// when it ends or the tab closes. Also offers the practice once on the first VR visit to the title, in the game's own
-/// yes/no modal with a ghost demo beside the title panel.
+/// when it ends or the tab closes. On the first VR visit to the title it opens the VR setup page once, then offers the
+/// practice once, in the game's own yes/no modal with a ghost demo beside the title panel.
 /// </summary>
 internal sealed class GuideStage : MonoBehaviour
 {
@@ -43,6 +43,7 @@ internal sealed class GuideStage : MonoBehaviour
     private float nextOfferCheck;
     private float titleSince = -1f;
     private bool offerTried;
+    private bool setupTried;
     private GhostDemo offerDemo;
     private MainMenuPageHandler offerHandler;
 
@@ -123,6 +124,9 @@ internal sealed class GuideStage : MonoBehaviour
             GuideRows.ComfortFirst && (GuideRows.Menu == null || !GuideRows.Menu.isActiveAndEnabled)
         )
             GuideRows.ComfortFirst = false;
+        // Leaving the setup page by any route counts as done: its choices applied as they were made.
+        if (VRTab.SetupFilled && !VRTab.SetupOnShow)
+            VRTab.MarkSetupDone();
 
         var rig = VRRig.Instance;
         var cell = row != null ? row.Cell : null;
@@ -224,30 +228,33 @@ internal sealed class GuideStage : MonoBehaviour
         row = null;
     }
 
-    // ---- the once-only offer ----
+    // ---- the first-run setup and the once-only offer ----
 
-    /// <summary>Once a second while not yet offered: the first time VR reaches the title's main page and it has stayed
-    /// a moment, show the offer. It is marked offered only when answered (accept or dismiss), so leaving the title
-    /// without answering offers it again next launch; <c>offerTried</c> keeps it to once per launch.</summary>
+    /// <summary>Once a second until both are done: when VR has stayed a moment on the title's main page, the next
+    /// first-run step (<see cref="FirstRun.Next"/>): the setup page, then the offer. The setup is tried once per launch
+    /// and marked done only when left; the offer is marked only when answered (accept or dismiss), so leaving the title
+    /// without answering offers it again next launch. Test launches get neither.</summary>
     private void CheckOffer()
     {
         if (offerTried || Time.unscaledTime < nextOfferCheck)
             return;
         nextOfferCheck = Time.unscaledTime + OfferCheckSeconds;
         var offered = GuideFeature.Offered;
-        if (offered == null || offered.Value)
+        var setupDone = GuideFeature.SetupDone;
+        if (offered == null || setupDone == null || (offered.Value && setupDone.Value))
         {
             offerTried = true;
             return;
         }
         var handler = VRSession.Active ? MainPage() : null;
-        bool ready = PracticeStart.ShouldOffer(
+        var step = FirstRun.Next(
             VRSession.Active,
-            offered.Value,
-            FeatureManager.IsActive<SelfTestFeature>(),
-            handler != null
+            FeatureManager.IsActive<SelfTestFeature>() || FeatureManager.IsActive<MpTestFeature>(),
+            handler != null,
+            setupDone.Value,
+            offered.Value
         );
-        if (!ready)
+        if (step == FirstRunStep.None)
         {
             titleSince = -1f;
             return;
@@ -256,8 +263,37 @@ internal sealed class GuideStage : MonoBehaviour
             titleSince = Time.unscaledTime;
         if (Time.unscaledTime - titleSince < OfferSettleSeconds)
             return;
+        if (step == FirstRunStep.Setup)
+        {
+            // A setup that could not open waits for the next launch, and so does the offer after it.
+            if (setupTried || Modal.IsOpen)
+                return;
+            setupTried = true;
+            StartCoroutine(OpenSetup(handler));
+            return;
+        }
         offerTried = true;
         ShowOffer(handler);
+    }
+
+    /// <summary>The title's settings on the VR tab's setup page, the way <see cref="OpenPractice"/> opens them.</summary>
+    private static IEnumerator OpenSetup(MainMenuPageHandler handler)
+    {
+        if (handler == null)
+            yield break;
+        // MainMenuMainPage.SettingsClicked (MainMenuMainPage.cs:218) does the same transition.
+        var page = handler.TransistionToPage<MainMenuSettingsPage>(new SetActivePageTransistion());
+        yield return null;
+        VRTab.Nav.Open(SettingCatalog.SetupPage);
+        VRTab.SetupFirstRun = true;
+        if (OpenVRTab(page != null ? page.SharedSettingsMenu : null))
+        {
+            Plugin.Log.LogInfo("[ui.guide] opened the VR setup (first VR launch)");
+            yield break;
+        }
+        VRTab.Nav.Open(SettingCatalog.MainPage);
+        VRTab.SetupFirstRun = false;
+        Plugin.Log.LogWarning("[ui.guide] could not open the VR tab for the setup");
     }
 
     private static MainMenuPageHandler MainPage()
@@ -339,6 +375,13 @@ internal sealed class GuideStage : MonoBehaviour
         CueAudio.Play(CueSound.WouldWork, CuePoint(), 1f);
         var handler = offerHandler;
         HideOffer();
+        // The setup page just asked turning and seated: start the practice without asking again.
+        if (VRTab.SetupSeenThisLaunch)
+        {
+            var entry = PracticeRun.Entry();
+            if (entry != PracticeEntry.Refused && PracticeRun.Begin(entry))
+                return;
+        }
         StartCoroutine(OpenPractice(handler));
     }
 

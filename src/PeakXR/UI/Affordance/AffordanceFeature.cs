@@ -43,39 +43,32 @@ public sealed class AffordanceFeature : Feature
             // Before WP1 this setting switched off every refusal cue; now refusals always cue and it covers only the
             // "would work" hints. The key and the player's saved value are kept as they are (no flip): someone who
             // turned it off still gets fewer marks, and never a silent failure.
-            "Show where an action would work: after a refusal, a double ring, a rising note and a chevron moving "
-                + "toward the spot that works, and the reach ray (ReachRay). Refusals themselves always cue, on or "
-                + "off: a soft triple tick, a quiet falling note and a ring with a shape (slash: no, bar: full, "
-                + "sweeping arc: wait, bolt: stamina...), with the refused thing turned red."
+            "After a refusal, mark the spot where the action would work; refusals themselves always get a cue."
         );
         ReachRay = Plugin.Settings.Bind(
             "UI",
             "ReachRay",
             true,
-            "While a hand points to interact, a faint ray shows how far the game's interaction reaches from that "
-                + "hand, and something just past it gets a 'Too far' ring. Needs ActionHints."
+            "While a hand points to interact, a faint ray shows how far it reaches, with action hints on."
         );
         ActionHintText = Plugin.Settings.Bind(
             "UI",
             "ActionHintText",
             false,
-            "No longer affects the target prompt (the game's own text always shows in VR). Still shows refusal "
-                + "and notice labels, guide and practice captions, and the invite kiosk note."
+            "Show refusal and notice labels, guide and practice captions and the invite kiosk note as text."
         );
         FirstTimeRefusalLabels = Plugin.Settings.Bind(
             "UI",
             "FirstTimeRefusalLabels",
             true,
-            "The first time each kind of refusal happens, its short reason shows as text next to the ring, even "
-                + "with ActionHintText off. After that only the ring's shape shows. The button below starts over."
+            "The first time each kind of refusal happens, its reason shows as text beside the ring."
         );
         CueVolume = Plugin.Settings.Bind(
             "UI",
             "CueVolume",
             1f,
             new ConfigDescription(
-                "Loudness of the cue sounds (refused, would work, notice, cancel, danger). 1 is normal, 2 is twice "
-                    + "as loud, 0 is silent; the rings and haptics still show.",
+                "Loudness of the refusal, hint and notice sounds; the rings and vibration show even when silent.",
                 new AcceptableValueRange<float>(0f, 2f)
             )
         );

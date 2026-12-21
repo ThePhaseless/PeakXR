@@ -70,9 +70,7 @@ internal static class BinocularsConfig
             "Mode",
             Lens,
             new ConfigDescription(
-                "Where the zoomed view shows. Lens: on the binoculars' eyepiece, and in front of your eyes when you "
-                    + "raise them to your face. Panel: on a floating panel about a metre in front of you. "
-                    + "Your own view is never moved or zoomed.",
+                "Where the zoomed view shows. Lens: in the eyepiece, and before your eyes at your face. Panel: on a panel.",
                 new AcceptableValueList<string>(Lens, Panel)
             )
         );
@@ -81,8 +79,7 @@ internal static class BinocularsConfig
             "LensResolution",
             512,
             new ConfigDescription(
-                "Pixel size of the zoomed image. Higher is sharper and costs more GPU time. Applies the next time "
-                    + "the binoculars are raised.",
+                "How sharp the zoomed image is; sharper costs GPU time.",
                 new AcceptableValueRange<int>(256, 1024)
             )
         );
@@ -91,8 +88,7 @@ internal static class BinocularsConfig
             "EyeDistance",
             0.12f,
             new ConfigDescription(
-                "How close (metres) the eyepiece must come to your headset to show the zoomed view in front of "
-                    + "your eyes (Lens mode).",
+                "How close the eyepiece must come to your headset to show the zoomed view before your eyes.",
                 new AcceptableValueRange<float>(0.05f, 0.3f)
             )
         );
@@ -101,8 +97,7 @@ internal static class BinocularsConfig
             "TwistZoom",
             true,
             new ConfigDescription(
-                "Twist the wrist of the hand holding the binoculars to zoom: clockwise zooms in. "
-                    + "Scroll input keeps working."
+                "Twist the wrist that holds the binoculars to zoom; clockwise zooms in."
             )
         );
         activation = file.Bind(
@@ -110,8 +105,7 @@ internal static class BinocularsConfig
             "Activation",
             Toggle,
             new ConfigDescription(
-                "Toggle: press use to raise the binoculars and press again to lower them, as in the game. "
-                    + "Hold: they stay raised only while you hold the use button.",
+                "How the binoculars stay up. Toggle: press use to raise and again to lower. Hold: only while held.",
                 new AcceptableValueList<string>(Toggle, Hold)
             )
         );

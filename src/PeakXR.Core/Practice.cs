@@ -294,10 +294,6 @@ public static class PracticeStart
             return enteringRoom ? PracticeEntry.Refused : PracticeEntry.FromTitle;
         return inAirport && inRoom ? PracticeEntry.InPlace : PracticeEntry.Refused;
     }
-
-    /// <summary>The once-only offer on the first VR launch, on the title's main page, never during the self-test.</summary>
-    public static bool ShouldOffer(bool vr, bool offered, bool selfTest, bool titleMainPage) =>
-        vr && !offered && !selfTest && titleMainPage;
 }
 
 /// <summary>A touch target that fires after the hand has stayed in it for <see cref="Seconds"/>, once per visit.</summary>

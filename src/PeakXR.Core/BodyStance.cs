@@ -66,8 +66,8 @@ public static class BodyStance
     /// after it until the follow lag it left (<paramref name="lag"/> less <paramref name="viewHeld"/>, level) is under
     /// <see cref="OwnFrameTail"/>. The unabsorbed view catches up meanwhile, so the switch moves H by under a millimetre.
     /// </summary>
-    // shortcut: an outside push inside the tail counts its follow lag until the anchor catches up (about 1 s at
-    // BodySmoothing 5); if I17 or a push check catches it, end the tail on outside motion too.
+    // shortcut: an outside push inside the tail counts its follow lag until the anchor catches up (about 0.25 s at
+    // rig.camera's body follow rate of 20 a second); if I17 or a push check catches it, end the tail on outside motion too.
     public static bool OwnFrame(bool own, bool wasOwnFrame, Vector3 lag, Vector3 viewHeld)
     {
         var d = lag - viewHeld;

@@ -94,9 +94,7 @@ internal static class IdlePasses
             "SkipIdlePasses",
             true,
             new ConfigDescription(
-                "Leave out of each eye the full-screen passes that draw nothing: the Scoutmaster chase's screen effect "
-                    + "while it is off, which is all game except during a chase (#6). The picture does not change. "
-                    + "Turn off only to compare."
+                "Skips full-screen effects that draw nothing at the moment; the picture does not change."
             )
         );
     }

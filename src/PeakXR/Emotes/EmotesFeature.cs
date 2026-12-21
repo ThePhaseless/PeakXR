@@ -34,9 +34,7 @@ public sealed class EmotesFeature : Feature
             "TrackedArms",
             nameof(EmoteArmsMode.TrackedUnlessFullBody),
             new ConfigDescription(
-                "Who moves a VR player's arms during an emote. TrackedUnlessFullBody: the controllers, except for "
-                    + "the full-body emotes below. AlwaysTracked: always the controllers. AlwaysAnimated: always the "
-                    + "emote animation.",
+                "Whether your controllers or the emote animation move your arms during an emote.",
                 new AcceptableValueList<string>(EmoteArms.ModeNames)
             )
         );
@@ -44,21 +42,19 @@ public sealed class EmotesFeature : Feature
             s,
             "FullBodyEmotes",
             EmoteArms.DefaultFullBody,
-            "Comma-separated emote animation names that animate the whole body, arms included."
+            "Emote animations, comma-separated, that move the whole body, arms included."
         );
         FadeBackflip = Plugin.Settings.Bind(
             s,
             "FadeDuringBackflip",
             true,
-            "Fade the view to black while your own backflip emote flips the camera."
+            "Fades your view to black while your own backflip emote flips the camera."
         );
         Gestures = Plugin.Settings.Bind(
             s,
             "GestureEmotes",
             true,
-            "In VR, wave a raised open hand side to side to wave, "
-                + "or hold a fist out in front with the thumb up for a thumbs-up. "
-                + "They are the game's own emotes, so every player sees them, modded or not."
+            "Wave a raised open hand, or hold out a thumbs-up, to play the game's own emotes that everyone sees."
         );
         PlayEmote.Emoting = GameMember.Field<CharacterAnimations, bool>("emoting");
         Patch(typeof(PlayEmote));

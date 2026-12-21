@@ -34,7 +34,7 @@ public sealed class UIWheelsFeature : Feature
             "WheelSize",
             0.3f,
             new ConfigDescription(
-                "Diameter of the emote wheel at your hand, in metres. The backpack wheel, further out in view, looks as big.",
+                "Diameter of the emote wheel at your hand, in metres; the backpack wheel looks as big.",
                 new AcceptableValueRange<float>(0.15f, 0.6f)
             )
         );
@@ -43,7 +43,7 @@ public sealed class UIWheelsFeature : Feature
             "PickDepth",
             0.1f,
             new ConfigDescription(
-                "How far onto the emote wheel's ring you move the hand before it picks a slice: 0 at the ring's inner edge, 0.5 halfway across. The empty middle never picks, and past the outer edge nothing is picked. The stick of the same hand and the laser also work.",
+                "How far onto the emote wheel's ring your hand moves before it picks a slice; the stick and laser also work.",
                 new AcceptableValueRange<float>(0f, 0.5f)
             )
         );
@@ -52,8 +52,7 @@ public sealed class UIWheelsFeature : Feature
             "Haptics",
             0.3f,
             new ConfigDescription(
-                "Hidden: 0 turns off the tick when the selection moves to another slice. Any other value plays "
-                    + "it at the fixed haptic vocabulary strength.",
+                "Hidden: 0 turns off the tick when the selection moves to another slice; any other value plays it.",
                 new AcceptableValueRange<float>(0f, 1f),
                 UI.Settings.VRTab.HiddenTag
             )

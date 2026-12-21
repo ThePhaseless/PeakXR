@@ -30,10 +30,6 @@ public static class SettingPreviewTable
 {
     const string Restart = "Applies after restarting the game.";
 
-    // A smaller eye size mid-session showed in a corner of the eye on SteamVR 2.19 (#316).
-    const string RestartRenderScale =
-        "Applies after restarting the game: SteamVR showed a smaller eye size set mid-session in a corner of the eye.";
-
     public static PreviewKind KindFor(string section, string key)
     {
         if (key.Contains("Haptic", StringComparison.OrdinalIgnoreCase))
@@ -45,10 +41,7 @@ public static class SettingPreviewTable
             case "Comfort":
                 return key switch
                 {
-                    "Vignette"
-                    or "VignetteStrength"
-                    or "VignetteStartSpeed"
-                    or "VignetteFullSpeed" => PreviewKind.Vignette,
+                    "Vignette" or "VignetteStrength" => PreviewKind.Vignette,
                     "TurnMode" or "SnapTurnAngle" or "SmoothTurnSpeed" => PreviewKind.Turn,
                     _ => PreviewKind.Info,
                 };
@@ -98,14 +91,15 @@ public static class SettingPreviewTable
     public static bool VisualOnHover(PreviewKind kind) =>
         kind is not (PreviewKind.Fade or PreviewKind.Haptic or PreviewKind.MenuPlacement);
 
-    /// <summary>Text for the info card when the entry does not take effect at once; null when it does.</summary>
+    /// <summary>Text for the description strip when the entry does not take effect at once; null when it does.</summary>
     public static string ApplyNote(string section, string key) =>
         (section, key) switch
         {
             ("XR", "PauseInputOnFocusLoss") => null,
             ("XR", _) => Restart,
             ("UI", "TitleOnBeach") => "Applies the next time the title screen loads.",
-            ("Render", "RenderScale") => RestartRenderScale,
+            // A smaller eye size set mid-session showed in a corner of the eye on SteamVR 2.19 (#316).
+            ("Render", "RenderScale") => Restart,
             _ => null,
         };
 }

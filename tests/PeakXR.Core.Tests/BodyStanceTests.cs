@@ -461,7 +461,7 @@ public class BodyStanceTests
     }
 
     /// <summary>Where a stance walk at 1 m/s toward a still view 1 m ahead stops: the first frame its debt is
-    /// gone. The view follows the body at <paramref name="rate"/> (Camera.BodySmoothing; negative: no lag), up to
+    /// gone. The view follows the body at <paramref name="rate"/> (rig.camera's body follow rate; negative: no lag), up to
     /// rig.camera's 0.1 m.</summary>
     static float WalkStop(bool own, float rate)
     {

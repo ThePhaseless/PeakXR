@@ -24,14 +24,12 @@ internal static class BackplateView
     private static Sprite softSprite;
     private static readonly Vector3[] corners = new Vector3[4];
 
-    /// <summary>Whether <paramref name="g"/> is drawn on the panel and so sits on the plate. A panel with its own plate
-    /// (<see cref="PanelPlate"/>: the VR tab's column and rail) keeps its graphics off the canvas plate.</summary>
+    /// <summary>Whether <paramref name="g"/> is drawn on the panel and so sits on the plate.</summary>
     public static bool Counts(TrackedCanvas t, Graphic g) =>
         g != t.Plate
         && g.canvasRenderer.GetAlpha() * g.canvasRenderer.GetInheritedAlpha() > 0.01f
         && !PointerHitRule.MaskOnly(g)
-        && Mathf.Abs(t.Rect.InverseTransformPoint(g.rectTransform.position).z) < OffPlanePixels
-        && g.GetComponentInParent<PanelPlate>() == null;
+        && Mathf.Abs(t.Rect.InverseTransformPoint(g.rectTransform.position).z) < OffPlanePixels;
 
     /// <summary>Fits the plate to <paramref name="min"/>..<paramref name="max"/> (canvas pixels about the pivot), or
     /// hides it when off, out of VR or nothing is drawn. Allocates only when the plate is first made.</summary>

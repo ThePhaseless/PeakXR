@@ -50,18 +50,14 @@ internal sealed class SocialConfig
                 s,
                 "HandInteract",
                 true,
-                "Close your grip on a friend to interact through the game's own actions: pull a stuck or climbing "
-                    + "friend up (empty hand), carry or drop a passed-out friend, open their backpack from behind, "
-                    + "pluck thorns, arrows and ticks (yours or theirs) and pull off stuck items. Hold the grip as long as "
-                    + "the game's hold time."
+                "Grip a friend to help them up, carry them, open their backpack or pluck thorns, as the game's actions do."
             ),
             reach = file.Bind(
                 s,
                 "HandReach",
                 0.2f,
                 new ConfigDescription(
-                    "How close (metres) a hand must be to a friend's body to grab it. Thorns and stuck items need "
-                        + "about half of this.",
+                    "How close your hand must be to a friend's body to grab it.",
                     new AcceptableValueRange<float>(0.1f, 0.4f)
                 )
             ),
@@ -69,17 +65,14 @@ internal sealed class SocialConfig
                 s,
                 "ReachOut",
                 true,
-                "Stretch an open hand toward a friend who needs help, up to the game's 4 m and where you look. A ring "
-                    + "marks them; close the grip to pull them up. Not while climbing. Off: only a grip on their body "
-                    + "helps (or the off hand's trigger)."
+                "Stretch an open hand toward a friend who needs help, then grip to pull them up."
             ),
             reachOutStretch = file.Bind(
                 s,
                 "ReachOutStretch",
                 0.75f,
                 new ConfigDescription(
-                    "How far the arm must be stretched, as a fraction of your measured reach. Higher means fewer "
-                        + "accidental reaches.",
+                    "How far your arm must stretch to reach out; higher means fewer accidental reaches.",
                     new AcceptableValueRange<float>(0.6f, 0.95f)
                 )
             ),
@@ -87,29 +80,25 @@ internal sealed class SocialConfig
                 s,
                 "CarryWithBothHands",
                 true,
-                "Lifting a passed-out friend needs both hands on their body. Off: one grip carries."
+                "Lifting a passed-out friend needs both your hands on their body."
             ),
             feedAtMouth = file.Bind(
                 s,
                 "FeedAtMouth",
                 true,
-                "Hold food to a friend's mouth to feed them, as you eat at your own (the game's use-on-friend, with "
-                    + "its ring); pull it away to stop. The trigger there feeds at once. Hold a bandage or medicine on "
-                    + "their chest to use it on them, as on your own body. Your hand replaces the "
-                    + "face-each-other check; items with their own angle rule keep it."
+                "Hold food to a friend's mouth to feed them, or a bandage on their chest to heal them."
             ),
             struggle = file.Bind(
                 s,
                 "StruggleByShaking",
                 true,
-                "Shake or tear with your hands to struggle out of webs and fly traps. The jump button still works."
+                "Shake or tear with your hands to struggle out of webs and fly traps."
             ),
             giveUpGuard = file.Bind(
                 s,
                 "GiveUpGuard",
                 true,
-                "While passed out, holding interact makes you give up faster. With this on, a grip no longer "
-                    + "counts: hold both grips and both triggers to give up on purpose."
+                "While you are passed out, giving up needs both grips and both triggers, so a stray grip never does it."
             ),
             // Folded into Interaction.HapticDetail: hidden from the tab, still read from the file.
             graspHaptics = file.Bind(
@@ -117,8 +106,7 @@ internal sealed class SocialConfig
                 "GraspHaptics",
                 true,
                 new ConfigDescription(
-                    "One thump when your reach catches a friend or a ledge's helping hand catches you. Plays only "
-                        + "when Interaction.HapticDetail is Full.",
+                    "One thump when your reach catches a friend or a friend catches you; plays only with full vibration detail.",
                     null,
                     VRTab.HiddenTag
                 )
@@ -127,23 +115,20 @@ internal sealed class SocialConfig
                 s,
                 "PullToPluck",
                 true,
-                "Pinch a thorn or arrow, then pull your hand back a few centimetres to start pulling it out. Off: the "
-                    + "grip alone starts it."
+                "Pinch a thorn or arrow and pull your hand back a little to start pulling it out."
             ),
             shoveKick = file.Bind(
                 s,
                 "ShoveKick",
                 true,
-                "In a custom run with the helping hand set to kick, push both open palms at a friend to kick them. "
-                    + "Gripping a friend never kicks."
+                "In a custom run with kicking on, push both open palms at a friend to kick them."
             ),
             palJumpFeel = file.Bind(
                 s,
                 "PalJumpFeel",
                 true,
                 new ConfigDescription(
-                    "A rising note when a friend's jump boosts you, and a thump on the off hand when "
-                        + "Interaction.HapticDetail is Full.",
+                    "A rising note when a friend's jump boosts you, and a thump with full vibration detail.",
                     null,
                     VRTab.HiddenTag
                 )

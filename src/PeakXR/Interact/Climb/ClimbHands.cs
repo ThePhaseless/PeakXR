@@ -158,23 +158,19 @@ internal static class ClimbHands
             s,
             "RopeHandOverHand",
             true,
-            "On a rope or vine, grip it and pull hand over hand to climb. Letting go with both hands lets go of the "
-                + "rope. Off: climb ropes and vines with the stick, jump to let go."
+            "Grip a rope or vine and pull hand over hand to climb it; let go with both hands to let go."
         );
         handleHands = file.Bind(
             s,
             "PitonGripHang",
             true,
-            "Hang from a piton or pickaxe handle while your grip holds it; open the hand to let go. Off: interact again "
-                + "or jump to let go."
+            "Hang from a piton or pickaxe handle while your grip holds it, and open the hand to let go."
         );
         ropePump = file.Bind(
             s,
             "RopeSwingPump",
             true,
-            "On a rope you put out yourself, lean your head back and forth with the swing to pump it higher, as "
-                + "shifting your weight would. It takes a few leans in rhythm to start, and the swing stays gentle. A "
-                + "single lean, looking around or climbing never moves the rope. Off: the rope swings as in the flat game."
+            "Lean back and forth in rhythm on a rope you put out to swing it higher, as shifting your weight would."
         );
     }
 

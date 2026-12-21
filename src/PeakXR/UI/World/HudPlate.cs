@@ -302,3 +302,7 @@ internal sealed class HudPlate
         return mask;
     }
 }
+
+/// <summary>Marks a graphic of ours that <see cref="BackdropStrip"/> must leave alone: a plate, or a scroll
+/// viewport's invisible hit area.</summary>
+internal sealed class PanelPart : MonoBehaviour { }

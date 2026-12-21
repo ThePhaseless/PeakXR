@@ -66,16 +66,14 @@ internal static class BodyGestures
             s,
             "PhysicalCrouch",
             true,
-            "Crouch for real (your neck lower than its calibrated standing height by Locomotion.CrouchDepth) to crouch "
-                + "in game. Never in seated mode. The crouch button keeps working."
+            "Crouch for real to crouch in the game; not in seated mode."
         );
         crouchDepth = file.Bind(
             s,
             "CrouchDepth",
             PhysicalCrouch.DefaultDepth,
             new ConfigDescription(
-                "How far your neck drops (share of your standing height) before your character crouches; the "
-                    + "default crouches it as you stoop to the ground, so its hands reach where yours are.",
+                "How far you must stoop before your character crouches.",
                 new AcceptableValueRange<float>(0.1f, 0.45f)
             )
         );
@@ -83,9 +81,7 @@ internal static class BodyGestures
             s,
             "ArmSwingSprint",
             true,
-            "Swing your arms like running while the move stick walks forward to sprint. The stick still decides "
-                + "where you go. Only a running swing below the chest counts, and only while walking: gestures "
-                + "made standing still never sprint. Off while climbing or holding an item with both hands."
+            "Swing your arms like running while walking forward with the stick to sprint."
         );
         // D1: on by default now; a saved false that was never chosen moves once.
         Framework.ConfigMigration.FromOldDefault(armSwingSprint, false);
@@ -93,9 +89,7 @@ internal static class BodyGestures
             s,
             "HopToJump",
             false,
-            "Swing both arms up and hop (head rising above your standing height) to jump. Standing up from a "
-                + "crouch, looking down and running arms do not jump. Off by default: a false jump near a cliff "
-                + "can kill. The jump button keeps working."
+            "Swing both arms up and hop to jump; careful near cliffs, where a false jump can kill."
         );
         // Folded into Interaction.HapticDetail and kept out of the VR tab; a saved false still turns the cue off.
         wallTouch = file.Bind(
@@ -103,8 +97,7 @@ internal static class BodyGestures
             "WallTouch",
             true,
             new ConfigDescription(
-                "Feel one tick when your head comes within 30 cm of rock: in the hand on that side, or the off hand "
-                    + "for rock ahead or behind. Plays only with Interaction.HapticDetail at Full.",
+                "One tick in a hand when your head comes close to rock; plays only with full vibration detail.",
                 null,
                 UI.Settings.VRTab.HiddenTag
             )

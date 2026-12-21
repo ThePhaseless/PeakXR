@@ -27,9 +27,7 @@ public sealed class ControllerGhostFeature : Feature
             "UI",
             "ControllerModel",
             true,
-            "While button labels or a VR Guide demo show, a see-through model of your controller appears in your "
-                + "hand with the button they mean lit. On a menu where your character's hands are not there (the title, "
-                + "or while you spectate), both controllers show. Off: no model."
+            "While a button hint shows, a see-through model of your controller appears in your hand with that button lit."
         );
         var go = new GameObject("PeakXR_ControllerGhosts");
         Object.DontDestroyOnLoad(go);
