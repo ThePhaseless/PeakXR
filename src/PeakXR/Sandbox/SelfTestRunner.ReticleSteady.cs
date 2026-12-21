@@ -17,9 +17,10 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// vr.265b (#430): a tester saw the hand reticle "jump and glitch". No step watched it from frame to frame, so this one
 /// records it every frame (at the frame's end, after its last pose) and fails on the jumps the issue names: (b) a
-/// sweep over a wall's edge taking the depth between near ground and the 40 m miss in one frame, (c) the reticle or
-/// its variant flickering while the hand is still, (a) the reticle leaving the use hand's ray with no ping preview
-/// feeding it, (d) the laser near a pulled-in pause menu after a focus loss. Each red names its rule and the cause it
+/// sweep over a wall's edge taking the depth between near ground and the 40 m miss in one frame (Core
+/// <see cref="ReticleDepth"/> holds and eases it), (c) the reticle or its variant flickering while the hand is still,
+/// (a) the reticle leaving the use hand's ray with no ping preview feeding it, (d) the laser near a pulled-in pause
+/// menu after a focus loss, and drawn while the runtime has focus away. Each red names its rule and the cause it
 /// supports; a "setup did not hold" red means the scene never posed the question.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -237,7 +238,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Phase B: the use hand still on the ground, the off hand's ping preview cued: the thumb on and off its
     /// button at 4 Hz for 2 s, resting 2 s, then a short press while that hand sweeps from the ground into empty
-    /// sky. Rule (a); the jumps between the two hands are record-only.</summary>
+    /// sky, after both hands have rested 1 s on B's aims, so the reticle's ease-in from phase A's last aim has ended.
+    /// Rule (a); the jumps between the two hands are record-only.</summary>
     IEnumerator OffHandPhase(ReticleWatch w, bool useLeft, List<string> fails, List<string> notes)
     {
         if (
@@ -293,6 +295,31 @@ internal sealed partial class SelfTestRunner
         }
         if (!skyFound)
             fails.Add("setup did not hold: B: no sky free of terrain above the off hand's aim");
+        // Phase A leaves the use hand on the aim before its largest jump, the last miss before the wall's edge, where the
+        // reticle rests at the range. The first hit after that eases in (Core ReticleDepth), which rule (a) would count
+        // as a jump with the hand still. So both hands take B's aims for 1 s first, as vr.265 settles before it judges.
+        Vector3 before = HudSplit.ReticlePoint,
+            settled = before;
+        for (float until = Now + 1f; Now < until; )
+        {
+            AimHand(rig, useLeft, ground);
+            AimHand(rig, pingLeft, offGround);
+            yield return SteadyFrameEnd;
+            before = settled;
+            settled = HudSplit.ReticlePoint;
+        }
+        // An ease-in's steps only shrink and its landing is under 5 cm, so a step this small cannot be followed by one
+        // over rule (a)'s 0.5 m; 0.1 m is clear of hand noise on a ground hit at about 27 deg.
+        float last = Vector3.Distance(before, settled);
+        if (last > 0.1f)
+        {
+            fails.Add(
+                F(
+                    $"setup did not hold: B: the reticle had not settled on the ground after 1 s on the aim (last step {last:0.00} m)"
+                )
+            );
+            yield break;
+        }
         w.Begin('B');
         float start = Now;
         while (Now - start < 6.4f)
@@ -617,7 +644,7 @@ internal sealed partial class SelfTestRunner
             prev = f;
         }
 
-        /// <summary>What the use hand's ray meets, as HandReticle.TryPoint casts it (HandReticle.cs:70-87).</summary>
+        /// <summary>What the use hand's ray meets, as HandReticle.TryPoint casts it, before the depth is eased.</summary>
         void CastUseRay(Transform aim, ref ReticleFrame f)
         {
             int n = Physics.RaycastNonAlloc(
@@ -684,7 +711,7 @@ internal sealed partial class SelfTestRunner
                     if (fromLeft != pingLeft)
                         WrongHandFrames++;
                 }
-                // A point fed last frame still counts (HandReticle.cs:35-36, :51), so "no feed" is no preview on either.
+                // A point fed last frame still counts (HandReticle.Feed), so "no feed" is no preview on either.
                 // ...and the hop back to the use ray the frame after the linger is the preview ending, not a jump: rule
                 // (a) waits two frames after the last preview frame.
                 sincePing = f.Ping ? 0 : sincePing + 1;
@@ -848,13 +875,13 @@ internal sealed partial class SelfTestRunner
         {
             if (breaks[1] > 0)
                 yield return F(
-                    $"reproduced (rule b): {breaks[1]} frames took the depth between under {SteadyNear:0} m and the 40 m miss on a sweep step under 1 deg (the script turns {SweepStep:0.0} deg a frame) (largest {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg, hit {MaxHits()}); supports cause 2: a miss rests the reticle at HandReticle.Range 40 m (HandReticle.cs:20, :70-89)"
+                    $"regressed (rule b, #430): {breaks[1]} frames took the depth between under {SteadyNear:0} m and the 40 m miss on a sweep step under 1 deg (the script turns {SweepStep:0.0} deg a frame) (largest {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg, hit {MaxHits()}); the reticle's depth jumps around a miss again instead of holding and easing (Core ReticleDepth, HandReticle.TryPoint)"
                 );
             if (breaks[2] > 0)
                 yield return $"reproduced (rule c): the reticle or its variant changed 3 times within 1 s on {breaks[2]} frames with the hand still; supports cause 4 (the game's variant swaps, GUIManager.UpdateReticle) or a flickering hit";
             if (breaks[0] > 0)
                 yield return F(
-                    $"reproduced (rule a): {breaks[0]} frames with no ping preview in the last two frames put the reticle off the use hand's ray (worst {worstOff * 100f:0.0} cm off, worst jump {worstStillJump:0.00} m with the hand still); supports cause 1 (a fed point from the other hand, HandReticle.cs:51-55) or cause 5 (hits past 16 dropped)"
+                    $"reproduced (rule a): {breaks[0]} frames with no ping preview in the last two frames put the reticle off the use hand's ray (worst {worstOff * 100f:0.0} cm off, worst jump {worstStillJump:0.00} m with the hand still); supports cause 1 (a fed point from the other hand, HandReticle.Feed) or cause 5 (hits past 16 dropped)"
                 );
             if (breaks[3] > 0)
                 yield return F(
@@ -863,7 +890,7 @@ internal sealed partial class SelfTestRunner
             if (NoControl > 0 || MenuStayed)
                 yield return $"reproduced (rule d): the press on the held Resume aim logged 'found no control' {NoControl} times, menu stayed open {MenuStayed}, laser over '{OverAtPress}' at the press; supports cause 3 (the missed press near a pulled-in menu)";
             if (breaks[4] > 0)
-                yield return $"reproduced (rule d, laser without focus): the laser drew on {breaks[4]} frames while VRSession.HasFocus was false; expected today, LaserPointer.Process is not gated on focus (UIWorldRuntime.cs:140-145), and it is not cause 1";
+                yield return $"regressed (rule d, laser without focus, #430): the laser drew on {breaks[4]} frames while VRSession.HasFocus was false; the `pointers` gate in UIWorldRuntime.LateUpdate no longer hides it";
         }
     }
 }

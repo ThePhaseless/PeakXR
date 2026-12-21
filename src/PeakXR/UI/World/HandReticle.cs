@@ -1,6 +1,8 @@
+using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Interact.Aim;
 using PeakXR.Interact.Ping;
+using PeakXR.VR;
 using UnityEngine;
 
 namespace PeakXR.UI.World;
@@ -12,17 +14,22 @@ namespace PeakXR.UI.World;
 /// held item's (along its barrel or two-hand axis, <see cref="HandAim.TryHeld"/>), else the primary use hand
 /// (<see cref="PhysicalInteraction.UseHandLeft"/>). An aimed tool's line, a throw arc and the ping preview feed it
 /// their end point (<see cref="Feed"/>), so the game's own reticle marks where they end instead of a PeakXR dot. It
-/// stands aside for the menu laser and for a refused aim, whose red end dot says "can't".
+/// stands aside for the menu laser, for a refused aim, whose red end dot says "can't", and while the runtime has focus
+/// away. Around a miss its depth is held, then eased, so it does not jump at an edge (<see cref="ReticleDepth"/>, #430).
 /// </summary>
 internal static class HandReticle
 {
-    /// <summary>As far as an aimed tool's default reach (AimReticle); past it the dot rests at this distance.</summary>
+    /// <summary>As far as an aimed tool's default reach (AimReticle); past it the dot holds its depth a
+    /// moment, then eases out to this distance.</summary>
     private const float Range = 40f;
 
     private static readonly RaycastHit[] hits = new RaycastHit[16];
 
     private static Vector3 fed;
     private static int fedFrame = -10;
+
+    private static readonly ReticleDepth depth = new();
+    private static int rayFrame = -10;
 
     /// <summary>The menu laser or a refused aim's red end dot is drawn now.</summary>
     public static bool OtherCue => LaserPointer.Showing || AimReticle.Red || PingPreview.DotRed;
@@ -41,12 +48,13 @@ internal static class HandReticle
     }
 
     /// <summary>The aimed point this frame: a fed aim end, else the aiming hand's ray. False with no local character,
-    /// an untracked aiming hand or another aim cue on show. Allocation-free.</summary>
+    /// an untracked aiming hand, another aim cue on show, or the runtime has focus away. Allocation-free.</summary>
     public static bool TryPoint(out Vector3 point)
     {
         point = default;
         var c = Character.localCharacter;
-        if (c == null || OtherCue)
+        // Without focus the runtime's own pointer is up (#430).
+        if (c == null || OtherCue || !VRSession.HasFocus)
             return false;
         if (Time.frameCount - fedFrame <= 1)
         {
@@ -86,7 +94,14 @@ internal static class HandReticle
             if (h.distance < nearest && !t.IsChildOf(body) && (item == null || !t.IsChildOf(item)))
                 nearest = h.distance;
         }
-        point = origin + dir * nearest;
+        int frame = Time.frameCount;
+        // Hidden or fed since the last ray frame: start at this depth, no glide in from a stale one.
+        if (frame - rayFrame > 1)
+            depth.Reset();
+        // PoseReticle runs late and again before rendering: time passes only on the first call of a frame.
+        float dt = frame == rayFrame ? 0f : Time.unscaledDeltaTime;
+        rayFrame = frame;
+        point = origin + dir * depth.Update(nearest < Range, nearest, dt);
         return true;
     }
 }
