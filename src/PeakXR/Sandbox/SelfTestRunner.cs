@@ -1419,6 +1419,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         ["vr.90-soul-pillar"] = NadirTripIds,
         ["vr.91-portal"] = NadirTripIds,
         [CinemaEndId] = CinemaTripIds,
+        [DefeatEndId] = DefeatTripIds,
         ["vr.656-astronomy-lens"] = MesaTripIds,
     };
 
