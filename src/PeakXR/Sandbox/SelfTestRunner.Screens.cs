@@ -90,6 +90,9 @@ internal sealed partial class SelfTestRunner
         yield return ScreenHandStep("vr.129-passport-try-on", 20f, PassportTryOnStep());
         ClosePassport();
         yield return Wait(0.6f);
+        yield return ScreenHandStep("vr.129b-passport-free-hand", 40f, PassportFreeHandStep());
+        ClosePassport();
+        yield return Wait(0.6f);
         yield return ScreenHandStep("vr.131-modal-bell", 15f, ModalBellStep());
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();

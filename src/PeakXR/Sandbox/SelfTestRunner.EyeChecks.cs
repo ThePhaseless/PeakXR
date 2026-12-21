@@ -12,12 +12,12 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// <c>vr.611</c> (#220): the post effects VR turns off stay off. The state clause reads every volume profile and lens
-/// flare RenderDriver handles (RenderDriver.cs:389-420, :455-475); the eye clause turns each opt-in effect on and off
-/// again and requires the eye image to come back, so a setting that only flips a flag cannot pass.
+/// flare RenderDriver handles (RenderDriver.DisableIn, DisableComfortEffects); the eye clause turns each opt-in effect
+/// on and off again and requires the eye image to come back, so a setting that only flips a flag cannot pass.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Longer than RenderDriver's debounce (QualityDelay 0.4 s, RenderDriver.cs:71) before a toggle lands.</summary>
+    /// <summary>Longer than RenderDriver's debounce (RenderDriver.QualityDelay, 0.4 s) before a toggle lands.</summary>
     private const float PostFxSettleSeconds = 0.8f;
 
     IEnumerator PostFxOffStep()
@@ -141,9 +141,12 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Adds a fail per volume component or lens flare VR keeps off that is on (RenderDriver.cs:389-475).</summary>
+    /// <summary>Adds a fail per volume component or lens flare VR keeps off that is on (RenderDriver.DisableIn,
+    /// DisableComfortEffects), and one when the title's bloom cut outlived the title.</summary>
     static void PostFxStateProblems(List<string> fails)
     {
+        if (RenderDriver.HoldsBloomOff)
+            fails.Add("the title's bloom cut is still on past the title (#435)");
         bool flaresOff = !RenderFixesFeature.LensFlare.Value;
         foreach (
             var volume in Object.FindObjectsByType<Volume>(

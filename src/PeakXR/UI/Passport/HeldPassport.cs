@@ -114,6 +114,9 @@ internal static class HeldPassport
     /// <summary>True while HandBook keeps the held passport's closed copy out of sight (self-test vr.70).</summary>
     internal static bool Hidden => hiding;
 
+    /// <summary>The local player holds the passport (fresh after <see cref="Update"/>), for the closed-passport hint.</summary>
+    internal static bool Held => currentIsPassport;
+
     private static void Unhide()
     {
         // A despawned item (scene load, drop into the void) takes its renderers with it.

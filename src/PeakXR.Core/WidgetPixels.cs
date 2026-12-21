@@ -94,8 +94,7 @@ public static class WidgetPixels
             || again == null
             || on.Length != off.Length
             || on.Length != again.Length
-            || box.Area == 0
-            || ((box.Y + box.Height - 1) * width + box.X + box.Width) * 4 > on.Length
+            || !Holds(on, width, box)
         )
             return false;
         int hidden = 0,
@@ -121,11 +120,7 @@ public static class WidgetPixels
     /// with a box outside it.</summary>
     public static byte[] Cut(byte[] pixels, int width, PixelBox box)
     {
-        if (
-            pixels == null
-            || box.Area == 0
-            || ((box.Y + box.Height - 1) * width + box.X + box.Width) * 4 > pixels.Length
-        )
+        if (!Holds(pixels, width, box))
             return null;
         var cut = new byte[box.Area * 4];
         for (int y = 0; y < box.Height; y++)
@@ -176,8 +171,6 @@ public static class WidgetPixels
         out float ground
     )
     {
-        static float At(byte[] image, int i) =>
-            Contrast.Luminance(new Vector3(image[i], image[i + 1], image[i + 2]) / 255f);
         float best = 1f;
         ground = At(off, (y * width + x) * 4);
         int height = on.Length / 4 / width;
@@ -196,6 +189,86 @@ public static class WidgetPixels
         }
         return best;
     }
+
+    /// <summary>Least contrast, in the eye's own pixels, of each part of the title's main page (#435): a label against its
+    /// plank, the logo against its rim. Under the game's bloom SETTINGS, CREDITS and QUIT read 1.2-1.4:1 and the logo
+    /// 1.1:1; the labels the owner found readable read 1.7:1 and up. Under WCAG's 3:1: strokes three pixels wide never
+    /// reach their full colour.</summary>
+    public const float MinReadable = 1.5f;
+
+    /// <summary>Contrast of a text or mark, its own edge included, with what it covers: the 95th percentile over
+    /// <paramref name="box"/> of each pixel's ratio with it on against hidden, so thin strokes count and a stray pixel does
+    /// not. 1 when nothing shows.</summary>
+    public static float InkRatio(byte[] on, byte[] off, int width, PixelBox box)
+    {
+        if (!Pair(on, off, width, box))
+            return 1f;
+        var ratios = new List<float>(box.Area);
+        for (int y = box.Y; y < box.Y + box.Height; y++)
+        for (int x = box.X; x < box.X + box.Width; x++)
+        {
+            int i = (y * width + x) * 4;
+            ratios.Add(Contrast.Ratio(At(on, i), At(off, i)));
+        }
+        ratios.Sort();
+        return ratios[ratios.Count * 19 / 20];
+    }
+
+    /// <summary>Contrast of a mark with what stands round it: the median, over the pixels within <paramref name="reach"/>
+    /// px of it, against the mark's own median luminance. <paramref name="marked"/> is the same view with the mark black:
+    /// a pixel under half its luminance there is the mark, one that kept at least 0.9 may be rim, and the half-covered
+    /// edge between counts as neither. 1 without a mark or a rim.</summary>
+    public static float RimRatio(byte[] on, byte[] marked, int width, PixelBox box, int reach)
+    {
+        if (!Pair(on, marked, width, box))
+            return 1f;
+        // The rim of a mark that touches its box lies outside it.
+        int x0 = Math.Max(0, box.X - reach),
+            y0 = Math.Max(0, box.Y - reach),
+            x1 = Math.Min(width, box.X + box.Width + reach),
+            y1 = Math.Min(on.Length / 4 / width, box.Y + box.Height + reach);
+        var near = new bool[(x1 - x0) * (y1 - y0)];
+        var mark = new List<float>();
+        for (int y = box.Y; y < box.Y + box.Height; y++)
+        for (int x = box.X; x < box.X + box.Width; x++)
+        {
+            int i = (y * width + x) * 4;
+            float lit = At(on, i);
+            if (At(marked, i) >= 0.5f * lit)
+                continue;
+            mark.Add(lit);
+            for (int v = Math.Max(y0, y - reach); v <= Math.Min(y1 - 1, y + reach); v++)
+            for (int u = Math.Max(x0, x - reach); u <= Math.Min(x1 - 1, x + reach); u++)
+                near[(v - y0) * (x1 - x0) + u - x0] = true;
+        }
+        if (mark.Count == 0)
+            return 1f;
+        mark.Sort();
+        float own = mark[mark.Count / 2];
+        var ratios = new List<float>();
+        for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++)
+        {
+            int i = (y * width + x) * 4;
+            float lit = At(on, i);
+            if (near[(y - y0) * (x1 - x0) + x - x0] && At(marked, i) >= 0.9f * lit)
+                ratios.Add(Contrast.Ratio(lit, own));
+        }
+        ratios.Sort();
+        return ratios.Count > 0 ? ratios[ratios.Count / 2] : 1f;
+    }
+
+    private static float At(byte[] image, int i) =>
+        Contrast.Luminance(new Vector3(image[i], image[i + 1], image[i + 2]) / 255f);
+
+    private static bool Holds(byte[] pixels, int width, PixelBox box) =>
+        pixels != null
+        && box.Area > 0
+        && box.X + box.Width <= width
+        && (box.Y + box.Height) * width * 4 <= pixels.Length;
+
+    private static bool Pair(byte[] a, byte[] b, int width, PixelBox box) =>
+        Holds(a, width, box) && b != null && a.Length == b.Length;
 
     /// <summary>Why a widget's pixels cannot prove it, with what was measured, or null when they can:
     /// <paramref name="strongest"/> names its most opaque graphic, at <paramref name="alpha"/>.</summary>

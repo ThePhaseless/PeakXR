@@ -36,6 +36,11 @@ internal sealed class RenderDriver : MonoBehaviour
     private readonly List<(OffOnSetting Setting, OffOnMode Value)> forcedSettings = new();
 
     private bool applied;
+
+    /// <summary>The title menu's scene is up: its world-space menu is drawn before the post passes, so bloom lays the
+    /// glow of the sunlit water over it (#435; a monitor draws the menu after them).</summary>
+    private bool titleUp;
+
     private UniversalRenderPipelineAsset urp;
     private float savedRenderScale;
 
@@ -509,8 +514,27 @@ internal sealed class RenderDriver : MonoBehaviour
         toggledFeatureStates.Clear();
     }
 
+    /// <summary>Self-test: the title's bloom cut is still recorded, so some Bloom is held off.</summary>
+    internal static bool HoldsBloomOff
+    {
+        get
+        {
+            if (instance == null)
+                return false;
+            foreach (var c in instance.disabledComponents)
+                if (c is Bloom)
+                    return true;
+            return false;
+        }
+    }
+
     private void ApplyScene()
     {
+        // The same sign of the title as TitleStage.OnSceneLoaded.
+        titleUp = FindAnyObjectByType<MainMenu>() != null;
+        // The airport and the island use the same profile asset.
+        if (!titleUp && RestoreComponents<Bloom>() > 0)
+            Plugin.Log.LogInfo($"{Tag} Bloom back on past the title");
         DisableComfortEffects();
         ForceComfortSettings();
         ListenGameShadowDistance();
@@ -532,7 +556,8 @@ internal sealed class RenderDriver : MonoBehaviour
     /// scenes (found by component type, never by object name): MotionBlur (Fall/PassOut volumes),
     /// LensDistortion and ChromaticAberration (warp, sugar rush, soul statue), DepthOfField (blur volume),
     /// FilmGrain (cold), Vignette (base look; the comfort vignette replaces it), ScreenSpaceLensFlare (a per-eye
-    /// pass whose flares differ between the eyes). Unless <c>Render.LensFlare</c> is on, also the sun's data-driven
+    /// pass whose flares differ between the eyes), and Bloom while the title is up
+    /// (<see cref="titleUp"/>). Unless <c>Render.LensFlare</c> is on, also the sun's data-driven
     /// <see cref="LensFlareComponentSRP"/> (DayNightManager.lensFlare, DayNightManager.cs:66, intensity at :425): in
     /// MultiPass URP places and occludes it with the mono camera's matrices for both eyes
     /// (PostProcessPassRenderGraph.RenderLensFlareDataDriven), so it sits apart in each eye or shows in one only.
@@ -587,14 +612,19 @@ internal sealed class RenderDriver : MonoBehaviour
             if (flare != null)
                 flare.enabled = true;
         disabledFlares.Clear();
+        RestoreComponents<ScreenSpaceLensFlare>();
+    }
+
+    /// <summary>Switches the recorded components of one type back on; returns how many.</summary>
+    private int RestoreComponents<T>()
+        where T : VolumeComponent =>
         disabledComponents.RemoveWhere(c =>
         {
-            if (c is not ScreenSpaceLensFlare)
+            if (c is not T)
                 return false;
             c.active = true;
             return true;
         });
-    }
 
     private void DisableIn(VolumeProfile profile)
     {
@@ -616,6 +646,7 @@ internal sealed class RenderDriver : MonoBehaviour
                             or FilmGrain
                             or Vignette
                     || (c is ScreenSpaceLensFlare && !RenderFixesFeature.LensFlare.Value)
+                    || (c is Bloom && titleUp)
                 )
             )
             {

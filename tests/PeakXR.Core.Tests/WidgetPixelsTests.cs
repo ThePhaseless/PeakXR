@@ -169,4 +169,100 @@ public class WidgetPixelsTests
         Assert.Null(WidgetPixels.Cut(null, width, box));
         Assert.Null(WidgetPixels.Cut(on, width, new PixelBox(5, 4, 3, 3)));
     }
+
+    static float Grey(byte a, byte b) =>
+        Contrast.Ratio(new Vector3(a / 255f), new Vector3(b / 255f));
+
+    [Fact]
+    public void InkReadsAtItsContrastWithWhatItCovers()
+    {
+        var on = Paint(Image(160), All, 40, 60);
+        Assert.Equal(Grey(60, 160), WidgetPixels.InkRatio(on, Image(160), W, All), 3);
+        on = Paint(Image(60), All, 40, 160);
+        Assert.Equal(Grey(160, 60), WidgetPixels.InkRatio(on, Image(60), W, All), 3);
+    }
+
+    [Fact]
+    public void NothingDrawnOrAFewStrayPixelsReadsAsNoInk()
+    {
+        Assert.Equal(1f, WidgetPixels.InkRatio(Image(160), Image(160), W, All));
+        // 9 of 200 pixels: under a twentieth.
+        Assert.Equal(1f, WidgetPixels.InkRatio(Paint(Image(160), All, 9, 0), Image(160), W, All));
+    }
+
+    [Fact]
+    public void WhiteTextOnAPaleSkyReadsOnlyWithADarkRim()
+    {
+        var sky = Image(218);
+        var text = Paint(Image(218), All, 40, 225);
+        Assert.True(WidgetPixels.InkRatio(text, sky, W, All) < WidgetPixels.MinReadable);
+        var rimmed = Paint(text, new PixelBox(0, 5, W, 1), 20, 90);
+        Assert.True(WidgetPixels.InkRatio(rimmed, sky, W, All) > WidgetPixels.MinReadable);
+    }
+
+    static readonly PixelBox Block = new(6, 3, 8, 4);
+    static readonly PixelBox BlockAndRim = new(5, 2, 10, 6);
+
+    [Fact]
+    public void AMarkReadsAgainstItsRim()
+    {
+        var on = Paint(Image(218), Block, Block.Area, 225);
+        var marked = Paint(Image(218), Block, Block.Area, 0);
+        Assert.InRange(WidgetPixels.RimRatio(on, marked, W, All, 1), 1f, 1.1f);
+
+        on = Paint(Paint(Image(218), BlockAndRim, BlockAndRim.Area, 90), Block, Block.Area, 225);
+        marked = Paint(Paint(Image(218), BlockAndRim, BlockAndRim.Area, 90), Block, Block.Area, 0);
+        Assert.Equal(Grey(225, 90), WidgetPixels.RimRatio(on, marked, W, All, 1), 3);
+        // The box ends at the block, so its whole rim lies outside it.
+        Assert.Equal(Grey(225, 90), WidgetPixels.RimRatio(on, marked, W, Block, 1), 3);
+    }
+
+    [Fact]
+    public void AMarksHalfCoveredEdgeIsNeitherMarkNorRim()
+    {
+        // The ring round the block is 200 with the mark on and 170 (0.7 of its luminance) with it black.
+        var on = Paint(
+            Paint(Image(90), BlockAndRim, BlockAndRim.Area, 200),
+            Block,
+            Block.Area,
+            225
+        );
+        var marked = Paint(
+            Paint(Image(90), BlockAndRim, BlockAndRim.Area, 170),
+            Block,
+            Block.Area,
+            0
+        );
+        Assert.Equal(1f, WidgetPixels.RimRatio(on, marked, W, All, 1));
+        Assert.Equal(Grey(225, 90), WidgetPixels.RimRatio(on, marked, W, All, 2), 3);
+    }
+
+    [Fact]
+    public void WithoutAMarkOrARimThereIsNoRimContrast()
+    {
+        Assert.Equal(1f, WidgetPixels.RimRatio(Image(218), Image(218), W, All, 1));
+        Assert.Equal(1f, WidgetPixels.RimRatio(Image(218), Image(0), W, All, 1));
+    }
+
+    [Fact]
+    public void UnreadImagesAndBoxesOutsideThemReadAsNoContrast()
+    {
+        var on = Paint(Image(160), All, 40, 60);
+        var off = Image(160);
+        foreach (
+            var (a, b, box) in new[]
+            {
+                (null, off, All),
+                (on, null, All),
+                (on, new byte[4], All),
+                (on, off, default),
+                (on, off, new PixelBox(0, 5, W, H)),
+                (on, off, new PixelBox(15, 0, 10, 5)),
+            }
+        )
+        {
+            Assert.Equal(1f, WidgetPixels.InkRatio(a, b, W, box));
+            Assert.Equal(1f, WidgetPixels.RimRatio(a, b, W, box, 1));
+        }
+    }
 }
