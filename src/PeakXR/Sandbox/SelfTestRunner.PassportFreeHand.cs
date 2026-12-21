@@ -66,10 +66,16 @@ internal sealed partial class SelfTestRunner
                 CharacterCustomization.SetCharacterSkinColor(skin);
             freeHandSkinWas = null;
         }
-        if (reds.Count > 0)
-            Fail(string.Join("; ", reds) + " | " + string.Join("; ", notes));
+        // Setup failures first: a run with one says nothing about the bug in that phase.
+        var ordered = reds.FindAll(Setup);
+        ordered.AddRange(reds.FindAll(r => !Setup(r)));
+        if (ordered.Count > 0)
+            Fail(string.Join("; ", ordered) + " | " + string.Join("; ", notes));
         else
             stepNote = string.Join("; ", notes);
+
+        static bool Setup(string red) =>
+            red.StartsWith("setup did not hold", System.StringComparison.Ordinal);
     }
 
     /// <summary>The four phases with the passport in one hand (<see cref="LocalHold.ItemInLeftHand"/>, as
@@ -104,7 +110,7 @@ internal sealed partial class SelfTestRunner
         var restPosition = Script(free).Position;
         var restRotation = Script(free).Rotation;
 
-        yield return ClosedTouch(passport, item, free, hand, reds);
+        yield return ClosedTouch(passport, item, free, hand, reds, notes);
         yield return BackToRest();
         if (stepOk)
             yield return OpenHandPoke(passport, free, hand, reds, notes);
@@ -113,7 +119,7 @@ internal sealed partial class SelfTestRunner
             yield return PointSwipe(passport, free, hand, notes);
         yield return BackToRest();
         if (stepOk)
-            yield return LaserTab(passport, free, hand);
+            yield return LaserTab(passport, free, hand, reds);
         yield return BackToRest();
 
         IEnumerator BackToRest()
@@ -125,20 +131,22 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>(a): the free fingertip onto the closed passport's drawn face, a full grip for 0.5 s, then open. A
-    /// cue in the capture on either hand (the fix's hint may stand at the holding hand) or a refusal or notice ring
-    /// that was not drawn at the mark answers it; the second-grip join's plain Tick (PhysicalInteraction.cs:1377-1378)
-    /// does not, and is logged.</summary>
+    /// cue on either hand (the fix's hint may stand at the holding hand, <see cref="CueSince"/>) answers it. Two
+    /// answers today's build may give are logged, not counted: the second-grip join's plain Tick
+    /// (PhysicalInteraction.cs:1377-1378) and the climb hover's Contact (:3391), which any surface near the hand
+    /// gives.</summary>
     IEnumerator ClosedTouch(
         PassportManager passport,
         Item item,
         bool free,
         string hand,
-        List<string> reds
+        List<string> reds,
+        List<string> notes
     )
     {
         if (HeldPassport.Hidden || !DrawnBounds(item, out var drawn))
         {
-            Fail(
+            reds.Add(
                 $"setup did not hold: the closed passport in the {hand} hand is not drawn (hidden {HeldPassport.Hidden})"
             );
             yield break;
@@ -148,7 +156,7 @@ internal sealed partial class SelfTestRunner
         float toFree = Vector3.Distance(drawn.center, rig.Hand(free).position);
         if (toBook >= toFree)
         {
-            Fail(
+            reds.Add(
                 F(
                     $"setup did not hold: the closed passport is drawn {toBook:0.00} m from the {hand} hand, nearer the free one ({toFree:0.00} m)"
                 )
@@ -160,6 +168,8 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         int pulses = Interact.PulseTrace.Mark;
         bool drawnBefore = AffordanceRuntime.CueDrawn(out _, out _);
+        string labelBefore = LabelNow();
+        bool ringBefore = AffordanceRuntime.GripRingDrawn(free, out _, out _);
         Script(free).Trigger = 0f;
         LookAtPoint(drawn.center);
         // The Passport's front is its -Z (Core ItemFront), so +Z goes into its face, as on the open page.
@@ -179,7 +189,7 @@ internal sealed partial class SelfTestRunner
         float reach = Vector3.Distance(Script(free).Position, VRInput.HeadPosition);
         if (off > 0.01f || reach > PokeReach)
         {
-            Fail(
+            reds.Add(
                 F(
                     $"setup did not hold: the free fingertip stands {off:0.000} m off the closed passport in the {hand} hand, the hand {reach:0.00} m from the eyes (reach {PokeReach:0.00})"
                 )
@@ -188,20 +198,23 @@ internal sealed partial class SelfTestRunner
         }
         bool pointing = PassportPoke.Pointing(free);
         yield return GripTo(free, 1f, 0.1f);
-        bool joined = false;
+        bool joined = false,
+            ring = false;
         string cue = null;
         for (float until = CueLog.Now + 0.5f; CueLog.Now < until; )
         {
             joined |= LocalHold.TwoHand;
-            cue ??= CueSince(mark, drawnBefore);
+            ring |= AffordanceRuntime.GripRingDrawn(free, out _, out _);
+            cue ??= CueSince(mark, drawnBefore, labelBefore, contact: false);
             yield return null;
         }
         yield return GripTo(free, 0f, 0.1f);
         for (float until = CueLog.Now + 1f; CueLog.Now < until && cue == null; )
         {
-            cue = CueSince(mark, drawnBefore);
+            cue = CueSince(mark, drawnBefore, labelBefore, contact: false);
             yield return null;
         }
+        bool contact = CueLog.Capture.Felt(free, CueFeel.Contact, mark, out _);
         bool opened = passport.isOpen;
         PassportPhaseLine(
             hand,
@@ -215,7 +228,7 @@ internal sealed partial class SelfTestRunner
             cue
         );
         Plugin.Log.LogInfo(
-            $"[selftest] vr.129b {hand} a-closed: joined two-handed {joined}, held left {wasLeft}->{LocalHold.ItemInLeftHand}, pulses {PulsesSince(pulses, mark)}"
+            $"[selftest] vr.129b {hand} a-closed: joined two-handed {joined}, second-grip ring {ringBefore}->{ring}, free Contact {contact}, held left {wasLeft}->{LocalHold.ItemInLeftHand}, pulses {PulsesSince(pulses, mark)}"
         );
         string join = joined ? "; the grip joined it two-handed (a plain Tick, no hint)" : "";
         if (LocalHold.ItemInLeftHand != wasLeft)
@@ -229,8 +242,12 @@ internal sealed partial class SelfTestRunner
         else if (cue == null)
             reds.Add(
                 F(
-                    $"reproduced (H1), passport in the {hand} hand: the free fingertip on the closed passport ({off:0.000} m off its face) and a grip of 1.0 for 0.5 s got no hint or cue on either hand within 1 s, still closed{join}"
+                    $"reproduced (H1), passport in the {hand} hand: the free fingertip on the closed passport ({off:0.000} m off its face) and a grip of 1.0 for 0.5 s got no hint or cue on either hand within 1 s, still closed{join}{(contact ? "; a Contact tick (the climb hover's, not counted)" : "")}"
                 )
+            );
+        else
+            notes.Add(
+                $"(a) {hand}: the closed passport answered the free hand with {cue}, still closed{join}"
             );
     }
 
@@ -261,7 +278,7 @@ internal sealed partial class SelfTestRunner
         var canvas = HandBook.PassportCanvas;
         if (cell == null || canvas == null)
         {
-            Fail(
+            reds.Add(
                 $"setup did not hold: no unlocked, unworn skin cell on the first page (canvas placed {canvas != null})"
             );
             yield break;
@@ -278,6 +295,7 @@ internal sealed partial class SelfTestRunner
         int pulses = Interact.PulseTrace.Mark;
         bool drawnBefore = AffordanceRuntime.CueDrawn(out _, out _);
         bool hoverBefore = AffordanceRuntime.HoverDrawn(free, out _);
+        string labelBefore = LabelNow();
         Script(free).Trigger = 0f;
         Script(free).TriggerTouch = false;
         Script(free).SkeletalCurls = null;
@@ -341,7 +359,9 @@ internal sealed partial class SelfTestRunner
             CharacterCustomization.SetCharacterSkinColor(skin);
         freeHandSkinWas = null;
         string pageAfter = PassportPage(passport);
-        string cue = CueSince(mark, drawnBefore) ?? (hover ? "hover ring" : null);
+        string cue =
+            CueSince(mark, drawnBefore, labelBefore, contact: false)
+            ?? (hover ? "hover ring" : null);
         bool contact = CueLog.Capture.Felt(free, CueFeel.Contact, mark, out _);
         PassportPhaseLine(
             hand,
@@ -358,23 +378,24 @@ internal sealed partial class SelfTestRunner
         string depth = float.IsPositiveInfinity(deepest)
             ? "never inside it"
             : F($"{deepest:0.000} m in front at the deepest");
+        int setups = reds.Count;
         if (reach > PokeReach)
-            Fail(
+            reds.Add(
                 F(
                     $"setup did not hold: the poke on '{cell.name}' put the free hand {reach:0.00} m from the eyes, past arm's reach ({PokeReach:0.00} m)"
                 )
             );
         else if (pageAfter != pageBefore)
-            Fail(
+            reds.Add(
                 $"setup did not hold: the open-hand poke's approach turned the page {pageBefore} to {pageAfter}"
             );
         else if (!armed || !through)
-            Fail(
+            reds.Add(
                 F(
                     $"setup did not hold: the open fingertip never pressed through cell '{cell.name}' with the passport in the {hand} hand ({depth}; it presses at {bar.PressDepth:0.000})"
                 )
             );
-        if (!stepOk)
+        if (reds.Count > setups)
             yield break;
         if (pressed && after != skin && contact)
             notes.Add(
@@ -407,10 +428,11 @@ internal sealed partial class SelfTestRunner
         string before = PassportPage(passport);
         float mark = CueMark();
         bool drawnBefore = AffordanceRuntime.CueDrawn(out _, out _);
+        string labelBefore = LabelNow();
         yield return SwipeForward(free);
         yield return Wait(0.3f);
         string after = PassportPage(passport);
-        string cue = CueSince(mark, drawnBefore);
+        string cue = CueSince(mark, drawnBefore, labelBefore);
         yield return GripTo(free, 0f, 0.1f);
         Script(free).TriggerTouch = true;
         PassportPhaseLine(hand, "c-point-swipe", pointing, "-", float.NaN, 0, before, after, cue);
@@ -424,7 +446,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>(d), the control: the free hand's laser presses another tab (vr.118's laser click), which must switch
     /// <c>activeType</c>. The first tab, or the last from it, since a page turn only moves on to the next tab. A
     /// second pull covers the laser moving to this hand on the first (PointerHands, LastUsed).</summary>
-    IEnumerator LaserTab(PassportManager passport, bool free, string hand)
+    IEnumerator LaserTab(PassportManager passport, bool free, string hand, List<string> reds)
     {
         var tabs = passport.tabs;
         var tab =
@@ -437,7 +459,7 @@ internal sealed partial class SelfTestRunner
             || tab.transform is not RectTransform rect
         )
         {
-            Fail(
+            reds.Add(
                 $"setup did not hold: no other passport tab to press by laser ({PassportPage(passport)})"
             );
             yield break;
@@ -469,16 +491,18 @@ internal sealed partial class SelfTestRunner
         {
             LogLaserHits($"vr.129b {hand} d-laser");
             var over = LaserPointer.Over;
-            Fail(
+            reds.Add(
                 $"setup did not hold: the free hand's laser on tab {tab.type} left the passport on {before} after {pulls} pulls (laser over '{(over != null ? over.name : "-")}', {(LaserPointer.OverLeft ? "L" : "R")})"
             );
         }
     }
 
     /// <summary>The first cue either hand got since <paramref name="since"/>: a reason, ring or refusal pulse
-    /// (<see cref="CueCapture.Quiet"/>) or any feel in the capture, or a refusal or notice ring drawn now that was not
-    /// drawn at the mark (<paramref name="drawnBefore"/>). Null when none.</summary>
-    static string CueSince(float since, bool drawnBefore)
+    /// (<see cref="CueCapture.Quiet"/>) or a feel in the capture (Contact only with <paramref name="contact"/>), or,
+    /// against what showed at the mark, a refusal or notice ring drawn now (<paramref name="drawnBefore"/>) or a new
+    /// label (<paramref name="labelBefore"/>, <see cref="LabelNow"/>). Hover rings are left out: the climb hover
+    /// shows one at any surface near the hand. Null when none.</summary>
+    static string CueSince(float since, bool drawnBefore, string labelBefore, bool contact = true)
     {
         var capture = CueLog.Capture;
         foreach (var left in new[] { true, false })
@@ -488,14 +512,21 @@ internal sealed partial class SelfTestRunner
                 return $"{side} {why}";
             for (int f = 0; f < CueHand.FeelCount; f++)
             {
-                if (capture.Felt(left, (CueFeel)f, since, out _))
+                if (
+                    (contact || f != (int)CueFeel.Contact)
+                    && capture.Felt(left, (CueFeel)f, since, out _)
+                )
                     return $"{side} {(CueFeel)f}";
             }
         }
-        return !drawnBefore && AffordanceRuntime.CueDrawn(out var reason, out var text)
-            ? $"ring {reason} '{text}'"
-            : null;
+        if (!drawnBefore && AffordanceRuntime.CueDrawn(out var reason, out var text))
+            return $"ring {reason} '{text}'";
+        var label = LabelNow();
+        return label != null && label != labelBefore ? $"label '{label}'" : null;
     }
+
+    /// <summary>The reason label's text while it is up, else null.</summary>
+    static string LabelNow() => AffordanceRuntime.LabelShown ? AffordanceRuntime.LabelText : null;
 
     static string PulsesSince(int mark, float from) =>
         Interact.PulseTrace.Since(mark, from) is { Length: > 0 } pulses ? pulses : "none";
