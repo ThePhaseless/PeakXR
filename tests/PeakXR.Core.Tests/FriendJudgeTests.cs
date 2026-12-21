@@ -106,7 +106,6 @@ public class FriendJudgeTests
     [InlineData("reach")]
     [InlineData("vr.424-reach-out-far")]
     [InlineData("vr.420-reach-out-ledge")]
-    [InlineData("vr.451-reach-out-real-arm")]
     [InlineData("vr.421-reach-out-cone")]
     [InlineData("vr.422-reach-out-idle")]
     [InlineData("vr.423-reach-out-hands-full")]
@@ -161,6 +160,20 @@ public class FriendJudgeTests
     {
         Assert.True(Judge("vr.420-reach-out-ledge", new FriendObservation { SinceGrab = 2f }));
         Assert.False(Judge("vr.420-reach-out-ledge", new FriendObservation { SinceGrab = 6f }));
+    }
+
+    [Fact]
+    public void RealArm_NeedsAGrabDuringTheStep_HoweverLongBeforeItsEnd()
+    {
+        // dummy.vr.451 holds the grip 3 s after its catch: rig run reach-451b read 5.66 s at the step's end.
+        Assert.True(
+            Judge(
+                "vr.451-reach-out-real-arm",
+                new FriendObservation { SinceGrab = 5.66f, GrabbedInStep = true }
+            )
+        );
+        Assert.False(FriendJudge.Judge("vr.451-reach-out-real-arm", default, out var note));
+        Assert.Contains("never grabbed", note, StringComparison.Ordinal);
     }
 
     [Fact]

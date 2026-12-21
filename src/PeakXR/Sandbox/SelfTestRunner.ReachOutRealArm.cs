@@ -33,8 +33,8 @@ internal sealed partial class SelfTestRunner
     /// the rest, a pose 0.1 of the arm short of the stretch gate presses and must get <see cref="DenyReason.ReachToward"/>
     /// at the hand; (3) from the rest, the d0.65 pose presses with the session's grip curls and holds the grip 3 s. FAIL
     /// when a pose at 0.55-0.65 m and 0-10 degrees does not arm, when the short pose arms, when d0.65 does not arm for
-    /// the hold, or when the held reach clears with the dummy still under the lip. A dummy that left the face is staged
-    /// again.
+    /// the hold, when the held reach never catches the dummy or raises it 0.3 m (vr.420's bar), or when it clears with
+    /// the dummy still under the lip. A dummy that left the face is staged again.
     /// </summary>
     IEnumerator RealArmReach(Character c, Character host)
     {
@@ -271,8 +271,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Phase 3 of dummy.vr.451: the d0.65 pose from the checked rest, the grip closed with the session's
-    /// curls and held 3 s; the dummy's rise, its climbing and A's reach every 0.25 s. A reach that ends with the grip
-    /// still closed and the dummy short of the lip (under its drop less 0.3 m) is #451's "the hand let go".</summary>
+    /// curls and held 3 s; the dummy's rise, its climbing and A's reach every 0.25 s. FAIL when the dummy is never
+    /// caught or its highest rise stays under 0.3 m: judged on the peak, since a dummy pulled off the face stops
+    /// climbing, so the game pulls it no more and it falls (CharacterGrabbing.cs:253, :304; reach-451b: 0.67 m up, then
+    /// 1.15 m under its start). A reach that ends with the grip still closed and the dummy short of the lip (under its
+    /// drop less 0.3 m) is #451's "the hand let go".</summary>
     IEnumerator RealArmHold(
         Character c,
         Character host,
@@ -330,12 +333,17 @@ internal sealed partial class SelfTestRunner
         var trace = new StringBuilder();
         float cleared = float.NaN;
         float rise = 0f;
+        float peak = 0f;
+        bool caught = false;
         float next = 0f;
         for (float t0 = Now; Now - t0 < 3f; )
         {
             yield return null;
             float t = Now - t0;
             rise = host.Center.y - y0;
+            peak = Mathf.Max(peak, rise);
+            // The dummy's own catch: Reach zeroes it on the helped body (CharacterGrabbing.cs:275).
+            caught |= host.data.sinceGrabFriend < 0.3f;
             if (t >= next)
             {
                 trace.Append(
@@ -352,9 +360,17 @@ internal sealed partial class SelfTestRunner
             }
         }
         string read = F(
-            $"d{d:0.00} yaw{yaw:0} pressed ({action}), drop {drop:0.00} m, {(float.IsNaN(cleared) ? "held 3 s" : F($"cleared at {cleared:0.00} s"))}, rise {rise:0.00} m, climbing {host.data.isClimbing}, helpable {CharacterGrabbing.TargetCanBeHelped(host, c)};{trace}"
+            $"d{d:0.00} yaw{yaw:0} pressed ({action}), drop {drop:0.00} m, {(float.IsNaN(cleared) ? "held 3 s" : F($"cleared at {cleared:0.00} s"))}, caught {caught}, peak rise {peak:0.00} m, rise {rise:0.00} m, climbing {host.data.isClimbing}, helpable {CharacterGrabbing.TargetCanBeHelped(host, c)};{trace}"
         );
         note(read);
+        if (!caught)
+            fails.Add(
+                F(
+                    $"#451 hold: the held reach at d{d:0.00} yaw{yaw:0} never caught the climbing dummy"
+                )
+            );
+        else if (peak < 0.3f)
+            fails.Add(F($"#451 hold: caught, but the dummy rose only {peak:0.00} m"));
         if (!float.IsNaN(cleared) && rise < drop - 0.3f)
             fails.Add(
                 F(

@@ -315,6 +315,8 @@ internal sealed partial class SelfTestRunner
         int view = d.photonView.ViewID;
         int feeds = FeedsFor(view);
         float pal = d.data.sincePalJump;
+        float grab = d.data.sinceGrabFriend;
+        bool grabbed = false;
         float carriedSince = -1f;
         float carried = 0f;
         bool feedStarted = false;
@@ -338,6 +340,9 @@ internal sealed partial class SelfTestRunner
                     // JumpRpc(true) zeroes it on the boosted body (CharacterMovement.cs:629); it only grows otherwise.
                     palJumped |= d.data.sincePalJump < pal;
                     pal = d.data.sincePalJump;
+                    // Reach zeroes it on the caught body (CharacterGrabbing.cs:275); it only grows otherwise (Character.cs:1270).
+                    grabbed |= d.data.sinceGrabFriend < grab;
+                    grab = d.data.sinceGrabFriend;
                     if (!d.data.isCarried)
                     {
                         carriedSince = -1f;
@@ -400,6 +405,7 @@ internal sealed partial class SelfTestRunner
             FeederHandEmpty = HeldItem() == null,
             Web = afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Web),
             SinceGrab = d.data.sinceGrabFriend,
+            GrabbedInStep = grabbed,
             Dead = d.data.dead,
             Fell = fell,
             PalJumped = palJumped,
