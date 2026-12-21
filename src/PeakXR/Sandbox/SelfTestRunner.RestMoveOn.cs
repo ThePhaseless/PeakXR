@@ -75,8 +75,21 @@ internal sealed partial class SelfTestRunner
 
         yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.3f, 0.5f, linear: true);
         at = forward * 0.3f;
+        // 0.3 m of head reads about 0.30 m of debt, under the at-once distance at 1.10 (0.319 m): the walk waits its delay
+        // (rig: no walk 1 s after the step, where the steering gave up and read the unwalked 0.27 m).
+        yield return WaitFor(() => walk.Walking, StanceWaitMax);
+        if (!walk.Walking)
+        {
+            yield return RestMoveOnHome(home, level, hands, at);
+            SetupSkip(
+                F(
+                    $"setup failed: the 0.3 m step never started a walk in {StanceWaitMax:0.0} s (debt {RestMoveOnDebtVector().magnitude:0.000} m)"
+                )
+            );
+            yield break;
+        }
         // Each settle steered to the rest's debt at 0.3 m/s; still through the pushes, so each push closes on it.
-        for (float t0 = Now; Now - t0 < 3f * StanceWaitMax && (walk.Walking || Now - t0 < 1f); )
+        for (float t0 = Now; Now - t0 < 3f * StanceWaitMax && walk.Walking; )
         {
             yield return null;
             if (walk.State != StanceWalkPhase.Settle)
