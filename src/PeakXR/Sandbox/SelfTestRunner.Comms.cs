@@ -41,6 +41,7 @@ internal sealed partial class SelfTestRunner
         // ---- WP6 gap round: ping
         yield return HandStep("vr.123-ping-dotted", 20f, PingDottedStep());
         yield return HandStep("vr.124-button-ping-preview", 25f, ButtonPingPreviewStep());
+        yield return HandStep("vr.124b-rest-touch-hint", 25f, RestTouchHintStep());
         yield return HandStep("vr.461-point-squeeze-no-ping", 20f, PointSqueezeNoPingStep());
         yield return HandStep("vr.462-empty-drop-cue", 15f, EmptyDropCueStep());
         yield return HandStep("vr.448-ping-aim-open-point", 25f, PingAimOpenPointStep());
@@ -89,6 +90,11 @@ internal sealed partial class SelfTestRunner
         ClearStrayItems();
         if (!PingButtonHand(out bool left))
             yield break;
+        if (!RestShowsPreview(left))
+        {
+            stepSkip = "Steam Frame: touch alone shows no ping preview (#438); vr.124b checks it";
+            yield break;
+        }
         var aim = PingGround();
         float mark = CueMark();
         yield return ButtonAim(left, aim, 0.5f);
@@ -136,6 +142,11 @@ internal sealed partial class SelfTestRunner
         )
         {
             stepSkip = "the layout's ping is not on an upper face button";
+            yield break;
+        }
+        if (!RestShowsPreview(button))
+        {
+            stepSkip = "Steam Frame: touch alone shows no ping preview (#438); vr.124b checks it";
             yield break;
         }
         // The game reticle marks the preview's end (the default, pinned again in case a run changed it).
@@ -792,6 +803,90 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>
+    /// vr.124b (#438): a thumb resting on the ping button (also the emote button) shows the emote picture and the ping
+    /// aim preview for RestTouch.Seconds only, then neither until the thumb lifts; a press shows both at once, even after
+    /// that. On a Steam Frame (no thumbrest; its D-pad reads touched under a resting thumb) touch alone shows neither and
+    /// only the press does.
+    /// </summary>
+    IEnumerator RestTouchHintStep()
+    {
+        ClearStrayItems();
+        var pinger = LocalPinger();
+        if (pinger == null || PingInput.LastPinged == null)
+        {
+            stepSkip = "no PointPinger or interact.ping not installed";
+            yield break;
+        }
+        if (!PingButtonHand(out bool left))
+            yield break;
+        if (
+            !ControllerLabels.ForAction(
+                VRAction.Emote,
+                VRInput.LeftHanded,
+                LocalHold.ItemInLeftHand,
+                out bool emoteLeft,
+                out var emoteControl
+            )
+            || emoteLeft != left
+            || emoteControl != VRControl.Secondary
+        )
+        {
+            stepSkip = "the layout's emote is not on the ping button";
+            yield break;
+        }
+        string device = XRInputSampler.ControllerName(left);
+        bool rest = RestShowsPreview(left);
+        var aim = PingGround();
+        yield return PingCooldownOver(pinger);
+        yield return ButtonAim(left, aim, 0.4f); // thumb down
+        bool restHint = RadialWheels.EmoteHintShown,
+            restAim = PingInput.ButtonAiming(out _);
+        // The thumb never lifts: ButtonAim only sets the touch again.
+        yield return ButtonAim(left, aim, RestTouch.Seconds + 0.3f);
+        bool lateHint = RadialWheels.EmoteHintShown,
+            lateAim = PingInput.ButtonAiming(out _);
+        Script(left).Secondary = true; // a tap, under the long press
+        for (float until = Now + 0.15f; Now < until; )
+        {
+            AimHand(VRRig.Instance, left, aim);
+            yield return null;
+        }
+        bool pressHint = RadialWheels.EmoteHintShown,
+            pressAim = PingInput.ButtonAiming(out _);
+        Script(left).Secondary = false;
+        yield return ButtonAim(left, aim, 0.3f); // still resting after the tap
+        bool afterHint = RadialWheels.EmoteHintShown,
+            afterAim = PingInput.ButtonAiming(out _);
+        Script(left).SecondaryTouch = false;
+        yield return Wait(0.2f); // lift
+        yield return ButtonAim(left, aim, 0.3f); // touch again
+        bool againHint = RadialWheels.EmoteHintShown,
+            againAim = PingInput.ButtonAiming(out _);
+        Script(left).SecondaryTouch = false;
+        var note = F(
+            $"{(rest ? "rest touch" : "Steam Frame")} on '{device ?? "no device"}': rest {restHint}/{restAim}, after {RestTouch.Seconds:0.0} s {lateHint}/{lateAim}, press {pressHint}/{pressAim}, resting after the tap {afterHint}/{afterAim}, touched again {againHint}/{againAim} (emote picture/ping preview)"
+        );
+        if (restHint != rest || restAim != rest)
+            Fail(
+                (
+                    rest
+                        ? "a resting thumb did not show the hint: "
+                        : "a resting thumb showed the hint on a Steam Frame: "
+                ) + note
+            );
+        else if (lateHint || lateAim)
+            Fail("the hint stayed up past the rest-touch timeout: " + note);
+        else if (!pressHint || !pressAim)
+            Fail("a press did not show the hint: " + note);
+        else if (afterHint || afterAim)
+            Fail("the hint came back with the thumb resting after a tap: " + note);
+        else if (againHint != rest || againAim != rest)
+            Fail("lifting and touching again did not re-arm the hint as expected: " + note);
+        else
+            stepNote = note;
+    }
+
     // ================================================================ WP6 slice A: ping and voice
 
     /// <summary>
@@ -813,6 +908,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         var aim = PingGround();
         yield return PingCooldownOver(pinger);
+        bool rest = RestShowsPreview(left);
         yield return ButtonAim(left, aim, 0.5f);
         bool shown = PingMarkShown(out var markAt, out var markHow);
         float off = Vector3.Distance(markAt, aim);
@@ -840,9 +936,9 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         var held = HeldItem();
-        if (!shown)
+        if (rest && !shown)
             Fail($"no aim preview mark ({markHow}) while the thumb rested on the ping button");
-        else if (off > PingLandRadius)
+        else if (rest && off > PingLandRadius)
             Fail($"preview {markHow} {off:0.00} m from the aimed spot");
         else if (landing != null)
             Fail(landing);
@@ -850,7 +946,8 @@ internal sealed partial class SelfTestRunner
             Fail($"the ping tap picked up {held.name} instead of only pinging");
         else
             stepNote =
-                $"preview {markHow} {off:0.00} m from the aim, ping marker {landed:0.00} m; {feel}; {drawn}";
+                (rest ? "" : "Steam Frame: no preview on touch (#438); ")
+                + $"preview {markHow} {off:0.00} m from the aim, ping marker {landed:0.00} m; {feel}; {drawn}";
     }
 
     /// <summary>The ping cooldown (s) vr.111 gives a pinger that has less: the second tap comes about 0.4 s after the
@@ -895,12 +992,17 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         notes.Add("sky: " + cueNote);
-        if (!skyPreview)
-            Fail("the preview dot was not red while aimed at the sky");
-        else if (!skySign)
-            Fail(
-                "the red sky dot had no ring-and-slash sign: colour alone told the ping would fail"
-            );
+        if (RestShowsPreview(left))
+        {
+            if (!skyPreview)
+                Fail("the preview dot was not red while aimed at the sky");
+            else if (!skySign)
+                Fail(
+                    "the red sky dot had no ring-and-slash sign: colour alone told the ping would fail"
+                );
+        }
+        else
+            notes.Add("Steam Frame: no sky preview on touch (#438)");
         if (PingInput.LastPinged(pinger) != before)
             Fail("a ping went out at the sky");
         if (!stepOk)
@@ -1333,6 +1435,10 @@ internal sealed partial class SelfTestRunner
         stepSkip = "the layout's ping is not on an upper face button";
         return false;
     }
+
+    /// <summary>A resting thumb shows the ping preview on this hand's controller: never on a Steam Frame (#438).</summary>
+    static bool RestShowsPreview(bool left) =>
+        !ControllerProfiles.IsSteamFrame(XRInputSampler.ControllerName(left));
 
     /// <summary>The open hand beside the head with its thumb resting on the ping button (the aim preview's cue),
     /// aimed at <paramref name="world"/>.</summary>

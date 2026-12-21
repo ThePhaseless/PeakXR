@@ -2,6 +2,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using UnityEngine;
 
 namespace PeakXR.Interact.Ping;
@@ -9,14 +10,15 @@ namespace PeakXR.Interact.Ping;
 /// <summary>
 /// The ping is a button only: the layout's tap (off-hand B/Y, written by player.locomotion) or the optional
 /// <c>Interaction.Ping.PingButton</c>. This remembers which hand a press aims from so <see cref="PingPatches.PingHit"/>
-/// casts the ping ray from it, shows the aim preview while the thumb rests on the button, and gives a press the game
-/// would drop silently (passed out, in the cooldown) a refusal cue at the hand. The trigger never pings, so it stays the
-/// held item's use.
+/// casts the ping ray from it, shows the aim preview for <see cref="RestTouch.Seconds"/> after the thumb settles on the
+/// button (on a Steam Frame only while it presses, #438), and gives a press the game would drop silently (passed out, in
+/// the cooldown) a refusal cue at the hand. The trigger never pings, so it stays the held item's use.
 /// </summary>
 internal static class PingInput
 {
     private static readonly ButtonEdge Button = new();
     private static readonly PingButtonPreview ButtonPreview = new();
+    private static readonly RestTouch ButtonRest = new();
 
     /// <summary>The layout's long press (the emote wheel shares the ping button), the same threshold as
     /// player.locomotion's binding table.</summary>
@@ -37,8 +39,9 @@ internal static class PingInput
     /// <summary>The hand the last ping press came from; the ping ray starts there.</summary>
     public static bool PingLeft { get; private set; }
 
-    /// <summary>The thumb rests on or presses the layout's ping button (not yet the emote long press): the aim
-    /// preview shows from <paramref name="left"/>, the hand a tap would ping from.</summary>
+    /// <summary>The thumb rests on the layout's ping button (for <see cref="RestTouch.Seconds"/> after it settles; on a
+    /// Steam Frame not at all, #438) or presses it (not yet the emote long press): the aim preview shows from
+    /// <paramref name="left"/>, the hand a tap would ping from.</summary>
     public static bool ButtonAiming(out bool left)
     {
         left = buttonAimLeft;
@@ -46,9 +49,14 @@ internal static class PingInput
     }
 
     /// <summary>Thumb on the button that carries the table's Ping (BindingTable.Default), like a finger resting on a
-    /// laser pointer's switch: the preview shows before the tap.</summary>
+    /// laser pointer's switch: the preview shows before the tap, for <see cref="RestTouch.Seconds"/> after the thumb
+    /// settles (on a Steam Frame only while it presses, #438).</summary>
     private static void TickButtonPreview(Character c, bool active, float dt)
     {
+        // Ticks skipped (scene load, no local character): a lift then went unseen, so start the touch afresh like
+        // EmoteHint.Hide does, and the two hints stay in step.
+        if (Time.frameCount - buttonFrame > 1)
+            ButtonRest.Update(false, false, 0f);
         buttonFrame = Time.frameCount;
         bool touched = false,
             held = false;
@@ -83,6 +91,11 @@ internal static class PingInput
                 }
             }
         }
+        touched = ButtonRest.Update(
+            touched,
+            ControllerProfiles.IsSteamFrame(XRInputSampler.ControllerName(onLeft)),
+            dt
+        );
         buttonHeldFor = held ? buttonHeldFor + dt : 0f;
         buttonAiming = ButtonPreview.Update(
             touched,

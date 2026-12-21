@@ -72,6 +72,9 @@ internal sealed class RadialWheels : MonoBehaviour
         OnTop.DestroyClones();
     }
 
+    /// <summary>Self-test: the emote picture shows above the controller (#438).</summary>
+    internal static bool EmoteHintShown => instance != null && instance.hint.Shown;
+
     /// <summary>Self-test: the drawn centre of <paramref name="wheel"/> while it is open on a VR hand.</summary>
     internal static bool TryDrawnCentre(UIWheel wheel, out Vector3 centre)
     {
