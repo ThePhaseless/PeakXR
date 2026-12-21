@@ -4,6 +4,10 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ## Unreleased
 
+### New
+
+- Each time VR starts, PeakXR asks you to stand straight and pull the trigger, then measures your eye height over 2 s and shows it. The other trigger skips it, and `Camera.CalibrateHeightOnStart` turns it off. (#456, #426)
+
 ### Fixed
 
 - On Direct3D 12 with `Render.MSAA` 2 or 4, PeakXR no longer asks Unity for foveated rendering. Unity refused it in every pass there and wrote about 1,300 error lines a second to its log, so the picture stays the same. For fixed foveation on Direct3D 12, set `Render.MSAA` to 1; the `[render.fixes] foveation` log line says which applies. (#6)

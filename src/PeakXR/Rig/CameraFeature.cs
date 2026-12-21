@@ -34,6 +34,10 @@ public sealed class CameraFeature : Feature
     internal static ConfigEntry<MirrorEye> Mirror;
     internal static ConfigEntry<float> WorldScaleEntry;
     internal static ConfigEntry<WorldScaleMode> WorldScaleModeEntry;
+    internal static ConfigEntry<bool> CalibrateHeightOnStart;
+
+    /// <summary><c>Camera.CalibrateHeightOnStart</c>, or its default (on) before the feature binds it.</summary>
+    internal static bool CalibrateHeightOnStartValue => CalibrateHeightOnStart?.Value ?? true;
 
     /// <summary><c>Camera.WorldScale</c>, or its default before the feature binds it.</summary>
     internal static float WorldScaleValue => WorldScaleEntry?.Value ?? WorldScale.Default;
@@ -152,6 +156,17 @@ public sealed class CameraFeature : Feature
             "Recenter now",
             RecenterNow
         );
+        CalibrateHeightOnStart = Plugin.Settings.Bind(
+            section,
+            "CalibrateHeightOnStart",
+            true,
+            new ConfigDescription(
+                "Each time VR starts, a label in front of you asks you to stand straight, look ahead and pull the "
+                    + "trigger; your eye height is then measured over the next 2 s. The other hand's trigger skips it. "
+                    + "Off keeps the height from your first moment in the world or your last recenter. Read when "
+                    + "VR starts."
+            )
+        );
         NearClip = Plugin.Settings.Bind(
             section,
             "NearClip",
@@ -204,6 +219,8 @@ public sealed class CameraFeature : Feature
 
         CameraPatches.Resolve();
         Patch(typeof(CameraPatches.MovementLateUpdate));
+        // First of the trigger readers' hooks (this feature installs at -900): the start height prompt takes both.
+        XRInput.XRInputSampler.HookAfterSample<CameraFeature>(RigDriver.TakeTriggers);
 
         VRSession.Started += RigDriver.OnVRStarted;
         VRSession.Stopped += RigDriver.OnVRStopped;
