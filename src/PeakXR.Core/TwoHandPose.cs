@@ -214,18 +214,62 @@ public static class TwoHandPose
         float reach
     ) => SecondGrip(hand, hasGrip, NearestOnLine(hand, a, b), reach);
 
-    /// <summary>Where the second hand's bone goes on a single-point second grip (item frame), so its fist is never
-    /// deeper in the item than the game's own second hand's (#452): moved by the fists' difference onto
-    /// <paramref name="gameFist"/> (the bone on the grip at the grip's own turn) when its own fist
-    /// (<paramref name="ownFist"/>, its own turn) is nearer the item than that fist or <see cref="GripFit.CloseInGap"/>,
-    /// whichever is less. A game fist inside the item (a handle the hand wraps) or a NaN gap changes nothing.</summary>
-    public static Vector3 SecondBoneClear(
-        Vector3 bone,
-        Vector3 ownFist,
-        float ownGap,
-        Vector3 gameFist,
-        float gameGap
-    ) => ownGap < gameGap && ownGap < GripFit.CloseInGap ? bone + (gameFist - ownFist) : bone;
+    /// <summary>How far off the item's drawn surface (metres) a joined second fist rests (#452):
+    /// <see cref="GripFit.CloseInGap"/>, the 0.03 m the grip fit seats fists at and #452 closes on (the game's own
+    /// second fists: median 0.029, hold-points.csv), plus 1 mm, because self-tests vr.14e and vr.14f read the seat
+    /// again through world-space floats and a seat of exactly 0.03 would read just under it there.</summary>
+    public const float FistClear = GripFit.CloseInGap + 0.001f;
+
+    /// <summary>The step (metres) <see cref="FistOut"/> marches the fist by: the surface measure reads 0 with no
+    /// direction anywhere inside the item, so the way out is walked, not solved.</summary>
+    public const float OutStep = 0.005f;
+
+    /// <summary>How far (metres) <see cref="FistOut"/> marches along one way at most: the bone-to-fist 0.07 m (a fist
+    /// sunk up to the wrist) plus <see cref="FistClear"/> plus margin.</summary>
+    public const float OutMaxRun = 0.15f;
+
+    /// <summary>A way shorter than this (metres) has no direction to march: a point inside the item is its own
+    /// nearest surface point.</summary>
+    public const float WayMin = 0.001f;
+
+    /// <summary>
+    /// How far to draw a joined second hand so its fist rests <see cref="FistClear"/> off the item (#452): zero when
+    /// <paramref name="gapAt"/> reads the fist already clear or nothing to measure (NaN, infinite), else the fist
+    /// marched in <see cref="OutStep"/> steps up to <see cref="OutMaxRun"/> along each of <paramref name="ways"/>
+    /// (any length; under <see cref="WayMin"/> skipped), taking the way that clears in the fewest steps, the earlier
+    /// on a tie. <paramref name="way"/> is its index, -1 when the hand stays as it closed (also when no way clears).
+    /// </summary>
+    public static Vector3 FistOut(
+        Vector3 fist,
+        Vector3[] ways,
+        Func<Vector3, float> gapAt,
+        out int way
+    )
+    {
+        way = -1;
+        // Negated: a NaN or infinite gap (nothing to measure) moves nothing.
+        if (!(gapAt(fist) < FistClear))
+            return Vector3.Zero;
+        var best = (int)MathF.Round(OutMaxRun / OutStep) + 1;
+        var dir = Vector3.Zero;
+        for (var i = 0; i < ways.Length; i++)
+        {
+            if (ways[i].Length() < WayMin)
+                continue;
+            var u = Vector3.Normalize(ways[i]);
+            for (var k = 1; k < best; k++)
+            {
+                if (gapAt(fist + k * OutStep * u) >= FistClear)
+                {
+                    best = k;
+                    way = i;
+                    dir = u;
+                    break;
+                }
+            }
+        }
+        return dir * (way < 0 ? 0f : best * OutStep);
+    }
 
     /// <summary>The point of the segment [<paramref name="a"/>, <paramref name="b"/>] nearest <paramref name="p"/>:
     /// where a hand closing at <paramref name="p"/> takes a second-grip line.</summary>
