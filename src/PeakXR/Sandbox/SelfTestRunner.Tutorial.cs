@@ -158,6 +158,14 @@ internal sealed partial class SelfTestRunner
                 0.5f * (CentreOf(row.Cell.transform) + demo.Root.position)
             );
         }
+        // Back to the page's top, so vr.31 finds the guide page as it opened.
+        var scrolled = PageScroll(GuideRows.Menu);
+        if (scrolled != null)
+            scrolled.content.anchoredPosition = new Vector2(
+                scrolled.content.anchoredPosition.x,
+                0f
+            );
+        VRTab.Nav.Scroll = 0f;
         Conclude(fails, notes);
     }
 
