@@ -19,7 +19,9 @@ namespace PeakXR.Emotes;
 /// carrying a friend, passed out, dead, in a menu or with a wheel open, nor on a hand whose grip is busy (a climber's
 /// reaching hands look like a wave, an ordinary grip like a thumbs-up). The thumbs-up also needs an empty-handed fist
 /// held still out in front, its thumb just lifted off a button (EmoteGestures.ThumbIntent). Gestures track only on
-/// the ground and away from holds, so noise is never refused.
+/// the ground and away from holds, so noise is never refused. One wave plays the emote once however long it goes on,
+/// and a wave the cooldown refused stays refused until a new wave (WaveGesture.Ongoing); the wave reads the hand's
+/// own travel in tracking space, so a head turn or a stick walk is not a wave (#440).
 /// </summary>
 [DefaultExecutionOrder(31060)]
 internal sealed class GestureEmotes : MonoBehaviour
@@ -187,7 +189,9 @@ internal sealed class GestureEmotes : MonoBehaviour
         // game's emote, on its clock.
         float dt = Time.unscaledDeltaTime;
         var head = rig.Head.position;
-        var side = rig.Head.right;
+        // The wave reads the hand's own travel in tracking space, along the head's level right there: a head turn, a
+        // snap turn or a stick walk moves neither, so a still hand never waves (#440).
+        var side = VRInput.HeadRotation * Vector3.right;
         side.y = 0f;
         side = side.sqrMagnitude > 1e-4f ? side.normalized : Vector3.right;
         bool holding = c.data.currentItem != null;
@@ -206,16 +210,23 @@ internal sealed class GestureEmotes : MonoBehaviour
         bool rightOpen =
             rightFree && !rightBusy && VRInput.Right.Tracked && VRInput.Right.Grip < OpenGrip;
 
-        bool wavedLeft = leftWave.Update(
-            leftOpen && EmoteGestures.Raised(l.y, head.y, WaveMargin),
-            Vector3.Dot(l - head, side),
-            dt
-        );
-        bool wavedRight = rightWave.Update(
-            rightOpen && EmoteGestures.Raised(r.y, head.y, WaveMargin),
-            Vector3.Dot(r - head, side),
-            dt
-        );
+        // A hand joining a wave the other hand already fired is the same wave: no second emote, no buzz (#440).
+        bool leftGoing = leftWave.Ongoing;
+        bool rightGoing = rightWave.Ongoing;
+        bool wavedLeft =
+            leftWave.Update(
+                leftOpen && EmoteGestures.Raised(l.y, head.y, WaveMargin),
+                VRInput.Left.Position.N(),
+                side.N(),
+                dt
+            ) && !rightGoing;
+        bool wavedRight =
+            rightWave.Update(
+                rightOpen && EmoteGestures.Raised(r.y, head.y, WaveMargin),
+                VRInput.Right.Position.N(),
+                side.N(),
+                dt
+            ) && !leftGoing;
         var forward = rig.Head.forward;
         leftThumb.Dwell = EmoteGestures.ThumbDwellAt(Stretch(true));
         rightThumb.Dwell = EmoteGestures.ThumbDwellAt(Stretch(false));
@@ -232,12 +243,14 @@ internal sealed class GestureEmotes : MonoBehaviour
         Coach(false, poseRight, rightThumb.Dwell, rig.RightHand.position);
         if (Time.time < nextAt)
         {
-            // A dwell gesture fires once per hold and a wave once per three swings: one buzz that the cooldown held
-            // it back, never silence. On the hand that would have played (the wave first, as below).
+            // A dwell gesture fires once per hold and a wave once per wave (WaveGesture.Ongoing): one buzz that the
+            // cooldown held it back, never silence, and then nothing. A refused wave stays refused however long it
+            // goes on, like a held thumbs-up; the emote comes from a new wave after WaveGesture.Window without a
+            // swing (#440). On the hand that would have played (the wave first, as below).
             if (wavedLeft || wavedRight)
-                Affordance.DenyAtHand(wavedLeft, DenyReason.TooSoon);
+                Refuse("wave", wavedLeft);
             else if (thumbLeft || thumbRight)
-                Affordance.DenyAtHand(thumbLeft, DenyReason.TooSoon);
+                Refuse("thumbs-up", thumbLeft);
             return;
         }
         if (wavedLeft || wavedRight)
@@ -367,7 +380,19 @@ internal sealed class GestureEmotes : MonoBehaviour
         playedAt[left ? 0 : 1] = Time.unscaledTime;
         LastPlayed = emote.Anim;
         PlayCount++;
+        Plugin.Log.LogInfo(
+            $"[avatar.emotes] gesture emote '{emote.Anim}' played ({(left ? "left" : "right")} hand)"
+        );
         playEmote(c.refs.animations, emote.Anim);
+    }
+
+    /// <summary>The emote cooldown held a gesture back: one buzz at the hand, one log line (#440).</summary>
+    private static void Refuse(string gesture, bool left)
+    {
+        Affordance.DenyAtHand(left, DenyReason.TooSoon);
+        Plugin.Log.LogInfo(
+            $"[avatar.emotes] gesture {gesture} held back by the emote cooldown ({(left ? "left" : "right")} hand)"
+        );
     }
 
     /// <summary>The hand is within reach of terrain it would climb (interact.physical's climb probe: a sphere of
@@ -417,8 +442,10 @@ internal sealed class GestureEmotes : MonoBehaviour
     private void Reset()
     {
         tracking = false;
-        leftWave.Reset();
-        rightWave.Reset();
+        // Hands down, not a new wave: a hop, a menu or a climb mid-wave must not re-arm it (#440).
+        float dt = Time.unscaledDeltaTime;
+        leftWave.Update(false, 0f, dt);
+        rightWave.Update(false, 0f, dt);
         leftThumb.Reset();
         rightThumb.Reset();
         poseAt[0] = poseAt[1] = float.NegativeInfinity;

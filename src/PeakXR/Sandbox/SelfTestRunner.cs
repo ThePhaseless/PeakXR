@@ -266,6 +266,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // Not in hold mode: a person holding the controllers would fail its rest check.
         if (!hold)
             yield return VRStep("vr.505-controller-sampling", 600f, ControllerSamplingCheck());
+        // #423: the drawn hand against the real aim ray; drives like vr.505, so not in hold mode either.
+        if (!hold)
+            yield return VRStep("vr.505b-drawn-hand-aim", 180f, DrawnHandAimCheck());
         yield return VRStep(
             "vr.506-perf-ab-airport",
             900f + PerfLongSeconds(),
@@ -349,6 +352,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 PerfSweepStep(PerfBeachId, "beach", false)
             );
             yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
+            // #436: the amulet glow (and a statue, where the level has one) read in both eyes; chosen by name only.
+            yield return EyeStep("vr.508b-amulet-glow-shimmer", 300f, AmuletGlowStep());
             yield return Run("04b-bug-report", 35f, BugReportCheck());
             if (FlatRun)
             {

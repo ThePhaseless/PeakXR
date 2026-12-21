@@ -15,6 +15,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - The emote picture above your controller and the ping's aim dots no longer stay up while your thumb rests on the button. On a Steam Frame they show only while you press it. On other controllers a resting thumb shows them for about 1.5 s; lift your thumb and touch the button again to bring them back. (#438)
 - The title menu no longer has a dark see-through panel behind it. The logo, signpost and buttons stand over the beach as they do without VR. The title's settings and first-time setup pages keep their background. (#435)
 - When you grip a held item at one point with your free hand, as with an apple, that hand now rests on the item's surface. Closed from the side, it used to sink in. Both hands still hold the item, and you can still pass it from hand to hand. (#452)
+- Waving no longer plays the wave emote again and again, with a buzz in the controller each time, for as long as you keep waving. One wave plays it once. A raised hand held still no longer waves when you turn your head or walk. (#440)
 
 ## 0.4.0
 

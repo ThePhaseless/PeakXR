@@ -93,8 +93,9 @@ public static class RigDrive
             "{" + Hand(left) + ",\"button\":\"" + button + "\",\"touched\":" + Bool(touched) + "}"
         );
 
-    /// <summary>Places the controller at (x, y, z) metres turned <paramref name="yaw"/> degrees, in the playspace or,
-    /// when <paramref name="headRelative"/>, relative to the head.</summary>
+    /// <summary>Places the controller at (x, y, z) metres turned <paramref name="yaw"/> degrees, then
+    /// <paramref name="pitch"/> degrees (positive up, sent only when not 0), in the playspace or, when
+    /// <paramref name="headRelative"/>, relative to the head.</summary>
     public static string Pose(
         float at,
         bool left,
@@ -102,7 +103,8 @@ public static class RigDrive
         float y,
         float z,
         float yaw,
-        bool headRelative
+        bool headRelative,
+        float pitch = 0f
     ) =>
         Step(
             at,
@@ -117,6 +119,7 @@ public static class RigDrive
                 + Num(z)
                 + "],\"yaw\":"
                 + Num(yaw)
+                + (pitch != 0f ? ",\"pitch\":" + Num(pitch) : "")
                 + (headRelative ? ",\"relative_to\":\"head\"" : "")
                 + "}"
         );

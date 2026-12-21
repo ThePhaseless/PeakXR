@@ -268,6 +268,14 @@ public static class MpRequest
     /// game still draws it (#363). Answered once B has looked, up to 6 s later; a vanilla B only says so.</summary>
     public const string ArmEdge = "arm-edge";
 
+    /// <summary>B shoots a rope from the rope shooter's anchor prefab at the request's point, hanging along its
+    /// direction, as A's own HangRope does (#453): B owns it, so A reads the rope's remote segments (Rope.cs:186-193).
+    /// Answered after the spool-out, with the rope's view id and B's simulation segment count.</summary>
+    public const string HangRope = "hang-rope";
+
+    /// <summary>B removes the rope <see cref="HangRope"/> shot.</summary>
+    public const string HangRopeOff = "hang-rope-off";
+
     /// <summary>The hollow test box's edge, metres, on both clients.</summary>
     public const float TestPropEdge = 0.6f;
 
@@ -288,6 +296,8 @@ public static class MpRequest
                 or TestProp
                 or TestPropOff
                 or ArmEdge
+                or HangRope
+                or HangRopeOff
                 or Shot;
 
     /// <summary>A <see cref="CopyWindow"/> request: the step and the window B tags its copy samples with; a null

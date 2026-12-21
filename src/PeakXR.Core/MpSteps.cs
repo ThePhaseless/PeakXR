@@ -39,6 +39,7 @@ public static class MpSteps
         "climb",
         "two-hand",
         "vr.509b-mp-free-item-prop",
+        "rope-remote-grab",
         "feed",
         "feed-fetch-front",
         "feed-held-ahead",

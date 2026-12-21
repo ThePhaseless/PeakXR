@@ -177,6 +177,15 @@ public class RigDriveTests
     }
 
     [Fact]
+    public void Pose_SendsPitchOnlyWhenGiven()
+    {
+        Assert.False(Args(HandSteps[6]).ContainsKey("pitch"));
+        var args = Args(RigDrive.Pose(0f, false, 0.2f, 1.35f, -0.35f, 0f, false, -12.5f));
+        Assert.Equal(-12.5, args["pitch"]);
+        Assert.Equal(0.0, args["yaw"]);
+    }
+
+    [Fact]
     public void MoveHead_HasYawAndPitchButNoHand()
     {
         var args = Args(RigDrive.MoveHead(0f, 10f, -5f));
