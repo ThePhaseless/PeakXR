@@ -21,6 +21,8 @@ namespace PeakXR.UI.Menu;
 /// <see cref="PeakXR.UI.World.CanvasRules.AddCustomMenu"/>) and, with <c>UI.MenuPanels</c> off, outlines the text; the
 /// main page also goes without ui.world's menu plate (<see cref="PeakXR.UI.World.CanvasRules.AddPlatelessPage"/>,
 /// #435); <see cref="TitleSilhouettes"/> hides the logo's black reveal copy, which the strip keeps as art.</item>
+/// <item>With no plate behind them, the PEAK logo, the studio logos and the version text get dark edges
+/// (<see cref="TitleEdges"/>, #435).</item>
 /// <item>On one screen (no group brought to hand) the canvas Animator plays the game's own intro (TitleIn slides
 /// <c>MainPage/Menu</c> up from below the screen edge), cropped to the canvas as a monitor's edge crops it. With groups
 /// at hand it is run to the end of each non-looping state, and the canvas fades in at its final spot instead; pages
@@ -57,6 +59,7 @@ internal sealed class TitleMenuDepth
     private readonly List<Group> groups = new();
     private readonly List<Selectable> buttons = new();
     private readonly TitleSilhouettes silhouettes = new();
+    private readonly TitleEdges edges = new();
     private readonly List<Graphic> graphics = new();
     private readonly List<Selectable> selectables = new();
     private readonly List<TMPro.TMP_Text> texts = new();
@@ -133,7 +136,7 @@ internal sealed class TitleMenuDepth
         UpdateFade();
     }
 
-    /// <summary>Puts every moved group, hidden cover and the fade back as the game had them.</summary>
+    /// <summary>Puts every moved group, hidden cover, dark edge and the fade back as the game had them.</summary>
     public void Restore()
     {
         foreach (var g in groups)
@@ -142,6 +145,7 @@ internal sealed class TitleMenuDepth
         NearGroups = 0;
         buttons.Clear();
         silhouettes.Restore();
+        edges.Restore();
         Uncrop();
         if (ownFade && fade != null)
             Object.Destroy(fade);
@@ -260,6 +264,7 @@ internal sealed class TitleMenuDepth
             Report("no UIPage on the title canvas: plain panel");
             return;
         }
+        edges.Apply(page);
 
         scanned.Clear();
         int sig = page.GetInstanceID();
@@ -294,7 +299,7 @@ internal sealed class TitleMenuDepth
             sig = Mix(sig, Mathf.RoundToInt(h * 100f));
         }
         selectables.Clear();
-        sig = Mix(Mix(sig, silhouettes.Hidden), ownFade ? 1 : 0);
+        sig = Mix(Mix(Mix(sig, silhouettes.Hidden), edges.Count), ownFade ? 1 : 0);
         // Built only when the page changed: the 2 s rescan of an unchanged page allocates nothing.
         if (sig != lastScanSig)
         {
@@ -323,6 +328,8 @@ internal sealed class TitleMenuDepth
         }
         return log.Append(" | silhouettes hidden ")
             .Append(silhouettes.Hidden)
+            .Append(", dark edges ")
+            .Append(edges.Count)
             .Append(", fade ")
             .Append(ownFade ? "on" : "off (game CanvasGroup)")
             .ToString();
