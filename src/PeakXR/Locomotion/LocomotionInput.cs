@@ -46,8 +46,9 @@ internal static class LocomotionInput
     /// <summary>The stance walk itself, for the self-test's tick and torso traces.</summary>
     internal static StanceWalk StanceWalkForTrace => Stance;
 
-    /// <summary>The stance walk still owes a walk: the body can follow and is past the start distance, unblocked
-    /// (self-test: a step judges the stance once none is owed).</summary>
+    /// <summary>The stance walk still owes a walk: the body can follow and is past the start distance, unblocked, and
+    /// no rest holds the debt (<see cref="StanceWalk.Holds"/>; self-test: a step judges the stance once none is
+    /// owed).</summary>
     internal static bool StanceOwed { get; private set; }
 
     /// <summary>Stance walks that rested or ran out of pushes, counted: rig.camera's stance sets its rest offset to what
@@ -79,8 +80,9 @@ internal static class LocomotionInput
     /// turns that much of the rest.</summary>
     internal static float StanceStart => Stance.Start;
 
-    /// <summary>The walk keeps a rested or refused debt and owes no step for it yet (<see cref="StanceWalk.Rested"/>,
-    /// <see cref="StanceWalk.Blocked"/>): the self-test moves the head until it does.</summary>
+    /// <summary>The walk rests or is blocked and has not re-armed (<see cref="StanceWalk.Rested"/>,
+    /// <see cref="StanceWalk.Blocked"/>): the self-test moves the head until it has. A rested debt past the band is
+    /// owed all the same (<see cref="StanceOwed"/>).</summary>
     internal static bool StanceResting => Stance.Rested || Stance.Blocked;
 
     /// <summary>The walk's at-once distance (m, world): a debt past it walks without the delay. It scales with the world
@@ -893,7 +895,7 @@ internal static class LocomotionInput
         StanceOwed =
             canFollow
             && Stance.Reason == StanceBlock.None
-            && !Stance.Rested
+            && !Stance.Holds(walkDebt)
             && Stance.Owes(walkDebt);
         float facing = AvatarPatches.BodyFacing.Heading;
         StepWarning(

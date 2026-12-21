@@ -25,9 +25,9 @@ internal sealed partial class SelfTestRunner
     /// from that rest and stands still. The scripted head steps 0.3 m forward, creeps on at 0.06 m/s through the
     /// settle so the walk ends in a rest short of <see cref="StanceWalk.Start"/>, then moves on along the rest until
     /// the debt reads the rest plus 0.12 m (under <see cref="StanceWalk.AtOnce"/> less 0.03) and holds still 8 s. A push
-    /// must begin within <see cref="StanceWalk.Delay"/> plus 1 s, then I3 at the next rest. Reproduced: no push while
-    /// the debt stays past Start plus the hold band and the hold outlives the delay, the rested leftover blocking the
-    /// walk (BodyStance.cs Idle: <c>!Rested || dist &gt; AtOnce</c>).
+    /// must begin within <see cref="StanceWalk.Delay"/> plus 1 s, then I3 at the next rest. Before the fix no push
+    /// came: the rest held any debt under Start from its point, where it now holds only one inside the band
+    /// (<see cref="StanceWalk.Holds"/>).
     /// </summary>
     IEnumerator RestMoveOnStep()
     {
@@ -143,7 +143,7 @@ internal sealed partial class SelfTestRunner
                     + F($": no push in {RestMoveOnHold:0} s, ")
                     + (
                         restedThrough && heldMost > walk.Delay
-                            ? "the rested leftover blocks the walk (Idle walks only when not Rested or past AtOnce, #425)"
+                            ? "the rest still holds a debt past the band (StanceWalk.Holds, #425)"
                         : heldMost <= walk.Delay
                             ? "the hold kept restarting before the delay (HoldBand or HeldMoving)"
                         : "the rest cleared yet no push"

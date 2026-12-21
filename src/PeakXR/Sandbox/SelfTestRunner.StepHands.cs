@@ -479,7 +479,9 @@ internal sealed partial class SelfTestRunner
             {
                 // The debt read is last frame's, of the eye as it was then: at StepHandsSpeed a frame's lag is small.
                 // A rested walk re-arms only once the debt is its start off where it rested, which the turn since may
-                // have left: from the debt at the move's start it read 0.21 m, from that rest 0.143, and no step came.
+                // have left: from the debt at the move's start it read 0.21 m, from that rest 0.143, and no step came
+                // (before #425; such a debt is now owed after the delay, and the eye still moves on to the re-arm, so
+                // the delay runs on a head that has stopped).
                 bool owed =
                     LocomotionInput.HeadOffBody >= StepHandsDebt && !LocomotionInput.StanceResting;
                 if (pushed || owed || travel >= StepHandsMove)
