@@ -39,13 +39,23 @@ internal sealed partial class SelfTestRunner
         string ledgeNote = stepNote;
         try
         {
+            // The dummy's warp onto the face may still run (its registration wait): a step that ends first warps it
+            // again over it (BringHostBack), which the game warns breaks things.
+            yield return WaitFor(() => !host.warping, 3f);
             // (1) Taught the way a session teaches it: the longest flat open-hand span, clamped to ReachOut.MaxArm.
-            HeadFrame(out _, out var forward, out _);
+            // Along the reach-out's own body yaw, read off its two shoulders: ReachOut.Learns takes only a hand within
+            // 45 degrees of it, and on the rig that yaw stood 52 degrees off the head after the lip's warp (learned R
+            // stayed 0.57).
             Script(false).Grip = 0f;
             Script(false).SkeletalCurls = CurlsOpen;
-            for (float end = Now + 0.4f; Now < end; )
+            float yawOff = 0f;
+            for (float end = Now + 0.6f; Now < end; )
             {
-                SetHand(false, social.ReachOutShoulder(false) + forward * 0.82f);
+                var right = social.ReachOutShoulder(false);
+                var ahead = Flat(Vector3.Cross(right - social.ReachOutShoulder(true), Vector3.up));
+                HeadFrame(out _, out var look, out _);
+                yawOff = Vector3.SignedAngle(look, ahead, Vector3.up);
+                SetHand(false, right + ahead * 0.82f);
                 yield return null;
             }
             float arm = social.ReachOutArm;
@@ -53,7 +63,7 @@ internal sealed partial class SelfTestRunner
             {
                 SetupSkip(
                     F(
-                        $"setup failed: the flat stretch taught the arm {arm:0.00} m, not {ReachOut.MaxArm:0.00}"
+                        $"setup failed: the flat stretch taught the arm {arm:0.00} m, not {ReachOut.MaxArm:0.00} (the reach-out's body yaw {yawOff:+0;-0} deg off the head, dummy warping {host.warping})"
                     )
                 );
                 yield break;
@@ -137,7 +147,7 @@ internal sealed partial class SelfTestRunner
             }
             float need = SocialConfig.Instance.ReachOutStretch;
             string matrix = F(
-                $"arm {arm:0.00} m, stretch limit {need:0.00} ({need * arm:0.00} m from the estimated shoulder), aim limit {ReachOut.AcquireDegrees:0} deg;{rows}"
+                $"arm {arm:0.00} m (taught {yawOff:+0;-0} deg off the head), stretch limit {need:0.00} ({need * arm:0.00} m from the estimated shoulder), aim limit {ReachOut.AcquireDegrees:0} deg;{rows}"
             );
             Plugin.Log.LogInfo("[selftest] reach-out-real-arm " + matrix);
             if (misses.Count > 0)
