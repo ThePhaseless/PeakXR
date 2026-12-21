@@ -216,6 +216,7 @@ public static class SelfTestIds
         "vr.148-ragdoll-getup",
         "vr.149-knockback-side",
         "vr.14b-two-hand-between",
+        "vr.14e-second-hand-surface",
         "vr.633-hand-lag",
         "vr.634-belt-hold-look",
         "vr.14c-second-grip-ring",

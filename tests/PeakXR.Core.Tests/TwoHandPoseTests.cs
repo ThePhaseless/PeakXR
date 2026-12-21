@@ -341,6 +341,75 @@ public class TwoHandPoseTests
         TestUtil.Near(far, TwoHandPose.SecondGripOnLine(far, true, a, b, 0.25f));
     }
 
+    static readonly Vector3 ClearBone = new(0.01f, 0.02f, 0.03f);
+    static readonly Vector3 ClearOwnFist = new(0.08f, 0.02f, 0.03f);
+    static readonly Vector3 ClearGameFist = new(0.01f, -0.03f, -0.02f);
+
+    [Fact]
+    public void SecondBoneClear_OwnFistInsideTheItem_TakesTheGameFist()
+    {
+        // #452: the free hand joined on an Apple with its fist centre inside the drawn Apple (gap 0), while the game's
+        // own second fist sits 0.034 m off it. The bone moves by the fists' difference onto the game fist's spot.
+        var bone = Vector3.Zero;
+        var ownFist = new Vector3(0.07f, 0f, 0f);
+        var gameFist = new Vector3(0f, -0.05f, -0.05f);
+        var got = TwoHandPose.SecondBoneClear(bone, ownFist, 0f, gameFist, 0.034f);
+        TestUtil.Near(new Vector3(-0.07f, -0.05f, -0.05f), got, 1e-6f);
+        TestUtil.Near(gameFist, got + (ownFist - bone), 1e-6f);
+    }
+
+    [Fact]
+    public void SecondBoneClear_OwnFistNearerThanCloseIn_Moves() =>
+        Assert.NotEqual(
+            ClearBone,
+            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, 0.02f, ClearGameFist, 0.05f)
+        );
+
+    [Theory]
+    // Farther off than the game fist, or than CloseInGap, or level with the game fist: left as it closed.
+    [InlineData(0.04f, 0.034f)]
+    [InlineData(0.031f, 0.05f)]
+    [InlineData(0.034f, 0.034f)]
+    public void SecondBoneClear_OwnFistClear_StaysPut(float ownGap, float gameGap) =>
+        Assert.Equal(
+            ClearBone,
+            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, ownGap, ClearGameFist, gameGap)
+        );
+
+    [Fact]
+    public void SecondBoneClear_GameFistInside_ChangesNothing() =>
+        // A handle the game's own hand wraps: its fist is inside the item too.
+        Assert.Equal(
+            ClearBone,
+            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, 0f, ClearGameFist, 0f)
+        );
+
+    [Theory]
+    [InlineData(float.NaN, 0.034f)]
+    [InlineData(0f, float.NaN)]
+    [InlineData(float.PositiveInfinity, float.PositiveInfinity)]
+    public void SecondBoneClear_NothingMeasured_ChangesNothing(float ownGap, float gameGap) =>
+        Assert.Equal(
+            ClearBone,
+            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, ownGap, ClearGameFist, gameGap)
+        );
+
+    [Fact]
+    public void SecondBoneClear_MirrorsForTheOtherHand()
+    {
+        static Vector3 Mirror(Vector3 v) => new(-v.X, v.Y, v.Z);
+        var right = TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, 0f, ClearGameFist, 0.034f);
+        var left = TwoHandPose.SecondBoneClear(
+            Mirror(ClearBone),
+            Mirror(ClearOwnFist),
+            0f,
+            Mirror(ClearGameFist),
+            0.034f
+        );
+        Assert.NotEqual(ClearBone, right);
+        TestUtil.Near(Mirror(right), left, 1e-6f);
+    }
+
     [Theory]
     // Torch: the game grip sits 0.037 off, so a fist sliding into the item (gap 0) is refused.
     [InlineData(0f, 0.037f, false)]

@@ -10,10 +10,9 @@ namespace PeakXR.Sandbox;
 /// <summary>vr.14b: the two-hand pose (<see cref="Core.TwoHandPose"/>) on the real item, in each hand.</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Items vr.14b tries, in order: BingBong first (a front the game holds in both hands). An item with a
-    /// second-grip line (ItemHoldInfo.SecondLine: torch, parasol, checkpoint flag) needs <c>Measure</c> to read the
-    /// grip the free hand joined at (AvatarPoseDriver's <c>twoGrip2</c>), not <c>info.SecondGrip</c>, before it joins
-    /// this list.</summary>
+    /// <summary>Items vr.14b tries, in order: BingBong first (a front the game holds in both hands). <c>Measure</c>
+    /// reads the second grip where the free hand joined (AvatarPoseDriver.SecondGripItemLocal), which the join may
+    /// have moved off the drawn grip (a line's nearest point, a fist seated on the game's own, #452).</summary>
     static readonly string[] BetweenItems = { "BingBong", "RopeSpool" };
 
     /// <summary>How far (m) the middle of the item's grips may be from the middle of the hands.</summary>
@@ -167,7 +166,7 @@ internal sealed partial class SelfTestRunner
         // The grips are judged where the hold puts the item: a main arm short of its controller carries the welded
         // item only as far as it reaches, the ghost hand showing the rest (run 7: BingBong's main arm 0.12-0.13 m
         // short at rest and in the natural hold, both grips 0.08 m off), which is the arm's reach, not the two-hand
-        // pose. How far the item lags its hold is reported.
+        // pose. How far the item lags its hold is reported. The second grip is where the free hand joined.
         void Measure(
             out float midOff,
             out float gap1,
@@ -180,10 +179,11 @@ internal sealed partial class SelfTestRunner
             front = -1f;
             if (
                 held == null
-                || !info.SecondGrip(left, out var g2)
+                || !driver.SecondGripItemLocal(out var gl, out _)
                 || !driver.HeldTarget(out var tp, out var tr)
             )
                 return;
+            var g2 = HeldItemScale.ToVisual(held, held.transform.TransformPoint(gl));
             var g1 = held.transform.TransformPoint(info.HoldPivot(left));
             var toHold = Quaternion.Inverse(held.transform.rotation);
             g1 = tp + tr * (toHold * (g1 - held.transform.position));
