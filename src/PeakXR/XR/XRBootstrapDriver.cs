@@ -425,7 +425,12 @@ sealed class XRBootstrapDriver : MonoBehaviour
         gpu =
             $"GPU vendor 0x{vendor:X4} \"{device}\"; NVIDIA {verdict} ({how}); "
             + $"Proton Wayland driver {(wayland ? "on" : "off")}";
-        return GraphicsAdvice.For(api.ToString(), wine, nvidia, wayland, FoveationWanted);
+        // Direct3D12 with MSAA above 1 cannot foveate, so the speed advice (-force-d3d11) applies again (#6).
+        // shortcut: reads the Render.MSAA setting, not the effective count; differs only under Deferred, which PEAK does not use
+        bool foveation =
+            FoveationWanted
+            && !FoveationPolicy.MsaaBlocks(api.ToString(), RenderFixesFeature.Msaa?.Value ?? 1);
+        return GraphicsAdvice.For(api.ToString(), wine, nvidia, wayland, foveation);
     }
 
     /// <summary>Render.Foveation asks for foveation; false when render.fixes did not install.</summary>

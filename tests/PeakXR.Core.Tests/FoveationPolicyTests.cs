@@ -9,7 +9,8 @@ public class FoveationPolicyTests
         string api = "Vulkan",
         int caps = 1,
         bool fb = true,
-        bool gaze = true
+        bool gaze = true,
+        int msaa = 1
     ) =>
         new()
         {
@@ -20,6 +21,7 @@ public class FoveationPolicyTests
             Caps = caps,
             FbFoveation = fb,
             GazeExtension = gaze,
+            Msaa = msaa,
         };
 
     [Theory]
@@ -117,8 +119,49 @@ public class FoveationPolicyTests
             FoveationPolicy.Decide(Facts(gaze: false, fb: false), out var why)
         );
         Assert.Contains("UUM-96799", why);
-        Assert.EndsWith("use Direct3D12 for fixed foveation", why);
+        Assert.EndsWith("use Direct3D12 with Render.MSAA 1 for fixed foveation", why);
     }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void Direct3D12WithMsaa_IsUnsupported(int msaa)
+    {
+        Assert.Equal(
+            FoveationMode.Unsupported,
+            FoveationPolicy.Decide(Facts(api: "Direct3D12", fb: false, msaa: msaa), out var why)
+        );
+        Assert.Contains($"Render.MSAA {msaa}", why);
+        Assert.EndsWith("set Render.MSAA to 1 for fixed foveation", why);
+    }
+
+    [Fact]
+    public void VulkanWithMsaa_StaysGaze() =>
+        Assert.Equal(FoveationMode.Gaze, FoveationPolicy.Decide(Facts(msaa: 2), out _));
+
+    [Fact]
+    public void Direct3D12WithMsaa_LevelZeroIsOff() =>
+        Assert.Equal(
+            FoveationMode.Off,
+            FoveationPolicy.Decide(Facts(level: 0f, api: "Direct3D12", msaa: 2), out _)
+        );
+
+    [Fact]
+    public void Direct3D12WithMsaa_FeatureOffNeedsRestart() =>
+        Assert.Equal(
+            FoveationMode.NeedsRestart,
+            FoveationPolicy.Decide(Facts(featureOn: false, api: "Direct3D12", msaa: 2), out _)
+        );
+
+    [Theory]
+    [InlineData("Direct3D12", 0, false)]
+    [InlineData("Direct3D12", 1, false)]
+    [InlineData("Direct3D12", 2, true)]
+    [InlineData("Direct3D12", 4, true)]
+    [InlineData("Vulkan", 4, false)]
+    [InlineData("Direct3D11", 4, false)]
+    public void MsaaBlocks_OnlyDirect3D12AboveOne(string api, int msaa, bool blocks) =>
+        Assert.Equal(blocks, FoveationPolicy.MsaaBlocks(api, msaa));
 
     [Theory]
     [InlineData(FoveationMode.Off, 0f)]

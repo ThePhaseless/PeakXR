@@ -67,7 +67,8 @@ public static class GraphicsAdvice
     /// <param name="underWine">The game runs under Wine or Proton.</param>
     /// <param name="nvidia">The GPU is an NVIDIA one; null when unknown (<see cref="Nvidia"/>).</param>
     /// <param name="waylandDriver">Proton runs its Wayland driver (<c>PROTON_ENABLE_WAYLAND</c> set and not 0).</param>
-    /// <param name="foveation">Render.Foveation is on, which Direct3D11 cannot do. Ignored for NVIDIA under Proton,
+    /// <param name="foveation">Render.Foveation is on and the MSAA count lets this API foveate
+    /// (<see cref="FoveationPolicy.MsaaBlocks"/>); Direct3D11 cannot foveate at all. Ignored for NVIDIA under Proton,
     /// where Direct3D11 is the API known to start VR.</param>
     /// <returns>The advice, or null when the API is fine as it is.</returns>
     public static string For(
@@ -102,7 +103,7 @@ public static class GraphicsAdvice
         if (foveation)
             return api == "Direct3D11"
                 ? "Direct3D11 cannot foveate (Render.Foveation is on): remove -force-d3d11 (and don't pick \"PEAK using "
-                    + "DX11\") so PEAK starts on Direct3D12 for fixed foveation, or add -force-vulkan for eye-tracked "
+                    + "DX11\") so PEAK starts on Direct3D12 for fixed foveation (with Render.MSAA 1), or add -force-vulkan for eye-tracked "
                     + $"foveation on a Steam Frame, in PEAK's Launch options {Where}."
                 : null;
         if (api == "Direct3D11")

@@ -95,7 +95,8 @@ public sealed class RenderFixesFeature : Feature
                     + "smooths edges a little more for about a tenth of the GPU's frame, 1 is the cheapest. Has no "
                     + "effect while the game's renderer is in Deferred mode (URP cannot use MSAA there, so it is "
                     + "forced to 1); then Antialiasing below is what smooths edges. The log line "
-                    + "'[render.fixes] Applied' shows the effective count.",
+                    + "'[render.fixes] Applied' shows the effective count. Foveation on Direct3D12 needs 1: with 2 "
+                    + "or 4 Unity turns it off.",
                 new AcceptableValueList<int>(1, 2, 4)
             )
         );
@@ -326,7 +327,7 @@ public sealed class RenderFixesFeature : Feature
             new ConfigDescription(
                 "Foveated rendering in VR: draws the edges of each eye at a lower shading rate to save GPU time. 0 is "
                     + "off, 0.5 the default, 1 the strongest. Needs "
-                    + "Direct3D12 or Vulkan (not Direct3D11), an RTX 20 / RX 6000 or newer GPU and the OpenXR runtime. "
+                    + "Direct3D12 with MSAA 1 (with MSAA 2 or 4 Unity turns it off) or Vulkan, not Direct3D11, an RTX 20 / RX 6000 or newer GPU and the OpenXR runtime. "
                     + "Turning it on from 0 takes effect after a game restart; other changes apply at once. The log line "
                     + "'[render.fixes] foveation' says whether it runs and why not.",
                 new AcceptableValueRange<float>(0f, 1f)
