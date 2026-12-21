@@ -202,6 +202,7 @@ public static class SelfTestIds
         "vr.447b-wave-loop-haptics",
         "vr.446-posed-tap-picks-up",
         "vr.129-passport-try-on",
+        "vr.129b-passport-free-hand",
         "vr.13-throw",
         "vr.130-connecting-wait",
         "vr.131-modal-bell",
