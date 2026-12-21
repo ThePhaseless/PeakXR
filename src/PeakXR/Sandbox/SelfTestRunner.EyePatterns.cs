@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.Render;
+using PeakXR.UI.Common;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
@@ -55,6 +56,19 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         PlaceFlame(flame.GetComponent<ParticleSystem>(), spot);
+        // A plain sheet just behind it: scenery seen through the flame's holes stands at another parallax in each eye,
+        // and the solid floor picture has no holes to show it.
+        var sheet = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        var plain = UIMaterials.Create(new Color(0.15f, 0.15f, 0.18f), false, 2450);
+        OnRestore(() =>
+        {
+            Destroy(sheet);
+            Destroy(plain);
+        });
+        Strip<Collider>(sheet);
+        sheet.transform.SetPositionAndRotation(spot + (head.forward * 0.1f), head.rotation);
+        sheet.transform.localScale = Vector3.one * 2f;
+        sheet.GetComponent<MeshRenderer>().sharedMaterial = plain;
         yield return Frames(2);
         FreezeWorld();
         if (HoldView(cam) is { } notHeld)

@@ -47,7 +47,7 @@ public static class EyePatterns
     public const int MinStripeRed = 128;
 
     /// <summary>Least paper residual between the eyes with the setting off.</summary>
-    public const float MinGrain = 0.2f;
+    public const float MinGrain = 0.15f;
 
     /// <summary>Most paper residual between the eyes with the setting on.</summary>
     public const float EvenResidual = 0.08f;
