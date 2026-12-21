@@ -21,7 +21,7 @@ namespace PeakXR.UI.Menu;
 /// <see cref="PeakXR.UI.World.CanvasRules.AddCustomMenu"/>) and, with <c>UI.MenuPanels</c> off, outlines the text; the
 /// main page also goes without ui.world's menu plate (<see cref="PeakXR.UI.World.CanvasRules.AddPlatelessPage"/>,
 /// #435); <see cref="TitleSilhouettes"/> hides the logo's black reveal copy, which the strip keeps as art.</item>
-/// <item>With no plate behind them, the PEAK logo, the studio logos and the version text get dark edges
+/// <item>With no plate behind them, the PEAK logo gets a denser shadow, the studio logos and version text a dark ink
 /// (<see cref="TitleEdges"/>, #435).</item>
 /// <item>On one screen (no group brought to hand) the canvas Animator plays the game's own intro (TitleIn slides
 /// <c>MainPage/Menu</c> up from below the screen edge), cropped to the canvas as a monitor's edge crops it. With groups
@@ -136,7 +136,7 @@ internal sealed class TitleMenuDepth
         UpdateFade();
     }
 
-    /// <summary>Puts every moved group, hidden cover, dark edge and the fade back as the game had them.</summary>
+    /// <summary>Puts every moved group, hidden cover, title edge and the fade back as the game had them.</summary>
     public void Restore()
     {
         foreach (var g in groups)
