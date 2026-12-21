@@ -3529,45 +3529,50 @@ public partial class AvatarPoseDriver
         twoBookHold = hold.IsBook ? hold.BookSecondHold(query, left) : BookHold.Edge;
         twoPivot0 = grip1;
         twoMain0 = main;
-        var a = twoGrip2 - main;
-        if (a.magnitude < TwoHandPose.MinSpacing)
+        if ((twoGrip2 - main).magnitude < TwoHandPose.MinSpacing)
             return false;
-        twoGrip1 = main;
-        twoUpLocal = TwoHandPose
-            .UpLocal(a.normalized.N(), (hold.HasFront ? hold.Front : Vector3.up).N())
-            .U();
-        var span = b2 - b1;
-        twoAxis = span.magnitude >= TwoHandPose.MinSpacing ? span.normalized : (rot * a).normalized;
-        TwoHandPose.Capture(
-            rot.N(),
-            twoUpLocal.N(),
-            twoAxis.N(),
-            ctrlRot.N(),
-            otherRot.N(),
-            out var v1,
-            out var v2,
-            out var up0
-        );
-        twoUp1 = v1.U();
-        twoUp2 = v2.U();
-        twoUp = up0.U();
-        // The second hand keeps the turn it closed with, on the item where the two hands will hold it.
-        var axis = twoAxis.N();
-        var up = twoUp.N();
-        TwoHandPose.Solve(
-            b1.N(),
-            b2.N(),
-            (ctrlRot * twoUp1).N(),
-            (otherRot * twoUp2).N(),
-            twoGrip1.N(),
-            twoGrip2.N(),
-            twoUpLocal.N(),
-            ref axis,
-            ref up,
-            out _,
-            out var r0
-        );
-        twoHand2Rot = Quaternion.Inverse(r0.U()) * b2Rot;
+        Seat();
+        // #452: on a single-point grip, a hand whose own turn puts its fist into the item takes the game's own second
+        // fist spot, keeping its turn on the item; the axis and ups are seated again on the moved grip. A spot within
+        // MinSpacing of the main grip is skipped, so the join never fails on it and the hand stays as it closed.
+        if (twoSnapped)
+        {
+            var cleared = hold.SecondBoneClear(
+                left,
+                left ? rightRig : leftRig,
+                twoGrip2,
+                twoHand2Rot,
+                grip1,
+                f,
+                out float ownGap,
+                out float gameGap
+            );
+            if (cleared != twoGrip2)
+            {
+                float moved = (cleared - twoGrip2).magnitude;
+                bool fits = (cleared - main).magnitude >= TwoHandPose.MinSpacing;
+                if (fits)
+                {
+                    var turn = twoHand2Rot;
+                    twoGrip2 = cleared;
+                    Seat();
+                    twoHand2Rot = turn;
+                }
+                if (Owner.IsLocal)
+                {
+                    string what = fits
+                        ? System.FormattableString.Invariant(
+                            $"seated on the game's fist, bone moved {moved:0.000} m"
+                        )
+                        : "kept where it closed, the game's fist spot is within MinSpacing of the main grip";
+                    Plugin.Log.LogInfo(
+                        System.FormattableString.Invariant(
+                            $"[avatar.local] second hand on {item.name}: own fist {ownGap:0.000} m off, game's {gameGap:0.000} m; {what} (#452)"
+                        )
+                    );
+                }
+            }
+        }
         twoHandOn = true;
         twoHandAt = Time.time;
         // At weight 0 the main hand sits on its bone: a release before TwoHandGrip captures eases from there.
@@ -3577,6 +3582,49 @@ public partial class AvatarPoseDriver
         twoScale = f;
         twoQuery = query;
         return true;
+
+        // The axis, the ups each hand carries and the second hand's turn, for the grips as they stand.
+        void Seat()
+        {
+            var a = twoGrip2 - main;
+            twoGrip1 = main;
+            twoUpLocal = TwoHandPose
+                .UpLocal(a.normalized.N(), (hold.HasFront ? hold.Front : Vector3.up).N())
+                .U();
+            var span = b2 - b1;
+            twoAxis =
+                span.magnitude >= TwoHandPose.MinSpacing ? span.normalized : (rot * a).normalized;
+            TwoHandPose.Capture(
+                rot.N(),
+                twoUpLocal.N(),
+                twoAxis.N(),
+                ctrlRot.N(),
+                otherRot.N(),
+                out var v1,
+                out var v2,
+                out var up0
+            );
+            twoUp1 = v1.U();
+            twoUp2 = v2.U();
+            twoUp = up0.U();
+            // The second hand keeps the turn it closed with, on the item where the two hands will hold it.
+            var axis = twoAxis.N();
+            var up = twoUp.N();
+            TwoHandPose.Solve(
+                b1.N(),
+                b2.N(),
+                (ctrlRot * twoUp1).N(),
+                (otherRot * twoUp2).N(),
+                twoGrip1.N(),
+                twoGrip2.N(),
+                twoUpLocal.N(),
+                ref axis,
+                ref up,
+                out _,
+                out var r0
+            );
+            twoHand2Rot = Quaternion.Inverse(r0.U()) * b2Rot;
+        }
     }
 
     /// <summary>

@@ -220,6 +220,53 @@ internal sealed class ItemHoldInfo
         return true;
     }
 
+    /// <summary>#452: the free hand's bone at <paramref name="bone"/>, turned <paramref name="boneRot"/>, both in this
+    /// hold's item frame as drawn (about <paramref name="pivot"/> at <paramref name="s"/>), on a single-point second grip:
+    /// where Core TwoHandPose.SecondBoneClear puts it against the game's own second fist (the bone on the grip at its
+    /// authored turn, HandRig.Built(true), mirrored with the hold as HoldGap does). Unchanged on a book, a line (stick,
+    /// fore grip, GripAlong item), without a rig, or while the drawn shrink is applied; the gaps are NaN then.</summary>
+    internal Vector3 SecondBoneClear(
+        bool primaryLeft,
+        HandRig freeRig,
+        Vector3 bone,
+        Quaternion boneRot,
+        Vector3 pivot,
+        float s,
+        out float ownGap,
+        out float gameGap
+    )
+    {
+        ownGap = gameGap = float.NaN;
+        // Not gated on FitReady: SecondSpotHold placed the grip before the fit too, and the game's grip and turn are
+        // the reference wanted here.
+        if (
+            item == null
+            || HeldItemScale.Scaled(item)
+            || IsBook
+            || hasAlong
+            || freeRig == null
+            || HandRig.Built(true) == null
+            || !SecondLineHold(primaryLeft, out var a, out var b, out bool fore)
+            || fore
+            || a != b
+        )
+            return bone;
+        var g = SecondGripLocal;
+        var gameOff =
+            HoldLocal(
+                Fist(HandRig.Built(true), g, SecondGripRotLocal),
+                primaryLeft,
+                primaryGrip: false
+            ) - HoldLocal(g, primaryLeft, primaryGrip: false);
+        var ownFist = bone + Fist(freeRig, Vector3.zero, boneRot);
+        var gameFist = bone + gameOff;
+        ownGap = DrawnGap(ownFist, pivot, s);
+        gameGap = DrawnGap(gameFist, pivot, s);
+        return TwoHandPose
+            .SecondBoneClear(bone.N(), ownFist.N(), ownGap, gameFist.N(), gameGap)
+            .U();
+    }
+
     /// <summary>
     /// The segment the secondary hand may close on in this hold's item frame (game size, second-hand bone positions):
     /// a launcher's fore-grip line for this holding hand (<see cref="ForeGrip"/>), else the walked

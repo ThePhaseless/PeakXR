@@ -214,6 +214,19 @@ public static class TwoHandPose
         float reach
     ) => SecondGrip(hand, hasGrip, NearestOnLine(hand, a, b), reach);
 
+    /// <summary>Where the second hand's bone goes on a single-point second grip (item frame), so its fist is never
+    /// deeper in the item than the game's own second hand's (#452): moved by the fists' difference onto
+    /// <paramref name="gameFist"/> (the bone on the grip at the grip's own turn) when its own fist
+    /// (<paramref name="ownFist"/>, its own turn) is nearer the item than that fist or <see cref="GripFit.CloseInGap"/>,
+    /// whichever is less. A game fist inside the item (a handle the hand wraps) or a NaN gap changes nothing.</summary>
+    public static Vector3 SecondBoneClear(
+        Vector3 bone,
+        Vector3 ownFist,
+        float ownGap,
+        Vector3 gameFist,
+        float gameGap
+    ) => ownGap < gameGap && ownGap < GripFit.CloseInGap ? bone + (gameFist - ownFist) : bone;
+
     /// <summary>The point of the segment [<paramref name="a"/>, <paramref name="b"/>] nearest <paramref name="p"/>:
     /// where a hand closing at <paramref name="p"/> takes a second-grip line.</summary>
     public static Vector3 NearestOnLine(Vector3 p, Vector3 a, Vector3 b)
