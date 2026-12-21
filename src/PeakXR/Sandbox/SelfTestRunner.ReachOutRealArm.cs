@@ -272,8 +272,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Phase 3 of dummy.vr.451: the d0.65 pose from the checked rest, the grip closed with the session's
     /// curls and held 3 s; the dummy's rise, its climbing and A's reach every 0.25 s. FAIL when the dummy is never
-    /// caught or its highest rise stays under 0.3 m: judged on the peak, since a dummy pulled off the face stops
-    /// climbing, so the game pulls it no more and it falls (CharacterGrabbing.cs:253, :304; reach-451b: 0.67 m up, then
+    /// caught or its highest rise stays under 0.3 m: judged on the peak, since the dummy stops climbing within
+    /// 0.25 s of the catch, so the game pulls it no more and it falls (CharacterGrabbing.cs:253, :304; reach-451b: 0.67 m up, then
     /// 1.15 m under its start). A reach that ends with the grip still closed and the dummy short of the lip (under its
     /// drop less 0.3 m) is #451's "the hand let go".</summary>
     IEnumerator RealArmHold(
