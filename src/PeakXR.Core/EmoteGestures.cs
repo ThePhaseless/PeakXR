@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace PeakXR.Core;
 
 /// <summary>
@@ -160,8 +162,9 @@ public static class EmoteGestures
 
 /// <summary>
 /// A wave: the raised hand swings side to side at least <see cref="Swings"/> times, each swing at least
-/// <see cref="Amplitude"/> metres, all within <see cref="Window"/> seconds. Feed it the hand's sideways position
-/// in the head's frame every frame. Allocation-free.
+/// <see cref="Amplitude"/> metres, all within <see cref="Window"/> seconds. It fires once and then goes on
+/// (<see cref="Ongoing"/>) until a whole <see cref="Window"/> passes with no swing, hand up or down: a hand that
+/// keeps waving, or reads down for a moment (a hop, a menu), is the same wave (#440). Allocation-free.
 /// </summary>
 public sealed class WaveGesture
 {
@@ -169,27 +172,50 @@ public sealed class WaveGesture
     public int Swings = 3;
     public float Window = 1.6f;
 
-    private bool tracking;
-    private float low,
+    private bool tracking,
+        fired;
+    private Vector3 last;
+    private float travel,
+        low,
         high,
         extreme,
-        sinceFirst;
+        since;
     private int direction,
         swings;
 
+    /// <summary>The wave fired and still goes on: its last swing came within <see cref="Window"/>.</summary>
+    public bool Ongoing => fired;
+
+    /// <summary>
+    /// Feed it the hand's position and the level sideways axis every frame, both in a frame a head turn or a stick
+    /// walk does not move (tracking space). The swing is the hand's own travel along the axis, summed frame to
+    /// frame, so a still hand never waves however the head turns (#440).
+    /// </summary>
+    /// <returns>True on the frame the wave completes.</returns>
+    public bool Update(bool raised, Vector3 hand, Vector3 side, float dt)
+    {
+        travel = raised && tracking ? travel + Vector3.Dot(hand - last, side) : 0f;
+        last = hand;
+        return Update(raised, travel, dt);
+    }
+
+    /// <summary>As above, from the hand's sideways position itself.</summary>
     /// <returns>True on the frame the wave completes.</returns>
     public bool Update(bool raised, float lateral, float dt)
     {
+        // since: from the first swing until the wave fires, then from the last swing.
+        if (fired || swings > 0)
+        {
+            since += dt;
+            if (since > Window)
+                Reset();
+        }
         if (!raised)
         {
-            Reset();
+            // The swing count is lost; a wave that fired goes on until its window runs out.
+            tracking = false;
+            direction = swings = 0;
             return false;
-        }
-        if (swings > 0)
-        {
-            sinceFirst += dt;
-            if (sinceFirst > Window)
-                Reset();
         }
         if (!tracking)
         {
@@ -206,7 +232,7 @@ public sealed class WaveGesture
             direction = lateral >= high ? 1 : -1;
             extreme = lateral;
             swings = 1;
-            sinceFirst = 0f;
+            since = 0f;
         }
         else if (direction > 0)
         {
@@ -220,9 +246,10 @@ public sealed class WaveGesture
         else if (lateral - extreme >= Amplitude)
             Turn(1, lateral);
 
-        if (swings < Swings)
+        if (fired || swings < Swings)
             return false;
-        Reset();
+        fired = true;
+        since = 0f;
         return true;
     }
 
@@ -231,13 +258,16 @@ public sealed class WaveGesture
         direction = to;
         extreme = lateral;
         swings++;
+        if (fired)
+            since = 0f;
     }
 
-    public void Reset()
+    // Leaves travel alone: a window expiry while raised restarts the baseline at the current travel.
+    private void Reset()
     {
-        tracking = false;
+        tracking = fired = false;
         direction = swings = 0;
-        sinceFirst = 0f;
+        since = 0f;
     }
 }
 

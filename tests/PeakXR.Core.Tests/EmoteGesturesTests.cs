@@ -56,6 +56,175 @@ public class EmoteGesturesTests
         Assert.False(Wave(g, 0.1f, 1.5f, 0.55f));
     }
 
+    static float Sine(float amplitude, float hz, float t) =>
+        amplitude * MathF.Sin(2f * MathF.PI * hz * t);
+
+    // Fires over [from, to) of a stream of (raised, sideways position) samples.
+    static int Fires(
+        WaveGesture g,
+        float from,
+        float to,
+        Func<float, (bool Raised, float Lateral)> at
+    )
+    {
+        int fires = 0;
+        for (float t = from; t < to; t += Dt)
+        {
+            var (raised, lateral) = at(t);
+            if (g.Update(raised, lateral, Dt))
+                fires++;
+        }
+        return fires;
+    }
+
+    [Fact]
+    public void Wave_KeptUpForTenSeconds_FiresOnce()
+    {
+        // One fire is one emote, or inside the emote cooldown one refusal buzz: a wave the cooldown refused stays refused (#440).
+        Assert.Equal(1, Fires(new WaveGesture(), 0f, 10f, t => (true, Sine(0.12f, 1.5f, t))));
+    }
+
+    [Fact]
+    public void Wave_HandReadingDownForHalfASecond_IsStillTheSameWave()
+    {
+        // A hop: the hand reads down for 0.5 s of every 2 s.
+        Assert.Equal(
+            1,
+            Fires(new WaveGesture(), 0f, 10f, t => (t % 2f > 0.5f, Sine(0.12f, 1.5f, t)))
+        );
+    }
+
+    [Fact]
+    public void Wave_HandReadingDownForTwoFrames_IsStillTheSameWave()
+    {
+        Assert.Equal(
+            1,
+            Fires(new WaveGesture(), 0f, 10f, t => (MathF.Abs(t - 3f) > Dt, Sine(0.12f, 1.5f, t)))
+        );
+    }
+
+    [Fact]
+    public void Wave_AfterAWindowWithoutASwing_FiresAgain()
+    {
+        Assert.Equal(
+            2,
+            Fires(
+                new WaveGesture(),
+                0f,
+                6.5f,
+                t =>
+                    (
+                        true,
+                        t < 2f ? Sine(0.1f, 1.5f, t)
+                        : t < 4.5f ? 0f
+                        : Sine(0.1f, 1.5f, t - 4.5f)
+                    )
+            )
+        );
+    }
+
+    [Fact]
+    public void Wave_ResumedInsideTheWindow_IsTheSameWave()
+    {
+        // The hand lowered for 0.8 s, then waving again: shorter than the window, so the same wave.
+        Assert.Equal(
+            1,
+            Fires(
+                new WaveGesture(),
+                0f,
+                4.8f,
+                t =>
+                    t < 2f ? (true, Sine(0.1f, 1.5f, t))
+                    : t < 2.8f ? (false, 0f)
+                    : (true, Sine(0.1f, 1.5f, t - 2.8f))
+            )
+        );
+    }
+
+    [Fact]
+    public void Wave_Ongoing_FromTheFireUntilAWindowWithoutASwing()
+    {
+        var g = new WaveGesture();
+        Assert.False(g.Ongoing);
+        Fires(g, 0f, 1f, t => (true, Sine(0.1f, 1.5f, t)));
+        Assert.True(g.Ongoing);
+        Fires(g, 1f, 2f, _ => (false, 0f));
+        Assert.True(g.Ongoing);
+        Fires(g, 2f, 3f, _ => (false, 0f));
+        Assert.False(g.Ongoing);
+    }
+
+    [Fact]
+    public void Wave_SecondHandJoining_FiresWhileTheFirstIsOngoing()
+    {
+        var first = new WaveGesture();
+        var second = new WaveGesture();
+        int fires = 0;
+        bool goingAtFire = false;
+        for (float t = 0f; t < 4f; t += Dt)
+        {
+            bool going = first.Ongoing;
+            first.Update(true, Sine(0.12f, 1.5f, t), Dt);
+            if (second.Update(true, Sine(0.12f, 1.5f, MathF.Max(0f, t - 0.4f)), Dt))
+            {
+                fires++;
+                goingAtFire = going;
+            }
+        }
+        Assert.Equal(1, fires);
+        Assert.True(goingAtFire);
+    }
+
+    // The head's level right after a yaw of the given degrees.
+    static Vector3 Right(float yawDeg)
+    {
+        float y = yawDeg * MathF.PI / 180f;
+        return new Vector3(MathF.Cos(y), 0f, -MathF.Sin(y));
+    }
+
+    // Fires of a raised hand's position and the sideways axis, both in tracking space.
+    static int Fires(float seconds, Func<float, (Vector3 Hand, Vector3 Side)> at)
+    {
+        var g = new WaveGesture();
+        int fires = 0;
+        for (float t = 0f; t < seconds; t += Dt)
+        {
+            var (hand, side) = at(t);
+            if (g.Update(true, hand, side, Dt))
+                fires++;
+        }
+        return fires;
+    }
+
+    static readonly Vector3 StillHand = new(3f, 1.5f, -4f);
+
+    [Theory]
+    [InlineData(15f, 1f)] // #440 arm B
+    [InlineData(45f, 2f)]
+    public void Wave_StillHandUnderATurningHead_NeverFires(float yaw, float hz)
+    {
+        Assert.Equal(0, Fires(6f, t => (StillHand, Right(Sine(yaw, hz, t)))));
+    }
+
+    [Fact]
+    public void Wave_SwungWhileTheHeadTurns_FiresOnce()
+    {
+        Assert.Equal(
+            1,
+            Fires(
+                10f,
+                t =>
+                    (StillHand + new Vector3(Sine(0.12f, 1.5f, t), 0f, 0f), Right(Sine(15f, 1f, t)))
+            )
+        );
+    }
+
+    [Fact]
+    public void Wave_HandCarriedAcrossTheRoom_NeverFires()
+    {
+        Assert.Equal(0, Fires(4f, t => (StillHand + new Vector3(t, 0f, 0f), Right(0f))));
+    }
+
     [Fact]
     public void Dwell_PoseHeldForTheDwell_FiresOnce()
     {
