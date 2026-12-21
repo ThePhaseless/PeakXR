@@ -39,9 +39,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.456's prompt text as the eye sees it (#456): every drawn glyph's em at least
     /// <see cref="ReadableText.MinDegrees"/> and the largest at least <see cref="ReadableText.PromptDegrees"/>, both
-    /// times <c>UI.TextScale</c> (less 0.1 for the eye moving between the pose and the read), and its lowest glyph
-    /// above the ring under it, clear of the ring's edge. Null when it reads; <paramref name="seen"/> says what was
-    /// measured either way.</summary>
+    /// times <c>UI.TextScale</c> (less 0.1 for the eye moving between the pose and the read), its lowest glyph
+    /// above the ring under it, clear of the ring's edge, and opaque on the full dark halo (an underlay at least
+    /// 0.4 wide, else an outline) that backs it over sand and sky. Null when it reads; <paramref name="seen"/> says
+    /// what was measured either way.</summary>
     static string PromptTextBad(TMP_Text label, Vector3 eye, Vector3 ring, out string seen)
     {
         var info = label.textInfo;
@@ -65,8 +66,21 @@ internal sealed partial class SelfTestRunner
             (low.y > ring.y ? 1f : -1f) * Vector3.Angle(low - eye, ring - eye)
             - CueLayout.HoverDegrees * 0.5f;
         float scale = SpatialRuntime.TextScale;
+        var mat = label.fontSharedMaterial;
+        bool backed =
+            mat != null
+            && (
+                (
+                    mat.IsKeywordEnabled(ShaderUtilities.Keyword_Underlay)
+                    && mat.GetFloat(ShaderUtilities.ID_UnderlayDilate) >= 0.4f
+                )
+                || (
+                    mat.HasProperty(ShaderUtilities.ID_OutlineWidth)
+                    && mat.GetFloat(ShaderUtilities.ID_OutlineWidth) >= 0.1f
+                )
+            );
         seen = F(
-            $"text em {small:0.00} to {big:0.00} deg at {distance:0.00} m, text scale {scale:0.00}, {clear:0.0} deg over the ring"
+            $"text em {small:0.00} to {big:0.00} deg at {distance:0.00} m, text scale {scale:0.00}, {clear:0.0} deg over the ring, alpha {label.color.a:0.00}, material {(mat != null ? mat.name : "none")}"
         );
         if (!(small >= ReadableText.MinDegrees * scale - 0.1f))
             return F(
@@ -74,6 +88,10 @@ internal sealed partial class SelfTestRunner
             );
         if (!(big >= ReadableText.PromptDegrees * scale - 0.1f))
             return F($"the prompt's text is under {ReadableText.PromptDegrees * scale:0.0} deg");
+        if (!(label.color.a >= 0.99f))
+            return "the prompt's text is not opaque";
+        if (!backed)
+            return "the prompt's text has no dark halo behind it";
         return clear > 0f ? null : "the prompt's text reaches into its ring";
     }
 
@@ -136,6 +154,10 @@ internal sealed partial class SelfTestRunner
         float alphaAtChange = float.NaN;
         float saidAt = -1f;
         bool labelSaid = false;
+
+        // The prompt's label size, and the result notice's after it: the notice is back at a hint's size.
+        float promptPoints = float.NaN;
+        float noticePoints = float.NaN;
 
         static StartHeight Sh() => RigDriver.StartCalibration;
 
@@ -280,8 +302,12 @@ internal sealed partial class SelfTestRunner
                 );
             else if (PromptTextBad(label, rig.Head.position, ring, out var seen) is { } bad)
                 Fail($"{what}: {bad} ({seen})");
-            else if (what == "short")
-                notes.Add("short: " + seen);
+            else
+            {
+                promptPoints = label.fontSize;
+                if (what == "short")
+                    notes.Add("short: " + seen);
+            }
         }
 
         // A scripted pull: taken from the game, seen by the prompt.
@@ -326,7 +352,10 @@ internal sealed partial class SelfTestRunner
                 && Now - saidAt <= 1f
                 && Starts(AffordanceRuntime.LabelText, "Eye height set")
             )
+            {
                 labelSaid = true;
+                noticePoints = AffordanceRuntime.Label.fontSize;
+            }
             return true;
         }
 
@@ -471,6 +500,12 @@ internal sealed partial class SelfTestRunner
             else if (!labelSaid)
                 fails.Add(
                     $"the result notice did not keep the label ('{FirstLine(AffordanceRuntime.LabelText)}')"
+                );
+            else if (!(noticePoints < promptPoints))
+                fails.Add(
+                    F(
+                        $"the result notice kept the prompt's text size ({noticePoints:0} pt, the prompt {promptPoints:0})"
+                    )
                 );
             if (fails.Count > 0)
                 Fail(string.Join(", ", fails) + " | " + note);

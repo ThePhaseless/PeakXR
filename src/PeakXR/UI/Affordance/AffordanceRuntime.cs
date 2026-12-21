@@ -1539,7 +1539,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             fontClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
             // No plate behind the reason: a dark rim keeps the red and teal text readable on snow and sky.
             TextHalo.Halo(fontClone, light: false, tight: true);
-            promptClone = new Material(fontClone) { name = "PeakXR_PromptLabel (on top)" };
+            promptClone = new Material(mat) { name = "PeakXR_PromptLabel (on top)" };
+            promptClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
             TextHalo.Halo(promptClone, light: false);
             label.fontSharedMaterial = fontClone;
         }
