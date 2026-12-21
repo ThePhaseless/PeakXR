@@ -387,36 +387,51 @@ internal sealed partial class SelfTestRunner
                     $"setup did not hold: C: Resume {menu:0.00} m from the eye, the wall did not pull the menu in"
                 )
             );
+        // Both hands on Resume, so the laser holds there whichever hand drives it (UI.Pointer.PointerHand, LastUsed
+        // keeps the last pull's hand: PointerHands.ActiveLeft, reported as LaserPointer.OverLeft); that hand pulls.
         for (float until = Now + 1f; Now < until; )
         {
-            AimHand(rig, useLeft, target);
-            yield return SteadyRecord(w, useLeft, aimHeld: true);
+            AimHand(rig, true, target);
+            AimHand(rig, false, target);
+            yield return SteadyRecord(w, LaserPointer.OverLeft, aimHeld: true);
+        }
+        bool laserLeft = LaserPointer.OverLeft;
+        var over = LaserPointer.Over;
+        w.OverAtPress = over != null ? over.name : "nothing";
+        if (over == null || !LaserPointer.DotShown || !LaserPointer.Showing)
+        {
+            fails.Add(
+                $"setup did not hold: C: the laser is not on the menu after 1 s aimed at Resume (over '{w.OverAtPress}', dot {LaserPointer.DotShown})"
+            );
+            yield break;
         }
         int before = tap.Count;
-        var over = LaserPointer.Over;
-        Script(useLeft).Trigger = 1f;
+        Script(laserLeft).Trigger = 1f;
         for (float until = Now + 0.15f; Now < until; )
         {
-            AimHand(rig, useLeft, target);
-            yield return SteadyRecord(w, useLeft, aimHeld: true);
+            AimHand(rig, true, target);
+            AimHand(rig, false, target);
+            yield return SteadyRecord(w, laserLeft, aimHeld: true);
         }
-        Script(useLeft).Trigger = 0f;
+        Script(laserLeft).Trigger = 0f;
         for (float until = Now + 2f; Now < until && GUIManager.InPauseMenu; )
         {
-            AimHand(rig, useLeft, target);
-            yield return SteadyRecord(w, useLeft, aimHeld: true);
+            AimHand(rig, true, target);
+            AimHand(rig, false, target);
+            yield return SteadyRecord(w, laserLeft, aimHeld: true);
         }
         w.NoControl = tap.Count - before;
         w.MenuStayed = GUIManager.InPauseMenu;
         w.AfterMenu();
         for (float until = Now + 1f; Now < until; )
         {
-            AimHand(rig, useLeft, target);
+            AimHand(rig, true, target);
+            AimHand(rig, false, target);
             yield return SteadyRecord(w, useLeft, aimHeld: false);
         }
         notes.Add(
             F(
-                $"C: Resume {menu:0.00} m from the eye, laser over '{(over != null ? over.name : "nothing")}' at the press; {w.FocusNote()}"
+                $"C: Resume {menu:0.00} m from the eye, the {(laserLeft ? "left" : "right")} hand's laser over '{w.OverAtPress}' at the press; {w.FocusNote()}"
             )
         );
         w.LogBreaks();
@@ -428,8 +443,8 @@ internal sealed partial class SelfTestRunner
         w.Record(useLeft, still: false, aimHeld);
     }
 
-    /// <summary>Counts the laser's "press ... found no control" and "press hit no panel" lines (LaserPointer.cs:524,
-    /// :543), which are Info lines that <see cref="ModLogTap"/> leaves out.</summary>
+    /// <summary>Counts the laser's "press on ... found no control" lines (LaserPointer.cs:543), Info lines that
+    /// <see cref="ModLogTap"/> leaves out.</summary>
     sealed class NoControlTap : ILogListener
     {
         int count;
@@ -441,10 +456,7 @@ internal sealed partial class SelfTestRunner
             if (
                 eventArgs.Data?.ToString() is { } text
                 && text.StartsWith("[ui.world] laser press", StringComparison.Ordinal)
-                && (
-                    text.Contains("found no control", StringComparison.Ordinal)
-                    || text.Contains("hit no panel", StringComparison.Ordinal)
-                )
+                && text.Contains("found no control", StringComparison.Ordinal)
             )
                 Interlocked.Increment(ref count);
         }
@@ -517,6 +529,7 @@ internal sealed partial class SelfTestRunner
             WrongHandFrames,
             NoControl;
         public bool MenuStayed;
+        public string OverAtPress = "nothing";
         public Vector3 MaxAim;
 
         float maxJumpM,
@@ -524,7 +537,17 @@ internal sealed partial class SelfTestRunner
             maxTurn,
             maxDepthBefore,
             maxDepthAfter;
-        string maxHits;
+        Collider maxHitBefore,
+            maxHitAfter;
+        float maxHitDepthBefore,
+            maxHitDepthAfter;
+        int sincePing = 99;
+
+        string MaxHits() =>
+            F(
+                $"'{Name(maxHitBefore)}' {maxHitDepthBefore:0.00} m -> '{Name(maxHitAfter)}' {maxHitDepthAfter:0.00} m"
+            );
+
         float worstOff,
             worstStillJump,
             worstCursor;
@@ -646,9 +669,10 @@ internal sealed partial class SelfTestRunner
                     maxTurn = f.Turn;
                     maxDepthBefore = prev.Depth;
                     maxDepthAfter = f.Depth;
-                    maxHits = F(
-                        $"'{Name(prev.Hit)}' {prev.HitDepth:0.00} m -> '{Name(f.Hit)}' {f.HitDepth:0.00} m"
-                    );
+                    maxHitBefore = prev.Hit;
+                    maxHitAfter = f.Hit;
+                    maxHitDepthBefore = prev.HitDepth;
+                    maxHitDepthAfter = f.HitDepth;
                     MaxAim = prev.Aim;
                 }
             }
@@ -661,7 +685,10 @@ internal sealed partial class SelfTestRunner
                         WrongHandFrames++;
                 }
                 // A point fed last frame still counts (HandReticle.cs:35-36, :51), so "no feed" is no preview on either.
-                bool fed = f.Ping || prev.Ping;
+                // ...and the hop back to the use ray the frame after the linger is the preview ending, not a jump: rule
+                // (a) waits two frames after the last preview frame.
+                sincePing = f.Ping ? 0 : sincePing + 1;
+                bool fed = sincePing <= 2;
                 if (f.Shown && !fed && f.Off > 0.02f)
                 {
                     worstOff = Mathf.Max(worstOff, f.Off);
@@ -791,7 +818,7 @@ internal sealed partial class SelfTestRunner
 
         public string SweepNote() =>
             F(
-                $"{WallFrames} frames on the wall, {SkyFrames} at the 40 m miss; largest jump {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg at a {maxTurn:0.00} deg turn, depth {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, hit {maxHits ?? "none"}"
+                $"{WallFrames} frames on the wall, {SkyFrames} at the 40 m miss; largest jump {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg at a {maxTurn:0.00} deg turn, depth {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, hit {MaxHits()}"
             );
 
         public string PingNote(float seconds) =>
@@ -821,20 +848,20 @@ internal sealed partial class SelfTestRunner
         {
             if (breaks[1] > 0)
                 yield return F(
-                    $"reproduced (rule b): {breaks[1]} frames took the depth between under {SteadyNear:0} m and the 40 m miss on a sweep step under 1 deg (the script turns {SweepStep:0.0} deg a frame) (largest {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg, hit {maxHits}); supports cause 2: a miss rests the reticle at HandReticle.Range 40 m (HandReticle.cs:20, :70-89)"
+                    $"reproduced (rule b): {breaks[1]} frames took the depth between under {SteadyNear:0} m and the 40 m miss on a sweep step under 1 deg (the script turns {SweepStep:0.0} deg a frame) (largest {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg, hit {MaxHits()}); supports cause 2: a miss rests the reticle at HandReticle.Range 40 m (HandReticle.cs:20, :70-89)"
                 );
             if (breaks[2] > 0)
                 yield return $"reproduced (rule c): the reticle or its variant changed 3 times within 1 s on {breaks[2]} frames with the hand still; supports cause 4 (the game's variant swaps, GUIManager.UpdateReticle) or a flickering hit";
             if (breaks[0] > 0)
                 yield return F(
-                    $"reproduced (rule a): {breaks[0]} frames with no ping preview this frame or the last put the reticle off the use hand's ray (worst {worstOff * 100f:0.0} cm off, worst jump {worstStillJump:0.00} m with the hand still); supports cause 1 (a fed point from the other hand, HandReticle.cs:51-55) or cause 5 (hits past 16 dropped)"
+                    $"reproduced (rule a): {breaks[0]} frames with no ping preview in the last two frames put the reticle off the use hand's ray (worst {worstOff * 100f:0.0} cm off, worst jump {worstStillJump:0.00} m with the hand still); supports cause 1 (a fed point from the other hand, HandReticle.cs:51-55) or cause 5 (hits past 16 dropped)"
                 );
             if (breaks[3] > 0)
                 yield return F(
                     $"reproduced (rule d): the laser cursor moved over 3 deg in one frame on {breaks[3]} frames (worst {worstCursor:0.0} deg) while the aim on Resume turned under 0.5 deg; supports cause 3 (the cursor near a pulled-in menu)"
                 );
             if (NoControl > 0 || MenuStayed)
-                yield return $"reproduced (rule d): the press on the held Resume aim logged 'found no control' or 'hit no panel' {NoControl} times, menu stayed open {MenuStayed}; supports cause 3 (the missed press near a pulled-in menu)";
+                yield return $"reproduced (rule d): the press on the held Resume aim logged 'found no control' {NoControl} times, menu stayed open {MenuStayed}, laser over '{OverAtPress}' at the press; supports cause 3 (the missed press near a pulled-in menu)";
             if (breaks[4] > 0)
                 yield return $"reproduced (rule d, laser without focus): the laser drew on {breaks[4]} frames while VRSession.HasFocus was false; expected today, LaserPointer.Process is not gated on focus (UIWorldRuntime.cs:140-145), and it is not cause 1";
         }
