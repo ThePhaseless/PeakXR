@@ -12,7 +12,8 @@ namespace PeakXR.UI.World;
 /// draws under everything, sized to the content still drawn after <see cref="BackdropStrip"/> (the game's hidden
 /// panels and dimmers do not count) plus <see cref="MenuBackplate.MarginPixels"/>. Never a raycast target, so clicks
 /// and the laser behave as before. Resized whenever <see cref="WorldCanvases"/> re-measures the menu (page change,
-/// refill, and every 0.5 s, which catches an open dropdown list).
+/// refill, and every 0.5 s, which catches an open dropdown list). A page a feature registered with
+/// <see cref="CanvasRules.AddPlatelessPage"/> (the title's main page) gets none.
 /// </summary>
 internal static class BackplateView
 {
@@ -45,6 +46,8 @@ internal static class BackplateView
         if (
             !VRSession.Active
             || !cfg.MenuBackplate.Value
+            // Before the spread test, so a plateless page logs no "content spans" verdicts.
+            || CanvasRules.Plateless(t.Pages != null ? t.Pages.currentPage : null)
             || !MenuBackplate.Fit(
                 new System.Numerics.Vector2(min.x, min.y),
                 new System.Numerics.Vector2(max.x, max.y),
@@ -146,8 +149,8 @@ internal static class BackplateView
             plate.color = color;
     }
 
-    /// <summary>The content is spread over more than <see cref="MenuBackplate.MaxSpanDegrees"/> of view (the title's
-    /// sign, logo and credits): one plate around it would be the full-view 2D panel, so the menu gets none. Logged when
+    /// <summary>The content is spread over more than <see cref="MenuBackplate.MaxSpanDegrees"/> of view (a pause menu
+    /// page at 87 degrees): one plate around it would be the full-view 2D panel, so the menu gets none. Logged when
     /// that changes.</summary>
     private static bool Scattered(
         TrackedCanvas t,

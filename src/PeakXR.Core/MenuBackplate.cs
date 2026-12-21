@@ -187,8 +187,8 @@ public static class MenuBackplate
     public static float WorstUnder(float opacity) =>
         opacity * Contrast.Luminance(Color) + (1f - opacity);
 
-    /// <summary>Widest a plate may look: past this the content is scattered over the view (the title's sign, logo and
-    /// credits) and one plate around it all would be the full-view 2D panel, so none is drawn.</summary>
+    /// <summary>Widest a plate may look: past this the content is scattered over the view (a pause menu page at 87
+    /// degrees) and one plate around it all would be the full-view 2D panel, so none is drawn.</summary>
     public const float MaxSpanDegrees = 70f;
 
     /// <summary>A plate <paramref name="width"/> by <paramref name="height"/> metres at <paramref name="distance"/>

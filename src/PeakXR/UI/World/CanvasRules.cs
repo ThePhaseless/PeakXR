@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using Zorro.UI;
 
 namespace PeakXR.UI.World;
 
@@ -117,6 +118,16 @@ public static class CanvasRules
 
     internal static bool StripsBackdrops(ICanvasPlacement placement) =>
         placement != null && menuPlacements.Contains(placement);
+
+    private static readonly HashSet<Type> platelessPages = new();
+
+    /// <summary>A canvas showing a page of type <paramref name="page"/> gets no menu plate
+    /// (<see cref="BackplateView"/>): the game draws that page straight over the scene (the title's main page over the
+    /// beach, #435).</summary>
+    public static void AddPlatelessPage(Type page) => platelessPages.Add(page);
+
+    internal static bool Plateless(UIPage page) =>
+        page != null && platelessPages.Contains(page.GetType());
 
     internal static CanvasKind Classify(
         Canvas canvas,
