@@ -16,6 +16,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ### Fixed
 
+- The passport now tells your free hand why it did nothing. Touch or grip it while it is closed, and the hand holding it ticks and shows which trigger opens it. On the open page, a fingertip that is not pointing shows "Point to press", and a gripping or pointing hand swiped across the page shows "Open hand to turn". (#432)
 - On Direct3D 12 with `Render.MSAA` 2 or 4, PeakXR no longer asks Unity for foveated rendering. Unity refused it in every pass there and wrote about 1,300 error lines a second to its log, so the picture stays the same. PeakXR now holds MSAA at 1 there instead, see Changed. (#6)
 - On Direct3D 12 and 11, the perf line in the log names the GPU when the GPU misses the headset's frame budget. It used to blame the main thread on Direct3D 12 and judge nothing on Direct3D 11. (#6)
 - Your character is your height from the moment you start. Until it had stood still on flat ground, PeakXR sized the world for a taller character, so you stood about 20 cm too low. (#426)
