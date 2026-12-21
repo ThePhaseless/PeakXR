@@ -43,7 +43,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         string settings = F(
-            $"UI.HeldItemGauges {gauges.Value}, UI.ActionHints {hints.Value} as found, both on for the step"
+            $"UI.HeldItemGauges {gauges.Value}, UI.ActionHints {hints.Value} as found, both on for the step; Interaction.RequireTwoHands {Interact.InteractConfig.Instance.RequireTwoHandsEntry?.Value.ToString() ?? "not bound"}, left as found"
         );
         Plugin.Log.LogInfo("[selftest] vr.597b " + settings);
         bool wasGauges = gauges.Value;
@@ -171,6 +171,8 @@ internal sealed partial class SelfTestRunner
             }
             LookAtPoint(Mid());
             yield return MoveTo(true, () => Mid() + Vector3.down * 0.25f, 0.3f);
+            // The fade first, as vr.14c waits for it: the second is judged from the ring's first frame.
+            yield return WaitFor(() => AffordanceRuntime.GripRingDrawn(true, out _, out _), 1f);
             bool ringAll = true;
             float minAlpha = 1f;
             string label = null;
@@ -204,6 +206,12 @@ internal sealed partial class SelfTestRunner
                 found.Add(
                     F(
                         $"setup did not hold: {launcher} under: hand {gap:0.00} m from the line's middle (0.20-0.30), same item {HeldItem() == held}, joined {LocalHold.TwoHand}, grip {Script(true).Grip:0.00}"
+                    )
+                );
+            else if (!ringAll && endAlpha > 0f)
+                found.Add(
+                    F(
+                        $"setup did not hold: {launcher} under: the ring came and went in the second{at}"
                     )
                 );
             else if (ringAll && endAlpha >= 0.99f && label == null)
@@ -255,18 +263,24 @@ internal sealed partial class SelfTestRunner
                 if (ghost != null)
                     LookAtPoint(ghost.position);
                 yield return Wait(0.3f);
+                // SlotGhosts hides the ring under a menu or the laser: no proof it would not draw.
                 bool drawn = SlotGhosts.UsesDrawn(cell, out float value) != null;
                 string data = UsesData(slot.prefab, slot.data);
                 notes.Add(RingLine(launcher, "belt", (drawn, value), data));
-                if (JudgeUses(launcher, "belt", drawn, value, slot.prefab.totalUses, data, found))
+                if (UsesRingView.MenuOpen)
+                    found.Add($"setup did not hold: {launcher} belt: a menu or the laser was up");
+                else if (
+                    JudgeUses(launcher, "belt", drawn, value, slot.prefab.totalUses, data, found)
+                )
                     a = true;
                 if (ghost != null)
                     yield return ShotAt(shot + "belt", ghost.position);
             }
         }
 
-        // Held in the left hand: the mirrored hold.
-        EmptyHotbar(c);
+        // Held in the left hand: the mirrored hold. ReleaseHeld also clears a launcher a failed belt phase left in hand.
+        yield return ReleaseHeld();
+        SweepNewItems();
         yield return GiveAndHold(pick, true);
         if (!stepOk)
             yield break;
