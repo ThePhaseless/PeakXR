@@ -34,7 +34,7 @@ internal sealed class SocialConfig
     public bool PalJumpFeel => palJumpFeel?.Value ?? true;
     public float Reach => reach?.Value ?? 0.2f;
     public bool ReachOut => reachOut?.Value ?? true;
-    public float ReachOutStretch => reachOutStretch?.Value ?? 0.75f;
+    public float ReachOutStretch => reachOutStretch?.Value ?? Core.ReachOut.DefaultStretch;
 
     public static void Bind(ConfigFile file)
     {
@@ -76,11 +76,11 @@ internal sealed class SocialConfig
             reachOutStretch = file.Bind(
                 s,
                 "ReachOutStretch",
-                0.75f,
+                Core.ReachOut.DefaultStretch,
                 new ConfigDescription(
-                    "How far the arm must be stretched, as a fraction of your measured reach. Higher means fewer "
-                        + "accidental reaches.",
-                    new AcceptableValueRange<float>(0.6f, 0.95f)
+                    "How far the arm must be out, as a fraction of your measured reach, before an open hand pointed "
+                        + "at a friend counts. Higher means fewer accidental reaches.",
+                    new AcceptableValueRange<float>(0.4f, 0.95f)
                 )
             ),
             carryBothHands = file.Bind(
@@ -149,5 +149,7 @@ internal sealed class SocialConfig
                 )
             ),
         };
+        // 0.75 of an arm learned to 0.80 m asked a full stretch (#451).
+        ConfigMigration.FromOldDefault(Instance.reachOutStretch, 0.75f);
     }
 }

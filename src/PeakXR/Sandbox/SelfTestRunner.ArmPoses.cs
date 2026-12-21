@@ -402,7 +402,14 @@ internal sealed partial class SelfTestRunner
                         // (#199), so they are left out.
                         if (
                             prefab == null
-                            && pose.Name is "face" or "cross-chest" or "front" or "hips"
+                            && pose.Name
+                                is "face"
+                                    or "chest"
+                                    or "stomach"
+                                    or "tucked"
+                                    or "cross-chest"
+                                    or "front"
+                                    or "hips"
                         )
                         {
                             if (moveLeft)
@@ -410,7 +417,8 @@ internal sealed partial class SelfTestRunner
                             if (moveRight)
                                 JudgeFrontMargin(id, label + ".R", r, fails);
                             // Cross-chest stays logged only: whether its ghost may show is a feel call (#199).
-                            if (pose.Name == "face")
+                            // The hands close in front of the body ghosting is #424's elbow fold or unfold.
+                            if (pose.Name is "face" or "chest" or "stomach" or "tucked")
                             {
                                 if (moveLeft)
                                     JudgeFaceGhost(id, label + ".L", l, fails);
@@ -1383,7 +1391,7 @@ internal sealed partial class SelfTestRunner
     /// gap to last), the 0.08-0.13 m deflection of the arm collider's margin in front is not (#199).</summary>
     const float MaxFaceReachGap = GhostFade.Enter + 0.01f;
 
-    /// <summary>An empty hand at <c>face</c> shows no ghost: its peak <see cref="AvatarPoseDriver.ReachGap(bool,
+    /// <summary>An empty hand at <c>face</c>, or close in front of the body (<c>chest</c>, <c>stomach</c>, <c>tucked</c>, #424), shows no ghost: its peak <see cref="AvatarPoseDriver.ReachGap(bool,
     /// out float)"/> over the judged frames stays within <see cref="MaxFaceReachGap"/> (#199).</summary>
     static void JudgeFaceGhost(string id, string name, ArmRead s, List<string> fails) =>
         ArmClause(
@@ -1392,10 +1400,30 @@ internal sealed partial class SelfTestRunner
             !s.NoReachGap && s.Count > 0 && s.Ghost <= MaxFaceReachGap,
             s.NoReachGap || s.Count == 0
                 ? "no reach gap"
-                : F($"reach gap {s.Ghost:0.000} m (deflected {s.Deflect:0.000} m)"),
+                : F(
+                    $"reach gap {s.Ghost:0.000} m (deflected {s.Deflect:0.000} m), {GhostCause(s)}"
+                ),
             F($"{MaxFaceReachGap:0.00} m (the ghost's {GhostFade.Enter:0.00} m and 0.01 m)"),
             fails
         );
+
+    /// <summary>The drawn arm's fold and reach against the shut fold, and what a ghost there points at (#424): the
+    /// unfold pushing a hand nearer the shoulder than the elbow folds, or the torso deflection.</summary>
+    static string GhostCause(ArmRead s)
+    {
+        float upper = (s.GeomElbow - s.GeomShoulder).magnitude;
+        float fore = (s.GeomHand - s.GeomElbow).magnitude;
+        float reach = (s.GeomHand - s.GeomShoulder).magnitude;
+        float least = BodyClearance.MinReach(upper, fore);
+        float fold = 180f - Vector3.Angle(s.GeomShoulder - s.GeomElbow, s.GeomHand - s.GeomElbow);
+        string cause =
+            fold >= 135f || reach <= least + 0.01f ? "the unfold (BodyClearance.Unfold)"
+            : s.Deflect > 0.05f ? "the torso deflection (BodyClearance.Deflect)"
+            : "neither the unfold nor the deflection";
+        return F(
+            $"fold {fold:0} deg, reach {reach:0.000} m against MinReach {least:0.000} m: {cause}"
+        );
+    }
 
     /// <summary>Least distance (m) from <paramref name="p"/> to the item's enabled solid colliders (0 inside one), and
     /// how many there were: none reads as a failure, not as a gap of 0. A held item keeps its colliders enabled and

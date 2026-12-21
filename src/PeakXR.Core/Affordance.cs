@@ -155,6 +155,10 @@ public enum DenyReason : byte
     /// #257).</summary>
     BackTaken,
 
+    /// <summary>A grip nothing took while an open hand pointed at a friend in trouble that the reach-out had not
+    /// armed: not held out far enough, not on them, or not open for the dwell (#451).</summary>
+    ReachToward,
+
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -218,6 +222,7 @@ public static class DenyText
             DenyReason.PocketFull => "Pocket taken",
             DenyReason.OutOfSight => "Can't see it",
             DenyReason.BackTaken => "Wearing a pack",
+            DenyReason.ReachToward => "Reach toward them",
             _ => "",
         };
 
@@ -248,6 +253,7 @@ public static class DenyText
             DenyReason.InTheWay => "Aim past it",
             DenyReason.PocketFull => "Pick an empty pocket",
             DenyReason.OutOfSight => "Step where you see it",
+            DenyReason.ReachToward => "Open hand at the ring",
             _ => "",
         };
 
