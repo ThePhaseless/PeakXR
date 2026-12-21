@@ -19,7 +19,8 @@ public enum VRAntialiasing
 /// Feature <c>render.fixes</c>: makes the game's URP setup headset-safe while XR runs, and puts everything
 /// back when it stops. Comfort: motion blur, lens distortion, chromatic aberration, depth of field, film grain
 /// and the fixed vignette are switched off in every Volume (found by component type), head bob is removed and
-/// photosensitive mode (half shake, dimmer flashes) is on. Quality and pacing: linear upscaling instead of STP
+/// photosensitive mode (half shake, dimmer flashes) is on. Bloom is off only while the title is up, where it washed
+/// out the world-space menu (#435). Quality and pacing: linear upscaling instead of STP
 /// (temporal, needs TAA), no TAA, MSAA from our settings, a render scale the player sets (<c>Render.RenderScale</c>,
 /// 0.5 to 2; nothing scales it automatically, #305), frame-time logging and a
 /// per-second perf line (<see cref="PerfProbe"/>), and the game's FPS cap and VSync are ignored (the runtime paces
