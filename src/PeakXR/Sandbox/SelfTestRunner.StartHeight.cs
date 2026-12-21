@@ -7,8 +7,10 @@ using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
+using PeakXR.UI.Spatial;
 using PeakXR.VR;
 using PeakXR.XR;
+using TMPro;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
@@ -34,6 +36,64 @@ internal sealed partial class SelfTestRunner
         text != null && text.StartsWith(prefix, StringComparison.Ordinal);
 
     static bool StartSaid(string prefix) => Starts(RigDriver.StartHeightSaid, prefix);
+
+    /// <summary>vr.456's prompt text as the eye sees it (#456): every drawn glyph's em at least
+    /// <see cref="ReadableText.MinDegrees"/> and the largest at least <see cref="ReadableText.PromptDegrees"/>, both
+    /// times <c>UI.TextScale</c> (less 0.1 for the eye moving between the pose and the read), its lowest glyph
+    /// above the ring under it, clear of the ring's edge, and opaque on the full dark halo (an underlay at least
+    /// 0.4 wide, else an outline) that backs it over sand and sky. Null when it reads; <paramref name="seen"/> says
+    /// what was measured either way.</summary>
+    static string PromptTextBad(TMP_Text label, Vector3 eye, Vector3 ring, out string seen)
+    {
+        var info = label.textInfo;
+        float least = float.PositiveInfinity,
+            most = 0f;
+        for (int i = 0; i < info.characterCount; i++)
+        {
+            var ch = info.characterInfo[i];
+            if (!ch.isVisible)
+                continue;
+            least = Mathf.Min(least, ch.pointSize);
+            most = Mathf.Max(most, ch.pointSize);
+        }
+        float perPoint = Mathf.Abs(label.transform.lossyScale.y);
+        float distance = Vector3.Distance(eye, label.transform.position);
+        float small = ReadableText.Degrees(least * perPoint, distance);
+        float big = ReadableText.Degrees(most * perPoint, distance);
+        var bounds = label.textBounds;
+        var low = label.transform.TransformPoint(new Vector3(bounds.center.x, bounds.min.y, 0f));
+        float clear =
+            (low.y > ring.y ? 1f : -1f) * Vector3.Angle(low - eye, ring - eye)
+            - CueLayout.HoverDegrees * 0.5f;
+        float scale = SpatialRuntime.TextScale;
+        var mat = label.fontSharedMaterial;
+        bool backed =
+            mat != null
+            && (
+                (
+                    mat.IsKeywordEnabled(ShaderUtilities.Keyword_Underlay)
+                    && mat.GetFloat(ShaderUtilities.ID_UnderlayDilate) >= 0.4f
+                )
+                || (
+                    mat.HasProperty(ShaderUtilities.ID_OutlineWidth)
+                    && mat.GetFloat(ShaderUtilities.ID_OutlineWidth) >= 0.1f
+                )
+            );
+        seen = F(
+            $"text em {small:0.00} to {big:0.00} deg at {distance:0.00} m, text scale {scale:0.00}, {clear:0.0} deg over the ring, alpha {label.color.a:0.00}, material {(mat != null ? mat.name : "none")}"
+        );
+        if (!(small >= ReadableText.MinDegrees * scale - 0.1f))
+            return F(
+                $"the prompt's smallest text is under {ReadableText.MinDegrees * scale:0.0} deg"
+            );
+        if (!(big >= ReadableText.PromptDegrees * scale - 0.1f))
+            return F($"the prompt's text is under {ReadableText.PromptDegrees * scale:0.0} deg");
+        if (!(label.color.a >= 0.99f))
+            return "the prompt's text is not opaque";
+        if (!backed)
+            return "the prompt's text has no dark halo behind it";
+        return clear > 0f ? null : "the prompt's text reaches into its ring";
+    }
 
     IEnumerator StartHeightStep()
     {
@@ -94,6 +154,10 @@ internal sealed partial class SelfTestRunner
         float alphaAtChange = float.NaN;
         float saidAt = -1f;
         bool labelSaid = false;
+
+        // The prompt's label size, and the result notice's after it: the notice is back at a hint's size.
+        float promptPoints = float.NaN;
+        float noticePoints = float.NaN;
 
         static StartHeight Sh() => RigDriver.StartCalibration;
 
@@ -222,7 +286,7 @@ internal sealed partial class SelfTestRunner
                     && ControllerHints.Lit(dom, VRControl.Trigger),
                 1f
             );
-            bool drawn = AffordanceRuntime.HoverDrawn(offLeft, out var reason, out _);
+            bool drawn = AffordanceRuntime.HoverDrawn(offLeft, out var reason, out var ring);
             var label = AffordanceRuntime.Label;
             float off =
                 label != null
@@ -236,6 +300,14 @@ internal sealed partial class SelfTestRunner
                 Fail(
                     F($"{what}: the prompt stands {off:0} deg off the look, want {cone:0} at most")
                 );
+            else if (PromptTextBad(label, rig.Head.position, ring, out var seen) is { } bad)
+                Fail($"{what}: {bad} ({seen})");
+            else
+            {
+                promptPoints = label.fontSize;
+                if (what == "short")
+                    notes.Add("short: " + seen);
+            }
         }
 
         // A scripted pull: taken from the game, seen by the prompt.
@@ -280,7 +352,10 @@ internal sealed partial class SelfTestRunner
                 && Now - saidAt <= 1f
                 && Starts(AffordanceRuntime.LabelText, "Eye height set")
             )
+            {
                 labelSaid = true;
+                noticePoints = AffordanceRuntime.Label.fontSize;
+            }
             return true;
         }
 
@@ -425,6 +500,12 @@ internal sealed partial class SelfTestRunner
             else if (!labelSaid)
                 fails.Add(
                     $"the result notice did not keep the label ('{FirstLine(AffordanceRuntime.LabelText)}')"
+                );
+            else if (!(noticePoints < promptPoints))
+                fails.Add(
+                    F(
+                        $"the result notice kept the prompt's text size ({noticePoints:0} pt, the prompt {promptPoints:0})"
+                    )
                 );
             if (fails.Count > 0)
                 Fail(string.Join(", ", fails) + " | " + note);

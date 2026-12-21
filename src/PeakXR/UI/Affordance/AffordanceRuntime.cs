@@ -24,6 +24,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 {
     private const int RingPoints = 24;
     private const float LabelPixels = 30f;
+
+    /// <summary>The label of a mark whose text is the message (rig.camera's start height prompt): the game's interact
+    /// prompt size, <see cref="ReadableText.PromptDegrees"/> at the floor <see cref="SpatialRuntime.MinDegreesPerPixel"/>,
+    /// so its small line (72 %) still clears <see cref="ReadableText.MinDegrees"/>. <see cref="LabelPixels"/> is a
+    /// short hint's 1.35 degrees, which the prompt font's lowercase turns into specks at a glance (#456).</summary>
+    private static readonly float PromptPixels = ReadableText.Pixels(
+        ReadableText.PromptDegrees,
+        SpatialRuntime.MinDegreesPerPixel
+    );
+
+    /// <summary>Degrees kept between a prompt label's text and its own ring under it.</summary>
+    private const float PromptRingGap = 0.5f;
     private const float LabelWidth = 480f;
     private const float LabelHeight = 100f;
     private const float HoverLabelAfter = 0.4f;
@@ -183,6 +195,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private TextMeshProUGUI label;
     private GUIManager fontFrom;
     private Material fontClone;
+
+    /// <summary><see cref="fontClone"/> with the full halo in place of the tight one, for a prompt label: a dark
+    /// backing that holds over sunlit sand and sky.</summary>
+    private Material promptClone;
     private bool built;
 
     /// <summary>HideAll has run and nothing was shown since: flat play skips the per-frame hide.</summary>
@@ -1023,7 +1039,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (labelOwner >= 0)
         {
             var h = hovers[labelOwner];
-            alpha = h.Reason == labelReason ? 0.85f * HoverAlpha(h, now) : 0f;
+            alpha = h.Reason == labelReason ? (h.ForceText ? 1f : 0.85f) * HoverAlpha(h, now) : 0f;
             anchor = h.Position;
         }
         else
@@ -1053,6 +1069,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 * (
                     reason == DenyReason.Overhang ? -0.12f
                     : atHand ? CueLayout.AboveHand + 0.07f
+                    : labelOwner >= 0 && hovers[labelOwner].ForceText ? PromptRise(anchor, eye)
                     : 0.1f
                 );
         // Toward the eye, off the surface it is about (more for far spots), and never closer than a comfortable focus.
@@ -1090,6 +1107,20 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         tc.a = alpha;
         label.color = tc;
     }
+
+    /// <summary>World metres a prompt label stands over its ring: the usual 0.1, or more when its taller text (more
+    /// <c>UI.TextScale</c>, a smaller world scale that moves the label away) would reach down into the ring.</summary>
+    private float PromptRise(Vector3 ring, Vector3 eye) =>
+        Mathf.Max(
+            0.1f,
+            0.5f
+                * SpatialMath.SpanMeters(
+                    Vector3.Distance(ring, eye),
+                    label.preferredHeight * SpatialRuntime.DegreesPerPixel
+                        + CueLayout.HoverDegrees
+                        + 2f * PromptRingGap
+                )
+        );
 
     private static void PoseCue(Cue cue, Vector3 eye, float alpha)
     {
@@ -1296,6 +1327,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         labelText = text;
         if (label == null)
             return;
+        // A mark whose text is the message reads as a prompt: the game's prompt size on the full dark halo.
+        bool prompt = owner >= 0 && hovers[owner].ForceText;
+        label.fontSize = prompt ? PromptPixels : LabelPixels;
+        if (fontClone != null)
+            label.fontSharedMaterial = prompt && promptClone != null ? promptClone : fontClone;
         label.text = text ?? DenyText.Compose(reason, dm * 0.1f);
     }
 
@@ -1494,13 +1530,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         var mat = label.fontSharedMaterial;
         if (fontClone != null)
             Destroy(fontClone);
-        fontClone = null;
+        if (promptClone != null)
+            Destroy(promptClone);
+        fontClone = promptClone = null;
         if (mat != null)
         {
             fontClone = new Material(mat) { name = "PeakXR_DenyLabel (on top)" };
             fontClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
             // No plate behind the reason: a dark rim keeps the red and teal text readable on snow and sky.
             TextHalo.Halo(fontClone, light: false, tight: true);
+            promptClone = new Material(mat) { name = "PeakXR_PromptLabel (on top)" };
+            promptClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
+            TextHalo.Halo(promptClone, light: false);
             label.fontSharedMaterial = fontClone;
         }
         // Re-render the current text in the new font.
