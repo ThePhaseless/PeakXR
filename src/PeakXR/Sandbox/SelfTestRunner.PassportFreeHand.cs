@@ -467,9 +467,13 @@ internal sealed partial class SelfTestRunner
         // more in front PokeButton cannot press (Core VRKeyboard.cs:176-180), and no cell's Locked buzz or equip lands
         // mid-stroke (a Locked reason would stand over the notice's in the capture, CueCapture.cs:173). Inlined from
         // SwipeForward, which vr.187 and vr.118 share, so the hand can be staged.
-        Script(free).Rotation = HandLook(
-            rig.Origin.InverseTransformDirection(page.up),
-            rig.Origin.InverseTransformDirection(-page.forward)
+        // Held: MoveTrack's SetHand re-aims an unheld hand away from the head, its fingertip through the page.
+        HoldTurn(
+            free,
+            HandLook(
+                rig.Origin.InverseTransformDirection(page.up),
+                rig.Origin.InverseTransformDirection(-page.forward)
+            )
         );
         float half = HandBook.HalfExtents(true).x * 0.7f;
         Vector3 Along(float x) =>
@@ -511,6 +515,7 @@ internal sealed partial class SelfTestRunner
         if (worn != skin)
             CharacterCustomization.SetCharacterSkinColor(skin);
         freeHandSkinWas = null;
+        FreeTurn(free);
         yield return GripTo(free, 0f, 0.1f);
         Script(free).TriggerTouch = true;
         PassportPhaseLine(
