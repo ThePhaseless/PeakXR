@@ -305,7 +305,7 @@ public sealed class WallOnTopHold
 /// spectate or cutscene view moving, the body sliding while a menu is open): past <see cref="DeadZone"/> it glides to
 /// the head until within <see cref="Settle"/>, inside <see cref="LazyFollow.CatchUpBudget"/> for a few metres, so a
 /// menu never ends up beside or behind the player. Leaning in to read stays inside the dead zone and keeps the panel
-/// still. While held (the laser on the panel) it never moves.
+/// still. While held (as <see cref="LazyFollow"/>) it never moves.
 /// </summary>
 public sealed class EyeFollow
 {

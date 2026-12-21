@@ -29,7 +29,7 @@ internal sealed class MenuPoke
     private static int heldRoot;
     private static int heldHand = -1;
 
-    /// <summary>A hand has a poke target this frame: lazily following menus stay put (<see cref="LaserPointer.Engaged"/>).</summary>
+    /// <summary>A hand has a poke target this frame: lazily following menus stay put (<see cref="LaserPointer.HoldsPanels"/>).</summary>
     public static bool Engaged { get; private set; }
 
     /// <summary>Poke clicks so far, the last clicked object and its hand, for self-test vr.208.</summary>

@@ -12,8 +12,9 @@ namespace PeakXR.Sandbox;
 /// Issue #8 reopened on 0.4.0: after a real defeat both players saw the end screen far away and at an angle, and it
 /// "re-centred when you turn". vr.269 judges the screen only against the head as it opened, so it cannot see drift.
 /// These steps measure the screen against the live head after the view moves. vr.269b: the laser resting on a panel
-/// (<see cref="LaserPointer.Engaged"/>, which EndScreenPlacement passes as the follow's hold, EndScreenPlacement.cs:84)
-/// against the laser off. vr.269c: the game's own defeat path (Character.RPCEndGame, Character.cs:977-981).
+/// (<see cref="LaserPointer.Engaged"/>), which held the follow until #8 was fixed and must not
+/// (<see cref="LaserPointer.HoldsPanels"/>), against the laser off. vr.269c: the game's own defeat path
+/// (Character.RPCEndGame, Character.cs:977-981).
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -65,9 +66,9 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     /// <remarks>The laser rests on the pause menu, not on Canvas_End: under SelfTestOpen the game's window stays
     /// closed, so its panel draws nothing to hit and the laser is not shown for it (WorldCanvases.IsOpen). The hold is
-    /// global (<see cref="LaserPointer.Engaged"/>), so any panel under the laser holds the end screen; vr.269c rests the
-    /// laser on the real screen. The turn is the head's, not the stick's: the game's end screen blocks player input
-    /// (GUIManager.UpdateWindowStatus, GUIManager.cs:420-444), and LookPatches.CanTurn then refuses the stick turn, so
+    /// global (<see cref="LaserPointer.HoldsPanels"/>), so a laser on any panel shows whether resting counts as one;
+    /// vr.269c rests the laser on the real screen. The turn is the head's, not the stick's: the game's end screen
+    /// blocks player input (GUIManager.UpdateWindowStatus, GUIManager.cs:420-444), and LookPatches.CanTurn then refuses the stick turn, so
     /// with the screen open a player can only turn their body.</remarks>
     IEnumerator EndScreenLaserHeldCheck(VRRig rig)
     {
@@ -143,7 +144,7 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>The verdict of a laser-on and a laser-off leg, worded so a setup fault, the reproduction and a fault
+    /// <summary>The verdict of a laser-on and a laser-off leg, worded so a setup fault, a regression of #8 and a fault
     /// that is not the laser hold read apart.</summary>
     void JudgeFollow(FollowResult lTurn, FollowResult lStep, FollowResult fTurn, FollowResult fStep)
     {
@@ -163,9 +164,8 @@ internal sealed partial class SelfTestRunner
             );
         else if (!lTurn.Held || !lStep.Held)
             Fail(
-                "reproduced (hypothesis A): the laser resting on a panel freezes the end screen's follow "
-                    + "(EndScreenPlacement.cs:84 passes LaserPointer.Engaged as hold to LazyFollow and EyeFollow) "
-                    + "while laser off it comes back in front; "
+                "regressed (#8): a laser resting on a panel holds the end screen's follow again "
+                    + "(the hold is LaserPointer.HoldsPanels in EndScreenPlacement, WorldCanvases.FollowHead and TitleStage.Follow), while laser off it comes back in front; "
                     + note
             );
         else
@@ -405,8 +405,8 @@ internal sealed partial class SelfTestRunner
                 );
             else if (onScreen && fTurn.Held && !lTurn.Held)
                 Fail(
-                    "reproduced (hypothesis A) on the real screen: the laser on Canvas_End freezes its follow "
-                        + "(EndScreenPlacement.cs:84); "
+                    "regressed (#8) on the real screen: a laser resting on Canvas_End holds the end screen's follow again "
+                        + "(the hold is LaserPointer.HoldsPanels in EndScreenPlacement, WorldCanvases.FollowHead and TitleStage.Follow); "
                         + note
                 );
             else if (onScreen && !fTurn.Held)

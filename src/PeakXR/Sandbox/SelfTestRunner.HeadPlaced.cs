@@ -55,8 +55,7 @@ internal sealed partial class SelfTestRunner
             Fail("no rig or GUIManager");
             yield break;
         }
-        // vr.248 may leave its pause menu open. Hands low and pointing down, so the laser is never on a panel (it holds
-        // menus still).
+        // vr.248 may leave its pause menu open. Hands low and pointing down, so the laser is off every panel.
         ClosePause();
         yield return HandsAside();
         var anchor = rig.RoomAnchor;

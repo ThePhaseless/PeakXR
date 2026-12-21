@@ -12,7 +12,8 @@ namespace PeakXR.UI.RunFlow;
 /// when the end screen opens (a defeat opens it while the view is a spectate shot, Character.cs:980), then following
 /// the head the way menus do (<c>UI.MenuFollow</c>): it glides back in front once the head looks well away, and a view
 /// carried off (the spectate shot moving, the rig turned at a cut) takes its eye point along
-/// (<see cref="EyeFollow"/>), so it never ends up beside or behind the player. It is placed again at once past 4 m.
+/// (<see cref="EyeFollow"/>), so it never ends up beside or behind the player; held only under a press or an open
+/// keyboard (<see cref="LaserPointer.HoldsPanels"/>). It is placed again at once past 4 m.
 /// The game's own menu width is too narrow for the timeline. Rock nearer than
 /// <c>EndScreenDistance</c> pulls it in at the same angular size, drawn on top at the comfort floor
 /// (<see cref="PanelMath.FitBeforeWall"/>).
@@ -81,7 +82,7 @@ internal sealed class EndScreenPlacement : ICanvasPlacement
                 * Mathf.Rad2Deg;
             follow.Threshold = LazyFollow.ThresholdFor(ui.MenuFollowAngle.Value, halfSpan);
             var dt = Time.unscaledDeltaTime;
-            bool hold = LaserPointer.Engaged;
+            bool hold = LaserPointer.HoldsPanels;
             bool turned = follow.Update(headYaw, 0f, hold, dt);
             var carried = eyeFollow
                 .Update(eye.ToNumerics(), head.position.ToNumerics(), hold, dt)
