@@ -33,8 +33,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>A grid pixel is the glow's when switching the glow off moves its luma by more than this.</summary>
     const float GlowMaskStep = 6f;
 
-    /// <summary>Shaders the eye-diff inventory (2026-12-21) found keyed to the eye position or the screen: their pattern
-    /// differs per eye and moves with the head, a shimmer by design until that class is fixed.</summary>
+    /// <summary>Shaders the eye-diff inventory (2026-12-21) found keyed to the eye position or the screen (HIGH and
+    /// MEDIUM, plus SmokeParticle, see <see cref="EyeKeyed"/>): their pattern differs per eye and moves with the head.</summary>
     static readonly string[] EyeKeyedShaders =
     {
         "GD/FireParticle",
@@ -131,7 +131,7 @@ internal sealed partial class SelfTestRunner
         );
         if (statue == null)
             notes.Add(
-                "no amulet statue in this level (AmuletSpawner_* ship with sharedassets4, level4's map): statue not read"
+                "no amulet statue (PropSpawner_AmuletStatues) in this level: statue not read (the AmuletSpawner_* prefabs ship in sharedassets4)"
             );
         else if (stepOk)
         {
@@ -161,16 +161,40 @@ internal sealed partial class SelfTestRunner
     {
         var glow = new List<Renderer>();
         var fire = new List<Renderer>();
-        foreach (var r in root.GetComponentsInChildren<ParticleSystemRenderer>())
+        foreach (var r in root.GetComponentsInChildren<ParticleSystemRenderer>(true))
             (InGlow(r.transform) ? glow : fire).Add(r);
+        // The game never switches the glow (oneWayUse skips OnGemVisualsUpdated): one off now stays off, and reads nothing.
+        foreach (var r in glow)
+            if (!r.gameObject.activeInHierarchy || !r.enabled)
+            {
+                SetupSkip(
+                    $"{name}: glow renderer {r.name} is inactive, so there is no glow to read"
+                );
+                yield break;
+            }
+        if (glow.Count == 0)
+        {
+            SetupSkip($"{name}: no AmuletGlow particle renderer");
+            yield break;
+        }
+        fire.RemoveAll(r => !r.gameObject.activeInHierarchy || !r.enabled);
         var urp = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
-        var variants = new (string Name, Action Apply)[]
+        bool occlusion = urp.gpuResidentDrawerEnableOcclusionCullingInCameras;
+        var variants = new List<(string Name, Action Apply)>
         {
             ("shipped", null),
             ("shared-cull-off", () => RenderFixesFeature.SharedEyeCulling.Value = false),
-            ("occlusion-off", () => urp.gpuResidentDrawerEnableOcclusionCullingInCameras = false),
         };
-        bool occlusion = urp.gpuResidentDrawerEnableOcclusionCullingInCameras;
+        // The game turns it off itself on integrated graphics (IntegratedGraphicsHelper.cs:51).
+        if (occlusion)
+            variants.Add(
+                (
+                    "occlusion-off",
+                    () => urp.gpuResidentDrawerEnableOcclusionCullingInCameras = false
+                )
+            );
+        else
+            notes.Add($"{name}: GPU occlusion culling already off, so no occlusion-off variant");
         var regions = new (string Region, List<Renderer> Parts)[]
         {
             ("glow", glow),
@@ -183,6 +207,14 @@ internal sealed partial class SelfTestRunner
             float shippedRatio = 0f;
             bool shippedShimmers = false;
             string calmer = null;
+            var keyed = new List<string>();
+            foreach (var r in parts)
+                if (EyeKeyed(r.sharedMaterial))
+                    keyed.Add($"{r.name} [{r.sharedMaterial.shader.name}]");
+            string keyedNote =
+                keyed.Count > 0
+                    ? $"; it draws with shaders the eye-diff inventory keys to the eye ({string.Join(", ", keyed)}): their pattern differs per eye and moves with the head (that class is fixed elsewhere)"
+                    : "";
             foreach (var v in variants)
             {
                 RenderFixesFeature.SharedEyeCulling.Value = true;
@@ -215,13 +247,13 @@ internal sealed partial class SelfTestRunner
                     if (m.DropL + m.DropR > 0)
                         fails.Add(
                             F(
-                                $"{name} {region}: the glow dropped under half its median and came back {m.DropL + m.DropR} times with the head still (#436 reproduced; read the variants for the cause)"
+                                $"{name} {region}: the glow dropped under half its median and came back {m.DropL + m.DropR} times with the head still (#436 reproduced; read the variants for the cause){keyedNote}"
                             )
                         );
                     if (m.RatioOff > 2)
                         fails.Add(
                             F(
-                                $"{name} {region}: the eyes disagree on the glow (L/R outside 0.7-1.4) on {m.RatioOff} still reads (#436: one eye culls or draws it differently)"
+                                $"{name} {region}: the eyes disagree on the glow (L/R outside 0.7-1.4) on {m.RatioOff} still reads (#436: one eye culls or draws it differently){keyedNote}"
                             )
                         );
                 }
@@ -231,13 +263,13 @@ internal sealed partial class SelfTestRunner
             if (shippedShimmers && calmer != null)
                 fails.Add(
                     F(
-                        $"{name} {region}: shimmers {shippedRatio:0.0}x the rest of the picture as shipped and stays under 3x with {calmer}: {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "the shared eye culling (EyeCulling)" : "the resident drawer's GPU occlusion culling")} causes it (#436 hypothesis {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "2" : "3")})"
+                        $"{name} {region}: shimmers {shippedRatio:0.0}x the rest of the picture as shipped and stays under 3x with {calmer}: {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "the shared eye culling (EyeCulling)" : "the resident drawer's GPU occlusion culling")} causes it (#436 hypothesis {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "2" : "3")}){keyedNote}"
                     )
                 );
             else if (shippedShimmers)
                 notes.Add(
                     F(
-                        $"{name} {region} shimmers {shippedRatio:0.0}x the rest in every variant: not the culling; authored, or a shader keyed to the eye"
+                        $"{name} {region} shimmers {shippedRatio:0.0}x the rest in every variant: not the culling; authored, or a shader keyed to the eye{keyedNote}"
                     )
                 );
         }
@@ -311,6 +343,10 @@ internal sealed partial class SelfTestRunner
             EyeImageMatch.Luma(on.Pixels[1], on.Width, on.Height, ShimmerLumaStep),
             offR
         );
+        // Only inside the box round the region's renderers: waves and clouds change elsewhere between the two reads.
+        var bounds = Corners(RendererBounds(parts));
+        KeepInBox(maskL, EyeBox(on, 0, bounds, out _), w);
+        KeepInBox(maskR, EyeBox(on, 1, bounds, out _), w);
         m.MaskL = Count(maskL);
         m.MaskR = Count(maskR);
         if (m.MaskL < 20 || m.MaskR < 20)
@@ -395,6 +431,18 @@ internal sealed partial class SelfTestRunner
         for (int i = 0; i < on.Length; i++)
             mask[i] = Mathf.Abs(on[i] - off[i]) > GlowMaskStep;
         return mask;
+    }
+
+    /// <summary>Clears every grid pixel of <paramref name="mask"/> outside <paramref name="box"/> (image pixels).</summary>
+    static void KeepInBox(bool[] mask, PixelBox box, int gridWidth)
+    {
+        for (int i = 0; i < mask.Length; i++)
+        {
+            int x = i % gridWidth * ShimmerLumaStep;
+            int y = i / gridWidth * ShimmerLumaStep;
+            if (x < box.X || y < box.Y || x >= box.X + box.Width || y >= box.Y + box.Height)
+                mask[i] = false;
+        }
     }
 
     static int Count(bool[] mask)
@@ -488,6 +536,20 @@ internal sealed partial class SelfTestRunner
         return false;
     }
 
+    /// <summary>The material draws a pattern keyed to the eye, per the eye-diff inventory: its HIGH and MEDIUM shaders,
+    /// SmokeParticle only with a non-zero <c>_Distortion</c>, W/Peak_* only with a non-zero <c>_ViewDirBlend</c>.</summary>
+    static bool EyeKeyed(Material mat)
+    {
+        if (mat == null || mat.shader == null)
+            return false;
+        var shader = mat.shader.name;
+        if (shader == "SmokeParticle")
+            return mat.HasFloat("_Distortion") && mat.GetFloat("_Distortion") != 0f;
+        if (shader.StartsWith("W/Peak_", StringComparison.Ordinal))
+            return mat.HasFloat("_ViewDirBlend") && mat.GetFloat("_ViewDirBlend") != 0f;
+        return Array.IndexOf(EyeKeyedShaders, shader) >= 0;
+    }
+
     static string SafeTag(string name) => name.Replace(' ', '-');
 
     /// <summary>What "the glow" is: every renderer with its shader, queue, GPU-driven flag and whether the inventory
@@ -500,13 +562,7 @@ internal sealed partial class SelfTestRunner
         {
             var mat = r.sharedMaterial;
             var shader = mat != null && mat.shader != null ? mat.shader.name : "none";
-            bool keyed =
-                Array.IndexOf(EyeKeyedShaders, shader) >= 0
-                || (
-                    shader.StartsWith("W/Peak_", StringComparison.Ordinal)
-                    && mat.HasFloat("_ViewDirBlend")
-                    && mat.GetFloat("_ViewDirBlend") != 0f
-                );
+            bool keyed = EyeKeyed(mat);
             string distortion =
                 mat != null && mat.HasFloat("_Distortion")
                     ? F($" distortion {mat.GetFloat("_Distortion"):0.##}")

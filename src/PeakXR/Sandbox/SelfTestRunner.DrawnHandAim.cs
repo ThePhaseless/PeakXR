@@ -168,7 +168,9 @@ internal sealed partial class SelfTestRunner
                     int i = left ? 0 : 1;
                     if (!HandAgainstAim(c, driver, rig, left, out var read, out gaps[i]))
                     {
-                        SetupSkip($"{Side(left)} drawn arm or hand bones not found");
+                        SetupSkip(
+                            $"{Side(left)} drawn arm, hand or Middle_2 bone not found, or the wrist-to-knuckle line under 3 cm"
+                        );
                         yield break;
                     }
                     for (int m = 0; m < 4; m++)
@@ -183,7 +185,7 @@ internal sealed partial class SelfTestRunner
                     drawn = sum[i][2] / frames,
                     bend = sum[i][3] / frames;
                 string value = F(
-                    $"{Side(left)} '{XRInputSampler.ControllerName(left)}': drawn wrist-to-knuckle line {drawn:0.0} deg off the level aim (grip fingers axis {gripPitch:0.0} deg, grip +Z {gripZ:0.0} deg from the aim), wrist bend off the forearm {bend:0.0} deg, drawn hand {gaps[i]:0.000} m off its controller"
+                    $"{Side(left)} '{XRInputSampler.ControllerName(left)}': drawn wrist-to-Middle_2 line {drawn:0.0} deg off the level aim (grip fingers axis {gripPitch:0.0} deg, grip +Z {gripZ:0.0} deg from the aim), wrist bend off the forearm {bend:0.0} deg, drawn hand {gaps[i]:0.000} m off its controller"
                 );
                 bool ok = Mathf.Abs(drawn) <= DrawnAimSlack;
                 Plugin.Log.LogInfo(
@@ -236,11 +238,12 @@ internal sealed partial class SelfTestRunner
         var handRig = driver.HandRigOf(left);
         if (handRig == null || !DrawnArm(c, left, out _, out var fore, out var hand))
             return false;
+        // HandRig maps the line from the hand bone to Middle_2 (the end of Middle_1) onto the grip's fingers axis.
         Transform middle = null;
         foreach (var t in hand.transform.GetComponentsInChildren<Transform>())
-            if (t.name.StartsWith("Middle_1", StringComparison.Ordinal))
+            if (t.name.StartsWith("Middle_1", StringComparison.Ordinal) && t.childCount > 0)
             {
-                middle = t;
+                middle = t.GetChild(0);
                 break;
             }
         if (middle == null)
@@ -249,6 +252,8 @@ internal sealed partial class SelfTestRunner
         var grip = rig.Hand(left);
         var wrist = DrawnHands.DrawnBone(hand.transform);
         var line = DrawnHands.DrawnBone(middle).position - wrist.position;
+        if (line.magnitude < 0.03f)
+            return false;
         var forearm = wrist.position - DrawnHands.DrawnBone(fore.transform).position;
         read[0] = ReproMeasures.PitchOffAim((-grip.up).N(), aim.forward.N(), aim.right.N());
         read[1] = Vector3.Angle(grip.forward, aim.forward);

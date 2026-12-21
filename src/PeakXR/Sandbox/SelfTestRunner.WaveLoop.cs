@@ -29,7 +29,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>GestureEmotes' raise margin (its private WaveMargin): the hand above the eyes less 0.15 m.</summary>
     const float WaveRaiseMargin = -0.15f;
 
-    /// <summary>A sent pulse this long after a CueLog pulse or feel on the same hand belongs to that cue.</summary>
+    /// <summary>A sent pulse this long after a CueLog pulse or feel on the same hand belongs to that cue (both on
+    /// <c>Time.unscaledTime</c>, the clock of <see cref="Haptics.LastSent"/>).</summary>
     const float CuePulseWindow = 0.5f;
 
     sealed class WaveArm
@@ -270,7 +271,7 @@ internal sealed partial class SelfTestRunner
                 if (logged)
                 {
                     arm.CuePulses[h]++;
-                    lastCue[h] = Now;
+                    lastCue[h] = Time.unscaledTime;
                 }
                 for (int p = 0; p < 4; p++)
                 {

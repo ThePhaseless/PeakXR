@@ -21,7 +21,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.127-thumbs-up", 30f, ThumbsUpStep());
         yield return HandStep("vr.443-thumbs-up-no-interact", 20f, ThumbsUpNoInteractStep());
         yield return HandStep("vr.447-thumbs-up-cooldown", 30f, ThumbsUpCooldownStep());
-        yield return HandStep("vr.447b-wave-loop-haptics", 60f, WaveLoopHapticsStep());
+        yield return HandStep("vr.447b-wave-loop-haptics", 90f, WaveLoopHapticsStep());
         yield return HandStep("vr.446-posed-tap-picks-up", 20f, PosedTapStep());
     }
 

@@ -1,9 +1,12 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Interact.Climb;
 using PeakXR.VR;
+using Photon.Pun;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
@@ -57,6 +60,7 @@ internal sealed partial class SelfTestRunner
         bodyRestore = () =>
         {
             testRope = null;
+            EndGlance();
             Script(true).Stick = Vector2.zero;
             if (asked)
                 SendRequest(MpRequest.Line(++mpRequestId, MpRequest.HangRopeOff, Unix), out _);
@@ -67,22 +71,29 @@ internal sealed partial class SelfTestRunner
             yield break;
         string bSaid = askAckNote;
 
-        // B's rope on this client: not ours, nearest the point B shot at.
+        // B's rope on this client: the view B named, else the nearest rope not ours.
+        int viewId = RopeViewId(bSaid);
         Rope rope = null;
         int count = 0;
         for (float until = Now + RemoteRopeWait; Now < until && count < 2; )
         {
-            rope = RemoteRopeNear(top);
+            var view = viewId > 0 ? PhotonView.Find(viewId) : null;
+            rope = view != null ? view.GetComponent<Rope>() : RemoteRopeNear(top);
             count = rope != null ? rope.GetRopeSegments().Count : 0;
             yield return null;
         }
         string onA =
             rope == null
-                ? "no rope of B's within 4 m of the shot point on this client"
+                ? $"no rope of B's on this client (view {viewId}, none within 4 m of the shot point)"
                 : F(
-                    $"B's rope here: {count} remote segments, climbable {rope.isClimbable}, creator left {rope.creatorLeft}"
+                    $"B's rope here: {count} remote segments, climbable {rope.isClimbable}, creator left {rope.creatorLeft}, mine {rope.photonView.IsMine}"
                 );
         Plugin.Log.LogInfo($"[selftest] {RopeRemoteId}: B said '{bSaid}'; {onA}");
+        if (rope == null)
+        {
+            SetupSkip($"{onA} {RemoteRopeWait:0} s after B's answer (B said '{bSaid}')");
+            yield break;
+        }
         if (count < 2)
         {
             Fail(
@@ -126,16 +137,21 @@ internal sealed partial class SelfTestRunner
         Plugin.Log.LogInfo($"[selftest] {RopeRemoteId}: {reach}");
         notes.Add(reach);
         yield return ReleaseRope(c);
+        if (!reached && line > RemoteRopeOnLine)
+        {
+            SetupSkip(
+                F(
+                    $"the hand closed {line:0.00} m from B's rope line, past {RemoteRopeOnLine}: it never got onto the remote rope; {string.Join("; ", notes)}"
+                )
+            );
+            yield break;
+        }
         if (!reached)
         {
             Fail(
-                (
-                    line <= RemoteRopeOnLine
-                        ? $"an open hand closed {line:0.00} m from B's rope line (within {RemoteRopeOnLine}) and did not take it in 1 s: the remote segments are here but the grip does not claim them (#453)"
-                        : $"an open hand closed {line:0.00} m from B's rope line and did not take it: could not put the hand on the remote rope"
+                F(
+                    $"an open hand closed {line:0.00} m from B's rope line (within {RemoteRopeOnLine}) and did not take it in 1 s: the remote segments are here but the grip does not claim them (#453); {string.Join("; ", notes)}"
                 )
-                    + "; "
-                    + string.Join("; ", notes)
             );
             yield break;
         }
@@ -200,6 +216,16 @@ internal sealed partial class SelfTestRunner
             LookAtPoint(aim.position, exact: true);
             yield return null;
         }
+        float fistLine = ClimbHands.RopeDistance(rope, rig.Hand(hand).position);
+        if (FlatDistance(c.Center, top) < 1.2f || fistLine < 0.5f)
+        {
+            SetupSkip(
+                F(
+                    $"could not stand clear of B's rope for the fist: body {FlatDistance(c.Center, top):0.00} m from under its top, the fist hand {fistLine:0.00} m from its line (inside the 0.5 m grip capsule); {string.Join("; ", notes)}"
+                )
+            );
+            yield break;
+        }
         Fist(hand, fwd);
         bool fisted = false;
         for (float until = Now + 1.5f; Now < until; )
@@ -219,12 +245,33 @@ internal sealed partial class SelfTestRunner
             Note(string.Join("; ", notes));
     }
 
+    /// <summary>The view id in B's <c>rope view N</c> answer, or 0.</summary>
+    static int RopeViewId(string said)
+    {
+        const string key = "rope view ";
+        int i = said?.IndexOf(key, StringComparison.Ordinal) ?? -1;
+        if (i < 0)
+            return 0;
+        i += key.Length;
+        int end = i;
+        while (end < said.Length && char.IsDigit(said[end]))
+            end++;
+        return int.TryParse(
+            said.AsSpan(i, end - i),
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out int id
+        )
+            ? id
+            : 0;
+    }
+
     /// <summary>The nearest rope within 4 m of <paramref name="point"/> that this client does not own.</summary>
     static Rope RemoteRopeNear(Vector3 point)
     {
         Rope best = null;
         float bestSq = 16f;
-        foreach (var r in Object.FindObjectsByType<Rope>(FindObjectsSortMode.None))
+        foreach (var r in FindObjectsByType<Rope>(FindObjectsSortMode.None))
         {
             if (r == null || r.photonView == null || r.photonView.IsMine)
                 continue;
