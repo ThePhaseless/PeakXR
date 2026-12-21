@@ -492,6 +492,7 @@ public class GraphicsAdviceTests
         Assert.Contains("remove -force-d3d11", advice);
         Assert.Contains("add -force-vulkan", advice);
         Assert.Contains("Launch options", advice);
+        Assert.Contains("Render.MSAA 1", advice);
     }
 
     [Theory]

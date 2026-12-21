@@ -3,6 +3,7 @@ using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.XR;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace PeakXR.Sandbox;
@@ -15,7 +16,8 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>
     /// vr.530: waits for <see cref="FoveationDriver"/> to apply and, with foveation on, to read the render passes;
-    /// then checks the display level matches the setting and that a pass carries foveation info.
+    /// then checks that URP's foveation caps are cleared unless a level above 0 applies (so Unity's D3D12 MSAA refusal
+    /// cannot fire), that the display level matches the setting and that a pass carries foveation info.
     /// </summary>
     IEnumerator FoveationStateCheck()
     {
@@ -37,6 +39,19 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         Note(FoveationDriver.Report());
+        var expectedCaps =
+            FoveationDriver.SetLevel > 0f
+                ? SystemInfo.foveatedRenderingCaps
+                : FoveatedRenderingCaps.None;
+        if (XRSystem.foveatedRenderingCaps != expectedCaps)
+        {
+            Fail(
+                F(
+                    $"URP foveation caps {XRSystem.foveatedRenderingCaps}, expected {expectedCaps} for level {FoveationDriver.SetLevel:0.00}"
+                )
+            );
+            yield break;
+        }
         var mode = FoveationDriver.Mode;
         if (mode is FoveationMode.Off or FoveationMode.NeedsRestart or FoveationMode.Unsupported)
         {

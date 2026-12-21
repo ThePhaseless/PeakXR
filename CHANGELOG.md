@@ -6,6 +6,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ### Fixed
 
+- On Direct3D 12 with `Render.MSAA` 2 or 4, PeakXR no longer asks Unity for foveated rendering. Unity refused it in every pass there and wrote about 1,300 error lines a second to its log, so the picture stays the same. For fixed foveation on Direct3D 12, set `Render.MSAA` to 1; the `[render.fixes] foveation` log line says which applies. (#6)
 - On Direct3D 12 and 11, the perf line in the log names the GPU when the GPU misses the headset's frame budget. It used to blame the main thread on Direct3D 12 and judge nothing on Direct3D 11. (#6)
 - Your character is your height from the moment you start. Until it had stood still on flat ground, PeakXR sized the world for a taller character, so you stood about 20 cm too low. (#426)
 - The backpack spots over your shoulders now follow your own head, not your character. When your character walked ahead of you, their markers no longer show in front of your face, and an item let go near your mouth no longer goes into your pack. (#442)

@@ -42,12 +42,16 @@ public struct FoveationFacts
 
     /// <summary>XR_META_foveation_eye_tracked is enabled.</summary>
     public bool GazeExtension;
+
+    /// <summary>Eye-buffer MSAA samples; 0 or 1 means none.</summary>
+    public int Msaa;
 }
 
 /// <summary>
 /// Whether foveated rendering is wanted at VR start, which mode it runs in and why. Direct3D11 cannot foveate,
-/// Direct3D12 gives fixed foveation, and only Vulkan with XR_META_foveation_eye_tracked follows the gaze. The reason
-/// goes to the log, because the effect itself is only visible in a headset.
+/// Direct3D12 gives fixed foveation, and only Vulkan with XR_META_foveation_eye_tracked follows the gaze. On Direct3D12
+/// with MSAA above 1, Unity refuses foveation in every pass (MSAA samples times the 16-sample shading rate exceed 16),
+/// so it counts as unsupported there. The reason goes to the log, because the effect itself is only visible in a headset.
 /// </summary>
 public static class FoveationPolicy
 {
@@ -59,6 +63,10 @@ public static class FoveationPolicy
 
     /// <summary>Whether Unity can foveate on this graphics API.</summary>
     public static bool ApiCanFoveate(string api) => api is "Direct3D12" or "Vulkan";
+
+    /// <summary>Whether this MSAA count makes Unity refuse foveation on this graphics API.</summary>
+    // shortcut: assumes the GPU's largest shading rate is 4x4 (16 samples, as on the RTX 4080 log); read ShadingRateInfo if a GPU with smaller rates shows up
+    public static bool MsaaBlocks(string api, int msaa) => api == "Direct3D12" && msaa > 1;
 
     /// <summary>The mode foveation runs in, and why, for the log.</summary>
     public static FoveationMode Decide(in FoveationFacts f, out string why)
@@ -84,11 +92,17 @@ public static class FoveationPolicy
             why = "the GPU reports no foveation support (needs an RTX 20 / RX 6000 or newer)";
             return FoveationMode.Unsupported;
         }
+        if (MsaaBlocks(f.Api, f.Msaa))
+        {
+            why =
+                $"Direct3D12 cannot foveate with Render.MSAA {f.Msaa}: Unity caps MSAA samples times its 16-sample (4x4) shading rate at 16 and would turn foveation off in every pass; set Render.MSAA to 1 for fixed foveation";
+            return FoveationMode.Unsupported;
+        }
         var vulkan = f.Api == "Vulkan";
         if (vulkan && !f.FbFoveation)
         {
             why =
-                "Vulkan without XR_FB_foveation leaves Unity's compute path, which UUM-96799 saw inverted (blurry centre); use Direct3D12 for fixed foveation";
+                "Vulkan without XR_FB_foveation leaves Unity's compute path, which UUM-96799 saw inverted (blurry centre); use Direct3D12 with Render.MSAA 1 for fixed foveation";
             return FoveationMode.Unsupported;
         }
         if (f.EyeTracked && vulkan && f.GazeExtension)
