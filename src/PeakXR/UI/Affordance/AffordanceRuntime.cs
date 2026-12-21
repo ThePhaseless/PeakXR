@@ -895,6 +895,14 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 DenyTint.Apply(owner.Alpha);
         }
         float denyAlpha = denied.Alpha;
+        // A refusal or notice whose text is still to come or still up keeps the label. Its alpha is 0 in the frame it is
+        // shown, so alpha alone let a steady hover (a refused aim) or the second-grip ring take the label there: the
+        // reason was never read and its first-time label was used up (#447).
+        bool refusal =
+            labelOwner < 0
+            && textOn
+            && HasText(denied.Reason, denied.Text)
+            && !DenyFade.Over(now - denied.At, denied.HeldUntil - denied.At);
 
         for (int i = 0; i < 2; i++)
         {
@@ -913,7 +921,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                     ? labelOwner != i
                         && OwnerAlpha(now) > 0f
                         && (labelOwner < 2 || !AffordanceFeature.ActionHintText.Value)
-                    : denyAlpha > 0f;
+                    : refusal || denyAlpha > 0f;
             // A mark whose text is the message takes the label at once on every frame it is written, whatever owns it
             // (the triggers are taken while it shows). Once it stops it only fades: the notice that follows it keeps
             // the label, which a fading hover would otherwise take back on the frame the notice is shown.
@@ -922,15 +930,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
         }
         // One label, and a second-grip ring is last in line for it (#447): it takes the label only when none is on show,
-        // and never from a refusal or notice whose text is still to come or still up. A refusal's alpha is 0 in the frame
-        // it is shown, which hides the label for that frame; without the guard the ring took it back on the next one, the
-        // reason was never read and its first-time label was used up.
+        // and never from a refusal.
         bool none = labelRoot == null || !labelRoot.activeSelf;
-        bool refusal =
-            labelOwner < 0
-            && textOn
-            && HasText(denied.Reason, denied.Text)
-            && !DenyFade.Over(now - denied.At, denied.HeldUntil - denied.At);
         for (int i = 0; i < 2; i++)
         {
             var g = grips[i];
