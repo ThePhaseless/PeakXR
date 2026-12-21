@@ -97,6 +97,10 @@ internal sealed partial class SelfTestRunner
             {
                 yield return Wait(0.6f);
                 Judge(label);
+                // The joined hand on the Apple is what #452 is about; the end shots only see it put back.
+                yield return Witness(
+                    $"{(primaryLeft ? "L" : "R")}-primary-{(onGrip ? "on-grip" : "out")}-joined"
+                );
             }
             if (onGrip && joined && held != null)
             {
