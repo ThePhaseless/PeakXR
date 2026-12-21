@@ -188,6 +188,7 @@ public static class SelfTestIds
         "vr.133b-glow-prompt-off",
         "vr.123-ping-dotted",
         "vr.124-button-ping-preview",
+        "vr.124b-rest-touch-hint",
         "vr.461-point-squeeze-no-ping",
         "vr.462-empty-drop-cue",
         "vr.463-throw-pack",

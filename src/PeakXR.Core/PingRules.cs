@@ -84,8 +84,9 @@ public static class PingRules
 }
 
 /// <summary>
-/// When the layout's ping button shows the aim preview: while the thumb rests on it or presses it, until the press
-/// becomes the long press (the emote wheel on the same button), which hides it until the thumb lets go.
+/// When the layout's ping button shows the aim preview: while the thumb rests on it, as <see cref="RestTouch"/> allows,
+/// or presses it, until the press becomes the long press (the emote wheel on the same button), which hides it until the
+/// thumb lets go.
 /// </summary>
 public sealed class PingButtonPreview
 {

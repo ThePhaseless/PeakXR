@@ -4,6 +4,7 @@ using PeakXR.Rig;
 using PeakXR.UI.Common;
 using PeakXR.UI.Spatial;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -14,8 +15,10 @@ namespace PeakXR.UI.Wheels;
 /// press of the button that also pings, and nothing hinted at the hold. Resting the thumb on that button (Y by default,
 /// the binding table's Emote row) now shows the game's own first emote picture (<c>EmoteWheel.data</c>,
 /// A/EmoteWheel.cs:10, <c>EmoteWheelData.emoteSprite</c>) just above the controller, beside the ping preview the same
-/// touch brings up; holding the button fills a ring around it (the recenter hold's <see cref="HoldCue"/>) until the
-/// wheel opens. Hidden while the game would refuse the wheel (climbing, dead, another wheel or a window up).
+/// touch brings up, for <see cref="RestTouch.Seconds"/> (never on a Steam Frame, whose D-pad reads touched under a
+/// resting thumb, #438); pressing it always shows it, and holding fills a ring around it (the recenter hold's
+/// <see cref="HoldCue"/>) until the wheel opens. Hidden while the game would refuse the wheel (climbing, dead, another
+/// wheel or a window up).
 /// </summary>
 internal sealed class EmoteHint
 {
@@ -30,6 +33,7 @@ internal sealed class EmoteHint
     private static readonly float LongPressSeconds = new ActionMapper().LongPressSeconds;
 
     private readonly HoldCue ring = new();
+    private readonly RestTouch restTouch = new();
     private readonly Transform parent;
     private GameObject icon;
     private Image image;
@@ -42,27 +46,17 @@ internal sealed class EmoteHint
     {
         var c = Character.localCharacter;
         bool touched = false,
-            held = false,
-            left = false;
+            held = false;
+        // The thumb is read before the gates below, so a wheel, window or climb in between never re-arms
+        // RestTouch (#438).
         if (
-            c != null
-            && c.data != null
-            && !wheelOpen
-            && rig.Head != null
-            && ControllerLabels.ForAction(
+            ControllerLabels.ForAction(
                 VRAction.Emote,
                 VRInput.LeftHanded,
                 LocalHold.ItemInLeftHand,
-                out left,
+                out bool left,
                 out var control
             )
-            && EmoteGestures.WheelRefusal(
-                c.data.dead,
-                c.refs.stats.won,
-                c.data.isClimbing,
-                gui.backpackWheel != null && gui.backpackWheel.gameObject.activeSelf,
-                gui.windowBlockingInput
-            ) == DenyReason.None
         )
         {
             ref var s = ref VRInput.Hand(left);
@@ -76,6 +70,25 @@ internal sealed class EmoteHint
                 };
             }
         }
+        touched = restTouch.Update(
+            touched,
+            ControllerProfiles.IsSteamFrame(XRInputSampler.ControllerName(left)),
+            dt
+        );
+        if (
+            c == null
+            || c.data == null
+            || wheelOpen
+            || rig.Head == null
+            || EmoteGestures.WheelRefusal(
+                c.data.dead,
+                c.refs.stats.won,
+                c.data.isClimbing,
+                gui.backpackWheel != null && gui.backpackWheel.gameObject.activeSelf,
+                gui.windowBlockingInput
+            ) != DenyReason.None
+        )
+            touched = held = false;
         heldFor = held ? heldFor + dt : 0f;
         var hand = held || touched ? rig.Hand(left) : null;
         ring.Show(held ? hand : null, rig.Head, heldFor, heldFor / LongPressSeconds);
@@ -102,9 +115,13 @@ internal sealed class EmoteHint
             image.color = new Color(1f, 1f, 1f, alpha);
     }
 
+    /// <summary>Self-test: the picture shows above the controller (#438).</summary>
+    internal bool Shown => icon != null && icon.activeSelf;
+
     public void Hide()
     {
         heldFor = 0f;
+        restTouch.Update(touched: false, pressOnly: false, 0f); // the thumb is not read while hidden
         ring.Show(null, null, 0f, 0f);
         if (icon != null)
             icon.SetActive(false);
