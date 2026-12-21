@@ -94,7 +94,9 @@ internal sealed partial class SelfTestRunner
             return;
         // Flat play has no eye: the front witness films instead.
         string view = filmView == "eye" && !VRSession.Active ? "front" : filmView;
-        var dir = Path.Combine(shotDir, $"film-{id}-{view}");
+        // Named as the shots are: a step id's dots and any character a path may refuse become '_'.
+        string folder = $"film-{SelfTestReport.SafeName(id)}-{view}";
+        var dir = Path.Combine(shotDir, folder);
         try
         {
             if (Directory.Exists(dir))
@@ -120,7 +122,7 @@ internal sealed partial class SelfTestRunner
         else
             StartCoroutine(FilmWitness(id));
         Plugin.Log.LogInfo(
-            $"[selftest] film {id}: filming the {view} view{(view != filmView ? " (no eye in flat play)" : "")} into film-{id}-{view}/"
+            $"[selftest] film {id}: filming the {view} view{(view != filmView ? " (no eye in flat play)" : "")} into {folder}/"
         );
     }
 

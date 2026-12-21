@@ -1134,7 +1134,7 @@ Split the list between agents by step, never by view, so one reader sees a step'
 
 ### Step films
 
-A bug that plays out over time, such as an emote that loops (#440), needs a video on its issue, and the rig has no screen to record. `-peakxr-film` takes a comma-separated list of step ids, written as for `-peakxr-selftest-only` (`*` ends a prefix). While a listed step runs, the single-player script saves frames to `film-<step>-<view>/00001.jpg`, `00002.jpg` and so on, next to the shots:
+A bug that plays out over time, such as an emote that loops (#440), needs a video on its issue, and the rig has no screen to record. `-peakxr-film` takes a comma-separated list of step ids, written as for `-peakxr-selftest-only` (`*` ends a prefix). While a listed step runs, the single-player script saves frames to `film-<step>-<view>/00001.jpg`, `00002.jpg` and so on, next to the shots, with the step id written as in the shots' names (`film-vr_447b-wave-loop-haptics-front`):
 
 ```
 -force-vulkan -peakxr-selftest -peakxr-selftest-only vr.447b-wave-loop-haptics -peakxr-film vr.447b-wave-loop-haptics
@@ -1144,7 +1144,7 @@ A bug that plays out over time, such as an emote that loops (#440), needs a vide
 
 Each written frame gets a line in the folder's `index.jsonl`: `n` (the file's number), `file`, `t` (realtime at capture), `frame`, `step`, `view` and `cam` for the witness views. A failed capture gets `file: null` and an `error`. Frames stay out of `shots.jsonl` and its counts. A run deletes the `film-*` folders of the run before it. Filming costs frame time, so take the step's verdict from a run without it, the same rule as for `-peakxr-selftest-elbow-shots`.
 
-`tools/film.sh RUN...` turns every film under a rig run folder (`RUN/shots/film-*`) or a `PeakXR-selftest` folder into `film-<step>-<view>.mp4` beside its frames. It writes H.264 in yuv420p with `+faststart`, at 30 fps and at most 960 px wide. Each frame lasts until the next frame's `t`, so the video runs in real time even when the rig dropped frames. The step id and the elapsed time are burnt into the top left corner; `--plain` leaves them out. Bitrate is capped so the file stays under GitHub's 10 MB attachment limit. A file that comes out larger is encoded again smaller, up to three tries. The script prints each video's path, length and size. A 90 s witness film comes to about 3-4 MB, and 90 s of pure noise to 9 MB. The frames themselves take 70-200 MB. Witness pictures can show Steam names on nameplates, so check a video before attaching it to a public issue.
+`tools/film.sh RUN...` turns every film under a rig run folder (`RUN/shots/film-*`) or a `PeakXR-selftest` folder into `film-<step>-<view>.mp4` beside its frames. It writes H.264 in yuv420p with `+faststart`, at 30 fps and at most 960 px wide. Each frame lasts until the next frame's `t`, so the video runs in real time even when the rig dropped frames. The step id and the elapsed time are burnt into the top left corner; `--plain` leaves them out. Bitrate is capped so the file stays under GitHub's 10 MB attachment limit. A file that comes out larger is encoded again smaller, up to three tries. The script prints each video's path, length and size, and exits 1 when one is still over the limit. Expect 3-9 MB for 90 s: a real witness picture panned for 90 s came to 3.4 MB, and 90 s of pure noise to 9 MB. The frames themselves take 70-200 MB. Witness pictures can show Steam names on nameplates, so check a video before attaching it to a public issue.
 
 ### Settings sweep and coverage
 

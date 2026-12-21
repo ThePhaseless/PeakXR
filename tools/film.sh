@@ -6,6 +6,8 @@
 # lasts until the next one's capture time from index.jsonl, so the video keeps real time when the rig dropped frames.
 # The step id and the elapsed time are burnt in at the top left; --plain leaves them out.
 set -euo pipefail
+# Dots in awk's numbers and numfmt's sizes, whatever the machine's locale.
+export LC_ALL=C
 
 LIMIT=$((10 * 1000 * 1000))
 # Bitrate budget: 90 % of the limit over the film's length, so one pass lands under it.
@@ -61,11 +63,11 @@ encode() { # DIR OUT
     done
     local size
     size=$(stat -c %s "$out")
-    ((size < LIMIT)) || echo "film: $out is still $size bytes" >&2
+    ((size < LIMIT)) || { echo "film: $out is still $size bytes after three tries" >&2; status=1; }
     printf '%s\t%s s\t%s\n' "$out" "$seconds" "$(numfmt --to=iec --suffix=B "$size")"
 }
 
-found=0
+found=0 status=0
 for run in "$@"; do
     [[ -d $run ]] || die "$run is not a folder"
     for dir in "$run"/shots/film-*/ "$run"/film-*/; do
@@ -76,3 +78,4 @@ for run in "$@"; do
     done
 done
 ((found > 0)) || die "no film-*/ folder with an index.jsonl under $*"
+exit "$status"
