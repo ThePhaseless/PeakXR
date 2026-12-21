@@ -87,6 +87,12 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.14b-two-hand-between", 45f, TwoHandBetweenStep());
         // Two hands, two closes each and a pass, each with its waits (#452).
         yield return HandStep("vr.14e-second-hand-surface", 60f, SecondHandSurfaceStep());
+        // vr.14e's on-grip join over every item that takes a second hand, in each hand (#452).
+        yield return HandStep(
+            "vr.14f-second-hand-sweep",
+            60f + SecondSweepPerItem * SandboxActions.Items.Count,
+            SecondHandSweepStep()
+        );
         yield return HandStep("vr.633-hand-lag", 60f, HandLagStep());
         // Restoring: it turns UI.ActionHints and UI.ActionHintText on, which go back after it.
         // 100 s of checks with the two spool passes; the shot holds that run when it is chosen by name add about 50 s.

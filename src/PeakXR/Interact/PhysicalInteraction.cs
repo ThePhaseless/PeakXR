@@ -2447,7 +2447,7 @@ internal static class PhysicalInteraction
     /// pre-empt (extensions are never asked once the press is SecondHand). Only while the runner can claim it
     /// (ParasolRunner.ClaimPress: grounded, not climbing): mid-glide the hand joins.
     /// </summary>
-    private static bool BothHandsInGame(Character c, Item item) =>
+    internal static bool BothHandsInGame(Character c, Item item) =>
         !item.rightHandOnly
         && !(
             Physical.ItemGestures.Parasol != null
