@@ -6,6 +6,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
+using Photon.Pun;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -133,6 +134,35 @@ internal static class RenderPatches
             try
             {
                 SmokeNearFade.RequestScan();
+            }
+            catch (Exception e)
+            {
+                PatchGuard.Fail<RenderFixesFeature>(e);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Flames and spores that spawn get the head centre at once (<see cref="SharedEyeEffects"/>): a 2 s burst would be
+    /// over before a scan finds it. PhotonView.Awake (PUN's PhotonUnityNetworking.dll, protected internal, not kept in
+    /// decomp/) is on every item, placed object and character and runs before their first frame. RemoveAfterSeconds.Start
+    /// (RemoveAfterSeconds.cs:14) is on every short burst and can run one frame after it spawned.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class EffectSpawns
+    {
+        private static MethodBase[] TargetMethods() =>
+            new MethodBase[]
+            {
+                GameMember.Method(typeof(PhotonView), "Awake"),
+                GameMember.Method(typeof(RemoveAfterSeconds), "Start"),
+            };
+
+        private static void Postfix(MonoBehaviour __instance)
+        {
+            try
+            {
+                SharedEyeEffects.Track(__instance);
             }
             catch (Exception e)
             {

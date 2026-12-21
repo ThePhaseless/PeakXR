@@ -237,6 +237,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // Past their own wait for the title's buttons (TitleButtonsSeconds), twice when they answer the popup first.
         yield return VRStep("vr.02-title-stage", 60f, TitleStageCheck());
         yield return VRStep("vr.02c-title-drawn", 65f, TitleDrawnCheck());
+        yield return EyeStep("vr.02d-title-paper", 90f, TitlePaperCheck());
         yield return VRStep("vr.134-title-credits", 45f, TitleCreditsCheck());
         yield return VRStep("vr.137-beam-on-panel", 45f, BeamOnPanelCheck());
         // vr.138's poke-wait clause sets EnteringRoom; a timed-out step skips its finally.
@@ -359,6 +360,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 yield return EyeStep("vr.481-eye-mono-diff", 65f, EyeMonoDiffStep());
                 yield return EyeStep("vr.482-eye-effects", 140f, EyeEffectsStep());
                 yield return VRStep("vr.483-eye-state", 30f, EyeStateStep());
+                yield return EyeStep("vr.485-eye-noise", 90f, EyeNoiseStep());
+                yield return EyeStep("vr.486-ball-stripes", 60f, BallStripesStep());
+                yield return EyeStep("vr.487-even-paper", 60f, EvenPaperStep());
                 yield return EyeStep("vr.611-post-effects-off", 80f, PostFxOffStep());
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());

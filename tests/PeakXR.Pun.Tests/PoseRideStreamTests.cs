@@ -158,6 +158,10 @@ public class PoseRideStreamTests
         Assert.NotNull(
             typeof(PhotonView).GetMethod("DeserializeView", PublicInstance, null, args, null)
         );
+        // RenderPatches.EffectSpawns.
+        Assert.NotNull(
+            typeof(PhotonView).GetMethod("Awake", BindingFlags.NonPublic | BindingFlags.Instance)
+        );
         Assert.Equal(typeof(int), CurrentItemField?.FieldType);
         Assert.NotNull(SetWriteStream);
     }

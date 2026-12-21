@@ -28,6 +28,9 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Waving no longer plays the wave emote again and again, with a buzz in the controller each time, for as long as you keep waving. One wave plays it once. A raised hand held still no longer waves when you turn your head or walk. (#440)
 - Reaching out to help a friend up is easier. Hold an open hand out toward them, from your shoulder or where you see them; it no longer takes a full stretch. The reach keeps pulling while your grip stays closed. If you grip and the hand was not out far enough or not on them, your hand says "Reach toward them" and a ring shows where. `Social.ReachOutStretch` is now 0.6 (a saved 0.75 moves to 0.6 once). (#451)
 - Your character walks back under you when you stand more than 15 cm away from them. After a step that left them a little short, moving on by less than 15 cm used to leave them up to 30 cm away until you walked with the stick, while the step warning kept ticking for a step that never came. (#425)
+- Campfires, torches, lanterns and other flames, and the Roots' spores, now look the same in both eyes. The game shapes them by where each eye is, so each eye saw a different flame. In VR they are shaped from the point between your eyes. (#5)
+- The Warpsketball's stripes are one light colour in VR. The game paints a rainbow on them by screen position, so each eye saw other colours and they ran as you turned your head. `Render.SharedEyeEffects` switches this and the flames. (#5)
+- The paper and wood look of menus and HUD panels no longer slides over them as you turn your head, and both eyes see the same. Panels keep the average tint and lose the fine grain and the darker patches; `UI.EvenPaper` switches it. (#5, #435)
 
 ### Removed
 

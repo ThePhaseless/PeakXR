@@ -32,6 +32,7 @@ public sealed class UIWorldFeature : Feature
         // Off, the plates must drop the last measured opacity and return to the fixed one.
         Settings.MenuBackplateAdaptive.SettingChanged += (_, _) =>
             WorldCanvases.OnBackplateChanged();
+        Settings.EvenPaper.SettingChanged += (_, _) => EvenPaper.Refresh();
         HudSplit.Resolve();
 
         Patch(typeof(CanvasScalerEnablePatch));

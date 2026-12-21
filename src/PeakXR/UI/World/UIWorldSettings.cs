@@ -98,6 +98,9 @@ internal sealed class UIWorldSettings
         MenuBackplate,
         MenuBackplateAdaptive;
     public ConfigEntry<float> MenuBackplateOpacity;
+
+    /// <summary><c>UI.EvenPaper</c>: the game's paper and wood as one even tint (<see cref="World.EvenPaper"/>).</summary>
+    public ConfigEntry<bool> EvenPaper;
     public ConfigEntry<StatusOverlayMode> StatusOverlays;
     public ConfigEntry<HudMode> Hud;
     public ConfigEntry<float> HudDistance,
@@ -198,6 +201,12 @@ internal sealed class UIWorldSettings
                     0.5f,
                     1f
                 )
+            ),
+            EvenPaper = cfg.Bind(
+                ui,
+                "EvenPaper",
+                true,
+                "Gives menu and HUD panels one even paper tint so it stays put as you turn; turn off only to compare."
             ),
             FadeSeconds = cfg.Bind(
                 ui,

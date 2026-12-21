@@ -936,6 +936,8 @@ public static class SettingCatalog
             "Render|SkipIdlePasses",
             "Render|HiddenAreaMask",
             "Render|EyeLockedOverlays",
+            "Render|SharedEyeEffects",
+            "UI|EvenPaper",
             "XR|DepthSubmission",
             "XR|StartTimeoutSeconds",
             "XR|FallbackToOpenVR",

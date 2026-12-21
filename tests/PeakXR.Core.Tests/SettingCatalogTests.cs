@@ -256,6 +256,8 @@ public class SettingCatalogTests
     [Theory]
     [InlineData("Render", "LeanPrepass")]
     [InlineData("Render", "HiddenAreaMask")]
+    [InlineData("Render", "SharedEyeEffects")]
+    [InlineData("UI", "EvenPaper")]
     [InlineData("XR", "FallbackToOpenVR")]
     [InlineData("Debug", "PingProbe")]
     [InlineData("Avatar", "NeckDrop")]

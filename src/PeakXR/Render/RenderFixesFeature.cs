@@ -32,6 +32,8 @@ public enum VRAntialiasing
 /// The <c>CameraQuad</c> status overlays, sized from the mono frustum, are placed head-locked by ui.world and moved ahead
 /// of each eye by <see cref="EyeMatrixFeature"/> (<c>Render.EyeLockedOverlays</c>). Big sheets of hazard smoke fade near
 /// the eyes, with a haze in their place (<see cref="SmokeNearFade"/>, <c>Render.NearSmokeFade</c>).
+/// Flames, spores and the Warpsketball's stripes, which the game shapes per eye or screen pixel, are drawn the same in
+/// both eyes (<see cref="SharedEyeEffects"/>, <c>Render.SharedEyeEffects</c>).
 /// Foveated rendering is on by default (<c>Render.Foveation</c> 0.5) where the graphics API and runtime allow it: see
 /// <see cref="FoveationDriver"/>. While foveation is on and can run here, MSAA is held at 1 at runtime
 /// (<see cref="EffectiveMsaa"/>): Unity refuses foveation on Direct3D12 with MSAA above 1, and the saved
@@ -308,6 +310,7 @@ public sealed class RenderFixesFeature : Feature
         ConfigMigration.FromOldDefault(LeanPrepass.Setting, LeanPrepass.Mode.Off);
         IdlePasses.Bind(section);
         HiddenAreaMask.Bind(section);
+        SharedEyeEffects.Bind(section);
         EyeLockedOverlays = Plugin.Settings.Bind(
             section,
             "EyeLockedOverlays",
@@ -392,10 +395,12 @@ public sealed class RenderFixesFeature : Feature
         }
         Patch(typeof(RenderPatches.ScoutmasterGrain));
         Patch(typeof(RenderPatches.HazardSmokeStarts));
+        Patch(typeof(RenderPatches.EffectSpawns));
         var go = new GameObject("PeakXR.RenderFixes") { hideFlags = HideFlags.HideAndDontSave };
         Object.DontDestroyOnLoad(go);
         go.AddComponent<RenderDriver>();
         go.AddComponent<SmokeNearFade>();
+        go.AddComponent<SharedEyeEffects>();
         go.AddComponent<FoveationDriver>();
     }
 

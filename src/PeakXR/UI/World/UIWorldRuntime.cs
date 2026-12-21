@@ -64,6 +64,9 @@ internal sealed class UIWorldRuntime : MonoBehaviour
         WorldCanvases.OnSceneLoaded();
         WorldCanvases.Scan(includeInactive: true);
         StatusOverlays.ForgetDead();
+        // A scene brings materials that were not loaded, or were unloaded, with their shipped values.
+        if (Ready)
+            EvenPaper.Refresh();
     }
 
     private void LateUpdate()
@@ -103,6 +106,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
                 if (!VRSession.Active)
                     Settings.VRTab.RelayIfShown();
             }
+            EvenPaper.Refresh();
         }
         if (!Ready)
             return;
