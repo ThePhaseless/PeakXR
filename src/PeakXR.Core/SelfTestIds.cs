@@ -392,6 +392,7 @@ public static class SelfTestIds
         "vr.273-look-down-step-back",
         "vr.300-snap-turn-step",
         "vr.301-room-step",
+        "vr.301b-rest-move-on",
         "vr.302-glance-still",
         "vr.303-belt-look-down",
         "vr.304-push-moves-view",

@@ -24,6 +24,8 @@ internal static class StanceJudges
     {
         // Nothing in the body redesign changes how far the head bone turns on the neck.
         "vr.302-head-bone",
+        // #425: a walk that rested short of the view walks again once the head moves on from the rest.
+        "vr.301b-push",
         // #169 M2: climb forces mark nothing, steady forces walk on the own share, outside forces are never walked
         // back.
         "vr.54-topout",
@@ -222,6 +224,7 @@ internal static class StanceJudges
         "vr.273-look-down-step-back",
         "vr.300-snap-turn-step",
         "vr.301-room-step",
+        "vr.301b-rest-move-on",
         "vr.302-glance-still",
         "vr.303-belt-look-down",
         "vr.304-push-moves-view",
@@ -257,6 +260,7 @@ internal static class StanceJudges
             "vr.273-look-down-step-back",
             "vr.300-snap-turn-step",
             "vr.301-room-step",
+            "vr.301b-rest-move-on",
             "vr.308-recenter-turned",
             "vr.309-stick-snap",
             "vr.312-glance-from-rest",
