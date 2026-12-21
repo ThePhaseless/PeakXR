@@ -17,9 +17,10 @@ namespace PeakXR.UI.Menu;
 /// holds a <see cref="Selectable"/> and is hand-sized (<see cref="TitleLayout.IsHandSized"/>) slides along its sight
 /// line to arm's reach and turns to face the eye: the signpost and the studio logos come to hand, the logo, timer and
 /// credits stay out in the scene, and big pages (settings) stay a reading panel.</item>
-/// <item>No backdrop on any page: ui.world's BackdropStrip hides the flat-screen backings (registered through
-/// <see cref="PeakXR.UI.World.CanvasRules.AddCustomMenu"/>) and outlines the text; <see cref="TitleSilhouettes"/> hides the logo's black
-/// reveal copy, which the strip keeps as art.</item>
+/// <item>No flat-screen backdrop on any page: ui.world's BackdropStrip hides the backings (registered through
+/// <see cref="PeakXR.UI.World.CanvasRules.AddCustomMenu"/>) and, with <c>UI.MenuPanels</c> off, outlines the text; the
+/// main page also goes without ui.world's menu plate (<see cref="PeakXR.UI.World.CanvasRules.AddPlatelessPage"/>,
+/// #435); <see cref="TitleSilhouettes"/> hides the logo's black reveal copy, which the strip keeps as art.</item>
 /// <item>On one screen (no group brought to hand) the canvas Animator plays the game's own intro (TitleIn slides
 /// <c>MainPage/Menu</c> up from below the screen edge), cropped to the canvas as a monitor's edge crops it. With groups
 /// at hand it is run to the end of each non-looping state, and the canvas fades in at its final spot instead; pages
