@@ -179,7 +179,7 @@ internal sealed partial class SelfTestRunner
             var hand = VRInput.Hand(left).Position;
             var target = VRRig.Instance.Origin.InverseTransformPoint(host.Center);
             aim = F(
-                $"{ReachOut.AimDegrees(shoulder.N(), hand.N(), target.N()):0} deg off the centre, stretch {ReachOut.Stretch(shoulder.N(), hand.N(), social.ReachOutArm):0.00} of {social.ReachOutArm:0.00} m"
+                $"{ReachOut.AimDegrees(shoulder.N(), VRInput.HeadPosition.N(), hand.N(), target.N()):0} deg off the centre, stretch {ReachOut.Stretch(shoulder.N(), hand.N(), social.ReachOutArm):0.00} of {social.ReachOutArm:0.00} m"
             );
         }
         return $"busy {busy} (probe {probe}), why {social.ReachOutWhy(left)}, picked {social.ReachOutFriend(left) != null}, {aim}";
@@ -279,7 +279,15 @@ internal sealed partial class SelfTestRunner
         // stopped there, at any stretch, must not be the thumbs-up every peer sees (#146; mp-check fails on any).
         try
         {
-            yield return ReachOutHold(false, () => host.Center, 0.5f, 0.5f, 0f, true);
+            // Short of the stretch gate by its hold margin (0.5 of the arm at the default), whatever the setting.
+            yield return ReachOutHold(
+                false,
+                () => host.Center,
+                SocialConfig.Instance.ReachOutStretch - ReachOut.StretchExit,
+                0.5f,
+                0f,
+                true
+            );
             if (!stepOk)
                 yield break;
             yield return GripTo(false, 1f, 0.1f);
@@ -626,11 +634,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.425-reach-out-grace-fist (#79): the armed arm drops to 0.55 stretch, below the pick's exit, and the grip
-    /// closes inside the 0.25 s grace (<see cref="ReachOut.Grace"/>) while no ring shows. The user sees nothing, so the
-    /// press must not reach. <c>ReachOutGrip.ClaimPress</c> claimed on <c>ArmedFriend &gt;= 0</c> alone and caught B;
-    /// it now needs <see cref="ReachOutTracker.ArmedNow"/>, the ring's own test. The grip opens again whatever the verdict,
-    /// so the checkpoint and vr.424 after it start from a released reach.
+    /// vr.425-reach-out-grace-fist (#79): the armed arm drops 0.10 under the pick's exit (0.40 stretch at the
+    /// default), and the grip closes inside the 0.25 s grace (<see cref="ReachOut.Grace"/>) while no ring shows. The
+    /// user sees nothing, so the press must not reach. <c>ReachOutGrip.ClaimPress</c> claimed on
+    /// <c>ArmedFriend &gt;= 0</c> alone and caught B; it now needs <see cref="ReachOutTracker.ArmedNow"/>, the ring's
+    /// own test. The grip opens again whatever the verdict, so the checkpoint and vr.424 after it start from a
+    /// released reach.
     /// </summary>
     IEnumerator MpReachOutGraceFist()
     {
@@ -655,9 +664,13 @@ internal sealed partial class SelfTestRunner
         try
         {
             yield return ReachOutArmed(false, () => host.Center);
-            // Below enter - StretchExit (0.75 - 0.10, ReachOut.cs:21, SocialConfig.cs:37): the pick is lost, the grace
-            // starts, the hand still on the arm line.
-            ReachOutPose(false, host.Center, 0.55f);
+            // 0.10 below enter - StretchExit (Social.ReachOutStretch less ReachOut.StretchExit): the pick is lost, the
+            // grace starts, the hand still on the arm line.
+            ReachOutPose(
+                false,
+                host.Center,
+                SocialConfig.Instance.ReachOutStretch - ReachOut.StretchExit - 0.1f
+            );
             float t0 = Now;
             yield return null;
             // Read on the last open-grip frame: HandBusy turns true once the press acts (PhysicalInteraction.cs:3180).
