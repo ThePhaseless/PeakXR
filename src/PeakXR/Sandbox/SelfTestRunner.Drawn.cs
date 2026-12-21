@@ -35,7 +35,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.02c: the title menu with its buttons is in both eyes' pixels; offline, the connection popup is too,
     /// before it is answered (<see cref="AnswerConnectPopup"/>, by vr.02 in a full run). The main page must show no menu
-    /// plate (#435) and is proved by its button group's own patch of each eye; any other page by the whole panel.</summary>
+    /// plate (#435) and is proved by its button group's own patch of each eye, and its signpost labels, version text and
+    /// logos must read there (<see cref="TitleContrast"/>); any other page is proved by the whole panel.</summary>
     IEnumerator TitleDrawnCheck()
     {
         if (SelfTestFeature.Hold)
@@ -100,12 +101,160 @@ internal sealed partial class SelfTestRunner
         try
         {
             yield return DrawnOrRecordOnly(group, "vr-02c-title");
+            if (stepOk && stage != null && stage.Active)
+                yield return TitleContrast(page.transform, stage.Eye);
         }
         finally
         {
             if (cropped && crop != null)
                 crop.enabled = true;
         }
+    }
+
+    /// <summary>
+    /// vr.02c (#435): in each eye's own pixels every signpost label, the version text and the two studio logos must read
+    /// at least <see cref="WidgetPixels.MinReadable"/> against what they cover, and the PEAK logo against what stands
+    /// round it. One read has the page as the player sees it, the other the parts hidden and the logo black. Leaves both
+    /// eyes as <c>vr-02c-contrast-*</c>.
+    /// </summary>
+    IEnumerator TitleContrast(Transform page, Vector3 stageEye)
+    {
+        var parts =
+            new List<(string Name, List<UnityEngine.UI.Graphic> Shown, List<Vector3> Points)>();
+        var missing = new List<string>();
+        void Add(string name, Component part)
+        {
+            var shown = new List<UnityEngine.UI.Graphic>();
+            var points = new List<Vector3>();
+            if (part != null)
+                DrawnGraphics((RectTransform)part.transform, shown, points);
+            if (points.Count == 0)
+                missing.Add(name);
+            else
+                parts.Add((name, shown, points));
+        }
+        var labels = LabelledTitleButtons(stageEye, TitleReachSetting + 0.25f);
+        if (labels.Count == 0)
+            missing.Add("signpost labels");
+        foreach (var label in labels)
+            Add($"'{label.GetParsedText()}'", label);
+        Add("version text", page.GetComponentInChildren<VersionString>());
+        var studios = page.Find("BottomRight");
+        var images =
+            studios != null
+                ? studios.GetComponentsInChildren<UnityEngine.UI.Image>()
+                : Array.Empty<UnityEngine.UI.Image>();
+        if (images.Length < 2)
+            missing.Add($"studio logos ({images.Length} of 2)");
+        foreach (var image in images)
+            Add(image.sprite != null ? image.sprite.name : image.name, image);
+        var found = page.Find("Logo/Logo");
+        var logo = found != null ? found.GetComponent<UnityEngine.UI.Image>() : null;
+        var logoPoints = new List<Vector3>();
+        if (logo != null)
+            DrawnGraphics(logo.rectTransform, new List<UnityEngine.UI.Graphic>(), logoPoints);
+        if (logoPoints.Count == 0)
+            missing.Add("PEAK logo");
+        if (missing.Count > 0)
+        {
+            Fail($"not shown on the title's main page: {string.Join(", ", missing)}");
+            yield break;
+        }
+        var rig = VRRig.Instance;
+        var display = XRRuntimeInfo.Display;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (cam == null || display == null || display.GetRenderPassCount() == 0)
+        {
+            Fail("no head camera or XR display to read an eye from");
+            yield break;
+        }
+        int passes = display.GetRenderPassCount();
+        var on = new EyeImages(passes);
+        var off = new EyeImages(passes);
+        var tint = logo.canvasRenderer.GetColor();
+        float timeScale = Time.timeScale;
+        // Guard's Unwind only disposes a cut-off step, so the restores must sit in finally.
+        try
+        {
+            Time.timeScale = 0f;
+            yield return null;
+            yield return ReadEyes(cam, display, on);
+            foreach (var part in parts)
+            foreach (var g in part.Shown)
+                if (g != null)
+                    g.canvasRenderer.cull = true;
+            if (logo != null)
+                logo.canvasRenderer.SetColor(Color.black);
+            yield return null;
+            yield return ReadEyes(cam, display, off);
+        }
+        finally
+        {
+            foreach (var part in parts)
+            foreach (var g in part.Shown)
+            {
+                if (g == null)
+                    continue;
+                g.canvasRenderer.cull = false;
+                // A rebuild skipped while culled is still owed.
+                g.SetVerticesDirty();
+            }
+            if (logo != null)
+                logo.canvasRenderer.SetColor(tint);
+            Time.timeScale = timeScale;
+        }
+        if ((on.Problem ?? off.Problem) is { } problem)
+        {
+            Fail("the title's contrast: " + problem);
+            yield break;
+        }
+        SaveEye(on, "vr-02c-contrast-left");
+        if (passes > 1)
+            SaveEye(on, "vr-02c-contrast-right", 1);
+        var fails = new List<string>();
+        for (int eye = 0; eye < passes; eye++)
+        {
+            string label =
+                passes == 1 ? "both eyes"
+                : eye == 0 ? "left eye"
+                : "right eye";
+            var read = new List<string>();
+            var faint = new List<string>();
+            void Judge(string name, List<Vector3> points, Func<PixelBox, float> contrast)
+            {
+                var box = EyeBox(on, eye, points, out float inside);
+                bool seen = box.Area > 0 && inside >= WidgetPixels.MinInside;
+                float ratio = seen ? contrast(box) : 0f;
+                string line = seen ? F($"{name} {ratio:0.00}:1") : $"{name} out of the eye's view";
+                read.Add(line);
+                if (ratio < WidgetPixels.MinReadable)
+                    faint.Add(line);
+            }
+            // No WidgetPixels.Refusal: QUIT covers about 160 px of the rig's eye, under its floor.
+            foreach (var part in parts)
+                Judge(
+                    part.Name,
+                    part.Points,
+                    box => WidgetPixels.InkRatio(on.Pixels[eye], off.Pixels[eye], on.Width, box)
+                );
+            Judge(
+                "PEAK logo against its rim",
+                logoPoints,
+                box =>
+                    WidgetPixels.RimRatio(
+                        on.Pixels[eye],
+                        off.Pixels[eye],
+                        on.Width,
+                        box,
+                        Math.Max(2, box.Width / 100)
+                    )
+            );
+            stepExtras.Add($"contrast in the {label}: {string.Join(", ", read)}");
+            if (faint.Count > 0)
+                fails.Add($"{label}: {string.Join(", ", faint)}");
+        }
+        if (fails.Count > 0)
+            Fail(F($"{string.Join("; ", fails)}, under {WidgetPixels.MinReadable:0.0}:1 (#435)"));
     }
 
     /// <summary>The title's plate core, rim and clipping. The main page (<paramref name="mainPage"/>) must show no

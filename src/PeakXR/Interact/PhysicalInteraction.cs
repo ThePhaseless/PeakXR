@@ -2563,7 +2563,7 @@ internal static class PhysicalInteraction
 
     /// <summary>The hand's gap to <paramref name="item"/> as drawn (<see cref="NearItem"/>'s measure), and the
     /// game-size point it is measured to.</summary>
-    private static float HeldSurfaceGap(Item item, Vector3 pos, out Vector3 point) =>
+    internal static float HeldSurfaceGap(Item item, Vector3 pos, out Vector3 point) =>
         ItemGrabShape.Distance(item, HeldItemScale.FromVisual(item, pos), out point)
         * HeldItemScale.Factor(item);
 

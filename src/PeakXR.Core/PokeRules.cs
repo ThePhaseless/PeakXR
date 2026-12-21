@@ -42,6 +42,20 @@ public static class PokeRules
     public static bool MayPress(float trigger, bool laserPressingSame) =>
         trigger < TriggerHeld && !laserPressingSame;
 
+    /// <summary>The fingertip came in along the panel's normal more than across it: between the last sample at arming
+    /// distance and the press it moved <paramref name="lateral"/> metres sideways and <paramref name="depth"/> metres
+    /// toward the panel. A hand stroking across a page (a swipe) crosses the same depth while moving sideways.</summary>
+    public static bool Straight(float lateral, float depth) => depth > 0f && lateral <= depth;
+
+    /// <summary>Sideways travel (m) along the page after a press that makes it a stroke: fingertips laid on a page and
+    /// slid to turn it, not a press attempt. Well under a page swipe's travel, well over a poke's wobble.</summary>
+    public const float SlideTravel = 0.03f;
+
+    /// <summary>A push that reached the panel has ended as a press attempt: the fingertip is back out at
+    /// <paramref name="armDistance"/> having slid less than <see cref="SlideTravel"/> since the press.</summary>
+    public static bool Withdrew(float slide, float front, float armDistance) =>
+        front >= armDistance && slide < SlideTravel;
+
     /// <summary>
     /// Whether candidate (front, sortingOrder, depth) beats the best so far: nearer the fingertip in depth; within
     /// <see cref="SamePlane"/> of it, the one drawn on top (higher canvas sorting order, then higher Graphic.depth).
