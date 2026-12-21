@@ -7,7 +7,7 @@ namespace PeakXR.Core.Tests;
 /// </summary>
 public class ControllerProfileTests
 {
-    static readonly string[] Index =
+    internal static readonly string[] Index =
     {
         "MenuButton",
         "MenuTouch",
@@ -68,7 +68,7 @@ public class ControllerProfileTests
         "HapticThumb",
     };
 
-    static readonly string[] ViveWand =
+    internal static readonly string[] ViveWand =
     {
         "Grip",
         "GripButton",
@@ -94,7 +94,7 @@ public class ControllerProfileTests
         "Primary2DAxisClick",
     };
 
-    static readonly string[] WindowsMotion =
+    internal static readonly string[] WindowsMotion =
     {
         "Primary2DAxis",
         "Secondary2DAxis",
@@ -109,7 +109,7 @@ public class ControllerProfileTests
     };
 
     // Mirrors the non-pose actions of PeakXR's own SteamFrameControllerProfile.cs (the package ships none).
-    static readonly string[] SteamFrame =
+    internal static readonly string[] SteamFrame =
     {
         "Primary2DAxis",
         "Grip",

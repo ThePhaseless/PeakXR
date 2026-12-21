@@ -195,6 +195,26 @@ public class AffordanceVocabularyTests
         Assert.Equal("Ping on the other hand", DenyText.Hint(DenyReason.NothingHeld));
     }
 
+    [Fact]
+    public void NothingHeld_NamesThePingButtonAndItsSide()
+    {
+        Assert.Equal(
+            "Nothing to drop\n<size=72%><color=#d8f4ee>Ping: left D-PAD UP</color></size>",
+            DenyText.NothingHeld(true, "D-PAD UP")
+        );
+        Assert.Contains(
+            "Ping: right B/X/Y",
+            DenyText.NothingHeld(false, "B/X/Y"),
+            StringComparison.Ordinal
+        );
+        foreach (string device in ButtonSpotTests.Devices)
+        foreach (bool left in new[] { true, false })
+        {
+            var hint = "Ping: right " + ControllerLabels.Glyph(VRControl.Secondary, left, device);
+            Assert.True(hint.Length <= 24, hint);
+        }
+    }
+
     [Theory]
     [InlineData(DenyReason.TooSteep)]
     public void SurfacesAndWeight_Slip(DenyReason reason) =>

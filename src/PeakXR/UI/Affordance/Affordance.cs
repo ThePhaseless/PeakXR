@@ -467,12 +467,19 @@ internal static class Affordance
         DenyAtHand(left, reason, hint, null);
 
     /// <summary>As above, with the refused thing to turn red (see the tint <see cref="Deny"/> overload), for a reason
-    /// that <see cref="CueBudget.Tints"/>.</summary>
-    public static bool DenyAtHand(bool left, DenyReason reason, DenyHint hint, Component tint)
+    /// that <see cref="CueBudget.Tints"/>. A non-null <paramref name="text"/> shows in place of the label, every
+    /// time, as <see cref="DenyWithText"/> does.</summary>
+    public static bool DenyAtHand(
+        bool left,
+        DenyReason reason,
+        DenyHint hint,
+        Component tint,
+        string text = null
+    )
     {
         var rig = VRRig.Instance;
         var hand = rig != null ? rig.Hand(left) : null;
-        return hand != null && DenyCore(left, hand.position, reason, hint, true, tint);
+        return hand != null && DenyCore(left, hand.position, reason, hint, true, tint, text);
     }
 
     /// <summary>

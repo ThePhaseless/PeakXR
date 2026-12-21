@@ -74,7 +74,8 @@ internal sealed class PingConfig
                 "Pointing",
                 new ConfigDescription(
                     "Which hand aims the button ping. Pointing: a hand that points (index out, thumb lifted) aims it, "
-                        + "else the hand with the ping button (B/Y on the off hand). Right or Left: always that hand.",
+                        + "else the hand with the ping button (B/Y on the off hand, the left D-pad on a right-handed Steam Frame). "
+                        + "Right or Left: always that hand.",
                     new AcceptableValueList<string>(Hands)
                 )
             ),
@@ -91,7 +92,8 @@ internal sealed class PingConfig
                 "PingButton",
                 "None",
                 new ConfigDescription(
-                    "An extra ping button besides the off hand's B/Y tap, aimed with the hand chosen in Hand. None by "
+                    "An extra ping button besides the off hand's B/Y tap (the left D-pad on a right-handed Steam Frame), "
+                        + "aimed with the hand chosen in Hand. None by "
                         + "default because the face buttons and stick clicks already drive movement, drop and menus; "
                         + "pick one that no other setting uses.",
                     new AcceptableValueList<string>(Buttons)

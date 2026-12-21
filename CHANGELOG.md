@@ -2,6 +2,12 @@
 
 Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. Releases before 0.4.0 are listed at https://github.com/ThePhaseless/PeakXR/releases.
 
+## Unreleased
+
+### Fixed
+
+- On a Steam Frame, the labels by your buttons name the buttons you have: the left D-pad and the right B, X and Y. When you tap drop with nothing in hand, its label now shows every time and says which hand pings, such as "Ping: left D-PAD UP". With `UI.ActionHintText` on, the VR Guide's ping and emote captions name the button too. Left Touch, Reverb, Cosmos and Focus controllers show X and Y. Vive wands and WMR controllers, which have no such buttons, keep "Ping on the other hand", and their captions name the pad. (#448)
+
 ## 0.4.0
 
 You can play this version with friends who still have 0.3.3. The eye gaze and the matching lean need 0.4.0 on both sides.

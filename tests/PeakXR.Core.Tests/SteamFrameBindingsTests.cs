@@ -135,4 +135,31 @@ public class SteamFrameBindingsTests
             On("SecondaryButton", "L")
         );
     }
+
+    /// <summary>#448: the button names shown for a Frame match the paths the profile binds, so a remap cannot leave
+    /// them stale.</summary>
+    [Fact]
+    public void ButtonNames_MatchTheBoundPaths()
+    {
+        var name = Regex.Match(Source(), """const string DeviceName = "([^"]+)";""");
+        Assert.True(name.Success, "DeviceName constant not found");
+        string device = name.Groups[1].Value;
+        Assert.True(ControllerProfiles.IsSteamFrame(device), device);
+
+        var bindings = Bindings();
+        bool Bound(string usage, string hand, string path) =>
+            bindings.Any(b =>
+                b.Usage == usage && b.Hand == hand && b.Binding.Split(' ')[1] == path
+            );
+
+        Assert.Equal("D-PAD DN", ControllerLabels.Glyph(VRControl.Primary, true, device));
+        Assert.True(Bound("PrimaryButton", "L", "/input/dpad_down/click"));
+        Assert.Equal("D-PAD UP", ControllerLabels.Glyph(VRControl.Secondary, true, device));
+        Assert.True(Bound("SecondaryButton", "L", "/input/dpad_up/click"));
+        Assert.Equal("A", ControllerLabels.Glyph(VRControl.Primary, false, device));
+        Assert.True(Bound("PrimaryButton", "R", "/input/a/click"));
+        Assert.Equal("B/X/Y", ControllerLabels.Glyph(VRControl.Secondary, false, device));
+        foreach (string face in new[] { "b", "x", "y" })
+            Assert.True(Bound("SecondaryButton", "R", $"/input/{face}/click"), face);
+    }
 }

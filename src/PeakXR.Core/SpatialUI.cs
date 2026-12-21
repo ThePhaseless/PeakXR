@@ -446,9 +446,22 @@ public static class ControllerLabels
     public static Vector3 Spot(VRControl control, bool left, ControllerGhostModel model) =>
         model != null && model.TrySpot(control, out var grip) ? grip : Spot(control, left);
 
-    /// <summary>Short button name shown beside a label, as printed on an Index controller.</summary>
-    public static string Glyph(VRControl control) =>
-        control switch
+    /// <summary>Short button name shown beside a label, as printed on the controller in hand (Index names when
+    /// unknown). A Steam Frame's left face buttons are a D-pad and its right Secondary is any of B, X or Y; left
+    /// Touch, Reverb, Cosmos and Focus controllers print X and Y (#448).</summary>
+    public static string Glyph(VRControl control, bool left = false, string deviceName = null)
+    {
+        if (control is VRControl.Primary or VRControl.Secondary)
+        {
+            bool primary = control == VRControl.Primary;
+            if (ControllerProfiles.IsSteamFrame(deviceName))
+                return left ? (primary ? "D-PAD DN" : "D-PAD UP")
+                    : primary ? "A"
+                    : "B/X/Y";
+            if (left && ControllerProfiles.LeftXY(deviceName))
+                return primary ? "X" : "Y";
+        }
+        return control switch
         {
             VRControl.Trigger => "TRIGGER",
             VRControl.Grip => "GRIP",
@@ -459,11 +472,34 @@ public static class ControllerLabels
             VRControl.Menu => "MENU",
             _ => "STICK",
         };
+    }
+
+    /// <summary><see cref="Glyph"/> for a text that tells the player which button to press, or null for a face
+    /// button the connected controller has no printed name for: a Vive wand or WMR clicks its pad for them
+    /// (<see cref="ControllerLayout.EmulateFaceButtons"/>). No usages (no device yet) gives the plain
+    /// <see cref="Glyph"/>, so a caption built before the device wakes never names a pad (#448). Allocates.
+    /// </summary>
+    public static string PrintedGlyph(
+        VRControl control,
+        bool left,
+        string deviceName,
+        System.Collections.Generic.IReadOnlyList<string> usages
+    ) =>
+        control is VRControl.Primary or VRControl.Secondary
+        && usages.Count > 0
+        && ControllerLayout.From(usages).EmulateFaceButtons
+            ? null
+            : Glyph(control, left, deviceName);
 
     /// <summary>The main prompt's button name: a trigger that routes to the mouth or face says so, because the bare
     /// press is refused there and the label must not promise it.</summary>
-    public static string MainGlyph(VRControl control, TriggerUse route) =>
-        control != VRControl.Trigger ? Glyph(control)
+    public static string MainGlyph(
+        VRControl control,
+        TriggerUse route,
+        bool left = false,
+        string deviceName = null
+    ) =>
+        control != VRControl.Trigger ? Glyph(control, left, deviceName)
         : route == TriggerUse.Mouth ? "TO MOUTH"
         : route == TriggerUse.Gesture ? "TO FACE"
         : Glyph(control);

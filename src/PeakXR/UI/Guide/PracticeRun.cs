@@ -7,6 +7,7 @@ using PeakXR.Inventory;
 using PeakXR.Sandbox;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
+using PeakXR.UI.Controllers;
 using PeakXR.UI.Menu;
 using PeakXR.VR;
 using Photon.Pun;
@@ -390,7 +391,13 @@ internal sealed class PracticeRun : MonoBehaviour
         if (demo == null || !demo.Alive)
             demo = new GhostDemo("PeakXR_PracticeDemo", station);
         demo.Play(PracticeFlow.TopicOf(s));
-        SetCaption(GuideTable.Get(PracticeFlow.TopicOf(s)).Caption);
+        SetCaption(
+            GuideTable.Caption(
+                PracticeFlow.TopicOf(s),
+                VRInput.OffHandLeft,
+                ControllerGhosts.PrintedGlyph(VRControl.Secondary, VRInput.OffHandLeft)
+            )
+        );
         hasGoal = false;
         goalFollow = null;
         seenHeld = false;

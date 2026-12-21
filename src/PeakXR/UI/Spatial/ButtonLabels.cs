@@ -5,6 +5,7 @@ using PeakXR.Interact.Physical;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using TMPro;
 using UnityEngine;
 
@@ -18,10 +19,11 @@ namespace PeakXR.UI.Spatial;
 /// and the drop-button setting, so they always say what your controller does. Each hand's labels stand in a column on
 /// its outer side, clear of the hand mesh as you see it (<see cref="SpatialMath.BesideHand"/>), ordered top to bottom
 /// like their buttons and stacked so they never overlap. Which button does what reads three ways: each label starts
-/// with the button's name as printed on the controller (A, B, TRIGGER, GRIP, STICK) on the hand side, a thin leader
-/// runs from that name to the button itself, and resting a finger on a button (capacitive touch) lights its label and
-/// dims the others on that hand. Labels and leaders draw on top of the hand (ui.spatial's <see cref="SpatialBox"/>,
-/// <see cref="DrawOrder.HandUi"/>). They show for a few seconds after a change and while you look at a hand.
+/// with the button's name as printed on the controller in hand (Core <see cref="ControllerLabels.Glyph"/>) on the
+/// hand side, a thin leader runs from that name to the button itself, and resting a finger on a button (capacitive
+/// touch) lights its label and dims the others on that hand. Labels and leaders draw on top of the hand (ui.spatial's
+/// <see cref="SpatialBox"/>, <see cref="DrawOrder.HandUi"/>). They show for a few seconds after a change and while you
+/// look at a hand.
 /// Each shown label marks its button for ui.controllers' ghost model (<see cref="ControllerHints"/>), and its leader
 /// ends on that model's button when one is loaded; the column order stays on the Index table, which keeps it stable
 /// across controllers. A main trigger that routes to the mouth or face reads TO MOUTH or TO FACE and lights no button.
@@ -78,6 +80,7 @@ internal sealed class ButtonLabels
     private readonly float[] rowCentres = new float[Count];
     private readonly VRControl[] controls = new VRControl[Count];
     private readonly TriggerUse[] routes = new TriggerUse[Count];
+    private readonly string[] devices = new string[Count];
     private readonly bool[] hasGlyph = new bool[Count];
     private readonly TMP_Text[] glyphs = new TMP_Text[Count];
 
@@ -220,12 +223,21 @@ internal sealed class ButtonLabels
                 continue;
             }
             var route = (ItemPrompt)i == ItemPrompt.Main ? MainRoute(lastItem) : TriggerUse.Use;
-            // A new button, hand or route renames the label and moves its name to the hand side.
-            if (!hasGlyph[i] || control != controls[i] || left != onLeft[i] || route != routes[i])
+            // The sampler keeps one name reference per device, so a reference compare spots a new controller.
+            var device = XRInputSampler.ControllerName(left);
+            // A new button, hand, route or controller renames the label and moves its name to the hand side.
+            if (
+                !hasGlyph[i]
+                || control != controls[i]
+                || left != onLeft[i]
+                || route != routes[i]
+                || !ReferenceEquals(device, devices[i])
+            )
             {
                 controls[i] = control;
                 onLeft[i] = left;
                 routes[i] = route;
+                devices[i] = device;
                 SetGlyph(i);
             }
             // Top to bottom as the buttons sit on the controller: up the handle is the grip's +Z (GripFrame).
@@ -353,7 +365,7 @@ internal sealed class ButtonLabels
         if (glyph == null)
             return;
         hasGlyph[i] = true;
-        glyph.text = ControllerLabels.MainGlyph(controls[i], routes[i]);
+        glyph.text = ControllerLabels.MainGlyph(controls[i], routes[i], onLeft[i], devices[i]);
         restack = RestackFrames;
     }
 
