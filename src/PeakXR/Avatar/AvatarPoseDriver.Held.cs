@@ -3400,6 +3400,10 @@ public partial class AvatarPoseDriver
     /// <summary>The second hand bone's rotation in the item frame at the join.</summary>
     private Quaternion twoHand2Rot = Quaternion.identity;
 
+    /// <summary>#452: how far off <see cref="twoGrip2"/> the second hand bone is drawn (item frame, as drawn) so its
+    /// fist rests on the item's surface; the grip the item is held and solved by stays.</summary>
+    private Vector3 twoOut;
+
     /// <summary>The last item pose <see cref="TryGetItemWorldPose"/> gave: where a release eases from.</summary>
     private bool haveItemTarget;
     private Vector3 itemTargetPos;
@@ -3532,47 +3536,26 @@ public partial class AvatarPoseDriver
         if ((twoGrip2 - main).magnitude < TwoHandPose.MinSpacing)
             return false;
         Seat();
-        // #452: on a single-point grip, a hand whose own turn puts its fist into the item takes the game's own second
-        // fist spot, keeping its turn on the item; the axis and ups are seated again on the moved grip. A spot within
-        // MinSpacing of the main grip is skipped, so the join never fails on it and the hand stays as it closed.
-        if (twoSnapped)
-        {
-            var cleared = hold.SecondBoneClear(
-                left,
-                left ? rightRig : leftRig,
-                twoGrip2,
-                twoHand2Rot,
-                grip1,
-                f,
-                out float ownGap,
-                out float gameGap
+        // #452: a hand whose own turn puts its fist in the item, or nearer its drawn surface than TwoHandPose.FistClear,
+        // is drawn out of it (TwoHandGrip) with its turn kept. Only the drawn hand moves: the grips, the axis and the
+        // ups stand, so the item does not turn under the hands and the ring, MinSpacing and a hand change read the grip.
+        twoOut = hold.SecondFistOut(
+            left ? rightRig : leftRig,
+            twoGrip2,
+            twoHand2Rot,
+            grip1,
+            f,
+            out float ownGap,
+            out float seated,
+            out string how
+        );
+        // One line per join the hold takes, moved or not, so a rig run names any join the rule left alone.
+        if (Owner.IsLocal)
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] second hand on {item.name}: fist {ownGap:0.000} m off as it closed ({(twoSnapped ? "on the grip" : "on the body")}); {how}, drawn {twoOut.magnitude:0.000} m off its grip with the fist {seated:0.0000} m off (#452)"
+                )
             );
-            if (cleared != twoGrip2)
-            {
-                float moved = (cleared - twoGrip2).magnitude;
-                bool fits = (cleared - main).magnitude >= TwoHandPose.MinSpacing;
-                if (fits)
-                {
-                    var turn = twoHand2Rot;
-                    twoGrip2 = cleared;
-                    Seat();
-                    twoHand2Rot = turn;
-                }
-                if (Owner.IsLocal)
-                {
-                    string what = fits
-                        ? System.FormattableString.Invariant(
-                            $"seated on the game's fist, bone moved {moved:0.000} m"
-                        )
-                        : "kept where it closed, the game's fist spot is within MinSpacing of the main grip";
-                    Plugin.Log.LogInfo(
-                        System.FormattableString.Invariant(
-                            $"[avatar.local] second hand on {item.name}: own fist {ownGap:0.000} m off, game's {gameGap:0.000} m; {what} (#452)"
-                        )
-                    );
-                }
-            }
-        }
         twoHandOn = true;
         twoHandAt = Time.time;
         // At weight 0 the main hand sits on its bone: a release before TwoHandGrip captures eases from there.
@@ -3665,11 +3648,33 @@ public partial class AvatarPoseDriver
         return true;
     }
 
+    /// <summary>While both hands hold the item: where the hold seats the second hand's bone and its turn on the hold
+    /// target (HeldTarget), so self-tests vr.14e and vr.14f can set the drawn hand against its seat (#452). False when
+    /// not joined: a launcher, or a join the hold refused.</summary>
+    internal bool SecondHandSeat(out Vector3 bone, out Quaternion rot)
+    {
+        SecondSeat(itemTargetPos, itemTargetRot, out bone, out rot);
+        return twoHandOn && haveItemTarget;
+    }
+
+    /// <summary>The second hand's bone and turn for the item at <paramref name="itemPos"/>, <paramref name="itemRot"/>:
+    /// on <see cref="twoGrip2"/>, drawn <see cref="twoOut"/> off it (#452). The one source of the seat.</summary>
+    private void SecondSeat(
+        Vector3 itemPos,
+        Quaternion itemRot,
+        out Vector3 bone,
+        out Quaternion rot
+    )
+    {
+        bone = itemPos + itemRot * (twoGrip2 + twoOut);
+        rot = itemRot * twoHand2Rot;
+    }
+
     /// <summary>
     /// Where a two-hand hold puts the <paramref name="left"/> hand bone (physics space): on its grip of the item
-    /// between the hands, the main hand where its one-hand grip is, the second hand on <see cref="twoGrip2"/>; eased in
-    /// with the hold, and the main hand eased back out with the item when the second hand lets go. Left alone
-    /// otherwise, so the arm IK, the weld gate and the drawn hands all meet the item.
+    /// between the hands, the main hand where its one-hand grip is, the second hand on <see cref="twoGrip2"/>, drawn
+    /// <see cref="twoOut"/> off it; eased in with the hold, and the main hand eased back out with the item when the
+    /// second hand lets go. Left alone otherwise, so the arm IK, the weld gate and the drawn hands all meet the item.
     /// </summary>
     internal void TwoHandGrip(bool left, ref Vector3 bone, ref Quaternion boneRot)
     {
@@ -3716,8 +3721,7 @@ public partial class AvatarPoseDriver
         }
         else
         {
-            p = itemPos + itemRot * twoGrip2;
-            r = itemRot * twoHand2Rot;
+            SecondSeat(itemPos, itemRot, out p, out r);
         }
         var from = bone;
         var fromRot = boneRot;

@@ -341,72 +341,196 @@ public class TwoHandPoseTests
         TestUtil.Near(far, TwoHandPose.SecondGripOnLine(far, true, a, b, 0.25f));
     }
 
-    static readonly Vector3 ClearBone = new(0.01f, 0.02f, 0.03f);
-    static readonly Vector3 ClearOwnFist = new(0.08f, 0.02f, 0.03f);
-    static readonly Vector3 ClearGameFist = new(0.01f, -0.03f, -0.02f);
+    // #452 FistOut surfaces: a face (the item fills y < 0), a ball and a stick along z.
+    static float Face(Vector3 p) => MathF.Max(0f, p.Y);
 
-    [Fact]
-    public void SecondBoneClear_OwnFistInsideTheItem_TakesTheGameFist()
+    static Func<Vector3, float> Ball(float r) => p => MathF.Max(0f, p.Length() - r);
+
+    static Func<Vector3, float> Stick(float r) =>
+        p => MathF.Max(0f, MathF.Sqrt(p.X * p.X + p.Y * p.Y) - r);
+
+    static void AssertSeated(Func<Vector3, float> gapAt, Vector3 fist, Vector3 shift)
     {
-        // #452: the free hand joined on an Apple with its fist centre inside the drawn Apple (gap 0), while the game's
-        // own second fist sits 0.034 m off it. The bone moves by the fists' difference onto the game fist's spot.
-        var bone = Vector3.Zero;
-        var ownFist = new Vector3(0.07f, 0f, 0f);
-        var gameFist = new Vector3(0f, -0.05f, -0.05f);
-        var got = TwoHandPose.SecondBoneClear(bone, ownFist, 0f, gameFist, 0.034f);
-        TestUtil.Near(new Vector3(-0.07f, -0.05f, -0.05f), got, 1e-6f);
-        TestUtil.Near(gameFist, got + (ownFist - bone), 1e-6f);
+        var gap = gapAt(fist + shift);
+        Assert.True(
+            gap >= TwoHandPose.FistClear
+                && gap <= TwoHandPose.FistClear + TwoHandPose.OutStep + 1e-4f,
+            $"fist {gap} m off after a shift of {shift}"
+        );
+    }
+
+    static void AssertAlong(Vector3 dir, Vector3 shift) =>
+        TestUtil.Near(Vector3.Normalize(dir), Vector3.Normalize(shift), 1e-5f);
+
+    [Theory]
+    // Bone gaps judged by vr.14f (run sweep-14f) with the fist 0.07 m straight into the item.
+    [InlineData("AncientIdol R", 0.031f)]
+    [InlineData("AncientIdol L", 0.051f)]
+    [InlineData("C_Rook_f R", 0.022f)]
+    [InlineData("C_Rook_f L", 0.036f)]
+    [InlineData("C_Rook_m R", 0.026f)]
+    [InlineData("C_Rook_m L", 0.038f)]
+    [InlineData("PortableStovetopItem R", 0.025f)]
+    [InlineData("PortableStovetopItem L", 0.040f)]
+    [InlineData("Shell Big L", 0.048f)]
+    [InlineData("Warpsketball R", 0.046f)]
+    [InlineData("Warpsketball L", 0.032f)]
+    public void FistOut_FistSunkIntoAFace_GoesOutTheWristsWay(string item, float boneGap)
+    {
+        var bone = new Vector3(0f, boneGap, 0f);
+        var fist = new Vector3(0f, boneGap - 0.07f, 0f);
+        // Inside, the fist is its own nearest point: way 0 is zero. Ways 1 and 2 tie: the earlier one wins.
+        Vector3[] ways = [Vector3.Zero, new Vector3(0f, boneGap, 0f), bone - fist];
+        var shift = TwoHandPose.FistOut(fist, ways, Face, out int way);
+        Assert.True(way == 1, $"{item}: way {way}");
+        AssertAlong(Up, shift);
+        AssertSeated(Face, fist, shift);
+    }
+
+    [Theory]
+    // Fists outside the item but under the clearance, as judged by vr.14f; 0.030 is inside the 1 mm margin.
+    [InlineData("Glizzy R", 0.007f)]
+    [InlineData("BingBong R", 0.008f)]
+    [InlineData("C_Knight L", 0.010f)]
+    [InlineData("C_Bishop_f R", 0.017f)]
+    [InlineData("BingBong L", 0.017f)]
+    [InlineData("C_King R", 0.020f)]
+    [InlineData("C_Knight R", 0.022f)]
+    [InlineData("margin", 0.030f)]
+    public void FistOut_FistNearTheFace_GoesOutItsOwnWay(string item, float gap)
+    {
+        var fist = new Vector3(0f, gap, 0f);
+        var bone = new Vector3(0f, gap + 0.07f, 0f);
+        Vector3[] ways = [new Vector3(0f, gap, 0f), bone, bone - fist];
+        var shift = TwoHandPose.FistOut(fist, ways, Face, out int way);
+        Assert.True(way == 0, $"{item}: way {way}");
+        AssertAlong(Up, shift);
+        AssertSeated(Face, fist, shift);
     }
 
     [Fact]
-    public void SecondBoneClear_OwnFistNearerThanCloseIn_Moves() =>
-        Assert.NotEqual(
-            ClearBone,
-            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, 0.02f, ClearGameFist, 0.05f)
-        );
-
-    [Theory]
-    // Farther off than the game fist, or than CloseInGap, or level with the game fist: left as it closed.
-    [InlineData(0.04f, 0.034f)]
-    [InlineData(0.031f, 0.05f)]
-    [InlineData(0.034f, 0.034f)]
-    public void SecondBoneClear_OwnFistClear_StaysPut(float ownGap, float gameGap) =>
-        Assert.Equal(
-            ClearBone,
-            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, ownGap, ClearGameFist, gameGap)
-        );
+    public void FistOut_WarpsketballBall_GoesOutTheWristsWay()
+    {
+        var ball = Ball(0.2445f);
+        var bone = new Vector3(0.2445f + 0.046f, 0f, 0f);
+        var fist = bone - new Vector3(0.07f, 0f, 0f);
+        Vector3[] ways = [Vector3.Zero, new Vector3(0.046f, 0f, 0f), bone - fist];
+        var shift = TwoHandPose.FistOut(fist, ways, ball, out int way);
+        Assert.Equal(1, way);
+        AssertAlong(new Vector3(1f, 0f, 0f), shift);
+        AssertSeated(ball, fist, shift);
+    }
 
     [Fact]
-    public void SecondBoneClear_GameFistInside_ChangesNothing() =>
-        // A handle the game's own hand wraps: its fist is inside the item too.
-        Assert.Equal(
-            ClearBone,
-            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, 0f, ClearGameFist, 0f)
-        );
-
-    [Theory]
-    [InlineData(float.NaN, 0.034f)]
-    [InlineData(0f, float.NaN)]
-    [InlineData(float.PositiveInfinity, float.PositiveInfinity)]
-    public void SecondBoneClear_NothingMeasured_ChangesNothing(float ownGap, float gameGap) =>
-        Assert.Equal(
-            ClearBone,
-            TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, ownGap, ClearGameFist, gameGap)
-        );
+    public void FistOut_GlizzyStick_GoesOutItsOwnWay()
+    {
+        var stick = Stick(0.02f);
+        var fist = new Vector3(0.027f, 0f, 0f);
+        var bone = new Vector3(0.097f, 0f, 0f);
+        Vector3[] ways = [new Vector3(0.007f, 0f, 0f), new Vector3(0.077f, 0f, 0f), bone - fist];
+        var shift = TwoHandPose.FistOut(fist, ways, stick, out int way);
+        Assert.Equal(0, way);
+        AssertAlong(new Vector3(1f, 0f, 0f), shift);
+        AssertSeated(stick, fist, shift);
+    }
 
     [Fact]
-    public void SecondBoneClear_MirrorsForTheOtherHand()
+    public void FistOut_HandReachingInFromTheSide_TakesTheShorterWay()
+    {
+        // The Apple: straight up takes 9 steps, back along the slanted hand 11.
+        var bone = new Vector3(0f, 0.06f, 0f);
+        var fist = new Vector3(0.06f, -0.01f, 0f);
+        Vector3[] ways = [Vector3.Zero, new Vector3(0f, 0.06f, 0f), bone - fist];
+        var shift = TwoHandPose.FistOut(fist, ways, Face, out int way);
+        Assert.Equal(1, way);
+        Assert.Equal(0f, shift.X);
+        Assert.InRange(shift.Y, 0.041f, 0.041f + TwoHandPose.OutStep + 1e-4f);
+        AssertSeated(Face, fist, shift);
+    }
+
+    [Theory]
+    [InlineData(TwoHandPose.FistClear)]
+    [InlineData(0.034f)]
+    [InlineData(0.055f)]
+    public void FistOut_FistClear_StaysAsItClosed(float gap)
+    {
+        var fist = new Vector3(0f, gap, 0f);
+        Vector3[] ways = [Up, Up, Up];
+        Assert.Equal(Vector3.Zero, TwoHandPose.FistOut(fist, ways, Face, out int way));
+        Assert.Equal(-1, way);
+    }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void FistOut_NothingMeasured_StaysAsItClosed(float reading)
+    {
+        Vector3[] ways = [Up, Up, Up];
+        Assert.Equal(
+            Vector3.Zero,
+            TwoHandPose.FistOut(Vector3.Zero, ways, _ => reading, out int way)
+        );
+        Assert.Equal(-1, way);
+    }
+
+    [Fact]
+    public void FistOut_NoWayClears_StaysAsItClosed()
+    {
+        // Deep in a large item: 0.15 m along every way is still inside.
+        var fist = new Vector3(0.5f, 0f, 0f);
+        var bone = new Vector3(0.57f, 0f, 0f);
+        Vector3[] ways = [Vector3.Zero, Vector3.Zero, bone - fist];
+        Assert.Equal(Vector3.Zero, TwoHandPose.FistOut(fist, ways, Ball(1f), out int way));
+        Assert.Equal(-1, way);
+    }
+
+    [Fact]
+    public void FistOut_WayShorterThanWayMin_IsSkipped()
+    {
+        var fist = new Vector3(0f, -0.01f, 0f);
+        var tiny = new Vector3(0f, TwoHandPose.WayMin * 0.9f, 0f);
+        Assert.Equal(Vector3.Zero, TwoHandPose.FistOut(fist, [tiny], Face, out int alone));
+        Assert.Equal(-1, alone);
+        // The skipped way would have won; the slanted one is taken instead.
+        var shift = TwoHandPose.FistOut(
+            fist,
+            [tiny, new Vector3(-0.06f, 0.07f, 0f)],
+            Face,
+            out int way
+        );
+        Assert.Equal(1, way);
+        AssertSeated(Face, fist, shift);
+    }
+
+    [Fact]
+    public void FistOut_WayLength_DoesNotMatter()
+    {
+        var fist = new Vector3(0.06f, -0.01f, 0f);
+        var slant = new Vector3(-0.06f, 0.07f, 0f);
+        var once = TwoHandPose.FistOut(fist, [slant], Face, out int wayOnce);
+        var twice = TwoHandPose.FistOut(fist, [slant * 2f], Face, out int wayTwice);
+        Assert.Equal(0, wayOnce);
+        Assert.Equal(wayOnce, wayTwice);
+        TestUtil.Near(once, twice, 1e-6f);
+    }
+
+    [Fact]
+    public void FistOut_MirrorsForTheOtherHand()
     {
         static Vector3 Mirror(Vector3 v) => new(-v.X, v.Y, v.Z);
-        var right = TwoHandPose.SecondBoneClear(ClearBone, ClearOwnFist, 0f, ClearGameFist, 0.034f);
-        var left = TwoHandPose.SecondBoneClear(
-            Mirror(ClearBone),
-            Mirror(ClearOwnFist),
-            0f,
-            Mirror(ClearGameFist),
-            0.034f
+        // Only the slanted way back along the hand: the shift has an X to mirror.
+        var fist = new Vector3(0.06f, -0.01f, 0.02f);
+        var bone = new Vector3(0f, 0.06f, 0.01f);
+        var right = TwoHandPose.FistOut(fist, [Vector3.Zero, bone - fist], Face, out int wayR);
+        var left = TwoHandPose.FistOut(
+            Mirror(fist),
+            [Vector3.Zero, Mirror(bone - fist)],
+            Face,
+            out int wayL
         );
-        Assert.NotEqual(ClearBone, right);
+        Assert.Equal(1, wayR);
+        Assert.Equal(wayR, wayL);
+        Assert.NotEqual(0f, right.X);
         TestUtil.Near(Mirror(right), left, 1e-6f);
     }
 

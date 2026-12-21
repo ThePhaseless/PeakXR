@@ -220,51 +220,65 @@ internal sealed class ItemHoldInfo
         return true;
     }
 
-    /// <summary>#452: the free hand's bone at <paramref name="bone"/>, turned <paramref name="boneRot"/>, both in this
-    /// hold's item frame as drawn (about <paramref name="pivot"/> at <paramref name="s"/>), on a single-point second grip:
-    /// where Core TwoHandPose.SecondBoneClear puts it against the game's own second fist (the bone on the grip at its
-    /// authored turn, HandRig.Built(true), mirrored with the hold as HoldGap does). Unchanged on a book, a line (stick,
-    /// fore grip, GripAlong item), without a rig, or while the drawn shrink is applied; the gaps are NaN then.</summary>
-    internal Vector3 SecondBoneClear(
-        bool primaryLeft,
+    /// <summary>
+    /// #452: how far to draw the free hand's bone at <paramref name="bone"/>, turned <paramref name="boneRot"/> (both in
+    /// this hold's item frame as drawn about <paramref name="pivot"/> at <paramref name="s"/>), so its fist rests
+    /// <see cref="TwoHandPose.FistClear"/> off the drawn surface: Core <see cref="TwoHandPose.FistOut"/> over the
+    /// fist's way off the surface, the wrist's, and back along the hand. Every join the hold takes, snapped or on the
+    /// body, asks it. Zero, with <paramref name="how"/> saying why, on a book (its free hand holds the edge), without
+    /// a rig, while the drawn shrink is applied, with nothing measured, a fist already clear or no way that clears.
+    /// <paramref name="gap"/> is the fist's gap as it closed and <paramref name="seated"/> after the shift; NaN when
+    /// not measured.
+    /// </summary>
+    internal Vector3 SecondFistOut(
         HandRig freeRig,
         Vector3 bone,
         Quaternion boneRot,
         Vector3 pivot,
         float s,
-        out float ownGap,
-        out float gameGap
+        out float gap,
+        out float seated,
+        out string how
     )
     {
-        ownGap = gameGap = float.NaN;
-        // Not gated on FitReady: SecondSpotHold placed the grip before the fit too, and the game's grip and turn are
-        // the reference wanted here.
-        if (
-            item == null
-            || HeldItemScale.Scaled(item)
-            || IsBook
-            || hasAlong
-            || freeRig == null
-            || HandRig.Built(true) == null
-            || !SecondLineHold(primaryLeft, out var a, out var b, out bool fore)
-            || fore
-            || a != b
-        )
-            return bone;
-        var g = SecondGripLocal;
-        var gameOff =
-            HoldLocal(
-                Fist(HandRig.Built(true), g, SecondGripRotLocal),
-                primaryLeft,
-                primaryGrip: false
-            ) - HoldLocal(g, primaryLeft, primaryGrip: false);
-        var ownFist = bone + Fist(freeRig, Vector3.zero, boneRot);
-        var gameFist = bone + gameOff;
-        ownGap = DrawnGap(ownFist, pivot, s);
-        gameGap = DrawnGap(gameFist, pivot, s);
-        return TwoHandPose
-            .SecondBoneClear(bone.N(), ownFist.N(), ownGap, gameFist.N(), gameGap)
+        gap = seated = float.NaN;
+        if (item == null || freeRig == null)
+        {
+            how = "not measured: no item or hand rig";
+            return Vector3.zero;
+        }
+        if (IsBook)
+        {
+            how = "a book: its free hand holds the edge";
+            return Vector3.zero;
+        }
+        // A guard only: the join runs in physics ticks, when the item is at game size.
+        if (HeldItemScale.Scaled(item))
+        {
+            how = "not measured: the item is drawn shrunk right now";
+            return Vector3.zero;
+        }
+        var fist = bone + Fist(freeRig, Vector3.zero, boneRot);
+        gap = DrawnGap(fist, pivot, s, out var fistNear);
+        _ = DrawnGap(bone, pivot, s, out var boneNear);
+        // Allocated here: a join runs once, not per frame.
+        var ways = new[] { (fist - fistNear).N(), (bone - boneNear).N(), (bone - fist).N() };
+        var shift = TwoHandPose
+            .FistOut(fist.N(), ways, p => DrawnGap(p.U(), pivot, s), out int way)
             .U();
+        seated = DrawnGap(fist + shift, pivot, s);
+        how = way switch
+        {
+            0 => "out the fist's way off the surface",
+            1 => "out the wrist's way off the surface",
+            2 => "back along the hand",
+            _ when float.IsNaN(gap) || float.IsInfinity(gap) => "not measured: no surface",
+            _ when gap >= TwoHandPose.FistClear => "clear as it closed",
+            _ => System.FormattableString.Invariant(
+                $"no way clears within {TwoHandPose.OutMaxRun:0.00} m"
+            ),
+        };
+        return shift;
     }
 
     /// <summary>
@@ -2828,9 +2842,16 @@ internal sealed class ItemHoldInfo
 
     /// <summary>An item-frame point (game size) off the item drawn <paramref name="s"/> times smaller about
     /// <paramref name="pivot"/>: the item shrinks and the hand does not, so the point maps out from the pivot and the
-    /// gap scales back (as vr.504's DrawnGap).</summary>
+    /// gap scales back (as vr.504's DrawnGap), and the nearest surface point, as drawn.</summary>
     private float DrawnGap(Vector3 local, Vector3 pivot, float s) =>
-        Gap(pivot + (local - pivot) / s, out _) * s;
+        DrawnGap(local, pivot, s, out _);
+
+    private float DrawnGap(Vector3 local, Vector3 pivot, float s, out Vector3 nearest)
+    {
+        float gap = Gap(pivot + (local - pivot) / s, out var c) * s;
+        nearest = pivot + (c - pivot) * s;
+        return gap;
+    }
 
     /// <summary>
     /// How deep a forearm reaches into the item posed at <paramref name="itemPos"/>, <paramref name="itemRot"/> in
