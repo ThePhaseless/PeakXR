@@ -6,16 +6,30 @@ namespace PeakXR.Core;
 /// <summary>
 /// Reach out to help a friend up (#70): an open hand stretched toward a friend in trouble arms the game's own reach,
 /// which catches anyone within 4 m and 60 degrees of the look (CharacterGrabbing.Reach, :247-280). The arm line runs
-/// from a shoulder estimated under the tracked head, so a reach down over a ledge reads as stretched while a hand at
-/// the face does not. Tracking space, metres.
+/// from a shoulder estimated under the tracked neck, turned with the head, or from the eyes, so a reach down over a
+/// ledge reads as stretched while a hand at the face does not. An open hand hanging at the side passes both gates for
+/// a friend climbing almost straight below, since a straight arm down to them is a hanging arm: kept on purpose, a
+/// squeeze helps them up (#451). Tracking space, metres.
 /// </summary>
 public static class ReachOut
 {
+    /// <summary>The arm learner's yardstick.</summary>
     public const float NominalArm = 0.65f;
-    public const float MinArm = 0.5f;
+
+    /// <summary>The stretch gate's arm is at least this: an arm learned short early in a session (0.50 m) made the
+    /// gate 0.375 m, and after one full stretch 0.60 m (#451).</summary>
+    public const float MinArm = 0.75f;
     public const float MaxArm = 0.8f;
     public const float AcquireDegrees = 15f;
     public const float HoldDegrees = 25f;
+
+    /// <summary><c>Social.ReachOutStretch</c>'s default: how much of the arm an open hand must be out to acquire.
+    /// 0.75 of an arm learned to its 0.80 m clamp asked a real arm's full length (#451).</summary>
+    public const float DefaultStretch = 0.6f;
+
+    /// <summary>The eye line counts only with the hand this far from the eyes (m): nearer, a hand at the face or the
+    /// belly lies between the eyes and whoever is ahead or below.</summary>
+    public const float EyeLineMin = 0.5f;
 
     /// <summary>How much less stretch (fraction of the arm) an acquired pick keeps.</summary>
     public const float StretchExit = 0.10f;
@@ -27,7 +41,7 @@ public static class ReachOut
     /// <summary>A friend this hand armed within this many seconds gets no second acquire tick.</summary>
     public const float ReTick = 1f;
 
-    /// <summary>The arm is learned only while it points within this of the body yaw.</summary>
+    /// <summary>The arm is learned only while it points within this of the way the head faces.</summary>
     public const float LearnYawDegrees = 45f;
 
     /// <summary>A pick is acquired, and the arm learned, only with the grip below this.</summary>
@@ -49,11 +63,9 @@ public static class ReachOut
         return neck + new Vector3(x * c + z * s, ShoulderFromNeck.Y, z * c - x * s);
     }
 
-    /// <summary>The arm length to judge stretch by: nominal until a reach is learned, then clamped.</summary>
+    /// <summary>The arm length to judge stretch by: at least <see cref="MinArm"/>, a learned reach clamped.</summary>
     public static float Arm(float learned) =>
-        learned > 0f && !float.IsInfinity(learned)
-            ? Math.Clamp(learned, MinArm, MaxArm)
-            : NominalArm;
+        learned > 0f && !float.IsInfinity(learned) ? Math.Clamp(learned, MinArm, MaxArm) : MinArm;
 
     /// <summary>Shoulder to hand as a fraction of the arm; 0 for a bad arm.</summary>
     public static float Stretch(Vector3 shoulder, Vector3 hand, float arm) =>
@@ -72,6 +84,17 @@ public static class ReachOut
         return MathF.Acos(cos) * UnityQuat.Rad2Deg;
     }
 
+    /// <summary>How far off the target the hand points, degrees: from the shoulder, as an arm points, or from the
+    /// eyes, as the player sees the hand over the friend, whichever is smaller. The shoulder is an estimate, and a
+    /// hand held on the line of sight reads 15-23 degrees off its line; the eye line needs no estimate (#451).</summary>
+    public static float AimDegrees(Vector3 shoulder, Vector3 eye, Vector3 hand, Vector3 target)
+    {
+        float a = AimDegrees(shoulder, hand, target);
+        return Vector3.Distance(eye, hand) >= EyeLineMin
+            ? MathF.Min(a, AimDegrees(eye, hand, target))
+            : a;
+    }
+
     public static bool Aims(
         Vector3 shoulder,
         Vector3 hand,
@@ -83,8 +106,8 @@ public static class ReachOut
         Stretch(shoulder, hand, arm) >= minStretch
         && AimDegrees(shoulder, hand, target) <= maxDegrees;
 
-    /// <summary>The arm points out along the body (flat, within <see cref="LearnYawDegrees"/>): a fair sample of
-    /// its length from the estimated shoulder.</summary>
+    /// <summary>The arm points out the way the head faces (flat, within <see cref="LearnYawDegrees"/>): a fair
+    /// sample of its length from the estimated shoulder.</summary>
     public static bool Learns(Vector3 shoulder, Vector3 hand, float bodyYawDeg)
     {
         float x = hand.X - shoulder.X;

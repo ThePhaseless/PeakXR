@@ -1502,6 +1502,15 @@ internal static class PhysicalInteraction
                     : default
             );
         }
+        // An open hand held out at a friend in trouble whose reach-out was not armed (#451): told at the hand, with
+        // the ring on the friend's hand. Last: the refusals above name something at the hand or on its aim.
+        else if (
+            unclaimed
+            && !hand.Catching
+            && !GesturePosed(hand)
+            && Social.SocialHands.Instance.ReachOutMiss(hand.Left, out var reachAt)
+        )
+            Affordance.DenyAtHand(hand.Left, DenyReason.ReachToward, DenyHint.At(reachAt));
     }
 
     /// <summary>The probe's rock is past the reach: past the game's reach from the camera, "too far" with where that

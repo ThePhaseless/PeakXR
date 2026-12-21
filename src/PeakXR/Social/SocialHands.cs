@@ -789,8 +789,8 @@ internal sealed class SocialHands : IGripExtension
         FeedTarget = null;
         FeedReady = false;
         var cfg = SocialConfig.Instance;
-        Validate(c, 0);
-        Validate(c, 1);
+        Validate(0);
+        Validate(1);
         UpdatePluck(0);
         UpdatePluck(1);
         UpdateSpot(c, 0, dt);
@@ -867,7 +867,10 @@ internal sealed class SocialHands : IGripExtension
         // The player's look, in real seconds (Speedy Mode, GameUtils.cs:84), so it waits out a blocked input (a solo
         // pause stops scaled time only).
         if (
-            !active || SocialIntent.ReachSees(c.data.lookDirection.N(), (who.Center - c.Center).N())
+            // A friend who needs no help now is not a look to correct (the reach holds, #451).
+            !active
+            || !CharacterGrabbing.TargetCanBeHelped(who, c)
+            || SocialIntent.ReachSees(c.data.lookDirection.N(), (who.Center - c.Center).N())
         )
         {
             lookOff[h] = 0f;
@@ -949,8 +952,9 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>One per hand: a learner fed by alternating hands would restart its span every frame.</summary>
     private readonly ReachLearner[] reachArm = { new(), new() };
-    private readonly BodyYaw reachYaw = new();
     private readonly DenyReason[] reachOutWhy = new DenyReason[2];
+    private readonly bool[] reachMiss = new bool[2];
+    private readonly Vector3[] reachMissAt = new Vector3[2];
     private readonly Vector3[] reachShoulder = new Vector3[2];
     private readonly Character[] reachOutChar = new Character[2];
     private readonly bool[] glowed = new bool[2];
@@ -994,6 +998,16 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>Why the game's reach would not catch <see cref="ReachOutFriend"/>, or None.</summary>
     internal DenyReason ReachOutWhy(bool left) => reachOutWhy[left ? 0 : 1];
 
+    /// <summary>This hand, open, points at a friend in trouble (within the hold cone) but its reach-out is not
+    /// armed: not out far enough, not on them, or not open for the dwell. A grip that nothing takes then says so
+    /// (PhysicalInteraction.OnGripPress, #451). <paramref name="at"/> is that friend's nearest part (world).</summary>
+    internal bool ReachOutMiss(bool left, out Vector3 at)
+    {
+        int h = left ? 0 : 1;
+        at = reachMissAt[h];
+        return reachMiss[h];
+    }
+
     /// <summary>The reach-out drew a ring or a refusal on this hand on its last tick.</summary>
     internal bool ReachOutShown(bool left) => shown[left ? 0 : 1];
 
@@ -1024,6 +1038,7 @@ internal sealed class SocialHands : IGripExtension
             reachOutGrip[h] = false;
             tickDue[h] = false;
             reachOutWhy[h] = DenyReason.None;
+            reachMiss[h] = false;
             reachOutChar[h] = null;
         }
     }
@@ -1031,10 +1046,12 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>
     /// Reach out (#70): an open hand stretched toward a friend the game would let you help
     /// (CharacterGrabbing.TargetCanBeHelped, :293) arms the game's reach, which catches them up to 4 m along the look
-    /// (CharacterGrabbing.Reach, :247-280). The arm line runs from a shoulder under the tracked head (Core
-    /// <see cref="ReachOut"/>), picked per hand with a dwell (<see cref="ReachOutTracker"/>). An armed pick gets the
-    /// teal ring (with hints) and a light tick; one the game would refuse gets the red ring and its reason. Never while
-    /// climbing, in kick mode, passed out or with input blocked; nothing new goes on the wire.
+    /// (CharacterGrabbing.Reach, :247-280). The arm line runs from a shoulder under the tracked head, turned with the
+    /// head, or from the eyes (Core <see cref="ReachOut"/>), picked per hand with a dwell
+    /// (<see cref="ReachOutTracker"/>). A hand hanging over a friend almost straight below arms too, on purpose (Core
+    /// <see cref="ReachOut"/>, #451). An armed pick gets the teal ring (with hints) and a light tick; one the game
+    /// would refuse gets the red ring and its reason. Never while climbing, in kick mode, passed out or with input
+    /// blocked; nothing new goes on the wire.
     /// </summary>
     private void UpdateReachOut(Character c, SocialConfig cfg, float dt, bool active)
     {
@@ -1058,11 +1075,9 @@ internal sealed class SocialHands : IGripExtension
             return;
         }
         var headRot = VRInput.HeadRotation.N();
-        float yaw = reachYaw.Update(
-            Rig.RigDriver.BodyYawInput(headRot, reachYaw.LookDownPitch),
-            BodySlotLayout.HeadPitchDeg(headRot),
-            dt
-        );
+        // The shoulders turn with the head, as the emote's stretch reads them (GestureEmotes.Stretch). A body yaw
+        // that holds while the head looks down stood up to 60 degrees stale over a ledge: 0.16 m of shoulder (#451).
+        float yaw = BodySlotLayout.HeadYawDeg(headRot);
         var neck = HeadNeck.Point(VRInput.HeadPosition.N(), headRot, HeadNeck.Offset, 1f);
         float arm = ReachOutArm;
         float now = Time.unscaledTime; // the reach's dwells are the player's, in real seconds
@@ -1123,16 +1138,19 @@ internal sealed class SocialHands : IGripExtension
                 pick.Reset();
             // Offers only before the press (AnalogButton(0.6f, 0.4f), PhysicalInteraction.Hand.Grip). Something nearer
             // taking this grip reads as a lost pick, so Grace and ReTick apply to a hand flickering at a rock edge.
-            bool busy =
-                !skip
-                && state.Grip < 0.6f
-                && Offer(c, rig, pick, shoulder, hand)
-                && PhysicalInteraction.HandBusy(c, left, out _);
+            Vector3 nearestAt = default;
+            bool offered =
+                !skip && state.Grip < 0.6f && Offer(c, rig, pick, shoulder, hand, out nearestAt);
+            bool busy = offered && PhysicalInteraction.HandBusy(c, left, out _);
             if (busy)
                 pick.Begin();
             reachBusy[h] = busy;
             float stretch = ReachOut.Stretch(shoulder, hand, arm);
             pick.Step(stretch, cfg.ReachOutStretch, state.Grip < ReachOut.OpenGrip, now);
+            // #451: this hand points at a friend in trouble and is not armed. A grip nothing takes is told so by
+            // PhysicalInteraction.OnGripPress, which runs before this Tick and so reads the last open-hand frame.
+            reachMiss[h] = offered && !busy && !pick.ArmedNow;
+            reachMissAt[h] = nearestAt;
             // #451: the cause is taken on the frame ArmedNow drops (a later line would read gates that pass again); the edges
             // come from ArmedFriend, grace included, so a busy flicker shorter than ReachOut.Grace writes nothing.
             bool armedNow = pick.ArmedNow;
@@ -1190,15 +1208,19 @@ internal sealed class SocialHands : IGripExtension
     }
 
     /// <summary>Offers every helpable friend within <see cref="ReachOut.SearchRange"/> whose nearest part lies within
-    /// the hold angle of the arm line; true when any was offered.</summary>
+    /// the hold angle of the arm line; true when any was offered. <paramref name="nearestAt"/> is the best-aimed
+    /// offered friend's nearest part (world).</summary>
     private static bool Offer(
         Character c,
         VRRig rig,
         ReachOutTracker pick,
         System.Numerics.Vector3 shoulder,
-        System.Numerics.Vector3 hand
+        System.Numerics.Vector3 hand,
+        out Vector3 nearestAt
     )
     {
+        nearestAt = default;
+        float nearest = float.PositiveInfinity;
         bool offered = false;
         const float searchSq = ReachOut.SearchRange * ReachOut.SearchRange;
         var all = Character.AllCharacters;
@@ -1216,9 +1238,14 @@ internal sealed class SocialHands : IGripExtension
             float sq = (ch.Center - c.Center).sqrMagnitude;
             if (sq > searchSq || !CharacterGrabbing.TargetCanBeHelped(ch, c))
                 continue;
-            float angle = AimedPart(ch, rig, shoulder, hand, out _);
+            float angle = AimedPart(ch, rig, shoulder, hand, out var at);
             if (angle > ReachOut.HoldDegrees)
                 continue;
+            if (angle < nearest)
+            {
+                nearest = angle;
+                nearestAt = at;
+            }
             pick.Offer(
                 ch.refs.view.ViewID,
                 angle,
@@ -1269,7 +1296,13 @@ internal sealed class SocialHands : IGripExtension
         System.Numerics.Vector3 shoulder,
         System.Numerics.Vector3 hand,
         Vector3 world
-    ) => ReachOut.AimDegrees(shoulder, hand, rig.Origin.InverseTransformPoint(world).N());
+    ) =>
+        ReachOut.AimDegrees(
+            shoulder,
+            VRInput.HeadPosition.N(),
+            hand,
+            rig.Origin.InverseTransformPoint(world).N()
+        );
 
     /// <summary>The armed pick on a free hand: the teal ring (with hints) and the tick once per friend, or the red
     /// ring and its reason (whatever the hints setting) where the game would not catch them.</summary>
@@ -1834,7 +1867,7 @@ internal sealed class SocialHands : IGripExtension
         }
     }
 
-    private void Validate(Character c, int h)
+    private void Validate(int h)
     {
         if (kinds[h] == SocialKind.None)
             return;
@@ -1848,26 +1881,18 @@ internal sealed class SocialHands : IGripExtension
             Affordance.Contact(h == 0);
             gone = true;
         }
-        bool unhelpable =
-            kinds[h] == SocialKind.Reach && !gone && !CharacterGrabbing.TargetCanBeHelped(who, c);
-        if (unhelpable)
-            gone = true;
+        // A reach holds while its grip does, as the game's held button (CharacterGrabbing.cs:117-128; Reach tests who
+        // is helpable on every physics step, :142-148, :247-280), so a friend who stops climbing for a moment under
+        // the pull is caught again with no new grip. Cleared on the first unhelpable frame, the reach ended 0.18 s
+        // after the catch with the friend 0.25 m up a 3.8 m drop (#451).
         if (gone)
         {
             if (kinds[h] == SocialKind.Reach)
-            {
-                var aff = unhelpable ? who.refs.afflictions : null;
-                string why = unhelpable
-                    ? System.FormattableString.Invariant(
-                        $"no longer helpable (climbing {who.data.isClimbing}, centre {who.Center.y - c.Center.y:0.00} m above yours, helpable below 1.00, stuck {who.IsStuck()}, struggling {aff != null && aff.isStruggling})"
-                    )
-                    : "the friend is gone";
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[interact.social] t{Time.unscaledTime:0.00} reach-out {(h == 0 ? "L" : "R")} cleared: {why} (caught {grasped[h]})"
+                        $"[interact.social] t{Time.unscaledTime:0.00} reach-out {(h == 0 ? "L" : "R")} cleared: the friend is gone (caught {grasped[h]})"
                     )
                 );
-            }
             Clear(h);
         }
     }
