@@ -566,14 +566,17 @@ internal sealed partial class SelfTestRunner
         return null;
     }
 
-    /// <summary>The held item as drawn: its renderers' bounds, which HeldPassport shrinks, not its colliders.</summary>
+    /// <summary>The held item as drawn: its renderers' bounds, which HeldPassport shrinks, not its colliders. The
+    /// passport prefab's idle smoke (Particles/VFX_Smoke) is left out, as vr.599's EyeToNearest leaves particles out:
+    /// with no particles alive its bounds sit at the world origin, and the airport stands about 50 m from it (run
+    /// repro-a-r1 read the closed passport 25 m from both hands).</summary>
     static bool DrawnBounds(Item item, out Bounds bounds)
     {
         bounds = default;
         bool any = false;
         foreach (var r in item.GetComponentsInChildren<Renderer>())
         {
-            if (!r.enabled || r.forceRenderingOff)
+            if (!r.enabled || r.forceRenderingOff || r is ParticleSystemRenderer)
                 continue;
             if (any)
                 bounds.Encapsulate(r.bounds);
