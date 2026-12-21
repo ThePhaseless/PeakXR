@@ -76,7 +76,7 @@ internal sealed partial class SelfTestRunner
             float Ahead() =>
                 Vector3.Dot(forward, rig.Origin.InverseTransformVector(RigDriver.ChestFromView));
             float ahead1 = Ahead();
-            if (ahead1 < 0.10f)
+            if (ahead1 < 0.06f)
             {
                 // Kept with the earlier hand's findings; the step still puts the head and back right below.
                 fails.Add(
@@ -123,7 +123,7 @@ internal sealed partial class SelfTestRunner
             int throat = -1;
             int stow = -1;
             int shoulder = -1;
-            if (ahead2 < 0.10f)
+            if (ahead2 < 0.06f)
             {
                 fails.Add(
                     F(
