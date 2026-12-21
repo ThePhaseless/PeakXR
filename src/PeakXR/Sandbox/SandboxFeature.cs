@@ -32,8 +32,7 @@ public sealed class SandboxFeature : Feature
             "Enabled",
             false,
             new ConfigDescription(
-                "Creative/test mode: unlocks the built-in console and adds spawners and god mode. "
-                    + "Only active offline (Play Solo)."
+                "Creative mode: the game's console, item spawners and god mode, in solo play only."
             )
         );
         // The flat sandbox window is gone (the game's console covers it): drop its saved key.
@@ -43,7 +42,7 @@ public sealed class SandboxFeature : Feature
             "SpawnDistance",
             2f,
             new ConfigDescription(
-                "How far in front of you spawned items appear, in meters.",
+                "How far in front of you spawned items appear.",
                 new AcceptableValueRange<float>(0.5f, 10f)
             )
         );

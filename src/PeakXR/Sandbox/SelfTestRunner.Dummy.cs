@@ -222,6 +222,14 @@ internal sealed partial class SelfTestRunner
         // Outside the step, so a timeout or SKIP still brings A back from the lip.
         yield return WarpHome();
         yield return HostWake();
+        // vr.420's lip again, the reach judged in head terms after a long session's arm (#451).
+        yield return DummyStep(
+            "dummy.vr.451-reach-out-real-arm",
+            150f,
+            () => MpReachOutLedge(RealArmReach)
+        );
+        yield return WarpHome();
+        yield return HostWake();
         // Last: A wears the dummy's pack for it (they share a Player). A grip on the middle of the pack as drawn opens it
         // (#411), then a lift drops that pack at the body.
         yield return DummyStep("dummy.pack", MpPackBudget, MpPack);
@@ -307,6 +315,8 @@ internal sealed partial class SelfTestRunner
         int view = d.photonView.ViewID;
         int feeds = FeedsFor(view);
         float pal = d.data.sincePalJump;
+        float grab = d.data.sinceGrabFriend;
+        bool grabbed = false;
         float carriedSince = -1f;
         float carried = 0f;
         bool feedStarted = false;
@@ -330,6 +340,9 @@ internal sealed partial class SelfTestRunner
                     // JumpRpc(true) zeroes it on the boosted body (CharacterMovement.cs:629); it only grows otherwise.
                     palJumped |= d.data.sincePalJump < pal;
                     pal = d.data.sincePalJump;
+                    // Reach zeroes it on the caught body (CharacterGrabbing.cs:275); it only grows otherwise (Character.cs:1270).
+                    grabbed |= d.data.sinceGrabFriend < grab;
+                    grab = d.data.sinceGrabFriend;
                     if (!d.data.isCarried)
                     {
                         carriedSince = -1f;
@@ -392,6 +405,7 @@ internal sealed partial class SelfTestRunner
             FeederHandEmpty = HeldItem() == null,
             Web = afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Web),
             SinceGrab = d.data.sinceGrabFriend,
+            GrabbedInStep = grabbed,
             Dead = d.data.dead,
             Fell = fell,
             PalJumped = palJumped,

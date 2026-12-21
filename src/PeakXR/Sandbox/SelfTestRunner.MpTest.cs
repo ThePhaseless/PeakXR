@@ -150,6 +150,8 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator MpScript()
     {
+        // This run pins no settings and scripts the triggers: no start height prompt.
+        Rig.RigDriver.NoStartHeight = true;
         yield return Run("mp.title", 180f, Title());
         if (VRRun)
             yield return Run("vr.00-session", 60f, Session());
@@ -216,6 +218,8 @@ internal sealed partial class SelfTestRunner
         yield return WarpHome();
         yield return MpStep("two-hand", 90f, true, MpTwoHand());
         yield return MpStep("vr.509b-mp-free-item-prop", 90f, true, MpFreeItemProp());
+        // #453: a rope B owns, taken by reach and by pointing.
+        yield return MpStep("rope-remote-grab", 90f, true, MpRopeRemoteGrab());
         yield return MpStep("feed", 180f, true, Feed());
         yield return MpStep("feed-fetch-front", 90f, true, FeedFetchFront());
         yield return MpStep("feed-held-ahead", 120f, true, FeedHeldAhead());
@@ -5890,6 +5894,9 @@ internal sealed partial class SelfTestRunner
     AskResult askResult;
     string askNote;
 
+    /// <summary>The observer's note on the last request it did (an ok ack), for a step that reads B's answer.</summary>
+    string askAckNote;
+
     /// <summary>The last <see cref="Ask"/> did not get an acked yes: its outcome is already on the step.</summary>
     bool AskFailed => askResult != AskResult.Ok;
 
@@ -5915,6 +5922,7 @@ internal sealed partial class SelfTestRunner
     {
         askResult = AskResult.Ok;
         askNote = null;
+        askAckNote = null;
         if (DummyFriend.Active)
         {
             // B answers after its own warp ends; so does the dummy. An unregistered player body's warp waits up to 30
@@ -5983,6 +5991,7 @@ internal sealed partial class SelfTestRunner
                         || at < asked
                     )
                         continue;
+                    askAckNote = JsonLine.ReadString(line, "note");
                     if (!ok)
                         AskOutcome(
                             AskResult.Refused,

@@ -686,6 +686,7 @@ internal sealed partial class SelfTestRunner
                 n < 30 ? "fewer than 30 frames"
                 : !Mathf.Approximately(scale0, scale1) ? "the render scale moved"
                 : disturbed ? "a fade or lost focus"
+                : PerfMsaaHeld(variant) ? "Render.MSAA held at 1 by foveation"
                 : null;
             window.Invalid = why != null;
             float waitMs = frames > 0 ? (float)((t1.Wait - t0.Wait) / frames) : float.NaN;
@@ -708,6 +709,28 @@ internal sealed partial class SelfTestRunner
             if (turned != 0f && VRRig.Instance != null)
                 VRRig.Instance.RotateYaw(-turned);
         }
+    }
+
+    /// <summary>The variant asks for MSAA above 1 while foveated rendering holds it at 1: the window measures the
+    /// baseline's MSAA under another name.</summary>
+    static bool PerfMsaaHeld(PerfVariant variant)
+    {
+        if (variant == null || !RenderFixesFeature.MsaaLocked)
+            return false;
+        foreach (var set in variant.Sets)
+            if (
+                set.Section == "Render"
+                && set.Key == "MSAA"
+                && int.TryParse(
+                    set.Value,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out int msaa
+                )
+                && msaa > 1
+            )
+                return true;
+        return false;
     }
 
     const int PerfStillReads = 16;

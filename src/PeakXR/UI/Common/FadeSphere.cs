@@ -62,7 +62,7 @@ internal sealed class FadeSphere : MonoBehaviour
         var go = UIMaterials.MeshObject("PeakXR_Fade", mesh, fadeMaterial, parent);
         go.GetComponent<MeshRenderer>().sortingOrder = PeakXR.Core.DrawOrder.Fade;
         EyeOnly.Add(go, eye);
-        // Radius 0.3 m: beyond every near plane in use (rig.camera NearClip is at most 0.1 m).
+        // Radius 0.3 m: beyond every near plane in use (rig.camera's is 3 cm times the rig scale, under 0.1 m).
         go.transform.localScale = Vector3.one * 0.6f;
 
         var sphere = go.AddComponent<FadeSphere>();

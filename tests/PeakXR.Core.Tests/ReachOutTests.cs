@@ -43,13 +43,14 @@ public class ReachOutTests
     }
 
     [Theory]
-    [InlineData(0f, 0.65f)]
-    [InlineData(float.NaN, 0.65f)]
-    [InlineData(float.PositiveInfinity, 0.65f)]
-    [InlineData(0.4f, 0.5f)]
+    [InlineData(0f, 0.75f)]
+    [InlineData(float.NaN, 0.75f)]
+    [InlineData(float.PositiveInfinity, 0.75f)]
+    [InlineData(0.4f, 0.75f)]
     [InlineData(1.0f, 0.8f)]
-    [InlineData(0.7f, 0.7f)]
-    public void Arm_IsNominalUntilLearned_ThenClamped(float learned, float expect) =>
+    [InlineData(0.7f, 0.75f)]
+    [InlineData(0.78f, 0.78f)]
+    public void Arm_IsAtLeastItsFloor_ThenClamped(float learned, float expect) =>
         TestUtil.Near(expect, ReachOut.Arm(learned));
 
     static readonly Vector3 Sh = new(0.18f, 1.35f, 0f);
@@ -437,5 +438,220 @@ public class ReachOutTests
         Assert.Equal(-1, t.ArmedFriend);
         Frame(t, 0.55f, 1f, true, (2, 0f, true), (1, 11f, true));
         Assert.Equal(2, t.ArmedFriend);
+    }
+
+    // ---------------------------------------------------------------- #451: a reach in the player's terms
+
+    /// <summary>The rig run that reproduced #451 (repro-b-451): world metres at rig scale 0.911, the head pitched
+    /// 60 degrees at a friend's hand 84 degrees under the eye, the arm taught to its clamp.</summary>
+    const float Rig451 = 0.911f;
+
+    static readonly Vector3 Eye451 = new(0f, 1.6f, 0f);
+
+    static Vector3 Down451(float downDeg)
+    {
+        float a = downDeg * MathF.PI / 180f;
+        return new Vector3(0f, -MathF.Sin(a), MathF.Cos(a));
+    }
+
+    /// <summary>An open hand held 0.4 s at one pose, from no pick, fed to the tracker as SocialHands feeds it.</summary>
+    static bool Arms451(
+        Vector3 shoulder,
+        Vector3 eye,
+        Vector3 hand,
+        Vector3 target,
+        float learnedArm
+    )
+    {
+        float angle = ReachOut.AimDegrees(shoulder, eye, hand, target);
+        float stretch = ReachOut.Stretch(shoulder, hand, ReachOut.Arm(learnedArm));
+        var t = new ReachOutTracker();
+        for (float now = 0f; now <= 0.4f; now += 1f / 72f)
+        {
+            t.Begin();
+            if (angle <= ReachOut.HoldDegrees)
+                t.Offer(7, angle, true);
+            t.Step(stretch, ReachOut.DefaultStretch, true, now);
+        }
+        return t.ArmedNow;
+    }
+
+    /// <summary>The eye where the rig had it, the head pitched down by <paramref name="headPitchDeg"/>.</summary>
+    static bool Arms451(float headPitchDeg, Vector3 hand, Vector3 target, float learnedArm)
+    {
+        var neck = HeadNeck.Point(
+            Eye451,
+            UnityQuat.Euler(headPitchDeg, 0f, 0f),
+            BodySlotLayout.NeckFromHead,
+            1f
+        );
+        return Arms451(ReachOut.Shoulder(neck, 0f, false), Eye451, hand, target, learnedArm);
+    }
+
+    [Theory]
+    [InlineData(0.55f, 0f)]
+    [InlineData(0.55f, 10f)]
+    [InlineData(0.60f, 0f)]
+    [InlineData(0.60f, 10f)]
+    [InlineData(0.65f, 0f)]
+    [InlineData(0.65f, 10f)]
+    public void SessionPose_OverTheLip_Arms(float dWorld, float yawDeg)
+    {
+        var target = Eye451 + Down451(84f) * (2.5f / Rig451);
+        var dir = Vector3.Transform(
+            Down451(84f),
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawDeg * MathF.PI / 180f)
+        );
+        Assert.True(Arms451(60f, Eye451 + dir * (dWorld / Rig451), target, 0.82f));
+    }
+
+    [Theory]
+    // On the line of sight at the session's real eye-to-hand range, a friend 20, 50 and 65 degrees down.
+    [InlineData(20f, 0.64f)]
+    [InlineData(50f, 0.78f)]
+    [InlineData(65f, 0.64f)]
+    public void HandOnTheLineOfSight_Arms(float downDeg, float eyeHand)
+    {
+        var target = Eye451 + Down451(downDeg) * 3f;
+        float pitch = MathF.Max(0f, MathF.Min(60f, downDeg - 15f));
+        var hand = Eye451 + Down451(downDeg) * eyeHand;
+        Assert.True(Arms451(pitch, hand, target, 0.82f));
+        Assert.True(Arms451(pitch, hand, target, 0f));
+    }
+
+    [Theory]
+    // Head pitch, the friend from the eye, the hand from the eye, the learned arm (0: none yet).
+    [InlineData(60f, 0f, -2.729f, 0.287f, 0.3f, -0.6f, -0.1f, 0.82f)] // carried back, friend straight below
+    [InlineData(0f, 0f, -0.5f, 3f, 0.25f, -0.75f, 0f, 0.82f)] // hanging arm, friend level ahead
+    [InlineData(0f, 0f, -0.5f, 3f, 0.2f, -0.45f, 0.25f, 0.82f)] // hands at the belly
+    [InlineData(0f, 0f, -0.5f, 3f, 0.2f, -0.45f, 0.25f, 0f)]
+    [InlineData(0f, 0f, -0.5f, 3f, 0.2f, -0.35f, 0.35f, 0.82f)] // forearm forward, a full-length arm
+    [InlineData(0f, 0f, -0.5f, 3f, 0.1f, -0.35f, 0.2f, 0f)] // hand at the chest
+    [InlineData(0f, 0f, -0.5f, 3f, 0f, -0.043f, 0.256f, 0f)] // hand at the face, on the line of sight
+    public void AHandNotReaching_DoesNotArm(
+        float headPitch,
+        float tx,
+        float ty,
+        float tz,
+        float hx,
+        float hy,
+        float hz,
+        float learned
+    ) =>
+        Assert.False(
+            Arms451(
+                headPitch,
+                Eye451 + new Vector3(hx, hy, hz),
+                Eye451 + new Vector3(tx, ty, tz),
+                learned
+            )
+        );
+
+    [Theory]
+    // Hands that stay on the body while the head pitches about the neck to look at a friend below: head pitch, how
+    // far down the friend is, the hand from the level eye. No arm learned yet, the loosest gate.
+    [InlineData(45f, 45f, 0.2f, -0.45f, 0.25f)] // belly, to the side
+    [InlineData(60f, 45f, 0.2f, -0.45f, 0.25f)]
+    [InlineData(45f, 65f, 0.05f, -0.45f, 0.25f)] // belly, centred under the eyes
+    [InlineData(45f, 45f, 0.1f, -0.55f, 0.2f)] // belt
+    [InlineData(60f, 65f, 0.1f, -0.55f, 0.2f)]
+    [InlineData(60f, 45f, 0.1f, -0.35f, 0.2f)] // chest
+    [InlineData(60f, 65f, 0.05f, -0.3f, 0.2f)]
+    public void HandsOnTheBody_LookingDownAtAFriend_DoNotArm(
+        float headPitch,
+        float friendDown,
+        float hx,
+        float hy,
+        float hz
+    )
+    {
+        var rot = UnityQuat.Euler(headPitch, 0f, 0f);
+        var neck = Eye451 + BodySlotLayout.NeckFromHead;
+        var eye = neck - UnityQuat.Rotate(rot, BodySlotLayout.NeckFromHead);
+        Assert.False(
+            Arms451(
+                ReachOut.Shoulder(neck, 0f, false),
+                eye,
+                Eye451 + new Vector3(hx, hy, hz),
+                eye + Down451(friendDown) * 3f,
+                0f
+            )
+        );
+    }
+
+    [Theory]
+    // Kept on purpose (#451, the owner's decision): an open hand hanging at the side points at a friend climbing
+    // almost straight below, since a straight arm down to them is a hanging arm, and a squeeze helps them up. Head
+    // pitch, how far down the friend is, the hand from the level eye, the learned arm (0: none yet).
+    [InlineData(45f, 84f, 0.25f, -0.75f, 0f, 0f)]
+    [InlineData(60f, 84f, 0.25f, -0.75f, 0f, 0.82f)]
+    [InlineData(45f, 65f, 0.22f, -0.72f, 0.1f, 0f)]
+    [InlineData(60f, 65f, 0.22f, -0.72f, 0.1f, 0.82f)]
+    public void AHandHangingOverAFriendBelow_Arms(
+        float headPitch,
+        float friendDown,
+        float hx,
+        float hy,
+        float hz,
+        float learned
+    )
+    {
+        var rot = UnityQuat.Euler(headPitch, 0f, 0f);
+        var neck = Eye451 + BodySlotLayout.NeckFromHead;
+        var eye = neck - UnityQuat.Rotate(rot, BodySlotLayout.NeckFromHead);
+        Assert.True(
+            Arms451(
+                ReachOut.Shoulder(neck, 0f, false),
+                eye,
+                Eye451 + new Vector3(hx, hy, hz),
+                eye + Down451(friendDown) * 3f,
+                learned
+            )
+        );
+    }
+
+    [Fact]
+    public void TheLipStepsRest_AtTheSideArms_AtTheChestDoesNot()
+    {
+        // dummy.vr.451 at the lip: the head pitched 60 degrees, the dummy's hand 84 degrees under the eye, the arm
+        // taught to its clamp. A rest at the side arms there, so every pose after it was a kept pick; the step rests
+        // at the chest (SelfTestRunner.RealArmRest: 0.1 m right, 0.3 m under, 0.15 m ahead of the eye).
+        var target = Eye451 + Down451(84f) * (2.5f / Rig451);
+        Assert.True(Arms451(60f, Eye451 + new Vector3(0.25f, -0.75f, 0f), target, 0.82f));
+        Assert.False(Arms451(60f, Eye451 + new Vector3(0.1f, -0.3f, 0.15f), target, 0.82f));
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.82f)]
+    public void TheStepsPoses_KeepTheirVerdicts(float learned)
+    {
+        // The self-test steps pose on the gate's own shoulder line (SelfTestRunner.MpReachOut.ReachOutPose).
+        var target = Eye451 + new Vector3(0f, -0.5f, 3f);
+        var shoulder = ReachOut.Shoulder(Eye451 + BodySlotLayout.NeckFromHead, 0f, false);
+        var to = Vector3.Normalize(target - shoulder);
+        float arm = ReachOut.Arm(learned);
+        Assert.True(Arms451(shoulder, Eye451, shoulder + to * (0.95f * arm), target, learned));
+        float halfBent = ReachOut.DefaultStretch - ReachOut.StretchExit;
+        Assert.False(Arms451(shoulder, Eye451, shoulder + to * (halfBent * arm), target, learned));
+        var off = Vector3.Transform(
+            to,
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 4f)
+        );
+        Assert.False(Arms451(shoulder, Eye451, shoulder + off * (0.95f * arm), target, learned));
+    }
+
+    [Fact]
+    public void AimDegrees_TheEyeLineNeedsTheHandOutFromTheFace()
+    {
+        var target = Eye451 + new Vector3(0f, -0.5f, 3f);
+        var to = Vector3.Normalize(target - Eye451);
+        var shoulder = ReachOut.Shoulder(Eye451 + BodySlotLayout.NeckFromHead, 0f, false);
+        Assert.True(ReachOut.AimDegrees(shoulder, Eye451, Eye451 + to * 0.6f, target) < 1f);
+        var atFace = Eye451 + to * (ReachOut.EyeLineMin - 0.05f);
+        TestUtil.Near(
+            ReachOut.AimDegrees(shoulder, atFace, target),
+            ReachOut.AimDegrees(shoulder, Eye451, atFace, target)
+        );
     }
 }

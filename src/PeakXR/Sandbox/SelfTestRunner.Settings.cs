@@ -10,6 +10,7 @@ using BepInEx.Logging;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Render;
+using PeakXR.UI.Settings;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -30,6 +31,7 @@ internal sealed partial class SelfTestRunner
         "Interaction.GripMode",
         "Locomotion.MoveRelativeTo",
         "Interaction.Binoculars.Mode",
+        "Camera.CalibrateHeightOnStart",
     };
 
     /// <summary>Every config entry by <c>Section.Key</c>, refreshed by <see cref="Entries"/>.</summary>
@@ -268,7 +270,6 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     static readonly Probe[] Probes =
     {
-        new("Camera.NearClip", null, 0.3f, true, false, ReadNearClip),
         new(
             "Render.ShadowDistance",
             0f,
@@ -283,20 +284,16 @@ internal sealed partial class SelfTestRunner
             1f,
             true,
             true,
-            () => ReadUrp(u => Deferred(u) ? Unused : Show(u.msaaSampleCount))
+            () =>
+                ReadUrp(u =>
+                    Deferred(u) || RenderFixesFeature.MsaaLocked ? Unused : Show(u.msaaSampleCount)
+                )
         ),
     };
 
-    /// <summary>The MSAA reading on a deferred renderer, which forces one sample whatever the setting.</summary>
-    const string Unused = "deferred: unused";
-
-    static string ReadNearClip()
-    {
-        var rig = VRRig.Instance;
-        return rig != null && rig.HeadCamera != null
-            ? Show(rig.HeadCamera.nearClipPlane)
-            : "no camera";
-    }
+    /// <summary>The MSAA reading on a deferred renderer, which forces one sample whatever the setting, and while
+    /// foveated rendering holds it at 1 (<see cref="RenderFixesFeature.MsaaLocked"/>).</summary>
+    const string Unused = "unused: deferred, or held at 1 by foveation";
 
     static string ReadUrp(Func<UniversalRenderPipelineAsset, string> read) =>
         GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp
@@ -598,6 +595,273 @@ internal sealed partial class SelfTestRunner
             Interlocked.CompareExchange(ref first, line, null);
             Volatile.Write(ref last, line);
             Interlocked.Increment(ref count);
+        }
+
+        public void Dispose() { }
+    }
+
+    // ---------------------------------------------------------------- vr.663
+
+    /// <summary>The MSAA hold's caption reads this (UISettingsFeature's "Off (foveation on)", or a shorter one).</summary>
+    const string HoldCaptionWord = "foveation";
+
+    /// <summary>Render.MSAA and Render.Foveation as they were before vr.663; restored by <see cref="MsaaLockRestore"/>.</summary>
+    int msaaWas;
+    float foveationWas;
+    bool msaaLockSaved;
+
+    /// <summary>vr.663's log tap; a timed-out step skips its own removal, so <see cref="MsaaLockRestore"/> removes it.</summary>
+    HoldLineTap holdTap;
+
+    /// <summary>
+    /// vr.663 (#6): the MSAA row is held at Off while foveated rendering is on and can run, the game's own disabled
+    /// dropdown with a reason caption, redrawn in place in the frame the Foveation row changes, and URP renders with
+    /// one sample; the saved Render.MSAA stays. The rig runs Direct3D11 without foveation caps, so the machine is
+    /// forced (<see cref="RenderFixesFeature.ForcedMachine"/>). Ends in a fixed order also after a failed check: the
+    /// live machine, both settings back, a quality apply, and URP's count checked against the effective MSAA.
+    /// </summary>
+    IEnumerator MsaaLockStep()
+    {
+        var msaa = RenderFixesFeature.Msaa;
+        var foveation = RenderFixesFeature.Foveation;
+        if (msaa == null || foveation == null)
+        {
+            stepSkip = "render.fixes is not active";
+            yield break;
+        }
+        msaaWas = msaa.Value;
+        foveationWas = foveation.Value;
+        msaaLockSaved = true;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        yield return MsaaLockBody(fails, notes);
+        yield return MsaaLockEnd(fails, notes);
+        Conclude(fails, notes);
+    }
+
+    IEnumerator MsaaLockBody(List<string> fails, List<string> notes)
+    {
+        yield return OpenVRTab();
+        if (!stepOk)
+            yield break;
+        // The idle hands point ahead; their laser would rest on a row and show its preview in the strip.
+        yield return HandsAside();
+        var menu = vrTabMenu;
+        var msaa = RenderFixesFeature.Msaa;
+        var foveation = RenderFixesFeature.Foveation;
+        msaa.Value = 2;
+        foveation.Value = 0f;
+        RenderFixesFeature.ForcedMachine = ("Direct3D12", 1, false, true);
+        VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
+        // Past the fill and the quality debounce of the two writes above.
+        yield return Wait(1f);
+        var cell = SettingPreviews.CellOf(msaa);
+        var dropdown = DropdownOf(cell);
+        var level = DropdownOf(SettingPreviews.CellOf(foveation));
+        if (dropdown == null || level == null)
+        {
+            fails.Add("no MSAA or Foveated rendering dropdown on the Graphics page");
+            yield break;
+        }
+        MsaaRowIs("Direct3D12 at level 0", dropdown, held: false, 2, fails);
+
+        // Medium through the row's own dropdown, as a pick does; everything below reads the same frame.
+        int problems = report.CurrentProblems;
+        using (var tap = new HoldLineTap())
+        {
+            holdTap = tap;
+            BepInEx.Logging.Logger.Listeners.Add(tap);
+            try
+            {
+                level.value = 2;
+                if (msaa.Value != 2)
+                    fails.Add($"Render.MSAA rewritten to {msaa.Value} by the hold");
+                if (SettingPreviews.CellOf(msaa) != cell)
+                    fails.Add("the MSAA row was spawned again, not redrawn in place");
+                MsaaRowIs("Direct3D12 at level 0.5", dropdown, held: true, 1, fails);
+                DrainModLog();
+                if (report.CurrentProblems > problems)
+                    fails.Add("turning foveation on logged: " + report.CurrentLastProblem);
+                yield return UrpMsaa(1, "held", fails, notes);
+                if (!RenderDriver.IdlePacing && tap.Count != 1)
+                    fails.Add($"{tap.Count} 'held at 1' line(s) for one hold, want 1");
+            }
+            finally
+            {
+                BepInEx.Logging.Logger.Listeners.Remove(tap);
+                holdTap = null;
+            }
+        }
+
+        // Resting on the row: its description in the strip.
+        var stage = PreviewStage.Instance;
+        if (stage != null)
+        {
+            // A hover waits for a change on show to end (PreviewClock.Tick): the Foveation pick's runs 1.8 s.
+            yield return WaitFor(() => !stage.ShowsChange, 3f);
+            stage.HoverEnter(msaa);
+            yield return Wait(0.6f);
+            var footer = VRTabGrid.Footer;
+            string description = msaa.Description?.Description ?? "";
+            if (
+                !stage.ShowsText
+                || footer == null
+                || !footer.text.Contains(description, StringComparison.Ordinal)
+            )
+                fails.Add("resting on the held MSAA row shows no description in the strip");
+            yield return ShotAt("vr-663-locked", CentreOf(cell.transform));
+            stage.HoverExit(msaa);
+        }
+
+        level.value = 0;
+        MsaaRowIs("Direct3D12 back at level 0", dropdown, held: false, 2, fails);
+        yield return UrpMsaa(2, "free again", fails, notes);
+        yield return ShotAt("vr-663-free", CentreOf(cell.transform));
+
+        RenderFixesFeature.ForcedMachine = ("Vulkan", 1, true, true);
+        foveation.Value = 0.5f;
+        VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
+        yield return Wait(0.5f);
+        MsaaRowIs(
+            "Vulkan with XR_FB_foveation at 0.5",
+            DropdownOf(SettingPreviews.CellOf(msaa)),
+            true,
+            1,
+            fails
+        );
+
+        RenderFixesFeature.ForcedMachine = ("Direct3D11", 1, false, true);
+        VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
+        yield return Wait(0.5f);
+        MsaaRowIs("Direct3D11 at 0.5", DropdownOf(SettingPreviews.CellOf(msaa)), false, 2, fails);
+    }
+
+    /// <summary>The end of vr.663, in this order whatever failed before: RenderDriver writes the sample count only from
+    /// a quality change, and the forced machine raises none, so the step writes Render.MSAA away and back.</summary>
+    IEnumerator MsaaLockEnd(List<string> fails, List<string> notes)
+    {
+        MsaaLockRestore();
+        if (vrTabMenu != null && vrTabMenu.isActiveAndEnabled)
+            VRTabGrid.Select(vrTabMenu, SettingCatalog.GraphicsPage);
+        yield return Wait(1.5f);
+        if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset urp)
+        {
+            notes.Add("end: no URP asset");
+            yield break;
+        }
+        int want = Deferred(urp) ? 1 : RenderFixesFeature.EffectiveMsaa;
+        if (urp.msaaSampleCount == want)
+            notes.Add($"end: URP MSAA {want} for the real machine");
+        else if (RenderDriver.IdlePacing)
+            notes.Add("end: not checked: headset hidden");
+        else
+            fails.Add($"end: URP MSAA {urp.msaaSampleCount}, want {want} for the real machine");
+    }
+
+    /// <summary>The live machine and the saved Render.MSAA and Render.Foveation back; also after a timed-out or
+    /// thrown vr.663 (its caller runs it). Writes MSAA to another value and back, so the quality apply runs even when
+    /// the restore changed nothing. Does nothing the second time.</summary>
+    void MsaaLockRestore()
+    {
+        RenderFixesFeature.ForcedMachine = null;
+        if (holdTap != null)
+        {
+            BepInEx.Logging.Logger.Listeners.Remove(holdTap);
+            holdTap = null;
+        }
+        if (!msaaLockSaved)
+            return;
+        msaaLockSaved = false;
+        RenderFixesFeature.Foveation.Value = foveationWas;
+        RenderFixesFeature.Msaa.Value = msaaWas == 2 ? 4 : 2;
+        RenderFixesFeature.Msaa.Value = msaaWas;
+    }
+
+    static TMPro.TMP_Dropdown DropdownOf(SettingsUICell cell)
+    {
+        var ui =
+            cell != null
+                ? cell.GetComponentInChildren<Zorro.Settings.UI.EnumSettingUI>(true)
+                : null;
+        return ui != null ? ui.dropdown : null;
+    }
+
+    /// <summary>The MSAA row as <paramref name="held"/> wants it: greyed with the hold's caption on the Off choice, or
+    /// open showing the saved "2x"; and the effective MSAA <paramref name="effective"/>.</summary>
+    static void MsaaRowIs(
+        string when,
+        TMPro.TMP_Dropdown dropdown,
+        bool held,
+        int effective,
+        List<string> fails
+    )
+    {
+        if (RenderFixesFeature.EffectiveMsaa != effective)
+            fails.Add(
+                $"{when}: effective MSAA {RenderFixesFeature.EffectiveMsaa}, want {effective}"
+            );
+        if (dropdown == null)
+        {
+            fails.Add($"{when}: no MSAA dropdown");
+            return;
+        }
+        string shown =
+            dropdown.value >= 0 && dropdown.value < dropdown.options.Count
+                ? dropdown.options[dropdown.value].text
+                : "";
+        if (dropdown.interactable == held)
+            fails.Add($"{when}: MSAA dropdown interactable {dropdown.interactable}");
+        if (!held)
+        {
+            if (shown != "2x")
+                fails.Add($"{when}: MSAA dropdown shows '{shown}', want '2x'");
+            return;
+        }
+        if (shown == "Off" || !shown.Contains(HoldCaptionWord, StringComparison.OrdinalIgnoreCase))
+            fails.Add($"{when}: MSAA dropdown shows '{shown}', want the hold's caption");
+        var caption = dropdown.captionText;
+        if (caption != null)
+        {
+            caption.ForceMeshUpdate();
+            if (caption.isTextTruncated)
+                fails.Add($"{when}: the hold's caption '{caption.text}' is cut short");
+        }
+    }
+
+    /// <summary>Waits up to 1.5 s (the 0.4 s quality debounce plus margin) for URP's sample count; a deferred renderer
+    /// always has 1, and while the headset is hidden the apply waits, so that is a note.</summary>
+    static IEnumerator UrpMsaa(int want, string what, List<string> fails, List<string> notes)
+    {
+        if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset urp)
+        {
+            notes.Add($"{what}: no URP asset");
+            yield break;
+        }
+        if (Deferred(urp))
+            want = 1;
+        yield return WaitFor(() => urp.msaaSampleCount == want, 1.5f);
+        if (urp.msaaSampleCount == want)
+            notes.Add($"{what}: URP MSAA {want}");
+        else if (RenderDriver.IdlePacing)
+            notes.Add($"{what}: not checked: headset hidden");
+        else
+            fails.Add($"{what}: URP MSAA {urp.msaaSampleCount}, want {want}");
+    }
+
+    /// <summary>Counts RenderDriver's "held at 1 while foveated rendering is on" lines while added to the log.</summary>
+    sealed class HoldLineTap : ILogListener
+    {
+        int count;
+
+        public int Count => Volatile.Read(ref count);
+
+        public void LogEvent(object sender, LogEventArgs eventArgs)
+        {
+            if (
+                eventArgs.Data?.ToString() is { } text
+                && text.Contains("held at 1 while foveated rendering", StringComparison.Ordinal)
+            )
+                Interlocked.Increment(ref count);
         }
 
         public void Dispose() { }

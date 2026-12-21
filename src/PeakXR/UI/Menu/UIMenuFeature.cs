@@ -45,6 +45,9 @@ public sealed class UIMenuFeature : Feature
 
         // Title menu canvas (MainMenu root holds MainMenuPageHandler) and every LoadingScreen prefab's canvas.
         CanvasRules.AddCustomMenu("MainMenuPageHandler", stage);
+        // The main page (A/MainMenuMainPage.cs:16) stands over the beach as the game draws it: no PeakXR plate (#435).
+        // Its other pages (settings, first-time setup, join) keep the plate or the game's panel.
+        CanvasRules.AddPlatelessPage(typeof(MainMenuMainPage));
         CanvasRules.AddCustom("LoadingScreen", space);
         // Boot splash canvas (Pretitle/Anim/Canvas, screen space camera), shown in the loading room. Only with
         // the room on: without it the splash keeps ui.world's default panel and its own camera.

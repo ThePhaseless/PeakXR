@@ -74,6 +74,28 @@ public sealed class SelfTestFeature : Feature
     internal static bool ElbowShots { get; } =
         Array.IndexOf(Environment.GetCommandLineArgs(), ElbowShotsFlag) >= 0;
 
+    /// <summary>Film these steps (the next argument, as <see cref="OnlyFlag"/>'s list) into
+    /// <c>film-&lt;step&gt;-&lt;view&gt;/</c> beside the shots, for <c>tools/film.sh</c> (<see cref="SelfTestRunner"/>'s
+    /// film). Single-player script only. Pictures for an issue: filming costs frames, so the run's verdicts come from
+    /// one without it.</summary>
+    public const string FilmFlag = "-peakxr-film";
+
+    /// <summary>The film's view: <c>front</c> (default), <c>side</c> or <c>eye</c>.</summary>
+    public const string FilmViewFlag = "-peakxr-film-view";
+
+    /// <summary>The film's frame rate, 1 to 30 (default 15).</summary>
+    public const string FilmFpsFlag = "-peakxr-film-fps";
+
+    /// <summary>The value after <paramref name="flag"/>, empty when the flag has none, null without the flag.</summary>
+    internal static string ValueOf(string flag)
+    {
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, flag);
+        if (i < 0)
+            return null;
+        return i + 1 < args.Length ? args[i + 1] : "";
+    }
+
     /// <summary>Seeds the fault the UI steps' pixel proofs are there for: each proved element keeps its place, alpha and
     /// text but never reaches the eye (<see cref="SelfTestRunner.DrawnOrRecordOnly"/>), so every step with a proof must
     /// fail.</summary>

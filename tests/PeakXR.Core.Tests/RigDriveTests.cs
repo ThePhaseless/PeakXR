@@ -112,6 +112,13 @@ public class RigDriveTests
         );
 
     [Fact]
+    public void LiftHead_IsTheExactStep() =>
+        Assert.Equal(
+            """{"at_s":0,"action":"move_head","args":{"offset":[0,-0.1,0],"frame":"playspace"}}""",
+            RigDrive.LiftHead(0f, -0.1f)
+        );
+
+    [Fact]
     public void EyeGaze_IsTheExactStep() =>
         Assert.Equal(
             """{"at_s":0.1,"action":"set_eye_gaze","args":{"yaw":-20,"pitch":10,"tracked":true}}""",
@@ -174,6 +181,15 @@ public class RigDriveTests
         Assert.Equal("head", Args(HandSteps[7])["relative_to"]);
         Assert.False(Args(HandSteps[6]).ContainsKey("relative_to"));
         Assert.Equal(3, ((List<object>)Args(HandSteps[6])["position"]).Count);
+    }
+
+    [Fact]
+    public void Pose_SendsPitchOnlyWhenGiven()
+    {
+        Assert.False(Args(HandSteps[6]).ContainsKey("pitch"));
+        var args = Args(RigDrive.Pose(0f, false, 0.2f, 1.35f, -0.35f, 0f, false, -12.5f));
+        Assert.Equal(-12.5, args["pitch"]);
+        Assert.Equal(0.0, args["yaw"]);
     }
 
     [Fact]

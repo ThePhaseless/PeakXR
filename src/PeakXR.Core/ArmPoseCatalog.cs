@@ -139,6 +139,17 @@ public static class ArmPoseCatalog
             Back,
             held: true
         ),
+        // Both hands close in front of the body, where a player said the elbows fold in (#424): together in front of
+        // the sternum, resting on the belly, and fists by the ribs, the last near the unfold's MinReach on the scout.
+        new(
+            "chest",
+            new Vector3(0.1f, -0.32f, 0.12f),
+            new Vector3(-0.6f, 0.6f, 0.5f),
+            Up,
+            held: true
+        ),
+        new("stomach", new Vector3(0.12f, -0.58f, 0.16f), new Vector3(-0.8f, 0f, 0.6f), Up),
+        new("tucked", new Vector3(0.18f, -0.4f, -0.07f), Forward, Up),
         new(
             "cross-chest",
             new Vector3(-0.2f, -0.22f, 0.15f),

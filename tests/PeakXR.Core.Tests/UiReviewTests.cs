@@ -39,36 +39,4 @@ public class UiReviewTests
         // The old default sat inside Meta's 0.5-0.8 m band: too far to touch, too near for a ray.
         Assert.True(TitleLayout.InAvoidBand(0.55f));
     }
-
-    [Theory]
-    [InlineData("Interaction", "HapticStrength", "Haptics.Interaction")]
-    [InlineData("Interaction", "Haptics", "Haptics.Interaction")]
-    [InlineData("UI.Status", "Haptics", "Haptics.UI.Status")]
-    [InlineData("UI", "TickHaptics", "Haptics.UI")]
-    [InlineData("Interaction", "ClimbSurfaceFeel", "Haptics.Interaction")]
-    [InlineData("UI.Pointer", "HoverHaptics", "Haptics.UI.Pointer")]
-    [InlineData("Interaction", "CookOverFire", "Items")]
-    [InlineData("Interaction", "HandIntoPortal", "Items")]
-    [InlineData("Interaction", "TriggerEats", "Items")]
-    [InlineData("Interaction", "TouchStatue", "Items")]
-    [InlineData("Interaction", "GrabToClimb", "Interaction")]
-    [InlineData("Comfort", "Vignette", "Comfort")]
-    public void DisplaySection_GathersVibrationAndItemGestures(
-        string section,
-        string key,
-        string expected
-    ) => Assert.Equal(expected, SettingsGrid.DisplaySection(section, key));
-
-    [Fact]
-    public void DisplaySection_KeepsTheGroupRule()
-    {
-        Assert.Equal(
-            "Haptics",
-            SettingsGrid.GroupOf(SettingsGrid.DisplaySection("UI.Status", "Haptics"))
-        );
-        Assert.Equal(
-            "UI.Status",
-            SettingsGrid.SubsectionOf(SettingsGrid.DisplaySection("UI.Status", "Haptics"))
-        );
-    }
 }

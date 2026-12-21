@@ -12,7 +12,7 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>Items vr.14b tries, in order: BingBong first (a front the game holds in both hands). <c>Measure</c>
     /// reads the second grip where the free hand joined (AvatarPoseDriver.SecondGripItemLocal), which the join may
-    /// have moved off the drawn grip (a line's nearest point, a fist seated on the game's own, #452).</summary>
+    /// have moved off the drawn grip (a line's nearest point).</summary>
     static readonly string[] BetweenItems = { "BingBong", "RopeSpool" };
 
     /// <summary>How far (m) the middle of the item's grips may be from the middle of the hands.</summary>

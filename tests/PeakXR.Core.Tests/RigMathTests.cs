@@ -313,7 +313,7 @@ public class RigMathTests
     /// <summary>
     /// rig.camera's chain from a zero-debt placement on: the anchor snaps to the goal and the room anchor goes on
     /// <see cref="RigMath.ZeroDebtAnchor"/>; each frame after, the view hold holds the swaying body, the anchor follows
-    /// the held point at <paramref name="rate"/> (Camera.BodySmoothing, 0.1 m at most), and D0 reads H through
+    /// the held point at <paramref name="rate"/> (rig.camera's body follow rate, 0.1 m at most), and D0 reads H through
     /// <see cref="BodyStance.OwnFrame"/> with own motion for the recenter's pose window (0.6 s). The tracked head stays
     /// on its placed spot, plus <paramref name="step"/> (tracking space, eased in over 0.6 s from 3 s on). Returns the
     /// largest |D0| of the first 3 s and D0 at the end.

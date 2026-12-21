@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Render;
+using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using PeakXR.XR;
 using PeakXR.XRInput;
@@ -30,6 +31,13 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>Same cap as vanilla characterPovMaxDistance (MainCameraMovement.cs:21).</summary>
     private const float MaxBodyLag = 0.1f;
+
+    /// <summary>How tightly the view follows the body it rides on (per second): filters the body's physics jitter
+    /// while <see cref="MaxBodyLag"/> caps the trail.</summary>
+    internal const float BodySmoothing = 20f;
+
+    /// <summary>Near plane in real metres, so hands and held items close to the face stay visible.</summary>
+    internal const float NearClip = 0.03f;
 
     /// <summary>Eyes in front of (x) the mass centre and above (y) the hip until the first upright sample of the character; a
     /// guess near the scout's measured (0.25-0.32, 0.95-0.99), so the view starts at the avatar's eyes and the first
@@ -337,6 +345,87 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>The recenter hold ring, for the self-test (vr.185); null without a rig driver.</summary>
     internal static HoldCue RecenterCue => instance != null ? instance.holdCue : null;
+
+    /// <summary>Both triggers as sampled, before the start height prompt takes them: [0] left, [1] right.</summary>
+    internal static readonly float[] RawTrigger = new float[2];
+
+    /// <summary>The last frame whose sample the prompt takes the triggers from. LateUpdate renews it one frame ahead,
+    /// so a driver that stops (disabled, a throw, a rollback) gives them back by itself.</summary>
+    private static int takeTriggersUntilFrame = -1;
+
+    /// <summary>The triggers are taken from the game this frame (self-test vr.456).</summary>
+    internal static bool TriggersTaken => Time.frameCount <= takeTriggersUntilFrame;
+
+    /// <summary>Unattended two-client runs only (set in SelfTestRunner.MpScript): no start calibration, nobody is
+    /// there to pull the trigger. Not a setting: nothing saves or shows it.</summary>
+    internal static bool NoStartHeight;
+
+    /// <summary>The start height calibration (Camera.CalibrateHeightOnStart); null without a rig driver.</summary>
+    internal static StartHeight StartCalibration => instance != null ? instance.startHeight : null;
+
+    /// <summary>Times the start height prompt went up (self-test).</summary>
+    internal static int StartHeightPrompts;
+
+    /// <summary>The last start height outcome or waiting notice shown (self-test).</summary>
+    internal static string StartHeightSaid;
+
+    /// <summary>Why the start height prompt is not up, or null (a literal, nothing allocated): the gate's first
+    /// failing term, else the blink it waits for. The self-test prints it.</summary>
+    internal static string StartHeightGate { get; private set; } = "not armed";
+
+    /// <summary>The start height gate read the game's ground flag as off the ground on its last frame (self-test).</summary>
+    internal static bool StartHeightOffGround => instance != null && instance.startHeightAirWas;
+
+    /// <summary><c>XRInputSampler.AfterSample</c>, first of the trigger readers' hooks (rig.camera installs at -900):
+    /// while the start height prompt is up the game sees both triggers at rest.</summary>
+    internal static void TakeTriggers()
+    {
+        RawTrigger[0] = VRInput.Left.Trigger;
+        RawTrigger[1] = VRInput.Right.Trigger;
+        if (Time.frameCount > takeTriggersUntilFrame)
+            return;
+        VRInput.Left.Trigger = 0f;
+        VRInput.Right.Trigger = 0f;
+    }
+
+    private readonly StartHeight startHeight = new();
+
+    /// <summary>The measured head height waiting for its blink; NaN when none.</summary>
+    private float startHeightY = float.NaN;
+    private string startHeightNotice;
+    private float startHeightNoticeUntil;
+    private StartHeightPhase startHeightWas;
+    private string startHeightText;
+    private int startHeightTextKey = -1;
+
+    /// <summary>The ring's anchor (HoldCue's "hand") under the prompt's label.</summary>
+    private Transform startHeightSpot;
+
+    /// <summary>Where the prompt's label stands, in the origin's local space.</summary>
+    private Vector3 startHeightAnchor;
+
+    /// <summary>Seconds off the ground by this driver's own count, and whether the last frame read the flag false.</summary>
+    private float startHeightAir;
+    private bool startHeightAirWas;
+
+    /// <summary>Room metres from the eyes to the prompt's label, at eye level.</summary>
+    private const float SpotAhead = 0.8f;
+
+    /// <summary>World metres the ring sits over its anchor (HoldCue's own offset, HoldCue.cs:19).</summary>
+    private const float SpotRing = 0.08f;
+
+    /// <summary>World metres from the anchor up to the label: the mark at <see cref="SpotRing"/> plus ui.affordance's
+    /// 0.1 (AffordanceRuntime's label over a spot).</summary>
+    private const float SpotLabel = 0.18f;
+
+    /// <summary>Degrees off the look past which the prompt hides and gives the triggers back.</summary>
+    private const float SpotCone = 35f;
+
+    /// <summary>The rebind prompt's second line (GameInputIsolation's): smaller and paler.</summary>
+    private const string StartHeightSmall = "\n<size=72%><color=#d8f4ee>";
+
+    private const string StartHeightWaitText =
+        "Height check: stand still" + StartHeightSmall + "on the ground, look ahead</color></size>";
     private readonly SpectateFloor spectateFloor = new();
     private readonly DesktopMirror mirror = new();
 
@@ -532,6 +621,9 @@ internal sealed class RigDriver : MonoBehaviour
     private void Awake()
     {
         rig = GetComponent<VRRig>();
+        // Dies with the rig root and follows the origin when it is placed later in the frame.
+        startHeightSpot = new GameObject("PeakXR.StartHeightSpot").transform;
+        startHeightSpot.SetParent(rig.Origin, false);
 
         // Renders to the headset only while the game's camera is disabled (end cutscenes deactivate the
         // MainCamera object, PeakHandler.cs:77): the view never rides a cutscene camera.
@@ -551,6 +643,11 @@ internal sealed class RigDriver : MonoBehaviour
         mirror.Enable();
         needInitialRecenter = true;
         snap = true;
+        startHeightAir = 0f;
+        startHeightAirWas = false;
+        // Every VR start asks for the height again (#456): one frame's height stood for the whole session.
+        if (CameraFeature.CalibrateHeightOnStartValue && !NoStartHeight)
+            startHeight.Arm();
     }
 
     private void OnDisable()
@@ -577,6 +674,18 @@ internal sealed class RigDriver : MonoBehaviour
         haveAbsorbAnchor = false;
         shareDebt = Vector3.zero;
         cutRequested = warpRequested = false;
+        startHeight.Cancel();
+        takeTriggersUntilFrame = -1;
+        startHeightNotice = null;
+        StartHeightGate = "not armed";
+        startHeightAir = 0f;
+        startHeightAirWas = false;
+        // A measure that never reached its blink must not blink at the next start.
+        if (!float.IsNaN(startHeightY))
+        {
+            pendingHeight = false;
+            startHeightY = float.NaN;
+        }
     }
 
     private void OnDestroy()
@@ -1029,6 +1138,317 @@ internal sealed class RigDriver : MonoBehaviour
         return null;
     }
 
+    /// <summary>Why nobody can be asked or told this frame, or null: there is a body, the player sees the game and
+    /// can answer. The start calibration waits silently here: none of it counts toward the waiting notice, whose
+    /// advice (stand still, on the ground, look ahead) would be wrong or unseen. Every term also hides a prompt that
+    /// is up.</summary>
+    private string StartHeightAbsent(Character c)
+    {
+        if (c == null || !headTracked || LoadingScreenHandler.loading)
+            return "no body";
+        if (needInitialRecenter)
+            return "body not placed yet";
+        if (!XRBootstrapDriver.HeadsetOn || !VRSession.HasFocus)
+            return "headset off or no focus";
+        if (!ViewOnBody)
+            return "view off the body";
+        var d = c.data;
+        // The beach wake-up is 3 s (Character.cs:2084), as long as the waiting notice's count.
+        if (!d.fullyConscious || d.dead || d.passedOutOnTheBeach > 0f)
+            return "not conscious";
+        if (UI.Common.UsesRingView.MenuOpen)
+            return "menu open";
+        // The practice teaches the triggers and gives its own instructions; it ends at the title, and the prompt
+        // comes at the next body.
+        if (UI.Guide.PracticeRun.Running)
+            return "practice running";
+        // The wall fade is black for as long as the head stays in the rock.
+        if (headBlocked || eyeGuard.Black)
+            return "head in a wall";
+        // Hidden until it has landed; the player's own then ends the calibration in Recenter.
+        if (pendingRecenter || XRSessionState.Recenter.Pending)
+            return "recenter on its way";
+        // Not tracking: a controller hanging by the side is out of the headset's cameras and still sends its
+        // trigger, and that is the pose the prompt asks for.
+        if (VRInput.Left.Disconnected || VRInput.Right.Disconnected)
+            return "a controller is off";
+        if (!Affordance.Enabled)
+            return "ui.affordance off";
+        return null;
+    }
+
+    /// <summary>Why the player is too busy for the start height prompt, or null: they stand idle on the ground and
+    /// can see it. Call only when <see cref="StartHeightAbsent"/> is null. These frames count toward the waiting
+    /// notice. Every term holds a prompt back and hides one that is up, so none can make it flap; the last is for a
+    /// prompt that is up (<paramref name="shown"/>), and its other side is Core's level look. A blink is not here:
+    /// it only delays the prompt (see UpdateStartHeight).</summary>
+    private string StartHeightBusy(Character c, bool shown, bool offLeft)
+    {
+        var d = c.data;
+        // Upright(c) without its glider clause, which reads the raw ground flag: a glider in the air is off the
+        // ground below.
+        if (
+            d.isClimbingAnything
+            || d.currentClimbHandle != null
+            || d.currentRagdollControll < RagdollControlThreshold
+        )
+            return "climbing or ragdolled";
+        // The ground flag drops for single physics steps on a still stand (CharacterMovement.cs:757), so it is
+        // read with a grace, by this driver's own count: the game zeroes the time since grounded in the air
+        // (jetpack CharacterMovement.cs:605-610, super jump :503, jump charge :662).
+        if (startHeightAir > GripIntent.GroundGrace || d.fallSeconds > 0f || d.isCarried)
+            return "not standing on the ground";
+        if (!Locomotion.LocomotionInput.StickIdle)
+            return "moving";
+        if (!Affordance.MarkFree(offLeft))
+            return "the off hand's cue is in use";
+        if (
+            shown
+            && Vector3.Angle(rig.Head.forward, StartHeightLabel() - rig.Head.position) > SpotCone
+        )
+            return "looking away";
+        return null;
+    }
+
+    /// <summary>
+    /// The start height calibration (Camera.CalibrateHeightOnStart, #456): at each VR start, once the player stands
+    /// idle and looks ahead, a label asks for a trigger pull; the dominant hand's trigger measures a still 2 s stand,
+    /// the off hand's skips. Both triggers are taken from the game while the prompt or the measure is up, and after
+    /// either until both rest. The height lands behind the recenter's blink (<see cref="pendingHeight"/>).
+    /// </summary>
+    private void UpdateStartHeight(Character c, float dt)
+    {
+        TellStartHeight();
+        if (!startHeight.Pending && !startHeight.TakesTriggers)
+            return;
+        // No return: the update below still gives the triggers back once they rest.
+        if (!CameraFeature.CalibrateHeightOnStartValue || NoStartHeight)
+            startHeight.Cancel();
+        bool offLeft = VRInput.OffHandLeft;
+        bool shown = startHeight.Phase is StartHeightPhase.Prompt or StartHeightPhase.Measuring;
+        // Seconds off the ground, from the first frame that reads the flag false (that frame is 0, so a long frame
+        // on a one-step drop is no fall).
+        bool air = c != null && !c.data.isGrounded;
+        startHeightAir = air && startHeightAirWas ? startHeightAir + dt : 0f;
+        startHeightAirWas = air;
+        if (shown)
+            PoseStartHeightSpot();
+        string absent = StartHeightAbsent(c);
+        string busy = absent ?? StartHeightBusy(c, shown, offLeft);
+        // A blink running or due (a first eye sample waits up to 3 s for one) would open the prompt onto black: it
+        // delays the prompt going up, and passes over one that is up.
+        bool clear = takeover.Fade <= 0f && !pendingEyes && !pendingHeight;
+        StartHeightGate = busy ?? (clear ? null : "a blink is on its way");
+        var fwd = rig.Head.localRotation * Vector3.forward;
+        float pitch = Mathf.Asin(Mathf.Clamp(fwd.y, -1f, 1f)) * Mathf.Rad2Deg;
+        // The dominant hand confirms, the off hand skips.
+        var e = startHeight.Update(
+            absent == null,
+            busy == null,
+            clear,
+            RawTrigger[offLeft ? 1 : 0],
+            RawTrigger[offLeft ? 0 : 1],
+            rig.Head.localPosition.y,
+            pitch,
+            Time.unscaledTime,
+            dt
+        );
+        // Also renews the lease while the release latch holds after a hide.
+        if (startHeight.TakesTriggers)
+            takeTriggersUntilFrame = Time.frameCount + 1;
+        StartHeightEdges(offLeft);
+        if (e != StartHeightEvent.None)
+            StartHeightOutcome(e, offLeft);
+        if (startHeight.WaitNoticeDue && Tell(StartHeightWaitText))
+            startHeight.WaitNoticed();
+        ShowStartHeight(offLeft);
+    }
+
+    /// <summary>The prompt going up and the pull that starts the measure, each felt.</summary>
+    private void StartHeightEdges(bool offLeft)
+    {
+        var now = startHeight.Phase;
+        if (now == startHeightWas)
+            return;
+        if (startHeightWas == StartHeightPhase.Waiting && now == StartHeightPhase.Prompt)
+        {
+            PlaceStartHeightSpot();
+            StartHeightPrompts++;
+            // Both hands tick: the triggers are asked for.
+            Affordance.Contact(true);
+            Affordance.Contact(false);
+            Plugin.Log.LogInfo($"{Tag} Start height: asking");
+        }
+        else if (startHeightWas == StartHeightPhase.Prompt && now == StartHeightPhase.Measuring)
+            // The pull did nothing in the game: felt instead.
+            Affordance.Contact(!offLeft);
+        // A Retry (Measuring back to Prompt) keeps the spot.
+        startHeightWas = now;
+    }
+
+    private void StartHeightOutcome(StartHeightEvent e, bool offLeft)
+    {
+        bool set = false;
+        switch (e)
+        {
+            case StartHeightEvent.Measured:
+                set = StartHeight.Changes(
+                    startHeight.Value,
+                    XRRuntimeInfo.FloorTracking,
+                    rig.SeatedMode ? HeightMode.Seated : HeightMode.Standing,
+                    XRBootstrapDriver.KnownWorn,
+                    rig.HeightOffset
+                );
+                if (set)
+                {
+                    startHeightY = startHeight.Value;
+                    pendingHeight = true;
+                }
+                // The number is the headset over a tracked floor; seated or without a floor only the eye level is set.
+                startHeightNotice =
+                    !rig.SeatedMode && XRRuntimeInfo.FloorTracking
+                        ? System.FormattableString.Invariant(
+                            $"Eye height set: {startHeight.Value:0.00} m"
+                        )
+                        : "Eye height set";
+                startHeightNoticeUntil = Time.unscaledTime + 5f;
+                break;
+            case StartHeightEvent.Skipped:
+                Affordance.Cancel(offLeft);
+                startHeightNotice =
+                    "Height kept"
+                    + StartHeightSmall
+                    + "Hold both sticks in to set it</color></size>";
+                startHeightNoticeUntil = Time.unscaledTime + 5f;
+                break;
+            case StartHeightEvent.Retry:
+                // No notice: the prompt's text says it.
+                Affordance.Cancel(!offLeft);
+                break;
+        }
+        Plugin.Log.LogInfo(
+            $"{Tag} Start height: {e}, head {startHeight.Value:0.000} m, offset {rig.HeightOffset:0.000} {(set ? "changes" : "kept")}, "
+                + $"floor tracking {XRRuntimeInfo.FloorTracking}, seated {rig.SeatedMode}"
+        );
+    }
+
+    /// <summary>The prompt's mark and text at the spot, the lit triggers, and while measuring the haptic ramp, so
+    /// the measure is felt without looking at anything.</summary>
+    private void ShowStartHeight(bool offLeft)
+    {
+        var phase = startHeight.Phase;
+        if (phase is not (StartHeightPhase.Prompt or StartHeightPhase.Measuring))
+            return;
+        var at = startHeightSpot.position + Vector3.up * SpotRing;
+        // The off hand's hover slot, drawn at the spot.
+        Affordance.Mark(offLeft, at, DenyHint.At(at), StartHeightText(offLeft), forceText: true);
+        UI.Controllers.ControllerHints.Mark(offLeft, VRControl.Trigger);
+        if (phase == StartHeightPhase.Prompt)
+            UI.Controllers.ControllerHints.Mark(!offLeft, VRControl.Trigger);
+        else
+            Affordance.Progress(!offLeft, startHeight.Progress);
+    }
+
+    /// <summary>The prompt's text, one cached string rebuilt only when what it says changes, so the mark gets the
+    /// same instance every frame.</summary>
+    private string StartHeightText(bool offLeft)
+    {
+        bool measuring = startHeight.Phase == StartHeightPhase.Measuring;
+        int key =
+            (
+                measuring ? 4
+                : startHeight.Retrying ? 2
+                : 0
+            )
+            | (offLeft ? 1 : 0)
+            | (rig.SeatedMode ? 8 : 0);
+        if (key == startHeightTextKey && startHeightText != null)
+            return startHeightText;
+        startHeightTextKey = key;
+        string dom = offLeft ? "RIGHT" : "LEFT",
+            off = offLeft ? "LEFT" : "RIGHT";
+        string domTrigger = TriggerGlyph(!offLeft),
+            offTrigger = TriggerGlyph(offLeft);
+        string skip = StartHeightSmall + off + " " + offTrigger + ": skip</color></size>";
+        startHeightText =
+            measuring ? "Hold still" + skip
+            : startHeight.Retrying
+                ? "Could not measure: hold still\n" + dom + " " + domTrigger + ": try again" + skip
+            : (rig.SeatedMode ? "Sit up straight" : "Stand straight")
+                + ", look ahead\n"
+                + dom
+                + " "
+                + domTrigger
+                + ": set height"
+                + skip;
+        return startHeightText;
+    }
+
+    private static string TriggerGlyph(bool left) =>
+        ControllerLabels.Glyph(VRControl.Trigger, left, XRInputSampler.ControllerName(left));
+
+    /// <summary>A start height notice at the off hand, with its text forced on. False (a refusal shows at that hand,
+    /// the rate limit, no ui.affordance) leaves the caller to try again next frame.</summary>
+    private bool Tell(string text)
+    {
+        bool left = VRInput.OffHandLeft;
+        var hand = rig.Hand(left);
+        if (
+            hand == null
+            || !Affordance.Inform(
+                left,
+                hand.position,
+                DenyReason.Coach,
+                DenyHint.On(hand),
+                text,
+                forceText: true
+            )
+        )
+            return false;
+        StartHeightSaid = text;
+        return true;
+    }
+
+    /// <summary>The result or skip notice, once the blink that carries the height is over. It runs at the top of the
+    /// next frame at the earliest, when the prompt's mark is no longer written, so the notice keeps the label.</summary>
+    private void TellStartHeight()
+    {
+        if (startHeightNotice == null)
+            return;
+        if (Time.unscaledTime > startHeightNoticeUntil)
+        {
+            startHeightNotice = null;
+            return;
+        }
+        if (pendingHeight || takeover.Fade > 0f)
+            return;
+        if (Tell(startHeightNotice))
+            startHeightNotice = null;
+    }
+
+    /// <summary>Stands the prompt ahead of the level look, at eye level: the player is asked to look ahead, so
+    /// that is where the text is. The label point is kept in the origin's space, in room metres; the ring and the
+    /// mark hang under it by the world metres HoldCue and ui.affordance draw them at.</summary>
+    private void PlaceStartHeightSpot()
+    {
+        var fwd = rig.Head.forward;
+        fwd.y = 0f;
+        if (fwd.sqrMagnitude < 1e-4f)
+            fwd = rig.Origin.forward;
+        fwd.Normalize();
+        startHeightAnchor = rig.Origin.InverseTransformPoint(
+            rig.Head.position + fwd * (SpotAhead * rig.Scale)
+        );
+        PoseStartHeightSpot();
+    }
+
+    /// <summary>Every frame the prompt is shown: a world scale that lands meanwhile scales the origin, and the
+    /// world-metre offset must not scale with it.</summary>
+    private void PoseStartHeightSpot() =>
+        startHeightSpot.position = StartHeightLabel() - Vector3.up * SpotLabel;
+
+    private Vector3 StartHeightLabel() => rig.Origin.TransformPoint(startHeightAnchor);
+
     /// <summary>
     /// A pending first eye sample lands inside a fade that is black anyway (scene load, respawn, loading screen) when one
     /// comes within <see cref="EyeCalibration.FadeWaitSeconds"/>; only then does it ask for a blink of its own, again
@@ -1217,6 +1637,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     private void HandleRecenterInput(Character c, float dt)
     {
+        UpdateStartHeight(c, dt);
         recenterPress.Seconds = CameraFeature.RecenterSeconds;
         // A Menu the bug-report chord holds is not a recenter hold.
         bool left = VRInput.Left.Menu && !Diagnostics.DebugGesture.MenuTaken(true),
@@ -1229,11 +1650,15 @@ internal sealed class RigDriver : MonoBehaviour
         else if (left != right)
             recenterLeft = left;
         bool fired = recenterPress.Update(left || right || sticks, dt);
+        // The same ring fills at the prompt, ahead of the look, while the start calibration measures
+        // (Camera.CalibrateHeightOnStart).
+        bool measuring =
+            recenterPress.HeldSeconds <= 0f && startHeight.Phase == StartHeightPhase.Measuring;
         holdCue.Show(
-            rig.Hand(recenterLeft),
+            measuring ? startHeightSpot : rig.Hand(recenterLeft),
             rig.Head,
-            recenterPress.HeldSeconds,
-            recenterPress.Progress
+            measuring ? 1f : recenterPress.HeldSeconds,
+            measuring ? startHeight.Progress : recenterPress.Progress
         );
         RememberLook(c);
         // The runtime moved its tracking space from its own menu (#341): the same recenter, once the jump is in the pose.
@@ -1297,6 +1722,17 @@ internal sealed class RigDriver : MonoBehaviour
         var hp = rig.Head.localPosition;
         // The room anchor is placed in PlaceOrigin, once the yaw below is set (snap is a placement): the zero-debt anchor
         // in first person, the head itself in a detached view.
+        if (cause == HeightCause.Recenter)
+        {
+            // A recenter that lands between a start measure and its blink takes its own frame, not the stale value.
+            startHeightY = float.NaN;
+            // The player's own recenter takes the height just below: the start calibration has nothing left to ask.
+            // Only here: a recenter at the title or in the loading room places the view and never comes with this
+            // cause (LateUpdate's OriginOverride branch, PlaceOrigin's no-body return, the SceneLoad landing), so the
+            // prompt still comes at the next body. Not the runtime's: a session start may raise it.
+            if (!XRSessionState.Recenter.Pending)
+                startHeight.Cancel();
+        }
         // A scene load re-places and re-yaws only: a player seated, kneeling or leaning there keeps their height.
         bool measure = heightSession.ShouldMeasure(cause);
         if (measure)
@@ -1346,15 +1782,18 @@ internal sealed class RigDriver : MonoBehaviour
     {
         lastSeated = rig.SeatedMode;
         pendingHeight = false;
-        heightSession.Measured(rig.Head.localPosition.y);
+        // A start calibration's measured stand, else this frame's head.
+        float y = float.IsNaN(startHeightY) ? rig.Head.localPosition.y : startHeightY;
+        startHeightY = float.NaN;
+        heightSession.Measured(y);
         rig.HeightOffset = RigMath.HeightOffset(
             XRRuntimeInfo.FloorTracking,
             rig.SeatedMode ? HeightMode.Seated : HeightMode.Standing,
-            rig.Head.localPosition.y,
+            y,
             XRBootstrapDriver.KnownWorn
         );
         if (!rig.SeatedMode && XRRuntimeInfo.FloorTracking)
-            heightSession.Stood(rig.Head.localPosition.y);
+            heightSession.Stood(y);
     }
 
     private void ResetTakeover()
@@ -2633,7 +3072,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Where the player's calibrated eyes go this frame, and how the anchor follows it.</summary>
     private bool TryGoal(Character c, float yaw, out Vector3 goal, out float rate, out float maxLag)
     {
-        rate = CameraFeature.BodySmoothing.Value;
+        rate = BodySmoothing;
         maxLag = MaxBodyLag;
         goal = anchor;
         var target = shownTarget != null ? shownTarget : c;
@@ -3147,7 +3586,7 @@ internal sealed class RigDriver : MonoBehaviour
         // scenes) whatever the UI shows keeps rendering.
         SetFallback(boundCam != null && !mainLive && VRSession.Active);
         // Real centimetres in front of the eye, at any world scale.
-        float near = CameraFeature.NearClip.Value * rig.Scale;
+        float near = NearClip * rig.Scale;
         if (mainLive)
         {
             if (boundCam.nearClipPlane != near)

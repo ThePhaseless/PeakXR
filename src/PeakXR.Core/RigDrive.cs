@@ -93,8 +93,9 @@ public static class RigDrive
             "{" + Hand(left) + ",\"button\":\"" + button + "\",\"touched\":" + Bool(touched) + "}"
         );
 
-    /// <summary>Places the controller at (x, y, z) metres turned <paramref name="yaw"/> degrees, in the playspace or,
-    /// when <paramref name="headRelative"/>, relative to the head.</summary>
+    /// <summary>Places the controller at (x, y, z) metres turned <paramref name="yaw"/> degrees, then
+    /// <paramref name="pitch"/> degrees (positive up, sent only when not 0), in the playspace or, when
+    /// <paramref name="headRelative"/>, relative to the head.</summary>
     public static string Pose(
         float at,
         bool left,
@@ -102,7 +103,8 @@ public static class RigDrive
         float y,
         float z,
         float yaw,
-        bool headRelative
+        bool headRelative,
+        float pitch = 0f
     ) =>
         Step(
             at,
@@ -117,6 +119,7 @@ public static class RigDrive
                 + Num(z)
                 + "],\"yaw\":"
                 + Num(yaw)
+                + (pitch != 0f ? ",\"pitch\":" + Num(pitch) : "")
                 + (headRelative ? ",\"relative_to\":\"head\"" : "")
                 + "}"
         );
@@ -128,6 +131,11 @@ public static class RigDrive
     /// </summary>
     public static string MoveHead(float at, float yaw, float pitch) =>
         Step(at, "move_head", "{\"yaw\":" + Num(yaw) + ",\"pitch\":" + Num(pitch) + "}");
+
+    /// <summary>Moves the head by <paramref name="dy"/> metres up in the playspace (down when negative). Relative to where
+    /// it is, so a caller reads the head first and writes the undo (<c>LiftHead(at, -dy)</c>).</summary>
+    public static string LiftHead(float at, float dy) =>
+        Step(at, "move_head", "{\"offset\":[0," + Num(dy) + ",0],\"frame\":\"playspace\"}");
 
     /// <summary>Points the eyes <paramref name="yaw"/> then <paramref name="pitch"/> degrees off the head's forward, with
     /// <see cref="MoveHead"/>'s signs; <paramref name="tracked"/> false loses the gaze.</summary>

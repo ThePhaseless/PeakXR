@@ -20,20 +20,12 @@ internal enum GuideAction : byte
     /// <summary>Open the comfort-first view, or stop a running practice.</summary>
     Practice,
 
-    /// <summary>List the demo rows (they are folded away by default so the settings stay near the top).</summary>
-    Expand,
-
-    /// <summary>Comfort chosen: start the practice.</summary>
+    /// <summary>Comfort chosen: start the practice (the comfort-first view's fixed top row).</summary>
     Begin,
 
-    /// <summary>Leave the comfort-first view without practising.</summary>
+    /// <summary>Leave the comfort-first view without practising ("Not now"), or, on the VR tab's navigation row,
+    /// go up one page.</summary>
     Back,
-
-    /// <summary>Show the VR tab's previous page (VR shows the long tab a page at a time).</summary>
-    PagePrevious,
-
-    /// <summary>Show the VR tab's next page.</summary>
-    PageNext,
 
     /// <summary>A button beside a setting (<see cref="VRTab.AddButtonAfter"/>): runs <see cref="GuideRow.Run"/>.</summary>
     Run,
@@ -56,6 +48,12 @@ internal sealed class GuideRow : ButtonSetting, IExposedSetting
     /// <summary>Frame of the last click, so a click is never handled twice.</summary>
     public int ClickFrame = -1;
 
+    /// <summary>A click anywhere on the row acts like its button (page, expander and navigation rows).</summary>
+    public bool WholeRow;
+
+    /// <summary>Shown in the description strip while the laser is on the row; null for none.</summary>
+    public string Hint;
+
     public GuideRow(GuideAction action, GuideTopic topic, string nameKey, string buttonText)
     {
         Action = action;
@@ -64,10 +62,9 @@ internal sealed class GuideRow : ButtonSetting, IExposedSetting
         this.buttonText = buttonText;
     }
 
-    /// <summary>Leads back or stops (Back, Stop, Previous page): its button keeps the game's red Back look.</summary>
+    /// <summary>Leads back or stops (Back, Stop): its button keeps the game's red Back look.</summary>
     public bool IsBack =>
-        Action is GuideAction.Back or GuideAction.PagePrevious
-        || (Action == GuideAction.Practice && PracticeRun.Running);
+        Action == GuideAction.Back || (Action == GuideAction.Practice && PracticeRun.Running);
 
     public override void OnClicked(ISettingHandler settingHandler) => GuideRows.Click(this);
 
@@ -87,7 +84,8 @@ internal sealed class GuideRow : ButtonSetting, IExposedSetting
     public string GetCategory() => VRTab.CategoryName;
 }
 
-/// <summary>Laser rest plays a demo row; a click anywhere on any guide row acts like its button.</summary>
+/// <summary>Laser rest plays a demo row or shows the row's hint; a click on the row acts like its button where the row
+/// asks for it.</summary>
 internal sealed class GuideRowHover
     : MonoBehaviour,
         IPointerEnterHandler,
@@ -96,19 +94,24 @@ internal sealed class GuideRowHover
 {
     public GuideRow Row;
 
-    /// <summary>Only on the info-cell fallback: a row with the game's button cell clicks through its button.</summary>
+    /// <summary>A row without a button (the info-cell fallback), or one whose whole row is its button
+    /// (<see cref="GuideRow.WholeRow"/>).</summary>
     public bool ClicksRow;
 
     public void OnPointerEnter(PointerEventData eventData)
     {
         if (Row.Action == GuideAction.Demo && GuideStage.Instance != null)
             GuideStage.Instance.Hover(Row, true);
+        if (Row.Hint != null && PreviewStage.Instance != null)
+            PreviewStage.Instance.Hint(Row.Hint);
     }
 
     public void OnPointerExit(PointerEventData eventData)
     {
         if (GuideStage.Instance != null)
             GuideStage.Instance.Hover(Row, false);
+        if (Row.Hint != null && PreviewStage.Instance != null)
+            PreviewStage.Instance.Hint(null);
     }
 
     public void OnPointerClick(PointerEventData eventData)
@@ -119,8 +122,8 @@ internal sealed class GuideRowHover
 }
 
 /// <summary>
-/// The VR Guide section of the VR tab (VR only; flat play keeps the tab as it was): a Practice row, a row that lists
-/// the demos, one row per mechanic, and the comfort-first view the practice starts with.
+/// The guide's rows of the VR tab (VR only; flat play keeps the tab as it was): the Practice and demos page (a Practice
+/// row and one row per mechanic) and the comfort-first view the practice starts with.
 /// </summary>
 internal static class GuideRows
 {
@@ -129,12 +132,7 @@ internal static class GuideRows
 
     private static readonly string[] ComfortKeys = { "TurnMode", "VignetteStrength", "SeatedMode" };
 
-    private static bool expanded;
-
-    /// <summary>The demo rows are listed.</summary>
-    public static bool Expanded => expanded;
-
-    /// <summary>The tab shows only the comfort choices and Start / Back before a practice.</summary>
+    /// <summary>The tab shows only the comfort choices under a fixed Start row before a practice.</summary>
     public static bool ComfortFirst;
 
     /// <summary>The settings menu the VR tab was last filled into.</summary>
@@ -142,37 +140,7 @@ internal static class GuideRows
 
     public static bool Shown => VRSession.Active && GuideStage.Instance != null;
 
-    /// <summary>Header, Practice, the demo list switch and, when listed, one row per mechanic.</summary>
-    public static void Append(List<Setting> rows)
-    {
-        if (!Shown)
-        {
-            Plugin.Log.LogDebug(
-                $"[ui.guide] VR tab without the guide (VR {VRSession.Active}, stage {GuideStage.Instance != null})"
-            );
-            return;
-        }
-        Plugin.Log.LogDebug(
-            $"[ui.guide] VR tab: guide section, demos {(expanded ? "listed" : "folded")}, practice {(PracticeRun.Running ? "running" : "idle")}"
-        );
-        rows.Add(Header("PEAKXR_SECTION_GUIDE", "VR Guide"));
-        rows.Add(PracticeRow());
-        rows.Add(
-            new GuideRow(
-                GuideAction.Expand,
-                GuideTopic.Count,
-                Loc.Set("PEAKXR_GUIDE_DEMOS", "Demos"),
-                expanded ? "Hide" : "Show"
-            )
-        );
-        if (!expanded)
-            return;
-        for (int i = 0; i < (int)GuideTopic.Count; i++)
-            rows.Add(DemoRow((GuideTopic)i));
-    }
-
-    /// <summary>The VR Guide page of the VR layout: Practice, then every demo. The page is the guide's own, so nothing
-    /// is folded away.</summary>
+    /// <summary>The Practice and demos page: Practice, then every demo.</summary>
     public static void AppendAll(List<Setting> rows)
     {
         rows.Add(PracticeRow());
@@ -197,14 +165,12 @@ internal static class GuideRows
             "Play"
         );
 
-    /// <summary>The comfort choices with their usual previews, then Start and Back.</summary>
+    /// <summary>The comfort choices with their usual previews, then "Not now". Start is the view's fixed top row
+    /// (<see cref="VRTab.NavRow"/>), so it stays in view.</summary>
     public static List<Setting> Comfort(System.Func<ConfigEntryBase, Setting> rowFor)
     {
         Plugin.Log.LogDebug("[ui.guide] VR tab: comfort-first practice view");
-        var rows = new List<Setting>
-        {
-            Header("PEAKXR_SECTION_PRACTICE", "Practice: comfort first"),
-        };
+        var rows = new List<Setting>();
         foreach (var key in ComfortKeys)
         {
             var def = new ConfigDefinition("Comfort", key);
@@ -213,14 +179,6 @@ internal static class GuideRows
             else
                 Plugin.Log.LogWarning($"[ui.guide] no Comfort.{key} row for the practice");
         }
-        rows.Add(
-            new GuideRow(
-                GuideAction.Begin,
-                GuideTopic.Count,
-                Loc.Set("PEAKXR_GUIDE_BEGIN", "Begin practice"),
-                "Start"
-            )
-        );
         rows.Add(
             new GuideRow(
                 GuideAction.Back,
@@ -241,7 +199,8 @@ internal static class GuideRows
         row.Cell = cell;
         var hover = cell.gameObject.AddComponent<GuideRowHover>();
         hover.Row = row;
-        hover.ClicksRow = cell.GetComponentInChildren<UnityEngine.UI.Button>(true) == null;
+        hover.ClicksRow =
+            row.WholeRow || cell.GetComponentInChildren<UnityEngine.UI.Button>(true) == null;
     }
 
     public static void Click(GuideRow row)
@@ -256,20 +215,6 @@ internal static class GuideRows
             case GuideAction.Demo:
                 if (GuideStage.Instance != null)
                     GuideStage.Instance.Play(row, DemoLoops);
-                break;
-            case GuideAction.Expand:
-                expanded = !expanded;
-                // The demo list starts on the first page, under its switch.
-                VRTab.Page = 0;
-                Rebuild();
-                break;
-            case GuideAction.PagePrevious:
-                VRTab.Page--;
-                Rebuild();
-                break;
-            case GuideAction.PageNext:
-                VRTab.Page++;
-                Rebuild();
                 break;
             case GuideAction.Practice:
                 if (PracticeRun.Running)
@@ -297,7 +242,10 @@ internal static class GuideRows
                     Rebuild();
                 break;
             case GuideAction.Back:
-                ComfortFirst = false;
+                if (ComfortFirst)
+                    ComfortFirst = false;
+                else
+                    VRTab.Nav.Back();
                 Rebuild();
                 break;
             case GuideAction.Run:
@@ -310,10 +258,7 @@ internal static class GuideRows
     public static void Rebuild()
     {
         if (Menu != null && Menu.isActiveAndEnabled)
-        {
-            VRTab.Refilling = true;
             Menu.ShowSettings(VRTab.Category);
-        }
     }
 
     /// <summary>Where a cue about <paramref name="row"/> plays: the row, else the head.</summary>

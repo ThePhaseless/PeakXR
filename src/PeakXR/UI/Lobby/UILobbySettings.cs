@@ -1,4 +1,5 @@
 using BepInEx.Configuration;
+using PeakXR.Framework;
 
 namespace PeakXR.UI.Lobby;
 
@@ -15,23 +16,27 @@ internal sealed class UILobbySettings
     public ConfigEntry<float> OptionsWidth;
     public ConfigEntry<float> MaxDistance;
     public ConfigEntry<bool> InviteNote;
-    public ConfigEntry<float> InviteNoteSeconds;
 
-    public static UILobbySettings Bind(ConfigFile cfg) =>
-        new()
+    public static UILobbySettings Bind(ConfigFile cfg)
+    {
+        string seconds = ConfigMigration.Removed(cfg, Section, "InviteNoteSeconds");
+        // BepInEx saves the float as "8"; a differing text means the player had tuned it.
+        if (seconds != null && seconds != "8")
+            Plugin.Log.LogInfo("[config] UI.Lobby.InviteNoteSeconds is removed: PeakXR uses 8");
+        return new()
         {
             PassInHand = cfg.Bind(
                 Section,
                 "PassInHand",
                 true,
-                "Hold the boarding pass in your free hand as a card; put it on the kiosk's card pad to board. The Start button on it still works with the laser or a fingertip. Off, with both hands full, or with your fixed laser hand the only free one: the pass shows at the kiosk (DockAtKiosk)."
+                "Hold the boarding pass as a card in your free hand and board by putting it on the kiosk's card pad."
             ),
             CardWidth = cfg.Bind(
                 Section,
                 "CardWidth",
                 Core.BoardingCard.DefaultWidth,
                 new ConfigDescription(
-                    "Width of the boarding pass card in your hand, in metres. Below 0.34 its small text drops under the readable size at arm's length.",
+                    "Width of the boarding pass card in your hand, in metres; a narrow card gets hard to read.",
                     new AcceptableValueRange<float>(0.25f, 0.5f)
                 )
             ),
@@ -39,7 +44,7 @@ internal sealed class UILobbySettings
                 Section,
                 "DockAtKiosk",
                 true,
-                "Show the custom run options, and the boarding pass when it is not in your hand (PassInHand off or no free hand), at the check-in kiosk that opened them. Off: in front of your head like other menus."
+                "Show the run options, and the boarding pass when it is not in your hand, at the kiosk that opened them."
             ),
             PassWidth = cfg.Bind(
                 Section,
@@ -64,7 +69,7 @@ internal sealed class UILobbySettings
                 "MaxDistance",
                 1.3f,
                 new ConfigDescription(
-                    "Farthest a kiosk panel floats from your eyes, in metres. Farther kiosks bring the panel toward you.",
+                    "Farthest a kiosk panel floats from your eyes, in metres; farther kiosks bring the panel toward you.",
                     new AcceptableValueRange<float>(0.7f, 2.5f)
                 )
             ),
@@ -72,16 +77,8 @@ internal sealed class UILobbySettings
                 Section,
                 "InviteNote",
                 true,
-                "With UI.ActionHintText on, also show a written note at the invite kiosk after a press: the Steam invite dialog opens on the desktop overlay, which may not appear in the headset. The press always gets a cue: a notice when the dialog opened, the Blocked refusal when not in a Steam lobby."
-            ),
-            InviteNoteSeconds = cfg.Bind(
-                Section,
-                "InviteNoteSeconds",
-                8f,
-                new ConfigDescription(
-                    "How long the invite kiosk note stays up, in seconds.",
-                    new AcceptableValueRange<float>(2f, 30f)
-                )
+                "With hint text on, show a note at the invite kiosk, as Steam's invite dialog may open only on the desktop."
             ),
         };
+    }
 }

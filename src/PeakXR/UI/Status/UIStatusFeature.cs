@@ -32,7 +32,7 @@ public sealed class UIStatusFeature : Feature
             "PeripheralIntensity",
             0.5f,
             new ConfigDescription(
-                "Strength of the edge glow that replaces full-screen status flashes (UI > StatusOverlays = Peripheral). 0 hides it.",
+                "Strength of the edge glow that replaces full-screen status flashes; 0 hides it.",
                 new AcceptableValueRange<float>(0f, 1f)
             )
         );
@@ -40,15 +40,14 @@ public sealed class UIStatusFeature : Feature
             section,
             "DyingTint",
             true,
-            "While passed out, tint the edge of your view with the dying bar colour. It deepens as time runs out and never flashes."
+            "While passed out, the edge of your view tints with the dying bar colour, deepening as time runs out."
         );
         Haptics = Plugin.Settings.Bind(
             section,
             "Haptics",
             0.5f,
             new ConfigDescription(
-                "Hidden: 0 turns off the controller tick for bonus stamina, a campfire morale boost and status "
-                    + "alerts. Any other value plays them at the fixed haptic vocabulary strength.",
+                "Hidden: 0 turns off the ticks for bonus stamina, morale boosts and status alerts; any other value plays them.",
                 new AcceptableValueRange<float>(0f, 1f),
                 Settings.VRTab.HiddenTag
             )

@@ -7,8 +7,6 @@ public class SettingPreviewTests
     [Theory]
     [InlineData("Comfort", "VignetteStrength", PreviewKind.Vignette)]
     [InlineData("Comfort", "Vignette", PreviewKind.Vignette)]
-    [InlineData("Comfort", "VignetteStartSpeed", PreviewKind.Vignette)]
-    [InlineData("Comfort", "VignetteFullSpeed", PreviewKind.Vignette)]
     [InlineData("Comfort", "TurnMode", PreviewKind.Turn)]
     [InlineData("Comfort", "SnapTurnAngle", PreviewKind.Turn)]
     [InlineData("Comfort", "SmoothTurnSpeed", PreviewKind.Turn)]
@@ -71,17 +69,26 @@ public class SettingPreviewTests
     }
 
     [Fact]
-    public void Render_scale_note_says_it_waits_for_a_restart_and_why()
+    public void Render_scale_note_says_it_waits_for_a_restart()
     {
         // A smaller eye size mid-session showed in a corner of the eye on SteamVR 2.19 (#316): the scale waits, and
-        // the note carries the reason, so the description need not repeat the restart (b52: it said it twice).
-        var note = SettingPreviewTable.ApplyNote("Render", "RenderScale");
-        Assert.StartsWith(
-            SettingPreviewTable.ApplyNote("XR", "DepthSubmission").TrimEnd('.'),
-            note,
-            StringComparison.Ordinal
+        // the note says so, so the description need not repeat the restart (b52: it said it twice).
+        Assert.Equal(
+            SettingPreviewTable.ApplyNote("XR", "DepthSubmission"),
+            SettingPreviewTable.ApplyNote("Render", "RenderScale")
         );
-        Assert.Contains("corner of the eye", note, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("XR", "DepthSubmission")]
+    [InlineData("UI", "TitleOnBeach")]
+    [InlineData("Render", "RenderScale")]
+    public void Apply_notes_fit_one_strip_line(string section, string key)
+    {
+        // The description strip holds three lines and the note comes first on its own: one line at the title.
+        var note = SettingPreviewTable.ApplyNote(section, key);
+        Assert.NotNull(note);
+        Assert.InRange(note.Length, 1, 50);
     }
 
     [Fact]

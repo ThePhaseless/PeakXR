@@ -88,6 +88,10 @@ internal sealed class NetPoseSync
     /// <summary>A grace window: ride peers get events again this long after the last ride went out.</summary>
     const double RideGrace = 0.5;
 
+    /// <summary>Most pose events a second to peers on older builds (<see cref="PoseRate.ForPeers"/> lowers it in a big
+    /// room); newer builds get the pose in the game's own character update.</summary>
+    internal const int SendRate = 25;
+
     /// <summary>The live sync object, for the static PUN postfix entry points.</summary>
     static NetPoseSync instance;
 
@@ -347,7 +351,7 @@ internal sealed class NetPoseSync
         if (targets.Length == 0 || !gate.Due(now) || !TryBuildLocal(now, out var local))
             return;
 
-        gate.Rate = PoseRate.ForPeers(NetPoseFeature.SendRate.Value, peers.Count);
+        gate.Rate = PoseRate.ForPeers(SendRate, peers.Count);
         if (!gate.ShouldSend(now, local))
             return;
 

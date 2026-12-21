@@ -276,7 +276,7 @@ def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(
   # A filtered run names its steps in the join.
   elif ($a | any(.name == "join" and .only != null)) then ($a | map(select(.name == "join")) | first | .only)
   else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "vr.363-peer-arm-edge", "luggage", "grab",
-  "drop", "pickup", "throw", "vr.249b-mp-button-throw", "vr.321b-mp-drop-on-friend", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "feed", "feed-fetch-front", "feed-held-ahead", "feed-bag-aside", "feed-side", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
+  "drop", "pickup", "throw", "vr.249b-mp-button-throw", "vr.321b-mp-drop-on-friend", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "rope-remote-grab", "feed", "feed-fetch-front", "feed-held-ahead", "feed-bag-aside", "feed-side", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "carry-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "vr.317b-mp-jetpack-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;

@@ -130,7 +130,7 @@ public class FoveationPolicyTests
             FoveationPolicy.Decide(Facts(gaze: false, fb: false), out var why)
         );
         Assert.Contains("UUM-96799", why);
-        Assert.EndsWith("use Direct3D12 with Render.MSAA 1 for fixed foveation", why);
+        Assert.EndsWith("use Direct3D12 for fixed foveation", why);
     }
 
     [Theory]
@@ -143,7 +143,7 @@ public class FoveationPolicyTests
             FoveationPolicy.Decide(Facts(api: "Direct3D12", fb: false, msaa: msaa), out var why)
         );
         Assert.Contains($"Render.MSAA {msaa}", why);
-        Assert.EndsWith("set Render.MSAA to 1 for fixed foveation", why);
+        Assert.EndsWith("this clears when the quality settings apply", why);
     }
 
     [Fact]
@@ -173,6 +173,39 @@ public class FoveationPolicyTests
     [InlineData("Direct3D11", 4, false)]
     public void MsaaBlocks_OnlyDirect3D12AboveOne(string api, int msaa, bool blocks) =>
         Assert.Equal(blocks, FoveationPolicy.MsaaBlocks(api, msaa));
+
+    [Theory]
+    [InlineData("Direct3D12", 0.5f, 1, true, true, true)] // the 0.4.0 defaults on Windows
+    [InlineData("Vulkan", 0.5f, 1, true, true, true)] // the owner's decision: Vulkan too
+    [InlineData("Direct3D11", 0.5f, 1, true, false, false)] // cannot foveate: MSAA stays free, no setup row
+    [InlineData("Direct3D12", 0f, 1, true, false, true)] // foveation off: free, and the setup row is offered
+    [InlineData("Direct3D12", 0.5f, 0, true, false, false)] // GPU without variable rate shading
+    [InlineData("Direct3D12", 0.5f, 1, false, false, false)] // OpenVR never foveates
+    public void MsaaLockedAndOffered_ByMachine(
+        string api,
+        float level,
+        int caps,
+        bool openXr,
+        bool locked,
+        bool offered
+    )
+    {
+        var f = Facts(level: level, featureOn: false, api: api, caps: caps, msaa: 2);
+        Assert.Equal(locked, FoveationPolicy.MsaaLocked(f, openXr));
+        Assert.Equal(locked ? 1 : 2, FoveationPolicy.EffectiveMsaa(f, openXr, 2));
+        Assert.Equal(offered, FoveationPolicy.Offered(f, openXr));
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.5f)]
+    public void VulkanBeforeTheExtensionIsKnown_IsOfferedAndNotLocked(float level)
+    {
+        // A Vulkan session that started with foveation off never asked for XR_FB_foveation.
+        var f = Facts(level: level, featureOn: false, api: "Vulkan", fb: false, msaa: 2);
+        Assert.True(FoveationPolicy.Offered(f, openXr: true));
+        Assert.False(FoveationPolicy.MsaaLocked(f, openXr: true));
+    }
 
     [Theory]
     [InlineData(FoveationMode.Off, 0f)]

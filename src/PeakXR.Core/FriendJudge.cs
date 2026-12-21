@@ -34,6 +34,10 @@ public readonly record struct FriendObservation
     /// (0 would read as a grab just now).</summary>
     public float? SinceGrab { get; init; }
 
+    /// <summary>A friend grabbed this one during the step (its <c>sinceGrabFriend</c> went back down, CharacterGrabbing.cs:275):
+    /// the catch of a step that holds on long after it, which <see cref="SinceGrab"/> read at the end misses.</summary>
+    public bool GrabbedInStep { get; init; }
+
     public bool Dead { get; init; }
     public bool Fell { get; init; }
     public bool PalJumped { get; init; }
@@ -126,6 +130,18 @@ public static class FriendJudge
                     out note
                 );
             // mp-check.sh:565-568.
+            // dummy.vr.451 only (MpSteps.DummyOnly): its held phase keeps the grip 3 s after the catch, so the
+            // friend's last grab is past GrabRecent at the step's end however well it caught.
+            case "vr.451-reach-out-real-arm":
+                return Verdict(
+                    o.GrabbedInStep,
+                    o.GrabbedInStep
+                        ? Invariant(
+                            $"the friend was grabbed during the step (last {o.SinceGrab ?? -1f:0.00} s before its end)"
+                        )
+                        : "the friend was never grabbed during the step",
+                    out note
+                );
             case "vr.420-reach-out-ledge":
                 if (o.SinceGrab is not { } grabbed)
                     return Verdict(false, "no grab state read on the friend", out note);

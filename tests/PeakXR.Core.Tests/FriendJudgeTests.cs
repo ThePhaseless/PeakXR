@@ -163,6 +163,20 @@ public class FriendJudgeTests
     }
 
     [Fact]
+    public void RealArm_NeedsAGrabDuringTheStep_HoweverLongBeforeItsEnd()
+    {
+        // dummy.vr.451 holds the grip 3 s after its catch: rig run reach-451b read 5.66 s at the step's end.
+        Assert.True(
+            Judge(
+                "vr.451-reach-out-real-arm",
+                new FriendObservation { SinceGrab = 5.66f, GrabbedInStep = true }
+            )
+        );
+        Assert.False(FriendJudge.Judge("vr.451-reach-out-real-arm", default, out var note));
+        Assert.Contains("never grabbed", note, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void KickMode_NeedsTheFriendToFall()
     {
         Assert.True(Judge("kick-mode", new FriendObservation { Fell = true }));
@@ -241,7 +255,9 @@ public class FriendJudgeTests
     [Fact]
     public void DummySteps_AreTheTwoClientStepsTheyMirror()
     {
-        var ids = DummyIds();
+        var ids = DummyIds()
+            .Where(id => Array.IndexOf(MpSteps.DummyOnly, MpSteps.MpId(id)) < 0)
+            .ToArray();
         Assert.Equal(26, ids.Length);
         foreach (var id in ids)
             Assert.Contains(MpSteps.MpId(id), MpSteps.All);

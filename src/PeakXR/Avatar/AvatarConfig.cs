@@ -63,48 +63,44 @@ internal sealed class AvatarConfig
                 s,
                 "ArmIK",
                 true,
-                "Arms follow tracked hands (yours and other modded players'). Off: vanilla arm animation."
+                "Your character's arms follow your tracked hands, and other VR players' arms follow theirs."
             ),
             fingers = file.Bind(
                 s,
                 "FingerCurls",
                 true,
-                "Curl the character's fingers from controller touch/grip, with grip poses when holding items."
+                "Your character's fingers curl with your grip on the controllers and close around held items."
             ),
             headLook = file.Bind(
                 s,
                 "HeadLook",
                 true,
-                "Other modded players' heads follow their headset, including tilt. Your own head turns on its neck "
-                    + "past your body's heading (seen in a mirror, a photo or your shadow)."
+                "Other VR players' heads follow their headsets, and your own head turns on its neck past your body."
             ),
             bodyLean = file.Bind(
                 s,
                 "BodyLean",
                 true,
-                "The character's upper body leans toward your headset (yours and other modded players'), so its "
-                    + "shoulders and hands come along when you lean over something."
+                "Your character's upper body leans with your head, so its shoulders and hands come along."
             ),
             reachGhostHand = file.Bind(
                 s,
                 "ReachGhostHand",
                 true,
-                "When your real hand reaches further than your character's arm can (a deep stoop, a long reach), a "
-                    + "faint ghost hand shows where your hand really is. Only you see it."
+                "A faint ghost hand shows where your real hand is when it reaches further than your character's arm can."
             ),
             retargetItems = file.Bind(
                 s,
                 "ItemsFollowHand",
                 true,
-                "Held items sit in the hand that holds them instead of in front of the face. Only changes what you see."
+                "Held items sit in the hand that holds them instead of in front of your face; only you see the change."
             ),
             ownBody = file.Bind(
                 s,
                 "OwnBody",
                 ShowArms,
                 new ConfigDescription(
-                    "What of your own body you see in VR. Vanilla: the game's first-person hiding. Arms: body and arms "
-                        + "visible, head, face and hats hidden. Everything: nothing hidden.",
+                    "What of your own body you see. Vanilla: as the game hides it. Arms: body and arms. Everything: all of it.",
                     new AcceptableValueList<string>(ShowVanilla, ShowArms, ShowAll)
                 )
             ),
@@ -113,7 +109,7 @@ internal sealed class AvatarConfig
                 "WristOffsetBack",
                 0.07f,
                 new ConfigDescription(
-                    "Metres from the controller grip back toward the forearm to the wrist.",
+                    "Moves the drawn wrist back along your forearm from the controller grip.",
                     new AcceptableValueRange<float>(-0.1f, 0.25f)
                 )
             ),
@@ -122,7 +118,7 @@ internal sealed class AvatarConfig
                 "WristOffsetSide",
                 0f,
                 new ConfigDescription(
-                    "Metres from the controller grip toward the back of the hand (mirrored for the left hand).",
+                    "Moves the drawn wrist toward the back of your hand from the controller grip.",
                     new AcceptableValueRange<float>(-0.1f, 0.1f)
                 )
             ),
@@ -131,7 +127,7 @@ internal sealed class AvatarConfig
                 "WristOffsetUp",
                 0f,
                 new ConfigDescription(
-                    "Metres from the controller grip toward the thumb side to the wrist.",
+                    "Moves the drawn wrist toward your thumb from the controller grip.",
                     new AcceptableValueRange<float>(-0.1f, 0.1f)
                 )
             ),
@@ -140,7 +136,7 @@ internal sealed class AvatarConfig
                 "HandPitch",
                 0f,
                 new ConfigDescription(
-                    "Hand rotation tweak in degrees (pitch).",
+                    "Tilts the drawn hand up or down to match how you hold the controller.",
                     new AcceptableValueRange<float>(-90f, 90f)
                 )
             ),
@@ -149,7 +145,7 @@ internal sealed class AvatarConfig
                 "HandYaw",
                 0f,
                 new ConfigDescription(
-                    "Hand rotation tweak in degrees (yaw, mirrored for the left hand).",
+                    "Turns the drawn hand left or right to match how you hold the controller.",
                     new AcceptableValueRange<float>(-90f, 90f)
                 )
             ),
@@ -158,7 +154,7 @@ internal sealed class AvatarConfig
                 "HandRoll",
                 0f,
                 new ConfigDescription(
-                    "Hand rotation tweak in degrees (roll, mirrored for the left hand).",
+                    "Rolls the drawn hand to match how you hold the controller.",
                     new AcceptableValueRange<float>(-90f, 90f)
                 )
             ),
@@ -167,10 +163,7 @@ internal sealed class AvatarConfig
                 "HandScale",
                 Core.HandScale.Default,
                 new ConfigDescription(
-                    "Draws your own hands smaller (your forearms and upper arms taper to match), about where you hold the "
-                        + "controller, if the game's chunky cartoon hands look too big in front of your eyes; 0.5 is about a "
-                        + "real hand's size. Only what you see: grabbing, reach, physics and what other players see keep the "
-                        + "game's size. 1 = game size (the default).",
+                    "Draws your own hands smaller if the game's cartoon hands look too big; only you see it.",
                     new AcceptableValueRange<float>(Core.HandScale.Min, Core.HandScale.Max)
                 )
             ),
@@ -179,8 +172,7 @@ internal sealed class AvatarConfig
                 "HeldItemScale",
                 DefaultHeldItemScale,
                 new ConfigDescription(
-                    "Draws the item in your hand smaller, about where your hand holds it, so it blocks less of the view. "
-                        + "Only what you see: its physics and what other players see keep the game's size. 1 = game size.",
+                    "Draws the item in your hand smaller so it blocks less of your view; only you see it.",
                     new AcceptableValueRange<float>(
                         Core.SelfTestHeldScale.Min,
                         Core.SelfTestHeldScale.Max
@@ -191,9 +183,7 @@ internal sealed class AvatarConfig
                 "Interaction",
                 "AimHoldAlignment",
                 true,
-                "Turns a held launcher, blowgun or piton in your hand so its barrel or blade points where your "
-                    + "controller aims, so shots go there; its grip may stick out of the fist. Off: the game's own hold, "
-                    + "where shots follow the barrel as it lies in the hand. Also how you see other VR players hold them."
+                "Turns a held launcher, blowgun or piton so it points where your controller aims, and shots go there."
             ),
         };
         Instance = c;
@@ -202,8 +192,7 @@ internal sealed class AvatarConfig
             "NeckBack",
             -Core.BodySlotLayout.NeckFromHead.Z,
             new ConfigDescription(
-                "Metres from your eyes back to the point your head turns and nods about. Your character stands "
-                    + "under this point and your belt hangs from it, so a turn or a look down does not move them.",
+                "How far behind your eyes your head turns and nods, so turning or looking down does not move your body.",
                 new AcceptableValueRange<float>(0f, 0.2f)
             )
         );
@@ -212,8 +201,7 @@ internal sealed class AvatarConfig
             "NeckDrop",
             -Core.BodySlotLayout.NeckFromHead.Y,
             new ConfigDescription(
-                "Metres from your eyes down to the point your head turns and nods about (see Avatar.NeckBack). "
-                    + "A crouch is measured at this point, so looking at the floor does not crouch.",
+                "How far below your eyes your head turns and nods, so looking at the floor does not crouch.",
                 new AcceptableValueRange<float>(0f, 0.25f)
             )
         );

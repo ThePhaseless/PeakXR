@@ -38,16 +38,14 @@ internal sealed class InventoryConfig
                 s,
                 "BodySlots",
                 true,
-                "Physical hotbar on your body: reach to a slot and close your grip to draw that item into the hand, "
-                    + "open the grip over a slot to put the held item away. Hotbar buttons keep working."
+                "Reach to a slot on your body and grip to draw its item, or open your hand over a slot to put one away."
             ),
             layout = file.Bind(
                 s,
                 "SlotLayout",
                 BodySlotLayout.Belt,
                 new ConfigDescription(
-                    "Where the hotbar slots sit: on a curved belt in front of your hips, or the same curve across "
-                        + "your chest. The backpack is always over either shoulder.",
+                    "Where the hotbar slots sit. Belt: in front of your hips. Chest: across your chest.",
                     new AcceptableValueList<string>(BodySlotLayout.Names)
                 )
             ),
@@ -56,8 +54,7 @@ internal sealed class InventoryConfig
                 "SlotRadius",
                 0.12f,
                 new ConfigDescription(
-                    "How close (metres) a hand must be to a hotbar slot to use it. Slots spread out to at least "
-                        + "twice this apart, so a hand never catches the neighbour.",
+                    "How close your hand must be to a hotbar slot to use it.",
                     new AcceptableValueRange<float>(0.06f, 0.25f)
                 )
             ),
@@ -66,8 +63,7 @@ internal sealed class InventoryConfig
                 "SlotHeight",
                 0f,
                 new ConfigDescription(
-                    "Moves the hotbar slots up or down (metres). Slots follow your tracked head height and body "
-                        + "turn, never your head pitch.",
+                    "Moves the hotbar slots up or down.",
                     new AcceptableValueRange<float>(-0.25f, 0.25f)
                 )
             ),
@@ -75,37 +71,25 @@ internal sealed class InventoryConfig
                 s,
                 "HolsterOnRelease",
                 true,
-                "Opening the grip of the holding hand over a slot puts the item away. Off: only the hotbar buttons holster."
+                "Opening your hand over a slot puts the held item away."
             ),
             backpackOverShoulder = file.Bind(
                 s,
                 "BackpackOverShoulder",
                 true,
-                "Grip over a shoulder: with Inventory PackPanel on, take your pack into that hand; off, open its "
-                    + "wheel. Let go of a held item there to put it in a free pocket. While carrying a friend, the "
-                    + "grip drops them."
+                "Grip over a shoulder to take your backpack or open its wheel, or let go of an item there to pack it."
             ),
             packPanel = file.Bind(
                 s,
                 "PackPanel",
                 true,
-                "Backpacks open as the game's backpack wheel, in the world. Grip over your shoulder to take your "
-                    + "pack into that hand; its wheel shows above it. Grip a pack on the ground to pick it up. Let go "
-                    + "behind your back to put it on, anywhere else to drop it (with Interaction ReleaseToDrop off, a "
-                    + "pack you hold beside an item goes back on instead). Point at a pack on the ground or on a "
-                    + "friend's back to open its wheel from up to 2 m. Point at a slice and grip to take its item, or "
-                    + "grip Wear to put a ground pack on; let go of a held item over an empty slice to put it in. "
-                    + "Carrying a pack in one hand needs Inventory BodySlots on; without it a pack you pick up goes "
-                    + "on your back and holding X gives the game's held pack. "
-                    + "Off: the game's wheel opens in view, picked with the stick or laser."
+                "Backpacks open as the game's wheel in the world, above a pack in your hand or one you point at."
             ),
             ghosts = file.Bind(
                 s,
                 "SlotGhosts",
                 true,
-                "Show the hotbar on your body: each slot shows its item's icon, or a faint ring when empty, and lights "
-                    + "up while a hand is in it (red when the belt is full). The shoulder slots show only when a hand "
-                    + "is near."
+                "Shows your hotbar slots on your body, each with its item's icon or a faint ring when empty."
             ),
         };
         cfg.layout.SettingChanged += (_, _) => cfg.Revision++;

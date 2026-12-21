@@ -12,7 +12,8 @@ namespace PeakXR.UI.World;
 /// draws under everything, sized to the content still drawn after <see cref="BackdropStrip"/> (the game's hidden
 /// panels and dimmers do not count) plus <see cref="MenuBackplate.MarginPixels"/>. Never a raycast target, so clicks
 /// and the laser behave as before. Resized whenever <see cref="WorldCanvases"/> re-measures the menu (page change,
-/// refill, and every 0.5 s, which catches an open dropdown list).
+/// refill, and every 0.5 s, which catches an open dropdown list). A page a feature registered with
+/// <see cref="CanvasRules.AddPlatelessPage"/> (the title's main page) gets none.
 /// </summary>
 internal static class BackplateView
 {
@@ -24,14 +25,12 @@ internal static class BackplateView
     private static Sprite softSprite;
     private static readonly Vector3[] corners = new Vector3[4];
 
-    /// <summary>Whether <paramref name="g"/> is drawn on the panel and so sits on the plate. A panel with its own plate
-    /// (<see cref="PanelPlate"/>: the VR tab's column and rail) keeps its graphics off the canvas plate.</summary>
+    /// <summary>Whether <paramref name="g"/> is drawn on the panel and so sits on the plate.</summary>
     public static bool Counts(TrackedCanvas t, Graphic g) =>
         g != t.Plate
         && g.canvasRenderer.GetAlpha() * g.canvasRenderer.GetInheritedAlpha() > 0.01f
         && !PointerHitRule.MaskOnly(g)
-        && Mathf.Abs(t.Rect.InverseTransformPoint(g.rectTransform.position).z) < OffPlanePixels
-        && g.GetComponentInParent<PanelPlate>() == null;
+        && Mathf.Abs(t.Rect.InverseTransformPoint(g.rectTransform.position).z) < OffPlanePixels;
 
     /// <summary>Fits the plate to <paramref name="min"/>..<paramref name="max"/> (canvas pixels about the pivot), or
     /// hides it when off, out of VR or nothing is drawn. Allocates only when the plate is first made.</summary>
@@ -45,6 +44,8 @@ internal static class BackplateView
         if (
             !VRSession.Active
             || !cfg.MenuBackplate.Value
+            // Before the spread test, so a plateless page logs no "content spans" verdicts.
+            || CanvasRules.Plateless(t.Pages != null ? t.Pages.currentPage : null)
             || !MenuBackplate.Fit(
                 new System.Numerics.Vector2(min.x, min.y),
                 new System.Numerics.Vector2(max.x, max.y),
@@ -146,9 +147,9 @@ internal static class BackplateView
             plate.color = color;
     }
 
-    /// <summary>The content is spread over more than <see cref="MenuBackplate.MaxSpanDegrees"/> of view (the title's
-    /// sign, logo and credits): one plate around it would be the full-view 2D panel, so the menu gets none. Logged when
-    /// that changes.</summary>
+    /// <summary>The content is spread over more than <see cref="MenuBackplate.MaxSpanDegrees"/> of view: one plate
+    /// around it would be the full-view 2D panel, so the canvas gets none. Only canvases another feature places
+    /// (<see cref="CanvasKind.Custom"/>) can be; a menu PlaceMenu sizes is never. Logged when that changes.</summary>
     private static bool Scattered(
         TrackedCanvas t,
         System.Numerics.Vector2 center,
@@ -165,7 +166,11 @@ internal static class BackplateView
             Mathf.Max(size.X, size.Y) * mpp,
             Mathf.Max(distance, 1e-3f)
         );
-        bool scattered = MenuBackplate.Scattered(size.X * mpp, size.Y * mpp, distance);
+        // A menu PlaceMenu sizes is held to UI.MenuWidth (67 deg by default, about 69 with the margin), so it is
+        // never scattered: judged from the live head, a menu pulled to a wall flickered across the 70 deg line.
+        bool scattered =
+            t.Kind != CanvasKind.Menu
+            && MenuBackplate.Scattered(size.X * mpp, size.Y * mpp, distance);
         if (scattered != t.PlateScattered)
         {
             t.PlateScattered = scattered;

@@ -72,7 +72,7 @@ internal sealed class PassportSettings
                 section,
                 "PassportAtHand",
                 true,
-                "Show the passport as a book in the hand holding it. Off: a menu panel in front of you."
+                "Show the passport as a book in the hand holding it, not as a menu panel in front of you."
             ),
             PassportWidth = cfg.Bind(
                 section,
@@ -91,7 +91,7 @@ internal sealed class PassportSettings
                 "BookLift",
                 0.15f,
                 Range(
-                    "Height of an open book's centre above the hand holding it, in metres, for the tray hold and single pages. The book always rises far enough that the hand stays below its lower edge.",
+                    "Height of an open book above the hand holding it, in metres; the hand always stays below the book.",
                     0f,
                     0.35f
                 )
@@ -116,7 +116,7 @@ internal sealed class PassportSettings
                 section,
                 "PhotoboothFlash",
                 PhotoboothFlashMode.Dimmed,
-                "Airport photobooth flash. Dimmed: always the soft photosensitive flash. Off: no flash. Vanilla: as the game's setting."
+                "Airport photobooth flash. Dimmed: always soft; Off: no flash; Vanilla: as the game's own setting."
             ),
         };
     }

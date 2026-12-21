@@ -179,7 +179,7 @@ internal sealed partial class SelfTestRunner
             var hand = VRInput.Hand(left).Position;
             var target = VRRig.Instance.Origin.InverseTransformPoint(host.Center);
             aim = F(
-                $"{ReachOut.AimDegrees(shoulder.N(), hand.N(), target.N()):0} deg off the centre, stretch {ReachOut.Stretch(shoulder.N(), hand.N(), social.ReachOutArm):0.00} of {social.ReachOutArm:0.00} m"
+                $"{ReachOut.AimDegrees(shoulder.N(), VRInput.HeadPosition.N(), hand.N(), target.N()):0} deg off the centre, stretch {ReachOut.Stretch(shoulder.N(), hand.N(), social.ReachOutArm):0.00} of {social.ReachOutArm:0.00} m"
             );
         }
         return $"busy {busy} (probe {probe}), why {social.ReachOutWhy(left)}, picked {social.ReachOutFriend(left) != null}, {aim}";
@@ -279,7 +279,15 @@ internal sealed partial class SelfTestRunner
         // stopped there, at any stretch, must not be the thumbs-up every peer sees (#146; mp-check fails on any).
         try
         {
-            yield return ReachOutHold(false, () => host.Center, 0.5f, 0.5f, 0f, true);
+            // Short of the stretch gate by its hold margin (0.5 of the arm at the default), whatever the setting.
+            yield return ReachOutHold(
+                false,
+                () => host.Center,
+                SocialConfig.Instance.ReachOutStretch - ReachOut.StretchExit,
+                0.5f,
+                0f,
+                true
+            );
             if (!stepOk)
                 yield break;
             yield return GripTo(false, 1f, 0.1f);
@@ -626,11 +634,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.425-reach-out-grace-fist (#79): the armed arm drops to 0.55 stretch, below the pick's exit, and the grip
-    /// closes inside the 0.25 s grace (<see cref="ReachOut.Grace"/>) while no ring shows. The user sees nothing, so the
-    /// press must not reach. <c>ReachOutGrip.ClaimPress</c> claimed on <c>ArmedFriend &gt;= 0</c> alone and caught B;
-    /// it now needs <see cref="ReachOutTracker.ArmedNow"/>, the ring's own test. The grip opens again whatever the verdict,
-    /// so the checkpoint and vr.424 after it start from a released reach.
+    /// vr.425-reach-out-grace-fist (#79): the armed arm drops 0.10 under the pick's exit (0.40 stretch at the
+    /// default), and the grip closes inside the 0.25 s grace (<see cref="ReachOut.Grace"/>) while no ring shows. The
+    /// user sees nothing, so the press must not reach. <c>ReachOutGrip.ClaimPress</c> claimed on
+    /// <c>ArmedFriend &gt;= 0</c> alone and caught B; it now needs <see cref="ReachOutTracker.ArmedNow"/>, the ring's
+    /// own test. The grip opens again whatever the verdict, so the checkpoint and vr.424 after it start from a
+    /// released reach.
     /// </summary>
     IEnumerator MpReachOutGraceFist()
     {
@@ -655,9 +664,13 @@ internal sealed partial class SelfTestRunner
         try
         {
             yield return ReachOutArmed(false, () => host.Center);
-            // Below enter - StretchExit (0.75 - 0.10, ReachOut.cs:21, SocialConfig.cs:37): the pick is lost, the grace
-            // starts, the hand still on the arm line.
-            ReachOutPose(false, host.Center, 0.55f);
+            // 0.10 below enter - StretchExit (Social.ReachOutStretch less ReachOut.StretchExit): the pick is lost, the
+            // grace starts, the hand still on the arm line.
+            ReachOutPose(
+                false,
+                host.Center,
+                SocialConfig.Instance.ReachOutStretch - ReachOut.StretchExit - 0.1f
+            );
             float t0 = Now;
             yield return null;
             // Read on the last open-grip frame: HandBusy turns true once the press acts (PhysicalInteraction.cs:3180).
@@ -715,7 +728,12 @@ internal sealed partial class SelfTestRunner
     /// helpable (TargetCanBeHelped: climbing below, CharacterGrabbing.cs:304). A looks down at them and reaches; the
     /// grip holds the game's reach, which catches and drags them up (CharacterGrabbing.Reach, :269-275).
     /// </summary>
-    IEnumerator MpReachOutLedge()
+    IEnumerator MpReachOutLedge() => MpReachOutLedge(LedgeReach);
+
+    /// <summary><see cref="MpReachOutLedge()"/> with another <paramref name="reach"/> from the lip, the host climbing
+    /// below (dummy.vr.451's pose matrix, #451). A reach sets <see cref="ledgeHostLeft"/> when the host left the
+    /// face before its grip.</summary>
+    IEnumerator MpReachOutLedge(Func<Character, Character, IEnumerator> reach)
     {
         yield return FreeHands();
         if (!stepOk)
@@ -782,7 +800,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             ledgeHostLeft = null;
-            yield return LedgeReach(c, host);
+            yield return reach(c, host);
             if (ledgeHostLeft == null)
                 break;
         }
@@ -801,7 +819,7 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary>
-    /// The lip <see cref="MpReachOutLedge"/> reaches over, A warped onto the level ground <see cref="LedgeBack"/> m behind
+    /// The lip <see cref="MpReachOutLedge()"/> reaches over, A warped onto the level ground <see cref="LedgeBack"/> m behind
     /// it and facing out. A warp, not a walk: from the beach every walk stalled in the plane wreck south-west of the
     /// start, and lips it found by a straight walkable line were the wreck's roof (#95). The game's warp RPC counts only
     /// from the master (Character.cs:1867-1876), and a warp A makes locally leaves B's copy of A behind
@@ -890,7 +908,7 @@ internal sealed partial class SelfTestRunner
             Fail("the view stayed off the body after the warp to " + place);
     }
 
-    /// <summary>After a step that warped A off (<see cref="MpReachOutLedge"/>'s lip, up to 60 m;
+    /// <summary>After a step that warped A off (<see cref="MpReachOutLedge()"/>'s lip, up to 60 m;
     /// <see cref="CampfireFar"/>'s fire, some 550 m), A warped back to where it began (the same master or
     /// <see cref="MpRequest.WarpRemote"/> split). Never touches the verdict: only logs when the warp is refused.</summary>
     IEnumerator WarpHome()
@@ -920,7 +938,7 @@ internal sealed partial class SelfTestRunner
     Vector3? warpHome;
 
     /// <summary>vr.420b (#95): <see cref="LedgeSpot"/> on one client, from the beach spawn. Offline A is the master, so
-    /// the local warp is the one <see cref="MpReachOutLedge"/> makes when A hosts; with B hosting that step asks B
+    /// the local warp is the one <see cref="MpReachOutLedge()"/> makes when A hosts; with B hosting that step asks B
     /// (<see cref="MpRequest.WarpRemote"/>), which this step cannot show.</summary>
     IEnumerator LedgeSpotStep()
     {
@@ -934,7 +952,7 @@ internal sealed partial class SelfTestRunner
         yield return LedgeSpot(c);
     }
 
-    /// <summary><see cref="MpReachOutLedge"/> from the lip, the host climbing below.</summary>
+    /// <summary><see cref="MpReachOutLedge()"/> from the lip, the host climbing below.</summary>
     IEnumerator LedgeReach(Character c, Character host)
     {
         LookAtPoint(host.Center);

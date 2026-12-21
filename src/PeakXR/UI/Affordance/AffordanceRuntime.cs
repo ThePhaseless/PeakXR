@@ -24,6 +24,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 {
     private const int RingPoints = 24;
     private const float LabelPixels = 30f;
+
+    /// <summary>The label of a mark whose text is the message (rig.camera's start height prompt): the game's interact
+    /// prompt size, <see cref="ReadableText.PromptDegrees"/> at the floor <see cref="SpatialRuntime.MinDegreesPerPixel"/>,
+    /// so its small line (72 %) still clears <see cref="ReadableText.MinDegrees"/>. <see cref="LabelPixels"/> is a
+    /// short hint's 1.35 degrees, which the prompt font's lowercase turns into specks at a glance (#456).</summary>
+    private static readonly float PromptPixels = ReadableText.Pixels(
+        ReadableText.PromptDegrees,
+        SpatialRuntime.MinDegreesPerPixel
+    );
+
+    /// <summary>Degrees kept between a prompt label's text and its own ring under it.</summary>
+    private const float PromptRingGap = 0.5f;
     private const float LabelWidth = 480f;
     private const float LabelHeight = 100f;
     private const float HoverLabelAfter = 0.4f;
@@ -102,6 +114,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
         // Hover bookkeeping.
         public int Frame = -10;
+
+        /// <summary>The mark's text is the message itself: it shows with <c>UI.ActionHintText</c> off, at once,
+        /// whatever else owns the label.</summary>
+        public bool ForceText;
         public float Since,
             SeenAt = -100f;
 
@@ -179,6 +195,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private TextMeshProUGUI label;
     private GUIManager fontFrom;
     private Material fontClone;
+
+    /// <summary><see cref="fontClone"/> with the full halo in place of the tight one, for a prompt label: a dark
+    /// backing that holds over sunlit sand and sky.</summary>
+    private Material promptClone;
     private bool built;
 
     /// <summary>HideAll has run and nothing was shown since: flat play skips the per-frame hide.</summary>
@@ -521,6 +541,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         return ring.sharedMaterial.color.a > 0.3f;
     }
 
+    /// <summary>Nobody else marks the <paramref name="left"/> hand's hover slot: it was last written over a frame
+    /// ago, or by a mark that forces its text. The slot is last-writer-wins and the reach ray writes it after
+    /// rig.camera, so a mark that must not be replaced goes up, and stays up, only while this holds.</summary>
+    public static bool HoverFree(bool left)
+    {
+        var self = instance;
+        if (self == null)
+            return false;
+        var h = self.hovers[left ? 0 : 1];
+        return h.ForceText || h.Frame < Time.frameCount - 1;
+    }
+
     /// <summary>Per frame while it holds; silent (a refusal that follows sounds once, with its own ring).</summary>
     public static void Hover(
         bool left,
@@ -528,7 +560,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         DenyReason reason,
         DenyHint hint,
         bool notice = false,
-        string text = null
+        string text = null,
+        bool forceText = false
     )
     {
         var self = instance;
@@ -544,6 +577,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         h.Spot = hint;
         h.Notice = notice;
         h.Text = text;
+        h.ForceText = forceText && text != null;
         h.Frame = Time.frameCount;
         h.SeenAt = now;
     }
@@ -665,7 +699,21 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             Build();
         // Text is optional (UI.ActionHintText, or a reason's first firing): the label is built only when asked for.
         bool hintText = AffordanceFeature.ActionHintText.Value;
-        textOn = hintText || (firstLabel != null && labelOwner < 0 && denied == firstLabel);
+        // The clock Hover stamps SeenAt with.
+        float now = Time.unscaledTime;
+        textOn =
+            hintText
+            || (firstLabel != null && labelOwner < 0 && denied == firstLabel)
+            // A mark whose text is the message (rig.camera's start height prompt). Written this frame, it takes the
+            // label in Pose below, so the gate cannot wait for labelOwner; after its last frame the label fades with
+            // it, and only while it fades: ForceText stays set on a slot nobody writes any more.
+            || Forced(hovers[0])
+            || Forced(hovers[1])
+            || (
+                labelOwner >= 0
+                && hovers[labelOwner].ForceText
+                && HoverAlpha(hovers[labelOwner], now) > 0f
+            );
         if (
             (hintText || AffordanceFeature.FirstTimeRefusalLabels.Value || textOn)
             && labelRoot == null
@@ -841,8 +889,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         {
             var h = hovers[i];
             float alpha = HoverAlpha(h, now);
-            // The live refusal of this hand already says it, bigger: no second ring inside it.
-            if (denials[i].Alpha > 0f && h.Reason == denials[i].Reason)
+            // The live refusal of this hand already says it, bigger: no second ring inside it. A mark whose text is the
+            // message says something else than a coaching notice at the same hand, and stays.
+            if (!h.ForceText && denials[i].Alpha > 0f && h.Reason == denials[i].Reason)
                 alpha = 0f;
             PoseCue(h, eye, alpha);
             // A steady hover earns the label, but only once the current owner's label is gone (or it is the owner):
@@ -851,12 +900,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 labelOwner >= 0
                     ? labelOwner != i && HoverAlpha(hovers[labelOwner], now) > 0f
                     : denyAlpha > 0f;
-            if (
-                alpha > 0f
-                && now - h.Since >= HoverLabelAfter
-                && !ownerLive
-                && HasText(h.Reason, h.Text)
-            )
+            // A mark whose text is the message takes the label at once on every frame it is written, whatever owns it
+            // (the triggers are taken while it shows). Once it stops it only fades: the notice that follows it keeps
+            // the label, which a fading hover would otherwise take back on the frame the notice is shown.
+            bool takes = h.ForceText ? Forced(h) : now - h.Since >= HoverLabelAfter && !ownerLive;
+            if (alpha > 0f && takes && HasText(h.Reason, h.Text))
                 SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
         }
         for (int i = 0; i < 2; i++)
@@ -969,6 +1017,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>A second-grip ring's opacity: what its caller set this frame or the last, else 0.</summary>
     private static float GripAlpha(Cue g) => g.Frame >= Time.frameCount - 1 ? g.Alpha : 0f;
 
+    /// <summary>A mark whose text is the message, written this frame: it takes the label at once. Frame order: the
+    /// writer (rig.camera, order 600) marks in frame N; this LateUpdate (31300) of N opens the text gate and builds the
+    /// label, and Pose sets and shows it, so frame N renders ring and text.</summary>
+    private static bool Forced(Cue h) => h.ForceText && h.Frame == Time.frameCount;
+
     private static float HoverAlpha(Cue h, float now)
     {
         float age = now - h.SeenAt;
@@ -986,7 +1039,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (labelOwner >= 0)
         {
             var h = hovers[labelOwner];
-            alpha = h.Reason == labelReason ? 0.85f * HoverAlpha(h, now) : 0f;
+            alpha = h.Reason == labelReason ? (h.ForceText ? 1f : 0.85f) * HoverAlpha(h, now) : 0f;
             anchor = h.Position;
         }
         else
@@ -1016,6 +1069,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 * (
                     reason == DenyReason.Overhang ? -0.12f
                     : atHand ? CueLayout.AboveHand + 0.07f
+                    : labelOwner >= 0 && hovers[labelOwner].ForceText ? PromptRise(anchor, eye)
                     : 0.1f
                 );
         // Toward the eye, off the surface it is about (more for far spots), and never closer than a comfortable focus.
@@ -1053,6 +1107,20 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         tc.a = alpha;
         label.color = tc;
     }
+
+    /// <summary>World metres a prompt label stands over its ring: the usual 0.1, or more when its taller text (more
+    /// <c>UI.TextScale</c>, a smaller world scale that moves the label away) would reach down into the ring.</summary>
+    private float PromptRise(Vector3 ring, Vector3 eye) =>
+        Mathf.Max(
+            0.1f,
+            0.5f
+                * SpatialMath.SpanMeters(
+                    Vector3.Distance(ring, eye),
+                    label.preferredHeight * SpatialRuntime.DegreesPerPixel
+                        + CueLayout.HoverDegrees
+                        + 2f * PromptRingGap
+                )
+        );
 
     private static void PoseCue(Cue cue, Vector3 eye, float alpha)
     {
@@ -1259,6 +1327,11 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         labelText = text;
         if (label == null)
             return;
+        // A mark whose text is the message reads as a prompt: the game's prompt size on the full dark halo.
+        bool prompt = owner >= 0 && hovers[owner].ForceText;
+        label.fontSize = prompt ? PromptPixels : LabelPixels;
+        if (fontClone != null)
+            label.fontSharedMaterial = prompt && promptClone != null ? promptClone : fontClone;
         label.text = text ?? DenyText.Compose(reason, dm * 0.1f);
     }
 
@@ -1457,13 +1530,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         var mat = label.fontSharedMaterial;
         if (fontClone != null)
             Destroy(fontClone);
-        fontClone = null;
+        if (promptClone != null)
+            Destroy(promptClone);
+        fontClone = promptClone = null;
         if (mat != null)
         {
             fontClone = new Material(mat) { name = "PeakXR_DenyLabel (on top)" };
             fontClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
             // No plate behind the reason: a dark rim keeps the red and teal text readable on snow and sky.
             TextHalo.Halo(fontClone, light: false, tight: true);
+            promptClone = new Material(mat) { name = "PeakXR_PromptLabel (on top)" };
+            promptClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
+            TextHalo.Halo(promptClone, light: false);
             label.fontSharedMaterial = fontClone;
         }
         // Re-render the current text in the new font.

@@ -46,7 +46,7 @@ internal sealed class RunFlowSettings
                 Section,
                 "FadeOnSegmentChange",
                 true,
-                "Fade out briefly while a lit campfire swaps in the next part of the mountain, hiding the loading hitch."
+                "Fade out briefly while a lit campfire loads the next part of the mountain, hiding the hitch."
             ),
             FadeOnRunEnd = cfg.Bind(
                 Section,
@@ -58,14 +58,14 @@ internal sealed class RunFlowSettings
                 Section,
                 "CutsceneScreen",
                 true,
-                "Used when ComfortEvents.CutsceneView is Screen: show the end cutscene and credits on a large screen in front of you instead of moving your view."
+                "With the end cutscene view on Screen, show the end cutscene and credits on a large screen in front of you."
             ),
             CutsceneScreenWidth = cfg.Bind(
                 Section,
                 "CutsceneScreenWidth",
                 2.4f,
                 new ConfigDescription(
-                    "Width of the cutscene screen, 3 m in front of you, in metres.",
+                    "Width of the cutscene screen in front of you, in metres.",
                     new AcceptableValueRange<float>(1.2f, 4f)
                 )
             ),
@@ -73,7 +73,7 @@ internal sealed class RunFlowSettings
                 Section,
                 "BlackDuringCutscene",
                 true,
-                "When the cutscene screen is off or no cutscene camera is found, stay black while the end cutscene and credits play (audio keeps playing). Off: stay where you are."
+                "Stay black during the end cutscene and credits when they are not on the screen; the sound keeps playing."
             ),
             PortalFade = cfg.Bind(
                 Section,
@@ -85,14 +85,14 @@ internal sealed class RunFlowSettings
                 Section,
                 "BeachWakeup",
                 BeachWakeupMode.Fade,
-                "Run start wake-up on the beach: Fade = the loading room stays up while you lie on the sand (black without it), then fade in; Skip = no fall; Vanilla = game eyelids."
+                "Run start on the beach. Fade: stay dark while you lie on the sand; Skip: no fall; Vanilla: game eyelids."
             ),
             ShakeHaptics = cfg.Bind(
                 Section,
                 "ShakeHaptics",
                 0.5f,
                 new ConfigDescription(
-                    "One rumble in the off hand when a big world event starts shaking the camera in flat play (rising lava, freed soul, portal). It is a camera shake, so ComfortEvents.Intensity scales it too, and it plays only while ComfortEvents.Shake is HapticPulse or ComfortEvents.Haptics is on. Any value above 0 = on, 0 = off.",
+                    "One rumble in the off hand when a big world event, such as rising lava, shakes the camera; 0 turns it off.",
                     new AcceptableValueRange<float>(0f, 1f),
                     Settings.VRTab.HiddenTag
                 )
