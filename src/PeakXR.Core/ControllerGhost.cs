@@ -93,6 +93,7 @@ public static class ControllerProfiles
             return Reverb;
         // Steam Frame on OpenXR ("Steam Frame Controller OpenXR") lands here: no webxr-input-profiles model yet
         // (immersive-web/webxr-input-profiles#283). On OpenVR SteamVR names it a Quest 2 controller, so it gets Touch v3.
+        // Either stands in until SteamVR's own model is loaded (ControllerGhostModel.FromSteamVR), or when it cannot be.
         return Generic;
     }
 
@@ -124,12 +125,16 @@ public static class ControllerProfiles
 /// Unity winding (front faces clockwise); <see cref="Shade"/> is the baked light per vertex.</summary>
 public sealed class ControllerGhostPart
 {
-    /// <summary>"body", or the glTF node the control was found at.</summary>
+    /// <summary>"body", or what the file calls the control: its glTF node, its SteamVR component, or "dpad_up" and so on for
+    /// the arms cut from one D-pad.</summary>
     public string Node;
     public Vector3[] Positions;
     public Vector3[] Normals;
     public float[] Shade;
     public int[] Triangles;
+
+    /// <summary>Centre of its bounds at rest.</summary>
+    public Vector3 Centre;
 
     /// <summary>The physical control this mesh is.</summary>
     public GhostControl Control;
@@ -159,7 +164,7 @@ public sealed class ControllerGhostPart
 /// <see cref="VRControl"/> sits, all in Unity grip space. Built once per loaded file, so the renderer only
 /// moves parts and swaps materials, and button labels can point their leaders at the real button.
 /// </summary>
-public sealed class ControllerGhostModel
+public sealed partial class ControllerGhostModel
 {
     /// <summary>How far StickUp and StickDown sit from the stick's centre, toward the fingers and away.</summary>
     public const float StickFlick = 0.0075f;
@@ -211,8 +216,9 @@ public sealed class ControllerGhostModel
     readonly Vector3[] spots = new Vector3[Controls];
     readonly bool[] hasSpot = new bool[Controls];
 
-    /// <summary>The Vive's second squeeze button, or -1.</summary>
-    int mirrorPart = -1;
+    /// <summary>Parts lit together with another: the Vive's second squeeze button, a Steam Frame's X and Y with its
+    /// B.</summary>
+    (int Part, int With)[] twins = Array.Empty<(int, int)>();
     Vector3? thumbrest;
     Vector3? stylus;
 
@@ -253,18 +259,29 @@ public sealed class ControllerGhostModel
     public bool Owns(VRControl c) => PartFor(c) < 0 || Parts[PartFor(c)].Control == ControlOf(c);
 
     /// <summary>Where a control no hint names is, in grip space. The thumbrest: false where the model has none. The stylus
-    /// tip: the handle's end on every model, since no file marks it; only a controller that reports a stylus force (Touch
-    /// Pro) ever shows it. False for the rest.</summary>
+    /// tip: the handle's end on every shipped model, since no file marks it; only a controller that reports a stylus force
+    /// (Touch Pro) ever shows it. East, West, North and Bumper: their part's centre, on a model that has them (Steam
+    /// Frame). False for the rest.</summary>
     public bool TrySpot(GhostControl c, out Vector3 grip)
     {
         var spot = c switch
         {
             GhostControl.Thumbrest => thumbrest,
             GhostControl.Stylus => stylus,
+            GhostControl.East or GhostControl.West or GhostControl.North or GhostControl.Bumper =>
+                CentreOf(c),
             _ => null,
         };
         grip = spot.GetValueOrDefault();
         return spot.HasValue;
+    }
+
+    Vector3? CentreOf(GhostControl c)
+    {
+        foreach (var part in Parts)
+            if (part.Control == c)
+                return part.Centre;
+        return null;
     }
 
     /// <summary>Where the finger on <paramref name="c"/> is, in grip space with the control at rest: its true place on a
@@ -332,8 +349,8 @@ public sealed class ControllerGhostModel
             else
                 markerOn[c] = true;
         }
-        if (mirrorPart >= 0)
-            partOn[mirrorPart] = partOn[PartFor(VRControl.Grip)];
+        foreach (var (part, with) in twins)
+            partOn[part] = partOn[with];
     }
 
     /// <summary>Baked light for a grip-space normal: 0.55 facing away, 1 facing the light.</summary>
@@ -462,7 +479,7 @@ public sealed class ControllerGhostModel
             var half = builders[1 + groupOf[mirror]];
             if (!half.Empty)
             {
-                g.mirrorPart = partOfBuilder[1 + groupOf[mirror]];
+                g.twins = new[] { (partOfBuilder[1 + groupOf[mirror]], g.PartFor(VRControl.Grip)) };
                 g.spots[(int)VRControl.Grip] = builders[1 + groupOf[grip]].CentreWith(half);
             }
         }
@@ -630,6 +647,7 @@ public sealed class ControllerGhostModel
                 Normals = normals.ToArray(),
                 Shade = shade.ToArray(),
                 Triangles = triangles.ToArray(),
+                Centre = Centre,
             };
     }
 }

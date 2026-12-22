@@ -81,6 +81,18 @@ public class SteamFrameBindingsTests
         return found;
     }
 
+    /// <summary>The paths <paramref name="usage"/> is bound to on one hand.</summary>
+    static string[] Paths(
+        List<(string Usage, string Hand, string Binding)> bindings,
+        string usage,
+        string hand
+    ) =>
+        [
+            .. bindings
+                .Where(b => b.Usage == usage && b.Hand == hand)
+                .Select(b => b.Binding.Split(' ')[1]),
+        ];
+
     [Fact]
     public void EveryBinding_IsAPathTheControllerHas_WithItsType()
     {
@@ -101,12 +113,7 @@ public class SteamFrameBindingsTests
     public void EachHand_HasEveryInputTheGameReads_AndTheButtonsSitWhereSteamVRPutsTouchs()
     {
         var bindings = Bindings();
-        string[] On(string usage, string hand) =>
-            [
-                .. bindings
-                    .Where(b => b.Usage == usage && b.Hand == hand)
-                    .Select(b => b.Binding.Split(' ')[1]),
-            ];
+        string[] On(string usage, string hand) => Paths(bindings, usage, hand);
         foreach (string hand in new[] { "L", "R" })
         foreach (
             string usage in new[]
@@ -140,6 +147,33 @@ public class SteamFrameBindingsTests
             ["/input/dpad_up/click", "/input/dpad_left/click", "/input/dpad_right/click"],
             On("SecondaryButton", "L")
         );
+    }
+
+    /// <summary>#467: the drawn controller shows each button behind Secondary on its own, by its place, so a rebind of
+    /// Secondary must move these with it.</summary>
+    [Theory]
+    [InlineData("L", "dpad_right", "dpad_left", "dpad_up")]
+    [InlineData("R", "b", "x", "y")]
+    public void TheButtonsBehindSecondary_AreAlsoToldApart(
+        string hand,
+        string east,
+        string west,
+        string north
+    )
+    {
+        var bindings = Bindings();
+        foreach (var (suffix, kind) in new[] { ("Button", "click"), ("Touch", "touch") })
+        {
+            string[] On(string control) => Paths(bindings, control + suffix, hand);
+            Assert.Equal([$"/input/{east}/{kind}"], On("East"));
+            Assert.Equal([$"/input/{west}/{kind}"], On("West"));
+            Assert.Equal([$"/input/{north}/{kind}"], On("North"));
+            Assert.Equal([$"/input/bumper/{kind}"], On("Bumper"));
+            Assert.Equal(
+                On("Secondary").Order(StringComparer.Ordinal),
+                On("East").Concat(On("West")).Concat(On("North")).Order(StringComparer.Ordinal)
+            );
+        }
     }
 
     /// <summary>#423: Unity takes the controller's <c>IsTracked</c> from its first pose action, which must stay the grip.

@@ -125,6 +125,14 @@ public class ControllerProfileTests
         "TriggerTouch",
         "Primary2DAxisClick",
         "Primary2DAxisTouch",
+        "EastButton",
+        "EastTouch",
+        "WestButton",
+        "WestTouch",
+        "NorthButton",
+        "NorthTouch",
+        "BumperButton",
+        "BumperTouch",
     };
 
     // The Khronos simple profile's select click arrives as PrimaryButton.

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace PeakXR.Core.Tests;
 
@@ -90,6 +91,24 @@ public class RigDriveTests
             );
     }
 
+    /// <summary>vr.505 presses every one of them, not only those an action has.</summary>
+    [Fact]
+    public void ReleaseAll_ReleasesEveryButtonOfASteamFrame()
+    {
+        var released = RigDrive
+            .ReleaseAll(0f, frame: true)
+            .Select(Obj)
+            .Where(o => (string)o["action"] == "release_button")
+            .Select(o => (Dictionary<string, object>)o["args"])
+            .Select(a => ((string)a["hand"], (string)a["button"]))
+            .ToHashSet();
+        // Trigger, grip and thumbstick have steps of their own.
+        foreach (bool left in new[] { true, false })
+        foreach (var button in Buttons(left, frame: true))
+            if (button is not ("trigger" or "grip" or "thumbstick"))
+                Assert.Contains((left ? "left" : "right", button), released);
+    }
+
     [Fact]
     public void Grip_HasNoForceOnASteamFrame() =>
         Assert.Equal(
@@ -137,11 +156,13 @@ public class RigDriveTests
         Assert.Equal(16, steps.Count);
     }
 
-    [Fact]
-    public void ReleaseAll_ReleasesEveryInputOnBothHands()
+    [Theory]
+    [InlineData(false, 16)]
+    [InlineData(true, 22)]
+    public void ReleaseAll_ReleasesEveryInputOnBothHands(bool frame, int count)
     {
-        var steps = RigDrive.ReleaseAll(0f);
-        Assert.Equal(16, steps.Length);
+        var steps = RigDrive.ReleaseAll(0f, frame);
+        Assert.Equal(count, steps.Length);
         foreach (var hand in new[] { "left", "right" })
         {
             Assert.Contains(
@@ -161,7 +182,7 @@ public class RigDriveTests
             );
         }
         Assert.Equal("left", Args(steps[0])["hand"]);
-        Assert.Equal("right", Args(steps[15])["hand"]);
+        Assert.Equal("right", Args(steps[^1])["hand"]);
     }
 
     [Fact]
