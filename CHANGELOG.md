@@ -27,6 +27,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - The pause menu and its pages are smaller: at the default size none is wider than 65° of your view. `UI.MenuWidth` is now 2.2 m (a saved 2.4 moves to 2.2 once), and the main page's text reads about 1.4° tall. Small text on the main, controls and accolades pages grows as far as its button or box has room. (#433)
 - The reticle at your hand shows only over something that hand can use: what its grip would take, or rock in reach. Over plain ground or sky it is gone, and so are the game's reach, kick, boost, grasp, climb jump, rope, vine, spike and out-of-stamina marks there. A held launcher keeps its sight wherever you point it, because you aim with it. Set `UI.HUD.Reticle` to `Head` or `Hud` to keep the reticle on all the time. (#431)
 - You feed and heal a friend from a normal distance. Hold food out about 40 cm from their mouth, or a bandage about 40 cm from their chest, keep still for half a second, and it starts. Or point the hand with the item at them from as far as the game itself lets you feed (2.5 m) and pull its trigger. A teal ring on their mouth or chest shows who gets the item and fills until they have it; with no ring, nothing is fed by itself. Food or a bandage in a resting hand does nothing by itself while you talk. From behind a friend both now say "Wrong angle"; before, a bandage worked from any side. Balloons, warp compasses and the healing amulet go to a friend only on the trigger. (#415)
+- In VR, flick the stick of the hand that opened the emote wheel to change its page: right for the next, left for the previous. A label on the wheel says so and shows the page. That stick no longer picks emotes; move your hand onto one or use the laser. On Vive wands, click the left or right side of the other pad. (#439)
 
 ### Fixed
 
@@ -59,6 +60,9 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Landing from a jump no longer stretches the reticle at your hand into a wide bar. (#431)
 - Food held to a friend's lips feeds them. The spot it had to reach was inside their neck, 43 cm behind the mouth you see, so you had to push the food into their face. The spot for bandages was inside the chest too. (#415)
 - A bandage on your own chest or forearm treats you, also right next to a friend. (#415)
+- The ring on loading screens, and the recenter ring at the title, have sharp edges. The game's ring picture they used is blurred itself. Foveated rendering is off while a loading screen shows, so the ring and the art stay sharp there. (#434)
+- Aim marks far away no longer look metres wide. The launcher's sight, the red ring of a refused aim and the ping's dot grow much less past 8 m: at 40 m a launcher's sight is about 0.5 m wide, where it was 1.3 m. A label at a far spot stands above its ring instead of on it. (#446)
+- The small second line of hint labels, such as the one you get when you tap drop with nothing in hand, is large enough to read. (#459)
 
 ### Removed
 
