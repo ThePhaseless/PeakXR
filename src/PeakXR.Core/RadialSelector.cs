@@ -6,7 +6,7 @@ namespace PeakXR.Core;
 /// Radial-menu selection shared by every VR wheel. The game's gamepad wheels pick the slice whose direction is
 /// closest to the stick (EmoteWheel/BackpackWheel.TestSelectSliceGamepad); <see cref="Nearest"/> is that pick,
 /// done in the wheel's own plane so it also holds for a wheel turned in 3D. An instance turns a hand flick
-/// away from the wheel centre, or a thumbstick, into such a direction: the hand needs
+/// away from the wheel centre into such a direction: the hand needs
 /// <see cref="FlickDistance"/> to start and keeps pointing until it comes back past
 /// <see cref="KeepFraction"/> of that, so small tremors do not flicker the choice. Past <see cref="MaxDistance"/>
 /// (the drawn outer edge) the hand is over empty space and picks nothing.
@@ -28,28 +28,22 @@ public sealed class RadialSelector
     /// <summary>Hand travel past which the hand is beyond the drawn wheel and selects nothing.</summary>
     public float MaxDistance = float.PositiveInfinity;
 
-    /// <summary>True while the hand or stick points at a slice.</summary>
+    /// <summary>True while the hand points at a slice.</summary>
     public bool Active { get; private set; }
 
     public void Reset() => Active = false;
 
     /// <param name="handOffset">Hand travel from the wheel centre in the wheel plane, metres.</param>
-    /// <param name="stick">Thumbstick of the wheel hand.</param>
     /// <param name="direction">Direction to pick with, at least the game's stick threshold long; zero when none.</param>
     /// <returns><see cref="Active"/>.</returns>
-    public bool Update(Vector2 handOffset, Vector2 stick, out Vector2 direction)
+    public bool Update(Vector2 handOffset, out Vector2 direction)
     {
         direction = Vector2.Zero;
-        if (stick.LengthSquared() >= StickThresholdSq)
-            direction = stick;
-        else
-        {
-            float travel = handOffset.Length();
-            float needed = Active ? FlickDistance * KeepFraction : FlickDistance;
-            float limit = Active ? MaxDistance * KeepOvershoot : MaxDistance;
-            if (travel >= needed && travel <= limit && travel > 1e-6f)
-                direction = handOffset / travel;
-        }
+        float travel = handOffset.Length();
+        float needed = Active ? FlickDistance * KeepFraction : FlickDistance;
+        float limit = Active ? MaxDistance * KeepOvershoot : MaxDistance;
+        if (travel >= needed && travel <= limit && travel > 1e-6f)
+            direction = handOffset / travel;
         Active = direction != Vector2.Zero;
         return Active;
     }

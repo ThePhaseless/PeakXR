@@ -274,6 +274,7 @@ public static class SelfTestIds
         "vr.172-warp-refund",
         "vr.173-reach-ghost",
         "vr.18-emote-wheel",
+        "vr.674-emote-pages",
         "vr.185-menu-recenter",
         "vr.248-menu-follow-text",
         "vr.187-passport-swipe",

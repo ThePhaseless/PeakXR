@@ -36,7 +36,7 @@ public class RadialSelectorTests
     public void HandInsideFlickDistance_GivesNoDirection()
     {
         var s = new RadialSelector { FlickDistance = 0.05f };
-        Assert.False(s.Update(new Vector2(0.03f, 0f), Vector2.Zero, out var dir));
+        Assert.False(s.Update(new Vector2(0.03f, 0f), out var dir));
         Assert.Equal(Vector2.Zero, dir);
     }
 
@@ -44,7 +44,7 @@ public class RadialSelectorTests
     public void HandFlick_GivesUnitDirectionThatPicksThatSlice()
     {
         var s = new RadialSelector { FlickDistance = 0.05f };
-        Assert.True(s.Update(new Vector2(0.01f, -0.07f), Vector2.Zero, out var dir));
+        Assert.True(s.Update(new Vector2(0.01f, -0.07f), out var dir));
         TestUtil.Near(1f, dir.Length());
         Assert.True(dir.LengthSquared() >= RadialSelector.StickThresholdSq);
         Assert.Equal(2, RadialSelector.Nearest(dir, Dirs, AllOn, 4));
@@ -54,20 +54,10 @@ public class RadialSelectorTests
     public void Selection_IsKeptWhileHandDriftsSlightlyBack()
     {
         var s = new RadialSelector { FlickDistance = 0.05f };
-        s.Update(new Vector2(0.06f, 0f), Vector2.Zero, out _);
-        Assert.True(s.Update(new Vector2(0.04f, 0f), Vector2.Zero, out _));
-        Assert.False(s.Update(new Vector2(0.01f, 0f), Vector2.Zero, out _));
+        s.Update(new Vector2(0.06f, 0f), out _);
+        Assert.True(s.Update(new Vector2(0.04f, 0f), out _));
+        Assert.False(s.Update(new Vector2(0.01f, 0f), out _));
         Assert.False(s.Active);
-    }
-
-    [Fact]
-    public void Stick_UsesVanillaThresholdAndWinsOverHand()
-    {
-        var s = new RadialSelector { FlickDistance = 0.05f };
-        // sqrMagnitude 0.49 < 0.5: ignored, like EmoteWheel.TestSelectSliceGamepad.
-        Assert.False(s.Update(Vector2.Zero, new Vector2(0.7f, 0f), out _));
-        Assert.True(s.Update(new Vector2(0.1f, 0f), new Vector2(-0.8f, 0f), out var dir));
-        Assert.Equal(new Vector2(-0.8f, 0f), dir);
     }
 
     [Fact]
@@ -75,27 +65,19 @@ public class RadialSelectorTests
     {
         var s = new RadialSelector { FlickDistance = 0.05f, MaxDistance = 0.15f };
         // Straight past the drawn ring: empty space, no slice.
-        Assert.False(s.Update(new Vector2(0f, 0.2f), Vector2.Zero, out var dir));
+        Assert.False(s.Update(new Vector2(0f, 0.2f), out var dir));
         Assert.Equal(Vector2.Zero, dir);
-        Assert.True(s.Update(new Vector2(0f, 0.1f), Vector2.Zero, out _));
+        Assert.True(s.Update(new Vector2(0f, 0.1f), out _));
         // A small overshoot keeps the choice (tremor), a clear one drops it.
-        Assert.True(s.Update(new Vector2(0f, 0.155f), Vector2.Zero, out _));
-        Assert.False(s.Update(new Vector2(0f, 0.2f), Vector2.Zero, out _));
-    }
-
-    [Fact]
-    public void Stick_IgnoresMaxDistance()
-    {
-        var s = new RadialSelector { FlickDistance = 0.05f, MaxDistance = 0.15f };
-        Assert.True(s.Update(new Vector2(0f, 0.5f), new Vector2(0.9f, 0f), out var dir));
-        Assert.Equal(new Vector2(0.9f, 0f), dir);
+        Assert.True(s.Update(new Vector2(0f, 0.155f), out _));
+        Assert.False(s.Update(new Vector2(0f, 0.2f), out _));
     }
 
     [Fact]
     public void Reset_ClearsActive()
     {
         var s = new RadialSelector();
-        s.Update(new Vector2(0f, 0.2f), Vector2.Zero, out _);
+        s.Update(new Vector2(0f, 0.2f), out _);
         s.Reset();
         Assert.False(s.Active);
     }

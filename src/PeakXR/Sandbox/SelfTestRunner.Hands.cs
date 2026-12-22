@@ -123,6 +123,9 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.16b-smooth-turn", 25f, SmoothTurnStep());
         yield return HandStep("vr.17-move", 15f, MoveStep());
         yield return HandStep("vr.18-emote-wheel", 20f, EmoteStep());
+        // Restoring: it switches the main hand, the pointer hand, the wheel's page and the gesture emotes, and stops VR,
+        // which go back after it (#439).
+        yield return Restoring("vr.674-emote-pages", 150f, EmotePagesStep());
         yield return HandStep("vr.19-laser", Budget(10f), LaserStep());
         yield return HandStep("vr.265-hand-reticle", 85f, HandReticleStep());
         yield return HandStep("vr.265b-reticle-steady", 90f, ReticleSteadyStep());

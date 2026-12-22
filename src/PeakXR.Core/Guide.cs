@@ -1079,25 +1079,29 @@ public static class GuideTable
             new GuideDemo(
                 GuideTopic.Emote,
                 "Emote wheel",
-                "Hold {ping}, move your hand to an emote, let go.",
-                3f,
+                "Hold {ping}, reach an emote, let go. More on page 2.",
+                3.6f,
                 null,
                 T(
                     K(0f, RestL),
                     K(0.3f, RestL, button: GuideButton.Upper),
                     K(0.8f, RestL, button: GuideButton.Upper),
-                    K(1.2f, RestL + V(0f, 0.15f, 0f), button: GuideButton.Upper),
-                    K(2f, RestL + V(0f, 0.15f, 0f), button: GuideButton.Upper),
-                    K(2.1f, RestL + V(0f, 0.15f, 0f)),
-                    K(3f, RestL)
+                    // The same hand's stick flicks to page 2 (PageFlick, #439).
+                    K(0.95f, RestL, button: GuideButton.Upper, stickX: 1f),
+                    K(1.15f, RestL, button: GuideButton.Upper, stickX: 1f),
+                    K(1.3f, RestL, button: GuideButton.Upper),
+                    K(1.8f, RestL + V(0f, 0.15f, 0f), button: GuideButton.Upper),
+                    K(2.6f, RestL + V(0f, 0.15f, 0f), button: GuideButton.Upper),
+                    K(2.7f, RestL + V(0f, 0.15f, 0f)),
+                    K(3.6f, RestL)
                 ),
                 restRight,
                 new[]
                 {
-                    P(GuideShape.Wheel, 0.3f, wheel, 0.4f, 2.1f),
-                    P(GuideShape.Notice, 0.07f, slice, 1.2f, 2.1f),
+                    P(GuideShape.Wheel, 0.3f, wheel, 0.4f, 2.7f),
+                    P(GuideShape.Notice, 0.07f, slice, 1.8f, 2.7f),
                 },
-                new[] { S(0.4f, CueSound.Notice, wheel), S(2.1f, CueSound.WouldWork, L) }
+                new[] { S(0.4f, CueSound.Notice, wheel), S(2.7f, CueSound.WouldWork, L) }
             )
         );
 

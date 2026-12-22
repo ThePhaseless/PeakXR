@@ -39,7 +39,7 @@ public class GuideTests
             GuideTable.Caption(GuideTopic.Ping, true, "D-PAD UP")
         );
         Assert.Equal(
-            "Hold right B/X/Y, move your hand to an emote, let go.",
+            "Hold right B/X/Y, reach an emote, let go. More on page 2.",
             GuideTable.Caption(GuideTopic.Emote, false, "B/X/Y")
         );
         // A Vive wand or WMR has no printed ping button: it clicks the pad (#448).
@@ -48,8 +48,23 @@ public class GuideTests
             GuideTable.Caption(GuideTopic.Ping, true, null)
         );
         Assert.Equal(
-            "Hold the right pad, move your hand to an emote, let go.",
+            "Hold the right pad, reach an emote, let go. More on page 2.",
             GuideTable.Caption(GuideTopic.Emote, false, null)
+        );
+    }
+
+    [Fact]
+    public void EmoteDemo_FlicksTheOpeningHandsStickSideways_WithTheButtonHeld()
+    {
+        var keys = GuideTable.Get(GuideTopic.Emote).Left.Keys;
+        Assert.Contains(keys, k => k.Button == GuideButton.Upper && k.Stick.X >= PageFlick.Flick);
+        // Back in the centre before the hand reaches for the slice, as the wheel wants it.
+        Assert.Contains(
+            keys,
+            k =>
+                k.Button == GuideButton.Upper
+                && k.Time > 1.2f
+                && k.Stick.Length() < PageFlick.Centre
         );
     }
 

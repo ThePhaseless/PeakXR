@@ -10,7 +10,7 @@ namespace PeakXR.UI.Wheels;
 /// Raycaster for the box a VR wheel sits in. Each slice's raycast graphic is an invisible 3000 px mask, so a plain
 /// raycast picks a slice anywhere in its sector, far outside the wheel; here a slice is hit only on its drawn wedge
 /// (<see cref="WheelSegment"/>), for the laser and the game's input module alike, so what is hovered is what is
-/// under the ray. Hits outside slices (page buttons, name label) are left as they are.
+/// under the ray. Hits outside slices (the name label) are left as they are.
 /// </summary>
 internal sealed class WheelRaycaster : GraphicRaycaster
 {
