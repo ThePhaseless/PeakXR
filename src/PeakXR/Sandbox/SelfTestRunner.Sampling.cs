@@ -638,6 +638,14 @@ internal sealed partial class SelfTestRunner
                 notes.Add($"{Side(left)} {button} {seen}");
         }
         EmitDrive(SamplingId, "frame buttons release", Released());
+        // Menu opens the pause menu as it is let go, which would freeze the body in the next step.
+        yield return WaitFor(
+            () => HandAtRest(VRInput.Left) && HandAtRest(VRInput.Right),
+            DriveWait
+        );
+        yield return Wait(0.3f);
+        ClosePause();
+        yield return WaitFor(() => !GUIManager.InPauseMenu, 3f);
     }
 
     /// <summary>The buttons the controller model shows pressed on the hand, from its real input.</summary>
