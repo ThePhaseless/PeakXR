@@ -644,6 +644,22 @@ public class HandOverTests
         Assert.True(off > HandOver.OfferLook + HandOver.ViewKeep, $"{off} degrees");
     }
 
+    [Theory]
+    // A resting hand beside the body, close up, and a loose aim from the end of the game's reach.
+    [InlineData(0.2f, 0.65f, true)]
+    [InlineData(0.45f, 2.1f, true)]
+    // The game's own pick still names them 1.1 m beside the aim (#415, run fg-2), and right beside the hand.
+    [InlineData(1.1f, 1.8f, false)]
+    [InlineData(0.6f, 0.5f, false)]
+    // Behind the hand.
+    [InlineData(0f, -1f, false)]
+    public void TheAim_MustPassByTheirBody(float aside, float ahead, bool aimed)
+    {
+        var hand = new Vector3(0f, 1.2f, 0f);
+        var body = new Vector3(aside, 1.2f, ahead);
+        Assert.Equal(aimed, HandOver.AimedAt(hand, Vector3.UnitZ, body, body));
+    }
+
     private const int A = 0;
     private const int B = 1;
 

@@ -1771,8 +1771,12 @@ internal sealed class SocialHands : IGripExtension
                 Interact.Physical.ItemGestures.MouthContact(item, hand, left, ownMouth),
                 ownMouth
             );
+        // The hand has to be up there too, as for a bite: an apple is so big that from the chest its edge is 0.17 m from
+        // your lips, and the aim would then never find a friend.
         bool atOwnLips =
-            !applying && own < RealScale.World(Interact.Physical.HeldGestures.AwayFromMouth);
+            !applying
+            && own < RealScale.World(Interact.Physical.HeldGestures.AwayFromMouth)
+            && Interact.Physical.HeldGestures.HandToEyes(left) <= HeadUseReach.FoodEnter;
         float reach = interaction.distance;
         Character held;
         if (!applying)
@@ -1995,7 +1999,7 @@ internal sealed class SocialHands : IGripExtension
     internal bool Picking { get; private set; }
 
     /// <summary>The friend the holding hand points at within <paramref name="reach"/> of the eye, by the game's own pick along
-    /// that hand's aim (its line of sight, its 0.5 m tolerance). Sets <see cref="shortSpot"/> for one out of reach.</summary>
+    /// that hand's aim (its line of sight, its tolerance). Sets <see cref="shortSpot"/> for one out of reach.</summary>
     private Character AimedFriend(Character self, VRRig rig, bool left, bool chest, float reach)
     {
         var aim = rig.Aim(left);
@@ -2027,11 +2031,9 @@ internal sealed class SocialHands : IGripExtension
         if (!Other(ch, self))
             return null;
         var spot = Spot(ch, chest);
-        // That sphere starts around the hand and can answer a friend beside it (Interaction.cs:249): the aim must be on them.
-        if (
-            HandOver.OffView(aim.position.N(), aim.forward.N(), spot.N(), ch.Center.N())
-            > HandOver.ViewDegrees
-        )
+        // That sphere starts around the hand and answers a friend well beside its aim (Interaction.cs:249): the aim must be
+        // on them.
+        if (!HandOver.AimedAt(aim.position.N(), aim.forward.N(), spot.N(), ch.Center.N()))
             return null;
         if (Vector3.Distance(eye, spot) <= reach)
             return ch;

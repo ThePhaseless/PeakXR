@@ -224,6 +224,10 @@ public sealed class HandOver
     /// <summary>The friend an item is for is within this many degrees of the view, or of the hand's aim.</summary>
     public const float ViewDegrees = 45f;
 
+    /// <summary>How far (m) beside a friend's mouth, chest or middle a hand's aim may pass: 0.5 m round a body 0.25 m
+    /// deep. The game's own pick answers them from over 1 m beside, where nobody would say the hand points at them.</summary>
+    public const float AimAside = 0.75f;
+
     /// <summary>Looking this straight at the spot (degrees) counts as holding the item out, for the chest and a friend on
     /// the ground, which the hand's height says nothing about. Someone you talk to has their chest 29 degrees or more off
     /// the view wherever a bandage at rest is near it.</summary>
@@ -320,6 +324,20 @@ public sealed class HandOver
         System.Numerics.Vector3 spot,
         System.Numerics.Vector3 face
     ) => Math.Min(Off(forward, spot - eye), Off(forward, face - eye));
+
+    /// <summary>A hand's aim is on a friend: toward the <paramref name="spot"/> the item goes to or their
+    /// <paramref name="middle"/>, and past it by no more than <see cref="AimAside"/>.</summary>
+    /// <param name="forward">Unit.</param>
+    public static bool AimedAt(
+        System.Numerics.Vector3 hand,
+        System.Numerics.Vector3 forward,
+        System.Numerics.Vector3 spot,
+        System.Numerics.Vector3 middle
+    ) => On(forward, spot - hand) || On(forward, middle - hand);
+
+    private static bool On(System.Numerics.Vector3 forward, System.Numerics.Vector3 to) =>
+        Off(forward, to) <= ViewDegrees
+        && System.Numerics.Vector3.Cross(forward, to).Length() <= AimAside;
 
     private static float Off(System.Numerics.Vector3 a, System.Numerics.Vector3 b) =>
         MathF.Acos(
