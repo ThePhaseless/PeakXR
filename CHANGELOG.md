@@ -59,6 +59,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Landing from a jump no longer stretches the reticle at your hand into a wide bar. (#431)
 - Food held to a friend's lips feeds them. The spot it had to reach was inside their neck, 43 cm behind the mouth you see, so you had to push the food into their face. The spot for bandages was inside the chest too. (#415)
 - A bandage on your own chest or forearm treats you, also right next to a friend. (#415)
+- When the game moves you only a short way, for example a Warpsketball that lands at your feet or your own checkpoint flag beside you, the view stays with your body. It used to hang at the target and then slide back. (#472)
 
 ### Removed
 

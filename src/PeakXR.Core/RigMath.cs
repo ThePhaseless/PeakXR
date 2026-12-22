@@ -281,6 +281,28 @@ namespace PeakXR.Core
             return p;
         }
 
+        /// <summary>The game's own limit (m): it moves a body no nearer than this to a warp's target, and nothing for a
+        /// shorter way (Character.cs:1954).</summary>
+        public const float WarpReach = 0.2f;
+
+        /// <summary>A move stamp older than this (s) is an earlier warp's: <c>warping</c> lasts about 0.65 s after the
+        /// stamp, 1.1 s at worst (20 loop steps, the waits and 0.5 s, Character.cs:1948-2013).</summary>
+        // shortcut: a warp called sooner than this after the last stamp counts as landed until its own stamp (about 3
+        // physics steps), so the view stays on the body and then goes with it; record when warping began if that shows.
+        public const float WarpStampFresh = 1.5f;
+
+        /// <summary>
+        /// Whether a warp has put the body down, so the view rides the body and not the warp's target (#472). The game
+        /// keeps its stand-in (<c>Character.VirtualCenter</c>, Character.cs:258-270) on the target for about 0.6 s after
+        /// the move, but the move ends within 0.2 m of it and does nothing for a shorter way (:1954), and the body can
+        /// fall meanwhile: a view left there slid back onto the body.
+        /// </summary>
+        /// <param name="off">How far (m) the drawn body is from the stand-in.</param>
+        /// <param name="sinceMove">Seconds since the game last began to move it (<c>timeLastWarped</c>, :1948).</param>
+        /// <param name="fixedStep">The physics step (s): the move takes one, and drawing it (interpolation) one more.</param>
+        public static bool WarpLanded(float off, float sinceMove, float fixedStep) =>
+            off <= WarpReach || (sinceMove >= 2f * fixedStep && sinceMove < WarpStampFresh);
+
         /// <summary>Vertical follow rate (1/s) of the first-person eye anchor on the ground: the torso is a driven
         /// rigidbody that bobs at step rate (about 2 Hz), which a 20/s follow passes almost whole. Jumps and falls
         /// keep the full rate.</summary>

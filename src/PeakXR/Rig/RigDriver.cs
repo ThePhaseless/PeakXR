@@ -2354,8 +2354,9 @@ internal sealed class RigDriver : MonoBehaviour
         ledger.Settle();
         haveLedgerGoal = false;
         float level = new Vector2(jump.x, jump.z).magnitude;
-        // TryCheckpoint off a climb drops control and warps in one frame (Character.cs:661-663), and while warping
-        // VirtualCenter is the target (Character.cs:258-270): holding that jump back read the head 2 m off the body and warned far (#180).
+        // TryCheckpoint off a climb drops control and warps in one frame (Character.cs:661-663), and until the game
+        // has moved the body ViewCentre is the warp's target: holding that jump back read the head 2 m off the body and
+        // warned far (#180).
         if (c.warping || level > JumpDistance)
         {
             Plugin.Log.LogInfo(
@@ -2397,7 +2398,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// <c>root + up·(e.Y + k + CrouchLift)</c>. No forward or yaw term: the eyes' forward part is the room
     /// anchor's (<see cref="Place"/>), so a turn about the head moves no goal and a new eye model moves only the debt.</summary>
     private Vector3 FirstPersonGoal(Character c, bool onTorso) =>
-        (onTorso ? c.VirtualCenter : ViewRoot(c))
+        (onTorso ? ViewCentre(c) : ViewRoot(c))
         + Vector3.up * ((onTorso ? torsoEyes : massEyes).Offset.Y + rootLatch.K + rig.CrouchLift);
 
     /// <summary>
@@ -2919,7 +2920,7 @@ internal sealed class RigDriver : MonoBehaviour
         var reach = rootLatch.OnTorso
             ? Vector3.zero
             : Quaternion.AngleAxis(-UncountedTurn(yaw), Vector3.up) * StanceReach(c);
-        var root = (rootLatch.OnTorso ? c.VirtualCenter : ViewRoot(c)) + queued;
+        var root = (rootLatch.OnTorso ? ViewCentre(c) : ViewRoot(c)) + queued;
         var r = new System.Numerics.Vector2(root.x, root.z);
         var h = new System.Numerics.Vector2(head.X, head.Z);
         float uncounted = Mathf.DeltaAngle(AvatarPatches.BodyFacing.CountedRigYaw, yaw);
@@ -2998,9 +2999,9 @@ internal sealed class RigDriver : MonoBehaviour
         bool chaseLive = chase && watched != null && !watched.data.dead;
         if (live && (shownKind == ViewKind.FirstPerson || chaseLive))
         {
-            // The view stands at VirtualCenter, a warp's target until the body arrives: read from Center, the whole way
-            // back lay between them and every long warp went black with the wall cue's note (#358).
-            var from = (chase ? watched : c).VirtualCenter;
+            // The view stands at ViewCentre, a warp's target until the game has moved the body: read from
+            // Center, the whole way back lay between them and every long warp went black with the wall cue's note (#358).
+            var from = ViewCentre(chase ? watched : c);
             if (
                 Physics.Linecast(
                     from,
@@ -3053,7 +3054,7 @@ internal sealed class RigDriver : MonoBehaviour
             rig.Head,
             rig.HeadCamera != null ? rig.HeadCamera.transform : null,
             headBlocked || eyeGuard.Black,
-            leaned ? c.VirtualCenter - rig.Head.position : Vector3.zero
+            leaned ? ViewCentre(c) - rig.Head.position : Vector3.zero
         );
     }
 
@@ -3095,7 +3096,7 @@ internal sealed class RigDriver : MonoBehaviour
                 float distance = CameraFeature.ThirdPersonDistance.Value;
                 goal = RigMath
                     .ThirdPersonPoint(
-                        target.VirtualCenter.N(),
+                        ViewCentre(target).N(),
                         yaw,
                         distance,
                         CameraFeature.ThirdPersonHeight.Value
@@ -3105,7 +3106,7 @@ internal sealed class RigDriver : MonoBehaviour
                 // behind a fade (CheckHeadInWall) never lands inside the rock. Pulled in to the body (a wall at its
                 // back), it rises above the body instead, so the view never sits inside the watched character.
                 rawGoal = goal;
-                var from = target.VirtualCenter;
+                var from = ViewCentre(target);
                 goal = ClearChase(from, goal);
                 if (Vector3.Distance(from, goal) < ChaseMinDistance)
                     goal = ClearChase(
@@ -3292,7 +3293,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// over the torso.</summary>
     private Vector3 BodyEye(Character c, float yaw) =>
         c != Character.localCharacter || rootLatch.OnTorso
-            ? RigMath.EyeAnchor(c.VirtualCenter.N(), yaw, torsoEyes.Offset).U()
+            ? RigMath.EyeAnchor(ViewCentre(c).N(), yaw, torsoEyes.Offset).U()
             : RigMath.EyeAnchor((ViewRoot(c) - StanceReach(c)).N(), yaw, massEyes.Offset).U();
 
     /// <summary>The heading the body faces, the frame the eyes are measured in (<see cref="UpdateEyeOffset"/>): the local
@@ -3353,6 +3354,24 @@ internal sealed class RigDriver : MonoBehaviour
         return rootReach;
     }
 
+    /// <summary>The body's middle as the view reads it: <c>Character.VirtualCenter</c> (Character.cs:258), but the body
+    /// itself as soon as a warp has put it down (<see cref="RigMath.WarpLanded"/>, #472). A dead body is parked far away
+    /// (Character.DeathPos, Character.cs:560): its stand-in is where it fell.</summary>
+    internal static Vector3 ViewCentre(Character c)
+    {
+        var standIn = c.VirtualCenter;
+        var body = c.Center;
+        return
+            !c.data.dead
+            && RigMath.WarpLanded(
+                Vector3.Distance(standIn, body),
+                Time.time - c.timeLastWarped,
+                Time.fixedDeltaTime
+            )
+            ? body
+            : standIn;
+    }
+
     /// <summary>
     /// The point the first-person view rides: the ragdoll's level mass centre at hip height (<see cref="MassCentre"/>).
     /// Under control the parts are slippery (CharacterRagdoll.cs:93-100) and only pull on each other, with half of each
@@ -3360,8 +3379,9 @@ internal sealed class RigDriver : MonoBehaviour
     /// avatar.local's lean) slides the hips back and the torso forward while this point stays: the view never moves
     /// unless the head or the whole body does. Height comes from the hip, which the stand force holds
     /// (CharacterMovement.cs:711-720); <see cref="ViewHeight"/> keeps the view's height on the ground instead while only
-    /// PeakXR moves the body. Dead or warping characters keep the game's stand-in point
-    /// (<c>Character.VirtualCenter</c>, Character.cs:258). A held item welded to a hand (CharacterItems.cs:647-650,
+    /// PeakXR moves the body. A dead character keeps the game's stand-in point
+    /// (<c>Character.VirtualCenter</c>, Character.cs:258), a warping one only until the game has moved it
+    /// (<see cref="ViewCentre"/>). A held item welded to a hand (CharacterItems.cs:647-650,
     /// or avatar.local's one-hand weld) is part of the same system and counts. Outside forces do move it, as they
     /// should: walking, a push, or a wall or rock the body leans against; nothing here fights that contact.
     /// The mass centre is computed once per frame (cached for the last character asked); the stand-in's lead is added
@@ -3371,7 +3391,7 @@ internal sealed class RigDriver : MonoBehaviour
     internal static Vector3 ViewRoot(Character c)
     {
         if (c == rootCharacter && Time.frameCount == rootFrame)
-            return rootCached + (c.VirtualCenter - c.Center);
+            return rootCached + (ViewCentre(c) - c.Center);
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
         var hip = c.refs.hip;
         if (parts == null || hip == null)
@@ -3421,7 +3441,7 @@ internal sealed class RigDriver : MonoBehaviour
         rootCharacter = c;
         rootFrame = Time.frameCount;
         rootCached = centre.Root(hip.transform.position.y).U();
-        return rootCached + (c.VirtualCenter - c.Center);
+        return rootCached + (ViewCentre(c) - c.Center);
     }
 
     /// <summary>A body's mass centre on its drawn (interpolated) pose, unscaled like <c>Rigidbody.worldCenterOfMass</c>:
@@ -3446,7 +3466,7 @@ internal sealed class RigDriver : MonoBehaviour
             || r == null
         )
             return ViewRoot(c);
-        return (l.transform.position + r.transform.position) * 0.5f + (c.VirtualCenter - c.Center);
+        return (l.transform.position + r.transform.position) * 0.5f + (ViewCentre(c) - c.Center);
     }
 
     /// <summary>
