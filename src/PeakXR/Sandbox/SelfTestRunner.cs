@@ -12,6 +12,7 @@ using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Locomotion;
 using PeakXR.UI.Common;
+using PeakXR.UI.Guide;
 using PeakXR.UI.Menu;
 using PeakXR.UI.Settings;
 using PeakXR.VR;
@@ -304,7 +305,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.176-slider-decimals", 30f, SliderDecimalsCheck());
             ClosePause();
             // Their shots hold the hands aside (HandsAside), also on a failed or timed-out step.
-            yield return VRStep("vr.660-settings-nav", 40f, SettingsNavStep());
+            yield return VRStep("vr.660-settings-nav", 90f, SettingsNavStep());
             if (VRRun)
                 EndHands();
             ClosePause();
@@ -320,6 +321,17 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.664-belt-sliders", 120f, BeltSlidersStep());
             SetupRestore();
+            if (VRRun)
+                EndHands();
+            ClosePause();
+            yield return VRStep("vr.680-settings-tabs", 150f, SettingsTabsStep());
+            SetupRestore();
+            GuideRows.ComfortFirst = false;
+            if (VRRun)
+                EndHands();
+            ClosePause();
+            yield return VRStep("vr.681-settings-restore", 40f, SettingsRestoreStep());
+            yield return VRBackOn();
             if (VRRun)
                 EndHands();
             ClosePause();
@@ -556,8 +568,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
             yield break;
         }
-        // The main page first, whatever page an earlier step left on show.
-        VRTab.Group = SettingCatalog.MainPage;
+        // The default page, whatever page an earlier step left on show.
+        VRTab.Group = SettingCatalog.DefaultPage;
         yield return OpenVRTab();
         if (!stepOk)
             yield break;
@@ -645,7 +657,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     /// <summary>
     /// 02-settings-vr in VR: every page of the VR tab stays inside the settings window (rows past the page's viewport
-    /// are scrolled away, not hanging below it). Aimed shots of the Comfort / Turning and vignette page and of a row's
+    /// are scrolled away, not hanging below it), no text on it is cut or blank, and the description strip holds every
+    /// row's description whole, restart note included. Aimed shots of the Comfort / Turning page and of a row's
     /// description in the strip.
     /// </summary>
     IEnumerator VRTabPages(SharedSettingsMenu settings)
@@ -670,7 +683,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             if (n > 0)
                 outside.Add($"{group.Title} {n}");
             CutCaptions(settings, group.Title, "PeakXR_Action", cut);
-            CutLabels(settings, group.Title, cut);
+            if (PageOn(settings) is { } shownPage)
+                TextsCut(shownPage.Grid.transform, group.Title, cut);
+            StripHolds(group, cut);
             LongDescriptions(group, longText);
             if (group.Rows.Count > most)
             {
@@ -687,7 +702,6 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (settingsRoot != null && UI.World.UIWorldFeature.Settings?.MenuBackplate.Value == true)
         {
             var rootRect = (RectTransform)settingsRoot.transform;
-            var nav = NavCell(settings);
             if (
                 !UI.World.WorldCanvases.TryBackplate(
                     settingsRoot,
@@ -699,9 +713,13 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                     out _
                 )
             )
-                plateMiss = "no menu plate behind Turning and vignette";
-            else if (nav != null && !OnPlate((RectTransform)nav.transform, rootRect, core))
-                plateMiss = "the menu plate leaves the BACK row bare";
+                plateMiss = "no menu plate behind the Turning page";
+            else if (
+                NavButtonsOf(settings)
+                    .Find(b => !OnPlate((RectTransform)b.transform, rootRect, core)) is
+                { } bare
+            )
+                plateMiss = $"the menu plate leaves the button '{Caption(bare)}' bare";
             else if (
                 VRTabGrid.Footer != null
                 && !OnPlate(VRTabGrid.Footer.rectTransform, rootRect, core)
@@ -753,9 +771,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         else if (outside.Count > 0)
             Fail($"rows outside the settings window: {string.Join(", ", outside)}; {note}");
         else if (cut.Count > 0)
-            Fail(
-                $"captions cut short or wider than their button: {string.Join(", ", cut)}; {note}"
-            );
+            Fail($"texts cut, blank or wider than their button: {string.Join(", ", cut)}; {note}");
         else if (longText.Count > 0)
             Fail(
                 $"descriptions over {MaxDescription} characters: {string.Join(", ", longText)}; {note}"
@@ -785,22 +801,85 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         }
     }
 
-    /// <summary>Row labels of the page on show that end cut short (a label never shrinks; one too long for two lines
-    /// ends in an ellipsis), scrolled-away rows included.</summary>
-    static void CutLabels(SharedSettingsMenu settings, string page, List<string> cut)
+    /// <summary>
+    /// Texts under <paramref name="root"/> that can be cut (mode Ellipsis or Truncate) and are: truncated, or drawn with
+    /// no character at all, which TextMeshPro does when the first line misses its box. Rows scrolled away are read too. A
+    /// dropdown may cut a value wider than its box where the value is not ours or <c>UI.TextScale</c> grows it: a long
+    /// device name does not fit the game's own control either. On the VR tab at scale 1 every choice is a short catalog
+    /// one, so nothing is let off.
+    /// </summary>
+    static void TextsCut(Transform root, string page, List<string> cut)
     {
-        var cells =
-            UISettingsFeature.CellsRef != null ? UISettingsFeature.CellsRef(settings) : null;
-        if (cells == null)
-            return;
-        foreach (var cell in cells)
+        var layout = root.GetComponentInParent<VRTabLayout>(true);
+        if (layout == null)
+            layout = root.GetComponentInChildren<VRTabLayout>(true);
+        bool ours =
+            layout != null
+            && layout.VR
+            && (UI.World.UIWorldFeature.Settings?.TextScale.Value ?? 1f) <= 1f;
+        foreach (var text in root.GetComponentsInChildren<TMPro.TMP_Text>(false))
         {
-            if (cell == null || cell.m_text == null || !cell.gameObject.activeInHierarchy)
+            if (
+                !text.isActiveAndEnabled
+                || string.IsNullOrWhiteSpace(text.text)
+                || text.overflowMode
+                    is not (TMPro.TextOverflowModes.Ellipsis or TMPro.TextOverflowModes.Truncate)
+            )
                 continue;
-            cell.m_text.ForceMeshUpdate();
-            if (cell.m_text.isTextTruncated)
-                cut.Add($"{page} label \"{cell.m_text.text}\"");
+            text.ForceMeshUpdate();
+            bool drawn = false;
+            for (int i = 0; i < text.textInfo.characterCount && !drawn; i++)
+                drawn = text.textInfo.characterInfo[i].isVisible;
+            var box = text.rectTransform.rect;
+            if (!drawn)
+                cut.Add(F($"{page} \"{text.text}\" blank in {box.width:0}x{box.height:0}"));
+            else if (text.isTextTruncated)
+            {
+                float wide = text.GetPreferredValues(text.text).x;
+                var dropdown = text.GetComponentInParent<TMPro.TMP_Dropdown>();
+                if (!ours && dropdown != null && dropdown.captionText == text && wide > box.width)
+                    continue;
+                cut.Add(
+                    F(
+                        $"{page} \"{text.text}\" cut (needs {wide:0} px, has {box.width:0}x{box.height:0})"
+                    )
+                );
+            }
         }
+    }
+
+    /// <summary>The description strip holds the description of every row of <paramref name="group"/> whole, with the note
+    /// that runs before it.</summary>
+    static void StripHolds(VRGroup group, List<string> cut)
+    {
+        var footer = VRTabGrid.Footer;
+        if (footer == null)
+        {
+            cut.Add($"{group.Title}: no description strip");
+            return;
+        }
+        var box = footer.rectTransform.rect;
+        foreach (var row in group.Rows)
+        {
+            if (row is not IConfigRow { Entry: { } entry })
+                continue;
+            var def = entry.Definition;
+            string text = entry.Description?.Description ?? "";
+            if (SettingPreviewTable.ApplyNote(def.Section, def.Key) is { } note)
+                text = note + " " + text;
+            float room = box.width - footer.margin.x - footer.margin.z;
+            float height = footer.GetPreferredValues(text, room, float.PositiveInfinity).y;
+            if (height > box.height)
+                cut.Add(
+                    F(
+                        $"{group.Title} description of {def.Key} ({height:0} px in a {box.height:0} px strip)"
+                    )
+                );
+        }
+        // Measuring replaced the strip's parsed text.
+        if (PreviewStage.Instance != null)
+            PreviewStage.Instance.FillFooter();
+        footer.ForceMeshUpdate();
     }
 
     /// <summary>Buttons of the window on show whose name starts with <paramref name="namePrefix"/> ("PeakXR_Action"

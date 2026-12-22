@@ -296,8 +296,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.664-belt-sliders</c> (#462), airport: Items and gestures / Belt and backpack shows Belt size, height and
-    /// distance without the expander. The real slots follow each slider to its ends (both layouts), as wide as they
+    /// <c>vr.664-belt-sliders</c> (#462), airport: Items / Belt shows Belt size, height and
+    /// distance with Advanced closed. The real slots follow each slider to its ends (both layouts), as wide as they
     /// catch, on the tracked neck, seen by looking down and never over the menu. With <c>Inventory.SlotGhosts</c> off
     /// they show while the page does. With the menu closed either hand reaches its side slot and the front one at both
     /// extreme corners, and at the defaults a resting or hanging hand is in no slot. The caller puts the settings back.
@@ -339,9 +339,9 @@ internal sealed partial class SelfTestRunner
         yield return OpenRow(SettingCatalog.ItemsBeltPage);
         if (VRTab.Nav.Current != SettingCatalog.ItemsBeltPage || VRTab.Nav.AdvancedOpen)
             fails.Add(
-                $"Belt and backpack opened on {VRTab.Nav.Current}, Advanced open {VRTab.Nav.AdvancedOpen}"
+                $"Items / Belt opened on {VRTab.Nav.Current}, Advanced open {VRTab.Nav.AdvancedOpen}"
             );
-        RowsInOrder(menu, "Belt and backpack", belt, false, fails);
+        RowsInOrder(menu, "Items / Belt", belt, false, fails);
         yield return ShotAt("vr-664-page", CentreOf(menu.transform));
         if (belt.Count < BeltKeys.Length)
             yield break;
@@ -531,12 +531,20 @@ internal sealed partial class SelfTestRunner
         List<string> notes
     )
     {
-        NavRowIs(menu, SetupTitle, "Next", fails);
+        NavState(menu, SettingCatalog.HelpPage, SettingCatalog.SetupPage, fails);
+        EndIs(menu, SetupNav, "Next", fails);
         if (AnySlotDrawn())
             fails.Add("slots drawn on the setup's first step");
         yield return ShotAt("vr-665-setup-1", CentreOf(menu.transform));
         yield return ClickRow(SetupNav);
-        NavRowIs(menu, SetupBeltTitle, "Done", fails);
+        NavState(menu, SettingCatalog.HelpPage, SettingCatalog.SetupPage, fails);
+        EndIs(menu, SetupBeltNav, "Done", fails);
+        // The step has no title of its own: the strip names the belt.
+        var strip = VRTabGrid.Footer;
+        if (strip == null || !strip.text.Contains("Item belt", System.StringComparison.Ordinal))
+            fails.Add(
+                $"the strip on the belt step reads '{(strip != null ? strip.text : null)}', want it to name the item belt"
+            );
         RowsInOrder(menu, "the belt step", belt, true, fails);
         yield return ShotAt("vr-665-setup-belt", CentreOf(menu.transform));
         if (Character.localCharacter != null)
@@ -577,7 +585,7 @@ internal sealed partial class SelfTestRunner
         var row = ShownGuideRow(SetupBeltNav);
         if (row == null)
         {
-            fails.Add("no DONE row on the belt step");
+            fails.Add("no DONE on the belt step");
             yield break;
         }
         GuideRows.Click(row);

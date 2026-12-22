@@ -85,9 +85,9 @@ public class SettingPreviewTests
     [InlineData("XR", "DepthSubmission")]
     [InlineData("UI", "TitleOnBeach")]
     [InlineData("Render", "RenderScale")]
-    public void Apply_notes_fit_one_strip_line(string section, string key)
+    public void Apply_notes_stay_short(string section, string key)
     {
-        // The description strip holds three lines and the note comes first on its own: one line at the title.
+        // The description strip holds two lines and the note runs before the description, so it stays short.
         var note = SettingPreviewTable.ApplyNote(section, key);
         Assert.NotNull(note);
         Assert.InRange(note.Length, 1, 50);

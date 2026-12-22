@@ -5,6 +5,7 @@ using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Interact.Physical;
+using PeakXR.Render;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
@@ -40,8 +41,11 @@ internal sealed partial class SelfTestRunner
             }
             yield break;
         }
-        yield return VRStep("vr.30-guide", 45f, GuideStep());
+        yield return VRStep("vr.30-guide", 95f, GuideStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
+        // Both do nothing after a step that ended by itself.
+        MsaaLockRestore();
+        SetupRestore();
         yield return VRStep("vr.30b-practice-offer", 20f, PracticeOfferStep());
         // A timed-out step skips its finally: the offer's modal must not block the steps after it.
         if (Zorro.UI.Modal.Modal.IsOpen)
@@ -61,10 +65,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// After each step, passed or not: the scripted hands let go, the comfort-first view is off, a practice still
-    /// running is stopped (it leaves to the title) and the title is back on its main page, so 01-airport starts clean.
+    /// running is stopped (it leaves to the title), the game's language is the player's and the title is back on its main
+    /// page, so 01-airport starts clean.
     /// </summary>
     IEnumerator TutorialCleanup()
     {
+        RestoreLanguage();
         yield return HandsRelease();
         EndHands();
         GuideRows.ComfortFirst = false;
@@ -92,15 +98,18 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
     }
 
-    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218), the VR tab on its Practice and demos page, and
+    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218), the VR tab on its Practice page, and
     /// the Grab and Climb demos each played for a loop beside their row with their cue sounds. Each row is scrolled to
     /// the top of the view first, as a player must before pointing at it: Climb sits under the fold at the title. While
-    /// the Grab demo closes its grip, the grip on the player's own controller model lights (#466).</summary>
+    /// the Grab demo closes its grip, the grip on the player's own controller model lights (#466). Then the settings
+    /// window itself, which is narrower here than in the pause menu (<see cref="TitleSettings"/>).</summary>
     IEnumerator GuideStep()
     {
         // An offline rig's "Failed to connect" modal would cover the shots (vr.30b closes it the same way).
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
+        // A laser resting on another row would play that row's demo.
+        yield return HandsAside();
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
@@ -168,6 +177,7 @@ internal sealed partial class SelfTestRunner
             if (topic == GuideTopic.Grab)
                 yield return GuideLightsController(fails, notes);
         }
+        yield return TitleSettings(GuideRows.Menu, fails, notes);
         // Back to the page's top, so vr.31 finds the guide page as it opened.
         var scrolled = PageScroll(GuideRows.Menu);
         if (scrolled != null)
@@ -177,6 +187,130 @@ internal sealed partial class SelfTestRunner
             );
         VRTab.Nav.Scroll = 0f;
         Conclude(fails, notes);
+    }
+
+    /// <summary>The game's language before <see cref="TitleSettings"/> changed it; null when nothing is to put back.</summary>
+    LocalizedText.Language? languageWas;
+
+    void RestoreLanguage()
+    {
+        if (languageWas is not { } was)
+            return;
+        languageWas = null;
+        LocalizedText.SetLanguage((int)was);
+    }
+
+    /// <summary>
+    /// vr.30: the title's settings window. Every page of the VR tab meets the text floor with nothing cut, Graphics with
+    /// the longest choice it can show (MSAA held by foveation); so does the longest game tab. Then the game in German (the
+    /// SETTINGS title gives its room to the tab names), Ukrainian (the widest names: smaller, not cut) and Korean (the
+    /// tallest font: no label or value blank). The languages are only set, never laid out by the step, so this is also the
+    /// check that the page follows a language change. Ends in the old language on the guide's page.
+    /// </summary>
+    IEnumerator TitleSettings(SharedSettingsMenu menu, List<string> fails, List<string> notes)
+    {
+        // The idle hands point ahead: a laser on a control would hold the page's layout and show a hint.
+        yield return HandsAside();
+        var check = new WindowCheck { Menu = menu };
+        var tabs = UISettingsFeature.TabsRef(menu);
+        // Leaving the setup page marks the setup done.
+        setupSaved.Clear();
+        if (GuideFeature.SetupDone is { } done)
+            setupSaved.Add((done, done.GetSerializedValue()));
+        foreach (var group in VRTab.BuildGroups())
+        {
+            bool holds =
+                group.Key == SettingCatalog.GraphicsPage
+                && RenderFixesFeature.Msaa != null
+                && RenderFixesFeature.Foveation != null;
+            if (holds)
+            {
+                // As vr.663 does: this machine may not foveate.
+                msaaWas = RenderFixesFeature.Msaa.Value;
+                foveationWas = RenderFixesFeature.Foveation.Value;
+                msaaLockSaved = true;
+                RenderFixesFeature.ForcedMachine = ("Direct3D12", 1, false, true);
+                RenderFixesFeature.Foveation.Value = 0.5f;
+            }
+            SelectWithAdvanced(menu, group.Key);
+            yield return Wait(FillSeconds);
+            JudgeVRPage(check, "title " + group.Title);
+            if (!holds)
+                continue;
+            var msaa = DropdownOf(SettingPreviews.CellOf(RenderFixesFeature.Msaa));
+            if (msaa == null || msaa.interactable)
+                check.Fails.Add("title: the MSAA row is not held, so its caption is not judged");
+            yield return ShotAt("vr-30-title-graphics", CentreOf(menu.m_settingsContentParent));
+            MsaaLockRestore();
+        }
+
+        if (
+            LongestGameTab(tabs, out var longest, out var vr, out _)
+            && longest != null
+            && vr != null
+        )
+        {
+            yield return JudgeGameTab(check, longest, "vr-30-title-tab");
+            yield return TitleLanguages(check, longest);
+            tabs.Select(vr);
+        }
+        else
+            check.Fails.Add("title: no game tab with settings or no VR tab");
+        SetupRestore();
+        VRTabGrid.Select(menu, VRTab.GuideGroup);
+        yield return Wait(FillSeconds);
+        check.Notes.Add(F($"title: smallest text {check.Least:0.00} deg ({check.LeastAt})"));
+        fails.AddRange(check.Fails);
+        notes.AddRange(check.Notes);
+    }
+
+    IEnumerator TitleLanguages(WindowCheck check, SettingsTABSButton longest)
+    {
+        // The refit after the change, and the menu's own re-measure.
+        const float refit = 0.7f;
+        var menu = check.Menu;
+        var header = HeaderOf(menu);
+        var topRow = menu.transform.Find("PeakXR_TopRow");
+        if (header == null || topRow == null)
+        {
+            check.Fails.Add("title: no top row or SETTINGS title");
+            yield break;
+        }
+        var (textWas, shownWas) = (header.text, header.enabled);
+        languageWas = LocalizedText.CURRENT_LANGUAGE;
+
+        LocalizedText.SetLanguage((int)LocalizedText.Language.German);
+        yield return Wait(refit);
+        TabNamesCut(menu, "German", check.Fails);
+        if (header.enabled)
+            check.Fails.Add($"German: the title '{header.text}' takes room from the tab names");
+        JudgeFloor(check, "German top row", topRow);
+        yield return ShotAt("vr-30-title-de", CentreOf(menu.m_settingsContentParent));
+
+        LocalizedText.SetLanguage((int)LocalizedText.Language.Ukrainian);
+        yield return Wait(refit);
+        TabNamesCut(menu, "Ukrainian", check.Fails);
+        // Under the floor by design: the names are too long for the window.
+        check.Notes.Add(F($"Ukrainian tab names at {longest.text.fontSize:0.0} units"));
+        yield return ShotAt("vr-30-title-uk", CentreOf(menu.m_settingsContentParent));
+
+        LocalizedText.SetLanguage((int)LocalizedText.Language.Korean);
+        // Its rows take their language as they are filled.
+        UISettingsFeature.TabsRef(menu).Select(longest);
+        yield return Wait(1.2f);
+        TabNamesCut(menu, "Korean", check.Fails);
+        if (ShownPage(menu) is { } page)
+            TextsCut(page.Grid.transform, "Korean", check.Fails);
+        else
+            check.Fails.Add("Korean: no page laid out");
+        yield return ShotAt("vr-30-title-ko", CentreOf(menu.m_settingsContentParent));
+
+        RestoreLanguage();
+        yield return Wait(refit);
+        if (header.text != textWas || header.enabled != shownWas)
+            check.Fails.Add(
+                $"back from Korean the title is '{header.text}' (shown {header.enabled}), was '{textWas}' ({shownWas})"
+            );
     }
 
     /// <summary>The Grab demo playing now marks the grip on the player's own controller model once a loop
@@ -301,8 +435,8 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.31: the comfort-first view from the main page (<see cref="ComfortFromMain"/>); then Practice, the
-    /// comfort-first view (the fixed VR PRACTICE row with START, turn mode, vignette strength, seated, "Not now" last);
+    /// <summary>vr.31: the comfort-first view from another page (<see cref="ComfortFromMain"/>); then Practice, the
+    /// comfort-first view (START above the rows, turn mode, vignette strength, seated, "Not now" last);
     /// START; Play Solo loads the airport; the right stick flicks until the turn station passes; a hand rests in the exit
     /// orb; the title returns.</summary>
     IEnumerator PracticeStep()
@@ -336,7 +470,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        // "Not now" closes the scrolled rows; START sits in the fixed top row above them.
+        // "Not now" closes the scrolled rows; START sits beside the page buttons above them.
         var view = PageScroll(GuideRows.Menu);
         RectTransform lastRow = null;
         if (view != null)
@@ -360,7 +494,7 @@ internal sealed partial class SelfTestRunner
             Fail("the comfort-first view does not end in its Not now row");
             yield break;
         }
-        var beginCanvas = RootCanvasOf(begin.Cell);
+        var beginCanvas = RootCanvasOf(begin.Spot != null ? begin.Spot : begin.Cell);
         yield return beginCanvas != null
             ? ShotAt("vr-31-comfort-first", CentreOf(beginCanvas.transform))
             : Shot("vr-31-comfort-first");
@@ -576,20 +710,19 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.31's first part: the comfort-first view the practice offer opens (<c>GuideStage.OpenPractice</c>'s route, by
-    /// hand: it is private) with <see cref="VRTab.Nav"/> on the main page, which has no strip of its own. The view's
-    /// fixed top row (VR PRACTICE, START) stands outside the scroll view inside the window, the strip is there and
-    /// empty, on the canvas plate, and resting on Turning shows its description and the turn dial in it. On the
+    /// hand: it is private) with <see cref="VRTab.Nav"/> on another page. Help and Practice are marked, START stands beside
+    /// the page buttons, outside the scroll view and inside the window, the strip is there and empty, on the canvas plate, and resting on Turning shows its description and the turn dial in it. On the
     /// plain-rows fallback there is no strip: a note, vr.223 judges the layout. Leaves the view for the guide page.
     /// Adds what fails to <paramref name="fails"/>; fails the step only when the view does not open.
     /// </summary>
     IEnumerator ComfortFromMain(List<string> fails)
     {
         var menu = GuideRows.Menu;
-        VRTab.Nav.Open(SettingCatalog.MainPage);
+        VRTab.Nav.Open(SettingCatalog.DefaultPage);
         GuideRows.ComfortFirst = true;
         if (!GuideStage.OpenVRTab(menu))
         {
-            Fail("could not open the comfort-first view from the main page");
+            Fail("could not open the comfort-first view from another page");
             yield break;
         }
         // The idle hands point ahead; their laser would rest on a row and fill the strip.
@@ -627,27 +760,25 @@ internal sealed partial class SelfTestRunner
                 )
                     fails.Add("the empty strip lies off the canvas plate");
             }
+            NavState(menu, SettingCatalog.HelpPage, SettingCatalog.GuidePage, fails);
             var begin = GuideRowOf(GuideAction.Begin, GuideTopic.Count);
+            var start = begin != null ? begin.Spot as RectTransform : null;
             var view = PageScroll(menu);
-            if (begin == null || begin.Cell == null)
-                fails.Add("no VR PRACTICE row with START");
+            if (start == null)
+                fails.Add("no START button");
             // The page's own scroll view, not any mask above it: TitleMenuDepth.Crop masks the whole title canvas.
             else if (view == null)
                 fails.Add("the comfort-first view has no scroll view");
-            else if (begin.Cell.transform.IsChildOf(view.viewport))
-                fails.Add("the START row scrolls with the rows, not fixed on top");
+            else if (start.IsChildOf(view.viewport))
+                fails.Add("START scrolls with the rows, not fixed above them");
             else if (
                 root != null
                 && !(
-                    Within((RectTransform)begin.Cell.transform, (RectTransform)root.transform, true)
-                    && Within(
-                        (RectTransform)begin.Cell.transform,
-                        (RectTransform)root.transform,
-                        false
-                    )
+                    Within(start, (RectTransform)root.transform, true)
+                    && Within(start, (RectTransform)root.transform, false)
                 )
             )
-                fails.Add("the START row runs past the window");
+                fails.Add("START runs past the window");
             var turnCell = turn != null ? SettingPreviews.CellOf(turn) : null;
             if (turnCell == null || !turnCell.gameObject.activeInHierarchy)
                 fails.Add("no Turning row on show");
