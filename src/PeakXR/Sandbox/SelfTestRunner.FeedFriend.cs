@@ -27,6 +27,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>The hand and the held item now, by the measures the hand-over judges them with.</summary>
     static string FeedPose(bool left, Item item)
     {
+        if (item == null)
+            return "the item is gone";
         var hand = VRInput.Hand(left).Position;
         var shoulder = SocialHands.Shoulder(left).U();
         float own = Interact.Physical.HeldGestures.OwnMouthGap(
@@ -64,19 +66,31 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         var host = Host();
         float off = 0f;
-        for (int i = 0; i < 6; i++)
+        float before = 0f;
+        float asked = 0f;
+        // What the ground takes off a step: on a 14 degree slope one of 0.1 m went nowhere, five times over.
+        float lost = 0f;
+        for (int i = 0; i < 10; i++)
         {
             yield return EyeOverBody();
             Face(HostPart(host, BodypartType.Head));
             yield return WaitStanceQuiet();
             off = FlatDistance(rig.Head.position, host.Center) - apart;
+            if (i > 0)
+                lost = Mathf.Clamp(lost + asked - (before - off), -0.4f, 0.4f);
             if (off is >= -0.02f and <= 0.1f)
             {
                 mpFrontNote += F($", {apart + off:0.00} m from them");
                 yield break;
             }
-            var to = c.Center + Flat(host.Center - rig.Head.position) * (off - 0.04f);
-            yield return MpStepWalk(to);
+            // Nothing would measure the last step.
+            if (i == 9)
+                break;
+            before = off;
+            asked = off - 0.04f;
+            yield return MpStepWalk(
+                c.Center + Flat(host.Center - rig.Head.position) * (asked + lost)
+            );
         }
         SetupSkip(
             F($"could not stand {apart:0.00} m from the host: {apart + off:0.00} m; {mpFrontNote}")
@@ -93,6 +107,8 @@ internal sealed partial class SelfTestRunner
     /// <param name="byGrip">The part of the item at the fist goes there, not its middle: a long blade held upright.</param>
     /// <param name="look">Looks straight at this instead of the spot.</param>
     /// <param name="along">The way out from the spot (world) instead of toward A's eye: for a spot at A's own mouth.</param>
+    /// <param name="goesOn">Follows a hold that has just ended: no wait for the hand to settle first, up to 1.5 s at an
+    /// arm's end, in which a cast already running would finish.</param>
     IEnumerator HoldBefore(
         bool left,
         Item item,
@@ -102,14 +118,19 @@ internal sealed partial class SelfTestRunner
         Vector3 aside = default,
         bool byGrip = false,
         Func<Vector3> look = null,
-        Func<Vector3> along = null
+        Func<Vector3> along = null,
+        bool goesOn = false
     )
     {
+        // The use may have finished while the caller took its pictures: the item is gone then.
+        if (goesOn && done())
+            yield break;
         var rig = VRRig.Instance;
         var info = new ItemHoldInfo();
         void Look() => LookAtPoint(look != null ? look() : spot(), exact: look != null);
         Look();
-        yield return HoldingHandSettled();
+        if (!goesOn)
+            yield return HoldingHandSettled();
         var hand = rig.Hand(left);
         if (
             item == null
@@ -298,7 +319,14 @@ internal sealed partial class SelfTestRunner
             HostSideShot(host, "feed-ring");
             yield return PeerShot("food-at-mouth");
             yield return Sampled(ShotAt("feed-ring", Mouth()), Sample);
-            yield return HoldBefore(left, item, Mouth, 0.37f, () => Over(float.PositiveInfinity));
+            yield return HoldBefore(
+                left,
+                item,
+                Mouth,
+                0.37f,
+                () => Over(float.PositiveInfinity),
+                goesOn: true
+            );
         }
         // A feed the hold started near the end of the budget finishes its use before the verdict.
         if (!Fed() && item != null && item.isUsingSecondary)
@@ -347,11 +375,16 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
         var host = Host();
-        yield return GrabReachable(
-            i => IsFood(i) && i.canUseOnFriend,
-            spawn: MpFood,
-            spawnSide: Flat(host.Center - c.Center)
-        );
+        // One that rolls behind the host is out of the walk's reach: a second one then.
+        for (int tries = 0; tries < 2 && stepOk && HeldItem() == null; tries++)
+        {
+            stepSkip = null;
+            yield return GrabReachable(
+                i => IsFood(i) && i.canUseOnFriend,
+                spawn: MpFood,
+                spawnSide: Flat(host.Center - c.Center)
+            );
+        }
         if (!stepOk || stepSkip != null)
             yield break;
         var item = HeldItem();
@@ -384,8 +417,10 @@ internal sealed partial class SelfTestRunner
                 CapToReach(mouth + (ahead + beside * 2f) * past - grip.World(rig, Script(left)))
             );
             bool there = Vector3.Distance(Script(left).Position, goal) < 0.02f;
-            bool clear = SocialHands.FeedGap(item, mouth) > 0.55f;
-            if (there && !clear)
+            // On past the least it rests at, or the host's sway keeps starting the rest over.
+            float gap = SocialHands.FeedGap(item, mouth);
+            bool clear = gap > 0.55f;
+            if (there && gap < 0.6f)
                 past = Mathf.Min(past + 0.3f * Time.unscaledDeltaTime, 0.6f);
             rested = there && clear ? rested + Time.unscaledDeltaTime : 0f;
             SetHand(
@@ -568,9 +603,11 @@ internal sealed partial class SelfTestRunner
             );
             var at = Quaternion.Euler(0f, sign * MpSideDegrees, 0f) * look;
             yield return MpWalkAround(() => host.Center + at * 1.2f, 0.2f, 5f, 2);
-            yield return EyeOverBody();
-            Face(HostPart(host, BodypartType.Head));
-            yield return WaitStanceQuiet();
+            // From here the mouth is 0.2 m farther than their middle: from 1.15 m the arm ends 0.45 m short of it.
+            mpFrontNote = "";
+            yield return FeedStep(0.9f);
+            if (stepSkip != null)
+                yield break;
             stands = SocialHands.OffFront(host, HostPart(c, BodypartType.Head));
         }
         if (stands < MpSideLeast)
@@ -621,7 +658,7 @@ internal sealed partial class SelfTestRunner
         Script(left).Trigger = 0f;
         yield return Sampled(Wait(0.6f), Sample);
         string seen = F(
-            $"A {stands:0} deg off their front ({least:0} at least), {rested:0.0} s in the zone, WrongAngle {atRest} time(s) at rest and {cues - atRest} on the squeeze; {feedPoseNote ?? "never in place"}"
+            $"A {stands:0} deg off their front ({least:0} at least){mpFrontNote}, {rested:0.0} s in the zone, WrongAngle {atRest} time(s) at rest and {cues - atRest} on the squeeze; {feedPoseNote ?? "never in place"}"
         );
         // Round to their front the rest feeds, as it should: the setup failed, not the product.
         if (!FeedZone.FeederBehind(least))
@@ -1281,7 +1318,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// dummy.feed-aim-miss (#415): the trigger where the aim does not feed. (a) From 2.3 m: "too far", its ring at their
+    /// dummy.feed-aim-miss (#415): the trigger where the aim does not feed. (a) From 0.3 m past the game's reach: "too far", its ring at their
     /// mouth. (b) Aimed 1.3 m past them: nothing of theirs. (c) From behind, at their back: "wrong angle". (d) The same with
     /// a bandage and A hurt: A is not healed instead. Never a ring, and the item stays. With <paramref name="worn"/>, (c)
     /// and (d) at the pack on their back, which is a target of its own, (c) also with <c>TriggerEats</c> on.
@@ -1305,10 +1342,12 @@ internal sealed partial class SelfTestRunner
             Look = () => SocialHands.Spot(host, chest: false),
         };
         string note = "";
+        // The live reach: the prefab has 2.5 m, the code's default is 2 m.
+        float reach = Interaction.instance.distance;
         if (!worn)
         {
-            yield return FeedApart(2.68f);
-            if (FeedOver || !FeedEyeAt(pose.Look(), 2.03f, 2.5f))
+            yield return FeedApart(reach + 0.68f);
+            if (FeedOver || !FeedEyeAt(pose.Look(), reach + 0.03f, reach + 0.5f))
                 yield break;
             yield return FeedMiss(left, pose, "a-too-far", DenyReason.OutOfReach, false, false);
             note += $"(a) {stepNote}. ";
@@ -1327,7 +1366,7 @@ internal sealed partial class SelfTestRunner
             pose.Aim = () => HostPart(host, BodypartType.Torso);
         }
         yield return FeedBehind(host, 1.42f);
-        if (FeedOver || !FeedEyeAt(pose.Look(), 1.5f, 1.97f))
+        if (FeedOver || !FeedEyeAt(pose.Look(), 1.5f, reach - 0.03f))
             yield break;
         yield return FeedMiss(left, pose, "c-behind", DenyReason.WrongAngle, false, worn);
         note += $"(c) {stepNote}. ";
@@ -1347,10 +1386,12 @@ internal sealed partial class SelfTestRunner
         yield return FeedGive("Bandages", left);
         if (!stepOk)
             yield break;
+        // Out of the way at A's side: the bandage came up against that forearm, and A treated itself.
+        yield return MoveTrack(!left, FreeSide(!left), 0.3f);
         Injure(c);
         OnRestore(() => ClearInjury(c));
         pose.Look = () => SocialHands.Spot(host, chest: true);
-        if (!FeedEyeAt(pose.Look(), 1.4f, 1.97f))
+        if (!FeedEyeAt(pose.Look(), 1.4f, reach - 0.03f))
             yield break;
         float hurt = Injury(c);
         yield return FeedMiss(left, pose, "d-bandage-behind", DenyReason.WrongAngle, true, worn);
@@ -1428,11 +1469,11 @@ internal sealed partial class SelfTestRunner
         if (!FeedOver)
             yield return IdleOwnLips(left);
         if (!FeedOver)
-            yield return IdleOwnTrigger(left, "Balloon", "(h)");
+            yield return IdleOwnTrigger(left, "Balloon", "(h)", 1.1f);
         if (!FeedOver)
         {
             eats.Value = true;
-            yield return IdleOwnTrigger(left, MpFeedFood, "(i)");
+            yield return IdleOwnTrigger(left, MpFeedFood, "(i)", 0.95f);
             eats.Value = false;
         }
         if (!FeedOver)
@@ -1559,7 +1600,7 @@ internal sealed partial class SelfTestRunner
     /// theirs. (g): on A's own lips A eats it.</summary>
     IEnumerator IdleOwnLips(bool left)
     {
-        yield return FeedApart(1.2f);
+        yield return FeedApart(1.08f);
         if (FeedOver)
             yield break;
         var host = Host();
@@ -1587,6 +1628,16 @@ internal sealed partial class SelfTestRunner
             look: () => FriendFace(host),
             along: Out
         );
+        // Out of their zone the food is A's to eat, and the clause would prove nothing.
+        if (watch.Nearest > 0.38f)
+        {
+            SetupFailed(
+                F(
+                    $"(e) the food came no nearer than {watch.Nearest:0.00} m to their mouth (0.38 at most), {mpFrontNote}"
+                )
+            );
+            yield break;
+        }
         if (!IdleKept($"(e) 0.1 m from A's own mouth, {mpFrontNote}:", watch, item))
             yield break;
         float theirs = SocialHands.FeedGap(item, watch.Spot);
@@ -1647,11 +1698,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>(h) and (i): an item with a trigger use of its own, at rest in a friend's zone with the hand turned away,
     /// shows no ring and the trigger is A's: a Balloon is tied to A, food with <c>TriggerEats</c> on is eaten.</summary>
-    IEnumerator IdleOwnTrigger(bool left, string prefab, string clause)
+    IEnumerator IdleOwnTrigger(bool left, string prefab, string clause, float apart)
     {
         yield return FeedGive(prefab, left);
         if (stepOk)
-            yield return FeedApart(1.1f);
+            yield return FeedApart(apart);
         if (FeedOver)
             yield break;
         var c = Character.localCharacter;
@@ -1661,7 +1712,8 @@ internal sealed partial class SelfTestRunner
         int theirs = TiedTo(host);
         var pose = new FeedAimPose
         {
-            Hand = () => HighRest(left),
+            // 0.06 m ahead of the high rest: turned out, an apple there is as near A's own mouth as theirs.
+            Hand = () => FeedHand(left, 0.18f, 0.38f, 0.4f),
             Aim = () => FeedAhead(left, 90f),
             Look = () => FriendFace(host),
         };
@@ -1865,7 +1917,10 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         Injure(Host());
-        yield return FeedApart(apart);
+        yield return FeedLetGo();
+        // Clear of both bodies, or a use starts on the way and runs into the clause: food's place at the hip treats A, and
+        // a hand straight out at the side is in the friend's zone from 0.9 m.
+        yield return FeedStand(apart - 0.04f, FeedHand(left, 0.5f, 0.45f, -0.15f));
     }
 
     /// <summary>The bandage took at least a tenth off <see cref="DummyInjury"/>.</summary>
@@ -1887,7 +1942,7 @@ internal sealed partial class SelfTestRunner
         float castAt = float.PositiveInfinity;
         bool closed = false;
         float fillStop = fist ? float.PositiveInfinity : 0.3f;
-        IEnumerator Hold() =>
+        IEnumerator Hold(bool goesOn) =>
             HoldBefore(
                 left,
                 item,
@@ -1903,15 +1958,16 @@ internal sealed partial class SelfTestRunner
                     Script(free).Grip = shut ? 1f : 0f;
                     return watch.Fed || Now >= end || watch.FillMost >= fillStop;
                 },
-                look: () => watch.Spot
+                look: () => watch.Spot,
+                goesOn: goesOn
             );
-        yield return Hold();
+        yield return Hold(goesOn: false);
         if (!fist && !watch.Fed && Now < end)
         {
             HostSideShot(host, "heal-ring");
             yield return Sampled(ShotAt("heal-ring", watch.Spot), watch.Sample);
             fillStop = float.PositiveInfinity;
-            yield return Hold();
+            yield return Hold(goesOn: true);
         }
         Script(free).Grip = 0f;
         yield return Wait(0.5f);
@@ -1987,7 +2043,8 @@ internal sealed partial class SelfTestRunner
                 }
                 return Now >= until;
             },
-            look: () => watch.Spot
+            look: () => watch.Spot,
+            goesOn: true
         );
         string note = F(
             $"drawn back: {watch.Note()}, the use ended {endedAt - leftAt:0.00} s after the bandage left them, now {(item != null ? SocialHands.FeedGap(item, watch.Spot) : -1f):0.00} m off, ring {watch.RingNow} fill {watch.Fill:0.00}, injury {Injury(host):0.00}, off their aim {off} time(s); {mpFrontNote}. "
@@ -2080,7 +2137,8 @@ internal sealed partial class SelfTestRunner
         var watch = new FeedWatch(host, item, left, chest: true);
         LookAtPoint(watch.Spot, exact: true);
         HeadFrame(out var head, out var forward, out _);
-        var goal = FeedHand(left, 0.05f, 0.45f, 0.08f);
+        // On the front of A's chest (0.22 m round its axis), which puts the bandage in the friend's zone too.
+        var goal = FeedHand(left, 0.05f, 0.45f, 0.14f);
         if (forearm)
         {
             // Its forearm lies 0.05 to 0.3 m behind the grip (BodyZones.ForearmStart, ForearmEnd).
@@ -2098,7 +2156,8 @@ internal sealed partial class SelfTestRunner
         bool handAtBody = false;
         while (Now < end && !HealDone(c) && !watch.Spent && item != null && HeldItem() == item)
         {
-            LookAtPoint(forearm ? item.Center() : watch.Spot, exact: true);
+            // Not on the bandage: their chest is then 38 degrees off the look, and nothing would be offered to them.
+            LookAtPoint(watch.Spot, exact: true);
             watch.Sample();
             // The look has turned, and the press's own 0.6 s are not over.
             if (gap < 0f && Now >= placed + 0.4f)
@@ -2150,14 +2209,13 @@ internal sealed partial class SelfTestRunner
             yield return LyingReady(host);
         if (FeedOver)
             yield break;
-        yield return FeedOverHead(
-            host,
-            () =>
-            {
-                float under = VRRig.Instance.Head.position.y - Mouth().y;
-                return Mathf.Sqrt(Mathf.Max(1.5f * 1.5f - under * under, 0.16f));
-            }
-        );
+        // How far off on the level the eye is that far from the mouth: up a slope a lying head is only 0.6 m under it.
+        float Level(float eyeOff)
+        {
+            float under = VRRig.Instance.Head.position.y - Mouth().y;
+            return Mathf.Sqrt(Mathf.Max(eyeOff * eyeOff - under * under, 0.16f));
+        }
+        yield return FeedOverHead(host, () => Level(1.5f));
         if (FeedOver || !FeedEyeAt(Mouth(), 1.2f, 1.8f))
             yield break;
         if (MouthSpotFault(host) is { } fault)
@@ -2221,7 +2279,8 @@ internal sealed partial class SelfTestRunner
             yield return LyingReady(host);
         if (FeedOver)
             yield break;
-        yield return FeedOverHead(host, () => 0.5f);
+        // Nearer, the food is as near A's own mouth as theirs, and nobody's.
+        yield return FeedOverHead(host, () => Level(1.2f));
         if (FeedOver)
             yield break;
         item = HeldItem();
