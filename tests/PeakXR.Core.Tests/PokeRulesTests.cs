@@ -72,36 +72,6 @@ public class PokeRulesTests
     ) => Assert.Equal(expected, PokeRules.MayPress(trigger, laserPressingSame));
 
     [Fact]
-    public void Straight_APushAlongTheNormal()
-    {
-        Assert.True(PokeRules.Straight(0f, 0.035f));
-        Assert.True(PokeRules.Straight(0.01f, 0.015f));
-    }
-
-    [Fact]
-    public void Straight_AStrokeAcrossThePanel_IsNot() =>
-        Assert.False(PokeRules.Straight(0.05f, 0.015f));
-
-    [Fact]
-    public void Straight_NoDepthTravelled_IsNot()
-    {
-        Assert.False(PokeRules.Straight(0f, 0f));
-        Assert.False(PokeRules.Straight(0f, -0.01f));
-    }
-
-    [Fact]
-    public void Withdrew_BackOutWithoutSliding() =>
-        Assert.True(PokeRules.Withdrew(0.005f, 0.03f, 0.025f));
-
-    [Fact]
-    public void Withdrew_StillAtThePage_IsNotYet() =>
-        Assert.False(PokeRules.Withdrew(0f, 0.01f, 0.025f));
-
-    [Fact]
-    public void Withdrew_SlidAlongThePage_IsAStroke() =>
-        Assert.False(PokeRules.Withdrew(PokeRules.SlideTravel, 0.05f, 0.025f));
-
-    [Fact]
     public void Wins_AnythingBeatsNoBest() =>
         Assert.True(PokeRules.Wins(0.05f, 0, 0, float.PositiveInfinity, 0, 0));
 

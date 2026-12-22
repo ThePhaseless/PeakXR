@@ -4,6 +4,8 @@ using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Keyboard;
+using PeakXR.UI.Lobby;
+using PeakXR.UI.Passport;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -293,10 +295,32 @@ internal sealed class LaserPointer
         SetLockedLook(false);
     }
 
+    /// <summary>The hand that holds the open passport or the boarding card (left true). Null when none does, or when the
+    /// other controller is off: with one controller the laser stays usable. Unlike <see cref="Common.HeldPage"/> it
+    /// leaves out the guidebook, which has no controls, and counts a passport whose page is not at the hand.</summary>
+    private static bool? HoldingHand()
+    {
+        bool left;
+        if (HandBook.PassportOpen)
+            left = HandBook.BookInLeftHand();
+        else if (PassCard.HeldIn(true))
+            left = true;
+        else if (PassCard.HeldIn(false))
+            left = false;
+        else
+            return null;
+        return VRInput.Hand(!left).Disconnected ? null : left;
+    }
+
     public void Process(bool show, UIWorldSettings cfg, VRRig rig, float dt)
     {
+        bool was = hands.ActiveLeft;
         hands.Mode = cfg.PointerHand.Value;
+        hands.HoldingLeft = HoldingHand();
         hands.Update(VRInput.Left.Trigger, VRInput.Right.Trigger, dt);
+        // A press one hand started is not the other's to finish.
+        if (hands.ActiveLeft != was)
+            Cancel();
         Pressing = hands.Left.Held || hands.Right.Held || MenuPoke.Engaged;
 
         var aim = rig.Aim(hands.ActiveLeft);
