@@ -95,4 +95,41 @@ public static class WristHud
             Math.Clamp(pulse, 0f, 1f)
         );
     }
+
+    // The dying bar's place, measured from Canvas_HUD in the game's scene level3, in HUD pixels over the stamina bar's
+    // 44 px frame (its top is 22 over the bar's centre).
+
+    /// <summary>Top of the affliction icons over the frame's top: each segment's 34x30 icon sits 39 px over the bar's
+    /// centre.</summary>
+    public const float IconsAbove = 32f;
+
+    /// <summary>Top of the numb mushrooms' group over the frame's top.</summary>
+    public const float MushroomsAbove = 59f;
+
+    /// <summary>Space between what already sits above the bar and the dying bar's row.</summary>
+    public const float DyingGap = 8f;
+
+    /// <summary>From the dying bar's centre to the left edge of the circle at its left end.</summary>
+    public const float DyingLeft = 245f;
+
+    /// <summary>From the dying bar's centre down to the lower edge of its give-up prompt.</summary>
+    public const float DyingBelow = 27f;
+
+    /// <summary>From the dying bar's centre down to the lower edge of the ghost message, shown once dead.</summary>
+    public const float DeadBelow = 122f;
+
+    /// <summary>Centre of the dying bar drawn at <paramref name="scale"/>: its row starts at the stamina frame's left
+    /// edge and <see cref="DyingGap"/> over what reaches <paramref name="above"/> the frame
+    /// (<see cref="IconsAbove"/>, or <see cref="MushroomsAbove"/> while numb), so it covers neither.</summary>
+    public static Vector2 DyingBarCentre(
+        Vector2 frameTopLeft,
+        float above,
+        float scale,
+        bool dead
+    ) =>
+        frameTopLeft
+        + new Vector2(
+            DyingLeft * scale,
+            above + DyingGap + (dead ? DeadBelow : DyingBelow) * scale
+        );
 }
