@@ -9,6 +9,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - Each time VR starts, PeakXR asks you to stand straight and pull the trigger, then measures your eye height over 2 s and shows it. The other trigger skips it, and `Camera.CalibrateHeightOnStart` turns it off. (#456, #426)
 - The first time you start in VR, the title opens a short setup page in the VR tab: comfort preset, turning, seated play, main hand, foveated rendering and anti-aliasing. Your current values are already picked, and leaving the page by any route counts as done. Players coming from 0.4.0 see it once too, with their own values kept. You can open it again from Guide and help. The practice offer comes after it. (#455)
 - The VR tab is one page in the settings window instead of a list of 21 config sections. It opens on seven categories (Comfort, Controls, Graphics, Interface, Items and gestures, Body and multiplayer, Guide and help). Each page has its title and a BACK button in the first row, and a strip at the bottom that explains the row you point at in one sentence. Fine-tuning settings sit behind an Advanced row on each page. (#455)
+- The see-through controller model moves with your real controller: trigger, grip, stick and buttons follow your fingers. A pressed button turns amber. The button a label means stays blue and turns green when you press it (a stick or touchpad when you click it). On controllers that sense touch, a small white dot with a dark rim shows where a finger rests. (#466)
 
 ### Changed
 

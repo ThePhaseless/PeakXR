@@ -35,7 +35,7 @@ internal sealed partial class SelfTestRunner
         yield return WithOn("ui.02-button-labels", 26f, ButtonLabelStep(), s?.ButtonLabels);
         yield return WithOn(
             "ui.02b-controller-model",
-            38f,
+            120f,
             ControllerModelStep(),
             s?.ButtonLabels,
             ControllerGhostFeature.Enabled
@@ -981,15 +981,16 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>ui.02b's item with a plain trigger use, which lights the trigger on the ghost model.</summary>
+    const string PlainUseItem = "Lantern";
+
     /// <summary>
     /// ui.02b: while the button labels show on the item hand, its controller's ghost model (ui.controllers) shows on
     /// that hand. With an Apple (trigger routed to the mouth, #249) no trigger is lit; with a Lantern (a plain trigger
     /// use) the model sits on the hand's layer with the trigger lit, the use label's leader ends on the model's own
-    /// trigger spot, not the Index table's, and the ghost fades once the labels go.
+    /// trigger spot, not the Index table's, and the ghost fades once the labels go. Then both models play every shipped
+    /// controller and mirror its input (<see cref="LiveModel"/>, #466).
     /// </summary>
-    /// <summary>ui.02b's item with a plain trigger use, which lights the trigger on the ghost model.</summary>
-    const string PlainUseItem = "Lantern";
-
     IEnumerator ControllerModelStep()
     {
         if (ControllerGhosts.Instance == null)
@@ -1147,15 +1148,997 @@ internal sealed partial class SelfTestRunner
         float hidTook = Now - dropped;
         if (alpha > 0.01f || (root != null && root.gameObject.activeSelf))
             fails.Add(F($"the model stays after the labels hid (alpha {alpha:0.00})"));
+        float faded = alpha;
+        var live = new List<string>();
+        yield return LiveModel(left, fails, live);
         Conclude(
             fails,
             new List<string>
             {
                 F(
-                    $"Apple trigger lit {appleLit}, model {profile}, alpha {alpha:0.00} after hiding, Lantern trigger lit {lit}, leader {gap * 1000f:0.0} mm from the model's trigger, model trigger {fromTable * 1000f:0.0} mm from the table's{tableNote}, hidden {hidTook:0.00} s after the drop"
+                    $"Apple trigger lit {appleLit}, model {profile}, alpha {faded:0.00} after hiding, Lantern trigger lit {lit}, leader {gap * 1000f:0.0} mm from the model's trigger, model trigger {fromTable * 1000f:0.0} mm from the table's{tableNote}, hidden {hidTook:0.00} s after the drop"
                 ),
+                string.Join(", ", live),
             }
         );
+    }
+
+    /// <summary>A controller ui.02b shows through <see cref="ControllerGhosts.Test"/>.</summary>
+    sealed class LivePad
+    {
+        public readonly string Tag;
+
+        /// <summary>The device name, which picks the model.</summary>
+        public readonly string Device;
+
+        /// <summary>What the device reports; the lists of the unit tests' ControllerProfileTests.</summary>
+        public readonly string[] Usages;
+
+        /// <summary>The controls the model has a mesh of. The others are dots, or borrow the pad.</summary>
+        public readonly GhostControl[] Parts;
+        public readonly ControllerLayout Layout;
+
+        public LivePad(string tag, string device, string[] usages, GhostControl[] parts)
+        {
+            Tag = tag;
+            Device = device;
+            Usages = usages;
+            Parts = parts;
+            Layout = ControllerLayout.From(usages);
+        }
+
+        /// <summary>A Vive wand: its pad arrives as its stick.</summary>
+        public bool Wand => Layout.EmulateFaceButtons && Layout.PadIsStick;
+
+        public bool Has(string usage) => System.Array.IndexOf(Usages, usage) >= 0;
+
+        public bool HasPart(GhostControl c) => System.Array.IndexOf(Parts, c) >= 0;
+
+        /// <summary>A sensor reports a finger on <paramref name="c"/>.</summary>
+        public bool Senses(GhostControl c) =>
+            c switch
+            {
+                GhostControl.Trigger => Has("TriggerTouch"),
+                GhostControl.Primary => Has("PrimaryTouch"),
+                GhostControl.Secondary => Has("SecondaryTouch"),
+                GhostControl.Stick => Has("Primary2DAxisTouch"),
+                GhostControl.Pad => Has(Wand ? "Primary2DAxisTouch" : "Secondary2DAxisTouch"),
+                GhostControl.Menu => Has("MenuTouch"),
+                GhostControl.Thumbrest => Has("ThumbrestTouch"),
+                _ => false,
+            };
+
+        /// <summary>What the controller reports with <paramref name="c"/> touched or pressed.</summary>
+        public ControllerSample Input(GhostControl c, bool touch, bool press)
+        {
+            var s = default(ControllerSample);
+            switch (c)
+            {
+                case GhostControl.Trigger:
+                    s.TriggerTouch = touch;
+                    s.Trigger = press ? 1f : 0f;
+                    break;
+                case GhostControl.Primary:
+                    s.PrimaryTouch = touch;
+                    s.Primary = press;
+                    break;
+                case GhostControl.Secondary:
+                    s.SecondaryTouch = touch;
+                    s.Secondary = press;
+                    break;
+                case GhostControl.Pad when !Wand:
+                    s.PadTouch = touch;
+                    s.PadForce = press ? 1f : 0f;
+                    break;
+                case GhostControl.Stick:
+                case GhostControl.Pad:
+                    s.StickTouch = touch;
+                    s.StickClick = press;
+                    break;
+                case GhostControl.Menu:
+                    s.MenuTouch = touch;
+                    s.Menu = press;
+                    break;
+                case GhostControl.Thumbrest:
+                    s.ThumbrestTouch = touch;
+                    break;
+            }
+            return s;
+        }
+    }
+
+    static readonly string[] LiveTouchUsages =
+    {
+        "Primary2DAxis",
+        "Grip",
+        "GripButton",
+        "MenuButton",
+        "PrimaryButton",
+        "PrimaryTouch",
+        "SecondaryButton",
+        "SecondaryTouch",
+        "Trigger",
+        "TriggerButton",
+        "TriggerTouch",
+        "Primary2DAxisClick",
+        "Primary2DAxisTouch",
+        "ThumbrestTouch",
+    };
+
+    static readonly GhostControl[] LiveTouchParts =
+    {
+        GhostControl.Trigger,
+        GhostControl.Grip,
+        GhostControl.Primary,
+        GhostControl.Secondary,
+        GhostControl.Stick,
+    };
+
+    static readonly GhostControl[] LiveGenericParts =
+    {
+        GhostControl.Trigger,
+        GhostControl.Grip,
+        GhostControl.Stick,
+    };
+
+    static readonly LivePad LiveIndex = new(
+        "index",
+        "Index Controller OpenXR",
+        [
+            "MenuButton",
+            "MenuTouch",
+            "PrimaryButton",
+            "PrimaryTouch",
+            "SecondaryButton",
+            "SecondaryTouch",
+            "Grip",
+            "GripButton",
+            "GripForce",
+            "Trigger",
+            "TriggerButton",
+            "TriggerTouch",
+            "Primary2DAxis",
+            "Primary2DAxisClick",
+            "Primary2DAxisTouch",
+            "Secondary2DAxis",
+            "Secondary2DAxisForce",
+            "Secondary2DAxisTouch",
+        ],
+        [
+            GhostControl.Trigger,
+            GhostControl.Primary,
+            GhostControl.Secondary,
+            GhostControl.Stick,
+            GhostControl.Pad,
+        ]
+    );
+
+    static readonly LivePad LiveTouch = new(
+        "touch",
+        "Oculus Touch Controller OpenXR",
+        LiveTouchUsages,
+        LiveTouchParts
+    );
+
+    static readonly LivePad LivePlus = new(
+        "touch-plus",
+        "Meta Quest Touch Plus Controller OpenXR",
+        [.. LiveTouchUsages, "TriggerForce", "TriggerCurl", "TriggerSlide"],
+        LiveTouchParts
+    );
+
+    static readonly LivePad LivePro = new(
+        "touch-pro",
+        "Meta Quest Pro Touch Controller OpenXR",
+        [.. LiveTouchUsages, "ThumbrestForce", "StylusForce", "TriggerCurl", "TriggerSlide"],
+        LiveTouchParts
+    );
+
+    static readonly LivePad LiveVive = new(
+        "vive",
+        "HTC Vive Controller OpenXR",
+        [
+            "Grip",
+            "GripButton",
+            "MenuButton",
+            "SystemButton",
+            "Trigger",
+            "TriggerButton",
+            "Primary2DAxis",
+            "Primary2DAxisTouch",
+            "Primary2DAxisClick",
+        ],
+        [GhostControl.Trigger, GhostControl.Grip, GhostControl.Pad, GhostControl.Menu]
+    );
+
+    static readonly LivePad LiveReverb = new(
+        "reverb",
+        "HP Reverb G2 Controller OpenXR",
+        [
+            "PrimaryButton",
+            "SecondaryButton",
+            "MenuButton",
+            "Grip",
+            "GripButton",
+            "Trigger",
+            "TriggerButton",
+            "Primary2DAxis",
+            "Primary2DAxisClick",
+        ],
+        [.. LiveTouchParts, GhostControl.Menu]
+    );
+
+    static readonly LivePad LiveFrame = new(
+        "frame",
+        XR.SteamFrameControllerProfile.DeviceName,
+        [
+            "Primary2DAxis",
+            "Grip",
+            "GripButton",
+            "MenuButton",
+            "MenuTouch",
+            "PrimaryButton",
+            "PrimaryTouch",
+            "SecondaryButton",
+            "SecondaryTouch",
+            "Trigger",
+            "TriggerButton",
+            "TriggerTouch",
+            "Primary2DAxisClick",
+            "Primary2DAxisTouch",
+        ],
+        LiveGenericParts
+    );
+
+    static readonly LivePad LiveWmr = new(
+        "wmr",
+        "Windows MR Controller OpenXR",
+        [
+            "Primary2DAxis",
+            "Secondary2DAxis",
+            "Grip",
+            "GripButton",
+            "MenuButton",
+            "Trigger",
+            "TriggerButton",
+            "Primary2DAxisClick",
+            "Secondary2DAxisClick",
+            "Secondary2DAxisTouch",
+        ],
+        LiveGenericParts
+    );
+
+    static readonly LivePad[] LivePads =
+    {
+        LiveIndex,
+        LiveTouch,
+        LivePlus,
+        LivePro,
+        LiveVive,
+        LiveReverb,
+        LiveFrame,
+        LiveWmr,
+    };
+
+    /// <summary>The controls a finger presses or rests on, and the hint that means each; the pad and the thumbrest have
+    /// none of their own.</summary>
+    static readonly (GhostControl Control, VRControl? Hint)[] LiveFingered =
+    {
+        (GhostControl.Trigger, VRControl.Trigger),
+        (GhostControl.Primary, VRControl.Primary),
+        (GhostControl.Secondary, VRControl.Secondary),
+        (GhostControl.Stick, VRControl.StickClick),
+        (GhostControl.Menu, VRControl.Menu),
+        (GhostControl.Pad, null),
+        (GhostControl.Thumbrest, null),
+    };
+
+    /// <summary>A thumb off the pad's middle, both ways at once.</summary>
+    static readonly System.Numerics.Vector2 LiveThumb = new(0.7f, -0.5f);
+
+    /// <summary>What a hint means on both hands while <see cref="LiveModel"/> runs; null for no hint.</summary>
+    VRControl? liveHint;
+
+    /// <summary>A mark counts only on its own frame and the next, so the hint is marked every frame.</summary>
+    void MarkLiveHint()
+    {
+        if (liveHint is not { } c)
+            return;
+        ControllerHints.Mark(true, c);
+        ControllerHints.Mark(false, c);
+    }
+
+    /// <summary>
+    /// ui.02b (#466): both hands' models as each controller in turn, fed through <see cref="ControllerGhosts.Test"/>,
+    /// since scripted hands move no real controller. In every state every part stands at its pose, every control has its
+    /// look, and finger dots lie on the touched controls and nowhere else (<see cref="LiveFault"/>).
+    /// </summary>
+    IEnumerator LiveModel(bool itemLeft, List<string> fails, List<string> notes)
+    {
+        liveHint = null;
+        XRInputSampler.AfterSample += MarkLiveHint;
+        try
+        {
+            foreach (var pad in LivePads)
+            {
+                yield return LiveController(pad, itemLeft, fails, notes);
+                // One broken rule fails in every state: enough to read.
+                if (fails.Count > 20)
+                {
+                    fails.Add($"stopped after {pad.Tag}");
+                    yield break;
+                }
+            }
+        }
+        finally
+        {
+            XRInputSampler.AfterSample -= MarkLiveHint;
+            liveHint = null;
+            ControllerGhosts.Test = null;
+        }
+    }
+
+    IEnumerator LiveController(LivePad pad, bool itemLeft, List<string> fails, List<string> notes)
+    {
+        liveHint = null;
+        ControllerGhosts.Test = (pad.Device, pad.Layout, default);
+        yield return WaitFor(() => LiveUp(pad, true) && LiveUp(pad, false), 1.5f);
+        if (!LiveUp(pad, true) || !LiveUp(pad, false))
+        {
+            fails.Add($"{pad.Tag}: its model did not show on both hands");
+            yield break;
+        }
+        foreach (bool left in new[] { true, false })
+            for (var c = GhostControl.Trigger; c <= GhostControl.Stylus; c++)
+                if (ControllerGhosts.TryPart(left, c, out _, out _, out _) != pad.HasPart(c))
+                    fails.Add(
+                        $"{pad.Tag} {Side(left)}: {c} {(pad.HasPart(c) ? "has no mesh" : "has a mesh")}"
+                    );
+        if (pad == LiveWmr)
+            yield return LiveZones(pad, fails);
+        else
+        {
+            yield return LivePulls(pad, fails, notes);
+            if (pad.HasPart(GhostControl.Stick))
+                yield return LiveStick(pad, fails, notes);
+            yield return LiveFingers(pad, fails);
+            yield return LiveHints(pad, fails);
+            yield return LiveOwn(pad, itemLeft, fails);
+        }
+
+        var mixed = new ControllerSample
+        {
+            Trigger = 0.5f,
+            Grip = 0.5f,
+            Stick = LiveThumb,
+            StickTouch = pad.Wand,
+            PrimaryTouch = pad.Senses(GhostControl.Primary),
+            Secondary = pad.Has("SecondaryButton"),
+            PadTouch = pad == LiveWmr,
+        };
+        yield return LiveShot(pad, true, "ui-02b-live-" + pad.Tag + "-L", mixed);
+        yield return LiveShot(pad, false, "ui-02b-live-" + pad.Tag + "-R", mixed);
+    }
+
+    /// <summary>Trigger and grip at rest, half and full: still, half way, all the way.</summary>
+    IEnumerator LivePulls(LivePad pad, List<string> fails, List<string> notes)
+    {
+        foreach (var c in new[] { GhostControl.Trigger, GhostControl.Grip })
+        {
+            // The Index grip has no mesh: a dot, judged in LiveOwn.
+            if (!pad.HasPart(c))
+                continue;
+            (float Deg, float Mm)[][] read = [new (float, float)[3], new (float, float)[3]];
+            for (int step = 0; step < 3; step++)
+            {
+                float pull = step * 0.5f;
+                yield return LiveState(
+                    pad,
+                    F($"{c} at {pull:0.0}"),
+                    c == GhostControl.Trigger
+                        ? new ControllerSample { Trigger = pull }
+                        : new ControllerSample { Grip = pull },
+                    fails,
+                    looks: pull > 0f ? [(c, GhostLook.Press)] : null
+                );
+                read[0][step] = LiveTravel(false, c);
+                read[1][step] = LiveTravel(true, c);
+            }
+            for (int hand = 0; hand < 2; hand++)
+            {
+                var (rest, half, full) = (read[hand][0], read[hand][1], read[hand][2]);
+                string who = $"{pad.Tag} {Side(hand == 1)} {c}";
+                if (rest.Deg > 0.01f || rest.Mm > 0.01f)
+                    fails.Add(F($"{who} rests {rest.Deg:0.00} deg, {rest.Mm:0.00} mm off"));
+                if (!LiveMoved(half) || !LiveMoved(full))
+                    fails.Add($"{who} does not move");
+                // One that slides (the Vive's and the generic grip) turns by nothing at all.
+                bool turns = full.Deg > 1f;
+                if (
+                    turns
+                        ? Mathf.Abs(half.Deg - full.Deg * 0.5f) > 1f
+                        : Mathf.Abs(half.Mm - full.Mm * 0.5f) > 0.1f
+                )
+                    fails.Add(
+                        F(
+                            $"{who} at half: {half.Deg:0.0} deg, {half.Mm:0.00} mm of {full.Deg:0.0} deg, {full.Mm:0.00} mm"
+                        )
+                    );
+            }
+            var shown = read[0][2];
+            notes.Add(F($"{pad.Tag} {c} {shown.Deg:0.0} deg {shown.Mm:0.00} mm"));
+        }
+    }
+
+    IEnumerator LiveStick(LivePad pad, List<string> fails, List<string> notes)
+    {
+        float right = 0f;
+        foreach (
+            var tilt in new Vector2[]
+            {
+                new(1f, 0f),
+                new(-1f, 0f),
+                new(0f, 1f),
+                new(0f, -1f),
+                new(0.7f, 0.7f),
+            }
+        )
+        {
+            string what = F($"stick at ({tilt.x:0.0},{tilt.y:0.0})");
+            yield return LiveState(
+                pad,
+                what,
+                new ControllerSample { Stick = new(tilt.x, tilt.y) },
+                fails
+            );
+            foreach (bool left in new[] { true, false })
+            {
+                float deg = LiveTravel(left, GhostControl.Stick).Deg;
+                if (deg < 5f)
+                    fails.Add(F($"{pad.Tag} {Side(left)} {what} tilts {deg:0.0} deg"));
+                if (!left && tilt.x > 0.9f)
+                    right = deg;
+            }
+        }
+        notes.Add(F($"{pad.Tag} stick {right:0.0} deg"));
+    }
+
+    /// <summary>A finger on each control, a press without one, and both: a touch adds the finger dot and leaves the look,
+    /// a press gives the look and sinks the part.</summary>
+    IEnumerator LiveFingers(LivePad pad, List<string> fails)
+    {
+        var model = ControllerGhosts.Instance.Model(false);
+        foreach (var (c, hint) in LiveFingered)
+        {
+            bool there = hint is { } h ? model.Owns(h) : pad.HasPart(c) || pad.Senses(c);
+            if (!there)
+                continue;
+            bool senses = pad.Senses(c);
+            if (senses)
+                yield return LiveState(
+                    pad,
+                    $"{c} touched",
+                    pad.Input(c, touch: true, press: false),
+                    fails,
+                    fingers: [c]
+                );
+            if (c == GhostControl.Thumbrest)
+                continue;
+            yield return LiveState(
+                pad,
+                $"{c} pressed",
+                pad.Input(c, touch: false, press: true),
+                fails,
+                looks: [(c, GhostLook.Press)]
+            );
+            foreach (bool left in new[] { true, false })
+                if (pad.HasPart(c) && !LiveMoved(LiveTravel(left, c)))
+                    fails.Add($"{pad.Tag} {Side(left)} {c} pressed does not move");
+            if (senses)
+                yield return LiveState(
+                    pad,
+                    $"{c} touched and pressed",
+                    pad.Input(c, touch: true, press: true),
+                    fails,
+                    looks: [(c, GhostLook.Press)],
+                    fingers: [c],
+                    // The Index pad is pressed by force, which grows the dot by half.
+                    fingerMm: c == GhostControl.Pad && !pad.Wand ? 9f : 6f
+                );
+        }
+    }
+
+    /// <summary>A hinted trigger, then with a finger on it, then pulled too while an unhinted Secondary is pressed; on a
+    /// Steam Frame the same for Primary, which is a dot there.</summary>
+    IEnumerator LiveHints(LivePad pad, List<string> fails)
+    {
+        foreach (var hint in new[] { VRControl.Trigger, VRControl.Primary })
+        {
+            if (hint == VRControl.Primary && pad != LiveFrame)
+                continue;
+            var c = ControllerGhostModel.ControlOf(hint);
+            GhostControl[] finger = pad.Senses(c) ? [c] : null;
+            yield return LiveState(
+                pad,
+                $"{c} hinted",
+                default,
+                fails,
+                looks: [(c, GhostLook.Hint)],
+                hint: hint
+            );
+            if (finger != null)
+                yield return LiveState(
+                    pad,
+                    $"{c} hinted and touched",
+                    pad.Input(c, touch: true, press: false),
+                    fails,
+                    looks: [(c, GhostLook.Hint)],
+                    fingers: finger,
+                    hint: hint
+                );
+            var both = pad.Input(c, touch: finger != null, press: true);
+            both.Secondary = pad.Has("SecondaryButton");
+            yield return LiveState(
+                pad,
+                $"{c} hinted and pressed",
+                both,
+                fails,
+                looks: both.Secondary
+                    ? [(c, GhostLook.HintPress), (GhostControl.Secondary, GhostLook.Press)]
+                    : [(c, GhostLook.HintPress)],
+                fingers: finger,
+                hint: hint
+            );
+        }
+    }
+
+    /// <summary>What only some controllers have.</summary>
+    IEnumerator LiveOwn(LivePad pad, bool itemLeft, List<string> fails)
+    {
+        if (pad == LiveIndex)
+        {
+            yield return LiveGripDot(pad, fails);
+            yield return LiveIndexPad(pad, fails);
+            yield return LiveLooksShot(pad, itemLeft);
+        }
+        else if (pad == LiveVive)
+            yield return LiveVivePad(pad, itemLeft, fails);
+        else if (pad.Layout.HasTriggerFinger)
+            yield return LiveTriggerFinger(pad, fails);
+
+        // No touch sensor: a light pull moves the trigger and claims no finger.
+        if (!pad.Senses(GhostControl.Trigger))
+        {
+            yield return LiveState(
+                pad,
+                "trigger at 0.3",
+                new ControllerSample { Trigger = 0.3f },
+                fails
+            );
+            foreach (bool left in new[] { true, false })
+                if (!LiveMoved(LiveTravel(left, GhostControl.Trigger)))
+                    fails.Add($"{pad.Tag} {Side(left)} trigger at 0.3 does not move");
+        }
+    }
+
+    /// <summary>The Index grip has no mesh: its dot grows with the squeeze, from nothing or from the hint's size.</summary>
+    IEnumerator LiveGripDot(LivePad pad, List<string> fails)
+    {
+        foreach (
+            var (hinted, squeeze, force, mm) in new[]
+            {
+                (false, 0f, 0f, 0f),
+                (false, 0.5f, 0f, 7.5f),
+                (false, 1f, 0f, 15f),
+                (false, 1f, 1f, 22.5f),
+                (true, 0f, 0f, 15f),
+                (true, 0.5f, 0f, 18.75f),
+                (true, 1f, 0f, 22.5f),
+                (true, 1f, 1f, 30f),
+            }
+        )
+        {
+            string what = F(
+                $"{(hinted ? "hinted grip" : "grip")} at {squeeze:0.0}, force {force:0}"
+            );
+            GhostLook look = hinted
+                ? squeeze > 0f
+                    ? GhostLook.HintPress
+                    : GhostLook.Hint
+                : squeeze > 0f
+                    ? GhostLook.Press
+                    : GhostLook.Rest;
+            yield return LiveState(
+                pad,
+                what,
+                new ControllerSample { Grip = squeeze, GripForce = force },
+                fails,
+                looks: [(GhostControl.Grip, look)],
+                hint: hinted ? VRControl.Grip : null
+            );
+            LiveDotSize(pad, what, GhostControl.Grip, mm, fails);
+        }
+    }
+
+    /// <summary>The Index pad: a finger off its middle, and the Menu hint that borrows it, whose own button has no mesh
+    /// to put a finger on. A hinted stick still tilts.</summary>
+    IEnumerator LiveIndexPad(LivePad pad, List<string> fails)
+    {
+        yield return LiveState(
+            pad,
+            "pad touched off its middle",
+            new ControllerSample { PadTouch = true, Pad = LiveThumb },
+            fails,
+            fingers: [GhostControl.Pad]
+        );
+        yield return LiveState(
+            pad,
+            "menu hinted and touched",
+            new ControllerSample { MenuTouch = true },
+            fails,
+            looks: [(GhostControl.Pad, GhostLook.Hint)],
+            hint: VRControl.Menu
+        );
+        yield return LiveState(
+            pad,
+            "menu hinted, menu and pad touched",
+            new ControllerSample
+            {
+                MenuTouch = true,
+                PadTouch = true,
+                Pad = LiveThumb,
+            },
+            fails,
+            looks: [(GhostControl.Pad, GhostLook.Hint)],
+            fingers: [GhostControl.Pad],
+            hint: VRControl.Menu
+        );
+        yield return LiveState(
+            pad,
+            "stick up hinted and tilted",
+            new ControllerSample { Stick = new(0f, 1f) },
+            fails,
+            looks: [(GhostControl.Stick, GhostLook.Hint)],
+            hint: VRControl.StickUp
+        );
+        foreach (bool left in new[] { true, false })
+            if (LiveTravel(left, GhostControl.Stick).Deg < 5f)
+                fails.Add($"{pad.Tag} {Side(left)} hinted stick does not tilt");
+    }
+
+    /// <summary>The Vive pad serves the face buttons and both spectate arrows: whatever lights it, the thumb shows once,
+    /// where it is.</summary>
+    IEnumerator LiveVivePad(LivePad pad, bool itemLeft, List<string> fails)
+    {
+        var thumb = new ControllerSample { StickTouch = true, Stick = LiveThumb };
+        yield return LiveState(
+            pad,
+            "pad touched off its middle",
+            thumb,
+            fails,
+            fingers: [GhostControl.Pad]
+        );
+        foreach (var hint in new[] { VRControl.Primary, VRControl.StickUp, VRControl.StickDown })
+            yield return LiveState(
+                pad,
+                $"{hint} hinted, pad touched",
+                thumb,
+                fails,
+                looks: [(GhostControl.Pad, GhostLook.Hint)],
+                fingers: [GhostControl.Pad],
+                hint: hint
+            );
+        yield return LiveShot(
+            pad,
+            itemLeft,
+            "ui-02b-live-vive-arrow",
+            thumb,
+            hint: VRControl.StickUp
+        );
+    }
+
+    /// <summary>Touch Plus and Pro know where the finger lies on the trigger, and which presses past the stop.</summary>
+    IEnumerator LiveTriggerFinger(LivePad pad, List<string> fails)
+    {
+        foreach (var (curl, slide) in new[] { (1f, 0f), (0.5f, 0.5f), (1f, 1f) })
+            yield return LiveState(
+                pad,
+                F($"trigger finger at curl {curl:0.0}, slide {slide:0.0}"),
+                new ControllerSample
+                {
+                    Trigger = 1f,
+                    TriggerTouch = true,
+                    TriggerCurl = curl,
+                    TriggerSlide = slide,
+                },
+                fails,
+                looks: [(GhostControl.Trigger, GhostLook.Press)],
+                fingers: [GhostControl.Trigger]
+            );
+        if (pad == LivePlus)
+        {
+            yield return LiveState(
+                pad,
+                "trigger force",
+                new ControllerSample
+                {
+                    Trigger = 1f,
+                    TriggerTouch = true,
+                    TriggerCurl = 1f,
+                    TriggerSlide = 0.5f,
+                    TriggerForce = 1f,
+                },
+                fails,
+                looks: [(GhostControl.Trigger, GhostLook.Press)],
+                fingers: [GhostControl.Trigger],
+                fingerMm: 9f
+            );
+            yield break;
+        }
+        yield return LiveState(
+            pad,
+            "thumbrest force",
+            new ControllerSample { ThumbrestTouch = true, ThumbrestForce = 1f },
+            fails,
+            fingers: [GhostControl.Thumbrest],
+            fingerMm: 9f
+        );
+        yield return LiveState(
+            pad,
+            "stylus force",
+            new ControllerSample { StylusForce = 1f },
+            fails,
+            looks: [(GhostControl.Stylus, GhostLook.Press)]
+        );
+        LiveDotSize(pad, "stylus force", GhostControl.Stylus, 15f, fails);
+    }
+
+    /// <summary>A WMR pad stands in for the face buttons by zone, on a model with no pad: the thumb shows as one finger
+    /// dot at three places, and a click there turns on one dot.</summary>
+    IEnumerator LiveZones(LivePad pad, List<string> fails)
+    {
+        var places = new Vector3[3];
+        int n = 0;
+        foreach (
+            var (y, clicked) in new[]
+            {
+                (0.8f, GhostControl.Secondary),
+                (-0.8f, GhostControl.Primary),
+                (0f, GhostControl.Pad),
+            }
+        )
+        {
+            var thumb = new ControllerSample { PadTouch = true, Pad = new(0f, y) };
+            yield return LiveState(
+                pad,
+                F($"pad touched at {y:0.0}"),
+                thumb,
+                fails,
+                fingers: [GhostControl.Pad]
+            );
+            if (ControllerGhosts.TryFinger(false, GhostControl.Pad, out var at))
+                places[n] = at.localPosition;
+            n++;
+            thumb.PadClick = true;
+            yield return LiveState(
+                pad,
+                F($"pad clicked at {y:0.0}"),
+                thumb,
+                fails,
+                looks: [(clicked, GhostLook.Press)],
+                fingers: [GhostControl.Pad]
+            );
+        }
+        float apart = Mathf.Min(
+            Vector3.Distance(places[0], places[2]),
+            Vector3.Distance(places[1], places[2])
+        );
+        if (apart < 0.003f)
+            fails.Add(F($"{pad.Tag}: the thumb's places are {apart * 1000f:0.0} mm apart"));
+    }
+
+    /// <summary>The looks side by side on the item hand, for a person to compare.</summary>
+    IEnumerator LiveLooksShot(LivePad pad, bool left)
+    {
+        const GhostControl Trigger = GhostControl.Trigger;
+        yield return LiveShot(pad, left, "ui-02b-live-rest", default);
+        yield return LiveShot(
+            pad,
+            left,
+            "ui-02b-live-half",
+            new ControllerSample { Trigger = 0.5f, Grip = 0.5f }
+        );
+        yield return LiveShot(
+            pad,
+            left,
+            "ui-02b-live-full",
+            new ControllerSample { Trigger = 1f, Grip = 1f }
+        );
+        yield return LiveShot(
+            pad,
+            left,
+            "ui-02b-live-touch-trigger",
+            pad.Input(Trigger, touch: true, press: false)
+        );
+        yield return LiveShot(
+            pad,
+            left,
+            "ui-02b-live-touch-press",
+            pad.Input(GhostControl.Primary, touch: true, press: true)
+        );
+        yield return LiveShot(
+            pad,
+            left,
+            "ui-02b-live-hint-touch",
+            pad.Input(Trigger, touch: true, press: false),
+            VRControl.Trigger
+        );
+        yield return LiveShot(
+            pad,
+            left,
+            "ui-02b-live-hint-press",
+            pad.Input(Trigger, touch: true, press: true),
+            VRControl.Trigger
+        );
+    }
+
+    IEnumerator LiveShot(
+        LivePad pad,
+        bool left,
+        string name,
+        ControllerSample sample,
+        VRControl? hint = null
+    )
+    {
+        yield return LiveInput(pad, sample, hint);
+        yield return ShotAt(name, VRRig.Instance.Hand(left).position, 0.35f);
+    }
+
+    /// <summary>Feeds the models and waits until they drew it. Three frames: a hint taken away counts on the next frame
+    /// too, and this reads before that frame's LateUpdate draws the models.</summary>
+    IEnumerator LiveInput(LivePad pad, ControllerSample sample, VRControl? hint)
+    {
+        liveHint = hint;
+        ControllerGhosts.Test = (pad.Device, pad.Layout, sample);
+        yield return Frames(3);
+    }
+
+    /// <summary>Feeds the models and judges both hands. A control not in <paramref name="looks"/> must be at rest, one not
+    /// in <paramref name="fingers"/> must have no finger dot.</summary>
+    IEnumerator LiveState(
+        LivePad pad,
+        string what,
+        ControllerSample sample,
+        List<string> fails,
+        (GhostControl Control, GhostLook Look)[] looks = null,
+        GhostControl[] fingers = null,
+        VRControl? hint = null,
+        float fingerMm = 6f
+    )
+    {
+        yield return LiveInput(pad, sample, hint);
+        foreach (bool left in new[] { true, false })
+        {
+            string bad = LiveFault(left, pad, sample, looks ?? [], fingers ?? [], hint, fingerMm);
+            if (bad.Length > 0)
+                fails.Add($"{pad.Tag} {Side(left)}, {what}: {bad}");
+        }
+    }
+
+    /// <summary>What is wrong with the hand's model in one state, empty when nothing is.</summary>
+    static string LiveFault(
+        bool left,
+        LivePad pad,
+        in ControllerSample sample,
+        (GhostControl Control, GhostLook Look)[] looks,
+        GhostControl[] fingers,
+        VRControl? hint,
+        float fingerMm
+    )
+    {
+        if (!LiveUp(pad, left))
+            return "its model does not show";
+        ControllerGhosts.TryState(left, out _, out _, out var root);
+        var model = ControllerGhosts.Instance.Model(left);
+        var bad = new List<string>();
+        // By node, not by control: the Vive's two grip halves are one control.
+        foreach (var part in model.Parts)
+        {
+            if (part.Control == GhostControl.Body)
+                continue;
+            part.Pose(GhostInput.Of(part.Control, pad.Layout, sample), out var pos, out var rot);
+            var at = root.Find(part.Node);
+            float off = Vector3.Distance(at.localPosition, pos.U()) * 1000f;
+            float turn = LiveTurn(at.localRotation, rot.U());
+            if (off > 0.1f || turn > 0.1f)
+                bad.Add(F($"{part.Node} stands {off:0.00} mm and {turn:0.00} deg off its pose"));
+        }
+        for (var c = GhostControl.Trigger; c <= GhostControl.Stylus; c++)
+        {
+            var want = GhostLook.Rest;
+            foreach (var (control, look) in looks)
+                if (control == c)
+                    want = look;
+            bool isPart = ControllerGhosts.TryPart(left, c, out _, out var partAt, out var shown);
+            if (!isPart)
+            {
+                bool dot = ControllerGhosts.TryDot(left, c, out var dotAt, out shown);
+                // The grip's and the stylus's grow with the squeeze: LiveDotSize.
+                float mm = dot ? dotAt.localScale.x * 1000f : 0f;
+                float wantMm = want == GhostLook.Rest ? 0f : 15f;
+                if (
+                    c is not (GhostControl.Grip or GhostControl.Stylus)
+                    && Mathf.Abs(mm - wantMm) > 0.1f
+                )
+                    bad.Add(F($"{c} dot {mm:0.0} mm, not {wantMm:0}"));
+            }
+            if (shown != want)
+                bad.Add($"{c} looks {shown}, not {want}");
+
+            bool finger = ControllerGhosts.TryFinger(left, c, out var fingerAt);
+            if (finger != System.Array.IndexOf(fingers, c) >= 0)
+                bad.Add($"{(finger ? "a" : "no")} finger dot on {c}");
+            else if (finger)
+            {
+                var place = model.FingerAt(c, GhostInput.Of(c, pad.Layout, sample), left).ToUnity();
+                float off = Vector3.Distance(fingerAt.localPosition, place) * 1000f;
+                float mm = fingerAt.localScale.x * 1000f;
+                if (off > 0.5f || Mathf.Abs(mm - fingerMm) > 0.1f)
+                    bad.Add(
+                        F(
+                            $"{c} finger dot {off:0.0} mm off its place, {mm:0.0} mm, not {fingerMm:0}"
+                        )
+                    );
+                if (fingerAt.parent != (isPart ? partAt : root))
+                    bad.Add($"{c} finger dot hangs under {fingerAt.parent.name}");
+            }
+        }
+        if (hint is { } h && !ControllerGhosts.Lit(left, h))
+            bad.Add($"{h} is hinted and not lit");
+        return string.Join(", ", bad);
+    }
+
+    static void LiveDotSize(
+        LivePad pad,
+        string what,
+        GhostControl c,
+        float want,
+        List<string> fails
+    )
+    {
+        foreach (bool left in new[] { true, false })
+        {
+            float mm = ControllerGhosts.TryDot(left, c, out var at, out _)
+                ? at.localScale.x * 1000f
+                : 0f;
+            if (Mathf.Abs(mm - want) > 0.1f)
+                fails.Add(
+                    F($"{pad.Tag} {Side(left)}, {what}: {c} dot {mm:0.00} mm, not {want:0.00}")
+                );
+        }
+    }
+
+    /// <summary>The hand shows <paramref name="pad"/>'s own model.</summary>
+    static bool LiveUp(LivePad pad, bool left, float alpha = 0.9f) =>
+        ControllerGhosts.TryState(left, out var key, out float shown, out var root)
+        && key == ControllerProfiles.For(pad.Device).Key(left)
+        && shown >= alpha
+        && root != null
+        && root.gameObject.activeSelf;
+
+    /// <summary>How far the control's part stands from rest.</summary>
+    static (float Deg, float Mm) LiveTravel(bool left, GhostControl c) =>
+        ControllerGhosts.TryPart(left, c, out _, out var at, out _)
+            ? (LiveTurn(Quaternion.identity, at.localRotation), at.localPosition.magnitude * 1000f)
+            : default;
+
+    static bool LiveMoved((float Deg, float Mm) t) => t.Deg > 1f || t.Mm > 0.1f;
+
+    /// <summary>Degrees between two turns. <see cref="Quaternion.Angle"/> reads 0 under 0.16.</summary>
+    static float LiveTurn(Quaternion a, Quaternion b)
+    {
+        var d = Quaternion.Inverse(a) * b;
+        return 2f * Mathf.Asin(Mathf.Min(1f, new Vector3(d.x, d.y, d.z).magnitude)) * Mathf.Rad2Deg;
     }
 
     /// <summary>ui.03: <c>GUIManager.SetHeroTitle</c> (GUIManager.cs:510) shows the title on a card in front of the head
