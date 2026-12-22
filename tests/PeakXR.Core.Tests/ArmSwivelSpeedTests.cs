@@ -35,13 +35,14 @@ public class ArmSwivelSpeedTests
             var current = n % 4 == 0 ? Vector3.Zero : Vector3.Normalize(In(rng, 1f));
             float margin = n % 2 == 0 ? ArmSwivel.ClearMargin : BodyClearance.MaxArmMargin;
             bool left = n % 3 == 0;
-            // An arm not out to its side keeps the bits it had before that arm got weights of its own (#199).
-            float outward =
-                (left ? -1f : 1f)
-                * Vector3.Dot(hand - shoulder, Vector3.UnitX)
-                / MathF.Max(1e-5f, Vector3.Distance(hand, shoulder));
-            bool aside = outward > ArmSwivel.AsideFrom;
-            others += aside ? 0 : 1;
+            // An arm neither out to its side nor folded in front keeps the bits it had before those got weights of their
+            // own (#199, #424).
+            float reach = Vector3.Distance(hand, shoulder);
+            var toHand = (hand - shoulder) / MathF.Max(1e-5f, reach);
+            bool weighed =
+                (left ? -toHand.X : toHand.X) > ArmSwivel.AsideFrom
+                || ArmSwivel.Folded(reach / (upper + fore), toHand.Z) > 0f;
+            others += weighed ? 0 : 1;
 
             var want = ArmSwivelReference.Target(
                 shoulder,
@@ -58,7 +59,7 @@ public class ArmSwivelSpeedTests
                 margin,
                 current,
                 out float wantGap,
-                sideWeights: aside
+                poseWeights: weighed
             );
             var got = ArmSwivel.Target(
                 shoulder,

@@ -260,6 +260,39 @@ public class ArmPoseJudgeTests
             1e-4f
         );
 
+    /// <summary>vr.500's right arm in tucked and sides at world scale 1.10 (#424): the raised elbow stands over both ends of
+    /// its arm, the flared one level with the hand and far round it.</summary>
+    [Fact]
+    public void HangingElbow_FailsTheRaisedAndTheFlaredOne()
+    {
+        Vector3 s = new(0.261f, 0f, 0.015f),
+            raised = new(0.283f, 0.233f, 0.333f),
+            ribs = new(0.146f, 0.106f, 0.234f),
+            flared = new(0.432f, -0.156f, 0.327f),
+            side = new(0.220f, -0.149f, 0.348f);
+        TestUtil.Near(0.127f, ArmPoseJudge.ElbowOver(s, raised, ribs, Vector3.UnitY), 1e-3f);
+        Assert.True(0.127f > ArmPoseJudge.MaxElbowOver);
+        Assert.True(ArmPoseJudge.ElbowOver(s, flared, side, Vector3.UnitY) < 0f);
+        Assert.True(
+            ArmPoseJudge.SwivelDegrees(s, flared, side, Vector3.UnitX, Vector3.UnitY, false)
+                > ArmPoseJudge.MaxHangDegrees
+        );
+    }
+
+    /// <summary>The forearm runs back to fists at the ribs (0.27 m from the shoulder), not to hands at the sides (0.38), on
+    /// the drawn arm's 0.395 and 0.211 m.</summary>
+    [Theory]
+    [InlineData(0.27f, true)]
+    [InlineData(0.33f, true)]
+    [InlineData(0.38f, false)]
+    public void FoldedBack_IsWhereTheElbowLiesPastTheHand(float reach, bool folded)
+    {
+        Assert.Equal(folded, ArmPoseJudge.FoldedBack(0.395f, 0.211f, reach));
+        var hand = new Vector3(0f, 0f, reach);
+        var elbow = ArmSwivel.ElbowAt(Vector3.Zero, hand, 0.395f, 0.211f, Vector3.UnitY, out _);
+        Assert.Equal(folded, elbow.Z > hand.Z);
+    }
+
     [Fact]
     public void SpinDegrees_ReadsARollAboutTheBonesOwnAxis()
     {

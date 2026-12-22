@@ -8,8 +8,9 @@ namespace PeakXR.Core;
 /// in the body (<see cref="ArmMath.ElbowHint"/>) is right in front and at the sides but lies along the arm behind the
 /// back and overhead, where it put the forearm through the belly and along the face (#199). Here 24 swivels are
 /// scored on the body's preference, the wrist's strain against the hand's straight-wrist line, clearance of the body's
-/// shapes and a small bonus for staying put, an arm out to the side kept nearer the body's preference
-/// (<see cref="WAside"/>, less once folded: <see cref="AsideReach"/>); the best is refined and followed at <see cref="MaxSwivelRate"/>
+/// shapes and a small bonus for staying put, an arm out to the side or folded in front of the body kept nearer the
+/// body's preference (<see cref="WAside"/>, scaled by <see cref="AsideReach"/> and <see cref="FoldedAhead"/>); the best
+/// is refined and followed at <see cref="MaxSwivelRate"/>
 /// (<see cref="Step"/>), so a near-tie between two sides turns the elbow round instead of flipping it.
 /// </summary>
 public static class ArmSwivel
@@ -81,6 +82,16 @@ public static class ArmSwivel
 
     /// <inheritdoc cref="FoldedReach"/>
     public const float OpenReach = 0.82f;
+
+    /// <summary>Share of <see cref="WAside"/> an arm folded in front of the body gets (<see cref="Folded"/>), so its elbow
+    /// hangs instead of rising for the wrist. The scout's eyes sit 0.27 m further ahead of its shoulders than a person's and
+    /// its upper arm is nearly twice its forearm, so a hand by the player's ribs folds this arm until the forearm runs back to
+    /// it: every swivel bends the wrist 84 degrees and more there, least with the elbow up, and the strain drew it 0.13 m over
+    /// the hand (#424). At half the weight it stands 0.02-0.04 m over with the wrist at 102-107, and the hands at the sides of
+    /// a leaning body read 87-91; at the whole of it one of those passes
+    /// <see cref="ArmPoseJudge.MaxWristSwingDegrees"/>, and at 0.3 some elbows near the ribs rise too far
+    /// (<see cref="ArmPoseJudge.MaxElbowOver"/>).</summary>
+    public const float FoldedAhead = 0.5f;
 
     /// <summary><see cref="WHold"/> for an arm out to the side: enough for a trembling hand not to turn the elbow, not to
     /// hold it on the wrong side of the arm as the hand comes down.</summary>
@@ -168,7 +179,14 @@ public static class ArmSwivel
         var e2 = Vector3.Cross(u, e1);
         float aside = Aside(side * Vector3.Dot(u, right));
         float wHold = WHold + (WHoldAside - WHold) * aside;
-        float wAside = WAside * pl * aside * AsideReach(len / (upper + fore));
+        float share = len / (upper + fore);
+        float wAside =
+            WAside
+            * pl
+            * (
+                aside * AsideReach(share)
+                + (1f - aside) * FoldedAhead * Folded(share, Vector3.Dot(u, forward))
+            );
 
         // Everything below is the same arithmetic in the same order as the plain Vector3 form it replaced (the tests
         // hold it to the same bits), spelled out in floats with what does not change per candidate taken out of the
@@ -290,10 +308,21 @@ public static class ArmSwivel
     /// <summary>Share of <see cref="WAside"/> an arm reaching <paramref name="share"/> of its length keeps:
     /// <see cref="FoldedAside"/> up to <see cref="FoldedReach"/>, all of it from <see cref="OpenReach"/>, smooth
     /// between.</summary>
-    public static float AsideReach(float share)
+    public static float AsideReach(float share) => FoldedAside + (1f - FoldedAside) * Open(share);
+
+    /// <summary>How much an arm reaching <paramref name="share"/> of its length counts as folded in front of the body: 1 up
+    /// to <see cref="FoldedReach"/>, 0 from <see cref="OpenReach"/>; all of it pointing 30 degrees and more ahead of the
+    /// shoulders (<paramref name="ahead"/>, the sine of that angle), none at or behind them, where own-back needs its
+    /// wrist.</summary>
+    public static float Folded(float share, float ahead) =>
+        (1f - Open(share)) * Math.Clamp(2f * ahead, 0f, 1f);
+
+    /// <summary>0 for an arm folded to <see cref="FoldedReach"/> of its length, 1 from <see cref="OpenReach"/>, smooth
+    /// between.</summary>
+    static float Open(float share)
     {
         float t = Math.Clamp((share - FoldedReach) / (OpenReach - FoldedReach), 0f, 1f);
-        return FoldedAside + (1f - FoldedAside) * (t * t * (3f - 2f * t));
+        return t * t * (3f - 2f * t);
     }
 
     /// <summary>Floats a shape takes in <see cref="Target"/>'s table: A, B - A, its squared length, the radius.</summary>

@@ -393,6 +393,10 @@ internal sealed partial class SelfTestRunner
                                 fails,
                                 notes
                             );
+                        if (pose.Hangs && moveLeft)
+                            JudgeElbowHang(id, label + ".L", l, true, fails);
+                        if (pose.Hangs && moveRight)
+                            JudgeElbowHang(id, label + ".R", r, false, fails);
                         if (prefab == null && pose.Name == "own-back")
                         {
                             JudgeArmContact(id, label + ".L", contactL, fails);
@@ -1110,6 +1114,47 @@ internal sealed partial class SelfTestRunner
             fails.Add($"{key} {value} limit {limit}");
     }
 
+    /// <summary>Whether the drawn arm's forearm runs back to its hand (<see cref="ArmPoseJudge.FoldedBack"/>).</summary>
+    static bool FoldedBack(ArmRead s) =>
+        ArmPoseJudge.FoldedBack(
+            Vector3.Distance(s.GeomShoulder, s.GeomElbow),
+            Vector3.Distance(s.GeomElbow, s.GeomHand),
+            Vector3.Distance(s.GeomShoulder, s.GeomHand)
+        );
+
+    /// <summary>With the hands near the body the elbow hangs (<see cref="ArmPoseSpec.Hangs"/>, #424): not over both its
+    /// hand and its shoulder, and not swung out to the side of an arm open enough to let it hang.</summary>
+    static void JudgeElbowHang(string id, string name, ArmRead s, bool left, List<string> fails)
+    {
+        if (s.Count == 0)
+            return;
+        System.Numerics.Vector3 shoulder = s.GeomShoulder.N(),
+            elbow = s.GeomElbow.N(),
+            hand = s.GeomHand.N();
+        var up = System.Numerics.Vector3.UnitY;
+        float over = ArmPoseJudge.ElbowOver(shoulder, elbow, hand, up);
+        float hang = ArmPoseJudge.SwivelDegrees(
+            shoulder,
+            elbow,
+            hand,
+            System.Numerics.Vector3.UnitX,
+            up,
+            left
+        );
+        bool folded = FoldedBack(s);
+        ArmClause(
+            id,
+            name + ".elbow-hang",
+            over <= ArmPoseJudge.MaxElbowOver
+                && (folded || !(Mathf.Abs(hang) > ArmPoseJudge.MaxHangDegrees)),
+            F(
+                $"{over:+0.000;-0.000} m over the higher of hand and shoulder, {hang:0} deg round from straight under the arm{(folded ? " (not judged: the forearm runs back to the hand)" : "")}"
+            ),
+            F($"{ArmPoseJudge.MaxElbowOver:0.00} m and {ArmPoseJudge.MaxHangDegrees:0} deg"),
+            fails
+        );
+    }
+
     static void JudgeArmPose(
         string id,
         string name,
@@ -1197,13 +1242,15 @@ internal sealed partial class SelfTestRunner
             fails
         );
         // Where no swivel brings the wrist under the limit (behind-head on the scout), the floor plus its slack.
-        float wristLimit = ArmPoseJudge.WristLimit(
-            s.WristFloor,
-            // The larger margin is only on behind the back (BodyClearance.MarginBehind).
-            held || s.Margin > ArmSwivel.ClearMargin + 1e-3f
-                ? ArmPoseJudge.HeldWristFloorSlack
-                : ArmPoseJudge.WristFloorSlack
-        );
+        float slack = ArmPoseJudge.WristFloorSlack;
+        // The larger margin is only on behind the back (BodyClearance.MarginBehind).
+        if (s.Margin > ArmSwivel.ClearMargin + 1e-3f)
+            slack = ArmPoseJudge.HeldWristFloorSlack;
+        else if (FoldedBack(s))
+            slack = ArmPoseJudge.FoldedWristFloorSlack;
+        else if (held)
+            slack = ArmPoseJudge.HeldWristFloorSlack;
+        float wristLimit = ArmPoseJudge.WristLimit(s.WristFloor, slack);
         ArmClause(
             id,
             name + ".wrist-bend",
