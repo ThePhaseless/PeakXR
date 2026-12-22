@@ -23,6 +23,7 @@ internal static class OpenVRGrip
     {
         public uint Device;
         public string Model;
+        public string Name;
         public bool Valid;
         public Vector3 Position;
         public Quaternion Rotation;
@@ -60,11 +61,13 @@ internal static class OpenVRGrip
         return h.HasPalm;
     }
 
-    /// <summary>The render model's name as the last <see cref="TryGet"/> found it, or null.</summary>
-    public static string ModelName(bool isLeft) => isLeft ? left.Model : right.Model;
+    /// <summary>The render model's name and the input profile, as the last <see cref="TryGet"/> found them, or null.
+    /// SteamVR shows PEAK a Steam Frame controller under a Quest 2's model name, maker and type; only the input profile
+    /// still says <c>frame_controller</c> (SteamVR 2.19.7, #423).</summary>
+    public static string ModelName(bool isLeft) => isLeft ? left.Name : right.Name;
 
 #if PEAKXR_OPENVR
-    private static readonly System.Text.StringBuilder Name = new(256);
+    private static readonly System.Text.StringBuilder Text = new(256);
 
     // SteamVR's own order (vrclient: "no 'openxr_grip', 'grip', or 'handgrip' pose"); the Index models have no openxr_grip (#227).
     private static readonly string[] Components = { "openxr_grip", "grip", "handgrip" };
@@ -79,6 +82,7 @@ internal static class OpenVRGrip
             h.HasPalm = false;
             // So the next refresh looks the model up again instead of keeping Valid false for the session.
             h.Model = null;
+            h.Name = null;
             return;
         }
         uint device = OpenVRHands.Device(system, isLeft);
@@ -90,27 +94,37 @@ internal static class OpenVRGrip
             return;
         }
         var error = ETrackedPropertyError.TrackedProp_Success;
-        Name.Clear();
+        Text.Clear();
         system.GetStringTrackedDeviceProperty(
             device,
             ETrackedDeviceProperty.Prop_RenderModelName_String,
-            Name,
-            (uint)Name.Capacity,
+            Text,
+            (uint)Text.Capacity,
             ref error
         );
-        if (error != ETrackedPropertyError.TrackedProp_Success || Name.Length == 0)
+        if (error != ETrackedPropertyError.TrackedProp_Success || Text.Length == 0)
         {
             h.Valid = false;
             h.HasPalm = false;
             // So the next refresh looks the model up again instead of keeping Valid false for the session.
             h.Model = null;
+            h.Name = null;
             return;
         }
         // Same controller and model: the component does not move (once a second, this compares without allocating).
         if (device == h.Device && h.Model != null && SameName(h.Model))
             return;
         h.Device = device;
-        h.Model = Name.ToString();
+        h.Model = Text.ToString();
+        Text.Clear();
+        system.GetStringTrackedDeviceProperty(
+            device,
+            ETrackedDeviceProperty.Prop_InputProfilePath_String,
+            Text,
+            (uint)Text.Capacity,
+            ref error
+        );
+        h.Name = Text.Length > 0 ? $"{h.Model} ({Text})" : h.Model;
         h.Valid = false;
         h.HasPalm = false;
         string used = null;
@@ -152,10 +166,10 @@ internal static class OpenVRGrip
 
     private static bool SameName(string model)
     {
-        if (model.Length != Name.Length)
+        if (model.Length != Text.Length)
             return false;
         for (int i = 0; i < model.Length; i++)
-            if (model[i] != Name[i])
+            if (model[i] != Text[i])
                 return false;
         return true;
     }

@@ -59,8 +59,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The driver holds Steam Frame controllers, which have other buttons than the Index (#370).</summary>
     static bool FrameControllers =>
-        XRInputSampler.ControllerName(false)?.Contains("frame", StringComparison.OrdinalIgnoreCase)
-        == true;
+        ControllerProfiles.IsSteamFrame(
+            VRSession.Running == VRRuntime.OpenVR
+                ? OpenVRGrip.ModelName(false)
+                : XRInputSampler.ControllerName(false)
+        );
 
     /// <summary>A drive's steps after releasing everything an earlier drive held.</summary>
     static string[] Released(params string[] drive) =>
