@@ -1220,7 +1220,7 @@ internal sealed partial class SelfTestRunner
         yield return FeedApart(2.18f);
         var host = Host();
         Vector3 Mouth() => SocialHands.Spot(host, chest: false);
-        if (FeedOver || !FeedEyeAt(Mouth(), 1.65f, 1.97f))
+        if (FeedOver || !FeedEyeAt(Mouth(), 1.65f, 2.2f))
             yield break;
         var pose = new FeedAimPose
         {
@@ -1355,7 +1355,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return FeedApart(2.18f);
-            if (FeedOver || !FeedEyeAt(pose.Look(), 1.65f, 1.97f))
+            if (FeedOver || !FeedEyeAt(pose.Look(), 1.65f, 2.2f))
                 yield break;
             var beside =
                 Vector3.Cross(Vector3.up, Flat(host.Center - VRRig.Instance.Head.position)) * 1.3f;
@@ -2093,7 +2093,7 @@ internal sealed partial class SelfTestRunner
     {
         yield return HealReady(left, 1.99f);
         var host = Host();
-        if (FeedOver || !FeedEyeAt(SocialHands.Spot(host, chest: true), 1.6f, 1.97f))
+        if (FeedOver || !FeedEyeAt(SocialHands.Spot(host, chest: true), 1.6f, 2.2f))
             yield break;
         var item = HeldItem();
         var watch = new FeedWatch(host, item, left, chest: true);
