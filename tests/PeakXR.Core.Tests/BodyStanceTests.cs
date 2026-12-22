@@ -3922,7 +3922,7 @@ public class StanceWalkTests
     [Fact]
     public void ABodyCreepingPastTheBandFromItsRest_UnderAStillHead_IsWarnedThenWalked()
     {
-        // A body that creeps on after its rest, as the neon session's did (0.135 m rested, 0.165-0.19 m 1.5 s later):
+        // A body that creeps on after its rest, as a real session's did (0.135 m rested, 0.165-0.19 m 1.5 s later):
         // the view is still through the creep, so the hold runs from the frame the debt passes the band.
         var w = RestedShortOnABody(0.13f, out var body);
         var debt = new Vector2(0.13f, 0f);
