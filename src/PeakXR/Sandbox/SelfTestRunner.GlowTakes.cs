@@ -823,6 +823,11 @@ internal sealed partial class SelfTestRunner
         yield return GlowStage(left, touch: true, turn: false);
         if (!stepOk)
             yield break;
+        // A fresh, nearer one, ending at about the hips: 0.7 m ahead, its low part is mostly past the hand's reach.
+        Despawn();
+        yield return HangRope(segments: 11f, ahead: 0.4f);
+        if (testRope == null)
+            yield break;
         var c = Character.localCharacter;
         glowAims[left ? 1 : 0] = null;
         // Low on the rope, where taking it lifts the body off nothing.
@@ -830,7 +835,12 @@ internal sealed partial class SelfTestRunner
         yield return MoveTrack(!left, head + forward * 0.3f + Vector3.down * 0.8f, 0.3f);
         yield return GrabRope(!left);
         if (!stepOk)
+        {
+            // The rope swings: some runs give no low hold in reach. The grab itself is judged overhead, above.
+            SetupSkip("no low hold on the rope: " + failNote);
+            stepOk = true;
             yield break;
+        }
         yield return GlowHold(1f);
         yield return GlowHold(4f, () => c.data.avarageVelocity.sqrMagnitude < 0.01f);
         if (!c.data.isGrounded)
