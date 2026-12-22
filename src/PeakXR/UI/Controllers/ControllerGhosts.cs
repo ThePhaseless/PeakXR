@@ -181,6 +181,9 @@ internal sealed class ControllerGhosts : MonoBehaviour
         /// <summary>The <see cref="VRControl"/> whose hint lights it, or -1.</summary>
         public int Hint = -1;
         public bool Finger;
+
+        /// <summary>The part a finger dot lies on, or -1.</summary>
+        public int Part = -1;
         public MeshRenderer Renderer;
 
         // What it was last drawn from: a dot starts hidden, as nothing pressed, touched or hinted leaves it.
@@ -387,7 +390,10 @@ internal sealed class ControllerGhosts : MonoBehaviour
         private void MoveDot(Dot d, in ControllerLayout layout, in ControllerSample sample)
         {
             var input = GhostInput.Of(d.Control, layout, sample);
-            bool hinted = d.Hint >= 0 && markerOn[d.Hint];
+            // A finger dot asks the part under it instead, which MovePart has just coloured.
+            bool hinted = d.Finger
+                ? d.Part >= 0 && partLook[d.Part] != GhostLook.Rest
+                : d.Hint >= 0 && markerOn[d.Hint];
             if (!d.Finger)
             {
                 var look = GhostLooks.Of(input, hinted, d.Look);
@@ -402,7 +408,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
             d.Hinted = hinted;
             d.Input = input;
             float size = d.Finger
-                ? GhostLooks.FingerMeters(input)
+                ? GhostLooks.FingerMeters(input, hinted)
                 : GhostLooks.DotMeters(d.Control, input, hinted);
             var go = d.Renderer.gameObject;
             if (size > 0f)
@@ -645,6 +651,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
             {
                 Control = control,
                 Finger = true,
+                Part = p,
                 Renderer = Setup(go),
             };
         }

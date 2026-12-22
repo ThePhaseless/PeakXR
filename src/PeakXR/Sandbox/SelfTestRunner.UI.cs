@@ -1643,7 +1643,7 @@ internal sealed partial class SelfTestRunner
                     looks: [(c, GhostLook.Press)],
                     fingers: [c],
                     // The Index pad is pressed by force, which grows the dot by half.
-                    fingerMm: c == GhostControl.Pad && !pad.Wand ? 9f : 6f
+                    fingerGrow: c == GhostControl.Pad && !pad.Wand ? 1.5f : 1f
                 );
         }
     }
@@ -1871,7 +1871,7 @@ internal sealed partial class SelfTestRunner
                 fails,
                 looks: [(GhostControl.Trigger, GhostLook.Press)],
                 fingers: [GhostControl.Trigger],
-                fingerMm: 9f
+                fingerGrow: 1.5f
             );
             yield break;
         }
@@ -1881,7 +1881,7 @@ internal sealed partial class SelfTestRunner
             new ControllerSample { ThumbrestTouch = true, ThumbrestForce = 1f },
             fails,
             fingers: [GhostControl.Thumbrest],
-            fingerMm: 9f
+            fingerGrow: 1.5f
         );
         yield return LiveState(
             pad,
@@ -2013,13 +2013,13 @@ internal sealed partial class SelfTestRunner
         (GhostControl Control, GhostLook Look)[] looks = null,
         GhostControl[] fingers = null,
         VRControl? hint = null,
-        float fingerMm = 6f
+        float fingerGrow = 1f
     )
     {
         yield return LiveInput(pad, sample, hint);
         foreach (bool left in new[] { true, false })
         {
-            string bad = LiveFault(left, pad, sample, looks ?? [], fingers ?? [], hint, fingerMm);
+            string bad = LiveFault(left, pad, sample, looks ?? [], fingers ?? [], hint, fingerGrow);
             if (bad.Length > 0)
                 fails.Add($"{pad.Tag} {Side(left)}, {what}: {bad}");
         }
@@ -2033,7 +2033,7 @@ internal sealed partial class SelfTestRunner
         (GhostControl Control, GhostLook Look)[] looks,
         GhostControl[] fingers,
         VRControl? hint,
-        float fingerMm
+        float fingerGrow
     )
     {
         if (!LiveUp(pad, left))
@@ -2083,10 +2083,11 @@ internal sealed partial class SelfTestRunner
                 var place = model.FingerAt(c, GhostInput.Of(c, pad.Layout, sample), left).ToUnity();
                 float off = Vector3.Distance(fingerAt.localPosition, place) * 1000f;
                 float mm = fingerAt.localScale.x * 1000f;
+                float fingerMm = (isPart && want != GhostLook.Rest ? 6f : 9f) * fingerGrow;
                 if (off > 0.5f || Mathf.Abs(mm - fingerMm) > 0.1f)
                     bad.Add(
                         F(
-                            $"{c} finger dot {off:0.0} mm off its place, {mm:0.0} mm, not {fingerMm:0}"
+                            $"{c} finger dot {off:0.0} mm off its place, {mm:0.0} mm, not {fingerMm:0.0}"
                         )
                     );
                 if (fingerAt.parent != (isPart ? partAt : root))

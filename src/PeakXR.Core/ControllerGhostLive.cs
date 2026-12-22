@@ -172,7 +172,8 @@ public static class GhostLooks
 
     const float BodyAlpha = 0.32f;
     const float Dot = 0.015f;
-    const float FingerDot = 0.006f;
+    const float FingerDot = 0.009f;
+    const float FingerDotOnLit = 0.006f;
 
     /// <summary>A dot smaller than this is sensor noise.</summary>
     const float MinDot = 0.0005f;
@@ -234,6 +235,8 @@ public static class GhostLooks
 
     /// <summary>Size of the finger dot, 0 with no finger on the control. Force past the stop grows it by up to
     /// half.</summary>
-    public static float FingerMeters(in GhostInput i) =>
-        i.Touch ? FingerDot * (1f + 0.5f * i.Force) : 0f;
+    /// <param name="onLit">The part under it is coloured: a face button is 8.5 mm across, so the dot shrinks to leave
+    /// the colour a rim.</param>
+    public static float FingerMeters(in GhostInput i, bool onLit) =>
+        i.Touch ? (onLit ? FingerDotOnLit : FingerDot) * (1f + 0.5f * i.Force) : 0f;
 }

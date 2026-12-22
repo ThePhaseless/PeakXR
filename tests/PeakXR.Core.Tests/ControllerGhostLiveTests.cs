@@ -219,8 +219,8 @@ public class ControllerGhostLiveTests
                 GhostLooks.Of(i, hinted, GhostLook.Rest),
                 GhostLooks.Of(touched, hinted, GhostLook.Rest)
             );
-            Assert.Equal(0f, GhostLooks.FingerMeters(i with { Force = 1f }));
-            Assert.True(GhostLooks.FingerMeters(touched) > 0f);
+            Assert.Equal(0f, GhostLooks.FingerMeters(i with { Force = 1f }, false));
+            Assert.True(GhostLooks.FingerMeters(touched, false) > 0f);
         }
     }
 
@@ -272,13 +272,15 @@ public class ControllerGhostLiveTests
         Assert.Equal(0f, GhostLooks.DotMeters(GhostControl.Thumbrest, rest, true));
     }
 
-    [Fact]
-    public void FingerMeters_GrowsByHalfWithForce()
+    [Theory]
+    [InlineData(false, 0.009f)]
+    [InlineData(true, 0.006f)]
+    public void FingerMeters_ShrinksOnColourAndGrowsByHalfWithForce(bool onLit, float size)
     {
-        TestUtil.Near(0.006f, GhostLooks.FingerMeters(new GhostInput { Touch = true }), 1e-6f);
+        TestUtil.Near(size, GhostLooks.FingerMeters(new GhostInput { Touch = true }, onLit), 1e-6f);
         TestUtil.Near(
-            0.009f,
-            GhostLooks.FingerMeters(new GhostInput { Touch = true, Force = 1f }),
+            size * 1.5f,
+            GhostLooks.FingerMeters(new GhostInput { Touch = true, Force = 1f }, onLit),
             1e-6f
         );
     }

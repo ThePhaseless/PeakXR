@@ -741,8 +741,9 @@ internal sealed partial class SelfTestRunner
                 Fail("the touched Primary shows no finger dot at the title");
                 yield break;
             }
-            // In the press dot's box the 6 mm ball would fill about 4 %, near the proof's floor (WidgetPixels.MinShare).
-            yield return DotInEyes("finger dot", finger, 0.005f, "vr-137-finger-dot-eye");
+            // A box this much smaller than the press dot's keeps the ball well over the proof's floor
+            // (WidgetPixels.MinShare).
+            yield return DotInEyes("finger dot", finger, 0.0075f, "vr-137-finger-dot-eye");
             if (!stepOk)
                 yield break;
             yield return ShotAt(

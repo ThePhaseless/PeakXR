@@ -186,8 +186,8 @@ HintPress says that the hinted part is pressed, not that the hinted action is do
 A finger dot says that a finger rests on a control, and where:
 
 - It shows only while that control's own sensor reports a touch, whatever the control's colour. A touch never changes the colour.
-- It is a 6 mm navy ball with a white core of 0.7 of its size. White alone is 1.1:1 over snow and a white tint is lost over a pale hand. White on the navy rim is 8.3:1 or better on every backdrop checked, and the rim is 3.5:1 or better on the three lit colours.
-- Force past the stop (trigger, pad, thumbrest) grows it by up to half, to 9 mm.
+- It is a 9 mm navy ball, or 6 mm on a part that is lit, so a face button (8.5 mm at least) keeps a rim of its colour. It has a white core of 0.7 of its size. White alone is 1.1:1 over snow and a white tint is lost over a pale hand. White on the navy rim is 8.3:1 or better on every backdrop checked, and the rim is 3.5:1 or better on the three lit colours.
+- Force past the stop (trigger, pad, thumbrest) grows it by up to half.
 - It lies at the finger's true place on a pad, and on a trigger that senses curl and slide. Elsewhere it lies at the control's own spot. It hangs under the control's part and moves with it.
 - Only the control that owns a part gets a finger dot there (`ControllerGhostModel.Owns`). A Vive pad lit for A, B or a stick arrow, and an Index pad lit for Menu, show the thumb once, as the pad's own dot. A finger on the Index system button shows nothing.
 
