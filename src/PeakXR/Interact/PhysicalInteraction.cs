@@ -3985,7 +3985,7 @@ internal static class PhysicalInteraction
         {
             // The game ended the climb (top-out, jump, stamina, ragdoll): grips must close again to climb.
             bool mantled =
-                climbInput.y > 0.3f
+                climbInput.y > (FriendPulls(c) ? 0.1f : 0.3f)
                 && c.data.sinceClimbJump > 0.5f
                 && c.data.outOfStaminaFor <= 0f
                 && TryStartMantle(c, now);
@@ -4240,14 +4240,8 @@ internal static class PhysicalInteraction
             return false;
         into.Normalize();
         if (
-            !Physics.Raycast(
-                c.Center + Vector3.up + into * 0.5f,
-                Vector3.down,
-                out var hit,
-                2f,
-                HelperFunctions.terrainMapMask,
-                QueryTriggerInteraction.Ignore
-            ) || !ClimbRules.IsLedgeTop(Vector3.Angle(hit.normal, Vector3.up))
+            !LedgeAhead(c, into, 0.5f, out var hit)
+            && !(FriendPulls(c) && LedgeAhead(c, into, 1f, out hit))
         )
             return false;
         mantleDir = into;
@@ -4271,6 +4265,24 @@ internal static class PhysicalInteraction
         }
         return true;
     }
+
+    /// <summary>A friend's reach has the player now, or did within the game's own window for a grab after it
+    /// (CharacterClimbing.cs:377). They lift the body, so a gentler arm pull than a lone climber's tops out: the stick is
+    /// read on the one frame the wall ends and read 0.21 to 0.60 for the same pull (#451).</summary>
+    private static bool FriendPulls(Character c) => c.data.sinceGrabFriend < 0.5f;
+
+    /// <summary>Walkable ground <paramref name="ahead"/> m into the wall from the body. A climber's own pull leaves the
+    /// wall 0.4 m out; a friend's drags them toward a point ahead of the friend (CharacterGrabbing.Reach, :249), so they
+    /// leave it 0.7 m out, and 0.5 m ahead was still over the drop: no walk, and they fell (#451).</summary>
+    private static bool LedgeAhead(Character c, Vector3 into, float ahead, out RaycastHit hit) =>
+        Physics.Raycast(
+            c.Center + Vector3.up + into * ahead,
+            Vector3.down,
+            out hit,
+            2f,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        ) && ClimbRules.IsLedgeTop(Vector3.Angle(hit.normal, Vector3.up));
 
     /// <summary>
     /// One frame of the top-out walk: add the walk stick, or end the walk on a let-go grip, a new climb, the
