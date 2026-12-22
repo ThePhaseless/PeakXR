@@ -1,3 +1,7 @@
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+
 namespace PeakXR.Core.Tests;
 
 public class ReadableTextTests
@@ -141,5 +145,94 @@ public class ReadableTextTests
         // Back's caption: a 47 px box, 54 px for a line at 37.2 px.
         TestUtil.Near(3.5f, ReadableText.MarginCut(47f, 54f), 1e-4f);
         Assert.Equal(0f, ReadableText.MarginCut(60f, 54f));
+    }
+
+    // Em height of the reason label (30 px) and of a prompt (45 px), at the 0.045 degrees a pixel of AffordanceRuntime.
+    const float HintEm = 1.35f;
+    const float PromptEm = 2.025f;
+
+    [Fact]
+    public void LiftSmall_RaisesTheHintLineToTheFloor()
+    {
+        var text = DenyText.NothingHeld(true, "D-PAD UP");
+        var lifted = ReadableText.LiftSmall(text, HintEm);
+        Assert.Contains("<size=97%>", lifted, System.StringComparison.Ordinal);
+        Assert.DoesNotContain("72%", lifted, System.StringComparison.Ordinal);
+        // A prompt's small line clears the floor already (1.46 degrees).
+        Assert.Same(text, ReadableText.LiftSmall(text, PromptEm));
+    }
+
+    [Theory]
+    [InlineData("a<size=50%>b</size><size=72%>c</size>", "a<size=97%>b</size><size=97%>c</size>")]
+    [InlineData("<size=5%>a<size=120%>b<size=9%>c", "<size=97%>a<size=120%>b<size=97%>c")]
+    [InlineData("<size=97%>a", "<size=97%>a")]
+    [InlineData("no tag, 50%", "no tag, 50%")]
+    [InlineData("", "")]
+    [InlineData("<size=", "<size=")]
+    [InlineData("<size=72", "<size=72")]
+    [InlineData("<size=x%>a", "<size=x%>a")]
+    [InlineData("<size=72 a <size=50%>b", "<size=72 a <size=97%>b")]
+    public void LiftSmall_LiftsEveryPercentTagAndNothingElse(string text, string expected)
+    {
+        var lifted = ReadableText.LiftSmall(text, HintEm);
+        Assert.Equal(expected, lifted);
+        if (text == expected)
+            Assert.Same(text, lifted);
+    }
+
+    [Fact]
+    public void LiftSmall_LeavesNoReasonsLineUnderTheFloor()
+    {
+        foreach (var reason in System.Enum.GetValues<DenyReason>())
+        {
+            var lifted = ReadableText.LiftSmall(DenyText.Compose(reason, 1f), HintEm);
+            foreach (Match tag in Regex.Matches(lifted, "<size=([0-9]+)%>"))
+            {
+                float percent = int.Parse(
+                    tag.Groups[1].Value,
+                    System.Globalization.CultureInfo.InvariantCulture
+                );
+                Assert.True(
+                    percent * 0.01f * HintEm >= ReadableText.MinDegrees,
+                    $"{reason}: {lifted}"
+                );
+            }
+        }
+    }
+
+    [Fact]
+    public void SizeTags_AreOnlyInTextThatKeepsTheFloor()
+    {
+        var dir = new DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "PeakXR.sln")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        var src = Path.Combine(dir.FullName, "src");
+        string[] expected =
+        [
+            // Drawn by the affordance label, which lifts them.
+            "PeakXR.Core/Affordance.cs",
+            "PeakXR/Rig/RigDriver.cs",
+            "PeakXR/XRInput/GameInputIsolation.cs",
+            // LiftSmall itself.
+            "PeakXR.Core/ReadableText.cs",
+            // Signs of a fixed size in metres, and an eye chart that is small on purpose.
+            "PeakXR/Sandbox/ItemRoom.cs",
+        ];
+        var found = Directory
+            .GetFiles(src, "*.cs", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(src, f).Replace('\\', '/'))
+            .Where(f => !f.Split('/').Any(part => part is "obj" or "bin"))
+            .Where(f =>
+                File.ReadAllText(Path.Combine(src, f))
+                    .Contains("<size=", System.StringComparison.Ordinal)
+            )
+            .ToArray();
+        var added = found.Except(expected).ToArray();
+        var gone = expected.Except(found).ToArray();
+        Assert.True(
+            added.Length == 0 && gone.Length == 0,
+            $"size tags in new files: {string.Join(", ", added)} (draw the text through the affordance label or ReadableText.LiftSmall, then list the file here with its reason); none left in: {string.Join(", ", gone)}"
+        );
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace PeakXR.Core;
 
@@ -48,6 +49,34 @@ public static class ReadableText
     /// <paramref name="degrees"/>.</summary>
     public static int Pixels(float degrees, float degreesPerPixel) =>
         (int)MathF.Ceiling(degrees / MathF.Max(degreesPerPixel, 1e-4f) - 1e-4f);
+
+    /// <summary>Rich text whose percent size tags (<c>&lt;size=72%&gt;</c>) are raised until their text meets
+    /// <see cref="MinDegrees"/> in a label whose full size spans <paramref name="emDegrees"/>. The same instance when
+    /// nothing is too small; only whole percents are read.</summary>
+    public static string LiftSmall(string text, float emDegrees)
+    {
+        const string tag = "<size=";
+        int least = Pixels(MinDegrees, emDegrees * 0.01f);
+        int at = 0;
+        while ((at = text.IndexOf(tag, at, StringComparison.Ordinal)) >= 0)
+        {
+            at += tag.Length;
+            int end = text.IndexOf("%>", at, StringComparison.Ordinal);
+            if (end < 0)
+                break;
+            if (
+                int.TryParse(
+                    text.AsSpan(at, end - at),
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out int percent
+                )
+                && percent < least
+            )
+                text = text[..at] + least.ToString(CultureInfo.InvariantCulture) + text[end..];
+        }
+        return text;
+    }
 
     /// <summary>Angle in degrees that <paramref name="height"/> metres spans at <paramref name="distance"/>;
     /// 180 when the eye is on it.</summary>

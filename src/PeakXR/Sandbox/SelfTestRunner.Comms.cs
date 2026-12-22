@@ -8,6 +8,7 @@ using PeakXR.Framework;
 using PeakXR.Interact.Ping;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Controllers;
+using PeakXR.UI.Spatial;
 using PeakXR.UI.Wheels;
 using PeakXR.Voice;
 using PeakXR.VR;
@@ -301,7 +302,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.462 (#130): a tap on the drop button with nothing in hand. The game ignores it (CharacterItems.cs:259), and
     /// it is the same button as the other hand's ping, so it gets NothingHeld at that hand, and no ping goes out. An
-    /// item with <c>UIData.canDrop</c> off gets CantDrop and stays in the hand.
+    /// item with <c>UIData.canDrop</c> off gets CantDrop and stays in the hand. No line of the label is under
+    /// <see cref="ReadableText.MinDegrees"/> (#459).
     /// </summary>
     IEnumerator EmptyDropCueStep()
     {
@@ -356,7 +358,13 @@ internal sealed partial class SelfTestRunner
                 XRInputSampler.ControllerUsages(pingLeft).Length > 0
                     ? ControllerGhosts.PrintedGlyph(pingControl, pingLeft)
                     : null;
-            string want = glyph != null ? DenyText.NothingHeld(pingLeft, glyph) : null;
+            string want =
+                glyph != null
+                    ? ReadableText.LiftSmall(
+                        DenyText.NothingHeld(pingLeft, glyph),
+                        AffordanceRuntime.HintDegrees
+                    )
+                    : null;
             string frameName = pingLeft ? "Ping: left D-PAD UP" : "Ping: right B/X/Y";
             if (want != null)
                 yield return WaitFor(
@@ -381,7 +389,29 @@ internal sealed partial class SelfTestRunner
             )
                 Fail($"NothingHeld label on a Steam Frame does not read '{frameName}': '{want}'");
             else
-                labelNote = $"; label '{want.Replace('\n', ' ')}' on {device ?? "no device"}";
+            {
+                // The label's mesh follows its text at the next render.
+                yield return null;
+                var label = AffordanceRuntime.Label;
+                GlyphEms(label, out float least, out float most);
+                float small = ReadableText.Degrees(
+                    least * Mathf.Abs(label.transform.lossyScale.y),
+                    Vector3.Distance(VRRig.Instance.Head.position, label.transform.position)
+                );
+                float floor = ReadableText.MinDegrees * SpatialRuntime.TextScale;
+                labelNote = F(
+                    $"; label '{want.Replace('\n', ' ')}' on {device ?? "no device"}, smallest text {small:0.00} deg"
+                );
+                if (!(most > 0f))
+                    Fail("the NothingHeld label draws no glyph");
+                else if (!(small >= floor - 0.05f))
+                    Fail(
+                        F(
+                            $"the NothingHeld label's smallest text is {small:0.00} deg, under {floor:0.00} deg"
+                        )
+                    );
+                yield return ShotAt("vr-462-label", label.transform.position);
+            }
         }
         EndGlance();
         if (stepOk && PingInput.LastPinged(pinger) != before)

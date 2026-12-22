@@ -30,8 +30,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     /// <summary>The label of a mark whose text is the message (rig.camera's start height prompt): the game's interact
     /// prompt size, <see cref="ReadableText.PromptDegrees"/> at the floor <see cref="SpatialRuntime.MinDegreesPerPixel"/>,
-    /// so its small line (72 %) still clears <see cref="ReadableText.MinDegrees"/>. <see cref="LabelPixels"/> is a
-    /// short hint's 1.35 degrees, which the prompt font's lowercase turns into specks at a glance (#456).</summary>
+    /// so its small line (72 %) clears <see cref="ReadableText.MinDegrees"/> as written. <see cref="LabelPixels"/> is a
+    /// short hint's 1.35 degrees, which the prompt font's lowercase turns into specks at a glance (#456); its small line
+    /// is lifted to the floor (<see cref="ReadableText.LiftSmall"/>, #459).</summary>
     private static readonly float PromptPixels = ReadableText.Pixels(
         ReadableText.PromptDegrees,
         SpatialRuntime.MinDegreesPerPixel
@@ -1433,7 +1434,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         label.fontSize = prompt ? PromptPixels : LabelPixels;
         if (fontClone != null)
             label.fontSharedMaterial = prompt && promptClone != null ? promptClone : fontClone;
-        label.text = text ?? DenyText.Compose(reason, dm * 0.1f);
+        label.text = ReadableText.LiftSmall(
+            text ?? DenyText.Compose(reason, dm * 0.1f),
+            label.fontSize * SpatialRuntime.MinDegreesPerPixel
+        );
     }
 
     private void HideAll()

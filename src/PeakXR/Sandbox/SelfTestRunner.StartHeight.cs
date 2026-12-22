@@ -37,17 +37,13 @@ internal sealed partial class SelfTestRunner
 
     static bool StartSaid(string prefix) => Starts(RigDriver.StartHeightSaid, prefix);
 
-    /// <summary>vr.456's prompt text as the eye sees it (#456): every drawn glyph's em at least
-    /// <see cref="ReadableText.MinDegrees"/> and the largest at least <see cref="ReadableText.PromptDegrees"/>, both
-    /// times <c>UI.TextScale</c> (less 0.1 for the eye moving between the pose and the read), its lowest glyph
-    /// above the ring under it, clear of the ring's edge, and opaque on the full dark halo (an underlay at least
-    /// 0.4 wide, else an outline) that backs it over sand and sky. Null when it reads; <paramref name="seen"/> says
-    /// what was measured either way.</summary>
-    static string PromptTextBad(TMP_Text label, Vector3 eye, Vector3 ring, out string seen)
+    /// <summary>The smallest and largest em (points) among the glyphs <paramref name="label"/> draws, size tags
+    /// included; infinity and 0 when it draws none.</summary>
+    static void GlyphEms(TMP_Text label, out float least, out float most)
     {
         var info = label.textInfo;
-        float least = float.PositiveInfinity,
-            most = 0f;
+        least = float.PositiveInfinity;
+        most = 0f;
         for (int i = 0; i < info.characterCount; i++)
         {
             var ch = info.characterInfo[i];
@@ -56,6 +52,17 @@ internal sealed partial class SelfTestRunner
             least = Mathf.Min(least, ch.pointSize);
             most = Mathf.Max(most, ch.pointSize);
         }
+    }
+
+    /// <summary>vr.456's prompt text as the eye sees it (#456): every drawn glyph's em at least
+    /// <see cref="ReadableText.MinDegrees"/> and the largest at least <see cref="ReadableText.PromptDegrees"/>, both
+    /// times <c>UI.TextScale</c> (less 0.1 for the eye moving between the pose and the read), its lowest glyph
+    /// above the ring under it, clear of the ring's edge, and opaque on the full dark halo (an underlay at least
+    /// 0.4 wide, else an outline) that backs it over sand and sky. Null when it reads; <paramref name="seen"/> says
+    /// what was measured either way.</summary>
+    static string PromptTextBad(TMP_Text label, Vector3 eye, Vector3 ring, out string seen)
+    {
+        GlyphEms(label, out float least, out float most);
         float perPoint = Mathf.Abs(label.transform.lossyScale.y);
         float distance = Vector3.Distance(eye, label.transform.position);
         float small = ReadableText.Degrees(least * perPoint, distance);
