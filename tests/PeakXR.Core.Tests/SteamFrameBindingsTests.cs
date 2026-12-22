@@ -118,6 +118,7 @@ public class SteamFrameBindingsTests
                 "PrimaryButton",
                 "SecondaryButton",
                 "MenuButton",
+                "MenuTouch",
                 "Device",
                 "Pointer",
                 "Palm",
@@ -129,6 +130,8 @@ public class SteamFrameBindingsTests
         Assert.Equal(["/input/dpad_down/click"], On("PrimaryButton", "L"));
         Assert.Equal(["/input/menu/click"], On("MenuButton", "R"));
         Assert.Equal(["/input/view/click"], On("MenuButton", "L"));
+        Assert.Equal(["/input/menu/touch"], On("MenuTouch", "R"));
+        Assert.Equal(["/input/view/touch"], On("MenuTouch", "L"));
         Assert.Equal(
             ["/input/b/click", "/input/x/click", "/input/y/click"],
             On("SecondaryButton", "R")

@@ -185,6 +185,21 @@ public class OpenVRActionsTests
         }
     }
 
+    // #466: what only the live controller model shows.
+    [Theory]
+    [InlineData("knuckles", OpenVRAction.GripForce, true, true)]
+    [InlineData("oculus_touch", OpenVRAction.MenuTouch, true, false)]
+    public void Bound_FeedsTheLiveModelsInputs(
+        string type,
+        OpenVRAction action,
+        bool left,
+        bool right
+    )
+    {
+        Assert.Equal(left, OpenVRActions.Bound(type, true).Contains(action));
+        Assert.Equal(right, OpenVRActions.Bound(type, false).Contains(action));
+    }
+
     [Fact]
     public void Usages_NameTheBoundActions()
     {
@@ -202,6 +217,8 @@ public class OpenVRActionsTests
         OpenVRActions.Apply(ref s, OpenVRAction.Stick, 0.3f, -0.7f);
         OpenVRActions.Apply(ref s, OpenVRAction.Pad, -0.2f, 0.5f);
         OpenVRActions.Apply(ref s, OpenVRAction.PadForce, 0.9f, 0f);
+        OpenVRActions.Apply(ref s, OpenVRAction.GripForce, 0.6f, 0f);
+        OpenVRActions.Apply(ref s, OpenVRAction.MenuTouch, 1f, 0f);
         OpenVRActions.Apply(ref s, OpenVRAction.Primary, 1f, 0f);
         OpenVRActions.Apply(ref s, OpenVRAction.StickClick, 1f, 0f);
         OpenVRActions.Apply(ref s, OpenVRAction.Secondary, 0f, 0f);
@@ -210,6 +227,9 @@ public class OpenVRActionsTests
         Assert.Equal(new Vector2(0.3f, -0.7f), s.Stick);
         Assert.Equal(new Vector2(-0.2f, 0.5f), s.Pad);
         Assert.Equal(0.9f, s.PadForce);
+        Assert.Equal(0.6f, s.GripForce);
+        Assert.True(s.MenuTouch);
+        Assert.False(s.Menu);
         Assert.True(s.Primary);
         Assert.True(s.StickClick);
         Assert.False(s.Secondary);

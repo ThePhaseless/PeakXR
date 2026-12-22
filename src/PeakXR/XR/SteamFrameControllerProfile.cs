@@ -103,6 +103,13 @@ sealed class SteamFrameControllerProfile : OpenXRInteractionFeature
                         Bind("/input/menu/click", R)
                     ),
                     Action(
+                        "menuTouched",
+                        ActionType.Binary,
+                        "MenuTouch",
+                        Bind("/input/view/touch", L),
+                        Bind("/input/menu/touch", R)
+                    ),
+                    Action(
                         "primaryButton",
                         ActionType.Binary,
                         "PrimaryButton",

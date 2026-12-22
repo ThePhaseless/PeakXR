@@ -2657,7 +2657,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.92: a checkpoint flag planted by the hand-aimed use (CheckpointConstructable, CheckpointFlag.Initialize
     /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:643, the call a death makes at :599) is
-    /// taken, and the step notes the chase view the warp shows. The warp is the game's to tell: no notice follows it
+    /// taken, and the warp keeps the own eyes; with Camera.DetachOnRagdoll on the step notes the chase view instead. The
+    /// warp is the game's to tell: no notice follows it
     /// (cue audit R53a). The death itself is not staged: DeathSteps owns that.
     /// </summary>
     IEnumerator CheckpointStep()
@@ -2725,8 +2726,8 @@ internal sealed partial class SelfTestRunner
             },
             1f
         );
-        // TryCheckpoint drops ragdoll control to 0 (Character.cs:661), so Camera.DetachOnRagdoll shows the chase
-        // view for a while: wait for first person so the end eye shot shows the head view (#180).
+        // TryCheckpoint drops ragdoll control to 0 (Character.cs:661), so with Camera.DetachOnRagdoll on the chase view
+        // shows for a while: wait for first person so the end eye shot shows the head view (#180).
         chased |= !FirstPerson();
         yield return WaitFor(FirstPerson, 5f - (Now - checkpointAt));
         string viewNote =
@@ -2740,6 +2741,8 @@ internal sealed partial class SelfTestRunner
             F(
                 $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:599) is not staged"
             ) + viewNote;
+        if (chased && !Rig.CameraFeature.DetachOnRagdoll.Value)
+            Fail("the view left the own eyes after TryCheckpoint" + viewNote);
     }
 
     // ---------------------------------------------------------------- end of run

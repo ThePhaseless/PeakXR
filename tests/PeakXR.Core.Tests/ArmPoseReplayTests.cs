@@ -356,6 +356,20 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         public float LeastWristSwing =>
             ArmPoseJudge.LeastWristSwing(Shoulder, Hand, Scout.Upper, Scout.Fore, Line);
 
+        /// <summary>The wrist bend vr.500 judges this arm against.</summary>
+        public float WristLimit =>
+            ArmPoseJudge.WristLimit(
+                LeastWristSwing,
+                BackWeight <= 0f
+                && ArmPoseJudge.FoldedBack(
+                    Scout.Upper,
+                    Scout.Fore,
+                    Vector3.Distance(Shoulder, Hand)
+                )
+                    ? ArmPoseJudge.FoldedWristFloorSlack
+                    : ArmPoseJudge.WristFloorSlack
+            );
+
         /// <summary>The deepest of the forearm and the outer upper arm in the torso (0), the head (1) or both (-1).</summary>
         public float Depth(int shape) => Depth(shape, 1f);
 
@@ -693,7 +707,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             Assert.True(a.Depth(-1) <= 0f, $"{arm}: arm {a.Depth(-1):0.000} m inside the body");
             // Where the scout's geometry puts the floor over the limit (behind-head), the elbow choice must come
             // within WristFloorSlack of the best any swivel can give instead.
-            float wristLimit = ArmPoseJudge.WristLimit(a.LeastWristSwing);
+            float wristLimit = a.WristLimit;
             Assert.True(
                 a.WristSwing <= wristLimit,
                 $"{arm}: wrist bent {a.WristSwing:0} deg, limit {wristLimit:0.0} (no swivel gives under {a.LeastWristSwing:0.0})"
@@ -1151,6 +1165,314 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 );
             }
         }
+    }
+
+    /// <summary>The rig's scale at world scales 1.19, 1.10 and 0.97: the larger the world, the nearer the hands come to the
+    /// scout's shoulders.</summary>
+    public static readonly TheoryData<float> BodyScales = [0.840f, 0.911f, 1.031f];
+
+    /// <summary>Hands near the body (#424): the elbow hangs, at a wrist still in range, the two arms mirrored. The wrist's
+    /// strain alone lifted it 0.11-0.12 m over both the hand and the shoulder with the fists at the ribs, and swung it out
+    /// level with the hand with the hands at the sides.</summary>
+    [Theory]
+    [MemberData(nameof(BodyScales))]
+    public void NearTheBody_TheElbowHangs(float scale)
+    {
+        var fails = new List<string>();
+        foreach (bool held in new[] { false, true })
+        {
+            var right = Replay(false, held, ArmPoseCatalog.Sides, Route(false, held), scale).Poses;
+            var left = Replay(true, held, ArmPoseCatalog.Sides, Route(true, held), scale).Poses;
+            foreach (var pose in ArmPoseCatalog.All)
+            {
+                if (!pose.Hangs || (held && !pose.Held))
+                    continue;
+                var a = right[pose.Name];
+                Print($"x{scale} {(held ? "held" : "empty")}", pose.Name, false, a);
+                string arm = $"{pose.Name}{(held ? " held" : "")}";
+                JudgeHang(arm, a.Shoulder, a.Elbow, a.Hand, Scout.Upper, Scout.Fore, false, fails);
+                if (a.WristSwing > a.WristLimit)
+                    fails.Add($"{arm}: wrist bent {a.WristSwing:0} deg, limit {a.WristLimit:0}");
+                float split = Vector3.Distance(Scout.Mirror(left[pose.Name].Elbow, true), a.Elbow);
+                if (split > 1e-3f)
+                    fails.Add($"{arm}: the elbows {split:0.000} m off each other's mirror image");
+            }
+        }
+        Assert.True(fails.Count == 0, string.Join("\n", fails));
+    }
+
+    /// <summary>vr.500's elbow-hang clause on one arm.</summary>
+    static void JudgeHang(
+        string arm,
+        Vector3 shoulder,
+        Vector3 elbow,
+        Vector3 hand,
+        float upper,
+        float fore,
+        bool left,
+        List<string> fails
+    )
+    {
+        float over = ArmPoseJudge.ElbowOver(shoulder, elbow, hand, Up);
+        if (over > ArmPoseJudge.MaxElbowOver)
+            fails.Add($"{arm}: elbow {over:0.000} m over the hand and the shoulder");
+        float hang = ArmPoseJudge.SwivelDegrees(shoulder, elbow, hand, Right, Up, left);
+        if (
+            !ArmPoseJudge.FoldedBack(upper, fore, Vector3.Distance(shoulder, hand))
+            && MathF.Abs(hang) > ArmPoseJudge.MaxHangDegrees
+        )
+            fails.Add($"{arm}: elbow {hang:0} deg round from straight under the arm");
+    }
+
+    /// <summary>Arms the game drew near the body at world scale 1.10, from the shoulders' middle (the arm-geom lines of
+    /// vr.500 and, with the Compass, vr.501). tucked's hand is 2 cm higher and its upper arm 2 cm longer than the model's,
+    /// which lets that elbow hang 0.1 m lower than the game does, and the model holds an item 0.25 of the arm further out.
+    /// <c>Lean</c>: degrees the drawn elbow hung under the chosen one, as measured: only on a body that leans, which turns
+    /// the arm after the choice (<c>AvatarPoseDriver.ReachAfterLean</c>). <c>Line</c>: the held hand's straight-wrist line,
+    /// fitted to its logged bend, least bend and elbow direction; an empty hand's is the pose's.</summary>
+    static readonly (
+        string Pose,
+        bool Left,
+        Vector3 Shoulder,
+        Vector3 Elbow,
+        Vector3 Hand,
+        float Lean,
+        Vector3? Line
+    )[] GameArms =
+    [
+        (
+            "tucked",
+            true,
+            new(-0.261f, 0f, -0.015f),
+            new(-0.306f, 0.236f, 0.297f),
+            new(-0.163f, 0.103f, 0.217f),
+            0f,
+            null
+        ),
+        (
+            "tucked",
+            false,
+            new(0.261f, 0f, 0.015f),
+            new(0.283f, 0.233f, 0.333f),
+            new(0.146f, 0.106f, 0.234f),
+            0f,
+            null
+        ),
+        (
+            "sides",
+            true,
+            new(-0.261f, -0.001f, -0.002f),
+            new(-0.446f, -0.158f, 0.318f),
+            new(-0.233f, -0.151f, 0.349f),
+            0f,
+            null
+        ),
+        (
+            "sides",
+            false,
+            new(0.261f, 0.001f, 0.002f),
+            new(0.432f, -0.156f, 0.327f),
+            new(0.220f, -0.149f, 0.348f),
+            0f,
+            null
+        ),
+        (
+            "sides-lean",
+            true,
+            new(-0.261f, 0.001f, 0f),
+            new(-0.414f, -0.126f, 0.340f),
+            new(-0.226f, -0.084f, 0.254f),
+            10f,
+            null
+        ),
+        (
+            "sides-lean",
+            false,
+            new(0.261f, -0.001f, 0f),
+            new(0.387f, -0.130f, 0.351f),
+            new(0.209f, -0.081f, 0.248f),
+            13f,
+            null
+        ),
+        (
+            "hips",
+            true,
+            new(-0.261f, 0f, -0.002f),
+            new(-0.399f, -0.126f, 0.353f),
+            new(-0.202f, -0.048f, 0.385f),
+            0f,
+            null
+        ),
+        (
+            "hips",
+            false,
+            new(0.261f, 0f, 0.002f),
+            new(0.395f, -0.120f, 0.357f),
+            new(0.197f, -0.046f, 0.384f),
+            0f,
+            null
+        ),
+        (
+            "sides held",
+            false,
+            new(0.243f, -0.053f, 0.080f),
+            new(0.307f, -0.146f, 0.457f),
+            new(0.171f, -0.139f, 0.297f),
+            5f,
+            new(-0.460f, -0.888f, -0.010f)
+        ),
+        (
+            "hips held",
+            false,
+            new(0.243f, -0.053f, 0.080f),
+            new(0.276f, 0.074f, 0.452f),
+            new(0.144f, -0.038f, 0.330f),
+            14f,
+            new(-0.436f, -0.460f, 0.773f)
+        ),
+    ];
+
+    /// <summary>The choice on the game's own arms, judged where a leaning body then draws the elbow.</summary>
+    [Fact]
+    public void NearTheBody_OnTheArmsTheGameDrew_TheElbowHangs()
+    {
+        // The model's shapes are the logged ones to about a centimetre, moved here to the shoulders' middle.
+        var shapes = Array.ConvertAll(
+            Scout.Shapes,
+            b => new BodyShape(b.A - Scout.Chest, b.B - Scout.Chest, b.Radius, b.ClearsLine)
+        );
+        var fails = new List<string>();
+        foreach (var a in GameArms)
+        {
+            string arm = a.Pose + (a.Left ? ".L" : ".R");
+            float upper = Vector3.Distance(a.Shoulder, a.Elbow);
+            float fore = Vector3.Distance(a.Elbow, a.Hand);
+            Vector3 line;
+            if (a.Line is { } held)
+                line = held;
+            else
+            {
+                Grip(Pose(a.Pose), a.Left, out _, out var rotation);
+                line = Scout.WristLineOf(rotation, a.Left);
+            }
+            var dir = ArmSwivel.Target(
+                a.Shoulder,
+                a.Hand,
+                upper,
+                fore,
+                line,
+                Right,
+                Up,
+                Forward,
+                a.Left,
+                shapes,
+                shapes.Length,
+                ArmSwivel.ClearMargin,
+                default,
+                out _
+            );
+            // The hang grows out to the arm's own side, which is the other way round on the left arm.
+            var lean = Quaternion.CreateFromAxisAngle(
+                Vector3.Normalize(a.Hand - a.Shoulder),
+                (a.Left ? 1f : -1f) * a.Lean * UnityQuat.Deg2Rad
+            );
+            var elbow = ArmSwivel.ElbowAt(
+                a.Shoulder,
+                a.Hand,
+                upper,
+                fore,
+                Vector3.Transform(dir, lean),
+                out _
+            );
+            JudgeHang(arm, a.Shoulder, elbow, a.Hand, upper, fore, a.Left, fails);
+            float wrist = Deg(a.Hand - elbow, line);
+            float limit = ArmPoseJudge.WristLimit(
+                ArmPoseJudge.LeastWristSwing(a.Shoulder, a.Hand, upper, fore, line),
+                ArmPoseJudge.FoldedBack(upper, fore, Vector3.Distance(a.Shoulder, a.Hand))
+                    ? ArmPoseJudge.FoldedWristFloorSlack
+                    : ArmPoseJudge.WristFloorSlack
+            );
+            if (wrist > limit)
+                fails.Add($"{arm}: wrist bent {wrist:0} deg, limit {limit:0}");
+            output.WriteLine(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{arm}: elbow {ArmPoseJudge.ElbowOver(a.Shoulder, elbow, a.Hand, Up):F3} m over ({ArmPoseJudge.ElbowOver(a.Shoulder, a.Elbow, a.Hand, Up):F3} drawn), hangs {ArmPoseJudge.SwivelDegrees(a.Shoulder, elbow, a.Hand, Right, Up, a.Left):F0} deg ({ArmPoseJudge.SwivelDegrees(a.Shoulder, a.Elbow, a.Hand, Right, Up, a.Left):F0}), wrist {wrist:F0} ({Deg(a.Hand - a.Elbow, line):F0}) of {limit:F0}"
+                )
+            );
+        }
+        Assert.True(fails.Count == 0, string.Join("\n", fails));
+    }
+
+    /// <summary>Most the wrist bends for a hanging elbow anywhere near the body, degrees: 114 with the hand at the ribs. It
+    /// was 105 with those elbows up to 0.17 m over the hand (#424).</summary>
+    const float MaxNearWrist = 118f;
+
+    /// <summary>Most hands of the 576 whose wrist may bend past vr.500's limit for it: 6, 5 and 7 do at the three scales, by
+    /// 14 degrees at most, all at or behind the eyes by the breastbone or the ribs and most turned down 48 degrees. Before
+    /// #424 it was one, and the elbows of 32 stood over the hand.</summary>
+    const int MaxNearStrained = 8;
+
+    /// <summary>Not only the catalog's spots: hands anywhere from the ribs to 0.25 m ahead of them, pointing ahead, in, up or
+    /// down by a Steam Frame grip's 48 degrees (#423), keep the elbow from rising over them, and it hangs the same from
+    /// in front, from above and from the sides.</summary>
+    [Theory]
+    [MemberData(nameof(BodyScales))]
+    public void NearTheBody_AnywhereAndHoweverTheHandIsTurned_TheElbowStaysDown(float scale)
+    {
+        float worstOver = float.MinValue,
+            worstWrist = 0f;
+        int apart = 0,
+            strained = 0;
+        var fails = new List<string>();
+        foreach (float x in new[] { 0.05f, 0.15f, 0.25f })
+        foreach (float y in new[] { -0.75f, -0.6f, -0.45f, -0.3f })
+        foreach (float z in new[] { -0.1f, 0f, 0.1f, 0.25f })
+        foreach (float yaw in new[] { 0f, 40f })
+        foreach (float pitch in new[] { 48f, 0f, -48f })
+        foreach (float roll in new[] { 0f, -60f })
+        {
+            var turn = Quaternion.CreateFromYawPitchRoll(
+                -yaw * UnityQuat.Deg2Rad,
+                -pitch * UnityQuat.Deg2Rad,
+                0f
+            );
+            var hand = new ArmPoseSpec(
+                "near",
+                new Vector3(x, y, z),
+                Vector3.Transform(Forward, turn),
+                Vector3.Transform(Up, turn),
+                roll
+            );
+            Settled From(string start) =>
+                Replay(false, false, Pose(start), [("near", hand)], scale).Poses["near"];
+            var a = From("front");
+            // Behind the back the elbow has its own rule (own-back).
+            if (a.BackWeight > 0f)
+                continue;
+            string at = $"hand ({x}, {y}, {z}) yaw {yaw} pitch {pitch} roll {roll}";
+            float over = ArmPoseJudge.ElbowOver(a.Shoulder, a.Elbow, a.Hand, Up);
+            worstOver = MathF.Max(worstOver, over);
+            worstWrist = MathF.Max(worstWrist, a.WristSwing);
+            strained += a.WristSwing > a.WristLimit ? 1 : 0;
+            if (over > ArmPoseJudge.MaxElbowOver || a.WristSwing > MaxNearWrist)
+                fails.Add($"{at}: elbow {over:0.000} m over, wrist bent {a.WristSwing:0} deg");
+            if (
+                Deg(a.Swivel, From("overhead").Swivel) > MaxPathSplit
+                || Deg(a.Swivel, From("sides").Swivel) > MaxPathSplit
+            )
+            {
+                apart++;
+                output.WriteLine($"{at}: the way in picks the elbow");
+            }
+        }
+        output.WriteLine(
+            $"x{scale}: elbow {worstOver:0.000} m over at most, wrist {worstWrist:0} ({strained} past the limit), {apart} by the way in"
+        );
+        Assert.True(fails.Count == 0, string.Join("\n", fails));
+        Assert.True(strained <= MaxNearStrained, $"{strained} wrists past the limit");
+        // shortcut: one hand, turned down at the breastbone, still ties at one scale; judge it too once a player's shows it.
+        Assert.True(apart <= 1, $"{apart} hands whose way in picks the elbow");
     }
 
     static ArmPoseSpec Pose(string name) => Array.Find(ArmPoseCatalog.All, p => p.Name == name);

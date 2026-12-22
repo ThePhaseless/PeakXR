@@ -60,6 +60,29 @@ public class WristHudTests
         Assert.Equal(0.4f, WristHud.ScaledWidth(0.4f, 2f));
         Assert.Equal(0.16f, WristHud.ScaledWidth(0.16f, 0.5f));
     }
+
+    [Theory]
+    [InlineData(1f, false, 44.5f)]
+    [InlineData(1.5f, false, 44.5f)]
+    [InlineData(1f, true, 122f)]
+    [InlineData(1.5f, true, 122f)]
+    public void DyingBar_StartsAtTheFramesLeftEdge_ClearOfTheIconsAndTheMushrooms(
+        float scale,
+        bool dead,
+        float below
+    )
+    {
+        var frame = new System.Numerics.Vector2(63f, 156f);
+        // Px over the frame's top that the affliction icons and the numb mushrooms reach.
+        foreach (
+            var (above, top) in new[] { (WristHud.IconsAbove, 32f), (WristHud.MushroomsAbove, 59f) }
+        )
+        {
+            var centre = WristHud.DyingBarCentre(frame, above, scale, dead);
+            Assert.Equal(frame.X, centre.X - 245f * scale, 3);
+            Assert.Equal(frame.Y + top + 8f, centre.Y - below * scale, 3);
+        }
+    }
 }
 
 public class WristHudPlacementTests

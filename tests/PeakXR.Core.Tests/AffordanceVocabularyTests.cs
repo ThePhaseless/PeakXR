@@ -223,63 +223,6 @@ public class AffordanceVocabularyTests
         }
     }
 
-    [Fact]
-    public void PassportClosed_NamesTheOpeningTriggerAndItsSide()
-    {
-        Assert.Equal(
-            "Passport is closed\n<size=72%><color=#d8f4ee>Open: left TRIGGER</color></size>",
-            DenyText.PassportClosed(true, "TRIGGER")
-        );
-        Assert.Contains(
-            "Open: right TRIGGER",
-            DenyText.PassportClosed(false, "TRIGGER"),
-            StringComparison.Ordinal
-        );
-        foreach (string device in ButtonSpotTests.Devices)
-        foreach (bool left in new[] { true, false })
-        {
-            var hint = "Open: right " + ControllerLabels.Glyph(VRControl.Trigger, left, device);
-            Assert.True(hint.Length <= 24, hint);
-        }
-    }
-
-    [Fact]
-    public void PassportCoachTexts_FitTheLabel()
-    {
-        const string Soft = "\n<size=72%><color=#d8f4ee>";
-        foreach (
-            string text in new[]
-            {
-                DenyText.PassportClosed(false, "TRIGGER"),
-                DenyText.PointToPress,
-                DenyText.AimToPress,
-                DenyText.OpenHandToTurn,
-            }
-        )
-        {
-            int soft = text.IndexOf(Soft, StringComparison.Ordinal);
-            Assert.True(soft is > 0 and <= 20, text);
-            Assert.True(text.Length - soft - Soft.Length - "</color></size>".Length <= 24, text);
-        }
-    }
-
-    [Fact]
-    public void PassportCoachTexts_AreExact()
-    {
-        Assert.Equal(
-            "Point to press\n<size=72%><color=#d8f4ee>Grip closed, index out</color></size>",
-            DenyText.PointToPress
-        );
-        Assert.Equal(
-            "Aim to press\n<size=72%><color=#d8f4ee>Then pull the trigger</color></size>",
-            DenyText.AimToPress
-        );
-        Assert.Equal(
-            "Open hand to turn\n<size=72%><color=#d8f4ee>Swipe across the page</color></size>",
-            DenyText.OpenHandToTurn
-        );
-    }
-
     [Theory]
     [InlineData(DenyReason.TooSteep)]
     public void SurfacesAndWeight_Slip(DenyReason reason) =>

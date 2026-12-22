@@ -138,6 +138,16 @@ internal static class XRInputSampler
     /// <summary>The <paramref name="left"/> controller's raw trackpad force, 0 with none (vr.505, #86).</summary>
     internal static float PadForce(bool left) => (left ? LeftReader : RightReader).PadForce;
 
+    /// <summary>What the fingers do on the <paramref name="left"/> controller this frame, as it reported it, and its
+    /// layout. <see cref="VRInput"/> instead holds what the game may act on: a latched grip, a trigger the height prompt
+    /// took. No allocation.</summary>
+    internal static void Inputs(bool left, out ControllerLayout layout, out ControllerSample sample)
+    {
+        var reader = left ? LeftReader : RightReader;
+        layout = reader.Layout;
+        sample = reader.Sample;
+    }
+
     /// <summary>The turn from the <paramref name="left"/> controller's grip to the hand, already in
     /// <see cref="HandState.Rotation"/> (#423).</summary>
     internal static HandTurn HandTurn(bool left) => (left ? LeftReader : RightReader).HandTurn;

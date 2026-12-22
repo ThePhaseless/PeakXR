@@ -629,12 +629,6 @@ internal sealed class HandBookRuntime : MonoBehaviour
     private const float TriggerBlock = 0.5f;
 
     private readonly PageSwipe swipe = new();
-
-    // #432: sees only the frames the hand's pose kept the passport's page from turning.
-    private readonly PageSwipe refused = new();
-    private bool turnDue;
-    private bool turnTold;
-    private float flippedAt = float.NegativeInfinity;
     private readonly AnalogButton closeTrigger = new(0.6f, 0.4f);
     private UnityEngine.Object lastBook;
     private bool passportWasOpen;
@@ -662,7 +656,6 @@ internal sealed class HandBookRuntime : MonoBehaviour
             HandBook.DrawAsPage(null);
             Forget();
             PassportPoke.Reset();
-            PassportOpenHint.Reset();
             return;
         }
 
@@ -685,7 +678,6 @@ internal sealed class HandBookRuntime : MonoBehaviour
             && HandBook.PassportCanvas != null;
         // Open at the hand, the page stands in for the closed passport in the same fist.
         HeldPassport.HideWhileOpen(passport);
-        PassportOpenHint.Tick(rig, left);
         UnityEngine.Object book = passport ? PassportManager.instance : guidebook;
         // Try-on by touch: the free hand pokes a cosmetic cell (swipe setting or not).
         if (passport)
@@ -722,8 +714,6 @@ internal sealed class HandBookRuntime : MonoBehaviour
         var half = HandBook.HalfExtents(passport);
         swipe.HalfWidth = half.x;
         swipe.HalfHeight = half.y;
-        refused.HalfWidth = half.x;
-        refused.HalfHeight = half.y;
 
         var freeLeft = !left;
         var free = rig.Hand(freeLeft);
@@ -737,34 +727,9 @@ internal sealed class HandBookRuntime : MonoBehaviour
         bool pose =
             VRInput.Hand(freeLeft).Grip > TriggerBlock
             || (passport && PassportPoke.Pointing(freeLeft));
-        var at = local.ToNumerics();
-        float now = Time.unscaledTime;
-        var dir = swipe.Update(at, laser || pose, Time.unscaledDeltaTime);
-        // #432: a second detector fed only the frames the pose blocked the passport (not the laser's, and not the dead
-        // time after a flip, when no stroke turns a page): a whole stroke there would have turned the page, so the
-        // hand is told why it did not, once per opening (a pointing hand moving between cells strokes sideways too).
-        bool unseen = !(passport && pose && !laser && now - flippedAt >= swipe.Cooldown);
-        if (refused.Update(at, unseen, Time.unscaledDeltaTime) != 0 && !turnTold)
-            turnDue = true;
-        if (
-            turnDue
-            && Affordance.Inform(
-                freeLeft,
-                free.position,
-                DenyReason.Coach,
-                DenyHint.At(free.position),
-                DenyText.OpenHandToTurn,
-                forceText: true
-            )
-        )
-        {
-            turnDue = false;
-            turnTold = true;
-            Plugin.Log.LogDebug("[ui.passport] told the free hand to open for a page turn");
-        }
+        var dir = swipe.Update(local.ToNumerics(), laser || pose, Time.unscaledDeltaTime);
         if (dir == 0)
             return;
-        flippedAt = now;
         if (HandBook.FlipPage(dir))
             UIHaptics.Play(freeLeft, HapticVocabulary.Tick);
         // Past the cover: a dull bump instead of the flip tick, like a book that has no more pages that way.
@@ -868,10 +833,6 @@ internal sealed class HandBookRuntime : MonoBehaviour
     private void Forget()
     {
         swipe.Reset();
-        refused.Reset();
-        turnDue = false;
-        turnTold = false;
-        flippedAt = float.NegativeInfinity;
         lastBook = null;
     }
 }

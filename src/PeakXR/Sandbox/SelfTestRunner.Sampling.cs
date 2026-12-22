@@ -19,7 +19,8 @@ namespace PeakXR.Sandbox;
 /// driver outside (SteamVR-MCP or an agent loop): a <c>0/16 rest</c> release first, then for each input in turn the
 /// prose <c>drive k/N &lt;what&gt;</c> and a <c>rig-drive &lt;n&gt; [...]</c> line of <c>run_sequence</c> steps; it
 /// waits for the sampler to read it steady, and judges its value, that everything else stays at rest, and the
-/// controller pose moves as told.
+/// controller pose moves as told. The trigger, grip and stick drives also judge what the live controller model reads
+/// (<see cref="GhostInput"/> on <see cref="XRInputSampler.Inputs"/>, #466), which ui.02b replaces with its own input.
 /// On OpenVR every run also fails a hand whose render model has no grip component, so it keeps the raw controller
 /// pose (#227), and notes each grip offset. The start pose read gives both hands in the head frame, to compare the
 /// grip across runtimes, and the menu drive goes to the hand the right controller's <see cref="ControllerLayout"/>
@@ -442,6 +443,7 @@ internal sealed partial class SelfTestRunner
             }
             var h = left ? VRInput.Left : VRInput.Right;
             var other = left ? VRInput.Right : VRInput.Left;
+            XRInputSampler.Inputs(left, out var layout, out var sample);
             string read;
             string bad = null;
             switch (what)
@@ -450,16 +452,34 @@ internal sealed partial class SelfTestRunner
                 case Drive.Grip:
                 {
                     float v = what == Drive.Trigger ? h.Trigger : h.Grip;
-                    read = $"{v:0.000}";
+                    float model = GhostInput
+                        .Of(
+                            what == Drive.Trigger ? GhostControl.Trigger : GhostControl.Grip,
+                            layout,
+                            sample
+                        )
+                        .Press;
+                    read = $"{v:0.000}, controller model {model:0.000}";
                     if (Mathf.Abs(v - value.x) > SampledValueSlack)
                         bad = $"read {v:0.000}, set {value.x:0.00}";
+                    else if (Mathf.Abs(model - value.x) > SampledValueSlack)
+                        bad = $"the controller model reads {model:0.000}, set {value.x:0.00}";
                     break;
                 }
                 case Drive.Stick:
-                    read = $"({h.Stick.x:0.000},{h.Stick.y:0.000}) touch {h.StickTouch}";
+                {
+                    var tilt = GhostInput.Of(GhostControl.Stick, layout, sample).Axes;
+                    read =
+                        $"({h.Stick.x:0.000},{h.Stick.y:0.000}) touch {h.StickTouch}, controller model ({tilt.X:0.000},{tilt.Y:0.000})";
                     if (Vector2.Distance(h.Stick, value) > SampledValueSlack)
                         bad = $"read {h.Stick}, set ({value.x:0.00},{value.y:0.00})";
+                    else if (
+                        Vector2.Distance(new Vector2(tilt.X, tilt.Y), value) > SampledValueSlack
+                    )
+                        bad =
+                            $"the controller model reads ({tilt.X:0.000},{tilt.Y:0.000}), set ({value.x:0.00},{value.y:0.00})";
                     break;
+                }
                 case Drive.Start:
                     startL = VRInput.Left.Position;
                     read = $"L {InHead(VRInput.Left)} R {InHead(VRInput.Right)} (head frame)";

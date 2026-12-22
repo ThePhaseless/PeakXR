@@ -17,7 +17,8 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// Comfort events (#217) no other step drives: launches, status flashes, post-effect pulses, camera shakes and the
-/// wind, each judged on what comfort.events turns them into (the launch view, the vignette pulse, the shake rumble).
+/// wind, each judged on what comfort.events turns them into (the own eyes or the launch view,
+/// the vignette pulse, the shake rumble).
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -27,7 +28,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The super jump of vr.563: force and seconds for <c>CharacterMovement.DoSuperJump</c>
     /// (CharacterMovement.cs:487). Tuned in game until the body is off the ground for at least 0.5 s.</summary>
-    const float SuperJumpForce = 50f;
+    const float SuperJumpForce = 150f;
 
     const float SuperJumpSeconds = 0.5f;
 
@@ -84,9 +85,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.563: three launches each report the launch (<c>ComfortEventsRuntime.LaunchesReported</c> +1 within 0.2 s),
-    /// detach the view within 0.3 s (<c>ComfortEvents.Launch</c> ThirdPerson), rumble, and hand the view back within
-    /// 2 s of landing (10 s at most). (a) A super jump (<c>CharacterMovement.DoSuperJump</c>, CharacterMovement.cs:487).
+    /// vr.563: launches each report the launch (<c>ComfortEventsRuntime.LaunchesReported</c> +1 within 0.2 s) and rumble.
+    /// With <c>ComfortEvents.Launch</c> at its default the view stays in the own eyes and the vignette pulse is closed
+    /// until the landing; the super jump runs again on ThirdPerson, which detaches the view within 0.3 s and hands it back
+    /// within 2 s of landing (10 s at most). (a) A super jump (<c>CharacterMovement.DoSuperJump</c>, CharacterMovement.cs:487).
     /// (b) A scout cannon's <c>RPCA_LaunchTarget</c> (ScoutCannon.cs:268) for the local character. shortcut: the RPC is
     /// sent through the cannon's own view the way its fire sends it (ScoutCannon.cs:220), with no fuse lit or body in
     /// the barrel; vr.88 covers firing. (c) <c>Action_LaunchPlayer.RunAction</c> (Action_LaunchPlayer.cs:5) on a held
@@ -97,16 +99,23 @@ internal sealed partial class SelfTestRunner
     {
         if (ComfortEventsMissing())
             yield break;
+        var treatment = PinOwnEyes();
+        if (treatment == null)
+            yield break;
         var c = Character.localCharacter;
         var fails = new List<string>();
         var notes = new List<string>();
+        void SuperJump() => c.refs.movement.DoSuperJump(SuperJumpForce, SuperJumpSeconds, 0, 0f);
+        yield return LaunchCase("super jump", "superjump", SuperJump, fails, notes);
+        treatment.Value = ComfortTreatment.ThirdPerson;
         yield return LaunchCase(
-            "super jump",
-            "superjump",
-            () => c.refs.movement.DoSuperJump(SuperJumpForce, SuperJumpSeconds, 0, 0f),
+            "super jump (ThirdPerson)",
+            "superjump-third",
+            SuperJump,
             fails,
             notes
         );
+        treatment.Value = (ComfortTreatment)treatment.DefaultValue;
 
         var cannon = FindAnyObjectByType<ScoutCannon>();
         GameObject placed = null;
@@ -176,8 +185,8 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>One launch of vr.563 from a standing, quiet start: samples every frame until the view is back (10 s
-    /// at most), then warps home.</summary>
+    /// <summary>One launch of vr.563 from a standing, quiet start: samples every frame until the body has
+    /// landed or the launch view is back (10 s at most), then warps home.</summary>
     IEnumerator LaunchCase(
         string name,
         string tag,
@@ -195,6 +204,16 @@ internal sealed partial class SelfTestRunner
         bool third =
             ComfortEventsConfig.Treatment(ComfortEvent.Launch) == ComfortTreatment.ThirdPerson
             && ComfortEventsConfig.Intensity > 0f;
+        bool pulse =
+            ComfortEventsConfig.Treatment(ComfortEvent.Launch) == ComfortTreatment.VignettePulse
+            && ComfortEventsConfig.Intensity > 0f;
+        // The pulse is renewed until the launch tracker's cap.
+        float pulseEnds = new LaunchTracker().MaxSeconds;
+        var hip = c.refs.hip.Rig;
+        int offBody = 0,
+            openFrames = 0,
+            airFrames = 0;
+        bool shot = false;
         bool haptics = ComfortEventsConfig.Haptics && ComfortEventsConfig.Intensity > 0f;
         warpedForProp = true;
         float t0 = Now;
@@ -211,7 +230,12 @@ internal sealed partial class SelfTestRunner
             if (reportedAt < 0f && ComfortEventsRuntime.LaunchesReported > reported)
                 reportedAt = t;
             rumbled |= ComfortEventsRuntime.LastAt > rumbleMark;
-            bool grounded = c.data.isGrounded;
+            // A tumbling body rarely reports grounded: lying still counts as landed, as ComfortEventsRuntime.Poll has it.
+            bool grounded =
+                c.data.isGrounded
+                || !third
+                    && c.data.fallSeconds > 0f
+                    && hip.linearVelocity.sqrMagnitude < 1.5f * 1.5f;
             if (airAt < 0f && !grounded)
                 airAt = t;
             else if (airAt >= 0f && landAt < 0f && grounded)
@@ -226,9 +250,25 @@ internal sealed partial class SelfTestRunner
                 backAt = t;
                 break;
             }
-            // Nothing to wait out without the launch view: the report and the rumble come at once.
-            if (!third && t >= 1f)
-                break;
+            if (!third)
+            {
+                if (!RigDriver.ViewOnBody || RigDriver.ViewDetached || RigDriver.EventDetach)
+                    offBody++;
+                // From 0.1 s: the runtime raises the pulse in the frame's LateUpdate.
+                if (airAt >= 0f && landAt < 0f && t > 0.1f && t < pulseEnds)
+                {
+                    airFrames++;
+                    if (ComfortEventsRuntime.VignetteBoost <= 0f)
+                        openFrames++;
+                    if (!shot && t - airAt > 0.2f)
+                    {
+                        shot = true;
+                        EnqueueShot("vr-563-" + tag);
+                    }
+                }
+                if (landAt >= 0f ? t - landAt > 0.5f : airAt < 0f && t >= 1f)
+                    break;
+            }
             yield return null;
         }
         // A body that never left the ground counts as landed at the launch.
@@ -247,7 +287,21 @@ internal sealed partial class SelfTestRunner
             bad.Add("no rumble");
         string view;
         if (!third)
-            view = "detach not checked: ComfortEvents.Launch is not ThirdPerson";
+        {
+            view = F(
+                $"off the own eyes {offBody} frames, vignette open {openFrames} of {airFrames} air frames{(pulse ? "" : " (not checked)")}"
+            );
+            if (offBody > 0)
+                bad.Add(F($"the view left the own eyes for {offBody} frames"));
+            // The item pushes along the level look, which may slide the body without lifting it.
+            bool noAir = airFrames == 0 && tag != "item";
+            if (pulse && (noAir || openFrames > 0))
+                bad.Add(
+                    noAir
+                        ? "never airborne, so no vignette judged"
+                        : F($"vignette open on {openFrames} of {airFrames} air frames")
+                );
+        }
         else if (detachAt < 0f)
         {
             view = "never detached";

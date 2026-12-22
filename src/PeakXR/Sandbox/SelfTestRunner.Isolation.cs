@@ -686,8 +686,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// After a segment jump: the body stands on ground (a terrain or map hit within 2.5 m under the torso) and is
     /// grounded once it has had the time to fall to the ground found under it (at least 4 s), and the view sits at
-    /// the avatar's head (within 0.8 m) and outside terrain. While the view is detached from a ragdolled body
-    /// (Camera.DetachOnRagdoll) it is away from the head by design, so only the terrain check applies.
+    /// the avatar's head (within 0.8 m) and outside terrain. A view detached from the body (passed out, or a tumble with
+    /// Camera.DetachOnRagdoll on) is away from the head by design, so only the terrain check applies.
     /// </summary>
     IEnumerator Landing()
     {
@@ -705,18 +705,25 @@ internal sealed partial class SelfTestRunner
         // Judged once the body has come to rest, not on a touch-down mid slide or tumble (run 61: grounded for a
         // frame while falling 11 m/s, the view still in the fall view), and has stayed at rest a moment: run 10's
         // vr.86 read the touch-down frame of the 0.9 m drop PeakGround's warp then left under the feet, before #246
-        // (moving -0.7 m/s, the head bone 0.9 m off the eye; every settled landing reads 0.45-0.5 m).
+        // (moving -0.7 m/s, the head bone 0.9 m off the eye; every settled landing reads 0.45-0.5 m). At rest also means
+        // up again: the view stays in the own eyes through a tumble, at standing height over a head that lies down, and
+        // control takes about 1.4 s to pass 0.9 after the fall (Character.cs:1130-1144).
         float restSince = float.PositiveInfinity;
         yield return WaitFor(
             () =>
             {
-                if (!c.data.isGrounded || Mathf.Abs(c.data.avarageVelocity.y) >= 1f)
+                if (
+                    !c.data.isGrounded
+                    || Mathf.Abs(c.data.avarageVelocity.y) >= 1f
+                    || c.data.fallSeconds > 0f
+                    || c.data.currentRagdollControll <= 0.9f
+                )
                     restSince = float.PositiveInfinity;
                 else if (float.IsPositiveInfinity(restSince))
                     restSince = Now;
                 return Now - restSince >= LandingRestSeconds;
             },
-            2f + LandingRestSeconds
+            4f + LandingRestSeconds
         );
         float waited = Now - start;
         float ground = GroundBelow(c.Center, 200f);

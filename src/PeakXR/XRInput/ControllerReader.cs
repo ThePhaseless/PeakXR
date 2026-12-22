@@ -71,7 +71,13 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
 
     private XRInputSampler.Usage<float> trigger,
         grip,
-        padForce;
+        padForce,
+        gripForce,
+        triggerForce,
+        triggerCurl,
+        triggerSlide,
+        thumbrestForce,
+        stylusForce;
     private XRInputSampler.Usage<bool> triggerButton,
         gripButton,
         triggerTouch,
@@ -83,6 +89,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         stickTouch,
         thumbrestTouch,
         menu,
+        menuTouch,
         padClick,
         padTouch,
         isTracked,
@@ -112,7 +119,14 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
 
     /// <summary>The raw trackpad force this frame, 0 with none (vr.505 sees a pad squeeze arrive whatever Menu reads,
     /// #86).</summary>
-    public float PadForce { get; private set; }
+    public float PadForce => Sample.PadForce;
+
+    /// <summary>What the controller itself reported this frame, before <see cref="ControllerMap"/>; default with
+    /// none.</summary>
+    public ControllerSample Sample { get; private set; }
+
+    /// <summary>How <see cref="Sample"/> feeds the hand on this controller.</summary>
+    public ControllerLayout Layout => layout;
 
     /// <summary>The turn from this controller's grip to the hand holding it, kept over a lost or sleeping controller
     /// (#423).</summary>
@@ -195,6 +209,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         stickTouch = XRInputSampler.Usage<bool>.Find(n, "Primary2DAxisTouch");
         thumbrestTouch = XRInputSampler.Usage<bool>.Find(n, "ThumbrestTouch");
         menu = XRInputSampler.Usage<bool>.Find(n, "MenuButton", "Menu");
+        menuTouch = XRInputSampler.Usage<bool>.Find(n, "MenuTouch");
         position = XRInputSampler.Usage<Vector3>.Find(n, "DevicePosition");
         rotation = XRInputSampler.Usage<Quaternion>.Find(n, "DeviceRotation");
         velocity = XRInputSampler.Usage<Vector3>.Find(n, "DeviceVelocity");
@@ -208,6 +223,12 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         padClick = XRInputSampler.Usage<bool>.Find(n, "Secondary2DAxisClick");
         padTouch = XRInputSampler.Usage<bool>.Find(n, "Secondary2DAxisTouch");
         padForce = XRInputSampler.Usage<float>.Find(n, "Secondary2DAxisForce");
+        gripForce = XRInputSampler.Usage<float>.Find(n, "GripForce");
+        triggerForce = XRInputSampler.Usage<float>.Find(n, "TriggerForce");
+        triggerCurl = XRInputSampler.Usage<float>.Find(n, "TriggerCurl");
+        triggerSlide = XRInputSampler.Usage<float>.Find(n, "TriggerSlide");
+        thumbrestForce = XRInputSampler.Usage<float>.Find(n, "ThumbrestForce");
+        stylusForce = XRInputSampler.Usage<float>.Find(n, "StylusForce");
         layout = ControllerLayout.From(n);
 
         anyFingerUsage = false;
@@ -228,7 +249,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     {
         ref var s = ref VRInput.Hand(left);
         s = default;
-        PadForce = 0f;
+        Sample = default;
         if (!device.isValid)
         {
             s.Disconnected = true;
@@ -307,6 +328,13 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             PadTouch = Bool(padTouch),
             Stick = XRInputSampler.N(Vec2(stick)),
             Pad = XRInputSampler.N(Vec2(pad)),
+            GripForce = Float(gripForce),
+            TriggerForce = Float(triggerForce),
+            TriggerCurl = Float(triggerCurl),
+            TriggerSlide = Float(triggerSlide),
+            ThumbrestForce = Float(thumbrestForce),
+            StylusForce = Float(stylusForce),
+            MenuTouch = Bool(menuTouch),
         };
         if (
             VRSession.Running == VRRuntime.OpenVR
@@ -314,7 +342,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             && bound != openVRBound
         )
             BindOpenVR(bound);
-        PadForce = raw.PadForce;
+        Sample = raw;
         var b = ControllerMap.Map(
             layout,
             raw,
@@ -429,6 +457,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     public override void Blank()
     {
         VRInput.Hand(left) = default;
+        Sample = default;
         // The first read back must not take the gap for one frame's move (the velocity fallback above).
         hadPosition = false;
     }

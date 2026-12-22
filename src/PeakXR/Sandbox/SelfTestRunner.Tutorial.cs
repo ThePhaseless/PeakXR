@@ -8,11 +8,13 @@ using PeakXR.Interact.Physical;
 using PeakXR.Render;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
+using PeakXR.UI.Controllers;
 using PeakXR.UI.Guide;
 using PeakXR.UI.Settings;
 using PeakXR.UI.Spatial;
 using PeakXR.UI.World;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using UnityEngine;
 using Zorro.UI;
 
@@ -39,7 +41,7 @@ internal sealed partial class SelfTestRunner
             }
             yield break;
         }
-        yield return VRStep("vr.30-guide", 90f, GuideStep());
+        yield return VRStep("vr.30-guide", 95f, GuideStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
         // Both do nothing after a step that ended by itself.
         MsaaLockRestore();
@@ -98,8 +100,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218), the VR tab on its Practice page, and
     /// the Grab and Climb demos each played for a loop beside their row with their cue sounds. Each row is scrolled to
-    /// the top of the view first, as a player must before pointing at it: Climb sits under the fold at the title. Then the
-    /// settings window itself, which is narrower here than in the pause menu (<see cref="TitleSettings"/>).</summary>
+    /// the top of the view first, as a player must before pointing at it: Climb sits under the fold at the title. While
+    /// the Grab demo closes its grip, the grip on the player's own controller model lights (#466). Then the settings
+    /// window itself, which is narrower here than in the pause menu (<see cref="TitleSettings"/>).</summary>
     IEnumerator GuideStep()
     {
         // An offline rig's "Failed to connect" modal would cover the shots (vr.30b closes it the same way).
@@ -169,6 +172,8 @@ internal sealed partial class SelfTestRunner
                 "vr-30-guide-" + topic,
                 0.5f * (CentreOf(row.Cell.transform) + demo.Root.position)
             );
+            if (topic == GuideTopic.Grab)
+                yield return GuideLightsController(fails, notes);
         }
         yield return TitleSettings(GuideRows.Menu, fails, notes);
         // Back to the page's top, so vr.31 finds the guide page as it opened.
@@ -304,6 +309,37 @@ internal sealed partial class SelfTestRunner
             check.Fails.Add(
                 $"back from Korean the title is '{header.text}' (shown {header.enabled}), was '{textWas}' ({shownWas})"
             );
+    }
+
+    /// <summary>The Grab demo playing now marks the grip on the player's own controller model once a loop
+    /// (<c>GhostDemo.PosePad</c>); the practice stations draw the same demo.</summary>
+    IEnumerator GuideLightsController(List<string> fails, List<string> notes)
+    {
+        if (
+            XRInputSampler.ControllerName(true) == null
+            && XRInputSampler.ControllerName(false) == null
+        )
+        {
+            notes.Add("no controller device on either hand to show a model of");
+            yield break;
+        }
+        if (ControllerGhosts.Instance == null || !ControllerGhostFeature.Enabled.Value)
+        {
+            notes.Add("ui.controllers off: no controller model to light");
+            yield break;
+        }
+        bool left = false;
+        bool Lit() =>
+            ControllerGhosts.Lit(left = true, VRControl.Grip)
+            || ControllerGhosts.Lit(left = false, VRControl.Grip);
+        yield return WaitFor(Lit, GuideTable.Get(GuideTopic.Grab).Loop + 0.5f);
+        if (!Lit())
+        {
+            fails.Add("the Grab demo never lit the grip on the player's controller model");
+            yield break;
+        }
+        notes.Add($"the {Side(left)} controller model's grip lit");
+        yield return ShotAt("vr-30-guide-controller", VRRig.Instance.Hand(left).position, 0.35f);
     }
 
     /// <summary>

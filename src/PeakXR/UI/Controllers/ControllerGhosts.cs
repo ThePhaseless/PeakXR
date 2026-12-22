@@ -16,9 +16,11 @@ namespace PeakXR.UI.Controllers;
 /// <summary>
 /// Draws each hand's controller model (assets/controllers, picked by device name through Core
 /// <see cref="ControllerProfiles"/>) as a ghost on the rig hand while <see cref="ControllerHints"/> marks it, with the
-/// marked controls' parts lit. The ghost draws on top of everything (the game's hand mesh around the grip would hide it), under
-/// the labels. A model loads when the controller's profile changes, not per frame, and stays loaded with the ghost
-/// off: label leaders read its button spots.
+/// marked controls' parts lit. It mirrors the real controller while it shows (#466): a part moves and changes colour
+/// with its control (<see cref="GhostLooks"/>), a dot stands for a control the model has no mesh of, and a small finger
+/// dot lies where a finger rests. The ghost draws on top of everything (the game's hand mesh around the grip would hide
+/// it), under the labels. A model loads when the controller's profile changes, not per frame, and stays loaded with the
+/// ghost off: label leaders read its button spots.
 /// Where a menu takes the laser and no scout hand stands at the controllers (<see cref="StandsIn"/>), the models show
 /// without a hint and solid: there is no hand to see through them, and the faint ghost is lost on bright water (#338).
 /// </summary>
@@ -92,9 +94,50 @@ internal sealed class ControllerGhosts : MonoBehaviour
         return true;
     }
 
-    /// <summary>Self-test: <paramref name="c"/>'s part or marker is lit on the hand's ghost.</summary>
+    /// <summary>Self-test: <paramref name="c"/>'s part or dot is lit on the hand's ghost.</summary>
     internal static bool Lit(bool left, VRControl c) =>
         Instance != null && Instance.Ghost(left).IsLit(c);
+
+    /// <summary>Self-test: both models show as this device with these inputs, instead of the real controllers, which
+    /// scripted hands do not move. Null gives the real ones back.</summary>
+    internal static (
+        string Device,
+        ControllerLayout Layout,
+        ControllerSample Sample
+    )? Test { get; set; }
+
+    /// <summary>Self-test: the part that is <paramref name="c"/> on the hand's shown ghost (the first of the Vive's two
+    /// grip halves); false with none.</summary>
+    internal static bool TryPart(
+        bool left,
+        GhostControl c,
+        out ControllerGhostPart part,
+        out Transform at,
+        out GhostLook look
+    )
+    {
+        part = null;
+        at = null;
+        look = GhostLook.Rest;
+        return Instance != null && Instance.Ghost(left).TryPart(c, out part, out at, out look);
+    }
+
+    /// <summary>Self-test: the dot that stands for <paramref name="c"/> on the hand's ghost; false while it is
+    /// hidden.</summary>
+    internal static bool TryDot(bool left, GhostControl c, out Transform at, out GhostLook look)
+    {
+        at = null;
+        look = GhostLook.Rest;
+        return Instance != null && Instance.Ghost(left).TryDot(c, finger: false, out at, out look);
+    }
+
+    /// <summary>Self-test: the finger dot on <paramref name="c"/> on the hand's ghost; false while it is
+    /// hidden.</summary>
+    internal static bool TryFinger(bool left, GhostControl c, out Transform at)
+    {
+        at = null;
+        return Instance != null && Instance.Ghost(left).TryDot(c, finger: true, out at, out _);
+    }
 
     /// <summary>A menu takes the laser with no scout hand at the controllers: no character (the title, its popups, a
     /// notice over a load), or the view off the body (spectating, the chase view, a cutscene;
@@ -130,19 +173,35 @@ internal sealed class ControllerGhosts : MonoBehaviour
             profile.File(left)
         );
 
+    /// <summary>A sphere on the ghost: a control the model has no mesh of, or a finger on a control.</summary>
+    private sealed class Dot
+    {
+        public GhostControl Control;
+
+        /// <summary>The <see cref="VRControl"/> whose hint lights it, or -1.</summary>
+        public int Hint = -1;
+        public bool Finger;
+
+        /// <summary>The part a finger dot lies on, or -1.</summary>
+        public int Part = -1;
+        public MeshRenderer Renderer;
+
+        // What it was last drawn from: a dot starts hidden, as nothing pressed, touched or hinted leaves it.
+        public GhostInput Input;
+        public bool Hinted;
+        public GhostLook Look;
+    }
+
     /// <summary>One hand: its loaded model, meshes and materials, and the ghost under the rig hand.</summary>
     private sealed class HandGhost
     {
         private const int Controls = 8;
-        private const float MarkerMeters = 0.015f;
-        private const float BodyAlpha = 0.32f;
-        private const float LitAlpha = 0.95f;
-        private static readonly Color GhostColor = new(0.85f, 0.92f, 1f);
+        private const int Looks = 4;
 
-        // A mid tone: it stands off the title's bright water and a dark sky alike.
-        private static readonly Color SolidColor = new(0.42f, 0.47f, 0.54f);
+        // The queue orders the ghost: any control over the resting ones, dots over parts, a finger over both.
+        private const int Queue = 3000;
 
-        private static Mesh markerMesh;
+        private static Mesh sphere;
 
         private readonly bool left;
         private readonly string side;
@@ -150,15 +209,20 @@ internal sealed class ControllerGhosts : MonoBehaviour
         /// <summary>Keys that failed to load: not retried, logged once.</summary>
         private readonly HashSet<string> failed = new(StringComparer.Ordinal);
         private readonly bool[] markerOn = new bool[Controls];
-        private readonly MeshRenderer[] markers = new MeshRenderer[Controls];
+
+        // By GhostLook.
+        private readonly Material[] partLooks = new Material[Looks];
+        private readonly Material[] dotLooks = new Material[Looks];
 
         private string cachedName;
         private Mesh[] meshes;
         private MeshRenderer[] parts;
         private bool[] partOn;
-        private bool[] partLit;
-        private Material body,
-            lit;
+        private GhostInput[] partInput;
+        private GhostLook[] partLook;
+        private Dot[] dots;
+        private Material fingerRim,
+            fingerCore;
         private float lastAlpha = -1f;
         private bool solid;
 
@@ -173,19 +237,67 @@ internal sealed class ControllerGhosts : MonoBehaviour
             side = left ? "left" : "right";
         }
 
+        private bool Showing => Root != null && Root.activeSelf;
+
         public bool IsLit(VRControl c)
         {
-            if (Model == null || partLit == null || Root == null || !Root.activeSelf)
+            if (!Showing)
                 return false;
             int p = Model.PartFor(c);
-            return p >= 0 ? partLit[p] : markerOn[(int)c];
+            if (p >= 0)
+                return partLook[p] >= GhostLook.Hint;
+            foreach (var d in dots)
+                if (d.Hint == (int)c)
+                    return d.Look >= GhostLook.Hint && d.Renderer.gameObject.activeSelf;
+            return false;
+        }
+
+        public bool TryPart(
+            GhostControl c,
+            out ControllerGhostPart part,
+            out Transform at,
+            out GhostLook look
+        )
+        {
+            int p = Showing ? PartOf(c) : -1;
+            part = p >= 0 ? Model.Parts[p] : null;
+            at = p >= 0 ? parts[p].transform : null;
+            look = p >= 0 ? partLook[p] : GhostLook.Rest;
+            return p >= 0;
+        }
+
+        public bool TryDot(GhostControl c, bool finger, out Transform at, out GhostLook look)
+        {
+            at = null;
+            look = GhostLook.Rest;
+            if (!Showing)
+                return false;
+            foreach (var d in dots)
+            {
+                if (d.Control != c || d.Finger != finger || !d.Renderer.gameObject.activeSelf)
+                    continue;
+                at = d.Renderer.transform;
+                look = d.Look;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>The first part that is <paramref name="c"/>, or -1.</summary>
+        private int PartOf(GhostControl c)
+        {
+            for (int p = 0; p < Model.Parts.Length; p++)
+                if (Model.Parts[p].Control == c)
+                    return p;
+            return -1;
         }
 
         /// <param name="hand">The rig hand the model sits on.</param>
         /// <param name="standsIn">The model stands in for the hand: shown without a hint, and solid.</param>
         public void Tick(Transform hand, bool standsIn)
         {
-            var name = XRInputSampler.ControllerName(left);
+            var test = Test;
+            var name = test.HasValue ? test.Value.Device : XRInputSampler.ControllerName(left);
             if (!ReferenceEquals(name, cachedName))
             {
                 cachedName = name;
@@ -205,7 +317,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 Hide();
                 return;
             }
-            bool hinted = ControllerHints.Shown(left);
+            bool hinted = test.HasValue || ControllerHints.Shown(left);
             float alpha = Fade.Update(
                 VRInput.Hand(left).Tracked && (hinted || standsIn),
                 Time.unscaledDeltaTime
@@ -233,44 +345,108 @@ internal sealed class ControllerGhosts : MonoBehaviour
             if (Mathf.Abs(alpha - lastAlpha) >= 1f / 255f || (alpha >= 1f && lastAlpha < 1f))
             {
                 lastAlpha = alpha;
-                SetAlpha(body, (solid ? 1f : BodyAlpha) * alpha);
-                SetAlpha(lit, LitAlpha * alpha);
+                for (int i = 0; i < Looks; i++)
+                {
+                    SetAlpha(partLooks[i], GhostLooks.Alpha((GhostLook)i, solid) * alpha);
+                    SetAlpha(dotLooks[i], GhostLooks.Alpha(DotLook(i), solid) * alpha);
+                }
+                SetAlpha(fingerRim, GhostLooks.LitAlpha * alpha);
+                SetAlpha(fingerCore, GhostLooks.LitAlpha * alpha);
             }
 
             Model.LitParts(ControllerHints.Marks, left, Time.frameCount, partOn, markerOn);
+            XRInputSampler.Inputs(left, out var layout, out var sample);
+            if (test.HasValue)
+                (_, layout, sample) = test.Value;
             for (int p = 0; p < parts.Length; p++)
-            {
-                if (partOn[p] == partLit[p])
-                    continue;
-                partLit[p] = partOn[p];
-                parts[p].sharedMaterial = partOn[p] ? lit : body;
-            }
-            for (int c = 0; c < Controls; c++)
-            {
-                var m = markers[c];
-                if (m != null && m.gameObject.activeSelf != markerOn[c])
-                    m.gameObject.SetActive(markerOn[c]);
-            }
+                MovePart(p, layout, sample);
+            for (int d = 0; d < dots.Length; d++)
+                MoveDot(dots[d], layout, sample);
         }
 
+        private void MovePart(int p, in ControllerLayout layout, in ControllerSample sample)
+        {
+            var part = Model.Parts[p];
+            if (part.Control == GhostControl.Body)
+                return;
+            var input = GhostInput.Of(part.Control, layout, sample);
+            if (input.Differs(partInput[p]))
+            {
+                partInput[p] = input;
+                part.Pose(input, out var pos, out var rot);
+                parts[p]
+                    .transform.SetLocalPositionAndRotation(
+                        pos.ToUnity(),
+                        new Quaternion(rot.X, rot.Y, rot.Z, rot.W)
+                    );
+            }
+            var look = GhostLooks.Of(input, partOn[p], partLook[p]);
+            if (look == partLook[p])
+                return;
+            partLook[p] = look;
+            parts[p].sharedMaterial = partLooks[(int)look];
+        }
+
+        private void MoveDot(Dot d, in ControllerLayout layout, in ControllerSample sample)
+        {
+            var input = GhostInput.Of(d.Control, layout, sample);
+            // A finger dot asks the part under it instead, which MovePart has just coloured.
+            bool hinted = d.Finger
+                ? d.Part >= 0 && partLook[d.Part] != GhostLook.Rest
+                : d.Hint >= 0 && markerOn[d.Hint];
+            if (!d.Finger)
+            {
+                var look = GhostLooks.Of(input, hinted, d.Look);
+                if (look != d.Look)
+                {
+                    d.Look = look;
+                    d.Renderer.sharedMaterial = dotLooks[(int)look];
+                }
+            }
+            if (hinted == d.Hinted && !input.Differs(d.Input))
+                return;
+            d.Hinted = hinted;
+            d.Input = input;
+            float size = d.Finger
+                ? GhostLooks.FingerMeters(input, hinted)
+                : GhostLooks.DotMeters(d.Control, input, hinted);
+            var go = d.Renderer.gameObject;
+            if (size > 0f)
+            {
+                go.transform.localScale = Vector3.one * size;
+                if (d.Finger)
+                    go.transform.localPosition = Model.FingerAt(d.Control, input, left).ToUnity();
+            }
+            if (go.activeSelf != size > 0f)
+                go.SetActive(size > 0f);
+        }
+
+        /// <summary>A dot at Rest only shows while its control is part pulled, so it takes the pressed look.</summary>
+        private static GhostLook DotLook(int look) =>
+            look == (int)GhostLook.Rest ? GhostLook.Press : (GhostLook)look;
+
         /// <summary>The see-through ghost over the scout's hand, or a solid model in place of one, which then needs the
-        /// depth test: its near side covers its far side.</summary>
+        /// depth test: its near side covers its far side. The dots draw over it either way: a stand-in model's own shell
+        /// can bury them (the Steam Frame's buttons sit inside the generic one).</summary>
         private void SetSolid(bool value)
         {
             if (solid == value)
                 return;
             solid = value;
-            if (body != null)
+            if (fingerRim != null)
                 ApplyLook();
         }
 
         private void ApplyLook()
         {
-            body.color = solid ? SolidColor : GhostColor;
             var test = (int)(solid ? CompareFunction.LessEqual : CompareFunction.Always);
-            SetDepth(body, test);
-            SetDepth(lit, test);
-            // The colour above is opaque: the next tick writes the fade's alpha back.
+            for (int i = 0; i < Looks; i++)
+            {
+                partLooks[i].color = ToColor(GhostLooks.Color((GhostLook)i, solid));
+                dotLooks[i].color = ToColor(GhostLooks.Color(DotLook(i), solid));
+                SetDepth(partLooks[i], test);
+            }
+            // The colours above are opaque: the next tick writes the fade's alpha back.
             lastAlpha = -1f;
         }
 
@@ -363,41 +539,121 @@ internal sealed class ControllerGhosts : MonoBehaviour
 
         private void Build(Transform hand)
         {
-            if (body == null)
+            if (fingerRim == null)
             {
-                body = NewMaterial(GhostColor, 3000);
-                var g = ButtonLabelStyle.GlyphColor;
-                lit = NewMaterial(new Color(g.X, g.Y, g.Z, LitAlpha), 3001);
+                for (int i = 0; i < Looks; i++)
+                {
+                    partLooks[i] = NewMaterial(Queue + (i == (int)GhostLook.Rest ? 0 : 1));
+                    dotLooks[i] = NewMaterial(Queue + 2);
+                }
+                fingerRim = NewMaterial(Queue + 3);
+                fingerRim.color = ToColor(GhostLooks.FingerRim);
+                fingerCore = NewMaterial(Queue + 4);
+                fingerCore.color = ToColor(GhostLooks.Finger);
                 ApplyLook();
             }
-            if (markerMesh == null)
-                markerMesh = UIMaterials.SphereMesh();
+            if (sphere == null)
+                sphere = UIMaterials.SphereMesh();
             lastAlpha = -1f;
 
             Root = new GameObject(left ? "PeakXR_ControllerGhost_L" : "PeakXR_ControllerGhost_R");
             var root = Root.transform;
             root.SetParent(hand, false);
             parts = new MeshRenderer[meshes.Length];
-            partLit = new bool[meshes.Length];
+            partInput = new GhostInput[meshes.Length];
+            partLook = new GhostLook[meshes.Length];
             for (int p = 0; p < meshes.Length; p++)
                 parts[p] = Setup(
-                    UIMaterials.MeshObject(Model.Parts[p].Node, meshes[p], body, root)
+                    UIMaterials.MeshObject(
+                        Model.Parts[p].Node,
+                        meshes[p],
+                        partLooks[(int)GhostLook.Rest],
+                        root
+                    )
                 );
+            BuildDots(root);
+            SetLayer(hand.gameObject.layer);
+        }
+
+        private void BuildDots(Transform root)
+        {
+            var built = new List<Dot>();
             for (int c = 0; c < Controls; c++)
             {
-                markerOn[c] = false;
-                markers[c] = null;
-                if (Model.PartFor((VRControl)c) >= 0)
-                    continue;
-                var go = UIMaterials.MeshObject("Marker" + (VRControl)c, markerMesh, lit, root);
-                go.transform.localPosition = ControllerLabels
-                    .Spot((VRControl)c, left, Model)
-                    .ToUnity();
-                go.transform.localScale = Vector3.one * MarkerMeters;
-                go.SetActive(false);
-                markers[c] = Setup(go);
+                var control = (VRControl)c;
+                if (Model.PartFor(control) < 0)
+                    built.Add(
+                        ControlDot(
+                            ControllerGhostModel.ControlOf(control),
+                            c,
+                            ControllerLabels.Spot(control, left, Model),
+                            root
+                        )
+                    );
+                // One finger for the stick's three controls, and none for the grip, which the fingers always wrap.
+                if (
+                    control is not (VRControl.Grip or VRControl.StickUp or VRControl.StickDown)
+                    && Model.Owns(control)
+                )
+                    built.Add(FingerDot(ControllerGhostModel.ControlOf(control), root));
             }
-            SetLayer(hand.gameObject.layer);
+            if (PartOf(GhostControl.Pad) < 0)
+                built.Add(
+                    ControlDot(
+                        GhostControl.Pad,
+                        -1,
+                        Model.FingerAt(GhostControl.Pad, default, left),
+                        root
+                    )
+                );
+            if (Model.TrySpot(GhostControl.Stylus, out var tip))
+                built.Add(ControlDot(GhostControl.Stylus, -1, tip, root));
+            built.Add(FingerDot(GhostControl.Pad, root));
+            if (Model.TrySpot(GhostControl.Thumbrest, out _))
+                built.Add(FingerDot(GhostControl.Thumbrest, root));
+            dots = built.ToArray();
+        }
+
+        private Dot ControlDot(GhostControl control, int hint, NVector3 at, Transform root)
+        {
+            var go = UIMaterials.MeshObject(
+                hint >= 0 ? "Dot" + (VRControl)hint : "Dot" + control,
+                sphere,
+                dotLooks[(int)GhostLook.Rest],
+                root
+            );
+            go.transform.localPosition = at.ToUnity();
+            go.SetActive(false);
+            return new Dot
+            {
+                Control = control,
+                Hint = hint,
+                Renderer = Setup(go),
+            };
+        }
+
+        /// <summary>A finger on <paramref name="control"/>: a dark ball with a white one inside, drawn over it. It hangs
+        /// under the control's part, which carries it along.</summary>
+        private Dot FingerDot(GhostControl control, Transform root)
+        {
+            int p = PartOf(control);
+            var go = UIMaterials.MeshObject(
+                "Finger" + control,
+                sphere,
+                fingerRim,
+                p >= 0 ? parts[p].transform : root
+            );
+            var core = UIMaterials.MeshObject("Core", sphere, fingerCore, go.transform);
+            core.transform.localScale = Vector3.one * GhostLooks.FingerCore;
+            Setup(core);
+            go.SetActive(false);
+            return new Dot
+            {
+                Control = control,
+                Finger = true,
+                Part = p,
+                Renderer = Setup(go),
+            };
         }
 
         private static MeshRenderer Setup(GameObject go)
@@ -410,13 +666,15 @@ internal sealed class ControllerGhosts : MonoBehaviour
             return r;
         }
 
-        private static Material NewMaterial(Color color, int queue)
+        private static Material NewMaterial(int queue)
         {
-            var m = UIMaterials.Create(color, drawOnTop: true, renderQueue: queue);
+            var m = UIMaterials.Create(Color.white, drawOnTop: true, renderQueue: queue);
             m.SetInt("_Cull", (int)CullMode.Back);
             m.hideFlags = HideFlags.HideAndDontSave;
             return m;
         }
+
+        private static Color ToColor(NVector3 c) => new(c.X, c.Y, c.Z);
 
         private static void SetAlpha(Material m, float a)
         {
@@ -431,7 +689,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 t.gameObject.layer = layer;
         }
 
-        /// <summary>Destroys the ghost and the meshes built from the file; the shared marker sphere is Unity's own and
+        /// <summary>Destroys the ghost and the meshes built from the file; the shared dot sphere is Unity's own and
         /// stays.</summary>
         public void Unload()
         {
@@ -439,9 +697,9 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 UnityEngine.Object.Destroy(Root);
             Root = null;
             parts = null;
-            partLit = null;
-            Array.Clear(markers, 0, markers.Length);
-            Array.Clear(markerOn, 0, markerOn.Length);
+            partInput = null;
+            partLook = null;
+            dots = null;
             if (meshes != null)
                 foreach (var m in meshes)
                     if (m != null)
@@ -455,11 +713,20 @@ internal sealed class ControllerGhosts : MonoBehaviour
         public void Destroy()
         {
             Unload();
-            if (body != null)
-                UnityEngine.Object.Destroy(body);
-            if (lit != null)
-                UnityEngine.Object.Destroy(lit);
-            body = lit = null;
+            for (int i = 0; i < Looks; i++)
+            {
+                Drop(ref partLooks[i]);
+                Drop(ref dotLooks[i]);
+            }
+            Drop(ref fingerRim);
+            Drop(ref fingerCore);
+        }
+
+        private static void Drop(ref Material m)
+        {
+            if (m != null)
+                UnityEngine.Object.Destroy(m);
+            m = null;
         }
     }
 }

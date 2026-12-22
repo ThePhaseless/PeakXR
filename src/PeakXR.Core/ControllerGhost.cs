@@ -91,8 +91,8 @@ public static class ControllerProfiles
             return Vive;
         if (Has(deviceName, "Reverb"))
             return Reverb;
-        // Steam Frame (OpenXR "Steam Frame Controller OpenXR", OpenVR "frame_controller") lands here: no
-        // webxr-input-profiles model yet (immersive-web/webxr-input-profiles#283).
+        // Steam Frame on OpenXR ("Steam Frame Controller OpenXR") lands here: no webxr-input-profiles model yet
+        // (immersive-web/webxr-input-profiles#283). On OpenVR SteamVR names it a Quest 2 controller, so it gets Touch v3.
         return Generic;
     }
 
@@ -130,12 +130,34 @@ public sealed class ControllerGhostPart
     public Vector3[] Normals;
     public float[] Shade;
     public int[] Triangles;
+
+    /// <summary>The physical control this mesh is.</summary>
+    public GhostControl Control;
+
+    /// <summary>Its end poses: fully pressed and, for a stick, tilted all the way each way.</summary>
+    public GhostMove Press;
+    public GhostMove Right;
+    public GhostMove Left;
+    public GhostMove Up;
+    public GhostMove Down;
+
+    /// <summary>Where the part stands for <paramref name="i"/>, as a move of its baked mesh: zero and identity at
+    /// rest. Allocation-free.</summary>
+    public void Pose(in GhostInput i, out Vector3 pos, out Quaternion rot)
+    {
+        pos = Vector3.Zero;
+        rot = Quaternion.Identity;
+        // Outermost first, as the models nest a stick: press, then sideways, then forward.
+        Press.Apply(i.Press, ref pos, ref rot);
+        (i.Axes.X > 0f ? Right : Left).Apply(MathF.Abs(i.Axes.X), ref pos, ref rot);
+        (i.Axes.Y > 0f ? Up : Down).Apply(MathF.Abs(i.Axes.Y), ref pos, ref rot);
+    }
 }
 
 /// <summary>
 /// A controller model split for hints: a body plus one part per physical control, and where each
-/// <see cref="VRControl"/> sits, all in Unity grip space. Built once per loaded file, so the hint renderer only
-/// swaps materials and button labels can point their leaders at the real button.
+/// <see cref="VRControl"/> sits, all in Unity grip space. Built once per loaded file, so the renderer only
+/// moves parts and swaps materials, and button labels can point their leaders at the real button.
 /// </summary>
 public sealed class ControllerGhostModel
 {
@@ -146,7 +168,17 @@ public sealed class ControllerGhostModel
     const string Squeeze = "xr_standard_squeeze_pressed_value";
     const string SqueezeMirror = "xr_standard_squeeze_pressed_mirror_value";
     const string Touchpad = "xr_standard_touchpad_pressed_value";
+    const string TouchpadFinger = "xr_standard_touchpad_axes_touched_value";
+    const string TouchpadX = "xr_standard_touchpad_xaxis_touched_";
+    const string TouchpadY = "xr_standard_touchpad_yaxis_touched_";
     const string Thumbstick = "xr_standard_thumbstick_pressed_value";
+    const string ThumbstickX = "xr_standard_thumbstick_xaxis_pressed_";
+    const string ThumbstickY = "xr_standard_thumbstick_yaxis_pressed_";
+    const string ThumbrestNode = "thumbrest_pressed_value";
+
+    /// <summary>The Touch Pro's stylus tip replaces the strap at the end of the handle: the body within this of its lowest
+    /// point.</summary>
+    const float StylusEnd = 0.003f;
 
     static readonly Vector3 Light = Vector3.Normalize(new Vector3(0.3f, 0.4f, 0.87f));
     static readonly string[] TriggerNodes = { "xr_standard_trigger_pressed_value" };
@@ -164,12 +196,33 @@ public sealed class ControllerGhostModel
         Touchpad,
     };
     static readonly string[] StickNodes = { Thumbstick, Touchpad };
-    static readonly string[] MenuNodes = { "menu_pressed_value", Touchpad };
+
+    // VALUE.002 and VALUE.004 are the Reverb's menu button (left, right); no other shipped file has a VALUE node.
+    static readonly string[] MenuNodes =
+    {
+        "menu_pressed_value",
+        "VALUE.002",
+        "VALUE.004",
+        Touchpad,
+    };
 
     public ControllerGhostPart[] Parts;
     readonly int[] partFor = new int[Controls];
     readonly Vector3[] spots = new Vector3[Controls];
     readonly bool[] hasSpot = new bool[Controls];
+
+    /// <summary>The Vive's second squeeze button, or -1.</summary>
+    int mirrorPart = -1;
+    Vector3? thumbrest;
+    Vector3? stylus;
+
+    /// <summary>The model says where a finger on its pad is: at rest and at each edge.</summary>
+    bool hasPad;
+    Vector3 padRest,
+        padRight,
+        padLeft,
+        padUp,
+        padDown;
 
     /// <summary>Index into <see cref="Parts"/> of the mesh that is <paramref name="c"/>, or -1 (no mesh, or
     /// no node).</summary>
@@ -181,6 +234,77 @@ public sealed class ControllerGhostModel
     {
         grip = spots[(int)c];
         return hasSpot[(int)c];
+    }
+
+    /// <summary>The physical control <paramref name="c"/> is on a controller that has it.</summary>
+    public static GhostControl ControlOf(VRControl c) =>
+        c switch
+        {
+            VRControl.Trigger => GhostControl.Trigger,
+            VRControl.Grip => GhostControl.Grip,
+            VRControl.Primary => GhostControl.Primary,
+            VRControl.Secondary => GhostControl.Secondary,
+            VRControl.Menu => GhostControl.Menu,
+            _ => GhostControl.Stick,
+        };
+
+    /// <summary>The part <paramref name="c"/> lights is <paramref name="c"/> itself, or <paramref name="c"/> has no part
+    /// and stands as its own dot; false where it borrows the touchpad, whose finger is the Pad's to show.</summary>
+    public bool Owns(VRControl c) => PartFor(c) < 0 || Parts[PartFor(c)].Control == ControlOf(c);
+
+    /// <summary>Where a control no hint names is, in grip space. The thumbrest: false where the model has none. The stylus
+    /// tip: the handle's end on every model, since no file marks it; only a controller that reports a stylus force (Touch
+    /// Pro) ever shows it. False for the rest.</summary>
+    public bool TrySpot(GhostControl c, out Vector3 grip)
+    {
+        var spot = c switch
+        {
+            GhostControl.Thumbrest => thumbrest,
+            GhostControl.Stylus => stylus,
+            _ => null,
+        };
+        grip = spot.GetValueOrDefault();
+        return spot.HasValue;
+    }
+
+    /// <summary>Where the finger on <paramref name="c"/> is, in grip space with the control at rest: its true place on a
+    /// pad and on a trigger that senses it, the control's own spot elsewhere. Allocation-free.</summary>
+    public Vector3 FingerAt(GhostControl c, in GhostInput i, bool left)
+    {
+        switch (c)
+        {
+            case GhostControl.Pad when hasPad:
+                return padRest
+                    + ((i.Axes.X > 0f ? padRight : padLeft) - padRest) * MathF.Abs(i.Axes.X)
+                    + ((i.Axes.Y > 0f ? padUp : padDown) - padRest) * MathF.Abs(i.Axes.Y);
+            case GhostControl.Pad:
+                // A WMR controller on the generic model: forward ends on the Secondary dot, back on Primary, which are
+                // what a click there presses.
+                var back = ControllerLabels.Spot(VRControl.Primary, left, this);
+                var forward = ControllerLabels.Spot(VRControl.Secondary, left, this);
+                return (back + forward) * 0.5f
+                    + (forward - back) * (0.5f * i.Axes.Y)
+                    + new Vector3(0.008f * i.Axes.X, 0f, 0f);
+            case GhostControl.Trigger:
+                // Axes are curl and slide. The fingertip crosses the trigger toward the palm side (-X on the right hand),
+                // comes back as it is drawn in, and a pointed finger lifts off toward -Y.
+                float tip = left ? 1f : -1f;
+                return ControllerLabels.Spot(VRControl.Trigger, left, this)
+                    + new Vector3(tip * (0.5f - i.Axes.Y) * 0.016f, -0.010f * (1f - i.Axes.X), 0f);
+            case GhostControl.Grip:
+                return ControllerLabels.Spot(VRControl.Grip, left, this);
+            case GhostControl.Primary:
+                return ControllerLabels.Spot(VRControl.Primary, left, this);
+            case GhostControl.Secondary:
+                return ControllerLabels.Spot(VRControl.Secondary, left, this);
+            case GhostControl.Stick:
+                return ControllerLabels.Spot(VRControl.StickClick, left, this);
+            case GhostControl.Menu:
+                return ControllerLabels.Spot(VRControl.Menu, left, this);
+            default:
+                TrySpot(c, out var spot);
+                return spot;
+        }
     }
 
     /// <summary>
@@ -208,6 +332,8 @@ public sealed class ControllerGhostModel
             else
                 markerOn[c] = true;
         }
+        if (mirrorPart >= 0)
+            partOn[mirrorPart] = partOn[PartFor(VRControl.Grip)];
     }
 
     /// <summary>Baked light for a grip-space normal: 0.55 facing away, 1 facing the light.</summary>
@@ -251,6 +377,7 @@ public sealed class ControllerGhostModel
         var chosen = new int[Controls];
         var groupOf = new Dictionary<int, int>();
         var groupNodes = new List<int>();
+        var groupControls = new List<GhostControl>();
         for (int c = 0; c < Controls; c++)
         {
             chosen[c] = -1;
@@ -264,13 +391,24 @@ public sealed class ControllerGhostModel
             {
                 groupOf[chosen[c]] = groupNodes.Count;
                 groupNodes.Add(chosen[c]);
+                groupControls.Add(
+                    model.Nodes[chosen[c]].Name == Touchpad
+                        ? GhostControl.Pad
+                        : ControlOf((VRControl)c)
+                );
             }
         }
-        // The Vive has a squeeze button on each side; both are the grip.
+        // The Vive has a squeeze button on each side; both are the grip, and each moves its own way.
         int grip = chosen[(int)VRControl.Grip];
         int mirror = model.Find(SqueezeMirror);
         if (grip >= 0 && mirror >= 0 && !groupOf.ContainsKey(mirror))
-            groupOf[mirror] = groupOf[grip];
+        {
+            groupOf[mirror] = groupNodes.Count;
+            groupNodes.Add(mirror);
+            groupControls.Add(GhostControl.Grip);
+        }
+        else
+            mirror = -1;
 
         // builders[0] is the body, builders[1 + group] a control's part.
         var builders = new PartBuilder[groupNodes.Count + 1];
@@ -296,8 +434,12 @@ public sealed class ControllerGhostModel
         for (int i = 0; i < builders.Length; i++)
         {
             partOfBuilder[i] = builders[i].Empty ? -1 : parts.Count;
-            if (!builders[i].Empty)
-                parts.Add(builders[i].Part(i == 0 ? "body" : model.Nodes[groupNodes[i - 1]].Name));
+            if (builders[i].Empty)
+                continue;
+            var part = builders[i].Part(i == 0 ? "body" : model.Nodes[groupNodes[i - 1]].Name);
+            if (i > 0)
+                SetMoves(part, model, groupNodes[i - 1], groupControls[i - 1]);
+            parts.Add(part);
         }
         g.Parts = parts.ToArray();
 
@@ -315,9 +457,99 @@ public sealed class ControllerGhostModel
                 ? ToGrip(model.World(chosen[c]).Translation)
                 : builders[b].Centre;
         }
+        if (mirror >= 0 && g.PartFor(VRControl.Grip) >= 0)
+        {
+            var half = builders[1 + groupOf[mirror]];
+            if (!half.Empty)
+            {
+                g.mirrorPart = partOfBuilder[1 + groupOf[mirror]];
+                g.spots[(int)VRControl.Grip] = builders[1 + groupOf[grip]].CentreWith(half);
+            }
+        }
+        g.thumbrest = At(model, ThumbrestNode);
+        if (!builders[0].Empty)
+            g.stylus = builders[0].LowEnd(StylusEnd);
+        g.FindPad(model);
         g.spots[(int)VRControl.StickUp] += new Vector3(0f, -StickFlick, 0f);
         g.spots[(int)VRControl.StickDown] += new Vector3(0f, StickFlick, 0f);
         return g;
+    }
+
+    /// <summary>A node's place in grip space, or null when the model has no such node.</summary>
+    static Vector3? At(GlbModel model, string node)
+    {
+        int n = model.Find(node);
+        return n < 0 ? null : ToGrip(model.World(n).Translation);
+    }
+
+    /// <summary>The pad's finger places. Forward is the y axis's min end, as on the sticks.</summary>
+    void FindPad(GlbModel model)
+    {
+        if (
+            At(model, TouchpadFinger) is not { } rest
+            || At(model, TouchpadX + "max") is not { } right
+            || At(model, TouchpadX + "min") is not { } left
+            || At(model, TouchpadY + "min") is not { } up
+            || At(model, TouchpadY + "max") is not { } down
+        )
+            return;
+        hasPad = true;
+        padRest = rest;
+        padRight = right;
+        padLeft = left;
+        padUp = up;
+        padDown = down;
+    }
+
+    /// <summary>Gives a part its control and the end poses the file names for its node.</summary>
+    static void SetMoves(ControllerGhostPart part, GlbModel model, int node, GhostControl control)
+    {
+        part.Control = control;
+        part.Press = Move(
+            model,
+            node,
+            part.Node.Replace("VALUE.", "PRESSED.", StringComparison.Ordinal)
+                .Replace("_value", "_max", StringComparison.Ordinal)
+        );
+        if (control != GhostControl.Stick)
+            return;
+        int x = model.Find(ThumbstickX + "value"),
+            y = model.Find(ThumbstickY + "value");
+        part.Right = Move(model, x, ThumbstickX + "max");
+        part.Left = Move(model, x, ThumbstickX + "min");
+        // Forward, toward the fingers, is the y axis's min end in every shipped file.
+        part.Up = Move(model, y, ThumbstickY + "min");
+        part.Down = Move(model, y, ThumbstickY + "max");
+    }
+
+    /// <summary>The move that takes <paramref name="node"/> to where <paramref name="end"/> stands; none when either is
+    /// missing or they stand in the same place.</summary>
+    static GhostMove Move(GlbModel model, int node, string end)
+    {
+        int e = model.Find(end);
+        if (node < 0 || e < 0)
+            return default;
+        var rest = model.World(node);
+        var full = model.World(e);
+        if (!Matrix4x4.Invert(rest, out var inverse))
+            return default;
+        // The move in the file's axes, seen through the Z flip (ToGrip).
+        var flip = Matrix4x4.CreateScale(1f, 1f, -1f);
+        if (!Matrix4x4.Decompose(flip * inverse * full * flip, out _, out var turn, out _))
+            return default;
+        var from = ToGrip(rest.Translation);
+        var to = ToGrip(full.Translation);
+        // Twice the vector part's length is the angle in radians, for one this small.
+        bool still =
+            Vector3.Distance(from, to) < 1e-5f
+            && 2f * new Vector3(turn.X, turn.Y, turn.Z).Length() < 0.01f * UnityQuat.Deg2Rad;
+        return new GhostMove
+        {
+            Has = !still,
+            From = from,
+            To = to,
+            Turn = turn,
+        };
     }
 
     /// <summary>Collects one part's triangles in grip space.</summary>
@@ -334,6 +566,25 @@ public sealed class ControllerGhostModel
 
         /// <summary>Centre of the bounds.</summary>
         public Vector3 Centre => (min + max) * 0.5f;
+
+        /// <summary>Centre of the bounds of both.</summary>
+        public Vector3 CentreWith(PartBuilder o) =>
+            (Vector3.Min(min, o.min) + Vector3.Max(max, o.max)) * 0.5f;
+
+        /// <summary>Bounds centre of the vertices within <paramref name="depth"/> of the lowest Z.</summary>
+        public Vector3 LowEnd(float depth)
+        {
+            Vector3 low = new(float.MaxValue),
+                high = new(float.MinValue);
+            foreach (var p in positions)
+            {
+                if (p.Z > min.Z + depth)
+                    continue;
+                low = Vector3.Min(low, p);
+                high = Vector3.Max(high, p);
+            }
+            return (low + high) * 0.5f;
+        }
 
         public void Add(GlbPrimitive[] primitives, Matrix4x4 world)
         {
