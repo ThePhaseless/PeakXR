@@ -1135,14 +1135,15 @@ internal sealed class PackPanel : IGripExtension
 
     // ------------------------------------------------------------------ pointing
 
-    /// <summary>This hand may point: tracked, carrying no pack, holding no wall or rope, with nothing blocking input
-    /// (decision 7).</summary>
+    /// <summary>This hand may point: tracked, carrying no pack, holding no wall or rope, not holding a caught friend,
+    /// whom the pull brings within the wheel's reach (#451), with nothing blocking input (decision 7).</summary>
     private static bool CanPoint(Character c, bool left)
     {
         ref var s = ref VRInput.Hand(left);
         return s.Tracked
             && !PackHold.Instance.Carrying(left)
             && !PhysicalInteraction.WorldGripHolds(left)
+            && !SocialHands.Instance.HoldsFriend(left)
             && !c.data.usingWheel
             && BodyInventory.CanDoInput != null
             && BodyInventory.CanDoInput(c);

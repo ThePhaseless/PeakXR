@@ -84,15 +84,7 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.Coach + 1, DenyReason.PocketFull);
         Assert.Equal(DenyReason.PocketFull + 1, DenyReason.OutOfSight);
         Assert.Equal(DenyReason.OutOfSight + 1, DenyReason.BackTaken);
-        Assert.Equal(DenyReason.BackTaken + 1, DenyReason.ReachToward);
-        Assert.Equal(DenyReason.ReachToward + 1, DenyReason.Count);
-    }
-
-    [Fact]
-    public void ReachToward_SaysHowToReach()
-    {
-        Assert.Equal("Reach toward them", DenyText.Label(DenyReason.ReachToward));
-        Assert.Equal("Open hand at the ring", DenyText.Hint(DenyReason.ReachToward));
+        Assert.Equal(DenyReason.BackTaken + 1, DenyReason.Count);
     }
 
     [Fact]

@@ -334,9 +334,8 @@ internal sealed class GestureEmotes : MonoBehaviour
     private static bool ThumbJustLifted(bool left) =>
         EmoteGestures.ThumbJustLifted(Time.unscaledTime - thumbOnAt[left ? 0 : 1]);
 
-    /// <summary>How far this hand is out, on the reach-out's own measure and arm (Core <see cref="ReachOut"/>, tracking
-    /// space, never under <see cref="ReachOut.MinArm"/>): a learner that shrank the arm must not shut the thumbs-up out
-    /// (<see cref="EmoteGestures.ThumbMaxStretch"/>, #146).</summary>
+    /// <summary>How far this hand is out, on the reach's own measure and arm (Core <see cref="ReachOut"/>,
+    /// <see cref="PalmReach.Arm"/>, tracking space), for <see cref="EmoteGestures.ThumbMaxStretch"/> (#146).</summary>
     private static float Stretch(bool left)
     {
         var headRotation = VRInput.HeadRotation.N();
@@ -347,12 +346,15 @@ internal sealed class GestureEmotes : MonoBehaviour
                 left
             ),
             VRInput.Hand(left).Position.N(),
-            SocialHands.Instance.ReachOutArm
+            PalmReach.Arm
         );
     }
 
+    /// <summary>This hand reaches for something (<see cref="EmoteGestures.HandBusy"/>), or holds a caught friend: its
+    /// shaking is no wave (#451).</summary>
     private static bool HandBusy(bool left, Vector3 hand) =>
-        EmoteGestures.HandBusy(
+        SocialHands.Instance.HoldsFriend(left)
+        || EmoteGestures.HandBusy(
             MidGrab(left),
             AtHold(hand),
             Interact.Climb.ClimbHover.Shown(left),

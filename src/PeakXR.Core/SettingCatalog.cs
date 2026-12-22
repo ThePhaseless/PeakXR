@@ -865,7 +865,6 @@ public static class SettingCatalog
             ItemsFriendsPage,
             SettingTier.Advanced,
             "Social|HandReach",
-            "Social|ReachOutStretch",
             "Social|StruggleByShaking",
             "Social|GiveUpGuard",
             "Social|PullToPluck",

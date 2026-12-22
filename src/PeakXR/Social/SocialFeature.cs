@@ -5,9 +5,10 @@ using PeakXR.VR;
 namespace PeakXR.Social;
 
 /// <summary>
-/// <c>interact.social</c>: player-to-player interactions by hand. Grip a friend to help them up, carry or drop
-/// them, open their pack from behind or pluck thorns and arrows (yours too); hold food at their mouth to feed
-/// them; shake free of webs; grasp haptics; and a guard so a grip cannot speed up giving up while passed out.
+/// <c>interact.social</c>: player-to-player interactions by hand. Hold an open palm out to a friend in trouble, or grip
+/// them, to help them up; grip to carry or drop them, open their pack from behind or pluck thorns and arrows (yours
+/// too); hold food at their mouth to feed them; shake free of webs; grasp haptics; and a guard so a grip cannot speed
+/// up giving up while passed out.
 /// Targets come from hand proximity, actions from the game's own interact, reach and use-on-friend paths.
 /// </summary>
 public sealed class SocialFeature : Feature
@@ -46,8 +47,6 @@ public sealed class SocialFeature : Feature
         Patch(typeof(SocialPatches.Grasp));
         UI.Affordances.Affordance.ReasonContext = SocialHands.RefusalContext;
         GripHooks.Register(SocialHands.Instance);
-        // After every extension, whatever the feature order: a body slot at the hand outranks a reach past it.
-        GripHooks.Register(SocialHands.ReachOutExtension, last: true);
         // Tick only runs in VR (SocialPatches.IsLocal), so the grips it would clear are cleared when VR stops.
         VRSession.Stopped += SocialHands.Instance.Reset;
     }

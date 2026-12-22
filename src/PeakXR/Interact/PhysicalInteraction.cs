@@ -953,6 +953,28 @@ internal static class PhysicalInteraction
         && !c.data.isVineClimbing
         && c.data.currentClimbHandle == null;
 
+    /// <summary><see cref="Airborne"/> for longer than the ground flag's single-step drops
+    /// (<see cref="GripIntent.OnFeet"/>).</summary>
+    private static bool Falling(Character c) =>
+        Airborne(c) && !GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded);
+
+    /// <summary>This press closes on the friend the hand holds or reaches for (#451). An ordinary Steam Frame grip reads
+    /// as pointing, so a fist means something else only when its aim meets something else, by the index alone since the
+    /// other fingers lag the grip. The friend is no rival, nor a thorn or arrow in the player's own body, which the game's
+    /// pick can answer whatever the ray meets (Interaction.cs:156-194, :268). One game pick, on a press before the
+    /// catch.</summary>
+    private static bool ClenchesOnFriend(Hand hand, Character c, VRRig rig, InteractConfig cfg)
+    {
+        var social = Social.SocialHands.Instance;
+        if (!social.TakesClench(c, hand.Left, GesturePosed(hand)))
+            return false;
+        bool indexOut = LocalAvatar.ControllerCurls(hand.Left).Index < GripIntent.PointedIndex;
+        return social.HoldsFriend(hand.Left)
+            || AimedAt(hand.Left, indexOut, rig, c, cfg, out var aimed) == AimedTarget.None
+            || aimed is CharacterInteractible
+            || (aimed is ThornOnMe thorn && thorn.character == c);
+    }
+
     private static bool Holding(Character c, out Item item)
     {
         item = c.data.currentItem;
@@ -969,6 +991,9 @@ internal static class PhysicalInteraction
         /// <summary>The point of <see cref="Target"/> nearest the hand.</summary>
         public Vector3 TargetPoint;
         public IGripExtension Extension;
+
+        /// <summary>The fist holds the friend the open palm reaches for (<see cref="ClenchesOnFriend"/>).</summary>
+        public bool Clench;
         public HoldProbe Hold;
         public Item Held;
 
@@ -1005,6 +1030,18 @@ internal static class PhysicalInteraction
     )
     {
         var d = default(Decision);
+        // A hand that holds a caught friend, or closes on one it reaches for, clenches on them, whatever it passes (#451).
+        // In a fall the grip is the wall catch; before the catch a gesture fist, or one that aims at something else, is
+        // not theirs.
+        var social = Social.SocialHands.Instance;
+        if (preview ? social.HoldsFriend(hand.Left) : ClenchesOnFriend(hand, c, rig, cfg))
+        {
+            d.HeldGap = float.PositiveInfinity; // OnGripPress logs a finite gap from the held item
+            d.Extension = social; // the release still ends through EndPress
+            d.Clench = true;
+            d.Action = GripPressAction.Extension;
+            return d;
+        }
         var pos = t.position;
         IInteractible target = null;
         var candidate = GrabCandidate.None;
@@ -1106,8 +1143,8 @@ internal static class PhysicalInteraction
         // Right at the held item's second grip, within the grab radius: the one place a pointing hand still joins it.
         ctx.AtSecondGripTight =
             holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t), cfg.GrabRadius);
-        // Armed now only: in the grace the reach-out claims nothing, so the second-hand join must not yield to it (#79).
-        ctx.ReachingOut = !thisHolds && Social.SocialHands.Instance.ReachOutArmedNow(hand.Left);
+        // The narrow cone, not the reach's own: that would refuse an ordinary join near a friend who climbs below (#149).
+        ctx.ReachingOut = !thisHolds && holding && social.ReachingPast(hand.Left);
         if (cfg.PhysicalClimb)
         {
             d.Hold = ProbeHold(c, rig, pos, t, cfg, d.Held);
@@ -1131,7 +1168,7 @@ internal static class PhysicalInteraction
         d.Action = GripIntent.OnPress(ctx);
         if (d.Action != GripPressAction.SecondHand)
         {
-            // A target at the hand keeps a reach past it (the fallback extensions) out; airborne, the wall catch.
+            // A target at the hand keeps a reach past it (a pointed backpack) out; airborne, the wall catch.
             d.Extension = GripHooks.Claim(
                 new GripHookContext(
                     c,
@@ -1214,7 +1251,7 @@ internal static class PhysicalInteraction
             cfg.HandAimedInteract
             && !c.data.isClimbing
             && GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded)
-            && !Social.SocialHands.Instance.ReachOutArmed(hand.Left)
+            && !Social.SocialHands.Instance.HoldsFriend(hand.Left)
             && !Inventory.PackPanel.Instance.OnRow(hand.Left)
             && Inventory.PackPanel.Instance.PointHand != (hand.Left ? 0 : 1)
             && !Inventory.PackPanel.Instance.HoldsPointed(hand.Left ? 0 : 1)
@@ -1320,7 +1357,10 @@ internal static class PhysicalInteraction
         {
             case GripPressAction.Extension:
                 hand.Extension = extension;
-                extension.BeginPress(hook);
+                if (d.Clench)
+                    Social.SocialHands.Instance.BeginClench(hand.Left);
+                else
+                    extension.BeginPress(hook);
                 break;
             case GripPressAction.GrabItem:
                 // Beside a Held pack carry the grab goes into this hand, as the game's equip does (Inventory.PackHold).
@@ -1502,15 +1542,17 @@ internal static class PhysicalInteraction
                     : default
             );
         }
-        // An open hand held out at a friend in trouble whose reach-out was not armed (#451): told at the hand, with
-        // the ring on the friend's hand. Last: the refusals above name something at the hand or on its aim.
+        // The other hand holds an item: the game reaches for nobody (CharacterGrabbing.CanGrab), and a fist closed on that
+        // friend asks why (#451). Told here, not by the reach's own cue: this press presses interact, which ends the reach
+        // (HandBusy).
         else if (
             unclaimed
+            && holding
             && !hand.Catching
             && !GesturePosed(hand)
-            && Social.SocialHands.Instance.ReachOutMiss(hand.Left, out var reachAt)
+            && Social.SocialHands.Instance.ReachingOut(hand.Left)
         )
-            Affordance.DenyAtHand(hand.Left, DenyReason.ReachToward, DenyHint.At(reachAt));
+            Affordance.DenyAtHand(hand.Left, DenyReason.HandsFull, DenyHint.OtherHand(hand.Left));
     }
 
     /// <summary>The probe's rock is past the reach: past the game's reach from the camera, "too far" with where that
@@ -3308,12 +3350,13 @@ internal static class PhysicalInteraction
         held != null && hit.collider.GetComponentInParent<Item>() == held;
 
     /// <summary>
-    /// Something nearer than a friend takes this hand's grip now, so interact.social's reach-out must neither ring
-    /// nor claim it: a grip already owned, a free fall (the wall catch), a grab target the glow found, a climbable
-    /// hold or rock at the hand (the press's NearClimbable terms), or an extension that claims with no grab target
-    /// (body slot, rope, vine or handle, a thorn, tick or worn pack, a body-part refusal). No rig hand reads as busy.
-    /// Callers ask only while a friend is offered: it casts and walks the extensions in preview, which never
-    /// allocates (#49). <paramref name="probe"/> is the hold verdict, for the self-test note.
+    /// Something nearer than a friend takes this hand's grip now, so an open palm must not reach past it: a grip already
+    /// owned, a fall (the wall catch), whatever glows for the hand, a hold with the climb ring, or an extension that claims
+    /// with no grab target (body slot, rope, vine or handle, a thorn, tick or worn pack, a body-part refusal). Not the
+    /// friend's own body, nor rock merely beside the hand, which is normal at a lip. No rig hand reads as busy. It casts
+    /// and walks the extensions in preview, which never allocates (#49), so callers ask only for an arm that could reach
+    /// a friend (Core <see cref="PalmReach.MayBeBusy"/>). <paramref name="probe"/> is the hold verdict, for the self-test
+    /// note.
     /// </summary>
     internal static bool HandBusy(Character c, bool left, out HoldVerdict probe)
     {
@@ -3323,9 +3366,14 @@ internal static class PhysicalInteraction
         if (t == null)
             return true;
         var hand = left ? LeftHand : RightHand;
-        if (hand.Action != GripPressAction.None || Airborne(c))
+        if (hand.Action != GripPressAction.None || Falling(c))
             return true;
-        if (Time.frameCount - hand.PreviewFrame <= 1 && hand.PreviewAny)
+        // Whatever glows for this hand is what its grip takes, at the hand or on its aim. A glow on a friend is no rival;
+        // only one from the fallback interact along the aim can be on a friend.
+        if (
+            (Time.frameCount - hand.PreviewFrame <= 1 && hand.PreviewAny)
+            || GripPreview(left) is not (null or CharacterInteractible)
+        )
             return true;
         var cfg = InteractConfig.Instance;
         var item = c.data.currentItem;
@@ -3334,17 +3382,14 @@ internal static class PhysicalInteraction
         {
             var hold = ProbeHold(c, rig, pos, t, cfg, item);
             probe = hold.Verdict;
-            if (
-                hold.Verdict == HoldVerdict.Grab
-                || (!hold.Hit && NearRock(pos, cfg.ClimbRadius, item))
-            )
+            if (hold.Verdict == HoldVerdict.Grab)
                 return true;
         }
         bool thisHolds = item != null && LocalHold.ItemInLeftHand == left;
-        return GripHooks.Claim(
-                new GripHookContext(c, left, pos, item, thisHolds, preview: true),
-                fallbacks: false
-            ) != null;
+        var ctx = new GripHookContext(c, left, pos, item, thisHolds, preview: true);
+        var claim = GripHooks.Claim(ctx);
+        return claim != null
+            && !(claim is Social.SocialHands && Social.SocialHands.TouchReach(ctx));
     }
 
     /// <summary>
@@ -3403,10 +3448,10 @@ internal static class PhysicalInteraction
         Climb.ClimbHover.Hide(hand.Left, now);
         // Rock the game will not take, under a hand held out for it: the refusal shows before the grip, not after.
         var eye = Eye(rig);
-        // The reach-out's ring or refusal owns this hand's hover slot (one writer per hand).
+        // A hand that reaches for a friend is not held out for the rock behind them.
         if (
             Vector3.Distance(eye, t.position) < ClimbReach.BentArm
-            || Social.SocialHands.Instance.ReachOutShown(hand.Left)
+            || Social.SocialHands.Instance.ReachingOut(hand.Left)
         )
             return;
         if (hold.Verdict == HoldVerdict.Overhang)
