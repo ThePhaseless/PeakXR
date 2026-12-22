@@ -169,6 +169,8 @@ internal sealed partial class SelfTestRunner
                         $"{at}: slot {i} moved {up:0.000} m up and {away:0.000} m away, want {set.y:0.000} and {set.z:0.000}"
                     )
                 );
+            if (SlotGhosts.Cover(i) < 1f)
+                fails.Add(F($"{at}: slot {i} faded to {SlotGhosts.Cover(i):0.00} behind an arm"));
             float size = SlotGhosts.Drawn(i).localScale.x;
             float radius = inv.Slot(i).Radius;
             // The slot whose item is out is drawn larger, as the game's selected cell.
