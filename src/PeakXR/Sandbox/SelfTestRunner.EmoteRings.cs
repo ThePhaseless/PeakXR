@@ -10,6 +10,7 @@ using PeakXR.UI.Wheels;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
+using UnityEngine.UI;
 using Vector3 = UnityEngine.Vector3;
 
 namespace PeakXR.Sandbox;
@@ -26,6 +27,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Points sampled along each side of a slice's drawn wedge.</summary>
     const int EmoteRingsGrid = 13;
+
+    /// <summary>Most a gap between two slices may differ from the inner ring's, as a share of a slice's width: 0.6 mm on
+    /// the default wheel.</summary>
+    const float EmoteRingsGapSlack = 0.002f;
 
     /// <summary>How far up the body is warped, m: about 0.8 s of fall.</summary>
     const float EmoteRingsDrop = 3f;
@@ -106,12 +111,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.674 (#439): the emote wheel shows both of the game's pages at once, each hand opening it in turn. The inner ring
-    /// is page 1 at the wheel's set size and the outer one page 2 at the same slice size, with no slice over another, also
-    /// while one is hovered. The hand picks all 16 and nothing in the centre or past the edge; at rest it looks no name
-    /// up; between the rings it does not flicker. The other hand's laser picks both rings and nothing between two outer
-    /// slices, and the choice stays when the hand takes over from it. The sticks do nothing. Letting go plays the emote.
-    /// The backflip, which needs the ground, is grey in the air, wakes under a resting hand on landing and is refused when
-    /// let go before. Last, VR stops with the wheel open, and flat play has the game's own pages back.
+    /// is page 1 at the wheel's set size and the outer one page 2 with the same pictures, closed like the inner one, and no
+    /// slice lies over another, also while one is hovered. The hand picks all 16 and nothing in the centre or past the
+    /// edge; at rest it looks no name up; between the rings it does not flicker. The other hand's laser picks both rings,
+    /// an outer slice up to its sides, and nothing in the narrow gap between two, and the choice stays when the hand takes
+    /// over from it. The sticks do nothing. Letting go plays the emote. The backflip, which needs the ground, is grey in
+    /// the air, wakes under a resting hand on landing and is refused when let go before. Last, VR stops with the wheel
+    /// open, and flat play has the game's own pages back.
     /// </summary>
     IEnumerator EmoteRingsStep()
     {
@@ -300,13 +306,29 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>A point of a slice's drawn wedge in the world: share of its width out and degrees round.</summary>
+    /// <summary>Where a slice draws a point of the wedge's art, in the world: share of its width out and degrees
+    /// round.</summary>
     static Vector3 EmoteRingsPoint(UIWheelSlice slice, float fraction, float degrees)
     {
         var rect = (RectTransform)slice.transform;
-        float angle = degrees * Mathf.Deg2Rad;
+        var spot = WheelSegment.OnRing(fraction, degrees, RingWedge.RingOf(slice));
+        return rect.TransformPoint(new Vector3(spot.X, spot.Y, 0f) * rect.rect.width);
+    }
+
+    /// <summary>A point by the border between a slice and its clockwise neighbour, in the world: as deep in the ring as
+    /// <paramref name="fraction"/> is in the inner one, and <paramref name="across"/> of a slice's width past the
+    /// border.</summary>
+    static Vector3 EmoteRingsBorder(UIWheelSlice slice, float fraction, float across)
+    {
+        var rect = (RectTransform)slice.transform;
+        int ring = RingWedge.RingOf(slice);
+        var centre = WheelSegment.RingOffset(ring, 1f);
         return rect.TransformPoint(
-            new Vector3(-Mathf.Sin(angle), Mathf.Cos(angle), 0f) * (fraction * rect.rect.width)
+            new Vector3(
+                across - centre.X,
+                fraction + ring * WheelSegment.RingStepFraction - centre.Y,
+                0f
+            ) * rect.rect.width
         );
     }
 
@@ -320,9 +342,7 @@ internal sealed partial class SelfTestRunner
         {
             if (i == skip)
                 continue;
-            var rect = (RectTransform)slices[i].transform;
-            var local = rect.InverseTransformPoint(point);
-            if (WheelSegment.Contains(local.x, local.y, rect.rect.width))
+            if (RingWedge.Contains(slices[i], point))
                 return i;
         }
         return -1;
@@ -365,6 +385,155 @@ internal sealed partial class SelfTestRunner
         return widest;
     }
 
+    /// <summary>A slice's wedge as its mesh and the sprite's alpha draw it, whatever the hit test says.</summary>
+    sealed class EmoteRingsArt
+    {
+        readonly Transform at;
+        readonly Texture2D art;
+        readonly Vector3[] spots;
+        readonly Vector2[] uv;
+        readonly int[] triangles;
+
+        public EmoteRingsArt(UIWheelSlice slice)
+        {
+            var image = (Image)slice.GetComponentInChildren<Mask>(true).graphic;
+            at = image.transform;
+            art = image.sprite.texture;
+            var rect = image.rectTransform.rect;
+            var outer = UnityEngine.Sprites.DataUtility.GetOuterUV(image.sprite);
+            // Image's own quad, then the effects on it, as Graphic.DoMeshGeneration does.
+            using var vh = new VertexHelper();
+            vh.AddVert(
+                new Vector3(rect.xMin, rect.yMin),
+                Color.white,
+                new Vector2(outer.x, outer.y)
+            );
+            vh.AddVert(
+                new Vector3(rect.xMin, rect.yMax),
+                Color.white,
+                new Vector2(outer.x, outer.w)
+            );
+            vh.AddVert(
+                new Vector3(rect.xMax, rect.yMax),
+                Color.white,
+                new Vector2(outer.z, outer.w)
+            );
+            vh.AddVert(
+                new Vector3(rect.xMax, rect.yMin),
+                Color.white,
+                new Vector2(outer.z, outer.y)
+            );
+            vh.AddTriangle(0, 1, 2);
+            vh.AddTriangle(2, 3, 0);
+            foreach (var effect in image.GetComponents<BaseMeshEffect>())
+                effect.ModifyMesh(vh);
+            var mesh = new Mesh();
+            vh.FillMesh(mesh);
+            spots = mesh.vertices;
+            uv = mesh.uv;
+            triangles = mesh.triangles;
+            UnityEngine.Object.Destroy(mesh);
+        }
+
+        /// <summary>Whether the wedge is solid at a world point.</summary>
+        public bool Draws(Vector3 world)
+        {
+            Vector2 p = at.InverseTransformPoint(world);
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int a = triangles[i],
+                    b = triangles[i + 1],
+                    c = triangles[i + 2];
+                Vector2 ab = spots[b] - spots[a],
+                    ac = spots[c] - spots[a],
+                    ap = p - (Vector2)spots[a];
+                float area = ab.x * ac.y - ab.y * ac.x;
+                float s = (ap.x * ac.y - ap.y * ac.x) / area;
+                float t = (ab.x * ap.y - ab.y * ap.x) / area;
+                if (s < 0f || t < 0f || s + t > 1f)
+                    continue;
+                var spot = uv[a] + s * (uv[b] - uv[a]) + t * (uv[c] - uv[a]);
+                return art.GetPixelBilinear(spot.x, spot.y).a >= 0.5f;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Fails the step unless both rings are closed: at three depths, the gap between every two neighbours is as
+    /// wide as between the first two inner slices.</summary>
+    void EmoteRingsClosed(UIWheelSlice[] slices, string side, List<string> notes)
+    {
+        const float Step = 0.0005f;
+        var art = Array.ConvertAll(slices, s => new EmoteRingsArt(s));
+        foreach (float fraction in new[] { 0.25f, WheelSegment.MidFraction, 0.43f })
+        {
+            float like = 0f,
+                widest = 0f;
+            for (int i = 0; i < slices.Length; i++)
+            {
+                var self = slices[i].transform;
+                var clockwise = Quaternion.AngleAxis(-45f, self.forward) * self.up;
+                int first = i / 8 * 8;
+                int next = Array.FindIndex(
+                    slices,
+                    first,
+                    8,
+                    s => Vector3.Angle(s.transform.up, clockwise) < 1f
+                );
+                float gap = 0f;
+                for (float across = -0.03f; next >= 0 && across <= 0.03f; across += Step)
+                {
+                    var point = EmoteRingsBorder(slices[i], fraction, across);
+                    if (!art[i].Draws(point) && !art[next].Draws(point))
+                        gap += Step;
+                }
+                if (i == 0)
+                    like = gap;
+                widest = Mathf.Max(widest, gap);
+                if (next < 0 || gap <= 0f || Mathf.Abs(gap - like) > EmoteRingsGapSlack)
+                {
+                    Fail(
+                        F(
+                            $"{side}: slices {i} and {next} are {gap * 100f:0.0} % of a slice apart at {fraction:0.00}, the first inner two {like * 100f:0.0} %"
+                        )
+                    );
+                    return;
+                }
+            }
+            notes.Add(
+                F(
+                    $"{side}: gaps at {fraction:0.00} up to {widest * 100f:0.0} % of a slice, inner {like * 100f:0.0} %"
+                )
+            );
+        }
+    }
+
+    /// <summary>Fails the step unless every outer picture is the inner ring's: as big, turned the same, and straight out
+    /// by the ring's step.</summary>
+    void EmoteRingsPictures(UIWheelSlice[] slices, float width, string side)
+    {
+        for (int i = 8; i < slices.Length; i++)
+        {
+            var picture = ((EmoteWheelSlice)slices[i]).image.rectTransform;
+            var like = ((EmoteWheelSlice)slices[i - 8]).image.rectTransform;
+            Vector2 size = Vector3.Scale(picture.rect.size, picture.lossyScale);
+            Vector2 want = Vector3.Scale(like.rect.size, like.lossyScale);
+            float turned = Quaternion.Angle(picture.rotation, like.rotation);
+            float step = Vector3.Distance(picture.position, like.position) / width;
+            if (
+                Mathf.Abs(size.x / want.x - 1f) > 0.01f
+                || Mathf.Abs(size.y / want.y - 1f) > 0.01f
+                || turned > 0.5f
+                || Mathf.Abs(step - WheelSegment.RingStepFraction) > 0.003f
+            )
+                Fail(
+                    F(
+                        $"{side}: picture {i} is {size.x:0.0000} x {size.y:0.0000} m, turned {turned:0.0} deg and {step:0.000} of a slice farther out, not {want.x:0.0000} x {want.y:0.0000} m, 0 deg and {WheelSegment.RingStepFraction:0.000}"
+                    )
+                );
+        }
+    }
+
     /// <summary>Both rings as they open, then with an inner and an outer slice hovered, each with its shot.</summary>
     IEnumerator EmoteRingsDrawn(bool hand, EmoteWheel wheel, Vector3 start, List<string> notes)
     {
@@ -401,7 +570,9 @@ internal sealed partial class SelfTestRunner
         for (int i = 1; i < slices.Length; i++)
             if (Mathf.Abs(Width(slices[i]) / width - 1f) > 0.01f)
                 Fail(
-                    F($"{side}: slice {i} is {Width(slices[i]):0.0000} m wide, not {width:0.0000}")
+                    F(
+                        $"{side}: slice {i}'s rect is {Width(slices[i]):0.0000} m wide, not {width:0.0000}"
+                    )
                 );
         var rig = VRRig.Instance;
         var eye = rig.Head.position;
@@ -428,6 +599,8 @@ internal sealed partial class SelfTestRunner
                 Fail($"{side}: the wheel sorts at {order}, the wrist display at {below}");
         }
         float half = EmoteRingsClear(slices, $"{side}: at rest");
+        EmoteRingsClosed(slices, side, notes);
+        EmoteRingsPictures(slices, width, side);
         float Seen(UIWheelSlice s) =>
             Vector3.Angle(
                 EmoteRingsPoint(s, WheelSegment.MidFraction, WheelSegment.StartDegrees) - eye,
@@ -523,8 +696,8 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.15f);
     }
 
-    /// <summary>The other hand's laser on both rings and between two outer slices, then the wheel's hand onto the slice
-    /// the laser rests on.</summary>
+    /// <summary>The other hand's laser on both rings, by an outer slice's sides and in the gap to the next one, then
+    /// the wheel's hand onto the slice the laser rests on.</summary>
     IEnumerator EmoteRingsLaser(bool hand, EmoteWheel wheel, Vector3 start)
     {
         string side = Side(hand);
@@ -549,17 +722,31 @@ internal sealed partial class SelfTestRunner
         EmoteRingsExpect(wheel, wheel.data[0], $"{side}: laser on an inner slice");
         yield return Aim(EmoteRingsMiddle(slices[8]));
         EmoteRingsExpect(wheel, wheel.data[8], $"{side}: laser on an outer slice");
-        // Half a slice's turn on from the middle of an outer slice, as far out.
-        var centre = slices[0].transform.position;
-        var gap =
-            centre
-            + Quaternion.AngleAxis(22.5f, slices[0].transform.forward)
-                * (EmoteRingsMiddle(slices[8]) - centre);
+        // The parts by its sides, which only the widened wedge covers.
+        foreach (
+            float degrees in new[] { WheelSegment.StartDegrees + 3f, WheelSegment.EndDegrees - 3f }
+        )
+        {
+            yield return Aim(EmoteRingsPoint(slices[8], WheelSegment.MidFraction, degrees));
+            EmoteRingsExpect(
+                wheel,
+                wheel.data[8],
+                F($"{side}: laser on an outer slice near its side at {degrees:0} deg")
+            );
+        }
+        // Off the slices first: a hovered one is grown and reaches into the gap.
+        yield return Aim(slices[0].transform.position);
+        EmoteRingsExpect(wheel, null, $"{side}: laser in the centre");
+        var gap = EmoteRingsBorder(
+            slices[8],
+            WheelSegment.MidFraction,
+            (WheelSegment.EndMargin - WheelSegment.StartMargin) * 0.5f
+        );
         int under = EmoteRingsUnder(slices, gap);
         if (under >= 0)
             Fail($"{side}: could not set up: slice {under} fills the gap between two outer slices");
         yield return Aim(gap);
-        EmoteRingsExpect(wheel, null, $"{side}: laser between two outer slices");
+        EmoteRingsExpect(wheel, null, $"{side}: laser in the gap between two outer slices");
         yield return Aim(EmoteRingsMiddle(slices[0]));
         EmoteRingsExpect(wheel, wheel.data[0], $"{side}: laser back on the inner slice");
         if (!stepOk)

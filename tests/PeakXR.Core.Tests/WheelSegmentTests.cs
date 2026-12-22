@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace PeakXR.Core.Tests;
 
 public class WheelSegmentTests
@@ -88,64 +86,93 @@ public class WheelSegmentTests
     }
 
     [Theory]
-    [InlineData(1f, 1f)]
-    [InlineData(1.1f, 1f)] // the game grows a hovered slice to 1.1
-    [InlineData(1f, 1.1f)]
-    public void Rings_NeverOverlap(float innerScale, float outerScale)
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Rings_CloseWithTheSameNarrowGap(int ring)
     {
-        // One wedge of each ring against every slice of its own ring and the one inside it; the wheel turns onto
-        // itself every 45 degrees. A hovered slice is the only one grown.
-        for (int ring = 1; ring < 3; ring++)
+        // Straight across the border between two neighbours, at three depths of the ring.
+        foreach (float fraction in new[] { 0.25f, WheelSegment.MidFraction, 0.43f })
         {
-            foreach (var p in Wedge())
-            {
-                var outer = p * outerScale + WheelSegment.RingOffset(ring, Width);
-                for (int slot = 0; slot < 8; slot++)
-                {
-                    Assert.False(
-                        InSlice(outer, ring - 1, slot, innerScale),
-                        $"ring {ring} at {p} lies on slice {slot} of the ring inside it"
-                    );
-                    if (slot != 0)
-                        Assert.False(
-                            InSlice(outer, ring, slot, 1f),
-                            $"ring {ring} at {p} lies on its neighbour {slot}"
-                        );
-                }
-            }
+            float y = (fraction + ring * WheelSegment.RingStepFraction) * Width;
+            int open = 0;
+            for (float x = -60f; x <= 60f; x += 0.25f)
+                if (!InSlice(new Vector2(x, y), ring, 0) && !InSlice(new Vector2(x, y), ring, 7))
+                    open++;
+            Assert.InRange(open * 0.25f, 20f, 22f);
         }
     }
 
-    private static IEnumerable<Vector2> Wedge()
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(1.1f)] // the game grows a hovered slice to 1.1
+    public void Rings_NeverOverlap(float scale)
     {
-        const int Steps = 24;
-        for (int a = 0; a <= Steps; a++)
+        // The wheel turns onto itself every 45 degrees, so one slice of each ring stands for all; a hovered slice is the
+        // only one grown.
+        for (int ring = 0; ring < 3; ring++)
+        for (float x = -0.62f; x < 0.62f; x += 0.002f)
+        for (float y = -0.62f; y < 0.62f; y += 0.002f)
         {
-            for (int r = 0; r <= Steps; r++)
+            if (!WheelSegment.Contains(x, y, 1f, ring))
+                continue;
+            var drawn = new Vector2(x, y) * (scale * Width) + WheelSegment.RingOffset(ring, Width);
+            for (int other = 0; other < 3; other++)
+            for (int slot = 0; slot < 8; slot++)
+                if ((other != ring || slot != 0) && InSlice(drawn, other, slot))
+                    Assert.Fail($"ring {ring} at ({x}, {y}) lies on slice {slot} of ring {other}");
+        }
+    }
+
+    [Fact]
+    public void OnRing_InnerRing_IsTheArtItself()
+    {
+        for (float degrees = -6f; degrees <= 48f; degrees += 1.5f)
+        {
+            var (x, y) = Polar(degrees, WheelSegment.MidFraction);
+            var spot = WheelSegment.OnRing(WheelSegment.MidFraction, degrees, 0) * Width;
+            TestUtil.Near(x, spot.X, 0.01f);
+            TestUtil.Near(y, spot.Y, 0.01f);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void OnRing_KeepsHeightAndSides_AndMeetsTheHitShape(int ring)
+    {
+        foreach (float fraction in new[] { 0.19f, 0.225f, 0.338f, 0.45f, 0.49f })
+        {
+            float last = float.NegativeInfinity;
+            for (float degrees = -6f; degrees <= 48f; degrees += 0.5f)
             {
-                var (x, y) = Polar(
-                    float.Lerp(
-                        WheelSegment.StartDegrees,
-                        WheelSegment.EndDegrees,
-                        a / (float)Steps
-                    ),
-                    float.Lerp(
-                        WheelSegment.InnerFraction,
-                        WheelSegment.OuterFraction,
-                        r / (float)Steps
-                    )
+                var spot = WheelSegment.OnRing(fraction, degrees, ring);
+                var p = spot + WheelSegment.RingOffset(ring, 1f);
+                TestUtil.Near(fraction + ring * WheelSegment.RingStepFraction, p.Length(), 1e-4f);
+                float at = MathF.Atan2(-p.X, p.Y);
+                Assert.True(at > last, $"folds at {degrees} degrees");
+                last = at;
+                var art = WheelSegment.OnRing(fraction, degrees, 0);
+                // As far from the nearer border as in the art, so corners and gap keep their shape.
+                if (degrees <= 12f)
+                    TestUtil.Near(art.X, p.X, 1e-4f);
+                if (degrees >= 33f)
+                    TestUtil.Near(art.X + art.Y, p.X + p.Y, 1e-4f);
+                Assert.Equal(
+                    WheelSegment.Contains(art.X, art.Y, 1f),
+                    WheelSegment.Contains(spot.X, spot.Y, 1f, ring)
                 );
-                yield return new Vector2(x, y);
             }
         }
     }
 
     /// <summary>Whether a point in the wheel's plane lies on a slice's drawn wedge.</summary>
-    private static bool InSlice(Vector2 point, int ring, int slot, float scale)
+    private static bool InSlice(Vector2 point, int ring, int slot)
     {
-        var local = Vector2.Transform(point, Matrix3x2.CreateRotation(-slot * MathF.PI / 4f));
-        local = (local - WheelSegment.RingOffset(ring, Width)) / scale;
-        return WheelSegment.Contains(local.X, local.Y, Width);
+        var local =
+            Vector2.Transform(point, Matrix3x2.CreateRotation(-slot * MathF.PI / 4f))
+            - WheelSegment.RingOffset(ring, Width);
+        return WheelSegment.Contains(local.X, local.Y, Width, ring);
     }
 
     [Fact]

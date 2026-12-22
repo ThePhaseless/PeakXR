@@ -622,8 +622,9 @@ internal sealed class WheelDriver
     }
 
     /// <summary>Every page at once (#439): the game's slices stay page 1, and each further page is a ring of copies of them
-    /// around it, same size, straight out from the slice they copy. The copies are the game's own slice, so hovering,
-    /// greying and playing run its code. A place the data does not fill is the game's own blank slice.</summary>
+    /// around it, straight out from the slice they copy, with the same pictures and the wedge widened
+    /// (<see cref="RingWedge"/>) so the ring closes. The copies are the game's own slice, so hovering, greying and
+    /// playing run its code. A place the data does not fill is the game's own blank slice.</summary>
     private static UIWheelSlice[] AllPages(EmoteWheel e)
     {
         int count = e.slices.Length;
@@ -639,8 +640,15 @@ internal sealed class WheelDriver
             var copy = Object.Instantiate(source, source.transform.parent);
             copy.name = $"PeakXR_EmoteSlice{i}";
             var rect = (RectTransform)copy.transform;
-            var offset = WheelSegment.RingOffset(i / count, rect.rect.width);
-            rect.localPosition += rect.localRotation * new Vector3(offset.X, offset.Y, 0f);
+            var step = WheelSegment.RingOffset(i / count, rect.rect.width);
+            var offset = new Vector3(step.X, step.Y, 0f);
+            rect.localPosition += rect.localRotation * offset;
+            RingWedge.Widen(copy, i / count);
+            // The graphic that catches the pointer is a 45-degree sector round its own centre: only from the wheel's
+            // centre does it reach the widened sides.
+            foreach (var g in copy.GetComponentsInChildren<Graphic>(true))
+                if (g.raycastTarget)
+                    g.transform.localPosition -= offset;
             copy.Init(i < e.data.Length ? e.data[i] : null, e);
             all[i] = copy;
         }
