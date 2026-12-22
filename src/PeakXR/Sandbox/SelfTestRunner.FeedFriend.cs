@@ -714,27 +714,31 @@ internal sealed partial class SelfTestRunner
         // host's mouth).
         var info = new ItemHoldInfo();
         // As far as food is fetched, five tries (MP run 14: three within 40 m were all out of reach).
-        yield return GrabReachable(
-            i =>
-                !i.canUseOnFriend
-                && !IsFood(i)
-                // No trigger use of its own: one that has one (MP run 15's Flare) is no hand-over at all, so its
-                // trigger stays its own and nothing is refused (HandOver ownUse).
-                && !i.CanUsePrimary()
-                // Nor an aimed use the trigger reaches another way (MP run 22's piton: SpikeCue's NoWall). The mod
-                // says CantUse for any refusal at a friend's mouth now; a plain item keeps the step about that alone.
-                && !i.TryGetComponent<ClimbingSpikeComponent>(out _)
-                && !i.TryGetComponent<RopeTier>(out _)
-                && !i.TryGetComponent<RopeShooter>(out _)
-                && !i.TryGetComponent<VineShooter>(out _)
-                && !i.TryGetComponent<Constructable>(out _)
-                && info.Bind(i)
-                && info.Profile.Handedness == Handedness.OneHand,
-            null,
-            NearItems,
-            5,
-            nextOnMiss: true,
-            spawn: MpPlainItem
+        yield return FeedItem(
+            MpPlainItem,
+            () =>
+                GrabReachable(
+                    i =>
+                        !i.canUseOnFriend
+                        && !IsFood(i)
+                        // No trigger use of its own: one that has one (MP run 15's Flare) is no hand-over at all, so its
+                        // trigger stays its own and nothing is refused (HandOver ownUse).
+                        && !i.CanUsePrimary()
+                        // Nor an aimed use the trigger reaches another way (MP run 22's piton: SpikeCue's NoWall). The mod
+                        // says CantUse for any refusal at a friend's mouth now; a plain item keeps the step about that alone.
+                        && !i.TryGetComponent<ClimbingSpikeComponent>(out _)
+                        && !i.TryGetComponent<RopeTier>(out _)
+                        && !i.TryGetComponent<RopeShooter>(out _)
+                        && !i.TryGetComponent<VineShooter>(out _)
+                        && !i.TryGetComponent<Constructable>(out _)
+                        && info.Bind(i)
+                        && info.Profile.Handedness == Handedness.OneHand,
+                    null,
+                    NearItems,
+                    5,
+                    nextOnMiss: true,
+                    spawn: MpPlainItem
+                )
         );
         if (!stepOk || stepSkip != null)
             yield break;
@@ -820,10 +824,14 @@ internal sealed partial class SelfTestRunner
         Script(true).Trigger = 0f;
         Script(false).Trigger = 0f;
         yield return null;
-        yield return GrabReachable(
-            i => i.name.StartsWith(MpDagger, StringComparison.Ordinal),
-            nextOnMiss: true,
-            spawn: MpDagger
+        yield return FeedItem(
+            MpDagger,
+            () =>
+                GrabReachable(
+                    i => i.name.StartsWith(MpDagger, StringComparison.Ordinal),
+                    nextOnMiss: true,
+                    spawn: MpDagger
+                )
         );
         if (stepOk && stepSkip == null)
             yield return DaggerHeldOut(HeldItem());
@@ -1136,6 +1144,11 @@ internal sealed partial class SelfTestRunner
         cpItemId = HeldItem().itemID;
         yield return GripForUse(left);
     }
+
+    /// <summary>The item a step only holds out: put in A's hand beside the dummy, where a dropped one often lay out of
+    /// the walk's reach, and fetched by <paramref name="fetch"/> beside a real host.</summary>
+    IEnumerator FeedItem(string prefab, Func<IEnumerator> fetch) =>
+        Host() == DummyFriend.Body ? FeedGive(prefab, left: false) : fetch();
 
     /// <summary>The hands free to turn and the head level again: a look pinned to a point would turn no walk.</summary>
     IEnumerator FeedLetGo()
