@@ -249,7 +249,7 @@ internal sealed class PreviewStage : MonoBehaviour
 
     /// <summary>
     /// Writes the description strip of the page on show, when it has one: while a preview shows, its apply note in the
-    /// game's warning red on a line of its own, then its description; else the hint of the row the laser is on; else,
+    /// game's warning red, then its description on the same paragraph (the strip holds two lines); else the hint of the row the laser is on; else,
     /// outside the comfort-first view, the page's own hint. Again after every fill, so a refill under a showing
     /// preview puts the text back.
     /// </summary>
@@ -264,7 +264,7 @@ internal sealed class PreviewStage : MonoBehaviour
             var def = entry.Definition;
             var note = SettingPreviewTable.ApplyNote(def.Section, def.Key);
             var description = NoParse(entry.Description?.Description);
-            text = note != null ? $"<color=#FF7575>{note}</color>\n{description}" : description;
+            text = note != null ? $"<color=#FF7575>{note}</color> {description}" : description;
         }
         else if (hint != null)
             text = hint;

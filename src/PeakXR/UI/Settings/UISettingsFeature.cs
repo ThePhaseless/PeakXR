@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -51,6 +52,17 @@ public sealed class UISettingsFeature : Feature
                 $"[ui.settings] Controls page note skipped: {e.GetBaseException().Message}"
             );
         }
+        // Nor must a renamed language event: only the refit after a language change hangs on it.
+        try
+        {
+            HookLanguage();
+        }
+        catch (System.Exception e)
+        {
+            Plugin.Log.LogWarning(
+                $"[ui.settings] settings page not refitted on a language change: {e.GetBaseException().Message}"
+            );
+        }
         Plugin.Log.LogInfo(
             SliderTextPatch.Target != null
                 ? "[ui.settings] VR tab sliders: FloatSettingUI.GetFormattedString patched, rows keep their own format"
@@ -70,6 +82,11 @@ public sealed class UISettingsFeature : Feature
         saver.AddComponent<ConfigSaver>();
         saver.AddComponent<PreviewStage>();
     }
+
+    /// <summary>Raised once every shown text has its new string (A/LocalizedText.cs:528). Never inlined: a missing field
+    /// throws where the method holding it is compiled, which must be inside the caller's try.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void HookLanguage() => LocalizedText.OnLangugageChanged += VRTabGrid.RefitSoon;
 }
 
 /// <summary>Saves the config file shortly after the last change made from the tab.</summary>
@@ -103,7 +120,8 @@ internal static class SettingsMenuEnablePatch
         }
     }
 
-    private static void AddTab(SharedSettingsMenu __instance)
+    /// <summary>Adds the VR tab when it is due and missing.</summary>
+    internal static void AddTab(SharedSettingsMenu __instance)
     {
         if (!UISettingsFeature.ShowsTab)
             return;
@@ -136,8 +154,9 @@ internal static class SettingsMenuEnablePatch
 }
 
 /// <summary>
-/// Fills the VR tab. The game spawns nothing for the unknown category, then the generated rows are
-/// spawned with the game's own cell prefab and added to its cell list so the next tab switch clears them.
+/// Fills the VR tab, and lays the game's own tabs out for the headset. The game spawns nothing for the unknown
+/// category, then the generated rows are spawned with the game's own cell prefab and added to its cell list so the next
+/// tab switch clears them.
 /// A/SharedSettingsMenu.cs:39 <c>public void ShowSettings(SettingsCategory category)</c>.
 /// </summary>
 [HarmonyPatch]
@@ -175,19 +194,24 @@ internal static class ShowSettingsPatch
         World.WorldCanvases.Restrip(__instance);
         VRTabGrid.Clear(__instance);
         if (category != VRTab.Category)
+        {
+            if (VRSession.Active)
+                VRTabGrid.TryShowGameTab(__instance);
             return;
+        }
         Guide.GuideRows.Menu = __instance;
         // One page laid out for the headset, or at scale 1 on a forced start that is not rendering.
         if (!VRTabGrid.TryShow(__instance))
         {
-            // The fallback: the fixed row and the page's rows straight into the game's list, which does not scroll.
-            var rows = VRTab.ShownRows();
+            // The fallback: the open page's rows straight into the game's list, which does not scroll, under its action,
+            // so START, NEXT and DONE stay in reach.
+            var rows = VRTab.ShownRows(out var groups);
 #pragma warning disable CA2000 // the spawned cell holds the row, as it holds every other generated row
-            var nav = VRTab.NavRow();
+            var end = VRTab.EndRow(groups);
 #pragma warning restore CA2000
             var first = true;
-            if (nav != null)
-                Spawn(__instance, nav, ref first);
+            if (end != null)
+                Spawn(__instance, end, ref first);
             foreach (var setting in rows)
                 Spawn(__instance, setting, ref first);
         }

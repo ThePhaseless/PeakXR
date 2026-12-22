@@ -292,6 +292,8 @@ public static class SelfTestIds
         "vr.661-settings-advanced",
         "vr.662-settings-setup",
         "vr.664-belt-sliders",
+        "vr.680-settings-tabs",
+        "vr.681-settings-restore",
         "vr.224-quit-confirm",
         "vr.22b-bandage-forearm",
         "vr.22c-bandage-body-steps",

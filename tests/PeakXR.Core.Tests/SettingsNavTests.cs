@@ -2,62 +2,59 @@ namespace PeakXR.Core.Tests;
 
 public class SettingsNavTests
 {
-    const string Turning = "PEAKXR_PAGE_COMFORT_TURNING";
+    const string Turning = SettingCatalog.ComfortTurningPage;
 
     [Fact]
-    public void StartsOnTheMainPage()
+    public void StartsOnTheDefaultPage()
     {
         var nav = new SettingsNav();
-        Assert.Equal(SettingCatalog.MainPage, nav.Current);
+        Assert.Equal(SettingCatalog.DefaultPage, nav.Current);
         Assert.False(nav.AdvancedOpen);
         Assert.Equal(0f, nav.Scroll);
-        Assert.Equal(SettingCatalog.Page(SettingCatalog.MainPage).Title, nav.Title);
+        Assert.Equal("Turning", nav.Title);
     }
 
-    [Fact]
-    public void Open_CategoryThenSubcategory_BackGoesUpOneLevelEach()
+    [Theory]
+    [InlineData(SettingCatalog.MainPage, Turning)]
+    [InlineData(SettingCatalog.ComfortPage, Turning)]
+    [InlineData(SettingCatalog.HelpPage, SettingCatalog.GuidePage)]
+    [InlineData(SettingCatalog.GraphicsPage, SettingCatalog.GraphicsPage)]
+    [InlineData(SettingCatalog.SetupPage, SettingCatalog.SetupPage)]
+    public void Open_APageWithChildren_ShowsItsFirstLeaf(string id, string shown)
     {
         var nav = new SettingsNav();
-        nav.Open(SettingCatalog.ComfortPage);
-        Assert.Equal(SettingCatalog.ComfortPage, nav.Current);
-        Assert.Equal("Comfort", nav.Title);
+        nav.Open(SettingCatalog.ItemsBeltPage);
 
-        nav.Open(Turning);
-        Assert.Equal(Turning, nav.Current);
-        Assert.Equal("Turning and vignette", nav.Title);
+        nav.Open(id);
 
-        nav.Back();
-        Assert.Equal(SettingCatalog.ComfortPage, nav.Current);
-        nav.Back();
-        Assert.Equal(SettingCatalog.MainPage, nav.Current);
+        Assert.Equal(shown, nav.Current);
     }
 
     [Fact]
-    public void Open_UnknownId_StaysPut()
+    public void Open_AnyPage_EndsOnALeaf()
     {
         var nav = new SettingsNav();
-        nav.Open(Turning);
-        nav.ToggleAdvanced();
-        nav.Scroll = 120f;
-
-        nav.Open("PEAKXR_PAGE_NOPE");
-        nav.Open(null);
-
-        Assert.Equal(Turning, nav.Current);
-        Assert.True(nav.AdvancedOpen);
-        Assert.Equal(120f, nav.Scroll);
+        foreach (var page in SettingCatalog.Pages)
+        {
+            nav.Open(page.Id);
+            Assert.Empty(SettingCatalog.Children(nav.Current));
+        }
     }
 
-    [Fact]
-    public void Open_CurrentPage_KeepsAdvancedAndScroll()
+    [Theory]
+    [InlineData("PEAKXR_PAGE_NOPE")]
+    [InlineData(null)]
+    // A refill that names the page on show, or its category's button, must not close Advanced or jump to the top.
+    [InlineData(Turning)]
+    [InlineData(SettingCatalog.ComfortPage)]
+    public void Open_UnknownOrCurrentPage_KeepsAdvancedAndScroll(string id)
     {
-        // A refill that names the page on show must not close the expander or jump to the top.
         var nav = new SettingsNav();
         nav.Open(Turning);
         nav.ToggleAdvanced();
         nav.Scroll = 300f;
 
-        nav.Open(Turning);
+        nav.Open(id);
 
         Assert.Equal(Turning, nav.Current);
         Assert.True(nav.AdvancedOpen);
@@ -80,34 +77,6 @@ public class SettingsNavTests
     }
 
     [Fact]
-    public void Back_ResetsAdvancedAndScroll()
-    {
-        var nav = new SettingsNav();
-        nav.Open(Turning);
-        nav.ToggleAdvanced();
-        nav.Scroll = 300f;
-
-        nav.Back();
-
-        Assert.Equal(SettingCatalog.ComfortPage, nav.Current);
-        Assert.False(nav.AdvancedOpen);
-        Assert.Equal(0f, nav.Scroll);
-    }
-
-    [Fact]
-    public void Back_OnMain_DoesNothing()
-    {
-        var nav = new SettingsNav { Scroll = 50f };
-        nav.ToggleAdvanced();
-
-        nav.Back();
-
-        Assert.Equal(SettingCatalog.MainPage, nav.Current);
-        Assert.True(nav.AdvancedOpen);
-        Assert.Equal(50f, nav.Scroll);
-    }
-
-    [Fact]
     public void ToggleAdvanced_FlipsAndKeepsScroll()
     {
         var nav = new SettingsNav();
@@ -121,26 +90,5 @@ public class SettingsNavTests
         nav.ToggleAdvanced();
         Assert.False(nav.AdvancedOpen);
         Assert.Equal(80f, nav.Scroll);
-    }
-
-    [Fact]
-    public void Graphics_IsALeafCategory_OpenFromMainAndBackToMain()
-    {
-        var nav = new SettingsNav();
-        nav.Open(SettingCatalog.GraphicsPage);
-        Assert.Equal("Graphics", nav.Title);
-        Assert.Empty(SettingCatalog.Children(SettingCatalog.GraphicsPage));
-
-        nav.Back();
-        Assert.Equal(SettingCatalog.MainPage, nav.Current);
-    }
-
-    [Fact]
-    public void SetupPage_BackGoesToHelp()
-    {
-        var nav = new SettingsNav();
-        nav.Open(SettingCatalog.SetupPage);
-        nav.Back();
-        Assert.Equal(SettingCatalog.HelpPage, nav.Current);
     }
 }

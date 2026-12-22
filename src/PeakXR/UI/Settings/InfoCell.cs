@@ -32,13 +32,18 @@ internal sealed class InfoCell : SettingInputUICell
 
     // Forward actions wear the pause menu's green button (Invite friends: panel #244B1E, border #0D6F1D); back, stop
     // and previous keep the Back button's own red, as the game's Back and Leave game do.
-    private static readonly Color GoPanel = new(0.141f, 0.294f, 0.118f, 1f);
+    internal static readonly Color GoPanel = new(0.141f, 0.294f, 0.118f, 1f);
     private static readonly Color GoBorder = new(0.051f, 0.435f, 0.114f, 1f);
 
     private static GameObject template;
 
+    private Button button;
     private RectTransform buttonRect;
     private float buttonWidth;
+    private TextMeshProUGUI value;
+
+    /// <summary>The row is a section header: its label keeps the header size.</summary>
+    public bool IsHeader { get; private set; }
 
     /// <summary>Width the action button wants (caption plus padding, at least the game's Back button); 0 without one.
     /// The VR page reads it to size a narrowed control area (<see cref="SettingsRows.ControlWidth"/>).</summary>
@@ -75,6 +80,7 @@ internal sealed class InfoCell : SettingInputUICell
         switch (setting)
         {
             case InfoRow { IsHeader: true }:
+                IsHeader = true;
                 Header(cell);
                 break;
             case InfoRow row:
@@ -110,9 +116,9 @@ internal sealed class InfoCell : SettingInputUICell
     }
 
     /// <summary>Read-only text in the row's own note style (the game's font, size and case), else the label's font.</summary>
-    private void Line(SettingsUICell cell, string value, Color color, bool upper)
+    private void Line(SettingsUICell cell, string line, Color color, bool upper)
     {
-        if (string.IsNullOrEmpty(value))
+        if (string.IsNullOrEmpty(line))
             return;
         var note =
             cell != null && cell.onlyOnMainMenu != null
@@ -152,12 +158,17 @@ internal sealed class InfoCell : SettingInputUICell
         else
             text.fontStyle &= ~FontStyles.UpperCase;
         text.margin = Vector4.zero;
-        text.text = value;
+        text.text = line;
         text.color = color;
         text.textWrappingMode = TextWrappingModes.Normal;
         text.overflowMode = TextOverflowModes.Ellipsis;
         text.raycastTarget = false;
+        value = text;
     }
+
+    /// <summary>Height the read-only text needs in a control area <paramref name="width"/> wide; 0 without one.</summary>
+    public float ValueHeight(float width) =>
+        value != null ? value.GetPreferredValues(value.text, width, float.PositiveInfinity).y : 0f;
 
     /// <summary>
     /// The settings page's Back button, cloned into the control area with the row's action: the game's button
@@ -165,10 +176,10 @@ internal sealed class InfoCell : SettingInputUICell
     /// </summary>
     private bool Action(Guide.GuideRow row)
     {
-        var source = BackButton();
+        var source = BackButton(this);
         if (source == null)
             return false;
-        var button = Instantiate(source, transform, false);
+        button = Instantiate(source, transform, false);
         button.gameObject.name = "PeakXR_Action";
         // The page's own listeners (going back) must not come along; sounds wired to the button's children stay.
         for (int i = 0; i < button.onClick.GetPersistentEventCount(); i++)
@@ -230,13 +241,47 @@ internal sealed class InfoCell : SettingInputUICell
         );
     }
 
-    /// <summary>The Back button of the settings page this row is on (title or pause).</summary>
-    private Button BackButton()
+    /// <summary><see cref="FitButton()"/>, its panel <paramref name="height"/> tall.</summary>
+    public void FitButton(float height)
     {
-        var title = GetComponentInParent<MainMenuSettingsPage>(true);
+        if (button == null)
+            return;
+        FitRibbon(button, height);
+        FitButton();
+    }
+
+    /// <summary>The Back button, or a clone of it, with a panel <paramref name="height"/> tall: the caption gets the
+    /// button's full height and the dotted borders stay just inside the panel's edges.</summary>
+    public static void FitRibbon(Button ribbon, float height)
+    {
+        // The panel and its shadow are drawn 10 taller than the button (level1, UI_MainMenuButton_LeaveGame).
+        var rt = (RectTransform)ribbon.transform;
+        rt.sizeDelta = new Vector2(rt.sizeDelta.x, height - 10f);
+        var text = ribbon.GetComponentInChildren<TMP_Text>(true);
+        if (text != null)
+            text.rectTransform.sizeDelta = new Vector2(-RibbonPadding, 0f);
+        foreach (var image in ribbon.GetComponentsInChildren<Image>(true))
+            if (image.type == Image.Type.Tiled)
+            {
+                var border = image.rectTransform;
+                border.anchoredPosition = new Vector2(
+                    border.anchoredPosition.x,
+                    border.anchorMin.y > 0.5f ? 0.5f : -0.5f
+                );
+            }
+    }
+
+    /// <summary>Room at both sides of a ribbon's caption together.</summary>
+    internal const float RibbonPadding = 36f;
+
+    /// <summary>The Back button of the settings page <paramref name="part"/> is on (title or pause); null for
+    /// none.</summary>
+    internal static Button BackButton(Component part)
+    {
+        var title = part.GetComponentInParent<MainMenuSettingsPage>(true);
         if (title != null && title.backButton != null)
             return title.backButton;
-        var pause = GetComponentInParent<PauseMenuSettingsMenuPage>(true);
+        var pause = part.GetComponentInParent<PauseMenuSettingsMenuPage>(true);
         return pause != null ? pause.backButton : null;
     }
 
@@ -253,7 +298,7 @@ internal sealed class InfoCell : SettingInputUICell
     private static Color Tint(Color old, Color rgb) => new(rgb.r, rgb.g, rgb.b, old.a);
 
     /// <summary>The game's localisation would put its own string back on a cloned text.</summary>
-    private static void Unlocalize(TMP_Text text)
+    internal static void Unlocalize(TMP_Text text)
     {
         foreach (var localized in text.GetComponents<LocalizedText>())
             DestroyImmediate(localized);

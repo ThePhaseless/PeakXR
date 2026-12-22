@@ -75,16 +75,43 @@ public class SettingCatalogTests
     }
 
     [Fact]
-    public void EveryPageTitle_FitsTheNavigationRow()
+    public void EveryPageTitle_IsSet() =>
+        Assert.All(SettingCatalog.Pages, p => Assert.False(string.IsNullOrWhiteSpace(p.Title)));
+
+    [Fact]
+    public void CategoryTitles_FitTheColumn() =>
+        Assert.All(
+            SettingCatalog.Children(SettingCatalog.MainPage),
+            c => Assert.True(c.Title.Length <= 9, $"'{c.Title}' is {c.Title.Length} long")
+        );
+
+    [Fact]
+    public void PageTitlesOfACategory_FitOneChipRowWithAdvanced()
     {
-        foreach (var page in SettingCatalog.Pages)
+        foreach (var category in SettingCatalog.Children(SettingCatalog.MainPage))
         {
-            Assert.False(string.IsNullOrWhiteSpace(page.Title), page.Id);
-            Assert.True(
-                page.Title.Length <= MaxLabel,
-                $"{page.Id}: '{page.Title}' is {page.Title.Length} long"
-            );
+            int letters =
+                SettingCatalog.Children(category.Id).Sum(p => p.Title.Length) + "Advanced".Length;
+            Assert.True(letters <= 44, $"{category.Id}: {letters} letters");
         }
+    }
+
+    [Theory]
+    [InlineData(SettingCatalog.ComfortTurningPage, SettingCatalog.ComfortPage)]
+    [InlineData(SettingCatalog.SetupPage, SettingCatalog.HelpPage)]
+    [InlineData(SettingCatalog.ItemsPage, SettingCatalog.ItemsPage)]
+    [InlineData(SettingCatalog.GraphicsPage, SettingCatalog.GraphicsPage)]
+    [InlineData(SettingCatalog.MainPage, SettingCatalog.MainPage)]
+    [InlineData("PEAKXR_PAGE_NOPE", "PEAKXR_PAGE_NOPE")]
+    [InlineData(null, null)]
+    public void CategoryOf_IsTheAncestorUnderTheMainPage(string id, string expected) =>
+        Assert.Equal(expected, SettingCatalog.CategoryOf(id));
+
+    [Fact]
+    public void DefaultPage_IsTheFirstPageOfTheFirstCategory()
+    {
+        var first = SettingCatalog.Children(SettingCatalog.MainPage)[0];
+        Assert.Equal(SettingCatalog.Children(first.Id)[0].Id, SettingCatalog.DefaultPage);
     }
 
     [Fact]
@@ -133,7 +160,7 @@ public class SettingCatalogTests
     [Fact]
     public void EveryOrdinaryLeaf_HasOneToSevenMainRows()
     {
-        // At scale 1 (a forced flat start) the view holds 7.8 rows between the top row and the strip.
+        // SettingsPageLayout.PageRows: what the page shows without scrolling at UI.TextScale 1.
         foreach (var page in SettingCatalog.Pages)
         {
             if (!IsLeaf(page.Id) || Array.IndexOf(Specials, page.Id) >= 0)
@@ -141,7 +168,10 @@ public class SettingCatalogTests
             int main = SettingCatalog.Rows.Count(r =>
                 r.Page == page.Id && r.Tier == SettingTier.Main
             );
-            Assert.True(main is >= 1 and <= 7, $"{page.Id}: {main} main rows");
+            Assert.True(
+                main is >= 1 and <= SettingsPageLayout.PageRows,
+                $"{page.Id}: {main} main rows"
+            );
         }
     }
 
