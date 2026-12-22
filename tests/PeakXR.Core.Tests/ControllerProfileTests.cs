@@ -29,7 +29,7 @@ public class ControllerProfileTests
         "Secondary2DAxisTouch",
     };
 
-    static readonly string[] Touch =
+    internal static readonly string[] Touch =
     {
         "Primary2DAxis",
         "Grip",
@@ -48,7 +48,7 @@ public class ControllerProfileTests
     };
 
     // Touch Plus and Touch Pro add these to the Touch list.
-    static readonly string[] TouchPlusExtra =
+    internal static readonly string[] TouchPlusExtra =
     {
         "TriggerForce",
         "TriggerCurl",
@@ -56,7 +56,7 @@ public class ControllerProfileTests
         "TriggerProximity",
         "ThumbProximity",
     };
-    static readonly string[] TouchProExtra =
+    internal static readonly string[] TouchProExtra =
     {
         "ThumbrestForce",
         "StylusForce",
@@ -81,7 +81,7 @@ public class ControllerProfileTests
         "Primary2DAxisClick",
     };
 
-    static readonly string[] ReverbG2 =
+    internal static readonly string[] ReverbG2 =
     {
         "PrimaryButton",
         "SecondaryButton",
@@ -115,6 +115,7 @@ public class ControllerProfileTests
         "Grip",
         "GripButton",
         "MenuButton",
+        "MenuTouch",
         "PrimaryButton",
         "PrimaryTouch",
         "SecondaryButton",
@@ -127,9 +128,9 @@ public class ControllerProfileTests
     };
 
     // The Khronos simple profile's select click arrives as PrimaryButton.
-    static readonly string[] Simple = { "PrimaryButton", "MenuButton" };
+    internal static readonly string[] Simple = { "PrimaryButton", "MenuButton" };
 
-    static string[] Concat(string[] a, string[] b)
+    internal static string[] Concat(string[] a, string[] b)
     {
         var all = new string[a.Length + b.Length];
         a.CopyTo(all, 0);
@@ -264,10 +265,12 @@ public class ControllerProfileTests
         var touch = Map(Touch, s);
         Assert.Equal(touch, Map(Concat(Touch, TouchPlusExtra), s));
         Assert.Equal(touch, Map(Concat(Touch, TouchProExtra), s));
-        Assert.Equal(
-            ControllerLayout.From(Touch),
-            ControllerLayout.From(Concat(Touch, TouchProExtra))
-        );
+        // Only the live controller model reads where the finger lies on the trigger.
+        var layout = ControllerLayout.From(Touch);
+        Assert.False(layout.HasTriggerFinger);
+        layout.HasTriggerFinger = true;
+        Assert.Equal(layout, ControllerLayout.From(Concat(Touch, TouchPlusExtra)));
+        Assert.Equal(layout, ControllerLayout.From(Concat(Touch, TouchProExtra)));
         // TriggerCurl is a trigger value, not a finger curl.
         foreach (var name in Concat(TouchPlusExtra, TouchProExtra))
             Assert.Equal(-1, XRUsageNames.FingerIndex(name));

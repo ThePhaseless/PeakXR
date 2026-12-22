@@ -35,6 +35,9 @@ public struct ControllerLayout
     /// <summary>A trigger touch sensor (<c>TriggerTouch</c>, or <c>IndexTouch</c> on some runtimes).</summary>
     public bool HasTriggerTouch;
 
+    /// <summary>The controller knows where the finger lies on the trigger (Touch Plus and Pro).</summary>
+    public bool HasTriggerFinger;
+
     public static ControllerLayout From(IReadOnlyList<string> usages)
     {
         bool Has(string name) => XRUsageNames.Find(usages, name) != null;
@@ -55,6 +58,7 @@ public struct ControllerLayout
             && !Has("TriggerButton")
             && !Has("GripButton");
         l.HasTriggerTouch = Has("TriggerTouch") || Has("IndexTouch");
+        l.HasTriggerFinger = Has("TriggerCurl") || Has("TriggerSlide");
         return l;
     }
 }
@@ -85,6 +89,27 @@ public struct ControllerSample
     public bool PadTouch;
     public Vector2 Stick;
     public Vector2 Pad;
+
+    /// <summary>Squeeze past a fully closed grip (<c>GripForce</c>, the Index).</summary>
+    public float GripForce;
+
+    /// <summary>Pull past the trigger's stop (<c>TriggerForce</c>, Touch Plus).</summary>
+    public float TriggerForce;
+
+    /// <summary>How flat the finger lies on the trigger (<c>TriggerCurl</c>): 0 pointed, 1 flat.</summary>
+    public float TriggerCurl;
+
+    /// <summary>How far the fingertip is drawn back along the trigger (<c>TriggerSlide</c>): 0 flat, 1 fully back.</summary>
+    public float TriggerSlide;
+
+    /// <summary>Thumb pressure on the thumbrest (<c>ThumbrestForce</c>, Touch Pro).</summary>
+    public float ThumbrestForce;
+
+    /// <summary>Pressure on the stylus tip at the end of the handle (<c>StylusForce</c>, Touch Pro).</summary>
+    public float StylusForce;
+
+    /// <summary>A finger on the menu button (<c>MenuTouch</c>).</summary>
+    public bool MenuTouch;
 }
 
 /// <summary>The button and axis part of a hand's state, the same on every profile.</summary>
@@ -123,6 +148,16 @@ public static class ControllerMap
     /// <summary>Trigger pull that counts as a touch on controllers without a trigger touch sensor.</summary>
     public const float TriggerTouchPull = 0.05f;
 
+    /// <summary>The trigger's pull, from its button where it has no axis.</summary>
+    public static float Trigger(in ControllerLayout l, in ControllerSample s) =>
+        l.HasTrigger ? s.Trigger : (s.TriggerButton ? 1f : 0f);
+
+    /// <summary>The grip's squeeze, from its button (or select) where it has no axis.</summary>
+    public static float Grip(in ControllerLayout l, in ControllerSample s) =>
+        l.HasGrip ? s.Grip
+        : l.SelectIsGrip ? (s.Primary ? 1f : 0f)
+        : (s.GripButton ? 1f : 0f);
+
     /// <param name="moveHand">This hand walks (the off hand); only the Vive wand pad uses it.</param>
     /// <param name="wand">The hand's click memory for a Vive wand pad (<see cref="WandPadLatch"/>); null maps each
     /// frame alone.</param>
@@ -137,11 +172,8 @@ public static class ControllerMap
     )
     {
         var b = default(ControllerButtons);
-        b.Trigger = l.HasTrigger ? s.Trigger : (s.TriggerButton ? 1f : 0f);
-        b.Grip =
-            l.HasGrip ? s.Grip
-            : l.SelectIsGrip ? (s.Primary ? 1f : 0f)
-            : (s.GripButton ? 1f : 0f);
+        b.Trigger = Trigger(l, s);
+        b.Grip = Grip(l, s);
         b.TriggerTouch = s.TriggerTouch || b.Trigger > TriggerTouchPull;
         b.NoTriggerTouch = !l.HasTriggerTouch;
         b.Stick = s.Stick;
