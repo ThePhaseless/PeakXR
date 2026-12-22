@@ -90,6 +90,14 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         thumbrestTouch,
         menu,
         menuTouch,
+        east,
+        eastTouch,
+        west,
+        westTouch,
+        north,
+        northTouch,
+        bumper,
+        bumperTouch,
         padClick,
         padTouch,
         isTracked,
@@ -210,6 +218,14 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         thumbrestTouch = XRInputSampler.Usage<bool>.Find(n, "ThumbrestTouch");
         menu = XRInputSampler.Usage<bool>.Find(n, "MenuButton", "Menu");
         menuTouch = XRInputSampler.Usage<bool>.Find(n, "MenuTouch");
+        east = XRInputSampler.Usage<bool>.Find(n, "EastButton");
+        eastTouch = XRInputSampler.Usage<bool>.Find(n, "EastTouch");
+        west = XRInputSampler.Usage<bool>.Find(n, "WestButton");
+        westTouch = XRInputSampler.Usage<bool>.Find(n, "WestTouch");
+        north = XRInputSampler.Usage<bool>.Find(n, "NorthButton");
+        northTouch = XRInputSampler.Usage<bool>.Find(n, "NorthTouch");
+        bumper = XRInputSampler.Usage<bool>.Find(n, "BumperButton");
+        bumperTouch = XRInputSampler.Usage<bool>.Find(n, "BumperTouch");
         position = XRInputSampler.Usage<Vector3>.Find(n, "DevicePosition");
         rotation = XRInputSampler.Usage<Quaternion>.Find(n, "DeviceRotation");
         velocity = XRInputSampler.Usage<Vector3>.Find(n, "DeviceVelocity");
@@ -335,6 +351,14 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             ThumbrestForce = Float(thumbrestForce),
             StylusForce = Float(stylusForce),
             MenuTouch = Bool(menuTouch),
+            East = Bool(east),
+            EastTouch = Bool(eastTouch),
+            West = Bool(west),
+            WestTouch = Bool(westTouch),
+            North = Bool(north),
+            NorthTouch = Bool(northTouch),
+            Bumper = Bool(bumper),
+            BumperTouch = Bool(bumperTouch),
         };
         if (
             VRSession.Running == VRRuntime.OpenVR

@@ -127,9 +127,17 @@ internal static class XRInputSampler
         $"head {Head.Name}, left {LeftReader.Name}, right {RightReader.Name}";
 
     /// <summary>The <paramref name="left"/> controller's device name, or null with none. The same string until the
-    /// device changes, so a per-frame caller compares it by reference; no allocation.</summary>
-    internal static string ControllerName(bool left) =>
-        (left ? LeftReader : RightReader).DeviceName;
+    /// device changes, so a per-frame caller compares it by reference; no allocation. On OpenVR SteamVR names a Steam
+    /// Frame controller a Quest 2's, so there a Frame goes by
+    /// <see cref="PeakXR.XR.OpenVRGrip.ModelName"/>, which tells it apart.</summary>
+    internal static string ControllerName(bool left)
+    {
+        var reader = left ? LeftReader : RightReader;
+        string name = reader.DeviceName;
+        return name != null && VRSession.Running == VRRuntime.OpenVR && reader.HandTurn.SteamFrame
+            ? PeakXR.XR.OpenVRGrip.ModelName(left) ?? name
+            : name;
+    }
 
     /// <summary>The usage names the <paramref name="left"/> controller reported, empty with none.</summary>
     internal static string[] ControllerUsages(bool left) =>

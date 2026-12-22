@@ -110,6 +110,17 @@ public struct ControllerSample
 
     /// <summary>A finger on the menu button (<c>MenuTouch</c>).</summary>
     public bool MenuTouch;
+
+    /// <summary>Which of the buttons behind <see cref="Secondary"/> it is, by its place around <see cref="Primary"/> at the
+    /// bottom, and the bumper. Only a Steam Frame on OpenXR tells them, and only the controller model reads them.</summary>
+    public bool East;
+    public bool EastTouch;
+    public bool West;
+    public bool WestTouch;
+    public bool North;
+    public bool NorthTouch;
+    public bool Bumper;
+    public bool BumperTouch;
 }
 
 /// <summary>The button and axis part of a hand's state, the same on every profile.</summary>
