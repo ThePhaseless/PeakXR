@@ -82,7 +82,7 @@ public sealed class CameraFeature : Feature
             "TakeoverView",
             TakeoverView.ThirdPerson,
             new ConfigDescription(
-                "Your view when you are passed out or spectate. ThirdPerson: behind the body, comfortable. FirstPerson: at the eyes."
+                "Your view when passed out or spectating. ThirdPerson: behind the body, comfortable. FirstPerson: at the eyes."
             )
         );
         DetachOnRagdoll = Plugin.Settings.Bind(
