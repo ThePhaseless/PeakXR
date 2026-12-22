@@ -1072,7 +1072,7 @@ internal sealed partial class SelfTestRunner
     {
         string key = F($"vr.45c-pack-{degrees:0}");
         var inv = BodyInventory.Instance;
-        if (!inv.Valid || !InventoryConfig.Instance.BackpackOverShoulder || inv.Count < 2)
+        if (!inv.Valid || !InventoryConfig.Instance.BackpackOverShoulder || ShoulderSlot(true) < 0)
         {
             notes.Add(key + ": skipped, body slots or BackpackOverShoulder off");
             yield break;
@@ -1109,7 +1109,7 @@ internal sealed partial class SelfTestRunner
         foreach (bool left in BothHands)
         {
             string at = F($"{HandName(left)} over its shoulder at {degrees:0}");
-            int slot = left ? inv.Count - 2 : inv.Count - 1;
+            int slot = ShoulderSlot(left);
             var target = inv.Anchor(slot);
             yield return TcHandsTo(
                 TcWith(rest, left, target, HandLook(tcLevel * Vector3.back, Vector3.up)),

@@ -98,7 +98,8 @@ public sealed class ObserverPlugin : BaseUnityPlugin
 /// Campfire.cs:462, TriggerRelay.cs:14, CharacterBackpackHandler.cs:181. The pack carry (#257): CharacterItems.cs:349
 /// (<c>DropItemFromSlotRPC</c>, a pack let go beside a held item or on a pass-out) and Item.cs:606
 /// (<c>RequestPickup</c>, a ground pack gripped; the master's, so only a hosting B sees it, logged on the item with
-/// actor -1 since its argument is the asking view).
+/// actor -1 since its argument is the asking view). Writes to a player's inventory (vr.673, #444): Player.cs:174
+/// (<c>SyncInventoryRPC</c>, from the master) and :206 (<c>RPCRemoveItemFromSlot</c>, to the master).
 /// </summary>
 [HarmonyPatch]
 static class RpcProbe
@@ -126,6 +127,8 @@ static class RpcProbe
         yield return AccessTools.Method(typeof(CharacterCarrying), "RPCA_Drop");
         yield return AccessTools.Method(typeof(Campfire), "Light_Rpc");
         yield return AccessTools.Method(typeof(TriggerRelay), "RPCA_Trigger");
+        yield return AccessTools.Method(typeof(Player), nameof(Player.SyncInventoryRPC));
+        yield return AccessTools.Method(typeof(Player), nameof(Player.RPCRemoveItemFromSlot));
         yield return AccessTools.Method(
             typeof(CharacterBackpackHandler),
             "RPCAddItemToCharacterBackpack"

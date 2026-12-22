@@ -53,7 +53,8 @@ public struct CarryFrame
     /// <summary>The carrying hand's grip, latched by grip toggle.</summary>
     public bool GripClosed;
 
-    /// <summary>The carrying hand is at the shoulder pack anchor.</summary>
+    /// <summary>The carrying hand is where the pack goes on the back: a shoulder anchor, its belt slot, or an item
+    /// position, where a pack does not fit (#464).</summary>
     public bool InZone;
 
     /// <summary>The other hand's laser is on the carried pack's panel.</summary>

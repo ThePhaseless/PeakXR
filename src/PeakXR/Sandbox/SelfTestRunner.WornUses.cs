@@ -455,12 +455,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return StandUp(left);
         var inv = Inventory.BodyInventory.Instance;
-        int shoulder = -1;
-        for (int i = 0; i < inv.Count; i++)
-        {
-            if (inv.Slot(i).GameSlot == 3)
-                shoulder = i;
-        }
+        int shoulder = ShoulderSlot(left);
         if (shoulder < 0)
         {
             Fail("no body slot for the backpack");

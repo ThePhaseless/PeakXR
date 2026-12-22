@@ -81,6 +81,7 @@ public static class SettingPreviewTable
                             or "SlotHeight"
                             or "SlotDistance"
                             or "SlotGhosts"
+                            or "BackpackSlot"
                     ? PreviewKind.BeltSlots
                     : PreviewKind.Info;
             default:

@@ -31,6 +31,7 @@ public class SettingPreviewTests
     [InlineData("Inventory", "SlotHeight", PreviewKind.BeltSlots)]
     [InlineData("Inventory", "SlotDistance", PreviewKind.BeltSlots)]
     [InlineData("Inventory", "SlotLayout", PreviewKind.BeltSlots)]
+    [InlineData("Inventory", "BackpackSlot", PreviewKind.BeltSlots)]
     [InlineData("Render", "RenderScale", PreviewKind.Info)]
     [InlineData("Voice", "Anything", PreviewKind.Info)]
     [InlineData("Comfort", "NoSuchKey", PreviewKind.Info)]

@@ -118,13 +118,26 @@ internal sealed partial class SelfTestRunner
         return found;
     }
 
-    /// <summary>The body slot of the back (game slot 3), or -1 without body slots.</summary>
+    /// <summary>The first body slot of the back (game slot 3): always the left shoulder, whichever hand asks; -1 without
+    /// body slots. For a hand's own side <see cref="ShoulderSlot"/>.</summary>
     static int PackBodySlot()
     {
         var inv = BodyInventory.Instance;
         for (int i = 0; inv.Valid && i < inv.Count; i++)
         {
             if (inv.Slot(i).GameSlot == 3)
+                return i;
+        }
+        return -1;
+    }
+
+    /// <summary>The shoulder anchor on that side, or -1 without body slots.</summary>
+    static int ShoulderSlot(bool left)
+    {
+        var inv = BodyInventory.Instance;
+        for (int i = 0; inv.Valid && i < inv.Count; i++)
+        {
+            if (inv.Slot(i).Back && inv.Slot(i).Offset.X < 0f == left)
                 return i;
         }
         return -1;

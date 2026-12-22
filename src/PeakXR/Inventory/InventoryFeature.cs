@@ -7,7 +7,7 @@ namespace PeakXR.Inventory;
 
 /// <summary>
 /// <c>inventory.vr</c>: body-anchored hotbar (hips, chest, shoulders) with grip draw and release holster, the worn
-/// backpack over either shoulder (stash; with <c>Inventory.PackPanel</c> taken into one hand, held beside an item and
+/// backpack over either shoulder or at its own belt slot (stash; with <c>Inventory.PackPanel</c> taken into one hand, held beside an item and
 /// put back on, <see cref="PackHold"/>), the game's own backpack wheel drawn in the world (<see cref="PackPanel"/>, a
 /// hand's laser on a slice takes, puts, fuels and wears) and hand-lock haptics when the game refuses a switch. In VR the hotbar is drawn on the body and the game's 2D hotbar
 /// is hidden. Every switch goes through the game's hotbar input, so
@@ -40,8 +40,8 @@ public sealed class InventoryFeature : Feature
         // First: a release with the laser on a pocket row puts there before a belt holster, and a free hand's grip on
         // a filled row takes before anything else at the shoulder or belt.
         GripHooks.Register(PackPanel.Instance);
-        // Before the body slots: a free hand's shoulder grip takes the pack into it, and a held pack's release there
-        // puts it back on before the shoulder's own stash.
+        // Before the body slots: a free hand's grip at the pack's places takes it into the hand, and a held pack's
+        // release there or over the item slots puts it back on before the slots' own stow.
         GripHooks.Register(PackHold.Instance);
         GripHooks.Register(BodyInventory.Instance);
         // The 2D hotbar comes back as soon as VR stops; the Sample postfix only runs in VR.

@@ -130,7 +130,9 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.634-belt-hold-look", 40f, BeltLookStep());
         yield return HandStep("vr.450-throw-over-slot", 20f, ThrowOverSlotStep());
         // Restoring: its Chest repeat switches Inventory.SlotLayout, which goes back after it.
-        yield return Restoring("vr.601-stow-ghost", 150f, StowGhostStep());
+        yield return Restoring("vr.601-stow-ghost", 180f, StowGhostStep());
+        // Restoring: it switches belt settings, Inventory.PackPanel and the run's id, which go back after it.
+        yield return Restoring("vr.671-belt-order", 240f, BeltOrderStep());
         // The pack carry and its panels (#257), each hand in turn. Restoring: vr.29 and vr.32 turn
         // Interaction.ReleaseToDrop off and vr.29 GripMode to Toggle for a part; vr.588 stops VR; vr.590 changes an
         // item's canBackpack and may pass out. They go back after each step.
@@ -144,6 +146,10 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.443-pack-wear-spots", Budget(300f), PackWearSpotsStep());
         yield return HandStep("vr.284-ground-pack-stash", 35f, GroundPackStashStep());
         yield return Restoring("vr.588-pack-carried-panel", 150f, CarriedPanelStep());
+        // Restoring: it switches the main hand, the pack settings and an item's canBackpack, which go back after it.
+        yield return Restoring("vr.672-belt-pack-slot", 480f, BeltPackSlotStep());
+        // Restoring: it switches the main hand and Inventory.BackpackSlot, which go back after it.
+        yield return Restoring("vr.670-belt-states", 240f, BeltStatesStep());
         // Restoring: its #253 part turns Inventory.PackPanel off, which goes back after it.
         yield return Restoring("vr.589-pack-ground-panel", 160f, GroundPanelStep());
         yield return Restoring("vr.589b-wheel-pack-far", 30f, WheelPackFarStep());
@@ -193,6 +199,8 @@ internal sealed partial class SelfTestRunner
                 )
         );
         EndHands();
+        // Nor does it inherit a belt order (#444).
+        BodyInventory.Instance.ResetOrder();
         ClosePause();
         // Whatever is still in hand drops as a new world item, which the sweep then removes (the step is already
         // recorded, so DropHeld's own verdict no longer counts).

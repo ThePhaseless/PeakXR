@@ -17,19 +17,34 @@ public readonly struct BodySlot
     /// <summary>Body-frame heading (degrees, 0 straight ahead, positive right) the slot faces out along.</summary>
     public readonly float Heading;
 
-    public BodySlot(byte gameSlot, Vector3 offset, float radius, float heading = 0f)
+    /// <summary>A shoulder anchor: behind you, reached blind, and only by a hand no further forward than the neck
+    /// (<see cref="BodySlotLayout.BackGateForward"/>). The pack's belt slot shares its game slot and is none.</summary>
+    public readonly bool Back;
+
+    public BodySlot(
+        byte gameSlot,
+        Vector3 offset,
+        float radius,
+        float heading = 0f,
+        bool back = false
+    )
     {
         GameSlot = gameSlot;
         Offset = offset;
         Radius = radius;
         Heading = heading;
+        Back = back;
     }
+
+    /// <summary>The same place on the body for another game slot: a belt position keeps its spot when what it shows
+    /// changes (<see cref="BeltOrder"/>).</summary>
+    public BodySlot With(byte gameSlot) => new BodySlot(gameSlot, Offset, Radius, Heading, Back);
 }
 
 /// <summary>
 /// Layouts and geometry of the body-anchored hotbar. A layout is the hotbar slots (game slots 0..n-1, left to
-/// right) on an arc around the body, followed by two back anchors over the left and right shoulder that both
-/// map to the backpack slot (3), so either hand can reach the pack.
+/// right) on an arc around the body, followed by two back anchors over the left and right shoulder and the pack's belt
+/// slot (#464), which all map to the backpack slot (3), so either hand can reach the pack.
 /// </summary>
 public static class BodySlotLayout
 {
@@ -79,6 +94,12 @@ public static class BodySlotLayout
     public const float MinDistanceOffset = -0.03f;
     public const float MaxDistanceOffset = 0.1f;
 
+    /// <summary>Extra room (metres) between the last item slot and the pack's: it is no fourth item slot.</summary>
+    const float PackGap = 0.05f;
+
+    /// <summary>Farthest the pack's slot sits from the shoulder on its side, metres: an arm's length.</summary>
+    const float PackReach = 0.72f;
+
     // Where a palm lands reaching over a shoulder for the pack: on top of the shoulder and just behind it, about
     // 0.2 m below the eyes. The old spot (0.27 m behind the eyes at ear height) was further back than an arm
     // bends over the shoulder.
@@ -90,14 +111,16 @@ public static class BodySlotLayout
     /// <paramref name="hotbarCount"/> slots (capped at <see cref="MaxHotbar"/>). Neighbours sit at least
     /// <see cref="MinSpacing"/> and two radii apart; when the arc cannot fit that, the radius shrinks instead,
     /// so catch spheres never overlap. <paramref name="heightOffset"/> (up) and
-    /// <paramref name="distanceOffset"/> (away from the body) move the hotbar slots only.
+    /// <paramref name="distanceOffset"/> (away from the body) move the hotbar slots and the pack's belt slot, which
+    /// comes last, beside the outermost item slot: on the right, or with <paramref name="packLeft"/> on the left.
     /// </summary>
     public static BodySlot[] Create(
         string name,
         int hotbarCount,
         float radius,
         float heightOffset,
-        float distanceOffset = 0f
+        float distanceOffset = 0f,
+        bool packLeft = false
     )
     {
         var center = name == Chest ? ChestCenter : BeltCenter;
@@ -113,16 +136,41 @@ public static class BodySlotLayout
             r = Math.Min(radius, arc * MathF.Sin(step / 2f));
         }
 
-        var slots = new BodySlot[n + 2];
+        var slots = new BodySlot[n + 3];
         for (int i = 0; i < n; i++)
         {
             float a = (i - (n - 1) / 2f) * step;
             var offset = center + new Vector3(arc * MathF.Sin(a), heightOffset, arc * MathF.Cos(a));
             slots[i] = new BodySlot((byte)i, offset, r, a * UnityQuat.Rad2Deg);
         }
-        slots[n] = new BodySlot(MaxHotbar, BackLeft, BackRadius);
-        slots[n + 1] = new BodySlot(MaxHotbar, BackRight, BackRadius);
+        slots[n] = new BodySlot(MaxHotbar, BackLeft, BackRadius, back: true);
+        slots[n + 1] = new BodySlot(MaxHotbar, BackRight, BackRadius, back: true);
+        var outer =
+            n > 0
+                ? slots[packLeft ? 0 : n - 1]
+                : new BodySlot(0, center + new Vector3(0f, heightOffset, arc), r);
+        slots[n + 2] = new BodySlot(
+            MaxHotbar,
+            PackPlace(outer.Offset, spacing, r, packLeft),
+            r,
+            outer.Heading
+        );
         return slots;
+    }
+
+    /// <summary>The pack's belt slot: straight out to the side from the outermost item slot, since the next step along
+    /// the arc is beside the hip, where a hanging hand would stash its item (#464). Where the sliders put that out of
+    /// the arm's reach it comes in toward the item slot, up to touching it, then back toward the body.</summary>
+    static Vector3 PackPlace(Vector3 outer, float spacing, float radius, bool left)
+    {
+        float side = left ? -1f : 1f;
+        var from = outer - ReachOut.ShoulderFromNeck * new Vector3(side, 1f, 1f);
+        static float Within(float a, float b) =>
+            MathF.Sqrt(MathF.Max(0f, PackReach * PackReach - a * a - b * b));
+        float gap = Math.Min(spacing + PackGap, Within(from.Y, from.Z) - side * from.X);
+        gap = Math.Max(gap, 2f * radius);
+        float back = Math.Max(0f, from.Z - Within(from.Y, side * from.X + gap));
+        return outer + new Vector3(side * gap, 0f, -back);
     }
 
     /// <summary>World position of a slot for a neck pivot and a body yaw (degrees, Unity heading). The pivot is the
@@ -164,8 +212,8 @@ public static class BodySlotLayout
     }
 
     /// <summary>
-    /// <see cref="Find(Vector3, Vector3[], BodySlot[], int, float)"/> for a hand, where a back anchor (the
-    /// backpack, game slot <see cref="MaxHotbar"/>) only counts a hand no further forward than
+    /// <see cref="Find(Vector3, Vector3[], BodySlot[], int, float)"/> for a hand, where a back anchor
+    /// (<see cref="BodySlot.Back"/>) only counts a hand no further forward than
     /// <see cref="BackGateForward"/> of the neck pivot along the body's heading.
     /// </summary>
     public static int Find(
@@ -183,7 +231,7 @@ public static class BodySlotLayout
         float bestSq = float.MaxValue;
         for (int i = 0; i < count; i++)
         {
-            if (slots[i].GameSlot == MaxHotbar && !behind)
+            if (slots[i].Back && !behind)
                 continue;
             float rr = slots[i].Radius * radiusScale;
             float dsq = Vector3.DistanceSquared(point, anchors[i]);
@@ -231,7 +279,7 @@ public static class BodySlotLayout
         {
             float r = slots[was].Radius * ReleaseExit;
             bool there =
-                slots[was].GameSlot != MaxHotbar
+                !slots[was].Back
                 || Ahead(point, neck, bodyYawDeg) <= BackGateForward + BackGateSlack;
             if (there && Vector3.DistanceSquared(point, anchors[was]) <= r * r)
                 return was;
