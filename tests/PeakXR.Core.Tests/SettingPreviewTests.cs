@@ -28,6 +28,8 @@ public class SettingPreviewTests
     [InlineData("UI.Pointer", "HoverHaptics", PreviewKind.Haptic)]
     [InlineData("Interaction", "HapticStrength", PreviewKind.Haptic)]
     [InlineData("Inventory", "SlotRadius", PreviewKind.BeltSlots)]
+    [InlineData("Inventory", "SlotHeight", PreviewKind.BeltSlots)]
+    [InlineData("Inventory", "SlotDistance", PreviewKind.BeltSlots)]
     [InlineData("Inventory", "SlotLayout", PreviewKind.BeltSlots)]
     [InlineData("Render", "RenderScale", PreviewKind.Info)]
     [InlineData("Voice", "Anything", PreviewKind.Info)]

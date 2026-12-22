@@ -263,9 +263,9 @@ internal sealed class PackHold : IGripExtension
     }
 
     /// <summary>One line per carried-pack release (#443): where the controller was against the shoulder anchors and the
-    /// back gate, so a drop that should have worn shows why. The gate's distance is printed from both necks it may use,
-    /// the tracked neck (<c>neck</c>) and the drawn chest (<c>chest</c>, tracked neck + ChestFromView, as
-    /// BodyInventory.UpdateAnchors does today), so the line holds before and after #442 moves it. Once a release.</summary>
+    /// back gate, so a drop that should have worn shows why. The gate's distance is printed from the tracked neck
+    /// (<c>neck</c>), which BodyInventory.UpdateAnchors hangs every slot from, and from the drawn chest (<c>chest</c>,
+    /// tracked neck + ChestFromView), which shows how far the body stood off the view. Once a release.</summary>
     private void NoteRelease(bool left, string carry, string outcome, bool atAnchor)
     {
         releaseNoteFrame = Time.frameCount;
@@ -299,7 +299,7 @@ internal sealed class PackHold : IGripExtension
             body = toBody * rig.Origin.InverseTransformVector(Rig.RigDriver.BodyFromView);
             chest = toBody * rig.Origin.InverseTransformVector(Rig.RigDriver.ChestFromView);
         }
-        // BodySlotLayout.Ahead (BodySlots.cs:182-187) from each neck.
+        // BodySlotLayout.Ahead from each neck.
         float aheadNeck = off.z;
         float aheadChest = off.z - chest.z;
         Plugin.Log.LogInfo(

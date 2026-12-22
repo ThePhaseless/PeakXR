@@ -24,7 +24,7 @@ public readonly struct SlotSample
 
 /// <summary>
 /// Whether a hand in a body slot means to use it, so the torso model holds the chest for it (#183, #169). A hand that
-/// only hangs lands in a hip slot when the body steps back for a look down or the belt swings under a turn, and a
+/// only hangs lands in a hip slot when the head carries the slots onto it or the belt swings under a turn, and a
 /// person's chest does not stop for that. So a hand holds the chest while it is in a slot and either its grip is
 /// closing (<see cref="GripClosing"/>) or it reached in: on the frame it entered, it closed on the anchor by its own
 /// motion (<see cref="ReachedIn"/>). No timers: a latch set on entry and cleared on exit. One per hand.

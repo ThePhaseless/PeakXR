@@ -66,7 +66,7 @@ internal sealed partial class SelfTestRunner
 
         // A category: its title beside BACK, its hint in the strip at rest.
         yield return OpenRow(SettingCatalog.ComfortPage);
-        NavRowIs(menu, SettingCatalog.ComfortPage, "Back", fails);
+        NavRowIs(menu, SettingCatalog.Page(SettingCatalog.ComfortPage).Title, "Back", fails);
         yield return WaitFor(
             () => PreviewStage.Instance == null || !PreviewStage.Instance.ShowsText,
             3f
@@ -98,7 +98,7 @@ internal sealed partial class SelfTestRunner
 
         // A subcategory: the back row stays while the rows scroll, and the expander keeps the offset.
         yield return OpenRow(SettingCatalog.ComfortTurningPage);
-        NavRowIs(menu, SettingCatalog.ComfortTurningPage, "Back", fails);
+        NavRowIs(menu, SettingCatalog.Page(SettingCatalog.ComfortTurningPage).Title, "Back", fails);
         var nav = NavCell(menu);
         if (nav != null && GuideRowOfCell(nav) is { } back && !back.IsBack)
             fails.Add("the back row's button lacks the game's Back look");
@@ -246,14 +246,16 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>Settings vr.662 changes, as the config file spells them; <see cref="SetupRestore"/> puts them back.</summary>
+    /// <summary>Settings vr.662 and the belt steps (vr.664, vr.665, vr.669) change, as the config file spells them;
+    /// <see cref="SetupRestore"/> puts them back.</summary>
     readonly List<(ConfigEntryBase Entry, string Was)> setupSaved = new();
 
     /// <summary>
-    /// vr.662: the setup page from the Help page lists the catalog's setup keys in order under "VR setup" and DONE; a
-    /// preset picked there moves the Turning row beside it; leaving it for the game's Graphics tab marks it done with
-    /// the menu still open and the VR tab back on the Help page; DONE marks it and shows the Help page; a test launch
-    /// gets no first-run step. Guide.SetupDone and the comfort settings are put back after.
+    /// vr.662: the setup page from the Help page lists the catalog's setup keys in order under "VR setup" and NEXT; a
+    /// preset picked there moves the Turning row beside it; NEXT shows the three belt sliders under "VR setup: item
+    /// belt" and DONE (#462); leaving either step for the game's Graphics tab marks the setup done with the menu still
+    /// open and the VR tab back on the Help page, and opening it again starts at the first step; DONE marks it and shows
+    /// the Help page; a test launch gets no first-run step. The settings it changes are put back after.
     /// </summary>
     IEnumerator SettingsSetupStep()
     {
@@ -271,6 +273,12 @@ internal sealed partial class SelfTestRunner
                 setupSaved.Add((pair.Value, pair.Value.GetSerializedValue()));
         if (Bound("Camera", "ThirdPersonFollow") is { } follow)
             setupSaved.Add((follow, follow.GetSerializedValue()));
+        // The belt step shows only with a belt.
+        if (Bound("Inventory", "BodySlots") is { } bodySlots)
+        {
+            setupSaved.Add((bodySlots, bodySlots.GetSerializedValue()));
+            bodySlots.BoxedValue = true;
+        }
         // Last: a preset put back applies its own values over the ones before it.
         setupSaved.Add((presetEntry, presetEntry.GetSerializedValue()));
         setupSaved.Add((done, done.GetSerializedValue()));
@@ -293,7 +301,7 @@ internal sealed partial class SelfTestRunner
             Fail($"no VR setup row on the Help page (shows {VRTab.Nav.Current})");
             yield break;
         }
-        NavRowIs(menu, SettingCatalog.SetupPage, "Done", fails);
+        NavRowIs(menu, SetupTitle, "Next", fails);
 
         // Its rows: the setup keys in order, Foveated rendering only where it is offered.
         bool render = FeatureManager.IsActive<RenderFixesFeature>();
@@ -306,28 +314,7 @@ internal sealed partial class SelfTestRunner
                 ) && Bound(section, key) is { } entry
             )
                 expected.Add(entry);
-        var scroll = PageScroll(menu);
-        int rowCount = scroll != null ? scroll.content.childCount : -1;
-        float above = float.MaxValue;
-        var order = new List<string>();
-        foreach (var entry in expected)
-        {
-            var cell = SettingPreviews.CellOf(entry);
-            float y = cell != null ? cell.transform.position.y : float.MinValue;
-            order.Add(entry.Definition.Key);
-            if (cell == null || !cell.gameObject.activeInHierarchy)
-                fails.Add(
-                    $"setup page has no {entry.Definition.Section}.{entry.Definition.Key} row"
-                );
-            else if (y >= above)
-                fails.Add($"setup row {entry.Definition.Key} is out of order");
-            above = Mathf.Min(above, y);
-        }
-        if (rowCount != expected.Count)
-            fails.Add(
-                $"setup page has {rowCount} rows, want {expected.Count} ({string.Join(", ", order)})"
-            );
-        notes.Add($"setup rows {string.Join(", ", order)}");
+        notes.Add($"setup rows {RowsInOrder(menu, "setup page", expected, true, fails)}");
         yield return ShotAt("vr-662-setup", CentreOf(menu.transform));
 
         // A preset picked here moves the Turning row beside it.
@@ -369,24 +356,43 @@ internal sealed partial class SelfTestRunner
                     vr = b;
         if (graphics == null || vr == null)
             fails.Add("no Graphics or VR tab button");
-        else
+        IEnumerator LeaveByTab(string from)
         {
+            if (graphics == null || vr == null)
+                yield break;
             tabs.Select(graphics);
             yield return Frames(2);
             if (!done.Value)
-                fails.Add("leaving the setup page for the Graphics tab did not mark it done");
+                fails.Add($"leaving {from} for the Graphics tab did not mark the setup done");
             if (!menu.isActiveAndEnabled)
-                fails.Add("the settings menu closed when the tab changed");
+                fails.Add($"the settings menu closed when the tab changed on {from}");
             tabs.Select(vr);
             yield return Wait(FillSeconds);
             if (VRTab.Nav.Current != SettingCatalog.HelpPage)
-                fails.Add($"the VR tab came back on {VRTab.Nav.Current}, want the Help page");
+                fails.Add(
+                    $"the VR tab came back from {from} on {VRTab.Nav.Current}, want the Help page"
+                );
         }
+        yield return LeaveByTab("the setup's first step");
 
-        // DONE: marks it and shows the Help page.
+        // NEXT: the belt step, not done yet; left by the tab too.
         done.Value = false;
         yield return OpenRow(SettingCatalog.SetupPage);
-        yield return ClickRow("PEAKXR_NAV_SETUP");
+        yield return ClickRow(SetupNav);
+        NavRowIs(menu, SetupBeltTitle, "Done", fails);
+        var belt = BeltEntries(fails);
+        notes.Add($"belt rows {RowsInOrder(menu, "the belt step", belt, true, fails)}");
+        if (done.Value)
+            fails.Add("NEXT marked the setup done");
+        yield return ShotAt("vr-662-setup-belt", CentreOf(menu.transform));
+        yield return LeaveByTab("the setup's belt step");
+
+        // Opened again it starts at the first step. DONE on the second marks it and shows the Help page.
+        done.Value = false;
+        yield return OpenRow(SettingCatalog.SetupPage);
+        NavRowIs(menu, SetupTitle, "Next", fails);
+        yield return ClickRow(SetupNav);
+        yield return ClickRow(SetupBeltNav);
         yield return Frames(2);
         if (!done.Value || VRTab.Nav.Current != SettingCatalog.HelpPage)
             fails.Add(
@@ -407,8 +413,8 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>Puts back what vr.662 changed, in its saved order; also after a timed-out or thrown step (its caller
-    /// runs it). Does nothing the second time.</summary>
+    /// <summary>Puts back what vr.662 or a belt step changed, in its saved order; also after a timed-out or thrown step
+    /// (its caller runs it). Does nothing the second time.</summary>
     void SetupRestore()
     {
         foreach (var (entry, was) in setupSaved)
@@ -417,6 +423,44 @@ internal sealed partial class SelfTestRunner
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /// <summary>The setup's two steps: the first row's title and its label key, by which <see cref="ClickRow"/> presses
+    /// NEXT and DONE.</summary>
+    const string SetupTitle = "VR setup",
+        SetupNav = "PEAKXR_NAV_SETUP",
+        SetupBeltTitle = "VR setup: item belt",
+        SetupBeltNav = "PEAKXR_NAV_SETUP_BELT";
+
+    /// <summary>The page on show has a row for each of <paramref name="entries"/>, top to bottom in that order and, with
+    /// <paramref name="only"/>, no other row. Returns their keys for the note.</summary>
+    static string RowsInOrder(
+        SharedSettingsMenu menu,
+        string page,
+        List<ConfigEntryBase> entries,
+        bool only,
+        List<string> fails
+    )
+    {
+        float above = float.MaxValue;
+        var order = new List<string>();
+        foreach (var entry in entries)
+        {
+            var cell = SettingPreviews.CellOf(entry);
+            float y = cell != null ? cell.transform.position.y : float.MinValue;
+            order.Add(entry.Definition.Key);
+            if (cell == null || !cell.gameObject.activeInHierarchy)
+                fails.Add($"{page} has no {entry.Definition.Section}.{entry.Definition.Key} row");
+            else if (y >= above)
+                fails.Add($"{page}: row {entry.Definition.Key} is out of order");
+            above = Mathf.Min(above, y);
+        }
+        var keys = string.Join(", ", order);
+        var scroll = PageScroll(menu);
+        int rowCount = scroll != null ? scroll.content.childCount : -1;
+        if (only && rowCount != entries.Count)
+            fails.Add($"{page} has {rowCount} rows, want {entries.Count} ({keys})");
+        return keys;
+    }
 
     static ConfigEntryBase Bound(string section, string key)
     {
@@ -527,21 +571,18 @@ internal sealed partial class SelfTestRunner
         return true;
     }
 
-    /// <summary>The fixed first row names <paramref name="pageId"/>'s page and its button reads
-    /// <paramref name="button"/>.</summary>
-    static void NavRowIs(SharedSettingsMenu menu, string pageId, string button, List<string> fails)
+    /// <summary>The fixed first row reads <paramref name="want"/> and its button <paramref name="button"/>.</summary>
+    static void NavRowIs(SharedSettingsMenu menu, string want, string button, List<string> fails)
     {
         var nav = NavCell(menu);
         string title = nav != null && nav.m_text != null ? nav.m_text.text : null;
         var caption = nav != null ? nav.GetComponentInChildren<Button>(true) : null;
         var text = caption != null ? caption.GetComponentInChildren<TMP_Text>(true) : null;
-        string want =
-            pageId == SettingCatalog.SetupPage ? "VR setup" : SettingCatalog.Page(pageId).Title;
         if (title == null || !title.Equals(want, StringComparison.OrdinalIgnoreCase))
-            fails.Add($"the back row of {pageId} reads '{title}', want '{want}'");
+            fails.Add($"the first row reads '{title}', want '{want}'");
         if (text == null || !text.text.Equals(button, StringComparison.OrdinalIgnoreCase))
             fails.Add(
-                $"the back row's button on {pageId} reads '{(text != null ? text.text : null)}', want '{button}'"
+                $"the first row's button on '{want}' reads '{(text != null ? text.text : null)}', want '{button}'"
             );
     }
 

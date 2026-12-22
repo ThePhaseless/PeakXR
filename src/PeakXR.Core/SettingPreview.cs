@@ -79,6 +79,7 @@ public static class SettingPreviewTable
                             or "SlotLayout"
                             or "SlotRadius"
                             or "SlotHeight"
+                            or "SlotDistance"
                             or "SlotGhosts"
                     ? PreviewKind.BeltSlots
                     : PreviewKind.Info;

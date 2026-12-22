@@ -67,6 +67,10 @@ internal static class VRTab
     /// the title's main page.</summary>
     internal static bool SetupFirstRun;
 
+    /// <summary>The setup page is on its second step, the belt sliders. A step and not a page of its own, because
+    /// leaving <see cref="SettingCatalog.SetupPage"/> marks the setup done.</summary>
+    private static bool setupBelt;
+
     /// <summary>The setup page was shown and closed in this launch: the practice need not ask the comfort choices
     /// again.</summary>
     internal static bool SetupSeenThisLaunch { get; private set; }
@@ -168,6 +172,24 @@ internal static class VRTab
         string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal)
         && MenuShowingTab() != null;
 
+    /// <summary>A page with the belt sliders is on show, so the body slots are drawn whatever else hides them.</summary>
+    internal static bool BeltOnShow =>
+        (
+            string.Equals(Nav.Current, SettingCatalog.ItemsBeltPage, StringComparison.Ordinal)
+            || (
+                setupBelt
+                && string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal)
+            )
+        )
+        && !(Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown)
+        && MenuShowingTab() != null;
+
+    /// <summary>What the description strip says while nothing more specific is pointed at.</summary>
+    internal static string PageHint =>
+        setupBelt && string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal)
+            ? "Hold the trigger on a slider and look down: your belt moves as you drag."
+            : SettingCatalog.Page(Nav.Current)?.Hint;
+
     /// <summary>
     /// The setup page was left (DONE, the game's Back, another tab, the menu closing): its choices applied as they
     /// were made, so it counts as done. Sets <c>Guide.SetupDone</c> (the file saves itself, SaveOnConfigSet) and moves
@@ -179,6 +201,7 @@ internal static class VRTab
         if (!SetupFilled)
             return;
         SetupFilled = false;
+        setupBelt = false;
         var done = Guide.GuideFeature.SetupDone;
         if (done != null && !done.Value)
             done.Value = true;
@@ -242,15 +265,26 @@ internal static class VRTab
             return null;
         // A forward action keeps the green button; only the button finishes, not the whole row.
         if (string.Equals(Nav.Current, SettingCatalog.SetupPage, StringComparison.Ordinal))
+        {
+            bool next = !setupBelt && HasBeltStep();
             return new Guide.GuideRow(
                 Guide.GuideAction.Run,
                 GuideTopic.Count,
-                Loc.Set("PEAKXR_NAV_SETUP", "VR setup"),
-                "Done"
+                setupBelt
+                    ? Loc.Set("PEAKXR_NAV_SETUP_BELT", "VR setup: item belt")
+                    : Loc.Set("PEAKXR_NAV_SETUP", "VR setup"),
+                next ? "Next" : "Done"
             )
             {
-                Run = (_, _) => FinishSetup(),
+                Run = (_, _) =>
+                {
+                    if (next)
+                        ShowBeltStep();
+                    else
+                        FinishSetup();
+                },
             };
+        }
         return new Guide.GuideRow(
             Guide.GuideAction.Back,
             GuideTopic.Count,
@@ -375,12 +409,31 @@ internal static class VRTab
         return groups;
     }
 
-    /// <summary>The first-run page: the catalog's setup keys through the usual rows. Foveated rendering only where it
-    /// is offered (it shows on Vulkan before XR_FB_foveation is known), the graphics rows only with render.fixes.</summary>
+    /// <summary>The setup has a belt step: the sliders exist and there is a belt to set.</summary>
+    private static bool HasBeltStep() =>
+        Inventory.InventoryConfig.Instance.BodySlots
+        && SettingCatalog.SetupBeltKeys.Any(k =>
+            Plugin.Settings.ContainsKey(new ConfigDefinition(k.Section, k.Key))
+        );
+
+    private static void ShowBeltStep()
+    {
+        setupBelt = true;
+        Nav.Scroll = 0f;
+        Guide.GuideRows.Rebuild();
+    }
+
+    /// <summary>The first-run page: the setup keys of the step on show through the usual rows. Foveated rendering
+    /// only where it is offered (it shows on Vulkan before XR_FB_foveation is known), the graphics rows only with
+    /// render.fixes.</summary>
     private static void AppendSetup(List<Setting> list)
     {
         bool render = FeatureManager.IsActive<RenderFixesFeature>();
-        foreach (var (section, key) in SettingCatalog.SetupKeys)
+        foreach (
+            var (section, key) in setupBelt
+                ? SettingCatalog.SetupBeltKeys
+                : SettingCatalog.SetupKeys
+        )
         {
             if (
                 section == "Render"

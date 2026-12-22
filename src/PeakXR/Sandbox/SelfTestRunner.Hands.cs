@@ -138,6 +138,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.32-shoulder-stash", 70f, ShoulderStashStep());
         // Restoring: it scripts the head and wears a pack, which go back after it.
         yield return Restoring("vr.442-shoulder-body-ahead", Budget(30f), ShoulderBodyAheadStep());
+        // Restoring: it scripts the head and switches Inventory.SlotLayout, which go back after it.
+        yield return Restoring("vr.668-belt-body-ahead", Budget(15f), BeltBodyAheadStep());
         // Restoring: 32 releases at spots set from the eyes, with a scripted head and a snap turn (#443).
         yield return Restoring("vr.443-pack-wear-spots", Budget(300f), PackWearSpotsStep());
         yield return HandStep("vr.284-ground-pack-stash", 35f, GroundPackStashStep());
@@ -1942,9 +1944,9 @@ internal sealed partial class SelfTestRunner
             Fail(far);
             yield break;
         }
-        // The hand stays in the slot while it waits and opens, as a player's follows the ghost: the slots ride the
-        // body, which still settles under the head (MP run 16, #109: on a rock the release came after a 0.6 s pause
-        // and the item stayed in hand). How far the slot moved meanwhile goes in the note.
+        // The hand stays in the slot while it waits and opens, as a player's follows the ghost: the slots turn with the
+        // body and move with the head (MP run 16, #109, when they rode a body still settling on a rock: the release came
+        // after a 0.6 s pause and the item stayed in hand). How far the slot moved meanwhile goes in the note.
         var arrived = inv.Anchor(slot);
         for (float start = Now; Now - start < 0.6f; )
         {

@@ -163,8 +163,8 @@ public class SettingCatalogTests
     public void Rows_AreTheWholeInventory()
     {
         // 256 rows, checked by script against the config the base build writes (plan A1), plus
-        // Camera.CalibrateHeightOnStart from feat/height-calib.
-        Assert.Equal(257, SettingCatalog.Rows.Count);
+        // Camera.CalibrateHeightOnStart from feat/height-calib and Inventory.SlotDistance (#462).
+        Assert.Equal(258, SettingCatalog.Rows.Count);
     }
 
     [Fact]
@@ -349,5 +349,25 @@ public class SettingCatalogTests
         Assert.Equal(7, SettingCatalog.SetupKeys.Count);
         foreach (var (section, key) in SettingCatalog.SetupKeys)
             Assert.Contains(SettingCatalog.Rows, r => r.Section == section && r.Key == key);
+    }
+
+    [Fact]
+    public void SetupBeltKeys_AreTheBeltPagesThreeSliders()
+    {
+        Assert.Equal(
+            new[]
+            {
+                ("Inventory", "SlotRadius"),
+                ("Inventory", "SlotHeight"),
+                ("Inventory", "SlotDistance"),
+            },
+            SettingCatalog.SetupBeltKeys
+        );
+        foreach (var (section, key) in SettingCatalog.SetupBeltKeys)
+        {
+            var row = SettingCatalog.Of(section, key);
+            Assert.Equal(SettingCatalog.ItemsBeltPage, row.Page);
+            Assert.Equal(SettingTier.Main, row.Tier);
+        }
     }
 }

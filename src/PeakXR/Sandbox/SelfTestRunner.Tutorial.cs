@@ -33,6 +33,7 @@ internal sealed partial class SelfTestRunner
             {
                 Skip("vr.30-guide", "ui.guide not active");
                 Skip("vr.30b-practice-offer", "ui.guide not active");
+                Skip("vr.665-belt-setup-title", "ui.guide not active");
                 Skip("vr.31-practice", "ui.guide not active");
             }
             yield break;
@@ -40,9 +41,13 @@ internal sealed partial class SelfTestRunner
         yield return VRStep("vr.30-guide", 40f, GuideStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
         yield return VRStep("vr.30b-practice-offer", 20f, PracticeOfferStep());
-        // A timed-out step skips its finally: the offer's modal must not block vr.31.
+        // A timed-out step skips its finally: the offer's modal must not block the steps after it.
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
+        yield return VRStep("vr.665-belt-setup-title", 60f, BeltSetupTitleStep());
+        yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
+        // Last: leaving a setup page a failed step left open marks the setup done.
+        SetupRestore();
         yield return VRStep("vr.31-practice", 330f, PracticeStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
     }

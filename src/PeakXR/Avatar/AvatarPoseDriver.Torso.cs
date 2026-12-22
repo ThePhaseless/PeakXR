@@ -37,7 +37,7 @@ public partial class AvatarPoseDriver
     private Vector3 twistSwing;
 
     /// <summary>How much of <see cref="twistSwing"/> the lean left this tick (level): all of it with the lean closed,
-    /// the rest of it under the tilt cap, about none with empty hands. The chest's slots sit off the hips' neck by it
+    /// the rest of it under the tilt cap, about none with empty hands. The drawn chest's neck stands off the hips' by it
     /// (<see cref="Rig.RigDriver.ChestFromView"/>).</summary>
     internal Vector3 TwistSwingLeft { get; private set; }
 

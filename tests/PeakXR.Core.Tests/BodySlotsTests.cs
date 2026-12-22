@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 
 namespace PeakXR.Core.Tests;
@@ -88,29 +89,223 @@ public class BodySlotsTests
         Assert.Equal(-1, Held(0.05f, 4));
     }
 
+    /// <summary>Eyes at the origin, looking along +Z.</summary>
+    static readonly Vector3 EyeNeck = HeadNeck.Point(
+        Vector3.Zero,
+        Quaternion.Identity,
+        BodySlotLayout.NeckFromHead,
+        1f
+    );
+
+    static Vector3[] AnchorsOf(BodySlot[] slots) =>
+        slots.Select(s => BodySlotLayout.Anchor(EyeNeck, 0f, s)).ToArray();
+
+    static int HotbarCount(BodySlot[] slots) =>
+        slots.Count(s => s.GameSlot < BodySlotLayout.MaxHotbar);
+
+    /// <summary>First hotbar slot, or none (-2), from which a hand at <paramref name="hand"/> answers other than
+    /// <paramref name="expected"/>: also a hand that was in the slot already keeps it farther out.</summary>
+    static int WrongFrom(
+        BodySlot[] slots,
+        Vector3[] anchors,
+        Vector3 hand,
+        Func<int, bool> expected
+    )
+    {
+        for (int was = -1; was < HotbarCount(slots); was++)
+        {
+            if (
+                !expected(
+                    BodySlotLayout.FindHeld(hand, anchors, slots, slots.Length, was, EyeNeck, 0f)
+                )
+            )
+                return was;
+        }
+        return -2;
+    }
+
+    /// <summary>Whole centimetres between two slider ends, so neither end is lost to rounding.</summary>
+    static IEnumerable<float> Steps(float min, float max)
+    {
+        for (int i = (int)MathF.Round(min * 100f); i <= (int)MathF.Round(max * 100f); i++)
+            yield return i / 100f;
+    }
+
+    static IEnumerable<(float Radius, float Height, float Distance)> EverySetting() =>
+        from r in Steps(BodySlotLayout.MinRadius, BodySlotLayout.MaxRadius)
+        from h in Steps(-BodySlotLayout.MaxHeightOffset, BodySlotLayout.MaxHeightOffset)
+        from d in Steps(BodySlotLayout.MinDistanceOffset, BodySlotLayout.MaxDistanceOffset)
+        select (r, h, d);
+
+    /// <summary>Degrees between the view and a slot, looking 60 degrees down with the head turned by
+    /// <paramref name="turn"/>, the eyes swinging on the neck.</summary>
+    static float OffView(Vector3 slot, float turn)
+    {
+        var look = UnityQuat.Euler(60f, turn, 0f);
+        var eye = EyeNeck - UnityQuat.Rotate(look, BodySlotLayout.NeckFromHead);
+        float cos = Vector3.Dot(
+            Vector3.Normalize(slot - eye),
+            UnityQuat.Rotate(look, Vector3.UnitZ)
+        );
+        return MathF.Acos(Math.Clamp(cos, -1f, 1f)) * UnityQuat.Rad2Deg;
+    }
+
+    /// <summary>A bandage carried from the front hold to a slot, then held there: true if its use ever started
+    /// (as <see cref="SelfUseDwellTests"/> plays the belt).</summary>
+    static bool CarryStartsAUse(BodySlot[] slots, Vector3[] anchors, int slot, float speed)
+    {
+        const float dt = 1f / 90f;
+        const float torso = 0.22f;
+        var to = anchors[slot];
+        var from = new Vector3(to.X < 0f ? -0.1f : 0.1f, -0.45f, 0.35f);
+        float length = Vector3.Distance(from, to);
+        var use = new SelfUseDwell();
+        int was = -1;
+        for (float t = 0f; t < length / speed + 1f; t += dt)
+        {
+            var hand = Vector3.Lerp(from, to, MathF.Min(1f, t * speed / length));
+            was = BodySlotLayout.FindHeld(hand, anchors, slots, slots.Length, was, EyeNeck, 0f);
+            bool contact =
+                BodyZones.TorsoDistance(hand, Vector3.Zero, Vector3.UnitZ, torso) - 0.06f <= 0.05f
+                && BodyZones.HandAtTorso(hand, Vector3.Zero, Vector3.UnitZ, torso);
+            if (use.Update(hand, contact, was >= 0, dt))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>#462: wherever the sliders put the slots, they work: apart, in reach, seen by looking down, clear of the
+    /// mouth and of the pack over the shoulders, and a carry to one uses nothing up. Every centimetre, since a slot can
+    /// pass a place in the middle of a range.</summary>
     [Theory]
     [InlineData("Belt")]
     [InlineData("Chest")]
-    public void Pivot_ShoulderAnchorsRideTheTrackedNeck_HotbarTheDrawnBody(string name)
+    public void EverySlider_AtEveryStep_KeepsTheSlotsUsable(string layout)
     {
-        var slots = BodySlotLayout.Create(name, 3, 0.12f, 0f);
-        var tracked = NeckPos;
-        var hips = tracked + new Vector3(0f, 0f, 0.25f);
-        var chest = hips + new Vector3(0.03f, 0f, 0f);
-        foreach (var slot in slots)
+        var bad = new List<string>();
+        var mouths = new[]
         {
-            var expected =
-                slot.GameSlot >= BodySlotLayout.MaxHotbar ? tracked
-                : name == BodySlotLayout.Chest ? chest
-                : hips;
-            Assert.Equal(expected, BodySlotLayout.Pivot(slot, name, tracked, hips, chest));
+            MouthGesture.DefaultOffset,
+            EyeNeck + new Vector3(0.05f, 0f, 0.12f),
+            EyeNeck + new Vector3(-0.05f, 0f, 0.12f),
+        };
+        foreach (var (radius, height, distance) in EverySetting())
+        {
+            var slots = BodySlotLayout.Create(layout, 3, radius, height, distance);
+            var anchors = AnchorsOf(slots);
+            int hotbar = HotbarCount(slots);
+            void Check(bool ok, string what)
+            {
+                if (!ok)
+                    bad.Add(
+                        $"{what} at size {radius:0.00} height {height:0.00} distance {distance:0.00}"
+                    );
+            }
+
+            for (int i = 0; i < hotbar; i++)
+            {
+                var a = anchors[i];
+                Check(slots[i].Radius == radius, $"slot {i} is {slots[i].Radius:0.000} m");
+                if (i > 0)
+                    Check(
+                        Vector3.Distance(a, anchors[i - 1])
+                            >= slots[i].Radius + slots[i - 1].Radius - 1e-4f,
+                        $"slots {i - 1} and {i} overlap"
+                    );
+                float reach = MathF.Min(
+                    Vector3.Distance(a, ReachOut.Shoulder(EyeNeck, 0f, true)),
+                    Vector3.Distance(a, ReachOut.Shoulder(EyeNeck, 0f, false))
+                );
+                Check(reach <= 0.72f, $"slot {i} is {reach:0.000} m from the shoulder");
+                // A side slot may take a glance of up to 40 degrees: BodyYaw holds the slots under a look down.
+                float off = MathF.Min(
+                    OffView(a, 0f),
+                    OffView(a, 40f * MathF.Sign(slots[i].Heading))
+                );
+                Check(off <= 45f, $"slot {i} is {off:0.0} degrees off the view");
+                foreach (float speed in new[] { 0.2f, 0.8f })
+                    Check(
+                        !CarryStartsAUse(slots, anchors, i, speed),
+                        $"a carry to slot {i} at {speed} m/s starts a use"
+                    );
+            }
+            foreach (var mouth in mouths)
+                Check(
+                    WrongFrom(slots, anchors, mouth, at => at < 0) == -2,
+                    $"a slot answers at the mouth {mouth}"
+                );
+            for (int i = hotbar; i < slots.Length; i++)
+                Check(
+                    WrongFrom(slots, anchors, anchors[i], at => at == i) == -2,
+                    $"a slot takes the shoulder's place {i}"
+                );
+        }
+        Assert.True(bad.Count == 0, $"{bad.Count} bad:\n" + string.Join("\n", bad));
+    }
+
+    /// <summary>An item in a resting or hanging hand is in no slot at the default settings. A player who moves the belt
+    /// onto such a place has chosen that (#462).</summary>
+    [Theory]
+    [InlineData("Belt")]
+    [InlineData("Chest")]
+    public void Defaults_KeepARestingHandOutOfTheSlots(string layout)
+    {
+        var poses = new List<(string Name, Vector3 Hand)>
+        {
+            ("front hold", new(0.1f, -0.45f, 0.35f)),
+            ("front rest", new(0.25f, -0.35f, 0.4f)),
+            ("idle", new(0.18f, -0.25f, 0.35f)),
+            ("rest ahead", new(0.25f, -0.45f, 0.25f)),
+            ("arm hanging", new(0.25f, -0.8f, 0f)),
+            ("arm hanging on a walk", new(0.28f, -0.85f, 0.03f)),
+            ("book held by its edge", new(0.15f, -0.08f, 0.29f)),
+        };
+        // The front chest slot lies where an item is pressed to the chest: that comes with slots on the chest.
+        if (layout == BodySlotLayout.Belt)
+            poses.Add(("body press", new(0.05f, -0.45f, 0.08f)));
+        var slots = BodySlotLayout.Create(layout, 3, 0.12f, 0f);
+        var anchors = AnchorsOf(slots);
+        foreach (var (name, hand) in poses)
+        foreach (float side in new[] { 1f, -1f })
+        {
+            int from = WrongFrom(slots, anchors, hand * new Vector3(side, 1f, 1f), at => at < 0);
+            Assert.True(from == -2, $"{name}, side {side}: in a slot, coming from {from}");
         }
     }
 
-    /// <summary>#442: with the drawn body 0.25 m ahead of the view, the shoulder anchors stayed on it and reached the
-    /// eye plane, and a release at the throat went into the pack.</summary>
+    /// <summary>A slider that moves nothing over part of its range would look broken.</summary>
+    [Theory]
+    [InlineData("Belt")]
+    [InlineData("Chest")]
+    public void EverySlider_MovesEverySlot(string layout)
+    {
+        BodySlot[] At(float radius, float height, float distance) =>
+            BodySlotLayout.Create(layout, 3, radius, height, distance);
+        static void Moves(BodySlot[] a, BodySlot[] b, string what)
+        {
+            for (int i = 0; i < HotbarCount(a); i++)
+                Assert.True(
+                    MathF.Abs(a[i].Radius - b[i].Radius) > 0.009f
+                        || Vector3.Distance(a[i].Offset, b[i].Offset) > 0.009f,
+                    $"{what} leaves slot {i} where it was"
+                );
+        }
+        foreach (var (r, h, d) in EverySetting())
+        {
+            var from = At(r, h, d);
+            if (r + 0.005f < BodySlotLayout.MaxRadius)
+                Moves(from, At(r + 0.01f, h, d), $"size from {r}, {h}, {d}");
+            if (h + 0.005f < BodySlotLayout.MaxHeightOffset)
+                Moves(from, At(r, h + 0.01f, d), $"height from {r}, {h}, {d}");
+            if (d + 0.005f < BodySlotLayout.MaxDistanceOffset)
+                Moves(from, At(r, h, d + 0.01f), $"distance from {r}, {h}, {d}");
+        }
+    }
+
+    /// <summary>#442: hung from the drawn body, 0.25 m ahead of the view, the shoulder anchors reached the eye plane,
+    /// and a release at the throat went into the pack. From the tracked neck they stay behind the eyes.</summary>
     [Fact]
-    public void ShoulderAnchors_StayBehindTheEyesWithTheBodyAhead()
+    public void ShoulderAnchors_StayBehindTheEyes()
     {
         var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
         var tracked = HeadNeck.Point(
@@ -119,16 +314,7 @@ public class BodySlotsTests
             BodySlotLayout.NeckFromHead,
             1f
         );
-        var body = tracked + new Vector3(0f, 0f, 0.25f);
-        var anchors = slots
-            .Select(s =>
-                BodySlotLayout.Anchor(
-                    BodySlotLayout.Pivot(s, BodySlotLayout.Belt, tracked, body, body),
-                    0f,
-                    s
-                )
-            )
-            .ToArray();
+        var anchors = slots.Select(s => BodySlotLayout.Anchor(tracked, 0f, s)).ToArray();
         int n = slots.Length;
         Assert.All(anchors.Skip(3), a => Assert.True(a.Z <= -0.15f, $"shoulder anchor at z={a.Z}"));
         Assert.Equal(
@@ -227,6 +413,18 @@ public class BodySlotsTests
         var b = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.1f, 0.1f);
         TestUtil.Near(a[0].Offset + new Vector3(0, 0.1f, 0), b[0].Offset);
         TestUtil.Near(a[3].Offset, b[3].Offset);
+    }
+
+    [Fact]
+    public void DistanceOffset_MovesHotbarSlotsOnly()
+    {
+        var a = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.1f, 0f);
+        var b = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.1f, 0f, 0.05f);
+        TestUtil.Near(a[1].Offset + new Vector3(0, 0, 0.05f), b[1].Offset);
+        for (int i = 0; i < 3; i++)
+            Assert.True(b[i].Offset.Z > a[i].Offset.Z, $"slot {i} did not move away");
+        TestUtil.Near(a[3].Offset, b[3].Offset);
+        TestUtil.Near(a[4].Offset, b[4].Offset);
     }
 
     [Theory]
