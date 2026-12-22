@@ -293,18 +293,63 @@ public class ControllerGhostTests
     }
 
     [Fact]
-    public void Build_MirrorSqueezeMergesIntoGrip()
+    public void Build_MirrorSqueezeSplitsIntoTwoGripPartsLitTogether()
     {
         var g = ViveLike();
-        var grip = g.Parts[g.PartFor(VRControl.Grip)];
-        Assert.Equal("xr_standard_squeeze_pressed_value", grip.Node);
-        Assert.Equal(6, grip.Triangles.Length);
-        // body, touchpad, menu, trigger, grip: the mirror adds no part of its own.
-        Assert.Equal(5, g.Parts.Length);
+        // body, touchpad, menu, trigger and the two grip halves, which move toward each other.
+        Assert.Equal(6, g.Parts.Length);
+        int first = g.PartFor(VRControl.Grip);
+        int mirror = Array.FindIndex(
+            g.Parts,
+            p => p.Node == "xr_standard_squeeze_pressed_mirror_value"
+        );
+        Assert.Equal("xr_standard_squeeze_pressed_value", g.Parts[first].Node);
+        foreach (int half in new[] { first, mirror })
+        {
+            Assert.Equal(GhostControl.Grip, g.Parts[half].Control);
+            Assert.Equal(3, g.Parts[half].Triangles.Length);
+        }
         Assert.True(g.TrySpot(VRControl.Grip, out var spot));
         // Bounds X run from -0.02 to 0.03.
         TestUtil.Near(new Vector3(0.005f, 0.005f, 0f), spot);
+
+        var marks = new ControllerHintMarks();
+        marks.Mark(false, VRControl.Grip, 1);
+        var (parts, _) = Lit(g, marks, false, 1);
+        for (int p = 0; p < parts.Length; p++)
+            Assert.Equal(p == first || p == mirror, parts[p]);
     }
+
+    [Fact]
+    public void Pose_WithoutEndNodes_StaysAtRest()
+    {
+        var full = new GhostInput
+        {
+            Press = 1f,
+            Force = 1f,
+            Touch = true,
+            Axes = Vector2.One,
+        };
+        foreach (var g in new[] { IndexLike(), ViveLike() })
+        foreach (var part in g.Parts)
+        {
+            part.Pose(full, out var pos, out var rot);
+            Assert.Equal(Vector3.Zero, pos);
+            Assert.Equal(Quaternion.Identity, rot);
+        }
+    }
+
+    [Theory]
+    [InlineData(VRControl.Trigger, GhostControl.Trigger)]
+    [InlineData(VRControl.Grip, GhostControl.Grip)]
+    [InlineData(VRControl.Primary, GhostControl.Primary)]
+    [InlineData(VRControl.Secondary, GhostControl.Secondary)]
+    [InlineData(VRControl.StickClick, GhostControl.Stick)]
+    [InlineData(VRControl.StickUp, GhostControl.Stick)]
+    [InlineData(VRControl.StickDown, GhostControl.Stick)]
+    [InlineData(VRControl.Menu, GhostControl.Menu)]
+    public void ControlOf_NamesThePhysicalControl(VRControl c, GhostControl expected) =>
+        Assert.Equal(expected, ControllerGhostModel.ControlOf(c));
 
     [Fact]
     public void Build_StickUpAndDownSitEitherSideOfTheStick()

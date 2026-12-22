@@ -7,9 +7,11 @@ namespace PeakXR.UI.Controllers;
 /// <summary>
 /// ui.controllers: a see-through model of the player's real controller in the hand while a button hint shows (button
 /// labels, spectate arrows, VR Guide demos), with the button the hint means lit. A label saying "TRIGGER" still leaves
-/// a new player hunting for it; the lit button on their own controller's shape does not. The loaded model also gives
-/// label leaders the real button spots. Where a menu takes the laser and the scout's hands are not there (the title, the
-/// pause menu while spectating), both tracked controllers show solid in their place (#338).
+/// a new player hunting for it; the lit button on their own controller's shape does not. While it shows, the model
+/// mirrors the real controller: parts move and colour with their controls, and a dot marks each finger's touch (#466).
+/// The loaded model also gives label leaders the real button spots. Where a menu takes the laser and the scout's hands
+/// are not there (the title, the pause menu while spectating), both tracked controllers show solid in their place
+/// (#338).
 /// No patches: hint sources mark <see cref="ControllerHints"/> as they show.
 /// </summary>
 public sealed class ControllerGhostFeature : Feature
@@ -27,7 +29,7 @@ public sealed class ControllerGhostFeature : Feature
             "UI",
             "ControllerModel",
             true,
-            "While a button hint shows, a see-through model of your controller appears in your hand with that button lit."
+            "A see-through model of your controller shows with button hints and mirrors your presses, touches and pulls."
         );
         var go = new GameObject("PeakXR_ControllerGhosts");
         Object.DontDestroyOnLoad(go);

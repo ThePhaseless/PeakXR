@@ -606,7 +606,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.137 (#338): the title has no scout, so each tracked controller's own model stands in for the hand: on the rig
     /// hand, opaque and in both eyes' pixels as the player has it, with the beam starting at the model. The hands are held
-    /// out in front of the body, where both eyes see both.
+    /// out in front of the body, where both eyes see both. Then the live dots on that solid model
+    /// (<see cref="ControllerDotsShown"/>).
     /// </summary>
     IEnumerator ControllersShown()
     {
@@ -695,6 +696,93 @@ internal sealed partial class SelfTestRunner
         yield return ShotAt(
             "vr-137-controllers",
             (rig.LeftHand.position + rig.RightHand.position) * 0.5f
+        );
+        yield return ControllerDotsShown();
+    }
+
+    /// <summary>
+    /// vr.137 (#466): both models as a Steam Frame's, whose buttons are dots buried in the solid stand-in body, with a
+    /// finger on Primary and Secondary pressed: the right hand's press dot and finger dot reach both eyes' pixels.
+    /// </summary>
+    IEnumerator ControllerDotsShown()
+    {
+        var rig = VRRig.Instance;
+        try
+        {
+            var sample = new ControllerSample { PrimaryTouch = true, Secondary = true };
+            ControllerGhosts.Test = (LiveFrame.Device, LiveFrame.Layout, sample);
+            yield return WaitFor(
+                () => LiveUp(LiveFrame, true, 1f) && LiveUp(LiveFrame, false, 1f),
+                1.5f
+            );
+            if (!LiveUp(LiveFrame, true, 1f) || !LiveUp(LiveFrame, false, 1f))
+            {
+                Fail("the title does not show both models as a Steam Frame's");
+                yield break;
+            }
+            if (
+                !ControllerGhosts.TryDot(
+                    false,
+                    GhostControl.Secondary,
+                    out var pressed,
+                    out var look
+                )
+                || look != GhostLook.Press
+            )
+            {
+                Fail($"the pressed Secondary shows no press dot at the title (look {look})");
+                yield break;
+            }
+            yield return DotInEyes("press dot", pressed, 0.01f, "vr-137-press-dot-eye");
+            if (!stepOk)
+                yield break;
+            if (!ControllerGhosts.TryFinger(false, GhostControl.Primary, out var finger))
+            {
+                Fail("the touched Primary shows no finger dot at the title");
+                yield break;
+            }
+            // A box this much smaller than the press dot's keeps the ball well over the proof's floor
+            // (WidgetPixels.MinShare).
+            yield return DotInEyes("finger dot", finger, 0.0075f, "vr-137-finger-dot-eye");
+            if (!stepOk)
+                yield break;
+            yield return ShotAt(
+                "vr-137-controllers-live",
+                (rig.LeftHand.position + rig.RightHand.position) * 0.5f
+            );
+        }
+        finally
+        {
+            ControllerGhosts.Test = null;
+        }
+    }
+
+    /// <summary>Proves a controller model's dot, with what hangs under it, in a box of <paramref name="half"/> metres
+    /// each way round it.</summary>
+    IEnumerator DotInEyes(string what, Transform dot, float half, string tag)
+    {
+        var drawn = dot.GetComponentsInChildren<MeshRenderer>();
+        var corners = new List<Vector3>(8);
+        for (int k = 0; k < 8; k++)
+            corners.Add(
+                dot.parent.TransformPoint(
+                    dot.localPosition
+                        + (new Vector3(k & 1, (k >> 1) & 1, k >> 2) * 2f - Vector3.one) * half
+                )
+            );
+        yield return Proved(
+            InEyePixels(
+                what,
+                corners,
+                dot.name,
+                drawn[0].sharedMaterial.color.a,
+                on =>
+                {
+                    foreach (var r in drawn)
+                        r.forceRenderingOff = !on;
+                },
+                tag
+            )
         );
     }
 

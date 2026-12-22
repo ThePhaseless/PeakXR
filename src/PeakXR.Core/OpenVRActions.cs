@@ -26,6 +26,8 @@ public enum OpenVRAction
     PadClick,
     PadTouch,
     PadForce,
+    GripForce,
+    MenuTouch,
 }
 
 public enum OpenVRActionKind
@@ -68,6 +70,8 @@ public static class OpenVRActions
         ("pad_click", OpenVRActionKind.Boolean, "Secondary2DAxisClick"),
         ("pad_touch", OpenVRActionKind.Boolean, "Secondary2DAxisTouch"),
         ("pad_force", OpenVRActionKind.Vector1, "Secondary2DAxisForce"),
+        ("grip_force", OpenVRActionKind.Vector1, "GripForce"),
+        ("menu_touch", OpenVRActionKind.Boolean, "MenuTouch"),
     };
 
     public static int Count => Table.Length;
@@ -87,6 +91,7 @@ public static class OpenVRActions
             {
                 "* trigger trigger pull=trigger click=trigger_click touch=trigger_touch",
                 "* grip trigger pull=grip",
+                "* grip force_sensor force=grip_force",
                 "* a button click=primary touch=primary_touch",
                 "* b button click=secondary touch=secondary_touch",
                 "* thumbstick joystick position=stick click=stick_click touch=stick_touch",
@@ -106,7 +111,7 @@ public static class OpenVRActions
                 "r b button click=secondary touch=secondary_touch",
                 "* joystick joystick position=stick click=stick_click touch=stick_touch",
                 "* thumbrest button touch=thumbrest_touch",
-                "l system button click=menu",
+                "l system button click=menu touch=menu_touch",
             }
         ),
         (
@@ -387,6 +392,12 @@ public static class OpenVRActions
                 break;
             case OpenVRAction.PadForce:
                 s.PadForce = x;
+                break;
+            case OpenVRAction.GripForce:
+                s.GripForce = x;
+                break;
+            case OpenVRAction.MenuTouch:
+                s.MenuTouch = on;
                 break;
         }
     }
