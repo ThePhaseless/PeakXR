@@ -14,7 +14,8 @@ namespace PeakXR.Comfort;
 /// <summary>
 /// Turns reported comfort events into the existing comfort systems once per frame: vignette pulses into the
 /// locomotion vignette, fades into <see cref="VRFade"/>, rumble through Interact <see cref="Haptics"/>, and the
-/// horizon-locked chase view through rig.camera's takeover. Also polls what no single hook reports: scripted looks
+/// horizon-locked chase view through rig.camera's takeover (only for an event set to ThirdPerson; a launch is a vignette
+/// pulse by default, renewed until it lands). Also polls what no single hook reports: scripted looks
 /// (player.look's override weight), teleports (a body jump with no run transition) and launches (a sudden rise).
 /// Order 550: before rig.camera (600) reads <see cref="RigDriver.EventDetach"/>.
 /// </summary>
@@ -435,7 +436,7 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
         }
         scriptedLook = look;
 
-        // A launched body often tumbles too (cannon, mushroom); the chase view stays through it. Climbing ends
+        // A launched body often tumbles too (cannon, mushroom); its treatment stays through it. Climbing ends
         // a flight; spectating hands the view to rig.camera. A warp halts the body's velocity (HaltBodyVelocity,
         // A/Character.cs:1958-2010, warping set :1918-2013), which must not read as a launch. The own rescue-hook
         // pull's lift (RescueHook.cs:174-194) is an aimed move, not a launch: the chase view kept the hands off the

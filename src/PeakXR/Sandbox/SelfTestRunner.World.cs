@@ -40,7 +40,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.82-lid-progress", 40f, LidProgressStep());
         yield return WarpBack();
         // Restoring: the step may stand on a test ledge (LedgeBeside), which must go after it.
-        yield return Restoring("vr.82b-lid-low-grip", 180f, LidLowGripStep());
+        yield return Restoring("vr.82b-lid-low-grip", 200f, LidLowGripStep());
         yield return WarpBack();
         yield return HandStep("vr.83-cook-cant-use", 40f, CookCantUseStep());
         yield return WarpBack();
@@ -2031,9 +2031,30 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        yield return OtherHandOnApple(left, inside);
+        if (!stepOk)
+            yield break;
+        var others = otherHandApple;
         var hoveredBefore =
             Interaction.instance != null ? Interaction.instance.currentHovered : null;
         var glowBefore = PhysicalInteraction.GripPreview(left);
+        if (others != null && !ReferenceEquals(glowBefore, lug))
+        {
+            Fail(
+                $"with the other hand on an Apple, the hand sunk into {lug.name} previews {Label(glowBefore)}, hovered {Label(hoveredBefore)}"
+            );
+            yield break;
+        }
+        // Only the case the head sees is taken from inside (SunkInto); without the other hand's Apple, that hand's aim may
+        // hold the hover on the case instead.
+        if (
+            !ReferenceEquals(PhysicalInteraction.HeadPick, lug) && !ReferenceEquals(glowBefore, lug)
+        )
+        {
+            stepNote +=
+                $"; sunk-in grip skipped: the head sees {Label(PhysicalInteraction.HeadPick)}, not the case, and it does not glow";
+            yield break;
+        }
         float handIn = Gap(rig.Hand(left).position, lug);
         float originMoved = Vector3.Distance(originBefore, rig.Origin.position);
         // In reach of a wall, floor or lid the plain overlap takes the case and SunkInto never runs: no proof of it.
@@ -2052,6 +2073,8 @@ internal sealed partial class SelfTestRunner
         for (float gripStart = Now; Now - gripStart < 1.1f; )
         {
             SetHand(left, rig.Origin.InverseTransformPoint(inside));
+            if (others != null)
+                AimHand(rig, !left, CentreOf(others));
             Script(left).Grip = Mathf.Clamp01((Now - gripStart) / 0.1f);
             yield return null;
             touchedAtTake ??= GripTouch(lug, rig.Hand(left).position);
@@ -2073,16 +2096,82 @@ internal sealed partial class SelfTestRunner
             $"before the grip: hovered {Label(hoveredBefore)}, glow on {Label(glowBefore)}, hand {handIn:0.00} m from the case, view moved {originMoved:0.00} m through the look, aim hand {PhysicalInteraction.AimHand}, {StanceNote()}; {PhysicalInteraction.LastGripNote}"
         );
         yield return GripTo(left, 0f, 0.1f);
-        if (!took)
+        if (others != null && Gone(others))
+            Fail($"the grip sunk into {lug.name} took the other hand's Apple; {sunkNote}");
+        else if (!took)
             Fail(
                 $"a hand sunk into {lug.name} took nothing: grip {PhysicalInteraction.HandAction(left)}, hovered "
                     + $"{Label(Interaction.instance != null ? Interaction.instance.currentHovered : null)}; {sunkNote}"
             );
         else
         {
-            stepNote += "; a hand sunk into it takes it too";
+            stepNote +=
+                "; a hand sunk into it takes it too"
+                + (others != null ? ", the other hand on an Apple" : "");
+            if (others != null)
+                DespawnOne(others.gameObject);
+            SetHand(!left, otherHandFrom);
+            Script(!left).Rotation = otherHandTurn;
             yield return PastTheWallsCheck(lug, left);
         }
+    }
+
+    /// <summary>The Apple <see cref="OtherHandOnApple"/> put on the other hand's aim, or null; and that hand's pose
+    /// before it.</summary>
+    Item otherHandApple;
+
+    Vector3 otherHandFrom;
+    Quaternion otherHandTurn;
+
+    /// <summary>vr.82b, #429: the other hand's item is the game's hover while a hand is sunk into the case, which only the
+    /// head's own pick then still names. Aims the other hand at an Apple on its side until it previews it, the sunk hand
+    /// pinned at <paramref name="inside"/>. Without a spot that works the step says so and goes on.</summary>
+    IEnumerator OtherHandOnApple(bool left, Vector3 inside)
+    {
+        otherHandApple = null;
+        var rig = VRRig.Instance;
+        otherHandFrom = Script(!left).Position;
+        otherHandTurn = Script(!left).Rotation;
+        HeadFrame(out _, out var forward, out var right);
+        var side = Flat(rig.Origin.TransformDirection(left ? right : -right));
+        var ahead = Flat(rig.Origin.TransformDirection(forward));
+        Item apple = null;
+        // Beside a head stooped over the case the hand is in the case itself, which it then takes: up and back as well.
+        foreach (float back in new[] { 0f, 0.3f })
+        {
+            HandBesideHead(!left);
+            Script(!left).Position += (Vector3.up - forward) * back;
+            yield return null;
+            yield return null;
+            var from = rig.Hand(!left).position;
+            if (apple == null)
+                apple = SpawnTestItem(AppleFragment, from + side * 0.8f);
+            if (apple == null)
+                yield break;
+            foreach (float turn in new[] { 0f, 0.5f, -0.5f })
+            {
+                GlowPlace(
+                    apple,
+                    from + (side + ahead * turn).normalized * 0.8f + Vector3.up * 0.1f
+                );
+                for (float until = Now + 0.5f; Now < until; )
+                {
+                    SetHand(left, rig.Origin.InverseTransformPoint(inside));
+                    AimHand(rig, !left, CentreOf(apple));
+                    yield return null;
+                }
+                if (ReferenceEquals(PhysicalInteraction.GripPreview(!left), apple))
+                {
+                    otherHandApple = apple;
+                    yield break;
+                }
+            }
+        }
+        stepNote +=
+            $"; the other hand's Apple NOT RUN: it previews {Label(PhysicalInteraction.GripPreview(!left))} from every spot";
+        DespawnOne(apple.gameObject);
+        SetHand(!left, otherHandFrom);
+        Script(!left).Rotation = otherHandTurn;
     }
 
     /// <summary>
@@ -2121,7 +2210,10 @@ internal sealed partial class SelfTestRunner
             stepNote += $"; past-the-walls check skipped: hovered {Label(hovered)}, not the case";
             yield break;
         }
-        var glow = PhysicalInteraction.GripPreview(left);
+        // The hand aims at the case, which glows for that (#429): only a glow at the hand is judged.
+        var glow = PhysicalInteraction.PreviewPointed(left)
+            ? null
+            : PhysicalInteraction.GripPreview(left);
         var at = rig.Hand(left).position;
         yield return GripTo(left, 1f, 0.1f);
         yield return WaitFor(
@@ -2657,7 +2749,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.92: a checkpoint flag planted by the hand-aimed use (CheckpointConstructable, CheckpointFlag.Initialize
     /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:643, the call a death makes at :599) is
-    /// taken, and the step notes the chase view the warp shows. The warp is the game's to tell: no notice follows it
+    /// taken, and the warp keeps the own eyes; with Camera.DetachOnRagdoll on the step notes the chase view instead. The
+    /// warp is the game's to tell: no notice follows it
     /// (cue audit R53a). The death itself is not staged: DeathSteps owns that.
     /// </summary>
     IEnumerator CheckpointStep()
@@ -2725,8 +2818,8 @@ internal sealed partial class SelfTestRunner
             },
             1f
         );
-        // TryCheckpoint drops ragdoll control to 0 (Character.cs:661), so Camera.DetachOnRagdoll shows the chase
-        // view for a while: wait for first person so the end eye shot shows the head view (#180).
+        // TryCheckpoint drops ragdoll control to 0 (Character.cs:661), so with Camera.DetachOnRagdoll on the chase view
+        // shows for a while: wait for first person so the end eye shot shows the head view (#180).
         chased |= !FirstPerson();
         yield return WaitFor(FirstPerson, 5f - (Now - checkpointAt));
         string viewNote =
@@ -2740,6 +2833,8 @@ internal sealed partial class SelfTestRunner
             F(
                 $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:599) is not staged"
             ) + viewNote;
+        if (chased && !Rig.CameraFeature.DetachOnRagdoll.Value)
+            Fail("the view left the own eyes after TryCheckpoint" + viewNote);
     }
 
     // ---------------------------------------------------------------- end of run
@@ -3596,8 +3691,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.89b's glance (#251): the head on the socket, so the game hovers the statue, while the free hand points at a
-    /// loose item whose line finds no taker behind it. The hand's own line decides what the grip aims at, so the press
+    /// vr.89b's glance (#251): the head on the socket, so its ray is on the statue, while the free hand points at a
+    /// loose item, which is the game's hover and glows (#429), whose line finds no taker behind it. The hand's own line decides what the grip aims at, so the press
     /// is not aimed at a taker: the grip pockets the item, starts no statue hold and gives no InTheWay. A stand where
     /// no such line or hover can be set up says "NOT RUN" in the note.
     /// </summary>
@@ -3647,12 +3742,17 @@ internal sealed partial class SelfTestRunner
         Script(free).Rotation = HandLook(rig.Origin.InverseTransformDirection(dir), Vector3.up);
         LookAtPoint(WorldHolds.SocketCenter(statue.amuletObjects[WorldHolds.SocketTarget]));
         yield return Wait(0.4f);
-        if (!ReferenceEquals(interaction.currentHovered, statue))
+        if (HeadSees() is var seen && !ReferenceEquals(seen, statue))
         {
-            notes.Add(
-                F(
-                    $"glance: NOT RUN, the head hovered {Label(interaction.currentHovered)}, not the statue"
-                )
+            notes.Add(F($"glance: NOT RUN, the head sees {Label(seen)}, not the statue"));
+            Script(free).TriggerTouch = true;
+            Script(free).StickTouch = false;
+            yield break;
+        }
+        if (!ReferenceEquals(interaction.currentHovered, apple) || !Lit(apple))
+        {
+            Fail(
+                $"glance: the free hand aims at the Apple, the hover is {Label(interaction.currentHovered)}, the Apple glows {Lit(apple)}"
             );
             Script(free).TriggerTouch = true;
             Script(free).StickTouch = false;

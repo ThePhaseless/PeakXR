@@ -115,12 +115,21 @@ internal sealed partial class SelfTestRunner
     /// vr.623: opened by hand, the pass is a card in the expected hand (the opener, else the other when the opener
     /// holds the item or is the fixed laser hand), near that hand, in view and readable, and with the free hand parked
     /// at its side no more hidden by the arms than the Guidebook cover (<see cref="MasterGuidebookCoverVisible"/>).
-    /// The free hand's laser steps the ascent on the card, the slot ring shows on the card hand, the card on the pad
-    /// reaches the kiosk's <c>StartGame</c> once with the pass's ascent (A/BoardingPass.cs:228-235), taken back out it
-    /// does not arm again in the same open, and the card's Start still works by laser.
+    /// The free hand has the laser by itself, though the card hand pulled last (#432). It steps the ascent on the card,
+    /// the slot ring shows on the card hand, the card on the pad reaches the kiosk's <c>StartGame</c> once with the
+    /// pass's ascent (A/BoardingPass.cs:228-235), taken back out it does not arm again in the same open, and the card's
+    /// Start still works by laser.
     /// </summary>
     IEnumerator PassCardStep()
     {
+        // #432: the card hand pulled its trigger last, before it took the card and with no panel up. No use may come of
+        // it: the other hand can hold an item.
+        if (cardIn is bool puller)
+        {
+            SelfTestInputPatch.BlockUse = true;
+            yield return LaserClick(puller);
+            SelfTestInputPatch.BlockUse = false;
+        }
         yield return OpenCard();
         var card = PassCard.Instance;
         var pass = GUIManager.instance != null ? GUIManager.instance.boardingPass : null;
@@ -129,6 +138,18 @@ internal sealed partial class SelfTestRunner
         bool cardLeft = card.Hand == 0;
         bool free = !cardLeft;
         var rig = VRRig.Instance;
+
+        // CardIn often fixes the laser to the free hand itself, which would hide a wrong one; it puts the setting back.
+        UIWorldFeature.Settings.PointerHand.Value = PointerHandMode.LastUsed;
+        yield return null;
+        yield return null;
+        if (!LaserPointer.Showing || LaserPointer.OverLeft != free)
+        {
+            Fail(
+                $"with the card in the {(cardLeft ? "left" : "right")} hand and no pull since, the laser is {(LaserPointer.Showing ? "on the card's own hand" : "not up")} (#432)"
+            );
+            yield break;
+        }
 
         // The kiosk grip can leave the chest turned toward the card hand (44 deg in card3-110-1, read at 38): the free
         // shoulder then comes forward under the line to the card's inner top corner (ShirtArm_R hid 3 samples) and the
@@ -820,8 +841,7 @@ internal sealed partial class SelfTestRunner
     /// from 0.15 m in front of the card, under its lower edge and past its free-side edge, so the laser arm stays
     /// outside the card as the eye sees it (run d1: aimed from beside the head, the hand hid Start, 0.61 visible). On
     /// the first aim the card's cover is judged as at the read pose. Re-aimed until it hovers the button (the look
-    /// turns the head, which turns the card), then a pull. In last-used pointer mode the laser may still be on the card
-    /// hand; the pull moves it and clicks (PointerHands).</summary>
+    /// turns the head, which turns the card), then a pull.</summary>
     IEnumerator CardLaserClick(bool left, Button button)
     {
         for (int attempt = 0; attempt < 3; attempt++)

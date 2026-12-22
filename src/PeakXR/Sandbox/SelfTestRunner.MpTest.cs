@@ -5825,17 +5825,18 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("reach-look", 75f, true, MpReachLook());
         yield return MpStep("reach", 50f, true, MpReach());
         yield return MpStep("vr.586-cannibal-hold", 60f, true, CannibalHoldStep());
-        // The reach-out (#70) from 3 m: the no-catch steps first, so one web lasts.
-        yield return MpStep("vr.421-reach-out-cone", 50f, true, MpReachOutCone());
-        yield return MpStep("vr.422-reach-out-idle", 50f, true, MpReachOutIdle());
-        // 130 s: the #149 phase (the Compass in the reaching arm's path) adds about 3 s.
-        yield return MpStep("vr.423-reach-out-hands-full", 130f, true, MpReachOutHandsFull());
-        // #79's grace fist; its grip opens again on any verdict, and vr.424 re-webs B and walks out itself.
-        yield return MpStep("vr.425-reach-out-grace-fist", 50f, true, MpReachOutGraceFist());
-        yield return MpStep("vr.424-reach-out-far", 50f, true, MpReachOutFar());
+        // The reach-out (#70, #451) from 3 m. Each step asks for its own web: the rest pose the hands take between steps is a
+        // reach and frees a host left webbed.
+        yield return MpStep("vr.421-reach-out-cone", 75f, true, MpReachOutCone());
+        yield return MpStep("vr.422-reach-out-idle", 120f, true, MpReachOutIdle());
+        // 160 s: the fetch, then the #149 pair (the Compass beside the reaching hand).
+        yield return MpStep("vr.423-reach-out-hands-full", 160f, true, MpReachOutHandsFull());
+        // #79's fist on an arm just drawn in; vr.424 re-webs B and walks out itself.
+        yield return MpStep("vr.425-reach-out-grace-fist", 60f, true, MpReachOutGraceFist());
+        yield return MpStep("vr.424-reach-out-far", 150f, true, MpReachOutFar());
         yield return HostWake();
-        // 75 s: #406's two look cases add a pass-out, a walk to the body and two head pitches.
-        yield return MpStep("kick-mode", 75f, true, KickModeAsHost());
+        // 85 s: #406's two look cases add a pass-out, a walk to the body and two head pitches; the open palm a web.
+        yield return MpStep("kick-mode", 85f, true, KickModeAsHost());
         // Off the lip of the look-down's step before carry.
         yield return WarpHome();
         yield return MpStep("carry", 90f, true, MpCarry());
@@ -6791,22 +6792,14 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpReachLook()
     {
         var c = Character.localCharacter;
-        var host = Host();
-        if (host != null && !CharacterGrabbing.TargetCanBeHelped(host, c))
-        {
-            yield return Ask(MpRequest.Web);
-            if (AskFailed)
-                yield break;
-            yield return WaitFor(() => CharacterGrabbing.TargetCanBeHelped(host, c), 3f);
-        }
-        if (host == null || !CharacterGrabbing.TargetCanBeHelped(host, c))
-        {
-            Fail("setup failed: the host needs no help (web request had no effect)");
+        yield return ReachOutWebbed();
+        if (!stepOk || stepSkip != null)
             yield break;
-        }
         yield return ToHost(0.6f);
         if (!stepOk || stepSkip != null)
             yield break;
+        var host = Host();
+        ReachPalmUp();
         // Off the host first, then GripHostHand's step in to an arm's length: with them nearer the eye than the body is
         // (0.25 m; b62's r4 stood 0.45 m from body to body), no turn takes the look out of the cone, as the body swings round to
         // their other side.
@@ -6814,6 +6807,7 @@ internal sealed partial class SelfTestRunner
         // Turned until the look is 80 degrees left of the host, the right hand reaching out to the side: the body and
         // the look turn together (MP run 24: a head glance alone left the look 21 degrees off, inside the cone).
         yield return GripHostHand(false, -80f);
+        FreeTurn(false);
         if (stepSkip != null)
             yield break;
         float off = Vector3.Angle(c.data.lookDirection, host.Center - c.Center);
@@ -6920,26 +6914,27 @@ internal sealed partial class SelfTestRunner
                 + $"; reach-out {SocialHands.Instance.ReachOutFriend(false) != null}";
     }
 
+    /// <summary>The right palm straight up before the hand goes out to the host's: about 90 degrees off a friend on the
+    /// level whichever way the rig then turns, so the open hand does not reach (#451) before the grip under test.</summary>
+    void ReachPalmUp()
+    {
+        HeadFrame(out _, out var forward, out _);
+        HoldTurn(false, PalmTurn(false, forward, Vector3.up));
+    }
+
     IEnumerator MpReach()
     {
         var c = Character.localCharacter;
-        var host = Host();
-        if (host != null && !CharacterGrabbing.TargetCanBeHelped(host, c))
-        {
-            yield return Ask(MpRequest.Web);
-            if (AskFailed)
-                yield break;
-            yield return WaitFor(() => CharacterGrabbing.TargetCanBeHelped(host, c), 3f);
-        }
-        if (host == null || !CharacterGrabbing.TargetCanBeHelped(host, c))
-        {
-            Fail("setup failed: the host needs no help (web request had no effect)");
+        yield return ReachOutWebbed();
+        if (!stepOk || stepSkip != null)
             yield break;
-        }
         yield return ToHost(0.6f);
         if (!stepOk || stepSkip != null)
             yield break;
+        var host = Host();
+        ReachPalmUp();
         yield return GripHostHand(false);
+        FreeTurn(false);
         if (stepSkip != null)
             yield break;
         // The game's reach only catches a friend within 60 degrees of the look (CharacterGrabbing.Reach, :253),
@@ -6980,7 +6975,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// kick-mode (the host's custom run sets HelpingHand to kick, CharacterGrabbing.cs:33): a grip on the host's hand
-    /// must not kick (no stamina spent, no RPCA_Fall on B). Then #406's look down: the game kicks along the look, levelled
+    /// must not kick (no stamina spent, no RPCA_Fall on B), nor an open palm held at them (<see cref="KickOpenPalm"/>). Then #406's look down: the game kicks along the look, levelled
     /// only when it points up (KickRoutine, CharacterGrabbing.cs:209-218). Looking well down at the standing host, the
     /// shove must be refused WrongAngle at the hand, with no kick, no stamina spent and no fall (<see cref="KickLookDown"/>).
     /// Then both open palms pushed at the host on the level kick through the game's own reach press
@@ -7018,6 +7013,9 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no host");
             yield break;
         }
+        yield return KickOpenPalm(c, host);
+        if (!stepOk || stepSkip != null)
+            yield break;
         // Both look cases script the head; a timeout or failure gives it back.
         bodyRestore += ReleaseHead;
         yield return KickLookDown(c, host);
@@ -7032,8 +7030,46 @@ internal sealed partial class SelfTestRunner
         yield return KickLowFriend(c, host);
         if (stepOk && stepSkip == null)
             stepNote = F(
-                $"grip kept stamina {stamina:0.00}; {downNote}; level shove kicked; {kickNote}"
+                $"grip and open palm kept stamina {stamina:0.00}; {downNote}; level shove kicked; {kickNote}"
             );
+    }
+
+    /// <summary>
+    /// kick-mode's open palm (#451): the host webbed, since a palm at a friend who needs nothing proves nothing, and an open
+    /// palm held on them for 1 s. In kick mode the same button kicks, so it must neither kick, spend stamina nor reach. The
+    /// web comes off again for the look and shove cases. Mutant: the <c>KickMode</c> gate dropped from
+    /// <c>UpdateReachOut</c>.
+    /// </summary>
+    IEnumerator KickOpenPalm(Character c, Character host)
+    {
+        yield return ReachOutWebbed();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        float stamina = c.data.currentStamina;
+        try
+        {
+            yield return ReachOutNoReach(
+                false,
+                host,
+                "open palm in kick mode",
+                () => ReachOutPose(false, host.Center),
+                1f,
+                also: () =>
+                    c.data.isKicking ? "it kicked"
+                    : c.data.currentStamina < stamina - 0.05f
+                        ? F($"it spent stamina: {stamina:0.00} to {c.data.currentStamina:0.00}")
+                    : null
+            );
+            if (!stepOk)
+                yield break;
+            yield return ReachOutPark();
+            yield return HostWake();
+        }
+        finally
+        {
+            FreeTurn(true);
+            FreeTurn(false);
+        }
     }
 
     /// <summary>What the last #406 look case saw, for the step's note.</summary>
@@ -8631,7 +8667,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The least level distance (m) from A's eye to the host's pack for dummy.pack's grip: past A's own belt slots
-    /// (0.32 m round the hips and 0.13 m wide, Core BodySlotLayout), and within a real arm's reach.</summary>
+    /// (0.37 m round the hips and 0.13 m wide, Core BodySlotLayout), and within a real arm's reach.</summary>
     const float MpPackEyeClear = 0.65f;
 
     /// <summary>What <see cref="WatchPackHold"/> saw from the grip on: the game's hold on a worn pack, the pointed panel open

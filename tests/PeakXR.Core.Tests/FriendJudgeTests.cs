@@ -20,6 +20,7 @@ public class FriendJudgeTests
     [InlineData("feed")]
     [InlineData("feed-held-ahead")]
     [InlineData("feed-bag-aside")]
+    [InlineData("look-feed")]
     public void Feed_PassesWhenTheFriendAteAndTheHandEmptied(string id) =>
         Assert.True(Judge(id, Fed));
 

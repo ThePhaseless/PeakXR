@@ -1,12 +1,12 @@
 namespace PeakXR.Core;
 
 /// <summary>
-/// Which VR tab page is on show, over <see cref="SettingCatalog"/> page ids. The navigation row shows only
-/// <see cref="Title"/> and a fixed BACK, which goes up one level; no breadcrumb, so the row stays short.
+/// Which VR tab page is on show, over <see cref="SettingCatalog"/> page ids. Always a page with rows of its own: a
+/// category's button opens its first page, so the page never shows a bare list of links.
 /// </summary>
 public sealed class SettingsNav
 {
-    public string Current { get; private set; } = SettingCatalog.MainPage;
+    public string Current { get; private set; } = SettingCatalog.DefaultPage;
 
     /// <summary>Whether the current page's Advanced rows are shown.</summary>
     public bool AdvancedOpen { get; private set; }
@@ -16,31 +16,19 @@ public sealed class SettingsNav
 
     public string Title => SettingCatalog.Page(Current).Title;
 
-    /// <summary>Shows another page from its top with Advanced closed. An unknown id, or the page already on show,
-    /// changes nothing: a refill that names the current page keeps the expander and the scroll offset.</summary>
+    /// <summary>Shows another page from its top with Advanced closed; a page with children gives its first leaf. An
+    /// unknown id, or the page already on show, changes nothing: a refill that names the current page keeps the
+    /// Advanced rows and the scroll offset.</summary>
     public void Open(string id)
     {
+        while (SettingCatalog.Children(id) is { Count: > 0 } children)
+            id = children[0].Id;
         if (id == Current || SettingCatalog.Page(id) == null)
             return;
         Current = id;
-        Reset();
-    }
-
-    /// <summary>Up one level; nothing on the main page.</summary>
-    public void Back()
-    {
-        string parent = SettingCatalog.Page(Current).Parent;
-        if (parent == null)
-            return;
-        Current = parent;
-        Reset();
-    }
-
-    public void ToggleAdvanced() => AdvancedOpen = !AdvancedOpen;
-
-    void Reset()
-    {
         AdvancedOpen = false;
         Scroll = 0f;
     }
+
+    public void ToggleAdvanced() => AdvancedOpen = !AdvancedOpen;
 }

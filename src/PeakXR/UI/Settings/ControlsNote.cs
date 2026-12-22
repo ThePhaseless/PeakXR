@@ -49,7 +49,7 @@ internal static class ControlsNote
     internal const string Name = "PeakXR_VRControlsNote";
 
     internal const string Text =
-        "In VR these bindings are for keyboard and gamepad only. Your controller layout is in Settings, VR tab, VR Guide.";
+        "In VR these bindings are for keyboard and gamepad only. Your controller layout is in the VR Guide: Settings, VR, Help.";
 
     internal static void Show(PauseMenuControlsPage page)
     {

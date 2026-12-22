@@ -176,8 +176,8 @@ internal sealed partial class SelfTestRunner
         );
 
         EmotesFeature.FadeBackflip.Value = false;
-        // The first flip's launch takes comfort.events' Launch treatment (ThirdPerson): the chase view stays until
-        // the body lands and comes back through a fade. The fix3 runs picked the off flip about 1.5 s after the
+        // The first flip launches the body. With ComfortEvents.Launch on ThirdPerson (no longer the default) the chase
+        // view stays until the body lands and comes back through a fade. The fix3 runs picked the off flip about 1.5 s after the
         // landing, still in the chase view (eyes u 0.55), and its return fade read 1.00 from the flip's start. Start
         // the off leg on the body with the view clear for a second.
         float settled = Now;

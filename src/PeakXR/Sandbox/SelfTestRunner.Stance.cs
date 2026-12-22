@@ -713,14 +713,14 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.303-belt-look-down</c>: the belt slots sit on the body the player sees (#51). The scripted head pitches on
-    /// its neck from level to 60 degrees down, where the body stands back by the step back less its eyes' lead
-    /// (vr.273). <c>vr.303-belt</c> is the belt-from-hip check in the body's heading frame: the slots' mean, from the
-    /// avatar's hip, may move by at most 0.1 m level (along the heading and across it) between the two, so the slots
-    /// ride the hips through the step back (before, they stayed at the real body and floated 0.28 m ahead of them). The
-    /// layout's neck pivot to S and to the head bone are notes (<see cref="NoteBeltPivot"/>): the head bone's joint
-    /// moves with the look-down pose (0.184 m with the pivot on S), so this departs from
-    /// the neck-bone check #51 asked for.
+    /// <c>vr.303-belt-look-down</c>: the belt slots hang from the player's tracked neck (#441) and still sit at the hips
+    /// of the body the player sees (#51). The scripted head pitches on its neck from level to 60 degrees down, where the
+    /// body stands back by the step back less its eyes' lead (vr.273). <c>vr.303-belt-neck</c>: at both, the point the
+    /// layout is built around, recovered from the slots, is within 0.005 m of the tracked neck. <c>vr.303-belt</c> is the
+    /// belt-from-hip check in the body's heading frame: the slots' mean, from the avatar's hip, may move by at most 0.1 m
+    /// level (along the heading and across it) between the two, so the step back stays too small to leave the belt
+    /// floating ahead of the hips (it was 0.28 m once). How far that point stands from S and from the head bone are notes
+    /// (<see cref="NoteBeltPivot"/>).
     /// </summary>
     IEnumerator BeltLookDownStep()
     {
@@ -741,6 +741,7 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
         var rel = new Vector3[2];
+        var neckOff = new float[2];
         float from = 0f;
         for (int p = 0; p < 2; p++)
         {
@@ -767,7 +768,7 @@ internal sealed partial class SelfTestRunner
                 belt += rig.Origin.TransformPoint(anchor);
                 // Anchor = pivot + R(body yaw)·Offset (BodySlotLayout.Anchor), and Facing = body yaw + Heading.
                 var yaw = inv.Facing(i) * Quaternion.Euler(0f, -slot.Heading, 0f);
-                pivot += rig.Origin.TransformPoint(anchor - yaw * slot.Offset.U());
+                pivot += anchor - yaw * slot.Offset.U();
                 n++;
             }
             if (n == 0)
@@ -777,12 +778,15 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             belt /= n;
+            // Tracking space, where the slots are laid out: no world scale and no follow lag in it.
+            pivot /= n;
+            neckOff[p] = Vector3.Distance(pivot, TrackedNeck());
             // The belt from the hip in the body's heading frame: z along the heading, x across it.
             rel[p] =
                 Quaternion.Euler(0f, -RigDriver.BodyHeading(c, 0f), 0f)
                 * Flat0(belt - c.refs.hip.Rig.position);
             if (p > 0)
-                NoteBeltPivot(c, rig, pivot / n, notes);
+                NoteBeltPivot(c, rig, rig.Origin.TransformPoint(pivot), notes);
         }
         ReleaseHead();
         float d = Vector3.Distance(rel[1], rel[0]);
@@ -793,6 +797,16 @@ internal sealed partial class SelfTestRunner
                 $"the belt from the hip in the body's frame moved {d:0.000} m between level and -60 (along {rel[0].z:0.000} to {rel[1].z:0.000} m)"
             ),
             "0.1 m",
+            fails,
+            notes
+        );
+        StanceJudges.Judge(
+            "vr.303-belt-neck",
+            Mathf.Max(neckOff[0], neckOff[1]) <= SlotOnNeck,
+            F(
+                $"the belt's neck point {neckOff[0]:0.000} m from the tracked neck at level, {neckOff[1]:0.000} m at -60"
+            ),
+            F($"{SlotOnNeck:0.000} m"),
             fails,
             notes
         );
@@ -810,8 +824,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Notes for <c>vr.303-belt</c>: the belt layout's neck pivot (<paramref name="pivot"/>, the point
     /// <c>BodySlotLayout.Anchor</c> builds the slots around) level from the body's neck point S and from the drawn
-    /// avatar's head bone's joint (<c>refs.head</c>, Character.cs:502). Neither judges: the pivot is built on S, so S only
-    /// checks the model against itself, and the head bone's joint moves with the look-down pose.</summary>
+    /// avatar's head bone's joint (<c>refs.head</c>, Character.cs:502). Neither judges: the pivot is the player's tracked
+    /// neck, so its distance to S is how far the body stands off the view, and the head bone's joint moves with the
+    /// look-down pose.</summary>
     static void NoteBeltPivot(Character c, VRRig rig, Vector3 pivot, List<string> notes)
     {
         if (BodyNeckPoint(rig) is { } s)

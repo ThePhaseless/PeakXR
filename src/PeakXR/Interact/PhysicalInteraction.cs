@@ -32,6 +32,12 @@ internal static class PhysicalInteraction
     /// <summary><c>CharacterClimbing.sinceLastClimbStarted</c> (CharacterClimbing.cs:53, private), resolved in Install.</summary>
     public static HarmonyLib.AccessTools.FieldRef<CharacterClimbing, float> SinceLastClimbStarted;
 
+    public delegate bool StuckTest(Interaction self, out IInteractible result);
+
+    /// <summary><c>Interaction.TestItemsStuckToMe</c> (Interaction.cs:156, private), resolved in Install: the pick the
+    /// game gives for a look straight up or down or for an arrow in the body, whatever the ray meets.</summary>
+    internal static StuckTest StuckPick;
+
     private sealed class Hand
     {
         public readonly bool Left;
@@ -114,6 +120,22 @@ internal static class PhysicalInteraction
         /// <summary>The glow's decision found a grab target at this hand on <see cref="PreviewFrame"/>, whatever the
         /// grip would then do with it (<see cref="HandBusy"/>).</summary>
         public bool PreviewAny;
+
+        /// <summary>On <see cref="PreviewFrame"/> this hand's grip would press the game's fallback interact and the game
+        /// would take it: on <see cref="Preview"/>, or with none on the head's pick.</summary>
+        public bool TakesHover;
+
+        /// <summary>Where this grip's fallback interact takes its target from, set at the press, so a head-aimed hold
+        /// is not lost to an aim that comes by later. A pointing fist takes what it points at whatever this says
+        /// (<see cref="PicksAlongAim"/>).</summary>
+        public PickSource Pick;
+
+        /// <summary>The rope, vine or handle past its reach this fist closed on before it read as pointing; null once
+        /// it points, took something else or was refused (<see cref="CueLateLine"/>).</summary>
+        public IInteractible Line;
+
+        /// <summary>This grip gave a refusal: its interact adds no second one.</summary>
+        public bool Refused;
 
         /// <summary>This GrabItem came from the pointed pick (#270): re-checked for reach and sight until the game
         /// takes it.</summary>
@@ -272,10 +294,92 @@ internal static class PhysicalInteraction
     /// <summary>Hand whose aim ray replaces the head for interaction this frame: -1 none, 0 left, 1 right.</summary>
     public static int AimHand { get; private set; } = -1;
 
-    /// <summary>The aiming hand is the one whose grip runs the fallback interact: another hand's pointed ray (one holding
-    /// an item with its finger off the trigger reads as pointing, <see cref="UpdateAim"/>) is no aim of this fist (#281).</summary>
+    /// <summary>Hand whose fallback grip picks the game's target along its own aim this frame, in any finger pose: -1
+    /// none (the head picks), 0 left, 1 right. <see cref="AimHand"/> is the pointing hand, for its ray and prompts.</summary>
+    public static int PickHand { get; private set; } = -1;
+
+    /// <summary>The picking hand points: only such a fist takes a rope, vine or handle past its reach (#281).</summary>
     internal static bool AimRunsGripInteract =>
-        AimHand >= 0 && (AimHand == 0 ? LeftHand : RightHand).Action == GripPressAction.Interact;
+        PickHand >= 0 && GripIntent.IsPointing(LocalAvatar.ControllerCurls(PickHand == 0));
+
+    /// <summary>The closed fallback grips take nothing from the head: each closed on its own target, now off its aim, or
+    /// on nothing while the other hand's target glowed.</summary>
+    internal static bool HeadPickBlocked { get; private set; }
+
+    private static IInteractible headPick;
+    private static int headPickFrame = -10;
+
+    /// <summary>What the game's own head ray found, before any hand's target replaced it. Null once a frame passes
+    /// without a cast (<c>Interaction.LateUpdate</c> skips it while <c>canInteract</c> is false, Interaction.cs:83-87).</summary>
+    internal static IInteractible HeadPick =>
+        Time.frameCount - headPickFrame <= 1 && headPick is Object o && o != null ? headPick : null;
+
+    internal static void NoteHeadPick(IInteractible pick)
+    {
+        headPick = pick;
+        headPickFrame = Time.frameCount;
+    }
+
+    /// <summary>False when the game's last pass saw interact held and had acted on it already (Interaction.cs:98-125): a
+    /// rope, vine, handle or lid a hand holds, a running hold, a cook gesture. A fallback grip closed now is
+    /// swallowed.</summary>
+    internal static bool InteractReady =>
+        Interaction.instance != null && Interaction.instance.readyToInteract;
+
+    /// <summary>The hand whose grip the game's interact acts for.</summary>
+    internal static bool Picks(bool left) =>
+        PickHand >= 0
+            ? PickHand == (left ? 0 : 1)
+            : (left ? LeftHand : RightHand).Pick == PickSource.Head;
+
+    /// <summary>This open hand's grip would press the fallback interact, and the game would take it.</summary>
+    internal static bool TakesHover(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        return hand.TakesHover && Time.frameCount - hand.PreviewFrame <= 1;
+    }
+
+    /// <summary>This closed grip already said why it takes nothing.</summary>
+    internal static bool GripRefused(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        return hand.Refused && hand.Action == GripPressAction.Interact;
+    }
+
+    /// <summary>What this hand's grip gets, open or closed, before the climbable filter: for cues that say it gets
+    /// nothing.</summary>
+    internal static IInteractible GripGets(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        if (!hand.Grip.Held)
+            return GripPreview(left)
+                ?? (
+                    GripIntent.FallbackPick(InteractReady, false, GripPreview(!left) != null)
+                    == PickSource.Head
+                        ? HeadPick
+                        : null
+                );
+        if (PickHand == (left ? 0 : 1))
+            return Interaction.instance != null ? Interaction.instance.currentHovered : null;
+        return hand.Pick == PickSource.Head ? HeadPick : null;
+    }
+
+    /// <summary>A free hand's grip would take the head's pick: no hand has a target of its own.</summary>
+    internal static bool HeadPickTakeable =>
+        GripPreview(true) == null
+        && GripPreview(false) == null
+        && (TakesHover(true) || TakesHover(false))
+        && (
+            !Climbable(HeadPick)
+            || GripIntent.FallbackTakesClimbable(InteractConfig.Instance.PhysicalGrab, false)
+        );
+
+    /// <summary>A closed grip's interact runs on the head's pick.</summary>
+    internal static bool HeadGripRuns => RunsHeadPick(LeftHand) || RunsHeadPick(RightHand);
+
+    private static bool RunsHeadPick(Hand hand) =>
+        hand.Action == GripPressAction.Interact && hand.Pick == PickSource.Head;
+
     public static bool ThrowPending => Time.frameCount - throwFrame <= 2;
 
     /// <summary>The pending hand throw's release velocity relative to the body (world axes), times
@@ -411,6 +515,9 @@ internal static class PhysicalInteraction
                 hand.Release.Clear();
                 hand.ReleaseItem = null;
                 hand.Preview = hand.Shown = null;
+                hand.TakesHover = false;
+                hand.Pick = PickSource.None;
+                hand.Line = null;
                 hand.ReleaseTaker = null;
                 hand.ReleaseOwnGrip = false;
             }
@@ -421,7 +528,9 @@ internal static class PhysicalInteraction
             grabItem = null;
             LocalHold.Reset();
             GripRing.Reset();
-            AimHand = -1;
+            AimHand = PickHand = -1;
+            HeadPickBlocked = false;
+            NoteHeadPick(null);
             lungePending = false;
             Climb.ClimbHover.Hide(true, Time.time);
             Climb.ClimbHover.Hide(false, Time.time);
@@ -457,6 +566,9 @@ internal static class PhysicalInteraction
         UpdateHover(LeftHand, c, rig, cfg, now);
         UpdateHover(RightHand, c, rig, cfg, now);
         SecondGripCue(c, rig, active);
+        CueLateLine(LeftHand, rig, cfg);
+        CueLateLine(RightHand, rig, cfg);
+        UpdatePick(c, rig, cfg);
         UpdateAim(cfg);
         UpdateClimb(c, rig, cfg, active, dt, now);
         Climb.ClimbHands.Update(c, rig, cfg, active, dt);
@@ -758,7 +870,8 @@ internal static class PhysicalInteraction
     /// for <see cref="GripContext.Aimed"/>. Item takers are an explicit allow-list of targets that take the interact
     /// only because of the held item: the scout statue with an amulet (Peak/ScoutStatue.cs:251-295) and a skeleton
     /// with the Book of Bones (Skelleton.cs:44-63, :104-107). Everything else is <see cref="AimedTarget.Other"/>, so an
-    /// ordinary grip keeps its candidate, climb and fallback order. One game pick per pointing grip press.
+    /// ordinary grip keeps its candidate, climb and fallback order. One game pick per pointing grip press, and per
+    /// frame of a pointing open hand's glow with a target.
     /// </summary>
     private static AimedTarget AimedAt(
         bool left,
@@ -778,31 +891,14 @@ internal static class PhysicalInteraction
         // take it read as aimed at the statue and refused the pocketing (#251). A raycast of our own met the statue's
         // rock where the game's pick took the statue (vr56: 0.7 m back). The override distance keeps the mod's own
         // Raycasts patches out of this call, as for the clone staff's pick (UseDenial.CloneRefused).
-        var interaction = Interaction.instance;
-        var aim = rig.Aim(left);
-        var cam = MainCamera.instance;
-        if (aim == null || cam == null || interaction == null)
-            return AimedTarget.None;
-        float reach = interaction.distance - Vector3.Distance(cam.transform.position, aim.position);
-        if (reach <= 0f)
-            return AimedTarget.None;
-        IInteractible target;
-        var swap = CameraSwap.Begin(aim.position, aim.rotation);
-        try
-        {
-            interaction.DoInteractableRaycasts(out target, reach);
-        }
-        finally
-        {
-            CameraSwap.Restore(null, swap);
-        }
+        var target = PickFrom(rig, left, out _);
         var kind = Classify(target, c);
         // A loose item in front of a taker is looked past, as the game's pick is for this grip (InteractPatches.Raycasts).
         if (
             kind == AimedTarget.Other
             && target is Item
             && c.data.currentItem != null
-            && TakerPast(c, aim.position, aim.forward, reach) is { } taker
+            && TakerAhead(left, rig, c) is { } taker
         )
         {
             target = taker;
@@ -811,6 +907,90 @@ internal static class PhysicalInteraction
         if (kind != AimedTarget.None)
             aimed = target;
         return kind;
+    }
+
+    /// <summary>
+    /// The game's own pick along this hand's aim, its reach shortened by the hand's offset from the camera as
+    /// InteractPatches.Raycasts shortens it. <paramref name="byAim"/> is false for a pick the ray did not choose: the
+    /// game answers an arrow in your body, or an item stuck to one under a look straight up or down, whatever the ray
+    /// meets (<see cref="StuckPick"/>, Interaction.cs:156-194). A pick equal to that answer never came from the ray:
+    /// the ray skips arrows then (<c>HitAnArrow</c>), and any other such answer returns before it.
+    /// </summary>
+    private static IInteractible PickFrom(VRRig rig, bool left, out bool byAim)
+    {
+        byAim = true;
+        var interaction = Interaction.instance;
+        var aim = rig.Aim(left);
+        var cam = MainCamera.instance;
+        if (aim == null || cam == null || interaction == null)
+            return null;
+        float reach = interaction.distance - Vector3.Distance(cam.transform.position, aim.position);
+        if (reach <= 0f)
+            return null;
+        IInteractible target;
+        var swap = CameraSwap.Begin(aim.position, aim.rotation);
+        try
+        {
+            interaction.DoInteractableRaycasts(out target, reach);
+            if (target is Item or ThornOnMe && StuckPick(interaction, out var stuck))
+                byAim = !ReferenceEquals(stuck, target);
+        }
+        finally
+        {
+            CameraSwap.Restore(null, swap);
+        }
+        return target;
+    }
+
+    /// <summary>No one else has this hand's aim: not a friend this hand holds, nor a pointed backpack wheel this hand is on or
+    /// holds (#270, #257: an engaged hand's laser in the wheel's hole must not arm a loose item behind it).</summary>
+    private static bool AimFree(Hand hand)
+    {
+        int h = hand.Left ? 0 : 1;
+        var panel = Inventory.PackPanel.Instance;
+        return !Social.SocialHands.Instance.HoldsFriend(hand.Left)
+            && !panel.OnRow(hand.Left)
+            && panel.PointHand != h
+            && !panel.HoldsPointed(h);
+    }
+
+    /// <summary>
+    /// What the game's fallback interact would take along this hand's aim, in any finger pose, or null (#429). Asked by
+    /// the glow, the press and the closed grip alike. The pick is not asked <c>IsInteractible</c> again: the game did,
+    /// from the hand's camera, and a thorn or tick answers by the camera's direction (ThornOnMe.cs:131, Bugfix.cs:125).
+    /// A gesture pose does not matter here: its fist waits, then acts on the same pick. <paramref name="pointing"/>: the
+    /// fist reads as pointing, or will (<see cref="GripIntent.MayPoint"/>), the one that takes a line past its reach (#281).
+    /// </summary>
+    private static IInteractible AimedPick(
+        Hand hand,
+        Character c,
+        VRRig rig,
+        InteractConfig cfg,
+        bool pointing
+    )
+    {
+        if (!cfg.HandAimedInteract || !VRInput.Hand(hand.Left).Tracked || !AimFree(hand))
+            return null;
+        var held = c.data.currentItem;
+        var slot = c.refs.items.currentSelectedSlot;
+        if (
+            // The game interacts with nothing while a sticky item is held (canInteract, Interaction.cs:58-69).
+            c.data.currentStickyItem != null
+            // A feed being cast goes to the friend the head looks at (Item.cs:1039-1050): no pick may cancel it.
+            || (held != null && held.canUseOnFriend && held.isUsingSecondary)
+            // The game answers the carried friend here, whatever the ray meets (Interaction.cs:198-202).
+            || (c.data.carriedPlayer != null && slot.IsSome && slot.Value == 3)
+        )
+            return null;
+        var target = PickFrom(rig, hand.Left, out bool byAim);
+        if (!byAim)
+            return null;
+        // A friend who only stands there: Interact on them does nothing (CharacterInteractible.cs:114-124).
+        if (target is CharacterInteractible friend && !friend.IsPrimaryInteractible(c))
+            return null;
+        return Climbable(target) && !GripIntent.FallbackTakesClimbable(cfg.PhysicalGrab, pointing)
+            ? null
+            : target;
     }
 
     private static readonly RaycastHit[] PastHits = new RaycastHit[32];
@@ -953,6 +1133,28 @@ internal static class PhysicalInteraction
         && !c.data.isVineClimbing
         && c.data.currentClimbHandle == null;
 
+    /// <summary><see cref="Airborne"/> for longer than the ground flag's single-step drops
+    /// (<see cref="GripIntent.OnFeet"/>).</summary>
+    private static bool Falling(Character c) =>
+        Airborne(c) && !GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded);
+
+    /// <summary>This press closes on the friend the hand holds or reaches for (#451). An ordinary Steam Frame grip reads
+    /// as pointing, so a fist means something else only when its aim meets something else, by the index alone since the
+    /// other fingers lag the grip. The friend is no rival, nor a thorn or arrow in the player's own body, which the game's
+    /// pick can answer whatever the ray meets (Interaction.cs:156-194, :268). One game pick, on a press before the
+    /// catch.</summary>
+    private static bool ClenchesOnFriend(Hand hand, Character c, VRRig rig, InteractConfig cfg)
+    {
+        var social = Social.SocialHands.Instance;
+        if (!social.TakesClench(c, hand.Left, GesturePosed(hand)))
+            return false;
+        bool indexOut = LocalAvatar.ControllerCurls(hand.Left).Index < GripIntent.PointedIndex;
+        return social.HoldsFriend(hand.Left)
+            || AimedAt(hand.Left, indexOut, rig, c, cfg, out var aimed) == AimedTarget.None
+            || aimed is CharacterInteractible
+            || (aimed is ThornOnMe thorn && thorn.character == c);
+    }
+
     private static bool Holding(Character c, out Item item)
     {
         item = c.data.currentItem;
@@ -969,8 +1171,15 @@ internal static class PhysicalInteraction
         /// <summary>The point of <see cref="Target"/> nearest the hand.</summary>
         public Vector3 TargetPoint;
         public IGripExtension Extension;
+
+        /// <summary>The fist holds the friend the open palm reaches for (<see cref="ClenchesOnFriend"/>).</summary>
+        public bool Clench;
         public HoldProbe Hold;
         public Item Held;
+
+        /// <summary>What the fallback interact would take along the hand's aim (<see cref="AimedPick"/>), or the item
+        /// taker the hand points at.</summary>
+        public IInteractible Aimed;
 
         /// <summary><see cref="Target"/> is the open hand's pointed pick past its reach (<see cref="PointPickup"/>).</summary>
         public bool Pointed;
@@ -990,9 +1199,9 @@ internal static class PhysicalInteraction
     /// <summary>
     /// What a grip of this hand would do now: the one decision behind both its press and its glow
     /// (<see cref="GripPreview"/>), so a glowing target is what the grip takes (issue #13: the glow lit the hand's
-    /// grab candidate while the press decided a climb). <paramref name="preview"/>: for the glow, which stops when no
-    /// grab target is in reach. The grip extensions are asked in both (issue #49: a rope, vine, friend or belt slot
-    /// that took the grip left the item under the hand glowing). The press falls back on the target that glowed last
+    /// grab candidate while the press decided a climb). <paramref name="preview"/>: for the glow, which stops when
+    /// nothing is in reach, on the aim or under the head's look. The grip extensions are asked in both (issue #49: a
+    /// rope, vine, friend or belt slot that took the grip left the item under the hand glowing). The press falls back on the target that glowed last
     /// when the closing hand has just left it (<see cref="GrabGrace"/>).
     /// </summary>
     private static Decision Decide(
@@ -1005,6 +1214,18 @@ internal static class PhysicalInteraction
     )
     {
         var d = default(Decision);
+        // A hand that holds a caught friend, or closes on one it reaches for, clenches on them, whatever it passes (#451).
+        // In a fall the grip is the wall catch; before the catch a gesture fist, or one that aims at something else, is
+        // not theirs.
+        var social = Social.SocialHands.Instance;
+        if (preview ? social.HoldsFriend(hand.Left) : ClenchesOnFriend(hand, c, rig, cfg))
+        {
+            d.HeldGap = float.PositiveInfinity; // OnGripPress logs a finite gap from the held item
+            d.Extension = social; // the release still ends through EndPress
+            d.Clench = true;
+            d.Action = GripPressAction.Extension;
+            return d;
+        }
         var pos = t.position;
         IInteractible target = null;
         var candidate = GrabCandidate.None;
@@ -1057,8 +1278,23 @@ internal static class PhysicalInteraction
             && !GesturePosed(hand)
             && PointPickup.Armed(hand.Left, out far, out why, out farAt)
             && why == DenyReason.None
-            && (c.data.currentItem == null || !TakerAhead(hand.Left, rig, c));
-        if (preview && target == null && !pointedReady)
+            && (c.data.currentItem == null || TakerAhead(hand.Left, rig, c) == null);
+        var curls = LocalAvatar.ControllerCurls(hand.Left);
+        bool pointing = GripIntent.IsPointing(curls);
+        // By the index alone at the press too: middle and ring can lag the grip a few frames, and the fist must take the
+        // line the open hand was promised, not the head's item.
+        if (target == null && !pointedReady)
+            d.Aimed = AimedPick(hand, c, rig, cfg, GripIntent.MayPoint(curls));
+        // Loose item before a taker, an item held: the coming finger pose decides between them (#251), so no promise.
+        if (
+            preview
+            && !pointing
+            && d.Aimed is Item
+            && c.data.currentItem != null
+            && TakerAhead(hand.Left, rig, c) != null
+        )
+            d.Aimed = null;
+        if (preview && target == null && !pointedReady && d.Aimed == null && HeadPick == null)
             return d;
         bool holding = Holding(c, out var item);
         bool thisHolds = holding && LocalHold.ItemInLeftHand == hand.Left;
@@ -1098,16 +1334,18 @@ internal static class PhysicalInteraction
             Airborne = Airborne(c),
             PointedItem = pointedReady,
         };
-        ctx.Pointing = GripIntent.IsPointing(LocalAvatar.ControllerCurls(hand.Left));
+        ctx.Pointing = pointing;
         // A pointed-only glow needs no game pick: the press still runs it.
         IInteractible aimedTarget = null;
-        if (!preview || target != null)
+        if (!preview || target != null || d.Aimed != null)
             ctx.Aimed = AimedAt(hand.Left, ctx.Pointing, rig, c, cfg, out aimedTarget);
+        if (ctx.Aimed == AimedTarget.ItemTaker)
+            d.Aimed = aimedTarget;
         // Right at the held item's second grip, within the grab radius: the one place a pointing hand still joins it.
         ctx.AtSecondGripTight =
             holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t), cfg.GrabRadius);
-        // Armed now only: in the grace the reach-out claims nothing, so the second-hand join must not yield to it (#79).
-        ctx.ReachingOut = !thisHolds && Social.SocialHands.Instance.ReachOutArmedNow(hand.Left);
+        // The narrow cone, not the reach's own: that would refuse an ordinary join near a friend who climbs below (#149).
+        ctx.ReachingOut = !thisHolds && holding && social.ReachingPast(hand.Left);
         if (cfg.PhysicalClimb)
         {
             d.Hold = ProbeHold(c, rig, pos, t, cfg, d.Held);
@@ -1131,7 +1369,7 @@ internal static class PhysicalInteraction
         d.Action = GripIntent.OnPress(ctx);
         if (d.Action != GripPressAction.SecondHand)
         {
-            // A target at the hand keeps a reach past it (the fallback extensions) out; airborne, the wall catch.
+            // A target at the hand keeps a reach past it (a pointed backpack) out; airborne, the wall catch.
             d.Extension = GripHooks.Claim(
                 new GripHookContext(
                     c,
@@ -1158,17 +1396,17 @@ internal static class PhysicalInteraction
         return d;
     }
 
-    /// <summary>A pointing ray from this hand would meet an item taker past loose items within the hand-aimed reach
-    /// (<see cref="TakerPast"/>, the reach as in <see cref="AimedAt"/>).</summary>
-    private static bool TakerAhead(bool left, VRRig rig, Character c)
+    /// <summary>The item taker a pointing ray from this hand would meet past loose items within the hand-aimed reach
+    /// (<see cref="TakerPast"/>, the reach as in <see cref="PickFrom"/>), or null.</summary>
+    private static IInteractible TakerAhead(bool left, VRRig rig, Character c)
     {
         var aim = rig.Aim(left);
         var cam = MainCamera.instance;
         var interaction = Interaction.instance;
         if (aim == null || cam == null || interaction == null)
-            return false;
+            return null;
         float reach = interaction.distance - Vector3.Distance(cam.transform.position, aim.position);
-        return reach > 0f && TakerPast(c, aim.position, aim.forward, reach) != null;
+        return reach > 0f ? TakerPast(c, aim.position, aim.forward, reach) : null;
     }
 
     /// <summary>A target that glowed is still there to take: not destroyed, hidden by a pickup or held.</summary>
@@ -1194,12 +1432,12 @@ internal static class PhysicalInteraction
     {
         hand.Preview = null;
         hand.PreviewAny = false;
+        hand.TakesHover = false;
         hand.PreviewFrame = Time.frameCount;
         var t = rig.Hand(hand.Left);
         if (
             !active
             || t == null
-            || !cfg.PhysicalGrab
             || !VRInput.Hand(hand.Left).Tracked
             || hand.Grip.Held
             || hand.Action != GripPressAction.None
@@ -1207,23 +1445,26 @@ internal static class PhysicalInteraction
             || (c.data.currentItem != null && LocalHold.ItemInLeftHand == hand.Left)
         )
             return;
-        // The pointed pick walks only on the feet, off any climb, and while the aim is no one else's, nor on a pointed
-        // backpack wheel this hand holds (#270, #257: an engaged hand's laser in the wheel's hole must not arm a loose
-        // item behind it).
+        // The pointed pick walks only on the feet, off any climb, and while the aim is no one else's.
         if (
-            cfg.HandAimedInteract
+            cfg.PhysicalGrab
+            && cfg.HandAimedInteract
             && !c.data.isClimbing
             && GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded)
-            && !Social.SocialHands.Instance.ReachOutArmed(hand.Left)
-            && !Inventory.PackPanel.Instance.OnRow(hand.Left)
-            && Inventory.PackPanel.Instance.PointHand != (hand.Left ? 0 : 1)
-            && !Inventory.PackPanel.Instance.HoldsPointed(hand.Left ? 0 : 1)
+            && AimFree(hand)
             && !GesturePosed(hand)
         )
             PointPickup.Walk(hand.Left, c, rig);
         var d = Decide(hand, c, rig, cfg, t, preview: true);
         // A pointed pick is the aim's glow, not a target at the hand.
         hand.PreviewAny = d.Target != null && !d.Pointed;
+        // The fallback interact is a promise only while the game can take it (InteractReady).
+        if (d.Action == GripPressAction.Interact && InteractReady)
+        {
+            hand.Preview = d.Aimed;
+            hand.TakesHover = true;
+            return;
+        }
         if (d.Action is not (GripPressAction.GrabItem or GripPressAction.GrabInteractible))
             return;
         hand.Preview = d.Target;
@@ -1245,6 +1486,8 @@ internal static class PhysicalInteraction
     {
         var t = rig.Hand(hand.Left);
         var pos = t.position;
+        int cues = Affordance.Count;
+        hand.Refused = false;
         hand.Armed = ReleaseArming.OnPress();
         // A fresh close keeps what the hand holds or is about to hold.
         hand.Release.Clear();
@@ -1272,38 +1515,54 @@ internal static class PhysicalInteraction
             Component h when h != null => h.name,
             _ => hovered.GetType().Name,
         };
+        // What the grip is on, ready or not, by the rule of its glow; a rope under the head still gets its "Too far".
+        bool otherAims = GripPreview(!hand.Left) != null;
+        var offered =
+            d.Aimed
+            ?? (
+                GripIntent.FallbackPick(true, false, otherAims) == PickSource.Head ? HeadPick : null
+            );
+        hand.Pick =
+            action == GripPressAction.Interact
+                ? GripIntent.FallbackPick(InteractReady, d.Aimed != null, otherAims)
+                : PickSource.None;
+        hand.Line =
+            hand.Pick == PickSource.Hand
+            && !ctx.Pointing
+            && !GesturePosed(hand)
+            && Climbable(offered)
+            && !GripIntent.FallbackTakesClimbable(cfg.PhysicalGrab, false)
+                ? offered
+                : null;
         string picked = "";
         if (target != null && !d.Pointed)
             picked = System.FormattableString.Invariant(
                 $" {Physical.WorldHolds.Name(target)} at {Vector3.Distance(pos, d.TargetPoint):0.000} m{(lastNext != null ? $", next {Physical.WorldHolds.Name(lastNext)} at {lastNextGap:0.000} m" : "")}"
             );
         LastGripNote = System.FormattableString.Invariant(
-            $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate}{picked} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}"
+            $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate}{picked} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}, takes from {hand.Pick}: {(hand.Pick == PickSource.None ? "nothing" : Physical.WorldHolds.Name(offered))}"
         );
         if (!float.IsPositiveInfinity(d.HeldGap))
             LastGripNote += System.FormattableString.Invariant(
                 $", held surface {d.HeldGap:0.000} m as drawn (joins within {HeldBodyJoinReach:0.00}), measured to {HeldItemScale.ToVisual(item, d.HeldGapPoint):F3} (game size {d.HeldGapPoint:F3}) from the controller {pos:F3}, item at {item.transform.position:F3} turned {item.transform.eulerAngles:F1} drawn x{HeldItemScale.Factor(item):0.00} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand"
             );
         Diagnostics.DebugLog.GripNote(hand.Left, LastGripNote);
-        // The game hovers a rope, vine or handle the fallback interact will not take (InteractPatches.Raycasts, #281):
-        // "Too far" at the hand, not a silent fist. Only this hand pointing makes the pick its own aim, the rule the
-        // filter keeps (UpdateAim gives a pointing Interact hand the aim). A fist posed for a gesture stays quiet.
-        if (
+        // The head is on a rope, vine or handle the fallback interact will not take (InteractPatches.Raycasts, #281):
+        // "Too far" at the hand, not a silent fist. Only this hand pointing makes the pick its own aim. A fist posed for
+        // a gesture stays quiet.
+        bool refusedLine =
             action == GripPressAction.Interact
             && !GesturePosed(hand)
-            && Climbable(hovered)
-            && hovered is Component far
+            && Climbable(offered)
+            && offered is Component far
             && far != null
-            && !GripIntent.FallbackTakesClimbable(
-                cfg.PhysicalGrab,
-                cfg.HandAimedInteract && ctx.Pointing
-            )
-        )
+            && !GripIntent.FallbackTakesClimbable(cfg.PhysicalGrab, d.Aimed != null);
+        if (refusedLine)
             Affordance.Deny(
                 hand.Left,
-                hovered.Center(),
+                offered.Center(),
                 DenyReason.OutOfReach,
-                Affordance.Hints ? DenyHint.Range(pos, hovered.Center(), cfg.GrabRadius) : default
+                Affordance.Hints ? DenyHint.Range(pos, offered.Center(), cfg.GrabRadius) : default
             );
         if (d.Pointed && target is Item pointed)
             Plugin.Log.LogInfo(
@@ -1320,7 +1579,10 @@ internal static class PhysicalInteraction
         {
             case GripPressAction.Extension:
                 hand.Extension = extension;
-                extension.BeginPress(hook);
+                if (d.Clench)
+                    Social.SocialHands.Instance.BeginClench(hand.Left);
+                else
+                    extension.BeginPress(hook);
                 break;
             case GripPressAction.GrabItem:
                 // Beside a Held pack carry the grab goes into this hand, as the game's equip does (Inventory.PackHold).
@@ -1431,9 +1693,14 @@ internal static class PhysicalInteraction
         }
         hand.Action = action;
         hand.AimedTaker = action == GripPressAction.Interact && ctx.PointedAtTaker;
+        // Nothing takes this grip: a missed catch, or an interact on nothing or that the game swallows.
         bool unclaimed =
-            action is GripPressAction.None or GripPressAction.Interact
-            && (Interaction.instance == null || Interaction.instance.currentHovered == null);
+            action == GripPressAction.None
+            || (
+                action == GripPressAction.Interact
+                && !refusedLine
+                && (offered == null || !InteractReady)
+            );
         // A snowball too big to lift, which the grab search skipped (blockInteraction, Snowball.cs:176-177): Too heavy,
         // the haptic-only deny (#211). First: the hand is on the ball, not on the ground the probe may read past it.
         // Snowball sits on the Item's own object (ItemComponent.Awake, ItemComponent.cs:23).
@@ -1502,15 +1769,51 @@ internal static class PhysicalInteraction
                     : default
             );
         }
-        // An open hand held out at a friend in trouble whose reach-out was not armed (#451): told at the hand, with
-        // the ring on the friend's hand. Last: the refusals above name something at the hand or on its aim.
+        // The other hand holds an item: the game reaches for nobody (CharacterGrabbing.CanGrab), and a fist closed on that
+        // friend asks why (#451). Told here, not by the reach's own cue: this press presses interact, which ends the reach
+        // (HandBusy).
         else if (
             unclaimed
+            && holding
             && !hand.Catching
             && !GesturePosed(hand)
-            && Social.SocialHands.Instance.ReachOutMiss(hand.Left, out var reachAt)
+            && Social.SocialHands.Instance.ReachingOut(hand.Left)
         )
-            Affordance.DenyAtHand(hand.Left, DenyReason.ReachToward, DenyHint.At(reachAt));
+            Affordance.DenyAtHand(hand.Left, DenyReason.HandsFull, DenyHint.OtherHand(hand.Left));
+        hand.Refused = Affordance.Count != cues;
+    }
+
+    /// <summary>"Too far" for a fist that closed on a distant line with its index straight and never read as pointing,
+    /// the only fist that takes one (<see cref="GripIntent.LateLine"/>, #281).</summary>
+    private static void CueLateLine(Hand hand, VRRig rig, InteractConfig cfg)
+    {
+        if (hand.Line == null)
+            return;
+        bool closed = hand.Grip.Held;
+        var step = GripIntent.LateLine(
+            GripIntent.IsPointing(LocalAvatar.ControllerCurls(hand.Left)),
+            // Its interact went to something else, or another grab or a gesture took the fist over.
+            !InteractReady
+                || hand.Target != null
+                || (closed && hand.Action != GripPressAction.Interact),
+            closed,
+            Time.unscaledTime - hand.GripAt
+        );
+        if (step == LineStep.Wait)
+            return;
+        var line = hand.Line;
+        hand.Line = null;
+        var t = rig.Hand(hand.Left);
+        if (step == LineStep.Drop || t == null || line is not Object live || live == null)
+            return;
+        var at = line.Center();
+        hand.Refused = true;
+        Affordance.Deny(
+            hand.Left,
+            at,
+            DenyReason.OutOfReach,
+            Affordance.Hints ? DenyHint.Range(t.position, at, cfg.GrabRadius) : default
+        );
     }
 
     /// <summary>The probe's rock is past the reach: past the game's reach from the camera, "too far" with where that
@@ -1595,7 +1898,8 @@ internal static class PhysicalInteraction
             && !c.player.HasEmptySlot(item.itemID);
         foreach (var hand in Hands)
         {
-            if (!hand.Injected)
+            // Only the grip the pick was made for: the other fist may be closed on nothing, or on what it took.
+            if (!hand.Injected || !Picks(hand.Left))
                 continue;
             // A posed tap (TapPending) presses with the grip already open: no grab to hand over, but the item still
             // goes to the hand that tapped (#141).
@@ -1727,7 +2031,7 @@ internal static class PhysicalInteraction
             return false;
         foreach (var hand in Hands)
         {
-            if (hand.Action != GripPressAction.Interact || !hand.Injected)
+            if (hand.Action != GripPressAction.Interact || !hand.Injected || !Picks(hand.Left))
                 continue;
             // Refused already: the game stays ready while nothing is picked, so this comes every frame of the grip.
             if (ReferenceEquals(hand.Target, item))
@@ -2563,7 +2867,7 @@ internal static class PhysicalInteraction
 
     /// <summary>The hand's gap to <paramref name="item"/> as drawn (<see cref="NearItem"/>'s measure), and the
     /// game-size point it is measured to.</summary>
-    internal static float HeldSurfaceGap(Item item, Vector3 pos, out Vector3 point) =>
+    private static float HeldSurfaceGap(Item item, Vector3 pos, out Vector3 point) =>
         ItemGrabShape.Distance(item, HeldItemScale.FromVisual(item, pos), out point)
         * HeldItemScale.Factor(item);
 
@@ -2601,18 +2905,8 @@ internal static class PhysicalInteraction
 
     /// <summary>What a grip of the <paramref name="left"/> hand would grab right now, by the press's own decision
     /// (<see cref="Decide"/>, read each frame while the hand is open, free and tracked), for the pre-grip glow (ui.spatial
-    /// GripGlow). Null when the grip would grab nothing, or physical grab is off.</summary>
-    /// <summary>Self-test vr.596: why this hand shows no glow: its press state and the last preview's decision.</summary>
-    internal static string PreviewNote(bool left)
-    {
-        var hand = left ? LeftHand : RightHand;
-        return $"action {hand.Action}, grip held {hand.Grip.Held}, tracked {VRInput.Hand(left).Tracked}, previewed {Time.frameCount - hand.PreviewFrame} frames ago, any target {hand.PreviewAny}, preview {(hand.Preview is Object o && o != null ? o.name : "none")}";
-    }
-
-    /// <summary>This hand's glow is the pointed pick's, not a target at the hand (#270).</summary>
-    internal static bool PreviewPointed(bool left) =>
-        GripPreview(left) != null && !(left ? LeftHand : RightHand).PreviewAny;
-
+    /// GripGlow): a target at the hand, the armed loose item, or what the fallback interact takes along its aim. Null
+    /// when the grip has no target of its own.</summary>
     internal static IInteractible GripPreview(bool left)
     {
         var hand = left ? LeftHand : RightHand;
@@ -2620,6 +2914,17 @@ internal static class PhysicalInteraction
         var target = Time.frameCount - hand.PreviewFrame <= 1 ? hand.Preview : null;
         return target is Object o && o != null ? target : null;
     }
+
+    /// <summary>Self-test vr.596: why this hand shows no glow: its press state and the last preview's decision.</summary>
+    internal static string PreviewNote(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        return $"action {hand.Action}, grip held {hand.Grip.Held}, tracked {VRInput.Hand(left).Tracked}, previewed {Time.frameCount - hand.PreviewFrame} frames ago, any target {hand.PreviewAny}, preview {(hand.Preview is Object o && o != null ? o.name : "none")}";
+    }
+
+    /// <summary>This hand's glow is its aim's, not a target at the hand (#270).</summary>
+    internal static bool PreviewPointed(bool left) =>
+        GripPreview(left) != null && !(left ? LeftHand : RightHand).PreviewAny;
 
     /// <summary>Items near the hand that last rebuilt it, so the drawn-shape pass skips a scan of every item in the
     /// scene each frame (NearCache).</summary>
@@ -2842,17 +3147,16 @@ internal static class PhysicalInteraction
     private static readonly NVector3[] SightPoints = new NVector3[GrabSelector.SightPointCount];
     private static readonly System.Collections.Generic.List<Collider> SunkColliders = new();
 
-    /// <summary>The hovered interactible (Interaction.cs:15, :95) when the hand is inside, or within the grab radius of,
+    /// <summary>The head's pick (<see cref="HeadPick"/>) when the hand is inside, or within the grab radius of,
     /// the bounds of one of its enabled solid concave mesh colliders, or of a case's own box (<see cref="CaseBox"/>).
     /// Nothing stops a tracked hand going into a case, and an overlap sphere in its hollow meets nothing: no triangle of
     /// a concave mesh (VR runs 75 and 77's vr.82b: grip "Interact on nothing" with LuggageAncient hovered), no thin wall
-    /// of a box-built case (LuggageClown, Big, Epic, Small, Trick: #54). Only the hovered one, which the game's own ray
-    /// found. The revival statue (RespawnChest.cs:6) is a Luggage but no case: it is solid (a convex mesh on every instance),
+    /// of a box-built case (LuggageClown, Big, Epic, Small, Trick: #54). Only the one the game's own ray found, whatever
+    /// the other hand's target made the hover. The revival statue (RespawnChest.cs:6) is a Luggage but no case: it is solid (a convex mesh on every instance),
     /// and a grip taking it from thin air holds its cast at 0 with no cue (<see cref="StatueTouch.HoldsAtZero"/>).</summary>
     private static IInteractible SunkInto(Character c, Vector3 pos, float radius)
     {
-        var interaction = Interaction.instance;
-        var it = interaction != null ? interaction.currentHovered : null;
+        var it = HeadPick;
         if (
             it is not Component comp
             || comp == null
@@ -3308,12 +3612,13 @@ internal static class PhysicalInteraction
         held != null && hit.collider.GetComponentInParent<Item>() == held;
 
     /// <summary>
-    /// Something nearer than a friend takes this hand's grip now, so interact.social's reach-out must neither ring
-    /// nor claim it: a grip already owned, a free fall (the wall catch), a grab target the glow found, a climbable
-    /// hold or rock at the hand (the press's NearClimbable terms), or an extension that claims with no grab target
-    /// (body slot, rope, vine or handle, a thorn, tick or worn pack, a body-part refusal). No rig hand reads as busy.
-    /// Callers ask only while a friend is offered: it casts and walks the extensions in preview, which never
-    /// allocates (#49). <paramref name="probe"/> is the hold verdict, for the self-test note.
+    /// Something nearer than a friend takes this hand's grip now, so an open palm must not reach past it: a grip already
+    /// owned, a fall (the wall catch), whatever glows for the hand, a hold with the climb ring, or an extension that claims
+    /// with no grab target (body slot, rope, vine or handle, a thorn, tick or worn pack, a body-part refusal). Not the
+    /// friend's own body, nor rock merely beside the hand, which is normal at a lip. No rig hand reads as busy. It casts
+    /// and walks the extensions in preview, which never allocates (#49), so callers ask only for an arm that could reach
+    /// a friend (Core <see cref="PalmReach.MayBeBusy"/>). <paramref name="probe"/> is the hold verdict, for the self-test
+    /// note.
     /// </summary>
     internal static bool HandBusy(Character c, bool left, out HoldVerdict probe)
     {
@@ -3323,9 +3628,14 @@ internal static class PhysicalInteraction
         if (t == null)
             return true;
         var hand = left ? LeftHand : RightHand;
-        if (hand.Action != GripPressAction.None || Airborne(c))
+        if (hand.Action != GripPressAction.None || Falling(c))
             return true;
-        if (Time.frameCount - hand.PreviewFrame <= 1 && hand.PreviewAny)
+        // Whatever glows for this hand is what its grip takes, at the hand or on its aim. A glow on a friend is no rival;
+        // only one from the fallback interact along the aim can be on a friend.
+        if (
+            (Time.frameCount - hand.PreviewFrame <= 1 && hand.PreviewAny)
+            || GripPreview(left) is not (null or CharacterInteractible)
+        )
             return true;
         var cfg = InteractConfig.Instance;
         var item = c.data.currentItem;
@@ -3334,17 +3644,14 @@ internal static class PhysicalInteraction
         {
             var hold = ProbeHold(c, rig, pos, t, cfg, item);
             probe = hold.Verdict;
-            if (
-                hold.Verdict == HoldVerdict.Grab
-                || (!hold.Hit && NearRock(pos, cfg.ClimbRadius, item))
-            )
+            if (hold.Verdict == HoldVerdict.Grab)
                 return true;
         }
         bool thisHolds = item != null && LocalHold.ItemInLeftHand == left;
-        return GripHooks.Claim(
-                new GripHookContext(c, left, pos, item, thisHolds, preview: true),
-                fallbacks: false
-            ) != null;
+        var ctx = new GripHookContext(c, left, pos, item, thisHolds, preview: true);
+        var claim = GripHooks.Claim(ctx);
+        return claim != null
+            && !(claim is Social.SocialHands && Social.SocialHands.TouchReach(ctx));
     }
 
     /// <summary>
@@ -3403,10 +3710,10 @@ internal static class PhysicalInteraction
         Climb.ClimbHover.Hide(hand.Left, now);
         // Rock the game will not take, under a hand held out for it: the refusal shows before the grip, not after.
         var eye = Eye(rig);
-        // The reach-out's ring or refusal owns this hand's hover slot (one writer per hand).
+        // A hand that reaches for a friend is not held out for the rock behind them.
         if (
             Vector3.Distance(eye, t.position) < ClimbReach.BentArm
-            || Social.SocialHands.Instance.ReachOutShown(hand.Left)
+            || Social.SocialHands.Instance.ReachingOut(hand.Left)
         )
             return;
         if (hold.Verdict == HoldVerdict.Overhang)
@@ -3995,6 +4302,68 @@ internal static class PhysicalInteraction
     /// <see cref="CueFeel.Slip"/>. Plays without ui.affordance.</summary>
     internal static void TearOff(bool left) => Affordance.Slip(left);
 
+    /// <summary>Which grip the game's pick is made for (<see cref="PickHand"/>, <see cref="HeadPickBlocked"/>).</summary>
+    private static void UpdatePick(Character c, VRRig rig, InteractConfig cfg)
+    {
+        // A running hold keeps its pick, hand or head, on the release frame too, so ReleaseInteract still runs
+        // (Interaction.cs:102). A lost hand gives it back.
+        bool holds =
+            Interaction.instance != null
+            && Interaction.instance.currentHeldInteractible is Object live
+            && live != null
+            && (PickHand < 0 || VRInput.Hand(PickHand == 0).Tracked);
+        if (!holds)
+        {
+            bool l = PicksAlongAim(LeftHand, c, rig, cfg, out bool pointL);
+            bool r = PicksAlongAim(RightHand, c, rig, cfg, out bool pointR);
+            // Both: the pointing one, the left first, as for AimHand; else the dominant hand.
+            PickHand =
+                l && (!r || pointL || (!pointR && VRInput.LeftHanded)) ? 0
+                : r ? 1
+                : -1;
+        }
+        HeadPickBlocked =
+            PickHand < 0
+            && (Interacts(LeftHand) || Interacts(RightHand))
+            && !(Interacts(LeftHand) && LeftHand.Pick == PickSource.Head)
+            && !(Interacts(RightHand) && RightHand.Pick == PickSource.Head);
+    }
+
+    /// <summary>A closed fallback grip, or a posed tap about to press.</summary>
+    private static bool Interacts(Hand hand) =>
+        hand.Action == GripPressAction.Interact || hand.TapPending;
+
+    /// <summary>With food in the other hand this closed fist got its item or its refusal: the head picks the friend
+    /// to feed again (Item.cs:1039-1050).</summary>
+    private static bool LeavesPickToHead(Hand hand, Character c)
+    {
+        var held = c.data.currentItem;
+        return hand.Action == GripPressAction.Interact
+            && GripIntent.LeavesPickToHead(
+                held != null && held.canUseOnFriend,
+                hand.Target != null,
+                InteractReady
+            );
+    }
+
+    /// <summary>This grip's interact goes along its aim and meets something: it closed on its own target, or it
+    /// points.</summary>
+    private static bool PicksAlongAim(
+        Hand hand,
+        Character c,
+        VRRig rig,
+        InteractConfig cfg,
+        out bool pointing
+    )
+    {
+        pointing = false;
+        if (!Interacts(hand) || LeavesPickToHead(hand, c))
+            return false;
+        pointing = GripIntent.IsPointing(LocalAvatar.ControllerCurls(hand.Left));
+        return (hand.Pick == PickSource.Hand || pointing)
+            && AimedPick(hand, c, rig, cfg, pointing) != null;
+    }
+
     private static void UpdateAim(InteractConfig cfg)
     {
         int was = AimHand;
@@ -4133,6 +4502,10 @@ internal static class PhysicalInteraction
         bool interactDown = false;
         var interaction = Interaction.instance;
         bool heldInteraction = interaction != null && interaction.currentHeldInteractible != null;
+        // The hand a hold runs for has opened: the other fist, closed on something else or nothing, does not carry it on.
+        // Its interact comes back next frame, once the game has seen the release.
+        bool holdLetGo =
+            heldInteraction && PickHand >= 0 && !Interacts(PickHand == 0 ? LeftHand : RightHand);
         foreach (var hand in Hands)
         {
             hand.Injected = false;
@@ -4217,7 +4590,12 @@ internal static class PhysicalInteraction
                         GrabTarget = hand.Target;
                     break;
                 case GripPressAction.Interact:
-                    if (Time.unscaledTime < hand.InteractAt)
+                    if (
+                        Time.unscaledTime < hand.InteractAt
+                        || holdLetGo
+                        // Refused, so the game is still ready: held on, its interact would carry the friend looked at.
+                        || (InteractReady && LeavesPickToHead(hand, c))
+                    )
                         break;
                     interactDown = hand.Injected = true;
                     GripInteractActive = true;

@@ -220,22 +220,22 @@ public static class PanelMath
     public static float MetersPerPixel(float widthMeters, float widthPixels) =>
         widthPixels > 0f ? widthMeters / widthPixels : 0.001f;
 
-    /// <summary>Angular size cap for one canvas pixel on a menu. PEAK's 1080p menus use about 18-24 px body
-    /// text; 0.07 degrees per pixel makes 20 px text 1.4 degrees tall (about 24 mm at 1 m), the usual VR
-    /// reading size, so small menus grow to it and no further.</summary>
-    public const float MaxMenuDegreesPerPixel = 0.07f;
+    /// <summary>Angular size cap for one canvas pixel on a menu. The pause menu's 24 px buttons read 1.39 degrees tall
+    /// at it (about 24 mm at 1 m), the usual VR reading size, and at least <see cref="ReadableText.MinDegrees"/> at the
+    /// page's edge, so small menus grow to it and no further (0.07 made them 1.68: too big, #433).</summary>
+    public const float MaxMenuDegreesPerPixel = 0.058f;
 
     /// <summary><c>UI.MenuDistance</c> default, metres.</summary>
     public const float DefaultMenuDistance = 1.8f;
 
-    /// <summary><c>UI.MenuWidth</c> default, metres: 67 degrees at <see cref="DefaultMenuDistance"/>, so the
-    /// regular 24 px row text of PEAK's widest page (settings, 1773 px of content) is
-    /// <see cref="ReadableText.MinMenuDegrees"/> tall, while the page stays inside a 95-110 degree headset view with
-    /// room to spare (menus sized by this width always keep their plate; <see cref="MenuBackplate.MaxSpanDegrees"/>
-    /// judges only placed screens such as the title). 1.6 m (48 degrees) drew that text at 0.69 degrees: a tester found the menu too small to read.</summary>
-    public const float DefaultMenuWidth = 2.4f;
+    /// <summary><c>UI.MenuWidth</c> default, metres: 63 degrees at <see cref="DefaultMenuDistance"/>, under 65 with the
+    /// plate's margin (menus sized by this width always keep their plate; <see cref="MenuBackplate.MaxSpanDegrees"/>
+    /// judges only placed screens such as the title). 2.4 m (67 degrees) was too big to take in (#433), 1.6 m
+    /// (48 degrees) too small to read. The widest pages' 24 px text is about a degree at it, so a page brings its small
+    /// text up to <see cref="ReadableText.MinDegrees"/> itself (<see cref="ReadableText.FloorPixels"/>).</summary>
+    public const float DefaultMenuWidth = 2.2f;
 
-    /// <summary>Tallest menu content as a fraction of the menu width: 1.8 m at the 2.4 m default, about 53
+    /// <summary>Tallest menu content as a fraction of the menu width: 1.65 m at the 2.2 m default, about 49
     /// degrees at 1.8 m, so a tall menu is read with the eyes and a small nod.</summary>
     public const float MenuHeightRatio = 0.75f;
 

@@ -27,10 +27,12 @@ public sealed class SettingPage
 
     public string Id { get; }
 
-    /// <summary>Shown on the navigation row beside BACK, so at most 22 characters (Core-tested).</summary>
+    /// <summary>Shown on the category's button in the left column or on the page's button above the rows, so it is
+    /// short: a category at most 9 characters, a category's pages 44 together with Advanced (Core-tested).</summary>
     public string Title { get; }
 
-    /// <summary>The page BACK goes to; null on the main page.</summary>
+    /// <summary>The category a page belongs to, <see cref="SettingCatalog.MainPage"/> for a category; null on the main
+    /// page.</summary>
     public string Parent { get; }
 
     public string Hint { get; }
@@ -98,6 +100,7 @@ public sealed class SettingPlacement
 /// </summary>
 public static class SettingCatalog
 {
+    /// <summary>The root of the tree: its children are the categories. Never shown itself.</summary>
     public const string MainPage = "PEAKXR_PAGE_MAIN";
 
     public const string ComfortPage = "PEAKXR_PAGE_COMFORT";
@@ -112,7 +115,8 @@ public static class SettingCatalog
     public const string ControlsClimbingPage = "PEAKXR_PAGE_CONTROLS_CLIMBING";
     public const string ControlsButtonsPage = "PEAKXR_PAGE_CONTROLS_BUTTONS";
 
-    /// <summary>A category that is itself a leaf: its row on the main page opens the settings directly.</summary>
+    /// <summary>A category that is itself a leaf: its button opens the settings directly, so it has no page
+    /// buttons.</summary>
     public const string GraphicsPage = "PEAKXR_PAGE_GRAPHICS";
 
     public const string InterfacePage = "PEAKXR_PAGE_INTERFACE";
@@ -137,7 +141,7 @@ public static class SettingCatalog
     /// <summary>Filled by the guide (practice and demos), not by catalog rows.</summary>
     public const string GuidePage = "PEAKXR_PAGE_HELP_GUIDE";
 
-    /// <summary>The first-run page, filled from <see cref="SetupKeys"/>.</summary>
+    /// <summary>The first-run page, filled from <see cref="SetupKeys"/>, then <see cref="SetupBeltKeys"/>.</summary>
     public const string SetupPage = "PEAKXR_PAGE_SETUP";
 
     public const string HelpTroubleshootingPage = "PEAKXR_PAGE_HELP_TROUBLESHOOTING";
@@ -167,32 +171,32 @@ public static class SettingCatalog
         ),
         new(
             ComfortTurningPage,
-            "Turning and vignette",
+            "Turning",
             ComfortPage,
             "How you turn, and the dark edge that calms smooth motion."
         ),
         new(
             ComfortSeatedPage,
-            "Seated and height",
+            "Seat and height",
             ComfortPage,
             "Play sitting down, set the size of the world and recenter your view."
         ),
         new(
             ComfortFallsPage,
-            "Falls and knockouts",
+            "Falls",
             ComfortPage,
             "What you see and feel when you are knocked out, thrown or shaken."
         ),
         new(
             ComfortFadesPage,
-            "Fades and cutscenes",
+            "Fades",
             ComfortPage,
             "Fades and the view during loading, warps and cutscenes."
         ),
         new(ControlsPage, "Controls", MainPage, "Hands, movement, climbing and buttons."),
         new(
             ControlsHandsPage,
-            "Hands and vibration",
+            "Hands",
             ControlsPage,
             "Your main hand, how grip works and how strongly the controllers vibrate."
         ),
@@ -230,33 +234,33 @@ public static class SettingCatalog
         ),
         new(
             InterfaceHintsPage,
-            "Hints and labels",
+            "Hints",
             InterfacePage,
             "Button hints, item names and prompts shown in the world."
         ),
         new(
             InterfaceBooksPage,
-            "Books and passes",
+            "Books",
             InterfacePage,
             "The passport, guidebook and boarding pass held in your hand."
         ),
         new(
             ItemsPage,
-            "Items and gestures",
+            "Items",
             MainPage,
             "Grabbing, throwing, the belt and what your hands do with items."
         ),
         new(
             ItemsGrabPage,
-            "Grab, throw, eat",
+            "Grab",
             ItemsPage,
             "Picking up, throwing, eating and dropping items with your hands."
         ),
         new(
             ItemsBeltPage,
-            "Belt and backpack",
+            "Belt",
             ItemsPage,
-            "Body slots for items and how the backpack goes on."
+            "Look down to see your belt move as you set it, and choose how the backpack goes on."
         ),
         new(
             ItemsToolsPage,
@@ -266,7 +270,7 @@ public static class SettingCatalog
         ),
         new(
             ItemsGesturesPage,
-            "Item gestures",
+            "Gestures",
             ItemsPage,
             "Hand motions that use items, such as cooking, lighting and healing."
         ),
@@ -276,7 +280,7 @@ public static class SettingCatalog
             ItemsPage,
             "Grabbing, helping and feeding other players with your hands."
         ),
-        new(BodyPage, "Body and multiplayer", MainPage, "Your body, other players and voice."),
+        new(BodyPage, "Players", MainPage, "Your body, other players and voice."),
         new(
             BodyYourPage,
             "Your body",
@@ -289,23 +293,23 @@ public static class SettingCatalog
             BodyPage,
             "What other players see of you, and voice chat in VR."
         ),
-        new(HelpPage, "Guide and help", MainPage, "Practice, setup and bug reports."),
+        new(HelpPage, "Help", MainPage, "Practice, setup and bug reports."),
         new(
             GuidePage,
-            "Practice and demos",
+            "Practice",
             HelpPage,
             "Practice each VR move once and watch a short demo of it."
         ),
         new(SetupPage, "VR setup", HelpPage, "The few settings to choose before you play in VR."),
         new(
             HelpTroubleshootingPage,
-            "Troubleshooting",
+            "Problems",
             HelpPage,
             "Debug mode, bug reports and creative mode for testing."
         ),
         new(
             CompatPage,
-            "Compatibility",
+            "Compat",
             HelpPage,
             "Which VR features and runtime parts work on this machine."
         ),
@@ -349,6 +353,11 @@ public static class SettingCatalog
         ("Render", "MSAA"),
     ];
 
+    /// <summary>The settings of the first-run page's second step, in display order: a step of its own, because three
+    /// more rows would sit under the fold of the first.</summary>
+    public static IReadOnlyList<(string Section, string Key)> SetupBeltKeys { get; } =
+    [("Inventory", "SlotRadius"), ("Inventory", "SlotHeight"), ("Inventory", "SlotDistance")];
+
     /// <summary>The page with this id; null for an unknown id.</summary>
     public static SettingPage Page(string id) =>
         id != null && PageById.TryGetValue(id, out var page) ? page : null;
@@ -358,6 +367,17 @@ public static class SettingCatalog
         id != null && ChildrenById.TryGetValue(id, out var children)
             ? children
             : Array.Empty<SettingPage>();
+
+    /// <summary>The page the settings open on.</summary>
+    public static string DefaultPage => ComfortTurningPage;
+
+    /// <summary>The category a page is in: its ancestor directly under <see cref="MainPage"/>, or the id itself for a
+    /// category, the main page and an unknown id.</summary>
+    public static string CategoryOf(string id)
+    {
+        string parent = Page(id)?.Parent;
+        return parent == null || parent == MainPage ? id : CategoryOf(parent);
+    }
 
     /// <summary>Where an entry shows. An entry the catalog does not list goes under Advanced of the page its
     /// section's first word picks, with <see cref="SettingPlacement.IsKnown"/> false.</summary>
@@ -793,14 +813,15 @@ public static class SettingCatalog
             SettingTier.Main,
             "Inventory|BodySlots|Belt slots",
             "Inventory|SlotLayout|Slot position",
+            "Inventory|SlotRadius|Belt size",
+            "Inventory|SlotHeight|Belt height",
+            "Inventory|SlotDistance|Belt distance",
             "Inventory|BackpackOverShoulder|Backpack over shoulder"
         );
         Add(
             list,
             ItemsBeltPage,
             SettingTier.Advanced,
-            "Inventory|SlotRadius",
-            "Inventory|SlotHeight",
             "Inventory|HolsterOnRelease",
             "Inventory|PackPanel",
             "Inventory|SlotGhosts"
@@ -865,7 +886,6 @@ public static class SettingCatalog
             ItemsFriendsPage,
             SettingTier.Advanced,
             "Social|HandReach",
-            "Social|ReachOutStretch",
             "Social|StruggleByShaking",
             "Social|GiveUpGuard",
             "Social|PullToPluck",

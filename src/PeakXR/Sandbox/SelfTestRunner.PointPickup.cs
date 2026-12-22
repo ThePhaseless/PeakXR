@@ -549,16 +549,17 @@ internal sealed partial class SelfTestRunner
         HandBesideHead(true);
         Script(true).TriggerTouch = trigger;
         Script(true).Trigger = 0f;
-        yield return Wait(0.2f);
+        // The head's own hover, before the hand's aim makes its item the hover (#429).
+        yield return AimFor(rig, true, () => rig.Aim(true).position + Vector3.up * 3f, 0.3f, null);
+        var hovered = ia.currentHovered;
         yield return AimFor(rig, true, () => CentreOf(item), 0.3f, null);
         var eye = EyeNow();
         float reach = PointPickup.Reach(ia);
         float eyeGap = BoundsGap(item, eye);
         string line = AimLineMeets(rig, true, item, CentreOf(item));
-        var hovered = ia.currentHovered;
         bool thumb = Emotes.GestureEmotes.ThumbPosed(true);
         string note = F(
-            $"{label} {eyeGap:0.00} m from the eye (game distance {ia.distance:0.00}, reach {reach:0.00}), finger on the trigger {trigger}, aim line {line ?? "meets it"}, hovered {Label(hovered)}, thumb posed {thumb}"
+            $"{label} {eyeGap:0.00} m from the eye (game distance {ia.distance:0.00}, reach {reach:0.00}), finger on the trigger {trigger}, aim line {line ?? "meets it"}, hovered before the aim {Label(hovered)}, thumb posed {thumb}"
         );
         notes.Add(note);
         if (
@@ -588,6 +589,15 @@ internal sealed partial class SelfTestRunner
             Fail(
                 F(
                     $"{label}, armed as takeable, did not glow: preview {Label(PhysicalInteraction.GripPreview(true))}"
+                )
+            );
+            yield break;
+        }
+        if (!ReferenceEquals(ia.currentHovered, item))
+        {
+            Fail(
+                F(
+                    $"{label}, armed and glowing, is not the game's hover: hovered {Label(ia.currentHovered)}"
                 )
             );
             yield break;

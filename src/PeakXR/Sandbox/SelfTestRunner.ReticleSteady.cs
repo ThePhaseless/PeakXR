@@ -20,8 +20,9 @@ namespace PeakXR.Sandbox;
 /// sweep over a wall's edge taking the depth between near ground and the 40 m miss in one frame (Core
 /// <see cref="ReticleDepth"/> holds and eases it), (c) the reticle or its variant flickering while the hand is still,
 /// (a) the reticle leaving the use hand's ray with no ping preview feeding it, (d) the laser near a pulled-in pause
-/// menu after a focus loss, and drawn while the runtime has focus away. Each red names its rule and the cause it
-/// supports; a "setup did not hold" red means the scene never posed the question.
+/// menu after a focus loss, and drawn while the runtime has focus away. The use hand holds a dart launcher: an empty
+/// hand has no reticle over ground or sky (#431), and the launcher's sight stays on over a miss. Each red names its rule
+/// and the cause it supports; a "setup did not hold" red means the scene never posed the question.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -52,13 +53,36 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         ClearStrayItems();
+        var launcher = SteadyLauncher();
+        if (launcher == null)
+        {
+            SetupSkip("no shootable item with an Action_RaycastDart");
+            yield break;
+        }
+        // The hand the empty-handed use has, so the layout's ping stays on the other one (phase B).
+        bool useLeft = PhysicalInteraction.UseHandLeft(c, secondary: false);
+        HeadFrame(out var head, out var forward, out var right);
+        SetHand(
+            useLeft,
+            head + forward * 0.3f + Vector3.down * 0.25f + right * (useLeft ? -0.15f : 0.15f)
+        );
+        yield return Wait(0.3f);
+        yield return GiveAndHold(launcher, useLeft);
+        if (!stepOk)
+            yield break;
+        if (LocalHold.ItemInLeftHand != useLeft || !HeldItem().CanUsePrimary())
+        {
+            Fail(
+                $"setup did not hold: {HeldItem().name} in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, usable {HeldItem().CanUsePrimary()}"
+            );
+            yield break;
+        }
         var was = cfg.Reticle.Value;
         int savedState = XRSessionState.OpenXRState;
         bool savedLost = XRSessionState.OpenVRFocusLost;
         bool savedIdle = XRSessionState.OpenVRIdle;
         using var tap = new NoControlTap();
         var watch = new ReticleWatch();
-        bool useLeft = PhysicalInteraction.UseHandLeft(c, secondary: false);
         var fails = new List<string>();
         var notes = new List<string>();
         try
@@ -68,11 +92,8 @@ internal sealed partial class SelfTestRunner
             // A resting thumb: an open hand with the thumb lifted is the ping-aim point and would take the ping's aim
             // (PingRules.ButtonHandLeft), so phase B's preview would leave from the use hand and never move the reticle.
             Script(useLeft).ThumbrestTouch = true;
-            HeadFrame(out var head, out var forward, out var right);
-            SetHand(
-                useLeft,
-                head + forward * 0.3f + Vector3.down * 0.25f + right * (useLeft ? -0.15f : 0.15f)
-            );
+            // A finger on the trigger draws the launcher's aim line, which feeds the reticle its end: no ray to watch.
+            Script(useLeft).TriggerTouch = false;
             yield return Wait(0.3f);
             yield return SweepPhase(watch, useLeft, fails, notes);
             yield return OffHandPhase(watch, useLeft, fails, notes);
@@ -86,6 +107,7 @@ internal sealed partial class SelfTestRunner
             XRSessionState.OpenVRFocusLost = savedLost;
             XRSessionState.OpenVRIdle = savedIdle;
             Script(useLeft).ThumbrestTouch = false;
+            Script(useLeft).TriggerTouch = true;
             if (reticleWall != null)
                 Destroy(reticleWall);
             ClosePause();
@@ -96,6 +118,21 @@ internal sealed partial class SelfTestRunner
         notes.Insert(0, watch.Counts());
         Plugin.Log.LogInfo($"[selftest] {SteadyId} summary: {string.Join("; ", notes)}");
         Conclude(fails, notes);
+    }
+
+    /// <summary>A launcher the game shows its shoot reticle for and lets fire at nothing: a dart needs no hit, so its
+    /// picture does not change between hit and miss. The rope launcher, unusable on a miss (RopeShooter.cs:69), is
+    /// vr.265's.</summary>
+    static Item SteadyLauncher()
+    {
+        foreach (var item in SandboxActions.Items)
+            if (
+                item != null
+                && item.UIData.isShootable
+                && item.TryGetComponent<Action_RaycastDart>(out _)
+            )
+                return item;
+        return null;
     }
 
     GameObject reticleWall;
@@ -125,7 +162,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator SweepPhase(ReticleWatch w, bool useLeft, List<string> fails, List<string> notes)
     {
         var rig = VRRig.Instance;
-        var origin = rig.Aim(useLeft).position;
+        HeldRay(rig, useLeft, out var origin, out _);
         var facing = Flat(rig.Head.forward);
         // A heading whose sky past the edge is empty within 45 m in everything the reticle's ray hits, so the miss
         // there is the 40 m Range and not a far cliff; vr.265's refused aim searches the sky the same way.
@@ -138,8 +175,9 @@ internal sealed partial class SelfTestRunner
             heading = Quaternion.Euler(0f, yaw, 0f) * facing;
             bool sky = true;
             for (float p = SweepEdge + 1f; p <= SweepTop && sky; p += 3f)
+                // From past the held launcher's muzzle.
                 sky = !Physics.Raycast(
-                    origin + (Pitched(heading, p) * 0.3f),
+                    origin + (Pitched(heading, p) * 1.2f),
                     Pitched(heading, p),
                     45f,
                     HelperFunctions.AllPhysical,
@@ -206,7 +244,8 @@ internal sealed partial class SelfTestRunner
         {
             for (float until = Now + 0.4f; Now < until; )
             {
-                AimHand(rig, useLeft, rig.Aim(useLeft).position + (w.MaxAim * 10f));
+                HeldRay(rig, useLeft, out var from, out _);
+                AimHeldAt(rig, useLeft, from + (w.MaxAim * 10f));
                 yield return null;
             }
         }
@@ -231,7 +270,8 @@ internal sealed partial class SelfTestRunner
     )
     {
         var rig = VRRig.Instance;
-        AimHand(rig, useLeft, rig.Aim(useLeft).position + (Pitched(heading, pitch) * 10f));
+        HeldRay(rig, useLeft, out var from, out _);
+        AimHeldAt(rig, useLeft, from + (Pitched(heading, pitch) * 10f));
         yield return SteadyFrameEnd;
         w.Record(useLeft, still, aimHeld: false);
     }
@@ -302,7 +342,7 @@ internal sealed partial class SelfTestRunner
             settled = before;
         for (float until = Now + 1f; Now < until; )
         {
-            AimHand(rig, useLeft, ground);
+            AimHeldAt(rig, useLeft, ground);
             AimHand(rig, pingLeft, offGround);
             yield return SteadyFrameEnd;
             before = settled;
@@ -333,7 +373,7 @@ internal sealed partial class SelfTestRunner
             var offAim = off.Secondary
                 ? Vector3.Lerp(offGround, sky, (t - 4.5f) / 0.4f)
                 : offGround;
-            AimHand(rig, useLeft, ground);
+            AimHeldAt(rig, useLeft, ground);
             AimHand(rig, pingLeft, offAim);
             yield return SteadyFrameEnd;
             w.Record(useLeft, still: true, aimHeld: false, pingLeft);
@@ -368,18 +408,20 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         var eye = rig.Head.position;
         var ahead = Flat(rig.Head.forward);
+        HeadFrame(out var head, out var forward, out var right);
+        bool other = !useLeft;
+        // Close in, and before the wall comes: the launcher reaches 0.8 m past the hand and must not be shoved by it.
+        Script(useLeft).Position =
+            head + ((useLeft ? -right : right) * 0.15f) + (Vector3.down * 0.2f) + (forward * 0.05f);
+        Script(other).Position =
+            head + ((other ? -right : right) * 0.15f) + (Vector3.down * 0.2f) + (forward * 0.2f);
+        Script(other).Rotation = HandLook(Vector3.down + (forward * 0.2f), forward);
+        yield return Wait(0.3f);
         PlaceReticleWall(
             eye + (ahead * (MenuWallFace + 0.05f)),
             ahead,
             new Vector3(3f, 2.5f, 0.1f)
         );
-        HeadFrame(out var head, out var forward, out var right);
-        bool other = !useLeft;
-        Script(useLeft).Position =
-            head + ((useLeft ? -right : right) * 0.15f) + (Vector3.down * 0.2f) + (forward * 0.2f);
-        Script(other).Position =
-            head + ((other ? -right : right) * 0.15f) + (Vector3.down * 0.2f) + (forward * 0.2f);
-        Script(other).Rotation = HandLook(Vector3.down + (forward * 0.2f), forward);
         yield return Wait(0.3f);
         w.Begin('C');
         Play(4);
@@ -611,13 +653,17 @@ internal sealed partial class SelfTestRunner
             var rig = VRRig.Instance;
             var eye = rig.Head.position;
             var aim = rig.Aim(useLeft);
+            Vector3 from = aim.position,
+                dir = aim.forward;
+            if (useLeft == LocalHold.ItemInLeftHand)
+                HeldRay(rig, useLeft, out from, out dir);
             bool ping = PingInput.ButtonAiming(out bool fromLeft);
             var f = new ReticleFrame
             {
                 T = Time.realtimeSinceStartup,
                 Shown = HudSplit.ReticleShown,
                 Point = HudSplit.ReticlePoint,
-                Aim = aim.forward,
+                Aim = dir,
                 Ping = ping,
                 FromPing = Vector3.Distance(HudSplit.ReticlePoint, PingPreview.EndPoint),
                 Variant = ActiveVariant(),
@@ -628,7 +674,7 @@ internal sealed partial class SelfTestRunner
                 Over = LaserPointer.Over != null,
             };
             f.Depth = Vector3.Distance(eye, f.Point);
-            f.Off = Vector3.Cross(aim.forward, f.Point - aim.position).magnitude;
+            f.Off = Vector3.Cross(dir, f.Point - from).magnitude;
             f.Turn = count > phaseStart ? Vector3.Angle(prev.Aim, f.Aim) : 0f;
             if (count > phaseStart && prev.Shown && f.Shown)
             {
@@ -637,19 +683,19 @@ internal sealed partial class SelfTestRunner
             }
             if (count > phaseStart && prev.Dot && f.Dot)
                 f.CursorDeg = Vector3.Angle(prev.BeamEnd - eye, f.BeamEnd - eye);
-            CastUseRay(aim, ref f);
+            CastUseRay(from, dir, ref f);
             Judge(ref f, still, aimHeld, pingLeft, fromLeft);
             ring[count % ring.Length] = f;
             count++;
             prev = f;
         }
 
-        /// <summary>What the use hand's ray meets, as HandReticle.TryPoint casts it, before the depth is eased.</summary>
-        void CastUseRay(Transform aim, ref ReticleFrame f)
+        /// <summary>What the use hand's ray meets, as HandReticle casts it, before the depth is eased.</summary>
+        void CastUseRay(Vector3 from, Vector3 dir, ref ReticleFrame f)
         {
             int n = Physics.RaycastNonAlloc(
-                aim.position,
-                aim.forward,
+                from,
+                dir,
                 hits,
                 40f,
                 HelperFunctions.AllPhysical,
@@ -660,12 +706,20 @@ internal sealed partial class SelfTestRunner
             if (c == null)
                 return;
             var body = c.transform;
+            var held = c.data.currentItem;
             for (int i = 0; i < n; i++)
-                if (hits[i].distance < f.HitDepth && !hits[i].collider.transform.IsChildOf(body))
+            {
+                var t = hits[i].collider.transform;
+                if (
+                    hits[i].distance < f.HitDepth
+                    && !t.IsChildOf(body)
+                    && (held == null || !t.IsChildOf(held.transform))
+                )
                 {
                     f.HitDepth = hits[i].distance;
                     f.Hit = hits[i].collider;
                 }
+            }
         }
 
         void Judge(ref ReticleFrame f, bool still, bool aimHeld, bool pingLeft, bool fromLeft)
@@ -875,7 +929,7 @@ internal sealed partial class SelfTestRunner
         {
             if (breaks[1] > 0)
                 yield return F(
-                    $"regressed (rule b, #430): {breaks[1]} frames took the depth between under {SteadyNear:0} m and the 40 m miss on a sweep step under 1 deg (the script turns {SweepStep:0.0} deg a frame) (largest {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg, hit {MaxHits()}); the reticle's depth jumps around a miss again instead of holding and easing (Core ReticleDepth, HandReticle.TryPoint)"
+                    $"regressed (rule b, #430): {breaks[1]} frames took the depth between under {SteadyNear:0} m and the 40 m miss on a sweep step under 1 deg (the script turns {SweepStep:0.0} deg a frame) (largest {maxDepthBefore:0.00} -> {maxDepthAfter:0.00} m, {maxJumpM:0.00} m / {maxJumpDeg:0.0} deg, hit {MaxHits()}); the reticle's depth jumps around a miss again instead of holding and easing (Core ReticleDepth, HandReticle)"
                 );
             if (breaks[2] > 0)
                 yield return $"reproduced (rule c): the reticle or its variant changed 3 times within 1 s on {breaks[2]} frames with the hand still; supports cause 4 (the game's variant swaps, GUIManager.UpdateReticle) or a flickering hit";

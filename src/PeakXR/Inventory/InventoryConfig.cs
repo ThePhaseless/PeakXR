@@ -15,7 +15,8 @@ internal sealed class InventoryConfig
         ghosts;
     private ConfigEntry<string> layout;
     private ConfigEntry<float> radius,
-        height;
+        height,
+        distance;
 
     public bool BodySlots => bodySlots?.Value ?? true;
     public bool HolsterOnRelease => holsterOnRelease?.Value ?? true;
@@ -25,6 +26,7 @@ internal sealed class InventoryConfig
     public string Layout => layout?.Value ?? BodySlotLayout.Belt;
     public float Radius => radius?.Value ?? 0.12f;
     public float Height => height?.Value ?? 0f;
+    public float Distance => distance?.Value ?? 0f;
 
     /// <summary>Raised when a layout setting changes, so the slot anchors are rebuilt.</summary>
     public int Revision { get; private set; }
@@ -54,8 +56,11 @@ internal sealed class InventoryConfig
                 "SlotRadius",
                 0.12f,
                 new ConfigDescription(
-                    "How close your hand must be to a hotbar slot to use it.",
-                    new AcceptableValueRange<float>(0.06f, 0.25f)
+                    "How big the belt slots look, and how close your hand must be to use one.",
+                    new AcceptableValueRange<float>(
+                        BodySlotLayout.MinRadius,
+                        BodySlotLayout.MaxRadius
+                    )
                 )
             ),
             height = file.Bind(
@@ -63,8 +68,23 @@ internal sealed class InventoryConfig
                 "SlotHeight",
                 0f,
                 new ConfigDescription(
-                    "Moves the hotbar slots up or down.",
-                    new AcceptableValueRange<float>(-0.25f, 0.25f)
+                    "Moves the belt slots up or down; look down to see them move.",
+                    new AcceptableValueRange<float>(
+                        -BodySlotLayout.MaxHeightOffset,
+                        BodySlotLayout.MaxHeightOffset
+                    )
+                )
+            ),
+            distance = file.Bind(
+                s,
+                "SlotDistance",
+                0f,
+                new ConfigDescription(
+                    "Moves the belt slots nearer to you or farther away; look down to see them move.",
+                    new AcceptableValueRange<float>(
+                        BodySlotLayout.MinDistanceOffset,
+                        BodySlotLayout.MaxDistanceOffset
+                    )
                 )
             ),
             holsterOnRelease = file.Bind(
@@ -95,6 +115,7 @@ internal sealed class InventoryConfig
         cfg.layout.SettingChanged += (_, _) => cfg.Revision++;
         cfg.radius.SettingChanged += (_, _) => cfg.Revision++;
         cfg.height.SettingChanged += (_, _) => cfg.Revision++;
+        cfg.distance.SettingChanged += (_, _) => cfg.Revision++;
         Instance = cfg;
     }
 }

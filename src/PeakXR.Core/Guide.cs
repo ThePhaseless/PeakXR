@@ -63,7 +63,7 @@ public enum GuideTopic : byte
     /// <summary>Stoop to pick an item up from the ground.</summary>
     GroundPickup,
 
-    /// <summary>Grip a hanging friend's hand and pull them up.</summary>
+    /// <summary>Hold an open palm out to a friend in trouble; no grip (#451).</summary>
     HelpUp,
 
     /// <summary>Grip a passed-out friend with both hands to carry them.</summary>
@@ -1595,21 +1595,23 @@ public static class GuideTable
             )
         );
 
-        var friendHand = V(0.15f, -0.95f, 0.62f);
+        // The open palm held out is the reach (#451): no grip key and no ring that asks for one. The hand stops 0.2 m
+        // short, palm down and forward to them, and they come up to it on the catch.
+        var friend = V(0.16f, -0.88f, 0.55f);
+        var palmOut = V(0.164f, -0.74f, 0.41f);
         add(
             new GuideDemo(
                 GuideTopic.HelpUp,
                 "Help a friend up",
-                "Grip a hanging friend's hand and pull them up.",
+                "Hold an open palm out to a friend in trouble.",
                 3f,
                 null,
                 restLeft,
                 T(
                     K(0f, RestR),
-                    K(0.9f, friendHand),
-                    K(1f, friendHand, grip: 1f),
-                    K(2f, RestR + V(0f, 0f, 0.1f), grip: 1f),
-                    K(2.2f, RestR + V(0f, 0f, 0.1f)),
+                    K(0.7f, palmOut, pitch: -10f, roll: 90f),
+                    K(2.1f, palmOut, pitch: -10f, roll: 90f),
+                    K(2.7f, RestR),
                     K(3f, RestR)
                 ),
                 new[]
@@ -1618,15 +1620,8 @@ public static class GuideTable
                     new GuideProp(
                         GuideShape.Ball,
                         0.1f,
-                        T(
-                            K(0f, friendHand),
-                            K(1f, friendHand),
-                            K(1f, Vector3.Zero, anchor: R),
-                            K(2.1f, Vector3.Zero, anchor: R),
-                            K(2.6f, friendHand)
-                        )
+                        T(K(0f, friend), K(1f, friend), K(1.6f, palmOut))
                     ),
-                    P(GuideShape.Target, 0.12f, friendHand, 0f, 1f),
                 },
                 new[] { S(1f, CueSound.WouldWork, R) }
             )

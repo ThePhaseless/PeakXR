@@ -73,7 +73,7 @@ public static class FriendJudge
         switch (mpId)
         {
             // mp-check.sh:493-502; the hand: Item.cs:1110-1118.
-            case "feed" or "feed-held-ahead" or "feed-bag-aside":
+            case "feed" or "feed-held-ahead" or "feed-bag-aside" or "look-feed":
                 return Feed(o, out note);
             // mp-check.sh:506-520.
             case "feed-fetch-front" or "feed-side" or "feed-refuse":

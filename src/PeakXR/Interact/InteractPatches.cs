@@ -38,9 +38,12 @@ internal static class InteractPatches
     }
 
     /// <summary>
-    /// Interaction.DoInteractableRaycasts (Interaction.cs:196): casts from MainCamera's transform. While a hand
-    /// points, the camera transform is moved to that hand's aim pose for the duration of the call and restored
-    /// in a finalizer. A hand grab replaces the result with the grabbed interactible, so the game's own DoInteraction
+    /// Interaction.DoInteractableRaycasts (Interaction.cs:196): casts from MainCamera's transform. While a closed grip
+    /// takes what its hand aims at (<see cref="PhysicalInteraction.PickHand"/>), the camera transform is moved to that
+    /// hand's aim pose for the duration of the call and restored in a finalizer. Before a press the hover is what a free
+    /// hand's grip would take (<see cref="PhysicalInteraction.GripPreview"/>, #429), else the head's pick. Except while
+    /// the head is on a friend with food in hand: the game feeds whoever it hovers (Interaction.cs:91,
+    /// Item.cs:1039-1050), so feeding goes by the look and a hand never makes a friend the hover then. A hand grab replaces the result with the grabbed interactible, so the game's own DoInteraction
     /// calls Interact on it (item pickup = Item.RequestPickup RPC to the master). Other callers
     /// (Action_CloneSelectedItem.cs:28) pass an override distance and are left alone. The ray from the hand is
     /// shortened by the hand's offset from the head, so nothing it picks lies farther from the head than vanilla's
@@ -82,6 +85,10 @@ internal static class InteractPatches
             public static bool HandAimed(State state) =>
                 state.Swap.Active && PhysicalInteraction.AimRunsGripInteract;
 
+            /// <summary>The pick is the head's own unless the camera was at a hand.</summary>
+            public static void NoteHeadPick(IInteractible picked, State state) =>
+                PhysicalInteraction.NoteHeadPick(state.Swap.Active ? null : picked);
+
             private static readonly HoldGrace PointedHold = new();
 
             /// <summary>
@@ -116,21 +123,31 @@ internal static class InteractPatches
             }
 
             /// <summary>Interact pressed with nothing picked: if the full-length hand ray would have found an
-            /// interactible beyond the shortened one, say "Too far" instead of failing silently.</summary>
+            /// interactible beyond the shortened one, say "Too far" instead of failing silently, once per press. The
+            /// pointing hand's ray, wherever the camera is: a hand that aims at nothing leaves it at the head. That can be
+            /// the other hand, not the one that pressed, so a refusal on either is this press's one cue.</summary>
             public static void ReportTooFar(Interaction interaction, Character c, State state)
             {
-                var mc = MainCamera.instance;
-                if (state.Distance <= 0f || !state.Swap.Active || mc == null)
-                    return;
-                var t = mc.transform; // still at the hand: the finalizer restores it
+                int hand = PhysicalInteraction.AimHand;
+                var rig = VRRig.Instance;
+                var t = hand >= 0 && rig != null ? rig.Aim(hand == 0) : null;
                 if (
-                    !HandAim.FirstHit(c, t.position, t.forward, state.Distance, out var hit)
-                    || hit.distance <= interaction.distance
+                    t == null
+                    || rig.Head == null
+                    || PhysicalInteraction.GripRefused(true)
+                    || PhysicalInteraction.GripRefused(false)
+                )
+                    return;
+                float full = state.Distance > 0f ? state.Distance : interaction.distance;
+                float reach = Mathf.Max(0f, full - Vector3.Distance(rig.Head.position, t.position));
+                if (
+                    !HandAim.FirstHit(c, t.position, t.forward, full, out var hit)
+                    || hit.distance <= reach
                 )
                     return;
                 var target = hit.collider.GetComponentInParent<IInteractible>();
                 if (target != null && target.IsInteractible(c))
-                    ParityFeedback.Denied(state.Left, hit.point, ParityFeedback.TooFar);
+                    ParityFeedback.Denied(hand == 0, hit.point, ParityFeedback.TooFar);
             }
         }
 
@@ -141,7 +158,7 @@ internal static class InteractPatches
         )
         {
             __state = default;
-            int hand = PhysicalInteraction.AimHand;
+            int hand = PhysicalInteraction.PickHand;
             var rig = VRRig.Instance;
             var mc = MainCamera.instance;
             if (
@@ -171,6 +188,7 @@ internal static class InteractPatches
             var c = Character.localCharacter;
             if (overrideDistance != -1f || c == null || !VRSession.Active)
                 return;
+            State.NoteHeadPick(interactableResult, __state);
             var target = PhysicalInteraction.GrabTarget;
             if (
                 target is UnityEngine.Object unityObject
@@ -181,6 +199,31 @@ internal static class InteractPatches
                 interactableResult = target;
                 return;
             }
+            var held = c.data.currentItem;
+            bool feeds = held != null && held.canUseOnFriend;
+            bool feedsByLook = feeds && PhysicalInteraction.HeadPick is CharacterInteractible;
+            // Nor while a closed grip has its pick and only waits to press (a fist in a gesture pose).
+            if (
+                !feedsByLook
+                && PhysicalInteraction.PickHand < 0
+                && !PhysicalInteraction.HeadGripRuns
+                && !c.input.interactIsPressed
+                && !c.input.interactWasPressed
+                && !c.input.interactWasReleased
+                && __instance.currentHeldInteractible == null
+                && HandHover(c, feeds) is { } hover
+            )
+            {
+                interactableResult = hover;
+                return;
+            }
+            // The closed fists take nothing from the head: its item did not glow for them.
+            if (
+                !feedsByLook
+                && PhysicalInteraction.GripInteractActive
+                && PhysicalInteraction.HeadPickBlocked
+            )
+                interactableResult = null;
             if (interactableResult == null && c.input.interactWasPressed)
                 State.ReportTooFar(__instance, c, __state);
             // A grip's fallback interact on the head ray takes no rope, vine or handle while hands take them by reach:
@@ -247,6 +290,26 @@ internal static class InteractPatches
                 && !PhysicalInteraction.InteractPicking(picked)
             )
                 interactableResult = null;
+        }
+
+        /// <summary>The target of the free hand the hover follows before a press, or null. A target at the hand must be
+        /// interactible now; an aimed one passed that this frame, from the hand's camera, which the head's would refuse
+        /// for a thorn or tick.</summary>
+        private static IInteractible HandHover(Character c, bool feeds)
+        {
+            int hand = GripIntent.HoverHand(
+                PhysicalInteraction.GripPreview(true) != null,
+                PhysicalInteraction.GripPreview(false) != null,
+                VRInput.LeftHanded
+            );
+            if (hand < 0)
+                return null;
+            var target = PhysicalInteraction.GripPreview(hand == 0);
+            return
+                !(feeds && target is CharacterInteractible)
+                && (PhysicalInteraction.TakesHover(hand == 0) || target.IsInteractible(c))
+                ? target
+                : null;
         }
 
         private static Exception Finalizer(

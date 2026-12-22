@@ -35,11 +35,12 @@ internal static class StanceJudges
         "vr.305-wind-step",
         "I10@vr.304-push-moves-view",
         "I10@vr.305-wind-through-glance",
-        // #169 M4: the debt is measured at the neck, so a glance or a pitch on it owes nothing; the belt and the crouch
-        // read the same neck.
+        // #169 M4: the debt is measured at the neck, so a glance or a pitch on it owes nothing; the crouch reads the same
+        // neck. The belt hangs from the tracked neck (#441) and still stays at the hips (#51).
         "I16@vr.302-glance-still",
         "I16@vr.273-look-down-step-back",
         "vr.303-belt",
+        "vr.303-belt-neck",
         "vr.40-crouch",
         "vr.40-pitched-bow",
         // #169 M5: the anchor has no yaw term and every placement is zero-debt behind black, so the view's artificial

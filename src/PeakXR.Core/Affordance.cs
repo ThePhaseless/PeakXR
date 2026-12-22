@@ -155,10 +155,6 @@ public enum DenyReason : byte
     /// #257).</summary>
     BackTaken,
 
-    /// <summary>A grip nothing took while an open hand pointed at a friend in trouble that the reach-out had not
-    /// armed: not held out far enough, not on them, or not open for the dwell (#451).</summary>
-    ReachToward,
-
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -222,7 +218,6 @@ public static class DenyText
             DenyReason.PocketFull => "Pocket taken",
             DenyReason.OutOfSight => "Can't see it",
             DenyReason.BackTaken => "Wearing a pack",
-            DenyReason.ReachToward => "Reach toward them",
             _ => "",
         };
 
@@ -253,7 +248,6 @@ public static class DenyText
             DenyReason.InTheWay => "Aim past it",
             DenyReason.PocketFull => "Pick an empty pocket",
             DenyReason.OutOfSight => "Step where you see it",
-            DenyReason.ReachToward => "Open hand at the ring",
             _ => "",
         };
 
@@ -281,24 +275,6 @@ public static class DenyText
             Label(DenyReason.NothingHeld),
             (pingLeft ? "Ping: left " : "Ping: right ") + pingGlyph
         );
-
-    /// <summary>The closed passport under the free hand (#432): only the holding hand's trigger opens it
-    /// (Action_Passport.cs:5), so the label names that button and its side. Allocates; call on a change.</summary>
-    public static string PassportClosed(bool triggerLeft, string glyph) =>
-        Lines("Passport is closed", (triggerLeft ? "Open: left " : "Open: right ") + glyph);
-
-    /// <summary>A fingertip that is not pointing pushed through a passport cell (#432): the pose that presses.</summary>
-    public static readonly string PointToPress = Lines("Point to press", "Grip closed, index out");
-
-    /// <summary>As <see cref="PointToPress"/>, for a hand that cannot make the pose (no trigger touch sensor, no finger
-    /// tracking): the laser presses there.</summary>
-    public static readonly string AimToPress = Lines("Aim to press", "Then pull the trigger");
-
-    /// <summary>A gripping or pointing hand stroked across the open passport (#432).</summary>
-    public static readonly string OpenHandToTurn = Lines(
-        "Open hand to turn",
-        "Swipe across the page"
-    );
 
     static string Lines(string label, string hint) =>
         hint.Length == 0 ? label : label + "\n<size=72%><color=#d8f4ee>" + hint + "</color></size>";

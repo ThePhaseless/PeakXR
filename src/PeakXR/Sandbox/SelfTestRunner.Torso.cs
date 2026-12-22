@@ -428,13 +428,13 @@ internal sealed partial class SelfTestRunner
             $"eye model f{RigDriver.EyeLearned:0.000} (over the mass centre f{RigDriver.EyeModel.X:0.000}) after {RigDriver.EyeSamples} samples ({(RigDriver.EyeSamples > 0 ? F($"the last {Time.unscaledTime - RigDriver.EyeSampleAt:0.0} s ago") : "none yet")}), gate now {RigDriver.EyeGate ?? "open"}; last still stand {Time.unscaledTime - RigDriver.EyeStillAt:0.0} s ago: {RigDriver.EyeStillGate ?? "sampled"} (bend {RigDriver.EyeBend:0.00} deg of {EyeCalibration.MaxBendDegrees:0.0}, hands {RigDriver.EyeReach:0.00} real m of {EyeCalibration.MaxHandReach:0.00})"
         );
 
-    /// <summary>vr.45c-slots-32 (#318): what moves the chest's slots off the belt's, the stance the lean bends for and
-    /// the room <c>BodyLean.TwistWithin</c> leaves the twist's lean within the tilt cap.</summary>
+    /// <summary>vr.45c-slots-32 (#318): what moves the drawn chest off the hips, the stance the lean bends for and the
+    /// room <c>BodyLean.TwistWithin</c> leaves the twist's lean within the tilt cap.</summary>
     static string SlotsLeanNote(AvatarPoseDriver d) =>
         d == null
             ? "no pose driver"
             : F(
-                $"stance debt {RigDriver.HeadOffBodyDebt:0.000} m, lean offset {LevelOf(RigDriver.LeanOffset):0.000} m, twist lean {d.TwistLean:0.000} m kept {d.TwistKeptLength:0.000} m (stance {d.TwistStance:0.000} m within the cap {d.TwistReach:0.000} m), lean {d.LeanDegrees:0.0} deg at {d.LeanAmount:0.00} gate {d.LeanGate ?? "open"}, swing left {LevelOf(d.TwistSwingLeft):0.000} m, chest slots {LevelOf(RigDriver.ChestFromView - RigDriver.BodyFromView):0.000} m off the belt's; {EyeModelNote()}"
+                $"stance debt {RigDriver.HeadOffBodyDebt:0.000} m, lean offset {LevelOf(RigDriver.LeanOffset):0.000} m, twist lean {d.TwistLean:0.000} m kept {d.TwistKeptLength:0.000} m (stance {d.TwistStance:0.000} m within the cap {d.TwistReach:0.000} m), lean {d.LeanDegrees:0.0} deg at {d.LeanAmount:0.00} gate {d.LeanGate ?? "open"}, swing left {LevelOf(d.TwistSwingLeft):0.000} m, the drawn chest's neck {LevelOf(RigDriver.ChestFromView - RigDriver.BodyFromView):0.000} m off the hips'; {EyeModelNote()}"
             );
 
     static string HandName(bool left) => left ? "left hand" : "right hand";
@@ -655,7 +655,7 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>The chest's slots with the lean closed (records, #183): <c>Avatar.BodyLean</c> off for this case, head and hands a degree under the twist limit and held 1 s. Nothing bends the chest back, so the whole
+    /// <summary>The drawn chest with the lean closed (records, #183): <c>Avatar.BodyLean</c> off for this case, head and hands a degree under the twist limit and held 1 s. Nothing bends the chest back, so the whole
     /// swing stays: the note prints how far <c>RigDriver.ChestFromView</c> stands off <c>BodyFromView</c> along the
     /// chest's right, beside how far the drawn shoulders' middle moved beside the view from its reading at rest.</summary>
     IEnumerator TcLeanOffChest(List<string> notes)
@@ -683,7 +683,7 @@ internal sealed partial class SelfTestRunner
             var chestRight = Quaternion.Euler(0f, RigDriver.BodyHeading(c, 0f), 0f) * Vector3.right;
             notes.Add(
                 F(
-                    $"vr.45c lean off, {(left ? "left" : "right")} twist {AvatarPatches.BodyFacing.Twist:0.0} deg: the chest's slots {Vector3.Dot(RigDriver.ChestFromView - RigDriver.BodyFromView, chestRight):0.000} m to the chest's right of the belt's neck ({LevelOf(RigDriver.ChestFromView - RigDriver.BodyFromView):0.000} m level), the drawn shoulders' middle moved {ShouldersBeside(c, rig) - rest:0.000} m beside the view from rest"
+                    $"vr.45c lean off, {(left ? "left" : "right")} twist {AvatarPatches.BodyFacing.Twist:0.0} deg: the drawn chest's neck {Vector3.Dot(RigDriver.ChestFromView - RigDriver.BodyFromView, chestRight):0.000} m to the chest's right of the hips' ({LevelOf(RigDriver.ChestFromView - RigDriver.BodyFromView):0.000} m level), the drawn shoulders' middle moved {ShouldersBeside(c, rig) - rest:0.000} m beside the view from rest"
                 )
             );
             yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
@@ -966,7 +966,7 @@ internal sealed partial class SelfTestRunner
         yield return TcSettle();
     }
 
-    /// <summary>World metres (level) the chest's slots may swing with the drawn chest in <c>vr.45c-slots-32</c>: what the
+    /// <summary>World metres (level) the drawn chest may swing in <c>vr.45c-slots-32</c>: what the
     /// lean leaves of the twist under its 12 degree cap. A body under the head leaves 0.034 m at world scale 0.97 and
     /// 0.039 m at 1.10 (the player's neck sits nearer the eyes in the world there, so the chest's lever is longer);
     /// every centimetre the body stands off the head takes about another from the cap (#318: 0.048-0.058 m).</summary>
@@ -979,19 +979,13 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far the drawn chest's neck stands off the hips' one now (world, level).</summary>
     static Vector3 ChestOffHips() => RigDriver.ChestFromView - RigDriver.BodyFromView;
 
-    /// <summary>Whether slot <paramref name="i"/> rides the drawn chest, as <c>BodyInventory</c> places it; the belt and
-    /// the shoulder anchors do not.</summary>
-    static bool OnChest(BodyInventory inv, int i) =>
-        InventoryConfig.Instance.Layout == BodySlotLayout.Chest
-        && inv.Slot(i).GameSlot < BodySlotLayout.MaxHotbar;
-
     /// <summary><c>vr.45c-slots-32</c> (the unlocked slot hold): the other hand hanging, the head pitches to 32 degrees
     /// (0.4 s) with its yaw kept: under the lock's entry, and past <c>BodyYaw.LookDownPitch</c>. Then this hand sweeps
     /// out to its side at 80 degrees (0.5 s) and holds 1 s. The chest turns at least 15 degrees with it, unlocked,
     /// while the slots hold on master's rule: their yaw changes at most 1 degree, and each anchor stays within 0.02 m
-    /// level (real) of where the body carries it from the end of the pitch: the belt's and the shoulder anchors where they
-    /// were, the chest layout's with the drawn chest (<c>RigDriver.ChestFromView</c>), which swings at most
-    /// <see cref="ChestSwingMost"/>. The body offset's change is printed beside it. No hand is in a slot at the end of
+    /// level (real) of where it was at the end of the pitch, in both layouts: they hang from the tracked neck (#441). The
+    /// drawn chest (<c>RigDriver.ChestFromView</c>) swings at most <see cref="ChestSwingMost"/>, which judges the lean
+    /// (#318). The body offset's change is printed beside it. No hand is in a slot at the end of
     /// the pitch or through the sweep and hold, so nothing freezes the chest. The head nods on the product's own neck
     /// (<c>HeadNeck.Offset</c>): the script's sits 0.05 m higher, so its 32 degrees carried the head 0.028 m off the body,
     /// which spent the lean's cap and read as chest swing (#318). Each hand in turn; SKIP without body slots.</summary>
@@ -1027,9 +1021,7 @@ internal sealed partial class SelfTestRunner
             TcLog(at);
             float toward = tcWatch.Toward(left);
             float yawMoved = Mathf.Abs(Mathf.DeltaAngle(yaw0, inv.SlotYaw));
-            // The body's swing is world metres, the anchors are real ones (tracking space).
             var chestSwing = ChestOffHips() - chest0;
-            var chestMove = VRRig.Instance.Origin.InverseTransformVector(chestSwing);
             float viewMoved = LevelOf(RigDriver.BodyFromView - view0);
             var slotMoves = new string[Mathf.Min(slots0.Length, inv.Count)];
             float slotOff = 0f;
@@ -1037,7 +1029,7 @@ internal sealed partial class SelfTestRunner
             {
                 var move = inv.Anchor(i) - slots0[i];
                 slotMoves[i] = F($"{LevelOf(move):0.000}");
-                slotOff = Mathf.Max(slotOff, LevelOf(OnChest(inv, i) ? move - chestMove : move));
+                slotOff = Mathf.Max(slotOff, LevelOf(move));
             }
             Plugin.Log.LogInfo(
                 F(
@@ -1055,7 +1047,7 @@ internal sealed partial class SelfTestRunner
                     && slotOff <= 0.02f
                     && LevelOf(chestSwing) <= ChestSwingMost,
                 F(
-                    $"{at}: the chest turned {toward:0.0} deg toward it, the slots' yaw {yawMoved:0.00} deg, the worst anchor {slotOff:0.000} m level off where the body carries it, the chest's swing {LevelOf(chestSwing):0.000} m (world) (the body offset {viewMoved:0.000} m); {(clear ? "no hand in a slot" : "a hand in a slot")} at the end of the pitch ({lockedPitch} locked steps there), through the sweep and hold {tcWatch.Lock()}; {LookDownReadout()}"
+                    $"{at}: the chest turned {toward:0.0} deg toward it, the slots' yaw {yawMoved:0.00} deg, the worst anchor {slotOff:0.000} m level off where it was, the chest's swing {LevelOf(chestSwing):0.000} m (world) (the body offset {viewMoved:0.000} m); {(clear ? "no hand in a slot" : "a hand in a slot")} at the end of the pitch ({lockedPitch} locked steps there), through the sweep and hold {tcWatch.Lock()}; {LookDownReadout()}"
                 ),
                 F(
                     $"15 deg, 1 deg, 0.02 m, a chest swing of {ChestSwingMost:0.000} m, never locked, no hand in a slot"
@@ -1192,8 +1184,11 @@ internal sealed partial class SelfTestRunner
             TcLog(at);
             float held = tcWatch.TMost;
             string span = tcWatch.Lock();
+            // The sweep passes close to the side slot of the belt; brushing it for a few steps holds nothing still.
             bool clean =
-                tcWatch.LockedSteps == tcWatch.Steps && tcWatch.Pushing == 0 && tcWatch.InSlot == 0;
+                tcWatch.LockedSteps == tcWatch.Steps
+                && tcWatch.Pushing == 0
+                && tcWatch.InSlot * 10 <= tcWatch.Steps;
             tcWatch.Begin();
             yield return TcHeadTo(0f, 20f, 0.3f);
             yield return WaitFor(() => tcWatch.Toward(left) >= 15f, 1.5f);

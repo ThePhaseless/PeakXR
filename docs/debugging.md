@@ -6,7 +6,7 @@ PeakXR always keeps a short history of what just happened: its last 500 log line
 
 - In play, on any controller: click both sticks in and keep holding them. At 1 s you recenter; then the off hand feels a second hold fill, and 1.5 s later the report is saved. Letting go before that saves nothing.
 - In play, where Menu reaches the game (not Quest or Rift under SteamVR, whose Menu goes to the SteamVR dashboard): hold Menu on one controller and click the other controller's stick, then keep both held for 1.5 s. The Menu hand feels the hold fill up. This one does not recenter first.
-- In a menu: open the VR tab in the game's settings, open Guide and help, then Troubleshooting, and press "Save bug report".
+- In a menu: open the VR tab in the game's settings, open Help, then Problems, and press "Save bug report".
 
 You hear the notice bell and feel a tick, a ring appears at your hand and "Bug report saved" shows next to it. While one report is still being written, a second try gets the wait cue.
 
@@ -14,7 +14,7 @@ The Menu gesture never pauses, recenters, sprints or crouches. Click the stick w
 
 ## Drop a marker
 
-Let go of the same gesture before 1.5 s, or press "Drop a marker" in the VR tab (Guide and help, Troubleshooting). It notes the moment in the log and the report ("Marker 1", "Marker 2" and so on), so you can carry on playing and save the report later. Write down roughly what you saw at each marker number.
+Let go of the same gesture before 1.5 s, or press "Drop a marker" in the VR tab (Help, Problems). It notes the moment in the log and the report ("Marker 1", "Marker 2" and so on), so you can carry on playing and save the report later. Write down roughly what you saw at each marker number.
 
 ## Debug mode
 
@@ -30,7 +30,7 @@ The frame-time line (`[render.fixes] frames:`, with frame-time percentiles, GPU 
 
 `Debug.PingProbe` (off, read at launch) logs one `[debug.ping]` line a few frames after each ping this client receives: who pinged, how far apart the heads are, whether terrain blocks the line, whether the game's distance check keeps the marker, whether a marker exists and whether it is drawn (renderer on, layer in the camera's mask, scale, `renderer.isVisible`, in the view, clear line from the camera). It only reads. Turn it on when a friend's ping does not show. The self-test and the two-client test turn it on themselves.
 
-Debug mode costs a little frame time, so turn it on, reproduce the bug, save a report and turn it off again. You can switch it in the VR tab (Guide and help, Troubleshooting) or in `BepInEx/config/com.thephaseless.peakxr.cfg` under `[Debug]`.
+Debug mode costs a little frame time, so turn it on, reproduce the bug, save a report and turn it off again. You can switch it in the VR tab (Help, Problems) or in `BepInEx/config/com.thephaseless.peakxr.cfg` under `[Debug]`.
 
 ## Where the files go
 

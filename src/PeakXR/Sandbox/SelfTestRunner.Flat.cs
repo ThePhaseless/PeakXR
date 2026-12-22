@@ -222,7 +222,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>02-settings-vr while no VR tab is due (<see cref="UISettingsFeature.ShowsTab"/> false): the game's
-    /// settings page has none. <c>m_tabs</c> is resolved here, since a skipped ui.settings never resolved it.</summary>
+    /// settings page has none, and nothing else of PeakXR's page. <c>m_tabs</c> is resolved here, since a skipped
+    /// ui.settings never resolved it.</summary>
     IEnumerator SettingsNoVRTab()
     {
         yield return OpenSettingsPage();
@@ -247,6 +248,12 @@ internal sealed partial class SelfTestRunner
         // An empty tab row proves nothing about the VR tab.
         if (count == 0)
             Fail("the settings page has no tab buttons");
+        // Nor anything else of the headset's page: the game's rows, tabs and BACK stay where the game has them.
+        if (openedSettings.TryGetComponent<SettingsWindow>(out _))
+            Fail("the settings page has a SettingsWindow");
+        foreach (var part in openedSettings.GetComponentsInChildren<Transform>(true))
+            if (part.name.StartsWith("PeakXR_", StringComparison.Ordinal))
+                Fail($"{part.name} is on the settings page");
         var menu = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
         yield return menu != null
             ? ShotAt("02-settings-vr", CentreOf(menu.transform))

@@ -1,3 +1,4 @@
+using System;
 using BepInEx.Configuration;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -23,6 +24,10 @@ public sealed class SpatialFeature : Feature
     protected internal override void Install()
     {
         Settings = SpatialSettings.Bind(Plugin.Settings);
+        GripGlow.GameLit = GameMember.Delegate<Func<GUIManager, IInteractible>>(
+            typeof(GUIManager),
+            "get_currentInteractable"
+        );
         SpatialRuntime.Create();
     }
 }

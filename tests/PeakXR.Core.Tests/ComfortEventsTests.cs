@@ -12,7 +12,7 @@ public class ComfortPolicyTests
         }
         Assert.Equal(ComfortTreatment.FadeHoldFade, ComfortPolicy.Default(ComfortEvent.Teleport));
         Assert.Equal(ComfortTreatment.HapticPulse, ComfortPolicy.Default(ComfortEvent.Shake));
-        Assert.Equal(ComfortTreatment.ThirdPerson, ComfortPolicy.Default(ComfortEvent.Launch));
+        Assert.Equal(ComfortTreatment.VignettePulse, ComfortPolicy.Default(ComfortEvent.Launch));
         Assert.Equal(ComfortTreatment.VignettePulse, ComfortPolicy.Default(ComfortEvent.Knockback));
         Assert.Equal(ComfortTreatment.VignettePulse, ComfortPolicy.Default(ComfortEvent.WindPush));
         Assert.Equal(ComfortTreatment.VignettePulse, ComfortPolicy.Default(ComfortEvent.Ragdoll));

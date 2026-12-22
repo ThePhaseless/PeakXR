@@ -10,6 +10,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.InputSystem.XR;
+using Zorro.ControllerSupport;
 
 namespace PeakXR.XRInput;
 
@@ -44,6 +45,27 @@ internal static class GameInputIsolation
         InputSystem.onEvent += DropControllerState;
         foreach (var device in InputSystem.devices)
             Disable(device);
+        LeaveXRScheme();
+    }
+
+    /// <summary>While VR was off the controllers could move the game to its "XR" scheme, which it reads as Unknown: no key
+    /// names and every rebind row marked as a conflict (ZC/InputHandler.cs:142-153). Disabling them does not bring it
+    /// back (#468).</summary>
+    private static void LeaveXRScheme()
+    {
+        // Found, not asked for: the singleton's getter would create it before the game does.
+        var handler = Object.FindAnyObjectByType<InputHandler>();
+        var input = handler != null ? handler.PlayerInput : null;
+        if (
+            input == null
+            || !input.user.valid
+            || input.currentControlScheme is "Keyboard&Mouse" or "Gamepad"
+            || Keyboard.current == null
+            || Mouse.current == null
+        )
+            return;
+        input.SwitchCurrentControlScheme("Keyboard&Mouse", Keyboard.current, Mouse.current);
+        Plugin.Log.LogInfo("[xr.input] the game is back on its keyboard and mouse scheme");
     }
 
     private static void Stop()

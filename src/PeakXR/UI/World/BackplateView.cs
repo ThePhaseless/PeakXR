@@ -166,7 +166,7 @@ internal static class BackplateView
             Mathf.Max(size.X, size.Y) * mpp,
             Mathf.Max(distance, 1e-3f)
         );
-        // A menu PlaceMenu sizes is held to UI.MenuWidth (67 deg by default, about 69 with the margin), so it is
+        // A menu PlaceMenu sizes is held to UI.MenuWidth (63 deg by default, about 64 with the margin), so it is
         // never scattered: judged from the live head, a menu pulled to a wall flickered across the 70 deg line.
         bool scattered =
             t.Kind != CanvasKind.Menu

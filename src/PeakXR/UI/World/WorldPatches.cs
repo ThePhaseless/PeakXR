@@ -170,6 +170,18 @@ internal static class PlayerNamePatch
     }
 }
 
+/// <summary>A landing squashes the default reticle to a 40x10 px bar for 0.33 s. At the hand, where the reticle is
+/// enlarged, that read as a bar over 7 degrees wide (#431), so it is left out there; the flat game and the other
+/// reticle modes keep it. A/GUIManager.cs:773 <c>public void ReticleLand()</c>.</summary>
+[HarmonyPatch]
+internal static class ReticleLandPatch
+{
+    private static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(GUIManager), nameof(GUIManager.ReticleLand));
+
+    private static bool Prefix() => !HandReticle.Takes;
+}
+
 /// <summary>In VR no keyboard key glyph shows: the game keeps its KeyboardMouse scheme under VR
 /// (ZC/InputHandler.cs:36, default InputScheme.cs:5), so every <c>InputIcon</c> draws a keycap sprite, and only the HUD
 /// parts ui.spatial moves hid theirs (SpatialBox). The dying bar's give-up "E", the hotbar's 1-4 and the guidebook's
@@ -184,6 +196,25 @@ internal static class InputGlyphPatch
     private static MethodInfo iconChange;
     private static MethodInfo inlineText;
 
+    /// <summary>The give-up text and its own layout, put back for the monitor: its box is one keycap wide, so the
+    /// chord's words broke after every letter or two and ran down over the stamina bar's icons.</summary>
+    private static TMPro.TMP_Text giveUpText;
+    private static TMPro.TextWrappingModes keyWrapping;
+    private static TMPro.TextAlignmentOptions keyAlignment;
+    private static Vector2 keySize;
+    private static Vector2 keyPlace;
+    private static Color keyColor;
+    private static TMPro.TMP_FontAsset keyFont;
+    private static Material keyMaterial;
+    private static float keyFontSize;
+    private static bool keyAutoSize;
+
+    /// <summary>The chord's letters (HUD px): over <c>ReadableText.MinDegrees</c> on the wrist.</summary>
+    private const float ChordSize = 28f;
+
+    /// <summary>Space (HUD px) between the game's "give up" and the chord: a keycap brings its own, letters do not.</summary>
+    private const float ChordGap = 14f;
+
     private static System.Collections.Generic.IEnumerable<MethodBase> TargetMethods()
     {
         yield return iconChange = GameMember.Method(typeof(InputIcon), "OnDeviceChange");
@@ -192,8 +223,14 @@ internal static class InputGlyphPatch
 
     private static void Postfix(MonoBehaviour __instance)
     {
-        if (!UIWorldRuntime.Ready || !__instance.TryGetComponent(out TMPro.TMP_Text text))
+        if (!__instance.TryGetComponent(out TMPro.TMP_Text text))
             return;
+        if (!UIWorldRuntime.Ready)
+        {
+            if (giveUpText != null && text == giveUpText)
+                RestoreKey();
+            return;
+        }
         if (__instance is InputIcon)
         {
             // The dying bar's give-up key (holding interact, Character.cs:1219) names the VR chord instead (#437);
@@ -204,9 +241,12 @@ internal static class InputGlyphPatch
                 && gui.dyingBarObject != null
                 && __instance.transform.IsChildOf(gui.dyingBarObject.transform);
             if (giveUp)
-                text.text = SocialConfig.Instance.GiveUpGuard
-                    ? GiveUpHold.Prompt
-                    : ControllerLabels.Glyph(VRControl.Grip);
+                WriteChord(
+                    text,
+                    SocialConfig.Instance.GiveUpGuard
+                        ? GiveUpHold.Prompt
+                        : ControllerLabels.Glyph(VRControl.Grip)
+                );
             text.enabled = giveUp;
             return;
         }
@@ -223,6 +263,61 @@ internal static class InputGlyphPatch
         }
         if (cut)
             text.text = s;
+    }
+
+    /// <summary>The chord in the keycap's place, in a box as wide as its words, so the plate behind the bar covers it.</summary>
+    private static void WriteChord(TMPro.TMP_Text text, string chord)
+    {
+        var box = text.rectTransform;
+        if (text != giveUpText)
+        {
+            giveUpText = text;
+            keyWrapping = text.textWrappingMode;
+            keyAlignment = text.alignment;
+            keySize = box.sizeDelta;
+            keyPlace = box.anchoredPosition;
+            keyColor = text.color;
+            keyFont = text.font;
+            keyMaterial = text.fontSharedMaterial;
+            keyFontSize = text.fontSize;
+            keyAutoSize = text.enableAutoSizing;
+        }
+        // The keycap's font only carries glyphs of keys; the words take the one of the "give up" beside them.
+        foreach (var label in box.parent.GetComponentsInChildren<TMPro.TMP_Text>(true))
+        {
+            if (label == text)
+                continue;
+            text.font = label.font;
+            text.fontSharedMaterial = label.fontSharedMaterial;
+            break;
+        }
+        text.enableAutoSizing = false;
+        text.fontSize = ChordSize;
+        text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
+        text.alignment = TMPro.TextAlignmentOptions.MidlineLeft;
+        text.color = Color.white;
+        text.text = chord;
+        var size = text.GetPreferredValues(chord);
+        var grown = size - keySize;
+        box.sizeDelta = size;
+        box.anchoredPosition =
+            keyPlace
+            + new Vector2(grown.x * box.pivot.x + ChordGap, grown.y * (box.pivot.y - 0.5f));
+    }
+
+    private static void RestoreKey()
+    {
+        var box = giveUpText.rectTransform;
+        giveUpText.textWrappingMode = keyWrapping;
+        giveUpText.alignment = keyAlignment;
+        giveUpText.color = keyColor;
+        giveUpText.font = keyFont;
+        giveUpText.fontSharedMaterial = keyMaterial;
+        giveUpText.enableAutoSizing = keyAutoSize;
+        giveUpText.fontSize = keyFontSize;
+        box.sizeDelta = keySize;
+        box.anchoredPosition = keyPlace;
+        giveUpText = null;
     }
 
     /// <summary>Runs every active glyph's own update again when the VR UI starts or stops: hidden for the headset,

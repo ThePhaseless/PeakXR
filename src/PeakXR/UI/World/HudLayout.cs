@@ -84,7 +84,8 @@ internal sealed class HudLayout
 /// <summary>
 /// Moves parts of the converted HUD out of the body panel: the reticle to the aiming hand's target (or a head-locked
 /// spot), in wrist mode the stamina bar (with its numb mushroom group) and hotbar to the wrist, and with
-/// <c>UI.HUD.StaminaView</c> the stamina bar to a small meter high in the view (or a copy of it there, <see cref="HudMirror"/>). The parts sit in
+/// <c>UI.HUD.StaminaView</c> the stamina bar to a small meter high in the view (or a copy of it there, <see cref="HudMirror"/>). The dying
+/// bar goes where the stamina bar goes and sits right above it (<see cref="PlaceDyingBar"/>). The parts sit in
 /// <see cref="HudBox"/> containers under the HUD canvas, so the game keeps driving them; only the containers are
 /// posed each frame. Everything moved is put back when the mode changes or VR stops.
 /// </summary>
@@ -98,6 +99,10 @@ internal sealed class HudSplit
     private const float TopWidth = 0.2f;
     private const float TopRaise = 22f;
     private const float TopMaxPitch = 50f;
+
+    /// <summary>The dying bar's scale over the top meter, which is smaller than the wrist display: its give-up prompt
+    /// still reads at <see cref="ReadableText.MinMenuDegrees"/>.</summary>
+    private const float TopDyingScale = 1.5f;
 
     /// <summary>Seconds between the top meter's wall tests (like the body HUD's).</summary>
     private const float TopWallInterval = 0.1f;
@@ -125,6 +130,14 @@ internal sealed class HudSplit
     private readonly HudPlate topPanel = new(polled: true);
     private readonly HudMirror mirror = new();
     private readonly List<Transform> barGroups = new();
+
+    /// <summary>The dying bar's HUD group while the HUD is split, and its flat place and scale, put back by
+    /// <see cref="Restore"/>. <see cref="dyingMoved"/>: placed anew this frame, which <see cref="HudPlate.Fit"/>
+    /// cannot see (no graphic under it changed), so the plates are measured again.</summary>
+    private RectTransform dying;
+    private Vector3 dyingRest,
+        dyingRestScale;
+    private bool dyingMoved;
 
     /// <summary>The top meter follows the head lazily in yaw and pitch with a small dead zone: a soft head lock that
     /// never swims with small motions.</summary>
@@ -213,6 +226,7 @@ internal sealed class HudSplit
             wristBox.Forget();
             topBox.Forget();
             mirror.Clear();
+            dying = null;
             applied = false;
             gui = current;
             // Feature states settle at startup; read here, not per frame (FeatureManager.Get walks a list).
@@ -269,6 +283,12 @@ internal sealed class HudSplit
         if (topBox.Rect != null)
             OnTop.Set(topBox.Rect, false);
         topBox.Restore();
+        if (dying != null)
+        {
+            dying.anchoredPosition3D = dyingRest;
+            dying.localScale = dyingRestScale;
+        }
+        dying = null;
         if (gui != null && gui.heroBG != null)
             gui.heroBG.enabled = true;
         applied = false;
@@ -319,6 +339,18 @@ internal sealed class HudSplit
         if (barBox != null)
             foreach (var group in barGroups)
                 barBox.Move(group);
+        // The dying bar (A/GUIManager.cs:606) goes where the stamina bar is; while that rides on a friend's nameplate
+        // it stays on the wrist.
+        dying =
+            gui.dyingBarObject != null
+                ? GroupOf(gui.dyingBarObject.transform, hudRoot) as RectTransform
+                : null;
+        if (dying != null)
+        {
+            dyingRest = dying.anchoredPosition3D;
+            dyingRestScale = dying.localScale;
+            (barBox ?? (wrist ? wristBox : null))?.Move(dying);
+        }
 
         if (wrist)
         {
@@ -332,8 +364,6 @@ internal sealed class HudSplit
                 );
                 MoveGroup(gui.backpack != null ? gui.backpack.transform : null);
             }
-            // The dying bar (A/GUIManager.cs:578) belongs with the wrist bar, not on the body panel.
-            MoveGroup(gui.dyingBarObject != null ? gui.dyingBarObject.transform : null);
             wristPanel.Measure(box, Frame(), FrameRestWidth());
             // Hand UI: the forearm and hand it rides on never cover it.
             OnTop.Sort(box);
@@ -345,8 +375,12 @@ internal sealed class HudSplit
             var box = topBox.Rect;
             // Both: the bar stays where it was put above and a copy reads at the top.
             if (view == StaminaView.Both)
+            {
                 foreach (var group in barGroups)
                     mirror.Add(group, box);
+                if (dying != null)
+                    mirror.Add(dying, box);
+            }
             topPanel.Measure(box, TopFrame(), FrameRestWidth());
             // Over the view like the hand UI: rock at the brim never cuts it.
             OnTop.Sort(box);
@@ -466,6 +500,48 @@ internal sealed class HudSplit
         return r.rect.width >= hud.width * 0.9f && r.rect.height >= hud.height * 0.9f;
     }
 
+    /// <summary>
+    /// Puts the dying bar right above the stamina bar and its icons, measured from the bar's own frame, so it holds in
+    /// every <see cref="StaminaView"/> and <see cref="HudMode"/>: on the flat screen the two sit at opposite ends, and
+    /// on the wrist that left them 0.2 m apart on one large dark plate (#437). Called every frame before the plates are
+    /// fitted.
+    /// </summary>
+    public void PlaceDyingBar()
+    {
+        dyingMoved = false;
+        // On a friend's nameplate the bar is theirs, not the one your dying bar belongs to.
+        if (!applied || appliedPlate || dying == null || !dying.gameObject.activeInHierarchy)
+            return;
+        var frame = Frame();
+        var me = Character.localCharacter;
+        if (frame == null || !frame.gameObject.activeInHierarchy || me == null)
+            return;
+        var r = frame.rect;
+        Vector2 topLeft = dying.parent.InverseTransformPoint(
+            frame.TransformPoint(new Vector3(r.xMin, r.yMax))
+        );
+        bool numb =
+            gui.mushroomsCanvasGroup != null
+            && gui.mushroomsCanvasGroup.gameObject.activeInHierarchy;
+        float scale = appliedView == StaminaView.TopOfView ? TopDyingScale : 1f;
+        var centre = WristHud.DyingBarCentre(
+            topLeft.N(),
+            numb ? WristHud.MushroomsAbove : WristHud.IconsAbove,
+            scale,
+            me.data.dead
+        );
+        var spot = new Vector2(centre.X, centre.Y);
+        // Within a pixel it is the same spot: far from the world's origin the frame's corner is rounded by a part of one.
+        if (
+            ((Vector2)dying.localPosition - spot).sqrMagnitude < 1f
+            && Mathf.Approximately(dying.localScale.x, scale)
+        )
+            return;
+        dying.localPosition = spot;
+        dying.localScale = new Vector3(scale, scale, scale);
+        dyingMoved = true;
+    }
+
     /// <summary>Poses the wrist container. Called once per frame after the canvases are placed.</summary>
     public void PoseWrist(VRRig rig, UIWorldSettings cfg)
     {
@@ -476,7 +552,7 @@ internal sealed class HudSplit
         if (hand == null)
             return;
         var box = wristBox.Rect;
-        if (wristPanel.Stale(box))
+        if (dyingMoved || wristPanel.Stale(box))
         {
             wristPanel.Measure(box, Frame(), FrameRestWidth());
             // A part the game showed for the first time may carry a graphic not yet drawn on top.
@@ -491,7 +567,7 @@ internal sealed class HudSplit
         // Like a watch face: on the back of the wrist, the side that faces the eye when the wrist is raised to read
         // it, the bar across the wrist and text up toward the fingers (WristHud.Rest, mirrored per hand). Raised off
         // the arm and drawn on top, so the forearm never cuts it. It turns toward the eye (WristHud.Facing: halfway
-        // at rest, fully when looked at or on an alert) and keeps its angular size.
+        // at rest, fully when looked at, on an alert or while passed out) and keeps its angular size.
         bool left = cfg.WristLeft;
         var anchor = WristHud.Anchor(hand.position.N(), hand.rotation.N(), left).U();
         var rotation = WristHud.Rest(hand.rotation.N(), left).U();
@@ -504,9 +580,11 @@ internal sealed class HudSplit
         if (distance > 0.01f)
         {
             float gaze = Vector3.Angle(head.forward, -toEye);
+            var me = Character.localCharacter;
+            bool passedOut = me != null && me.data.fullyPassedOut;
             WristFacing = Mathf.MoveTowards(
                 WristFacing,
-                WristHud.Facing(gaze, WristPulse),
+                WristHud.Facing(gaze, passedOut ? 1f : WristPulse),
                 Time.unscaledDeltaTime * 4f
             );
             var face = Quaternion.LookRotation(-toEye, head.up);
@@ -537,7 +615,7 @@ internal sealed class HudSplit
         if (refit)
         {
             mirror.Sync();
-            if (topPanel.Stale(box))
+            if (dyingMoved || topPanel.Stale(box))
             {
                 topPanel.Measure(box, TopFrame(), FrameRestWidth());
                 OnTop.Set(box, true);
@@ -615,9 +693,10 @@ internal sealed class HudSplit
         }
     }
 
-    /// <summary>Poses the head-locked or hand reticle. Called late and again right before rendering. The hand one
-    /// keeps the head one's angular size at any distance and faces the eye; the game still picks and tints its
-    /// variant (GUIManager.UpdateReticle, GUIManager.cs:667-745).</summary>
+    /// <summary>Poses the head-locked or hand reticle. Called late and again right before rendering. The hand one shows
+    /// only over what a hand can act on (<see cref="HandReticle.TryPoint"/>), keeps the head one's angular size at any
+    /// distance and faces the eye; the game still picks and tints its variant (GUIManager.UpdateReticle,
+    /// GUIManager.cs:667-745).</summary>
     public void PoseReticle(Transform head, HudLayout hud, UIWorldSettings cfg)
     {
         if (!applied || reticleBox.Rect == null)

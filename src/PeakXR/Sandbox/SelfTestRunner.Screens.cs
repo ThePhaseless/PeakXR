@@ -29,6 +29,8 @@ internal sealed partial class SelfTestRunner
     IEnumerator AirportScreenSteps()
     {
         // Where the controllers stand as vr.70 begins, before its scripted hands take them (PassportShot's first pose).
+        // The step before may have let go of its hands this very frame.
+        yield return Wait(0.2f);
         passportStartLeft = VRInput.Left;
         passportStartRight = VRInput.Right;
         yield return ScreenHandStep("vr.70-passport", 35f, PassportShot());

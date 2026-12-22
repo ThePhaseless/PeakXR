@@ -55,6 +55,12 @@ internal sealed partial class SelfTestRunner
             Budget(15f),
             GiveUpGripsNoTriggersStep()
         );
+        // vr.105c leaves the body down too.
+        yield return SocialStep(
+            "vr.105d-dying-bar-by-stamina",
+            Budget(30f),
+            DyingBarByStaminaStep()
+        );
         yield return HandStep("vr.106-social-clean", Budget(10f), SocialCleanStep());
     }
 
@@ -791,12 +797,15 @@ internal sealed partial class SelfTestRunner
                 ? "view clear"
                 : $"fade still {VRFade.Target:0.00} by {VRFade.Holder}";
         yield return Shot("vr-105c-passed-out");
-        if (GiveUpPromptFault(out string promptNote, out var promptAt) is { } fault)
+        if (GiveUpPromptFault(out string promptNote, out var prompt) is { } fault)
         {
             Fail(fault);
             yield break;
         }
-        yield return ShotAt("vr-105c-give-up-prompt", promptAt);
+        yield return ShotAt(
+            "vr-105c-give-up-prompt",
+            prompt.transform.TransformPoint(prompt.textBounds.center)
+        );
         // Open long enough for GiveUpHold to count the grips as opened since the pass-out.
         yield return Wait(0.2f);
         float mark = CueMark();
@@ -849,17 +858,16 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.105c's prompt check: some InputIcon under the dying bar draws <see cref="GiveUpHold.Prompt"/>, and
     /// its letters overlap no other drawn text under the icon's parent (compared in the prompt's own plane, as they
     /// share a canvas). Null when it holds; <paramref name="note"/> names the icon, its font size and width.</summary>
-    static string GiveUpPromptFault(out string note, out Vector3 centre)
+    static string GiveUpPromptFault(out string note, out TMP_Text prompt)
     {
         note = null;
-        centre = default;
+        prompt = null;
         var gui = GUIManager.instance;
         if (gui == null || gui.dyingBarObject == null)
             return "no GUIManager dying bar";
         var icons = gui.dyingBarObject.GetComponentsInChildren<InputIcon>(true);
         if (icons.Length == 0)
             return "no InputIcon under the dying bar";
-        TMP_Text prompt = null;
         var seen = new List<string>();
         foreach (var icon in icons)
         {
@@ -875,7 +883,6 @@ internal sealed partial class SelfTestRunner
             return "the give-up prompt does not name the VR chord: " + string.Join("; ", seen);
         var t = prompt.transform;
         var own = prompt.textBounds;
-        centre = t.TransformPoint(own.center);
         note =
             $"prompt '{ScenePath(t)}' font {prompt.fontSize:0.#}, {t.TransformVector(own.size.x, 0f, 0f).magnitude:0.000} m wide";
         // An empty box overlaps nothing, so the overlap check below would pass blind.

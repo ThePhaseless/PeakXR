@@ -28,6 +28,8 @@ public class SettingPreviewTests
     [InlineData("UI.Pointer", "HoverHaptics", PreviewKind.Haptic)]
     [InlineData("Interaction", "HapticStrength", PreviewKind.Haptic)]
     [InlineData("Inventory", "SlotRadius", PreviewKind.BeltSlots)]
+    [InlineData("Inventory", "SlotHeight", PreviewKind.BeltSlots)]
+    [InlineData("Inventory", "SlotDistance", PreviewKind.BeltSlots)]
     [InlineData("Inventory", "SlotLayout", PreviewKind.BeltSlots)]
     [InlineData("Render", "RenderScale", PreviewKind.Info)]
     [InlineData("Voice", "Anything", PreviewKind.Info)]
@@ -83,9 +85,9 @@ public class SettingPreviewTests
     [InlineData("XR", "DepthSubmission")]
     [InlineData("UI", "TitleOnBeach")]
     [InlineData("Render", "RenderScale")]
-    public void Apply_notes_fit_one_strip_line(string section, string key)
+    public void Apply_notes_stay_short(string section, string key)
     {
-        // The description strip holds three lines and the note comes first on its own: one line at the title.
+        // The description strip holds two lines and the note runs before the description, so it stays short.
         var note = SettingPreviewTable.ApplyNote(section, key);
         Assert.NotNull(note);
         Assert.InRange(note.Length, 1, 50);

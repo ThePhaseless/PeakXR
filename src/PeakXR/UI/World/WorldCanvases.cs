@@ -97,6 +97,10 @@ internal sealed class TrackedCanvas
     public readonly List<TMPro.TMP_Text> HaloTexts = new();
     public readonly List<Material> HaloOriginals = new();
 
+    /// <summary>What <see cref="MenuTextFloor"/> grew on this menu, as the game had it.</summary>
+    public readonly Dictionary<TMPro.TMP_Text, TextOriginal> TextOriginals = new();
+    public PopupOriginal Popup;
+
     /// <summary>The dark plate behind the menu (<see cref="BackplateView"/>), null until first fitted.</summary>
     public Image Plate;
 
@@ -451,6 +455,7 @@ internal static class WorldCanvases
         t.WallOnTop = false;
         OnTop.SetWall(t.Rect, false);
         BackdropStrip.Restore(t, panelsOnly: false);
+        MenuTextFloor.Restore(t);
         BackplateView.Remove(t);
         t.Converted = false;
         if (t.Kind == CanvasKind.Names)
@@ -599,7 +604,18 @@ internal static class WorldCanvases
             SortHeld(t);
             // Placed custom menus (title, boarding pass) are not measured by PlaceMenu.
             if (t.Strip && t.IsOpen)
+            {
                 MeasureIfDue(t);
+                // On a fresh measure (twice a second on a settled menu), from the size and distance just drawn, so the
+                // text follows a page switch, a live UI.MenuWidth and a glide. Not UI.MenuDistance: an open menu stays
+                // where it is when that changes.
+                if (t.Kind == CanvasKind.Menu && t.MeasuredFrame == Time.frameCount)
+                    MenuTextFloor.Apply(
+                        t,
+                        Mathf.Abs(t.Rect.lossyScale.x),
+                        Vector3.Distance(t.Position, t.Eye)
+                    );
+            }
             // A closed menu's plate hides, so the backdrop probe skips it; on reopen the first measure (PlaceMenu or
             // the line above, same frame) shows it again through BackplateView.Apply.
             else if (t.Strip && t.Plate != null && t.Plate.gameObject.activeSelf)
@@ -999,12 +1015,14 @@ internal static class WorldCanvases
     /// <summary>Vertical scale of <paramref name="node"/> in canvas pixels, as the page settles. A page that just
     /// opened is still scaling in from zero (ScaleOnEnable.cs:14, <c>localScale = Vector3.zero</c> then a 0.25 s
     /// tween to one), so its own scale is taken as that end value: lossyScale read at the opening log gave every
-    /// text 0 px ("text em median 0.00 deg").</summary>
-    private static float ScaleInCanvas(Transform node, Transform canvas)
+    /// text 0 px ("text em median 0.00 deg"). An animated node (a menu button at 1, 1.1 while hovered; the badge popup)
+    /// counts as 1 too, its value at rest, so <see cref="MenuTextFloor"/> never resizes a caption under the
+    /// laser.</summary>
+    internal static float ScaleInCanvas(Transform node, Transform canvas)
     {
         float scale = 1f;
         for (var p = node; p != null && p != canvas; p = p.parent)
-            if (!p.TryGetComponent<ScaleOnEnable>(out _))
+            if (!p.TryGetComponent<ScaleOnEnable>(out _) && !p.TryGetComponent<Animator>(out _))
                 scale *= p.localScale.y;
         return scale;
     }

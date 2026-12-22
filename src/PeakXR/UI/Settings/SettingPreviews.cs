@@ -249,7 +249,7 @@ internal sealed class PreviewStage : MonoBehaviour
 
     /// <summary>
     /// Writes the description strip of the page on show, when it has one: while a preview shows, its apply note in the
-    /// game's warning red on a line of its own, then its description; else the hint of the row the laser is on; else,
+    /// game's warning red, then its description on the same paragraph (the strip holds two lines); else the hint of the row the laser is on; else,
     /// outside the comfort-first view, the page's own hint. Again after every fill, so a refill under a showing
     /// preview puts the text back.
     /// </summary>
@@ -264,12 +264,12 @@ internal sealed class PreviewStage : MonoBehaviour
             var def = entry.Definition;
             var note = SettingPreviewTable.ApplyNote(def.Section, def.Key);
             var description = NoParse(entry.Description?.Description);
-            text = note != null ? $"<color=#FF7575>{note}</color>\n{description}" : description;
+            text = note != null ? $"<color=#FF7575>{note}</color> {description}" : description;
         }
         else if (hint != null)
             text = hint;
         else if (!(Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown))
-            text = SettingCatalog.Page(VRTab.Nav.Current)?.Hint;
+            text = VRTab.PageHint;
         else
             text = null;
         footer.text = text ?? "";
@@ -297,6 +297,13 @@ internal sealed class PreviewStage : MonoBehaviour
 
     private void Update()
     {
+        // First, and whatever else shows: it also takes the title's belt away when the page or VR goes.
+        BodyInventory.Instance.TickPreview(
+            Character.localCharacter == null && VRTab.BeltOnShow,
+            Time.unscaledDeltaTime
+        );
+        if (BodyInventory.Instance.Preview)
+            SlotGhosts.Ensure();
         if (clock.Tick(Time.unscaledDeltaTime) && hoverEntry != null)
             Begin(hoverEntry, change: false);
         var now = Time.unscaledTime;
@@ -752,7 +759,7 @@ internal sealed class PreviewStage : MonoBehaviour
         var c = Accent;
         c.a = 0.3f * alpha;
         slotMaterial.color = c;
-        var count = inv.Valid && rig.Origin != null ? inv.Count : 0;
+        var count = (inv.Valid || inv.Preview) && rig.Origin != null ? inv.Count : 0;
         for (int i = 0; i < slots.Length; i++)
         {
             var show = i < count && inv.Slot(i).GameSlot != BodySlotLayout.MaxHotbar;

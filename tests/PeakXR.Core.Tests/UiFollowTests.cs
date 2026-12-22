@@ -315,27 +315,27 @@ public class PanelMathTests
         // The pause menu (logo and five buttons, about 400x540 px) stops at the angular cap.
         float s = PanelMath.MenuMetersPerPixel(400f, 540f, 1.6f, 1.8f);
         TestUtil.Near(1.8f * MathF.Tan(PanelMath.MaxMenuDegreesPerPixel / 57.29578f), s, 1e-6f);
-        Assert.True(s > 2.5f * PanelMath.MetersPerPixel(1.6f, 1920f));
-        // 20 px body text then spans 1.4 degrees.
-        TestUtil.Near(1.4f, 2f * MathF.Atan(10f * s / 1.8f) * 57.29578f, 0.01f);
+        Assert.True(s > 2f * PanelMath.MetersPerPixel(1.6f, 1920f));
+        // The page's 24 px buttons read 1.39 degrees, and 1.3 or more at the page's edge (measured there: x0.952).
+        float text = ReadableText.Degrees(24f * s, 1.8f);
+        TestUtil.Near(1.39f, text, 0.01f);
+        Assert.True(text * 0.952f >= ReadableText.MinDegrees);
     }
 
     [Theory]
-    // PEAK's widest pages (scene data): the shared settings page 1773x920 px with 24-28 px row text, the controls
-    // page 1615x1000 with 30 px action names, the boarding pass 1300x500 with 22 px headers.
-    [InlineData(1773f, 920f, 24f)]
-    [InlineData(1615f, 1000f, 30f)]
-    [InlineData(1300f, 500f, 22f)]
-    public void MenuScale_DefaultsKeepRegularTextReadableInAComfortableSpan(
-        float width,
-        float height,
-        float textPixels
-    )
+    // PEAK's widest pages (scene data and rig logs): accolades 1920 px, the shared settings page 1773 and 1693, the
+    // rebind page 1615, the main page with player cards 1300.
+    [InlineData(1920f, 780f)]
+    [InlineData(1773f, 920f)]
+    [InlineData(1693f, 990f)]
+    [InlineData(1615f, 1000f)]
+    [InlineData(1300f, 500f)]
+    public void MenuScale_DefaultsKeepEveryPagesPlateUnder65Degrees(float width, float height)
     {
         float d = PanelMath.DefaultMenuDistance;
         float s = PanelMath.MenuMetersPerPixel(width, height, PanelMath.DefaultMenuWidth, d);
-        Assert.InRange(ReadableText.Degrees(textPixels * s, d), ReadableText.MinMenuDegrees, 3f);
-        Assert.InRange(ReadableText.Degrees(width * s, d), 0f, MenuBackplate.MaxSpanDegrees);
+        float plate = MathF.Max(width, height) + 2f * MenuBackplate.MarginPixels;
+        Assert.InRange(MenuBackplate.SpanDegrees(plate * s, d), 45f, 65f);
     }
 
     [Fact]

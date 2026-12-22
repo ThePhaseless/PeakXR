@@ -19,8 +19,7 @@ internal sealed class SocialConfig
         shoveKick,
         palJumpFeel,
         reachOut;
-    private ConfigEntry<float> reach,
-        reachOutStretch;
+    private ConfigEntry<float> reach;
 
     public bool HandInteract => handInteract?.Value ?? true;
 
@@ -34,7 +33,6 @@ internal sealed class SocialConfig
     public bool PalJumpFeel => palJumpFeel?.Value ?? true;
     public float Reach => reach?.Value ?? 0.2f;
     public bool ReachOut => reachOut?.Value ?? true;
-    public float ReachOutStretch => reachOutStretch?.Value ?? Core.ReachOut.DefaultStretch;
 
     public static void Bind(ConfigFile file)
     {
@@ -43,6 +41,11 @@ internal sealed class SocialConfig
         if (ConfigMigration.Removed(file, s, "CarriedSway") != null)
             Plugin.Log.LogInfo(
                 "[config] Social.CarriedSway is removed: being carried no longer vibrates"
+            );
+        // The palm is the signal now (#451), so how far the arm stretches is no setting.
+        if (ConfigMigration.Removed(file, s, "ReachOutStretch") != null)
+            Plugin.Log.LogInfo(
+                "[config] Social.ReachOutStretch is removed: an open palm held out toward a friend reaches for them"
             );
         Instance = new SocialConfig
         {
@@ -65,16 +68,7 @@ internal sealed class SocialConfig
                 s,
                 "ReachOut",
                 true,
-                "Stretch an open hand toward a friend who needs help, then grip to pull them up."
-            ),
-            reachOutStretch = file.Bind(
-                s,
-                "ReachOutStretch",
-                Core.ReachOut.DefaultStretch,
-                new ConfigDescription(
-                    "How far your arm must stretch to reach out; higher means fewer accidental reaches.",
-                    new AcceptableValueRange<float>(0.4f, 0.95f)
-                )
+                "Hold an open palm out toward a friend who needs help to pull them up. No grip needed."
             ),
             carryBothHands = file.Bind(
                 s,
@@ -106,7 +100,7 @@ internal sealed class SocialConfig
                 "GraspHaptics",
                 true,
                 new ConfigDescription(
-                    "One thump when your reach catches a friend or a friend catches you; plays only with full vibration detail.",
+                    "A tick when your reach catches a friend; a thump when a friend catches you, with full vibration detail.",
                     null,
                     VRTab.HiddenTag
                 )
@@ -134,7 +128,5 @@ internal sealed class SocialConfig
                 )
             ),
         };
-        // 0.75 of an arm learned to 0.80 m asked a full stretch (#451).
-        ConfigMigration.FromOldDefault(Instance.reachOutStretch, 0.75f);
     }
 }

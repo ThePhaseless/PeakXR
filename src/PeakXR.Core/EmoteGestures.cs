@@ -42,10 +42,9 @@ public static class EmoteGestures
     /// <summary>How long the pose is held before the emote plays.</summary>
     public const float ThumbDwell = 0.6f;
 
-    /// <summary>...at most this much of the arm out (shoulder to hand, against the reach-out's arm, never under
-    /// <see cref="ReachOut.MinArm"/>): past it a still fist is a reach (#146). Fixed, whatever the reach-out's own
-    /// settings: a limit on them closed the window, and a fist past it lost the pose and pressed interact at once
-    /// (#82).</summary>
+    /// <summary>...at most this much of the arm out (shoulder to hand, against <see cref="PalmReach.Arm"/>): past it a
+    /// still fist is a reach (#146). Its own limit, not the reach's: that one closed the window, and a fist past it lost
+    /// the pose and pressed interact at once (#82).</summary>
     public const float ThumbMaxStretch = 0.9f;
 
     /// <summary>Past this much of the arm the hold is <see cref="ThumbFarDwell"/>: a fist stalled mid-reach goes to
