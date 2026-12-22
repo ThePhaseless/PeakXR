@@ -7,7 +7,9 @@ namespace PeakXR.Core;
 /// The controller grip pose's axes as Unity reports them. OpenXR defines the grip (spec, "Standard pose identifiers"):
 /// +X normal to the palm (away from the palm on the left hand, into it on the right), -Z through the tube the curled
 /// fingers make, little finger to thumb, +Y by the right-hand rule. Unity flips OpenXR's Z, so in Unity +Z runs along
-/// the handle toward the thumb, the fingers (wrist to knuckles) point along -Y and the forearm comes in along +Y.
+/// the handle toward the thumb. The spec does not say where the hand points around the palm normal: the fingers (wrist
+/// to knuckles) along -Y and the forearm along +Y, a right angle to the handle, are this frame's own convention. A real
+/// controller's hand points above that, and <see cref="HandTurn"/> turns its grip pose into this frame (#423).
 /// Reading +Z as "where the fingers point" turned every hand 90 degrees: fingers up along the handle, the wrist
 /// down below the fist.
 /// </summary>
