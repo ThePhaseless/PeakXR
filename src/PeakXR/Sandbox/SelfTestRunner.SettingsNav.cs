@@ -362,6 +362,16 @@ internal sealed partial class SelfTestRunner
         ExecuteEvents.Execute(go, pointer, ExecuteEvents.pointerExitHandler);
         events.SetSelectedGameObject(null);
         yield return Wait(settle);
+        // The game keeps a selection only on a gamepad (NavigationContainerHandler.Update), so the colours are read
+        // instead of the look.
+        if (control.transition == Selectable.Transition.ColorTint)
+        {
+            var colors = control.colors;
+            var change = colors.selectedColor - colors.normalColor;
+            if (Mathf.Max(Mathf.Abs(change.r), Mathf.Abs(change.g), Mathf.Abs(change.b)) < 0.1f)
+                fails.Add($"{name} has the same colour selected");
+            yield break;
+        }
         events.SetSelectedGameObject(go);
         yield return Wait(settle);
         if (SameLook(rest, Look(control)))

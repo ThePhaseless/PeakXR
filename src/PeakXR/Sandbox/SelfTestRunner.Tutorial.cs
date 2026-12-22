@@ -108,6 +108,8 @@ internal sealed partial class SelfTestRunner
         // An offline rig's "Failed to connect" modal would cover the shots (vr.30b closes it the same way).
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
+        // A laser resting on another row would play that row's demo.
+        yield return HandsAside();
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
