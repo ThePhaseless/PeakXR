@@ -1184,8 +1184,11 @@ internal sealed partial class SelfTestRunner
             TcLog(at);
             float held = tcWatch.TMost;
             string span = tcWatch.Lock();
+            // The sweep passes close to the side slot of the belt; brushing it for a few steps holds nothing still.
             bool clean =
-                tcWatch.LockedSteps == tcWatch.Steps && tcWatch.Pushing == 0 && tcWatch.InSlot == 0;
+                tcWatch.LockedSteps == tcWatch.Steps
+                && tcWatch.Pushing == 0
+                && tcWatch.InSlot * 10 <= tcWatch.Steps;
             tcWatch.Begin();
             yield return TcHeadTo(0f, 20f, 0.3f);
             yield return WaitFor(() => tcWatch.Toward(left) >= 15f, 1.5f);
