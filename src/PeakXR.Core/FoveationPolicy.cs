@@ -148,7 +148,8 @@ public static class FoveationPolicy
     public static int EffectiveMsaa(in FoveationFacts f, bool openXr, int msaa) =>
         MsaaLocked(f, openXr) ? 1 : msaa;
 
-    /// <summary>Level to write to the display: f.Level for Fixed or Gaze, else 0.</summary>
-    public static float AppliedLevel(FoveationMode mode, float level) =>
-        mode is FoveationMode.Fixed or FoveationMode.Gaze ? level : 0f;
+    /// <summary>Level to write to the display: f.Level for Fixed or Gaze, else 0. Also 0 while a loading screen shows:
+    /// it is cheap to draw, and its ring and art stand below the sharp middle, so they would come out blocky (#434).</summary>
+    public static float AppliedLevel(FoveationMode mode, float level, bool loading) =>
+        !loading && mode is (FoveationMode.Fixed or FoveationMode.Gaze) ? level : 0f;
 }

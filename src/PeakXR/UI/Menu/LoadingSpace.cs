@@ -80,7 +80,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private Transform origin;
     private Camera cam;
     private Transform progressRing;
-    private Image progressBack;
     private Image progressImage;
     private Transform skipRing;
     private Image skipBack;
@@ -108,9 +107,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private readonly Vector3[] moteBase = new Vector3[MoteCount];
     private bool moteSprite;
     private bool moteSpriteTried;
-    private bool ringSpriteSet;
-    private static Sprite gameRing;
-    private static bool gameRingTried;
     private static Sprite generatedRing;
     private GameObject starSphere;
     private readonly Image[] starImages = new Image[StarCount];
@@ -161,7 +157,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     public bool Shown { get; private set; }
 
-    /// <summary>A loading room is up: ui.runflow holds its beach wake-up fade until it is gone.</summary>
+    /// <summary>A loading room is up: ui.runflow holds its beach wake-up fade until it is gone, and
+    /// render.fixes keeps foveation off while it is true.</summary>
     public static bool RoomUp { get; private set; }
 
     /// <summary>The look in use (self-test).</summary>
@@ -420,7 +417,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// motes in the white void, the label while leaving.</summary>
     private void ApplyLook()
     {
-        UseRingSprite();
         floor.SetActive(LoadingLooks.HasFloor(look));
         progressRing.gameObject.SetActive(
             look is LoadingLook.Simple or LoadingLook.Plane or LoadingLook.White
@@ -969,7 +965,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     private void BuildProgress()
     {
-        progressRing = BuildRing("Progress", out progressBack, out progressImage);
+        progressRing = BuildRing("Progress", out var progressBack, out progressImage);
         progressBack.color = new Color(1f, 1f, 1f, 0.12f);
     }
 
@@ -1334,8 +1330,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     private void BuildSkipRing() => skipRing = BuildRing("SkipRing", out skipBack, out skipFill);
 
-    /// <summary>A hidden ring canvas: a track and a fill drawn clockwise from the top. The sprite comes on first
-    /// show (<see cref="UseRingSprite"/>).</summary>
+    /// <summary>A hidden ring canvas: a track and a fill drawn clockwise from the top.</summary>
     private Transform BuildRing(string name, out Image back, out Image fill)
     {
         var ring = WorldCanvas(name, new Vector2(128f, 128f), RingSize / 128f);
@@ -1347,6 +1342,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         fill.fillOrigin = (int)UnityEngine.UI.Image.Origin360.Top;
         fill.fillClockwise = true;
         UIBuild.Stretch(fill.rectTransform);
+        back.sprite = fill.sprite = RingSprite();
         ring.gameObject.SetActive(false);
         return ring.transform;
     }
@@ -1364,71 +1360,39 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             : 0f;
     }
 
-    /// <summary>Whether the loading space's rings draw the game's UI_Ring_Thin, not the generated one
-    /// (self-test).</summary>
-    internal static bool GameRing { get; private set; }
-
-    /// <summary>Puts the game's ring sprite on both rings, once, at the first show: not at build time, which runs in
-    /// Install and would create the game's loading handler early (RetrievableResourceSingleton.Instance).</summary>
-    private void UseRingSprite()
-    {
-        if (ringSpriteSet)
-            return;
-        ringSpriteSet = true;
-        var sprite = GameRingSprite();
-        GameRing = sprite != null;
-        if (sprite == null)
-            sprite = RingSprite();
-        progressBack.sprite = progressImage.sprite = skipBack.sprite = skipFill.sprite = sprite;
-    }
-
-    /// <summary>The game's thin ring (sprite UI_Ring_Thin), read from the confirm page prefab's window border without
-    /// instantiating it: the resource <c>RetrievableResourceSingleton&lt;ConfirmPage&gt;</c> loads by its type name
-    /// (Zorro.Core/RetrievableResourceSingleton.cs:43, Peak.UI/ConfirmPage.cs:9). The plane prefab holds no ring (its
-    /// bar is a strip). Null if it is gone; the miss is logged once.</summary>
-    internal static Sprite GameRingSprite()
-    {
-        if (gameRingTried)
-            return gameRing;
-        gameRingTried = true;
-        var prefab = Resources.Load<GameObject>(nameof(Peak.UI.ConfirmPage));
-        if (prefab != null)
-            foreach (var image in prefab.GetComponentsInChildren<Image>(true))
-                if (image.sprite != null && image.sprite.name == "UI_Ring_Thin")
-                {
-                    gameRing = image.sprite;
-                    break;
-                }
-        if (gameRing == null)
-            Plugin.Log.LogWarning(
-                "[ui.menu] UI_Ring_Thin not found on the ConfirmPage prefab: rings use the generated one"
-            );
-        return gameRing;
-    }
-
-    /// <summary>A soft white ring, built once: the fallback when the game's ring is gone.</summary>
+    /// <summary>PeakXR's own sharp white ring, built once. The game has no sharp one: its <c>UI_Ring_Thin</c> fades out
+    /// over 0.44 degrees at the loading ring's size, which reads as blurred in the headset (#434).</summary>
     internal static Sprite RingSprite()
     {
         if (generatedRing != null)
             return generatedRing;
-        const int size = 64;
-        var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
+        const int size = 256;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
         {
+            name = "PeakXR.Ring",
             wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Trilinear,
         };
-        var pixels = new Color[size * size];
+        var pixels = new Color32[size * size];
         for (int y = 0; y < size; y++)
         for (int x = 0; x < size; x++)
         {
             var dx = (x + 0.5f) / size * 2f - 1f;
             var dy = (y + 0.5f) / size * 2f - 1f;
-            var d = Mathf.Sqrt(dx * dx + dy * dy);
-            var a = Mathf.Clamp01(1f - Mathf.Abs(d - 0.8f) / 0.14f);
-            pixels[y * size + x] = new Color(1f, 1f, 1f, a * a * (3f - 2f * a));
+            var a = LoadingLayout.RingAlpha(Mathf.Sqrt(dx * dx + dy * dy), 2f / size);
+            pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
         }
-        tex.SetPixels(pixels);
-        tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
-        generatedRing = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
+        tex.SetPixels32(pixels);
+        tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
+        generatedRing = Sprite.Create(
+            tex,
+            new Rect(0f, 0f, size, size),
+            new Vector2(0.5f, 0.5f),
+            100f,
+            0,
+            SpriteMeshType.FullRect
+        );
+        generatedRing.name = tex.name;
         return generatedRing;
     }
 

@@ -23,6 +23,11 @@ public readonly struct LoadingLayout
     /// (about 12 px of the eye shot, where the bar it replaced ran 100 px): too small to tell a load is running.</summary>
     public const float RingDegrees = 8f;
 
+    /// <summary>Inner and outer edge of the drawn ring band, as shares of the ring's half width: where the game's
+    /// <c>UI_Ring_Thin</c> crosses half its peak alpha, measured in its texture, so the ring keeps its thickness.</summary>
+    public const float RingInner = 0.655f;
+    public const float RingOuter = 0.82f;
+
     /// <summary>Gap between the art's bottom and the ring's top, and least room under the ring, in metres: the old
     /// 0.12 m ring sat 0.1 m under the art and never lower than 0.15 m.</summary>
     private const float RingGap = 0.04f;
@@ -63,6 +68,11 @@ public readonly struct LoadingLayout
         ContentBottom = contentBottom;
         CenterX = centerX;
     }
+
+    /// <summary>The ring's alpha at <paramref name="d"/> from its centre (a share of its half width):
+    /// a solid band with edges one <paramref name="texel"/> wide.</summary>
+    public static float RingAlpha(float d, float texel) =>
+        SlotCell.Edge(MathF.Max(RingInner - d, d - RingOuter), texel);
 
     /// <summary>Height above the floor of the centre of a ring <paramref name="size"/> metres across: its top just under
     /// the art, its bottom clear of the floor.</summary>

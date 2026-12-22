@@ -214,5 +214,14 @@ public class FoveationPolicyTests
     [InlineData(FoveationMode.Fixed, 0.5f)]
     [InlineData(FoveationMode.Gaze, 0.5f)]
     public void AppliedLevel_OnlyWhenFoveating(FoveationMode mode, float applied) =>
-        Assert.Equal(applied, FoveationPolicy.AppliedLevel(mode, 0.5f));
+        Assert.Equal(applied, FoveationPolicy.AppliedLevel(mode, 0.5f, loading: false));
+
+    [Theory]
+    [InlineData(FoveationMode.Off)]
+    [InlineData(FoveationMode.NeedsRestart)]
+    [InlineData(FoveationMode.Unsupported)]
+    [InlineData(FoveationMode.Fixed)]
+    [InlineData(FoveationMode.Gaze)]
+    public void AppliedLevel_IsZeroWhileALoadingScreenShows(FoveationMode mode) =>
+        Assert.Equal(0f, FoveationPolicy.AppliedLevel(mode, 0.5f, loading: true));
 }

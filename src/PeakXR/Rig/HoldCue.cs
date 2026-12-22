@@ -11,7 +11,7 @@ namespace PeakXR.Rig;
 /// go now pauses and holding on recenters. It sits just above the controller whose button is held, facing the eye
 /// (no head-locked UI), and draws on top at the hand-UI order like the other rings at the hands. It wears the game's
 /// own hold ring (the HUD's <c>UI_UseItemProgress</c> track and fill, A/UI_UseItemProgress.cs:7-9); before the HUD
-/// exists (the title) the game's <c>UI_Ring_Thin</c>, else a generated ring, and it takes the HUD look once in game.
+/// exists (the title) it wears PeakXR's own ring, and it takes the HUD look once in game.
 /// </summary>
 internal sealed class HoldCue
 {
@@ -52,12 +52,8 @@ internal sealed class HoldCue
             : null;
     }
 
-    /// <summary>Without the HUD's ring: the game's <c>UI_Ring_Thin</c>, else the generated ring.</summary>
-    internal static Sprite FallbackRing()
-    {
-        var game = LoadingSpace.GameRingSprite();
-        return game != null ? game : LoadingSpace.RingSprite();
-    }
+    /// <summary>Without the HUD's ring: PeakXR's own sharp ring.</summary>
+    internal static Sprite FallbackRing() => LoadingSpace.RingSprite();
 
     /// <param name="hand">The controller whose menu button is held.</param>
     /// <param name="head">The eye the ring faces.</param>
@@ -152,8 +148,7 @@ internal sealed class HoldCue
                 );
             }
         }
-        // The generated ring has no name.
         var source = fromHud ? "HUD UI_UseItemProgress" : track.sprite.name;
-        Plugin.Log.LogInfo($"[rig] hold ring sprite: {(source.Length > 0 ? source : "generated")}");
+        Plugin.Log.LogInfo($"[rig] hold ring sprite: {source}");
     }
 }

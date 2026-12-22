@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.UI.Menu;
 using PeakXR.VR;
 using PeakXR.XR;
 using UnityEngine;
@@ -13,7 +14,8 @@ namespace PeakXR.Render;
 /// Sets the headset's foveation level and gaze flag (<c>Render.Foveation</c>, <c>Render.FoveationEyeTracked</c>) on the
 /// XR display: level 0..1 and <c>FoveatedRenderingFlags.GazeAllowed</c>, as in Unity OpenXR's foveatedrendering.md. It
 /// waits 3 frames after VR starts so the provider has made its swapchains, and applies again when the eye buffers are
-/// reallocated (RenderScale, MSAA), since new swapchains may come without the level. URP gets its foveation caps
+/// reallocated (RenderScale, MSAA), since new swapchains may come without the level. While a loading
+/// screen shows, the level is 0, so its ring and art stay sharp. URP gets its foveation caps
 /// (<c>XRSystem.foveatedRenderingCaps</c>) only while a level above 0 applies: on Direct3D12 with MSAA above 1 Unity
 /// refuses foveation in every pass, logging an error each time and running the shading-rate compute inside a render
 /// pass, and with level 0 URP would still configure foveation for nothing. URP foveates a
@@ -40,7 +42,7 @@ internal sealed class FoveationDriver : MonoBehaviour
     /// <summary>Why the last apply chose <see cref="Mode"/>.</summary>
     internal static string Why { get; private set; }
 
-    /// <summary>The level the last apply wrote (0 when foveation does not run).</summary>
+    /// <summary>The level the last apply wrote (0 when foveation does not run or a loading screen shows).</summary>
     internal static float SetLevel { get; private set; }
 
     /// <summary>Render passes seen by the last per-pass read.</summary>
@@ -55,6 +57,7 @@ internal sealed class FoveationDriver : MonoBehaviour
     private int framesToApply;
     private int lastWidth = -1;
     private int lastMsaa = -1;
+    private bool lastLoading;
     private FoveatedRenderingCaps wantedCaps;
     private string lastLine;
     private int readAtFrame;
@@ -151,6 +154,14 @@ internal sealed class FoveationDriver : MonoBehaviour
             Apply("eye buffers resized");
         else if (msaa != lastMsaa)
             Apply("MSAA changed");
+        else if (LoadingSpace.RoomUp != lastLoading)
+        {
+            // Where foveation does not run the level stays 0: nothing to write or log at each load.
+            if (FoveationPolicy.AppliedLevel(Mode, RenderFixesFeature.Foveation.Value, false) > 0f)
+                Apply(lastLoading ? "loading screen gone" : "loading screen up");
+            else
+                lastLoading = LoadingSpace.RoomUp;
+        }
     }
 
     private void Apply(string reason)
@@ -160,6 +171,7 @@ internal sealed class FoveationDriver : MonoBehaviour
             return;
         lastWidth = XRSettings.eyeTextureWidth;
         lastMsaa = (int)XRSystem.GetDisplayMSAASamples();
+        lastLoading = LoadingSpace.RoomUp;
 
         float level = RenderFixesFeature.Foveation.Value;
         bool eyeTracked = RenderFixesFeature.FoveationEyeTracked.Value;
@@ -177,7 +189,7 @@ internal sealed class FoveationDriver : MonoBehaviour
         };
         Mode = FoveationPolicy.Decide(facts, out var why);
         Why = why;
-        SetLevel = FoveationPolicy.AppliedLevel(Mode, level);
+        SetLevel = FoveationPolicy.AppliedLevel(Mode, level, lastLoading);
         wantedCaps = SetLevel > 0f ? SystemInfo.foveatedRenderingCaps : FoveatedRenderingCaps.None;
         XRSystem.foveatedRenderingCaps = wantedCaps;
 

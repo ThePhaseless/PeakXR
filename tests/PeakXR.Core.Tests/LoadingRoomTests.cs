@@ -275,3 +275,36 @@ public class LoadingRingTests
         Assert.True(LoadingLayout.RingDegrees <= 10f);
     }
 }
+
+public class LoadingRingProfileTests
+{
+    const float Texel = 2f / 256;
+
+    [Fact]
+    public void Band_IsSolidInTheMiddle_AndClearInsideAndAtTheTextureEdge()
+    {
+        var middle = (LoadingLayout.RingInner + LoadingLayout.RingOuter) * 0.5f;
+        Assert.Equal(1f, LoadingLayout.RingAlpha(middle, Texel));
+        Assert.Equal(0f, LoadingLayout.RingAlpha(0f, Texel));
+        Assert.Equal(0f, LoadingLayout.RingAlpha(1f, Texel));
+    }
+
+    // Half alpha at both edges keeps the drawn band as thick as the game's.
+    [Theory]
+    [InlineData(LoadingLayout.RingInner)]
+    [InlineData(LoadingLayout.RingOuter)]
+    public void Band_IsHalfClearAtItsEdges(float edge) =>
+        Assert.Equal(0.5f, LoadingLayout.RingAlpha(edge, Texel), 3);
+
+    // The game's sprite fades over 0.44 degrees, which read as blurred in the headset (#434).
+    [Fact]
+    public void OuterEdge_IsSharpFromTheEye()
+    {
+        const float step = 0.0001f;
+        var fading = 0;
+        for (var d = LoadingLayout.RingOuter - 0.1f; d < 1f; d += step)
+            if (LoadingLayout.RingAlpha(d, Texel) is > 0.1f and < 0.9f)
+                fading++;
+        Assert.InRange(fading * step * LoadingLayout.RingDegrees * 0.5f, 0.001f, 0.05f);
+    }
+}

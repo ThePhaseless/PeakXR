@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Text;
 using Peak.Network;
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
 using PeakXR.VR;
@@ -205,7 +206,7 @@ internal sealed partial class SelfTestRunner
             + $"{(per.Length > 0 ? per.ToString() : "no particle systems")}; splash camera mask {splashCamMask}; "
             + $"shots {splashShots} (filed under the step running then); clock {splashClock ?? "none"}; "
             + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
-            + $"graphics inked {splashInked}; game ring {LoadingSpace.GameRing}, "
+            + $"graphics inked {splashInked}, "
             + F(
                 $"skip ring {splashRingDegrees:0.0} deg, its top {splashRingTopDeg:0.0} deg under the eye, "
             )
@@ -225,8 +226,6 @@ internal sealed partial class SelfTestRunner
             Fail("the loading space never showed the splash look: " + note);
         else if (total == 0)
             Fail("no splash particle rendered through the loading camera: " + note);
-        else if (!LoadingSpace.GameRing)
-            Fail("the skip ring draws the generated ring, not the game's UI_Ring_Thin: " + note);
         else if (splashRingDegrees < MinRingDegrees)
             Fail(F($"the skip ring is under {MinRingDegrees:0.0} deg from the eye: ") + note);
         else if (splashRingClear < 0f)
@@ -323,10 +322,6 @@ internal sealed partial class SelfTestRunner
             fails,
             notes
         );
-        // The progress ring takes the game's UI_Ring_Thin; the generated ring is only the fallback.
-        notes.Add($"game ring {LoadingSpace.GameRing}");
-        if (!LoadingSpace.GameRing)
-            fails.Add("the progress ring draws the generated ring, not the game's UI_Ring_Thin");
         Conclude(fails, notes);
     }
 
@@ -377,6 +372,12 @@ internal sealed partial class SelfTestRunner
                 }
                 var shotName = at.Length > 1 ? F($"{tag}-{at[i]:0.#}s") : tag;
                 JudgeLook(space, type, want, moteSprite, at[i], fails, notes);
+                // Foveation shades the ring and the art coarsely; it must be off while they show (#434).
+                notes.Add(F($"foveation level {FoveationDriver.SetLevel:0.00}"));
+                if (FoveationDriver.SetLevel > 0f)
+                    fails.Add(
+                        F($"{type}: foveation level {FoveationDriver.SetLevel:0.00} under it")
+                    );
                 yield return Shot(shotName);
             }
         }
