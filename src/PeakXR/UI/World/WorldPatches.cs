@@ -170,6 +170,18 @@ internal static class PlayerNamePatch
     }
 }
 
+/// <summary>A landing squashes the default reticle to a 40x10 px bar for 0.33 s. At the hand, where the reticle is
+/// enlarged, that read as a bar over 7 degrees wide (#431), so it is left out there; the flat game and the other
+/// reticle modes keep it. A/GUIManager.cs:773 <c>public void ReticleLand()</c>.</summary>
+[HarmonyPatch]
+internal static class ReticleLandPatch
+{
+    private static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(GUIManager), nameof(GUIManager.ReticleLand));
+
+    private static bool Prefix() => !HandReticle.Takes;
+}
+
 /// <summary>In VR no keyboard key glyph shows: the game keeps its KeyboardMouse scheme under VR
 /// (ZC/InputHandler.cs:36, default InputScheme.cs:5), so every <c>InputIcon</c> draws a keycap sprite, and only the HUD
 /// parts ui.spatial moves hid theirs (SpatialBox). The dying bar's give-up "E", the hotbar's 1-4 and the guidebook's

@@ -42,6 +42,7 @@ public sealed class UIWorldFeature : Feature
         Patch(typeof(CameraQuadPatch));
         Patch(typeof(InputGlyphPatch));
         Patch(typeof(PlayerNamePatch));
+        Patch(typeof(ReticleLandPatch));
 
         UIWorldRuntime.Create();
     }
