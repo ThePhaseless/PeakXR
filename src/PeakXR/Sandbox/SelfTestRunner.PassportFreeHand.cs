@@ -201,7 +201,7 @@ internal sealed partial class SelfTestRunner
         }
         int skin = WornSkin();
         freeHandSkinWas = skin;
-        yield return FreeLaserPull(cell, free);
+        yield return FreeLaserPull(cell, free, "vr-129b-laser-on-cell-" + hand);
         int worn = WornSkin();
         RestoreFreeHandSkin();
         if (!stepOk)
@@ -254,7 +254,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Aims the free hand's laser at a passport control and pulls once. Aimed again until the beam is on it: the
     /// look turns the head, and the page turns with the eyes.</summary>
-    IEnumerator FreeLaserPull(Component control, bool free)
+    IEnumerator FreeLaserPull(Component control, bool free, string shot = null)
     {
         for (int aim = 0; aim < 3; aim++)
         {
@@ -268,6 +268,8 @@ internal sealed partial class SelfTestRunner
             )
                 break;
         }
+        if (shot != null)
+            yield return Shot(shot);
         yield return LaserClick(free);
         yield return Wait(0.1f);
     }

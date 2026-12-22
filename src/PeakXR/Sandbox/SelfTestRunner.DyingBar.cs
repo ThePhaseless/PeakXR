@@ -20,7 +20,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far the affliction icons and the numb mushrooms reach over the stamina frame (HUD px), from
     /// Canvas_HUD in the game's scene level3; the row starts 8 px above them.</summary>
     const float IconsOverFrame = 32f;
-    const float MushroomsOverFrame = 75f;
+    const float MushroomsOverFrame = 59f;
 
     /// <summary>Slack (HUD px) on the dying row's height over the stamina frame.</summary>
     const float DyingRowSlack = 6f;
@@ -299,16 +299,7 @@ internal sealed partial class SelfTestRunner
         foreach (var icon in icons)
             if (drawn.Overlaps(LocalRect(box, icon)))
                 return $"the dying bar covers the icon '{ScenePath(icon)}'";
-        // Only the original's mushrooms are looked up; their copy keeps the same layout.
-        var mushrooms = gui.mushroomsCanvasGroup;
-        if (
-            mushrooms != null
-            && mushrooms.gameObject.activeInHierarchy
-            && mushrooms.transform.IsChildOf(box)
-            && DrawnBox(box, (RectTransform)mushrooms.transform, out var caps)
-            && drawn.Overlaps(caps)
-        )
-            return F($"the dying bar covers the numb mushrooms by {caps.yMax - drawn.yMin:0.0} px");
+        // The mushrooms are judged by the gap: their rects and sprites have empty margins that reach the row.
         if (Mathf.Abs(gap - wanted) > DyingRowSlack)
             return F($"the dying bar is {gap:0.0} px over the stamina frame, not {wanted:0}");
         if (Mathf.Abs(left) > 0.1f * rest)

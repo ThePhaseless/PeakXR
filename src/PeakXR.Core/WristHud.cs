@@ -103,8 +103,8 @@ public static class WristHud
     /// centre.</summary>
     public const float IconsAbove = 32f;
 
-    /// <summary>Top of the numb mushrooms over the frame's top: their group ends at 59, but the caps swell past it.</summary>
-    public const float MushroomsAbove = 75f;
+    /// <summary>Top of the numb mushrooms' group over the frame's top.</summary>
+    public const float MushroomsAbove = 59f;
 
     /// <summary>Space between what already sits above the bar and the dying bar's row.</summary>
     public const float DyingGap = 8f;

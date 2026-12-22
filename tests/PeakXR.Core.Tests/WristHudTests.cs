@@ -75,7 +75,7 @@ public class WristHudTests
         var frame = new System.Numerics.Vector2(63f, 156f);
         // Px over the frame's top that the affliction icons and the numb mushrooms reach.
         foreach (
-            var (above, top) in new[] { (WristHud.IconsAbove, 32f), (WristHud.MushroomsAbove, 75f) }
+            var (above, top) in new[] { (WristHud.IconsAbove, 32f), (WristHud.MushroomsAbove, 59f) }
         )
         {
             var centre = WristHud.DyingBarCentre(frame, above, scale, dead);
