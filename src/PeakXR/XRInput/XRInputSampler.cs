@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
@@ -136,6 +137,19 @@ internal static class XRInputSampler
 
     /// <summary>The <paramref name="left"/> controller's raw trackpad force, 0 with none (vr.505, #86).</summary>
     internal static float PadForce(bool left) => (left ? LeftReader : RightReader).PadForce;
+
+    /// <summary>The turn from the <paramref name="left"/> controller's grip to the hand, already in
+    /// <see cref="HandState.Rotation"/> (#423).</summary>
+    internal static HandTurn HandTurn(bool left) => (left ? LeftReader : RightReader).HandTurn;
+
+    /// <summary>The physical controller's grip space in the <paramref name="left"/> hand's: what draws or labels the
+    /// controller itself puts this under the hand's rotation.</summary>
+    internal static Quaternion ControllerInHand(bool left) =>
+        Quaternion.Inverse(HandTurn(left).Turn.U());
+
+    /// <summary>The self-test's stand-in for both controllers' name, aim and palm pose (both relative to the grip before
+    /// <see cref="HandTurn"/>); null, so the real ones count, outside it.</summary>
+    internal static (string Device, Quaternion Aim, Quaternion? Palm)? TestController { get; set; }
 
     /// <summary>The <paramref name="left"/> controller's motion since this frame's sample
     /// (<see cref="ControllerReader.TryLate"/>) and its speed at the sample, for the perf line (#307).</summary>
