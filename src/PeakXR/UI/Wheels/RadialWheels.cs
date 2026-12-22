@@ -257,6 +257,10 @@ internal sealed class WheelDriver
     // Between the ring and the label, as a share of the wheel's drawn diameter.
     private const float LabelGap = 0.04f;
 
+    // The label's plate: as opaque as the wrist display's, and its margin in letter heights.
+    private const float PlateOpacity = 0.85f;
+    private const float PlatePad = 0.4f;
+
     // Extra eye distance (m) the label is sized for, so leaning back keeps it readable.
     private const float LeanBack = 0.1f;
 
@@ -309,7 +313,7 @@ internal sealed class WheelDriver
             e.InitWheel();
         flick.Reset();
         if (pageText != null)
-            Object.Destroy(pageText.gameObject);
+            Object.Destroy(pageText.transform.parent.gameObject);
         pageText = null;
         open = false;
         selected = -1;
@@ -438,7 +442,8 @@ internal sealed class WheelDriver
             pages.prevButton.gameObject.SetActive(false);
     }
 
-    /// <summary>The page and its control over the ring, in the wheel's own lettering. Under the wheel's root, so it shows
+    /// <summary>The page and its control over the ring, in the wheel's own lettering on a dark plate: white with a shadow
+    /// alone was lost over sunlit sand. Under the wheel's root, so it shows
     /// and hides with it; written only when it changes.</summary>
     private void LabelPage(EmoteWheel pages, VRRig rig)
     {
@@ -451,17 +456,23 @@ internal sealed class WheelDriver
             return;
         if (pageText == null)
         {
-            pageText = UIBuild.Child<TextMeshProUGUI>(drawn, "PeakXR_EmotePage");
+            var back = UIBuild.Child<Image>(drawn, "PeakXR_EmotePage");
+            back.gameObject.AddComponent<PanelPart>();
+            back.sprite = BackplateView.PlateSprite();
+            back.type = Image.Type.Sliced;
+            var c = MenuBackplate.Color;
+            back.color = new Color(c.X, c.Y, c.Z, PlateOpacity);
+            back.rectTransform.pivot = new Vector2(0.5f, 0f);
+            pageText = UIBuild.Child<TextMeshProUGUI>(back.transform, "PeakXR_EmotePageText");
             var name = pages.selectedEmoteName;
             pageText.font = name.font;
             pageText.fontSharedMaterial = name.fontSharedMaterial;
             pageText.color = name.color;
-            pageText.alignment = TextAlignmentOptions.Bottom;
+            pageText.alignment = TextAlignmentOptions.Center;
             pageText.textWrappingMode = TextWrappingModes.NoWrap;
-            pageText.rectTransform.pivot = new Vector2(0.5f, 0f);
         }
         labelled = now;
-        var rect = pageText.rectTransform;
+        var rect = (RectTransform)pageText.transform.parent;
         rect.position = Plane.TransformPoint(boxCenter + Vector2.up * (span * (0.5f + LabelGap)));
         pageText.fontSize =
             ReadableText.FloorPixels(
@@ -469,8 +480,9 @@ internal sealed class WheelDriver
                 Mathf.Abs(rect.lossyScale.y)
             ) * SpatialRuntime.TextScale;
         pageText.text = PageFlick.Label(now.Page, pages.pages, now.Left, now.Pad);
-        rect.sizeDelta = pageText.GetPreferredValues();
-        TextHalo.Apply(pageText);
+        float pad = pageText.fontSize * PlatePad;
+        rect.sizeDelta = pageText.GetPreferredValues() + 2f * pad * Vector2.one;
+        UIBuild.Stretch(pageText.rectTransform, pad);
         OnTop.Set(rect, true);
     }
 

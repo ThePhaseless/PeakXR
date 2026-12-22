@@ -266,6 +266,22 @@ internal sealed partial class SelfTestRunner
         );
         if (em < ReadableText.MinDegrees)
             Fail(F($"{side}: the page label is {em:0.00} deg, under {ReadableText.MinDegrees}"));
+        // White letters over sunlit sand read only on their plate, and only where it reaches.
+        var plate = label.transform.parent.GetComponent<UnityEngine.UI.Image>();
+        var letters = label.textBounds;
+        var room = plate != null ? plate.rectTransform.rect.size : Vector2.zero;
+        if (
+            plate == null
+            || !plate.isActiveAndEnabled
+            || plate.color.a < 0.8f
+            || letters.size.x > room.x
+            || letters.size.y > room.y
+        )
+            Fail(
+                F(
+                    $"{side}: the page label's letters ({letters.size.x:0}x{letters.size.y:0}) have no dark plate behind them ({room.x:0}x{room.y:0})"
+                )
+            );
         yield return ShotAt($"vr-674-page2-{side}", WheelAim(wheel));
 
         yield return EmotePagesPush(hand, -1f);
