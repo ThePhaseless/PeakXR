@@ -739,9 +739,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     }
 
     /// <summary>
-    /// The pointing hand's interact reach. The game's own pass (Interaction.DoInteractableRaycasts, Interaction.cs:196,
-    /// run from the hand by interact.physical) has already picked a target, its sphere fallback (:239-262) included; only
-    /// when it found nothing does an interactible straight ahead past the reach get the "Too far" cue. The ray skips
+    /// The pointing hand's interact reach. The game's own pick from the hand (Interaction.DoInteractableRaycasts,
+    /// Interaction.cs:196, run by interact.physical), its sphere fallback (:239-262) included, has already said what this
+    /// hand's grip gets (<see cref="PhysicalInteraction.GripGets"/>); only when that is nothing does an interactible straight ahead past the reach get the "Too far" cue. The ray skips
     /// what vanilla skips (:224): your own ragdoll, the held item and arrows stuck in you.
     /// </summary>
     private void UpdateRay(VRRig rig)
@@ -795,7 +795,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             var hit = RayHits[best];
             if (hit.distance <= reach)
                 length = hit.distance;
-            else if (interaction.currentHovered == null)
+            else if (PhysicalInteraction.GripGets(hand == 0) == null)
             {
                 var target = hit.collider.GetComponentInParent<IInteractible>();
                 if (target != null && target.IsInteractible(c))

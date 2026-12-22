@@ -194,6 +194,7 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.feed", 180f, Feed);
         yield return DummyStep("dummy.feed-fetch-front", 90f, FeedFetchFront);
         yield return DummyStep("dummy.feed-held-ahead", 120f, FeedHeldAhead);
+        yield return DummyStep("dummy.look-feed", 180f, LookFeed);
         yield return DummyStep("dummy.feed-bag-aside", 180f, FeedBagAside);
         yield return DummyStep("dummy.feed-side", 120f, FeedFromSide);
         yield return DummyStep("dummy.feed-refuse", 150f, FeedRefuse);
@@ -301,7 +302,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var afflictions = d.refs.afflictions;
-        bool feed = mpId is "feed" or "feed-held-ahead" or "feed-bag-aside";
+        bool feed = mpId is "feed" or "feed-held-ahead" or "feed-bag-aside" or "look-feed";
         float hunger = afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Hunger);
         if (feed && hunger < DummyFeedHunger)
             afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Hunger, DummyFeedHunger - hunger);

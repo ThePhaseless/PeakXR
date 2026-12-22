@@ -73,8 +73,9 @@ public static class MpSteps
     };
 
     /// <summary>Dummy steps with no two-client twin (their ids less <see cref="DummyPrefix"/>): a matrix of scripted poses
-    /// against the one-client dummy, which a real B adds nothing to (#451).</summary>
-    public static readonly string[] DummyOnly = { "vr.451-reach-out-real-arm" };
+    /// against the one-client dummy, which a real B adds nothing to (#451), and feeding by look beside a glowing item
+    /// (#429).</summary>
+    public static readonly string[] DummyOnly = { "vr.451-reach-out-real-arm", "look-feed" };
 
     /// <summary>The id prefix of the self-test's steps run on the dummy friend instead of a second client.</summary>
     public const string DummyPrefix = "dummy.";
