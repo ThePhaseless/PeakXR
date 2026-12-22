@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using static PeakXR.Core.Tests.ControllerProfileTests;
 
 namespace PeakXR.Core.Tests;
@@ -39,7 +40,11 @@ public class ControllerGhostLiveTests
             MenuTouch = true,
             Grip = 0.6f,
         };
-        Assert.Equal(new GhostInput { Press = 1f }, Of(GhostControl.Primary, Touch, s));
+        // Its lean is reported for every controller; only a D-pad arm has a tilt to use it.
+        Assert.Equal(
+            new GhostInput { Press = 1f, Axes = new Vector2(0f, -1f) },
+            Of(GhostControl.Primary, Touch, s)
+        );
         Assert.Equal(new GhostInput { Touch = true }, Of(GhostControl.Secondary, Touch, s));
         Assert.Equal(new GhostInput { Touch = true }, Of(GhostControl.Menu, Touch, s));
         Assert.Equal(new GhostInput { Press = 0.6f }, Of(GhostControl.Grip, Touch, s));
@@ -58,6 +63,85 @@ public class ControllerGhostLiveTests
         );
         Assert.Equal(default, Of(GhostControl.Body, Touch, s));
         Assert.Equal(default, Of(GhostControl.Pad, Touch, s));
+    }
+
+    static readonly GhostControl[] Upper =
+    {
+        GhostControl.East,
+        GhostControl.West,
+        GhostControl.North,
+    };
+
+    /// <summary>What the profile reports with <paramref name="c"/> pressed, or touched: its own flag, and Secondary for
+    /// the three behind it.</summary>
+    static ControllerSample Face(GhostControl c, bool press)
+    {
+        bool secondary = c != GhostControl.Primary;
+        return press
+            ? new()
+            {
+                Primary = !secondary,
+                Secondary = secondary,
+                East = c == GhostControl.East,
+                West = c == GhostControl.West,
+                North = c == GhostControl.North,
+            }
+            : new()
+            {
+                PrimaryTouch = !secondary,
+                SecondaryTouch = secondary,
+                EastTouch = c == GhostControl.East,
+                WestTouch = c == GhostControl.West,
+                NorthTouch = c == GhostControl.North,
+            };
+    }
+
+    [Theory]
+    [InlineData(GhostControl.Primary, 0f, -1f)]
+    [InlineData(GhostControl.East, 1f, 0f)]
+    [InlineData(GhostControl.West, -1f, 0f)]
+    [InlineData(GhostControl.North, 0f, 1f)]
+    public void Of_EachFaceButtonShowsItselfAndTheWholePadLeans(GhostControl on, float x, float y)
+    {
+        foreach (var c in Upper.Append(GhostControl.Primary))
+        {
+            var pressed = Of(c, Touch, Face(on, true));
+            Assert.Equal(c == on ? 1f : 0f, pressed.Press);
+            Assert.False(pressed.Touch);
+            Assert.Equal(new Vector2(x, y), pressed.Axes);
+            Assert.Equal(new GhostInput { Touch = c == on }, Of(c, Touch, Face(on, false)));
+        }
+    }
+
+    [Fact]
+    public void Of_ARuntimeThatMergesTheUpperButtonsShowsAllThree()
+    {
+        var pressed = new ControllerSample { Secondary = true };
+        var touched = new ControllerSample { SecondaryTouch = true };
+        foreach (var c in Upper)
+        {
+            // A D-pad leans up, the direction its label names.
+            Assert.Equal(
+                new GhostInput { Press = 1f, Axes = new Vector2(0f, 1f) },
+                Of(c, Touch, pressed)
+            );
+            Assert.Equal(new GhostInput { Touch = true }, Of(c, Touch, touched));
+        }
+    }
+
+    [Fact]
+    public void Of_TheBumperIsItsOwn()
+    {
+        var s = new ControllerSample { Bumper = true, BumperTouch = true };
+        Assert.Equal(
+            new GhostInput { Press = 1f, Touch = true },
+            Of(GhostControl.Bumper, Touch, s)
+        );
+        foreach (var c in Enum.GetValues<GhostControl>())
+            if (c is not (GhostControl.Bumper or GhostControl.Trigger))
+                Assert.Equal(default, Of(c, Touch, s));
+        s = new ControllerSample { Secondary = true, SecondaryTouch = true };
+        Assert.Equal(default, Of(GhostControl.Bumper, Touch, s));
     }
 
     [Fact]

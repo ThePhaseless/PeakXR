@@ -475,6 +475,15 @@ internal sealed partial class SelfTestRunner
             Fail("no pause menu canvas or rig head");
         else
         {
+            // A menu still being pulled to a wall moves between the frames the pixels are compared in.
+            yield return Until(
+                () => TrackedOf(root) is { Settled: true, Retest: false },
+                3f,
+                "the menu did not settle"
+            );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.3f);
             var head = rig.Head;
             // The content centre, not the canvas pivot: a 1920x1080 canvas pivot sits far off its settings window.
             if (!WorldCanvases.TryMenuCentre(root, out var centre))

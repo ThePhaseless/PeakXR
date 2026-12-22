@@ -492,8 +492,7 @@ internal sealed partial class SelfTestRunner
             yield return GripTo(left, 0f, 0.1f);
     }
 
-    /// <summary>The right grip takes <paramref name="item"/>: it glows within 0.5 s, the press reads <c>GrabItem</c> and
-    /// the item ends in hand.</summary>
+    /// <summary>The right grip takes <paramref name="item"/>: it glows within 0.5 s and ends in the hand.</summary>
     IEnumerator ReachOutTakes(Item item, string what, Action pose)
     {
         ushort id = item.itemID;
@@ -512,10 +511,11 @@ internal sealed partial class SelfTestRunner
             0.5f
         );
         var action = PhysicalInteraction.HandAction(false);
-        if (action != GripPressAction.GrabItem)
+        // At the hand the grip grabs it; along the aim it may go through the game's interact (#429).
+        if (action is not (GripPressAction.GrabItem or GripPressAction.Interact))
         {
             Fail(
-                $"{what}: the grip read {action}, not GrabItem ({PhysicalInteraction.LastGripNote})"
+                $"{what}: the grip read {action}, which takes no item ({PhysicalInteraction.LastGripNote})"
             );
             yield break;
         }

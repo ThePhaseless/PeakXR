@@ -15,12 +15,13 @@ namespace PeakXR.UI.Controllers;
 
 /// <summary>
 /// Draws each hand's controller model (assets/controllers, picked by device name through Core
-/// <see cref="ControllerProfiles"/>) as a ghost on the rig hand while <see cref="ControllerHints"/> marks it, with the
-/// marked controls' parts lit. It mirrors the real controller while it shows (#466): a part moves and changes colour
-/// with its control (<see cref="GhostLooks"/>), a dot stands for a control the model has no mesh of, and a small finger
-/// dot lies where a finger rests. The ghost draws on top of everything (the game's hand mesh around the grip would hide
-/// it), under the labels. A model loads when the controller's profile changes, not per frame, and stays loaded with the
-/// ghost off: label leaders read its button spots.
+/// <see cref="ControllerProfiles"/>; a Steam Frame's comes from the player's own SteamVR, <see cref="SteamFrameModels"/>,
+/// and one of the others stands in until it is read, #467) as a ghost on the rig hand while <see cref="ControllerHints"/>
+/// marks it, with the marked controls' parts lit. It mirrors the real controller while it shows (#466): a part moves
+/// and changes colour with its control (<see cref="GhostLooks"/>), a dot stands for a control the model has no mesh
+/// of, and a small finger dot lies where a finger rests. The ghost draws on top of everything (the game's hand mesh
+/// around the grip would hide it), under the labels. A model loads when the controller's profile changes, not per
+/// frame, and stays loaded with the ghost off: label leaders read its button spots.
 /// Where a menu takes the laser and no scout hand stands at the controllers (<see cref="StandsIn"/>), the models show
 /// without a hint and solid: there is no hand to see through them, and the faint ghost is lost on bright water (#338).
 /// </summary>
@@ -203,6 +204,9 @@ internal sealed class ControllerGhosts : MonoBehaviour
 
         private static Mesh sphere;
 
+        /// <summary>The frame a hand last built a Steam Frame model in: one hand's meshes a frame.</summary>
+        private static int builtFrame = -1;
+
         private readonly bool left;
         private readonly string side;
 
@@ -215,6 +219,9 @@ internal sealed class ControllerGhosts : MonoBehaviour
         private readonly Material[] dotLooks = new Material[Looks];
 
         private string cachedName;
+
+        /// <summary>The controller is a Steam Frame, and its own model has not been taken yet.</summary>
+        private bool wantsReal;
         private Mesh[] meshes;
         private MeshRenderer[] parts;
         private bool[] partOn;
@@ -303,8 +310,14 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 cachedName = name;
                 // A sleeping or lost controller keeps its model.
                 if (name != null)
-                    Load(ControllerProfiles.For(name));
+                {
+                    wantsReal = ControllerProfiles.IsSteamFrame(name);
+                    if (!wantsReal || SteamFrameModels.Get(left) == null)
+                        LoadStandIn(ControllerProfiles.For(name));
+                }
             }
+            if (wantsReal && builtFrame != Time.frameCount)
+                TakeReal();
 
             if (
                 !VRSession.Active
@@ -464,18 +477,36 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 Root.SetActive(false);
         }
 
-        private void Load(ControllerProfile profile)
+        /// <summary>The shipped model. Its own method, as <see cref="TakeReal"/>: a lambda in <see cref="Tick"/> would
+        /// allocate each frame.</summary>
+        private void LoadStandIn(ControllerProfile profile) =>
+            // shortcut: synchronous load (a few ms) at controller connect; move the parse to a worker thread if a connect hitch shows
+            Load(
+                profile.Key(left),
+                () =>
+                    ControllerGhostModel.Build(
+                        Glb.Read(File.ReadAllBytes(ModelPath(profile, left)))
+                    )
+            );
+
+        /// <summary>Puts the Steam Frame's own model in place of the stand-in once it is read.</summary>
+        private void TakeReal()
         {
-            var key = profile.Key(left);
+            if (SteamFrameModels.Get(left) == null)
+                return;
+            wantsReal = false;
+            builtFrame = Time.frameCount;
+            Load(SteamFrameModels.Key(left), () => SteamFrameModels.Get(left));
+        }
+
+        private void Load(string key, Func<ControllerGhostModel> read)
+        {
             if (string.Equals(key, LoadedKey, StringComparison.Ordinal) || failed.Contains(key))
                 return;
             Mesh[] built = null;
             try
             {
-                // shortcut: synchronous load (a few ms) at controller connect; move the parse to a worker thread if a connect hitch shows
-                var model = ControllerGhostModel.Build(
-                    Glb.Read(File.ReadAllBytes(ModelPath(profile, left)))
-                );
+                var model = read();
                 built = new Mesh[model.Parts.Length];
                 int triangles = 0;
                 for (int p = 0; p < built.Length; p++)
@@ -597,6 +628,9 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 )
                     built.Add(FingerDot(ControllerGhostModel.ControlOf(control), root));
             }
+            for (var c = GhostControl.East; c <= GhostControl.Bumper; c++)
+                if (PartOf(c) >= 0)
+                    built.Add(FingerDot(c, root));
             if (PartOf(GhostControl.Pad) < 0)
                 built.Add(
                     ControlDot(
