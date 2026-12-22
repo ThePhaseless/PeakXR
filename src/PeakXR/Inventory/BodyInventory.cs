@@ -30,9 +30,12 @@ internal enum SlotLook
 /// snap turns or looking down. Draws and holsters are fed to the game as one-frame hotbar key presses
 /// (<c>CharacterInput.SelectSlotWasPressed</c>), so <c>CharacterItems.DoSwitching</c> applies every vanilla gate and
 /// calls the networked <c>EquipSlot</c>. Grips arrive through <see cref="IGripExtension"/> from
-/// <c>interact.physical</c>. With <c>Inventory.PackPanel</c> on, the shoulder's free-hand grip belongs to
-/// <see cref="PackHold"/> (the pack into that hand); here it only drops a carried friend, and a held item's release
-/// there still stashes or puts the held pack back on.
+/// <c>interact.physical</c>. An item let go at another belt position is shown there from then on, swapped with what was
+/// there (<see cref="BeltOrder"/>); its game slot stays the same. The pack answers over either shoulder and, while one is
+/// worn, at its own belt slot beside the main hand's item slots (#464). With <c>Inventory.PackPanel</c> on, a free hand's
+/// grip at those belongs to <see cref="PackHold"/> (the pack into that hand); here a shoulder grip only drops a carried
+/// friend, and a held item's release at the pack still stashes or puts the held pack back on. A pack let go over an item
+/// slot, where it does not fit, goes on the back too.
 /// </summary>
 internal sealed class BodyInventory : IGripExtension
 {
@@ -44,8 +47,8 @@ internal sealed class BodyInventory : IGripExtension
     /// <summary><c>Character.CanDoInput</c> (Character.cs:1754, internal).</summary>
     public static Func<Character, bool> CanDoInput;
 
-    /// <summary>Most anchors a layout has: the hotbar keys plus the two shoulder anchors.</summary>
-    public const int MaxSlots = BodySlotLayout.MaxHotbar + 2;
+    /// <summary>Most anchors a layout has: the hotbar keys, the two shoulder anchors and the pack's belt slot.</summary>
+    public const int MaxSlots = BodySlotLayout.MaxHotbar + 3;
     private const byte PackSlot = 3;
     private const byte OverflowSlot = 250;
 
@@ -63,7 +66,24 @@ internal sealed class BodyInventory : IGripExtension
     private int revision = -1;
     private int hotbarCount = -1;
 
+    /// <summary>The pack's belt slot is laid out on the left: the main hand's side.</summary>
+    private bool packLeft;
+
+    /// <summary>How many of <see cref="slots"/> are there now: all, or without the last one, the pack's belt slot, while
+    /// no pack is worn or its setting is off. No hand hovers, takes or stows at a slot that is not there.</summary>
+    private int live;
+
+    // Which game slot each belt position shows (#444), and the run it was made in: a new run starts with the game's.
+    private readonly BeltOrder order = new();
+    private Guid orderRun;
+
+    /// <summary>Item positions laid out: the first entries of <see cref="slots"/>, which <see cref="order"/> covers.</summary>
+    private int positions = BodySlotLayout.MaxHotbar;
+
     private int pendingKey = -1;
+
+    /// <summary>The belt position the pending key's item goes to once the game takes the key, -1 for none.</summary>
+    private int pendingMove = -1;
     private int pendingFrame;
     private bool pendingLeft;
 
@@ -98,10 +118,31 @@ internal sealed class BodyInventory : IGripExtension
     /// <summary>Anchors are valid for this frame (VR active, head tracked, feature on).</summary>
     public bool Valid { get; private set; }
 
-    /// <summary>The body slot where the held item would land if its hand opened this frame (the stow ghost), -1 for
-    /// none: from the release's own decision (<see cref="UpdateStow"/>). -1 too for a held pack going on the back from
-    /// a belt slot, which stows with no slot to show.</summary>
-    internal int StowTarget { get; private set; } = -1;
+    /// <summary>What the belt draws this frame (<see cref="Cell"/>), from the grips' and releases' own decisions
+    /// (<see cref="UpdateScene"/>).</summary>
+    private BeltScene scene = BeltScene.None;
+
+    /// <summary>The body slot where the held item, or the pack carried beside it, would land if its hand opened this
+    /// frame, -1 for none. -1 too for a pack going on the back from an item slot while its own belt slot is hidden,
+    /// which stows with no slot to show.</summary>
+    internal int StowTarget => scene.Stow >= 0 ? scene.Stow : scene.StowOther;
+
+    /// <summary>Slot <paramref name="i"/> is where a hand is about to put something: its cell stays drawn whole.</summary>
+    internal bool Lands(int i) => i == scene.Stow || i == scene.StowOther;
+
+    /// <summary>What slot <paramref name="i"/>'s cell shows this frame (Core <see cref="BeltCells"/>).</summary>
+    internal BeltCell Cell(int i)
+    {
+        var c = Character.localCharacter;
+        var stowSlot =
+            scene.Stow >= 0 && c != null && c.player != null
+                ? c.player.GetItemSlot(slots[scene.Stow].GameSlot)
+                : null;
+        return BeltCells.At(slots, i, scene, stowSlot != null && !stowSlot.IsEmpty());
+    }
+
+    /// <summary>A hotbar key waits for the game to take it (vr.671).</summary>
+    internal bool KeyPending => pendingKey >= 0;
 
     /// <summary>Stow-start ticks played so far (the self-test counts them).</summary>
     internal int StowTicks { get; private set; }
@@ -111,8 +152,9 @@ internal sealed class BodyInventory : IGripExtension
 
     private readonly int[] entryTicks = new int[2];
 
-    /// <summary>Anchors in the current layout: the game's hotbar slots, then the two shoulder anchors.</summary>
-    public int Count => slots.Length;
+    /// <summary>Anchors there now: the game's hotbar slots, the two shoulder anchors, then the pack's belt slot while a
+    /// pack is worn or carried.</summary>
+    public int Count => live;
 
     public BodySlot Slot(int i) => slots[i];
 
@@ -144,7 +186,7 @@ internal sealed class BodyInventory : IGripExtension
         var rig = VRRig.Instance;
         if (!Valid || rig == null || rig.Origin == null)
             return false;
-        for (int i = 0; i < slots.Length; i++)
+        for (int i = 0; i < live; i++)
         {
             if (slots[i].GameSlot != gameSlot)
                 continue;
@@ -159,13 +201,21 @@ internal sealed class BodyInventory : IGripExtension
     {
         var cfg = InventoryConfig.Instance;
         Valid = VRSession.Active && cfg.BodySlots && VRInput.HeadTracked;
+        // The host makes the id about 2 s into a run and sends it to clients (RunManager.cs:102, :219-232); a reconnect
+        // keeps it and the airport has none, so both keep the order.
+        var run = RunManager.Instance;
+        if (run != null && run.RunId != Guid.Empty && run.RunId != orderRun)
+        {
+            orderRun = run.RunId;
+            ResetOrder();
+        }
         // A draw waits for a put-away still landing (Interact.PutAwayGuard): its RPC would stash what the draw equips.
         if (pendingKey >= 0 && Interact.PutAwayGuard.Pending)
             pendingFrame = Time.frameCount;
         if (pendingKey >= 0 && Time.frameCount - pendingFrame > 1)
         {
             // DoSwitching returned early on one of its gates (mid-use, climbing, cooldown...): say so.
-            pendingKey = -1;
+            pendingKey = pendingMove = -1;
             Refuse(pendingLeft, DenyReason.CantSwitch);
         }
         if (!Valid)
@@ -179,11 +229,11 @@ internal sealed class BodyInventory : IGripExtension
             bodyYaw.Reset();
             stowCue[0].Reset();
             stowCue[1].Reset();
-            StowTarget = -1;
+            scene = BeltScene.None;
             return;
         }
 
-        UpdateStow(c);
+        UpdateScene(c);
         // One belt slot per game hotbar slot (Player.itemSlots, Player.cs:17), capped at the keys DoSwitching reads.
         UpdateAnchors(
             c.player != null ? c.player.itemSlots.Length : BodySlotLayout.MaxHotbar,
@@ -201,6 +251,68 @@ internal sealed class BodyInventory : IGripExtension
                 wheelHand = -1;
             else
                 input.interactIsPressed = true;
+        }
+        StepPosition(c, input);
+    }
+
+    /// <summary>Hotbar next and previous step in game-slot order (CharacterItems.cs:730-756), which jumps about on a
+    /// reordered belt: there the step becomes the key of the neighbour position. In the game's order, or while a gate
+    /// would refuse it, vanilla's own step runs untouched.</summary>
+    private void StepPosition(Character c, CharacterInput input)
+    {
+        int by =
+            input.selectSlotForwardWasPressed ? 1
+            : input.selectSlotBackwardWasPressed ? -1
+            : 0;
+        if (
+            by == 0
+            || order.IsGames
+            || positions != BodySlotLayout.MaxHotbar
+            || c != Character.localCharacter
+            || SwitchBlocked(c)
+        )
+            return;
+        input.selectSlotForwardWasPressed = input.selectSlotBackwardWasPressed = false;
+        // A key already on its way (a stow, a draw) wins.
+        if (pendingKey >= 0)
+            return;
+        byte to = order.Step(c.refs.items.lastSelectedSlot.Value, by);
+        // Key 3 drops a carried friend (CharacterItems.cs:821); vanilla's step onto the pack does not.
+        if (to == PackSlot && c.data.carriedPlayer != null)
+            to = order.Step(to, by);
+        PressKey(to, VRInput.LeftHanded);
+    }
+
+    /// <summary>The belt shows the game's order again: a new run, and the self-test between its cases.</summary>
+    internal void ResetOrder()
+    {
+        order.Reset();
+        pendingMove = -1;
+        ApplyOrder();
+    }
+
+    /// <summary>Gives every item position the game slot it shows: after each rebuild of <see cref="slots"/> and each
+    /// change of <see cref="order"/>. The scene's item indices then mean other items, and a stow that moved one is
+    /// done.</summary>
+    private void ApplyOrder()
+    {
+        scene.Stow = scene.Out = -1;
+        for (int i = 0; i < positions; i++)
+            slots[i] = slots[i].With(order[i]);
+    }
+
+    /// <summary>The item of <paramref name="gameSlot"/> shows at position <paramref name="to"/> from now on, and what
+    /// was there at its old one. Item positions only: the pack's anchors answer to a game slot too, outside the
+    /// order.</summary>
+    private void MoveTo(int gameSlot, int to)
+    {
+        for (int i = 0; i < positions; i++)
+        {
+            if (slots[i].GameSlot != gameSlot || i == to)
+                continue;
+            order.Swap(i, to);
+            ApplyOrder();
+            return;
         }
     }
 
@@ -229,7 +341,7 @@ internal sealed class BodyInventory : IGripExtension
         if (!on)
             return;
         Valid = false;
-        StowTarget = -1;
+        scene = BeltScene.None;
         nearSlot[0] = nearSlot[1] = -1;
         UpdateAnchors(BodySlotLayout.MaxHotbar, cfg, dt);
     }
@@ -240,17 +352,41 @@ internal sealed class BodyInventory : IGripExtension
         lastAnchorsOk = anchorsOk;
         lastHeadNeck = headNeck;
         lastHeadYaw = headYaw;
-        if (revision != cfg.Revision || hotbar != hotbarCount)
+        if (revision != cfg.Revision || hotbar != hotbarCount || packLeft != VRInput.LeftHanded)
         {
             revision = cfg.Revision;
             hotbarCount = hotbar;
-            slots = BodySlotLayout.Create(cfg.Layout, hotbar, cfg.Radius, cfg.Height, cfg.Distance);
-            // Indices into the old array mean nothing now.
+            packLeft = VRInput.LeftHanded;
+            slots = BodySlotLayout.Create(
+                cfg.Layout,
+                hotbar,
+                cfg.Radius,
+                cfg.Height,
+                cfg.Distance,
+                packLeft
+            );
+            // The order outlives a moved slider. With the belt hidden only the game's 2D hotbar shows the items, in the
+            // game's order, so the belt keeps to it.
+            int count = Math.Min(hotbar, BodySlotLayout.MaxHotbar);
+            if (count != positions || !cfg.Ghosts)
+                order.Reset();
+            positions = count;
+            pendingMove = -1;
+            ApplyOrder();
+            // Indices into the old array mean nothing now. What is out stays: a dragged slider rebuilds every frame, and
+            // the white cell would flicker.
+            scene = OutScene(Character.localCharacter);
             nearSlot[0] = nearSlot[1] = drawSlot[0] = drawSlot[1] = -1;
             intent[0].Reset();
             intent[1].Reset();
             lastAnchorsOk = false;
         }
+        var c = Character.localCharacter;
+        bool pack = cfg.PackSlot && (Preview || (c != null && BackFilled(c)));
+        live = slots.Length - (pack ? 0 : 1);
+        for (int h = 0; h < 2; h++)
+            if (nearSlot[h] >= live)
+                nearSlot[h] = -1;
         var headPos = VRInput.HeadPosition.N();
         var headRot = VRInput.HeadRotation.N();
         yaw = bodyYaw.Update(
@@ -271,7 +407,10 @@ internal sealed class BodyInventory : IGripExtension
     {
         ref var state = ref VRInput.Hand(hand == 0);
         int near = -1;
-        bool holds = c.data.currentItem != null && LocalHold.ItemInLeftHand == (hand == 0);
+        // A pack carried beside an item is let go as far out as one held alone, and that hand draws nothing.
+        bool holds =
+            (c.data.currentItem != null && LocalHold.ItemInLeftHand == (hand == 0))
+            || PackHold.Instance.Carrying(hand == 0);
         if (state.Tracked)
         {
             // Hysteresis: the slot a hand is in lets go only 10% past its radius, so an edge does not flicker. A holding
@@ -287,10 +426,10 @@ internal sealed class BodyInventory : IGripExtension
         if (near >= 0 && near != nearSlot[hand])
         {
             // Tick on entering a slot this free hand can draw from; the holding hand ticks only where a release would
-            // stow (UpdateStow), so a refused slot or a fast pass stays quiet (#172, #271).
+            // stow (UpdateScene), so a refused slot or a fast pass stays quiet (#172, #271).
             // A wall climb refuses a belt draw (ClaimPress), so that slot stays quiet: the grip catches the wall.
             var look = Look(c, near);
-            bool climbRefuses = c.data.isClimbing && slots[near].GameSlot != PackSlot;
+            bool climbRefuses = c.data.isClimbing && !slots[near].Back;
             if (!holds && !climbRefuses && look is SlotLook.Filled or SlotLook.Full)
             {
                 Haptics.Play(hand == 0, HapticVocabulary.Tick);
@@ -340,14 +479,17 @@ internal sealed class BodyInventory : IGripExtension
     {
         var slot = slots[i];
         if (c == null || c.player == null)
-            return Preview && slot.GameSlot != PackSlot ? SlotLook.Empty : SlotLook.Hidden;
+            return Preview && !slot.Back ? SlotLook.Empty : SlotLook.Hidden;
         var selected = c.refs.items.currentSelectedSlot;
         bool holding = c.data.currentItem != null;
         if (slot.GameSlot == PackSlot)
         {
-            if (!InventoryConfig.Instance.BackpackOverShoulder)
+            if (!PackOn(slot))
                 return SlotLook.Hidden;
-            if (holding && selected.IsSome && selected.Value == PackSlot)
+            if (
+                PackHold.Instance.Active
+                || (holding && selected.IsSome && selected.Value == PackSlot)
+            )
                 return SlotLook.Selected;
             return c.player.backpackSlot.IsEmpty() ? SlotLook.Hidden : SlotLook.Filled;
         }
@@ -360,7 +502,7 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     private int Find(NVector3 trackingPos, float scale) =>
-        BodySlotLayout.Find(trackingPos, anchors, slots, slots.Length, scale, headNeck, yaw);
+        BodySlotLayout.Find(trackingPos, anchors, slots, live, scale, headNeck, yaw);
 
     /// <summary>The slot this holding hand's release answers at now, -1 for none. One rule for the light, the stow, its
     /// cue and the rest that stops a use (<see cref="BodySlotLayout.FindHeld"/>): they agree at the slot's edge too.</summary>
@@ -369,7 +511,7 @@ internal sealed class BodyInventory : IGripExtension
             VRInput.Hand(left).Position.N(),
             anchors,
             slots,
-            slots.Length,
+            live,
             nearSlot[HandIndex(left)],
             headNeck,
             yaw
@@ -384,6 +526,20 @@ internal sealed class BodyInventory : IGripExtension
         && c.player != null
         && c.player.backpackSlot.itemSlotID == PackSlot;
 
+    private static bool BackFilled(Character c) =>
+        c.player != null && !c.player.backpackSlot.IsEmpty();
+
+    /// <summary>This pack place is in use: <c>Inventory.BackpackOverShoulder</c> switches the shoulders only, and the belt
+    /// slot is not in <see cref="live"/> while its own setting is off.</summary>
+    private static bool PackOn(in BodySlot slot) =>
+        !slot.Back || InventoryConfig.Instance.BackpackOverShoulder;
+
+    /// <summary>A grip at a belt slot goes elsewhere. The game refuses switches while climbing (CharacterItems.cs:735), so
+    /// a climbing hand over a slot catches the wall instead. A free hand right on something to grab (its glow) takes that:
+    /// the front slot sits where a waist-high table's edge is (issue #49). Neither lies in a shoulder grip's way.</summary>
+    private static bool Yields(in GripHookContext ctx) =>
+        ctx.Character.data.isClimbing || (ctx.TargetAtHand && !ctx.ThisHandHolds);
+
     // ------------------------------------------------------------------ grip hooks
 
     public bool ClaimPress(in GripHookContext ctx)
@@ -397,21 +553,19 @@ internal sealed class BodyInventory : IGripExtension
         var slot = slots[i];
         if (slot.GameSlot == PackSlot)
         {
-            // A holding hand at the shoulder keeps its own grip: opening it there stashes (TryHeldRelease).
-            if (!InventoryConfig.Instance.BackpackOverShoulder || ctx.ThisHandHolds)
+            // A holding hand at the pack keeps its own grip: opening it there stashes (TryHeldRelease).
+            if (!PackOn(slot) || ctx.ThisHandHolds || (!slot.Back && Yields(ctx)))
                 return false;
-            // With the panel the pack goes into the hand (PackHold, asked first): only the friend drop stays here.
-            return c.data.carriedPlayer != null
-                || (!PackHold.PanelOn && !c.player.backpackSlot.IsEmpty());
+            // A carried friend rides on the back: only a shoulder grip puts them down.
+            if (c.data.carriedPlayer != null)
+                return slot.Back;
+            // With the panel the pack goes into the hand (PackHold, asked first).
+            return !PackHold.PanelOn && BackFilled(c);
         }
         var look = Look(c, i);
         // Drawing needs a filled slot whose item is not already in a hand; reaching to an empty slot stays free for
-        // grabbing or climbing. The game refuses switches while climbing (CharacterItems.cs:735), so a climbing
-        // hand over a slot catches the wall instead. A free hand right on something to grab (its glow) takes that:
-        // the front slot sits where a waist-high table's edge is (issue #49).
-        return look == SlotLook.Filled
-            && !c.data.isClimbing
-            && !(ctx.TargetAtHand && !ctx.ThisHandHolds);
+        // grabbing or climbing.
+        return look == SlotLook.Filled && !Yields(ctx);
     }
 
     public void BeginPress(in GripHookContext ctx)
@@ -457,15 +611,22 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     /// <summary>Who takes the holding hand's release of this draw grip (<see cref="EndPress"/> past its early returns,
-    /// and its preview in <see cref="UpdateStow"/>), or null to let it drop or throw.</summary>
+    /// and its preview in <see cref="UpdateScene"/>), or null to let it drop or throw.</summary>
     private IGripExtension OwnGripTaker(in GripHookContext ctx, int drawn, bool leftSlot)
     {
         // A drawn item let go with its laser on a pocket slice goes in there (PackPanel): this grip is ours, so the
         // held-release hooks are never offered it.
         if (PackPanel.Instance.TryHeldRelease(ctx))
             return PackPanel.Instance;
-        // Changed your mind: the drawn item goes back if the grip opens over a slot after leaving it.
-        return drawn >= 0 && leftSlot && TryHeldRelease(ctx) ? this : null;
+        // Changed your mind: the drawn item goes back if the grip opens over a slot after leaving it. A throw is a throw
+        // there too, as for an item gripped any other way (issue #83).
+        return
+            drawn >= 0
+            && leftSlot
+            && !PhysicalInteraction.ThrowsNow(ctx.Left)
+            && TryHeldRelease(ctx)
+            ? this
+            : null;
     }
 
     /// <summary>A release at a body slot (<see cref="ReleaseAt"/>): a refusal keeps the item; a stow holsters it, puts
@@ -490,8 +651,10 @@ internal sealed class BodyInventory : IGripExtension
         var selected = c.refs.items.currentSelectedSlot;
         if (slots[i].GameSlot != PackSlot)
         {
-            // Pressing the selected slot again holsters (CharacterItems.cs:794); for the held pack, onto the back.
-            PressKey(selected.Value, ctx.Left);
+            // Pressing the selected slot again holsters (CharacterItems.cs:794); for the held pack, onto the back, which
+            // moves nothing on the belt.
+            bool moves = selected.Value < positions && InventoryConfig.Instance.Ghosts;
+            PressKey(selected.Value, ctx.Left, moves ? i : -1);
             Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
         }
         else if (selected.Value == PackSlot)
@@ -507,7 +670,7 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     /// <summary>What letting go of the held item with this hand does now, and at which slot <paramref name="i"/> (-1
-    /// none): the one decision the release (<see cref="TryHeldRelease"/>) and the stow cue (<see cref="UpdateStow"/>)
+    /// none): the one decision the release (<see cref="TryHeldRelease"/>) and the stow cue (<see cref="UpdateScene"/>)
     /// share.</summary>
     private SlotRelease ReleaseAt(Character c, bool left, out int i, out DenyReason why)
     {
@@ -532,30 +695,56 @@ internal sealed class BodyInventory : IGripExtension
         var pack = c.player.backpackSlot;
         var f = new StowFacts
         {
-            AtShoulder = slots[i].GameSlot == PackSlot,
+            AtPack = slots[i].GameSlot == PackSlot,
             OwnSlot = selected.IsSome && selected.Value <= PackSlot,
             CanPocket = item.UIData.canPocket,
             Blocked = SwitchBlocked(c) ? BlockReason(c) : DenyReason.None,
-            OverShoulder = InventoryConfig.Instance.BackpackOverShoulder,
+            PackZoneOn = PackOn(slots[i]),
             HoldingPack = selected.IsSome && selected.Value == PackSlot,
             PackWorn = !pack.IsEmpty(),
             Rocketpack = pack.backpackType == BackpackSlot.BackpackType.Rocketpack,
             CanBackpack = item.UIData.canBackpack,
         };
         // The pocket lookup reads the worn pack's data: only where a stash could happen.
-        f.HasFreePocket = f.AtShoulder && f.PackWorn && FreePocket(c) >= 0;
+        f.HasFreePocket = f.AtPack && f.PackWorn && FreePocket(c) >= 0;
         return SlotStow.Verdict(f, out why);
     }
 
-    /// <summary>
-    /// The stow cue, per frame before the anchors move (the release reads them as they are): a holding hand whose
-    /// release this frame would stow (<see cref="PhysicalInteraction.HeldReleaseTaker"/> names this feature, and for
-    /// its own draw grip <see cref="OwnGripTaker"/> agrees, or names <see cref="PackHold"/> wearing the carried pack)
-    /// ticks once (<see cref="StowCue"/>) and sets <see cref="StowTarget"/>.
-    /// </summary>
-    private void UpdateStow(Character c)
+    /// <summary>The game slot of the held item, or -1.</summary>
+    private static int HeldSlot(Character c)
     {
-        int target = -1;
+        if (c == null || c.data.currentItem == null)
+            return -1;
+        var selected = c.refs.items.currentSelectedSlot;
+        return selected.IsSome ? selected.Value : -1;
+    }
+
+    /// <summary>The scene of what is out now, with no hand about to act.</summary>
+    private BeltScene OutScene(Character c)
+    {
+        var next = BeltScene.None;
+        int held = HeldSlot(c);
+        for (int i = 0; i < positions; i++)
+            if (slots[i].GameSlot == held)
+                next.Out = i;
+        next.PackOut = held == PackSlot || PackHold.Instance.Active;
+        next.Full = held == OverflowSlot;
+        return next;
+    }
+
+    /// <summary>
+    /// What the belt shows, per frame before the anchors move (the grip and the release read them as they are): what is
+    /// out, where a free hand's grip acts (<see cref="TakeAt"/>) and where a release of a holding hand puts its item. That
+    /// is the release's own answer: <see cref="PhysicalInteraction.HeldReleaseTaker"/> names this feature, and for its own
+    /// draw grip <see cref="OwnGripTaker"/> agrees, or <see cref="PackHold"/> wears the pack it carries. Such a hand ticks
+    /// once per slot (<see cref="StowCue"/>).
+    /// </summary>
+    private void UpdateScene(Character c)
+    {
+        int held = HeldSlot(c);
+        var next = OutScene(c);
+        next.TakeLeft = TakeAt(c, true);
+        next.TakeRight = TakeAt(c, false);
         var rig = VRRig.Instance;
         for (int h = 0; h < 2; h++)
         {
@@ -577,37 +766,72 @@ internal sealed class BodyInventory : IGripExtension
                 reaches =
                     !shoulderGrip[h] && OwnGripTaker(ctx, drawSlot[h], leftDrawSlot[h]) == this;
             }
-            var verdict = ReleaseAt(c, left, out int at, out _);
+            var verdict = ReleaseAt(c, left, out int at, out var why);
             bool stows = reaches && verdict == SlotRelease.Stow;
-            // A carried pack let go at the shoulder goes back on through PackHold's own release, not this one.
+            // A carried pack goes back on through PackHold's own release, not this one.
             if (taker == PackHold.Instance && PackHold.Instance.WouldWear(c, left))
             {
                 stows = true;
                 at = FindHeld(left);
             }
-            if (stowCue[h].Update(stows, at >= 0))
+            if (stows)
+            {
+                at = LandsAt(at, held == PackSlot);
+                next.Stow = StowsAt(at, next.Out);
+            }
+            // A short lock (a cooldown, a climb) shows nothing: red would flash after every draw.
+            else if (
+                reaches
+                && verdict == SlotRelease.Refuse
+                && why is DenyReason.CantHolster or DenyReason.PackFull
+            )
+                next.Refused = at;
+            else if (PackHold.Instance.WouldWearWorn(c, left))
+            {
+                stows = true;
+                at = LandsAt(FindHeld(left), true);
+                next.StowOther = StowsAt(at, -1);
+            }
+            if (stowCue[h].Update(stows, at))
             {
                 Haptics.Play(left, HapticVocabulary.Tick);
                 StowTicks++;
             }
-            if (stows)
-                target = TargetSlot(c, at);
         }
-        StowTarget = target;
+        // While a key waits for the game, the scene it was pressed in stays: rebuilt with the hand already open, the
+        // cell would flash back to white before the item is put away.
+        if (pendingKey < 0)
+            scene = next;
     }
 
-    /// <summary>The body slot a stow at slot <paramref name="at"/> shows its ghost in: where the item lands.</summary>
-    private int TargetSlot(Character c, int at)
+    /// <summary>Where a release at slot <paramref name="at"/> puts what it lets go: there, except a
+    /// <paramref name="pack"/> over an item position, which goes on the back, its own belt slot (there or not). The stow
+    /// cue is keyed on this, so a pack that slides along the item slots ticks once.</summary>
+    private int LandsAt(int at, bool pack) =>
+        pack && slots[at].GameSlot != PackSlot ? slots.Length - 1 : at;
+
+    /// <summary>The body slot that shows a stow landing at <paramref name="at"/> (<see cref="LandsAt"/>), -1 for the
+    /// pack's belt slot while it is hidden; <paramref name="own"/> is the held item's position, -1 for none.</summary>
+    private int StowsAt(int at, int own)
     {
         if (slots[at].GameSlot == PackSlot)
-            return at;
-        // A belt stow has an own slot (SlotStow.Verdict): the key press puts the item back there, whichever slot the
-        // hand is in.
-        var s = c.refs.items.currentSelectedSlot;
-        // The held pack goes on the back, which has no belt slot to show.
-        if (s.Value == PackSlot)
+            return at < live ? at : -1;
+        // With the belt hidden the item goes back to its own slot, whichever the hand is in.
+        return InventoryConfig.Instance.Ghosts || own < 0 ? at : own;
+    }
+
+    /// <summary>The slot this free hand's grip would act at now, -1 for none: the press's own decision
+    /// (<see cref="PhysicalInteraction.PressTaker"/>), less the claims it would then refuse.</summary>
+    private int TakeAt(Character c, bool left)
+    {
+        var taker = PhysicalInteraction.PressTaker(left);
+        if (taker == PackHold.Instance)
+            return PackHold.StartRefusal(c) == DenyReason.None ? FindHeld(left) : -1;
+        if (taker != this)
             return -1;
-        return s.Value < hotbarCount ? s.Value : at;
+        int i = Find(VRInput.Hand(left).Position.N(), 1f);
+        bool acts = i >= 0 && (slots[i].GameSlot == PackSlot ? OpensWheel(c) : !SwitchBlocked(c));
+        return acts ? i : -1;
     }
 
     /// <summary>Opening this hand's grip here answers for the held item: a body slot (<see cref="TryHeldRelease"/>) or a
@@ -639,7 +863,7 @@ internal sealed class BodyInventory : IGripExtension
             return i;
         var selected = c.refs.items.currentSelectedSlot;
         return
-            InventoryConfig.Instance.BackpackOverShoulder
+            PackOn(slots[i])
             && (!c.player.backpackSlot.IsEmpty() || (selected.IsSome && selected.Value == PackSlot))
             ? i
             : -1;
@@ -668,28 +892,28 @@ internal sealed class BodyInventory : IGripExtension
         if (c.player.backpackSlot.IsEmpty())
             return;
 
-        var visuals = c.refs.backpackHandler.activeBackpackVisuals;
-        var type = c.player.backpackSlot.backpackType;
-        // A worn rocket pack has no pockets: its interact lights it. Never light it by reaching over the shoulder.
-        if (
-            visuals == null
-            || type == BackpackSlot.BackpackType.Rocketpack
-            || c.data.usingWheel
-            || CanDoInput == null
-            || !CanDoInput(c)
-        )
+        if (!OpensWheel(c))
         {
             Refuse(left, DenyReason.CantSwitch);
             return;
         }
         // Same call the worn pack's own interaction makes (BackpackOnBackVisuals.cs:162): opens the wheel.
-        visuals.Interact_CastFinished(c);
+        c.refs.backpackHandler.activeBackpackVisuals.Interact_CastFinished(c);
         if (c.data.usingBackpackWheel)
         {
             wheelHand = hand;
             Haptics.Play(left, HapticVocabulary.Thunk());
         }
     }
+
+    /// <summary>A grip at the pack opens the worn pack's wheel now. A worn rocket pack has no pockets: its interact lights
+    /// it. Never light it by reaching over the shoulder.</summary>
+    private static bool OpensWheel(Character c) =>
+        c.refs.backpackHandler.activeBackpackVisuals != null
+        && c.player.backpackSlot.backpackType != BackpackSlot.BackpackType.Rocketpack
+        && !c.data.usingWheel
+        && CanDoInput != null
+        && CanDoInput(c);
 
     private static int FreePocket(Character c)
     {
@@ -702,8 +926,12 @@ internal sealed class BodyInventory : IGripExtension
             );
     }
 
-    /// <summary>The <paramref name="left"/> hand is at the shoulder pack anchor, as far out as a release there answers
-    /// (<see cref="FindHeld"/>): where <see cref="PackHold"/> takes the pack off and puts it back on. Not gated by
+    /// <summary>This hand is where a body slot answers, as far out as a release does: its grip is previewed in full,
+    /// so the slot's cell shows what it would do.</summary>
+    internal bool AtSlot(bool left) => Valid && FindHeld(left) >= 0;
+
+    /// <summary>The <paramref name="left"/> hand is at a shoulder anchor or the pack's belt slot, as far out as a release
+    /// there answers (<see cref="FindHeld"/>): where <see cref="PackHold"/> puts the pack back on. Not gated by
     /// <c>Inventory.BackpackOverShoulder</c>: a carried pack always goes back on there.</summary>
     internal bool AtPackAnchor(bool left)
     {
@@ -712,6 +940,30 @@ internal sealed class BodyInventory : IGripExtension
             return false;
         int i = FindHeld(left);
         return i >= 0 && slots[i].GameSlot == PackSlot;
+    }
+
+    /// <summary>The <paramref name="left"/> hand is at an item position, as far out as a release there answers, with
+    /// <c>Inventory.HolsterOnRelease</c> on: a carried pack does not fit there, so it goes on the back (#464).</summary>
+    internal bool AtItemPosition(bool left)
+    {
+        var c = Character.localCharacter;
+        if (c == null || !Ready(c) || !InventoryConfig.Instance.HolsterOnRelease)
+            return false;
+        int i = FindHeld(left);
+        return i >= 0 && slots[i].GameSlot != PackSlot;
+    }
+
+    /// <summary>A free hand's grip here takes the pack (<see cref="PackHold"/>): at a shoulder, or at its belt slot unless
+    /// the grip has something else to catch (<see cref="Yields"/>).</summary>
+    internal bool TakesPack(in GripHookContext ctx)
+    {
+        if (!Ready(ctx.Character))
+            return false;
+        int i = FindHeld(ctx.Left);
+        return i >= 0
+            && slots[i].GameSlot == PackSlot
+            && PackOn(slots[i])
+            && (slots[i].Back || !Yields(ctx));
     }
 
     /// <summary>The pack held in hand (slot 3 selected) goes back on: hotbar 4 again, vanilla <c>EquipSlot(None)</c>
@@ -744,9 +996,12 @@ internal sealed class BodyInventory : IGripExtension
             || c.input.itemSwitchBlocked;
     }
 
-    private void PressKey(int key, bool left)
+    /// <summary>Hands the game one hotbar key; <paramref name="moveTo"/> is the belt position its item shows at once the
+    /// key is taken (a refused key moves nothing), -1 to leave the order alone.</summary>
+    private void PressKey(int key, bool left, int moveTo = -1)
     {
         pendingKey = key;
+        pendingMove = moveTo;
         pendingFrame = Time.frameCount;
         pendingLeft = left;
     }
@@ -764,7 +1019,10 @@ internal sealed class BodyInventory : IGripExtension
         var c = Character.localCharacter;
         if (c == null || c.input != input)
             return false;
-        pendingKey = -1;
+        int move = pendingMove;
+        pendingKey = pendingMove = -1;
+        if (move >= 0)
+            MoveTo(key, move);
         return true;
     }
 

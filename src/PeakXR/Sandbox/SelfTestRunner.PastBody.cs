@@ -22,8 +22,8 @@ internal sealed partial class SelfTestRunner
     /// vr.495 (Bandages), vr.495b (FirstAidKit, the big one): given to the hand that did not hold the last item while it
     /// rests on the chest, it waits for the hand to move. Held just under the belt, the item itself on the body and
     /// the hand not counting, it starts nothing. Carried from there, across the belly (hand and item in the press zone for
-    /// longer than the dwell, at either speed) to each hotbar slot, rested there and let go: no cast starts, nothing is spent, and it
-    /// is in its slot. Then it shakes at the edge of its own slot (<see cref="ShakeAtSlotEdge"/>, #324), and a cast started on the chest and carried on to the slot stops there and stows. Then
+    /// longer than the dwell, at either speed) to each belt position, rested there and let go: no cast starts, nothing is spent, and
+    /// it is stowed and drawn again there (#444). Then it shakes at the edge of its own slot (<see cref="ShakeAtSlotEdge"/>, #324), and a cast started on the chest and carried on to the slot stops there and stows. Then
     /// drawn and lifted straight up to the chest, held still, it heals (<see cref="BandageHeld"/>).
     /// </summary>
     IEnumerator BandagePastBodyStep(Item prefab)
@@ -159,9 +159,10 @@ internal sealed partial class SelfTestRunner
                     Fail("the carry to the belt started the use: " + at);
                     yield break;
                 }
-                yield return StowedThenDraw(left, slot, selected.Value, prefab.itemID, at);
+                yield return StowedThenDraw(left, to, selected.Value, prefab.itemID, at);
                 if (!stepOk)
                     yield break;
+                slot = to;
                 carries += at + "; ";
             }
         }
@@ -335,7 +336,7 @@ internal sealed partial class SelfTestRunner
         int packSlot = -1;
         for (int i = 0; i < inv.Count; i++)
         {
-            if (inv.Slot(i).GameSlot == 3 && Vector3.Dot(inv.Anchor(i) - head, side) > 0f)
+            if (inv.Slot(i).Back && Vector3.Dot(inv.Anchor(i) - head, side) > 0f)
                 packSlot = i;
         }
         if (packSlot < 0)
@@ -806,7 +807,8 @@ internal sealed partial class SelfTestRunner
         yield return MoveTrack(left, head + forward * 0.5f + Vector3.down * 0.4f, 0.3f);
     }
 
-    /// <summary>The held item goes into its hotbar slot, and a grip there draws it back.</summary>
+    /// <summary>The held item goes into its hotbar slot <paramref name="gameSlot"/>, and a grip at the belt position
+    /// <paramref name="slot"/> it was let go at draws it back.</summary>
     IEnumerator StowedThenDraw(bool left, int slot, byte gameSlot, ushort id, string at)
     {
         yield return Until(() => HeldItem() == null, 2f, "not stowed on release: " + at);

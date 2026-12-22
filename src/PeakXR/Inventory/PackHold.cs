@@ -14,8 +14,8 @@ namespace PeakXR.Inventory;
 /// selected, the pack the game's held item, in the carrying hand) or Worn (the pack stays worn, the other hand holds
 /// an item, a <see cref="PackStandIn"/> is drawn at the carrying hand). Core <see cref="PackCarry"/> decides each frame;
 /// this sends the vanilla calls: hotbar 4 for the switches and the wear, <c>DropItemFromSlotRPC(3)</c> for a Worn drop.
-/// A carry starts over the shoulder (this extension's grip), on a ground pack's pickup (<see cref="PickedUp"/>), or on
-/// held X (slot 3 selected by the player).
+/// A carry starts over the shoulder or at the pack's belt slot (this extension's grip), on a ground pack's pickup
+/// (<see cref="PickedUp"/>), or on held X (slot 3 selected by the player).
 /// </summary>
 internal sealed class PackHold : IGripExtension
 {
@@ -69,8 +69,8 @@ internal sealed class PackHold : IGripExtension
     /// <summary>The carrying hand: 0 left, 1 right, -1 no carry.</summary>
     public int CarryHand => carry.Hand;
 
-    /// <summary>A carry may start outside the shoulder grip: it can only go back on at the shoulder anchor, which
-    /// needs the body slots. Without them a ground pack is simply worn and held X stays vanilla.</summary>
+    /// <summary>A carry may start outside this extension's grip: it can only go back on at a body slot, which needs the
+    /// body slots. Without them a ground pack is simply worn and held X stays vanilla.</summary>
     private static bool CanCarry => PanelOn && InventoryConfig.Instance.BodySlots;
 
     /// <summary>This hand carries the pack, Held or Worn: <c>GripToggle</c> latches it.</summary>
@@ -175,20 +175,17 @@ internal sealed class PackHold : IGripExtension
 
     public bool ClaimPress(in GripHookContext ctx)
     {
-        // Only a free hand at the shoulder pack anchor, previews included (its open-hand hint): a ground pack's glow
-        // stays the normal pickup's.
+        // Only a free hand at the pack's own places, previews included (its open-hand hint): a ground pack's glow stays
+        // the normal pickup's, and at an item position the grip draws the item.
         var c = ctx.Character;
-        var cfg = InventoryConfig.Instance;
         return PanelOn
             && !carry.Active
             && !ctx.ThisHandHolds
-            && cfg.BackpackOverShoulder
-            && cfg.BodySlots
             && c == Character.localCharacter
             && c.player != null
             && !c.player.backpackSlot.IsEmpty()
             && c.data.carriedPlayer == null
-            && BodyInventory.Instance.AtPackAnchor(ctx.Left);
+            && BodyInventory.Instance.TakesPack(ctx);
     }
 
     public void BeginPress(in GripHookContext ctx)
@@ -196,11 +193,7 @@ internal sealed class PackHold : IGripExtension
         if (ctx.Preview)
             return;
         var c = ctx.Character;
-        var why = PackCarryRules.Start(
-            c.data.isClimbingAnything,
-            BodyInventory.SwitchBlocked(c),
-            BodyInventory.BlockReason(c)
-        );
+        var why = StartRefusal(c);
         if (why != DenyReason.None)
         {
             Refuse(ctx.Left, why);
@@ -210,7 +203,16 @@ internal sealed class PackHold : IGripExtension
         Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
     }
 
-    /// <summary>The shoulder grip opened. Its Held release never reaches <see cref="TryHeldRelease"/> (the hand's
+    /// <summary>Why a claimed grip would not take the pack off now, None when it does: for <see cref="BeginPress"/> and
+    /// the cell that shows it beforehand.</summary>
+    internal static DenyReason StartRefusal(Character c) =>
+        PackCarryRules.Start(
+            c.data.isClimbingAnything,
+            BodyInventory.SwitchBlocked(c),
+            BodyInventory.BlockReason(c)
+        );
+
+    /// <summary>The grip that took the pack opened. Its Held release never reaches <see cref="TryHeldRelease"/> (the hand's
     /// action stays Extension, PhysicalInteraction offers held-release hooks only to other grips), so the zone wear is
     /// here; elsewhere false lets the hand's own release drop or throw the pack. Worn: <see cref="Tick"/> answers.</summary>
     public bool EndPress(in GripHookContext ctx)
@@ -222,31 +224,54 @@ internal sealed class PackHold : IGripExtension
         var c = ctx.Character;
         if (!PackSelected(c))
             return true;
-        return ctx.ThisHandHolds && HeldAtAnchor(ctx.Left, ctx.HeldItem) && WearInZone(c, ctx.Left);
+        return ctx.ThisHandHolds && HeldInZone(ctx.Left, ctx.HeldItem) && WearInZone(c, ctx.Left);
     }
 
-    /// <summary>A grab-held (ground pickup, held X, regrip) Held carry opened at the shoulder: it goes back on (a
+    /// <summary>A grab-held (ground pickup, held X, regrip) Held carry opened in the wear zone: it goes back on (a
     /// <see cref="GripHookContext.Preview"/> only answers that it would).</summary>
     public bool TryHeldRelease(in GripHookContext ctx) =>
         ctx.ThisHandHolds
-        && HeldAtAnchor(ctx.Left, ctx.HeldItem)
+        && HeldInZone(ctx.Left, ctx.HeldItem)
         && (ctx.Preview || WearInZone(ctx.Character, ctx.Left));
 
     /// <summary>Opening this hand now would wear its carried pack: the test <see cref="EndPress"/> and
     /// <see cref="TryHeldRelease"/> pass before <see cref="WearInZone"/>, which then wears unless switching is blocked.
     /// For BodyInventory's stow cue, so it ticks exactly when this release wears.</summary>
     internal bool WouldWear(Character c, bool left) =>
-        HeldAtAnchor(left, c.data.currentItem) && !BodyInventory.SwitchBlocked(c);
+        HeldInZone(left, c.data.currentItem) && !BodyInventory.SwitchBlocked(c);
 
-    /// <summary>This hand carries <paramref name="held"/> as the Held pack, at the shoulder anchor: where both releases
-    /// reach <see cref="WearInZone"/>.</summary>
-    private bool HeldAtAnchor(bool left, Item held) =>
-        Carrying(left) && IsHeldCarry(held) && BodyInventory.Instance.AtPackAnchor(left);
+    /// <summary>Opening this hand now puts its pack, carried beside an item, back on: <see cref="PackCarry"/>'s Worn
+    /// release in the wear zone, which no grip hook sees.</summary>
+    internal bool WouldWearWorn(Character c, bool left) =>
+        Carrying(left) && !PackSelected(c) && carry.GripSeen && InWearZone(c, left);
+
+    /// <summary>Where this hand's pack, carried beside an item, goes back on when let go: one test for the release and its
+    /// cue. Over an item position only a slow release wears, as in <see cref="HeldInZone"/>.</summary>
+    private static bool InWearZone(Character c, bool left)
+    {
+        if (BodyInventory.Instance.AtPackAnchor(left))
+            return true;
+        var pack = c.player.backpackSlot.prefab;
+        return pack != null
+            && BodyInventory.Instance.AtItemPosition(left)
+            && !PhysicalInteraction.AtThrowSpeed(left, pack);
+    }
+
+    /// <summary>This hand carries <paramref name="held"/> as the Held pack, in the wear zone: where both releases reach
+    /// <see cref="WearInZone"/>. Over an item position a throw stays a throw: <see cref="EndPress"/> is asked before the
+    /// throw gate, and a pack swung forward passes the belt.</summary>
+    private bool HeldInZone(bool left, Item held) =>
+        Carrying(left)
+        && IsHeldCarry(held)
+        && (
+            BodyInventory.Instance.AtPackAnchor(left)
+            || (BodyInventory.Instance.AtItemPosition(left) && !PhysicalInteraction.ThrowsNow(left))
+        );
 
     private bool WearInZone(Character c, bool left)
     {
         bool blocked = BodyInventory.SwitchBlocked(c);
-        // Both hooks reach here only at the anchor (HeldAtAnchor): EndPress's shoulder grip and TryHeldRelease's grab-held.
+        // Both hooks reach here only in the zone (HeldInZone): EndPress's own grip and TryHeldRelease's grab-held.
         NoteRelease(left, "held, hook", blocked ? "refused: switching is blocked" : "wear", true);
         if (blocked)
         {
@@ -266,7 +291,7 @@ internal sealed class PackHold : IGripExtension
     /// back gate, so a drop that should have worn shows why. The gate's distance is printed from the tracked neck
     /// (<c>neck</c>), which BodyInventory.UpdateAnchors hangs every slot from, and from the drawn chest (<c>chest</c>,
     /// tracked neck + ChestFromView), which shows how far the body stood off the view. Once a release.</summary>
-    private void NoteRelease(bool left, string carry, string outcome, bool atAnchor)
+    private void NoteRelease(bool left, string carry, string outcome, bool inZone)
     {
         releaseNoteFrame = Time.frameCount;
         var inv = BodyInventory.Instance;
@@ -283,7 +308,7 @@ internal sealed class PackHold : IGripExtension
         for (int i = 0; i < inv.Count; i++)
         {
             var s = inv.Slot(i);
-            if (s.GameSlot != PackSlot)
+            if (!s.Back)
                 continue;
             float d = Vector3.Distance(hand, inv.Anchor(i));
             if (s.Offset.X < 0f)
@@ -304,7 +329,7 @@ internal sealed class PackHold : IGripExtension
         float aheadChest = off.z - chest.z;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[inventory] t{Time.unscaledTime:0.00} pack release ({carry}, {(left ? "left" : "right")} hand): {outcome}; at the anchor {atAnchor}; ahead neck {aheadNeck:0.00} chest {aheadChest:0.00} m (gate <= {BodySlotLayout.BackGateForward:0.00}); shoulder anchors L {l:0.00} R {r:0.00} m (catch {BodySlotLayout.BackRadius * BodySlotLayout.ReleaseReach:0.00}); hand from the tracked neck f{off.z:0.00} r{off.x:0.00} u{off.y:0.00} m; body-view f{body.z:0.00} r{body.x:0.00}, chest-view f{chest.z:0.00} r{chest.x:0.00}"
+                $"[inventory] t{Time.unscaledTime:0.00} pack release ({carry}, {(left ? "left" : "right")} hand): {outcome}; in the wear zone {inZone}; ahead neck {aheadNeck:0.00} chest {aheadChest:0.00} m (gate <= {BodySlotLayout.BackGateForward:0.00}); shoulder anchors L {l:0.00} R {r:0.00} m (catch {BodySlotLayout.BackRadius * BodySlotLayout.ReleaseReach:0.00}); hand from the tracked neck f{off.z:0.00} r{off.x:0.00} u{off.y:0.00} m; body-view f{body.z:0.00} r{body.x:0.00}, chest-view f{chest.z:0.00} r{chest.x:0.00}"
             )
         );
     }
@@ -352,7 +377,7 @@ internal sealed class PackHold : IGripExtension
             OtherHolds = c.data.currentItem != null && !packSelected,
             TempBusy = Selected(c, TempSlot) || !c.player.GetItemSlot(TempSlot).IsEmpty(),
             GripClosed = PhysicalInteraction.GripClosed(left0),
-            InZone = BodyInventory.Instance.AtPackAnchor(left0),
+            InZone = InWearZone(c, left0),
             OtherOnPanel = OtherOnPanel,
             Climbing = c.data.isClimbingAnything,
             CarryingFriend = c.data.carriedPlayer != null,

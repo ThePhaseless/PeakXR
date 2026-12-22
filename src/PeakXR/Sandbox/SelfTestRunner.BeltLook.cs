@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Interact;
 using PeakXR.Inventory;
 using PeakXR.VR;
 using UnityEngine;
@@ -9,8 +10,8 @@ using Zorro.Core;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>vr.634 (#313): the belt while something is held. A selected slot keeps the game's selected cell (the icon
-/// at full colour on the light tile, 1.2x), and since the cells skip the depth test, a cell fades where a hand, arm or
+/// <summary>vr.634 (#313, #445): the belt while something is held. At rest a cell has no fill. A selected slot keeps the
+/// game's selected cell (the icon at full colour on the light tile, 1.2x), one an empty hand reaches into is grey, and since the cells skip the depth test, a cell fades where a hand, arm or
 /// held item lies between the eye and it. The slot a hand is in stays drawn. The scene: three items on the belt, the head
 /// 60 degrees down.</summary>
 internal sealed partial class SelfTestRunner
@@ -136,7 +137,8 @@ internal sealed partial class SelfTestRunner
             : -1f;
     }
 
-    /// <summary>Hands aside: every hotbar slot drawn whole, at rest size. A fade here would empty the belt.</summary>
+    /// <summary>Hands aside: every hotbar slot drawn whole, at rest size, with no fill. A fade here would empty the
+    /// belt.</summary>
     void BeltRest(int[] body)
     {
         var parts = new List<string>();
@@ -151,6 +153,10 @@ internal sealed partial class SelfTestRunner
                 Fail(F($"rest: slot {i} faded to {cover:0.00} with the hands aside"));
             else if (Mathf.Abs(grow - 1f) > 0.02f)
                 Fail(F($"rest: slot {i} drawn at x{grow:0.00} of its catch size, want x1"));
+            else if (SlotGhosts.TileShown(i) || SlotGhosts.GreyShown(i))
+                Fail(
+                    $"rest: slot {i} has a fill (white {SlotGhosts.TileShown(i)}, grey {SlotGhosts.GreyShown(i)}) with its item put away"
+                );
             if (!stepOk)
                 break;
         }
@@ -174,8 +180,10 @@ internal sealed partial class SelfTestRunner
         );
         if (alpha < 0.9f)
             Fail(F($"selected: the selected slot's icon faded to a {alpha:0.00}"));
-        else if (!SlotGhosts.TileShown(apple))
-            Fail($"selected: slot {apple} shows no fill tile");
+        else if (!SlotGhosts.TileShown(apple) || SlotGhosts.GreyShown(apple))
+            Fail(
+                $"selected: slot {apple} white {SlotGhosts.TileShown(apple)}, grey {SlotGhosts.GreyShown(apple)}, want white alone"
+            );
         else if (!inv.Hovered(apple) && Mathf.Abs(grow - SlotCell.SelectedScale) > 0.02f)
             Fail(
                 F(
@@ -199,6 +207,10 @@ internal sealed partial class SelfTestRunner
         );
         if (alpha < 0.9f)
             Fail(F($"selected: the selected Lantern's icon faded to a {alpha:0.00}"));
+        else if (!SlotGhosts.TileShown(lantern) || SlotGhosts.GreyShown(lantern))
+            Fail(
+                $"selected: the Lantern's slot white {SlotGhosts.TileShown(lantern)}, grey {SlotGhosts.GreyShown(lantern)}, want white alone"
+            );
         else if (ringed && !inv.Hovered(lantern) && Mathf.Abs(grow - 1f) > 0.02f)
             Fail(
                 F(
@@ -436,7 +448,8 @@ internal sealed partial class SelfTestRunner
         return true;
     }
 
-    /// <summary>A hand reaching into a slot keeps that slot drawn: the reach cue is about that hand.</summary>
+    /// <summary>An empty hand reaching into a filled slot turns it grey, since its grip would draw the item, and keeps it
+    /// drawn: the cue is about that hand.</summary>
     IEnumerator BeltReach(Vector3 head, Vector3 side, int slot)
     {
         var inv = BodyInventory.Instance;
@@ -448,11 +461,16 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         float cover = SlotGhosts.Cover(slot);
         bool hovered = inv.Hovered(slot);
-        beltLookNotes.Add(F($"reach {slot} hovered {hovered} cover {cover:0.00}"));
+        bool grey = SlotGhosts.GreyShown(slot);
+        beltLookNotes.Add(F($"reach {slot} hovered {hovered} cover {cover:0.00} grey {grey}"));
         if (!hovered)
             Fail($"reach: slot {slot} not hovered with the {Side(left)} hand in it");
         else if (cover < 1f)
             Fail(F($"reach: slot {slot} faded to {cover:0.00} with the hand in it"));
+        else if (!grey || SlotGhosts.TileShown(slot))
+            Fail(
+                $"reach: slot {slot} grey {grey}, white {SlotGhosts.TileShown(slot)} under an empty hand that would draw from it, want grey ({PhysicalInteraction.PreviewNote(left)})"
+            );
         if (!stepOk)
             yield break;
         yield return ShotAt("vr-634-belt-hold-look-reach", beltPoint);

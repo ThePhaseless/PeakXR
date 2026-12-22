@@ -306,6 +306,7 @@ internal sealed partial class SelfTestRunner
             int slot = i;
             string where =
                 inv.Slot(i).GameSlot < BodySlotLayout.MaxHotbar ? $"belt slot {i}"
+                : !inv.Slot(i).Back ? "the pack's belt slot"
                 : Vector3.Dot(inv.Anchor(i) - head, side) > 0f ? "the torch's shoulder"
                 : "the other shoulder";
             yield return Hold(where, () => inv.Anchor(slot));

@@ -20,7 +20,7 @@ internal sealed partial class SelfTestRunner
     /// drawn chest stands at least 0.10 m ahead of the view and never walks; read after the step and again after the
     /// throat move. Then (a) each shoulder anchor within 0.005 m of where the tracked neck puts it, (b) each at least
     /// 0.15 m behind the eyes, (c) the hand at the throat (0.02 m ahead of the eyes, 0.18 m under) answers no shoulder
-    /// slot, nor does the stow ghost, and (d) the hand on its own shoulder anchor does.
+    /// slot, nor does the stow cue, and (d) the hand on its own shoulder anchor does.
     /// </summary>
     IEnumerator ShoulderBodyAheadStep()
     {
@@ -93,7 +93,7 @@ internal sealed partial class SelfTestRunner
             var anchorNotes = new List<string>();
             for (int i = 0; i < inv.Count; i++)
             {
-                if (inv.Slot(i).GameSlot != 3)
+                if (!inv.Slot(i).Back)
                     continue;
                 var at = inv.Anchor(i);
                 float off = Vector3.Distance(
@@ -139,12 +139,12 @@ internal sealed partial class SelfTestRunner
                 if (IsShoulderSlot(inv, throat) || IsShoulderSlot(inv, stow))
                     fails.Add(
                         F(
-                            $"{side}: a release at the throat answers shoulder slot {throat} (stow ghost {stow}) with the body {ahead2:0.000} m ahead"
+                            $"{side}: a release at the throat answers shoulder slot {throat} (stow target {stow}) with the body {ahead2:0.000} m ahead"
                         )
                     );
 
                 // (d) Control: over the player's own shoulder it still answers.
-                int own = b ? inv.Count - 2 : inv.Count - 1;
+                int own = ShoulderSlot(b);
                 yield return MoveTo(b, () => rig.Origin.TransformPoint(inv.Anchor(own)), 0.5f);
                 yield return Wait(0.2f);
                 shoulder = inv.HeldSlot(c, b);
@@ -177,7 +177,7 @@ internal sealed partial class SelfTestRunner
             Fail(string.Join("; ", fails));
     }
 
-    /// <summary>Slot <paramref name="i"/> is a shoulder (pack) anchor, game slot 3.</summary>
+    /// <summary>Slot <paramref name="i"/> is a shoulder anchor.</summary>
     static bool IsShoulderSlot(BodyInventory inv, int i) =>
-        i >= 0 && i < inv.Count && inv.Slot(i).GameSlot == 3;
+        i >= 0 && i < inv.Count && inv.Slot(i).Back;
 }

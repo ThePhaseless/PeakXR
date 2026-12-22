@@ -108,6 +108,9 @@ internal static class PhysicalInteraction
         public IGripExtension ReleaseTaker;
         public bool ReleaseOwnGrip;
 
+        /// <summary>The grip extension this open hand's grip would go to now, or null (<see cref="PressTaker"/>).</summary>
+        public IGripExtension PressTaker;
+
         /// <summary>The unconfirmed pickup has had its one interact-up frame for a press the game would not take.</summary>
         public bool Gapped;
 
@@ -520,6 +523,7 @@ internal static class PhysicalInteraction
                 hand.Line = null;
                 hand.ReleaseTaker = null;
                 hand.ReleaseOwnGrip = false;
+                hand.PressTaker = null;
             }
             physicalClimb = false;
             Climb.ClimbHands.Forget();
@@ -1200,7 +1204,8 @@ internal static class PhysicalInteraction
     /// What a grip of this hand would do now: the one decision behind both its press and its glow
     /// (<see cref="GripPreview"/>), so a glowing target is what the grip takes (issue #13: the glow lit the hand's
     /// grab candidate while the press decided a climb). <paramref name="preview"/>: for the glow, which stops when
-    /// nothing is in reach, on the aim or under the head's look. The grip extensions are asked in both (issue #49: a
+    /// nothing is in reach, on the aim, under the head's look or at a body slot, whose cell turns grey for this
+    /// decision too (<see cref="PressTaker"/>). The grip extensions are asked in both (issue #49: a
     /// rope, vine, friend or belt slot that took the grip left the item under the hand glowing). The press falls back on the target that glowed last
     /// when the closing hand has just left it (<see cref="GrabGrace"/>).
     /// </summary>
@@ -1240,17 +1245,7 @@ internal static class PhysicalInteraction
                 out target,
                 out d.TargetPoint
             );
-            if (
-                target == null
-                && !preview
-                && hand.Shown != null
-                && GrabGrace.Keeps(
-                    Time.unscaledTime - hand.ShownAt,
-                    Vector3.Distance(pos, hand.ShownPoint),
-                    cfg.GrabRadius
-                )
-                && StillThere(hand.Shown, c)
-            )
+            if (target == null && !preview && Graced(hand, c, pos, cfg))
             {
                 target = hand.Shown;
                 d.TargetPoint = hand.ShownPoint;
@@ -1294,7 +1289,15 @@ internal static class PhysicalInteraction
             && TakerAhead(hand.Left, rig, c) != null
         )
             d.Aimed = null;
-        if (preview && target == null && !pointedReady && d.Aimed == null && HeadPick == null)
+        bool atSlot = preview && Inventory.BodyInventory.Instance.AtSlot(hand.Left);
+        if (
+            preview
+            && target == null
+            && !pointedReady
+            && d.Aimed == null
+            && HeadPick == null
+            && !atSlot
+        )
             return d;
         bool holding = Holding(c, out var item);
         bool thisHolds = holding && LocalHold.ItemInLeftHand == hand.Left;
@@ -1335,9 +1338,9 @@ internal static class PhysicalInteraction
             PointedItem = pointedReady,
         };
         ctx.Pointing = pointing;
-        // A pointed-only glow needs no game pick: the press still runs it.
+        // A pointed-only glow needs no game pick: the press still runs it. At a body slot a pointed taker wins the grip.
         IInteractible aimedTarget = null;
-        if (!preview || target != null || d.Aimed != null)
+        if (!preview || target != null || d.Aimed != null || atSlot)
             ctx.Aimed = AimedAt(hand.Left, ctx.Pointing, rig, c, cfg, out aimedTarget);
         if (ctx.Aimed == AimedTarget.ItemTaker)
             d.Aimed = aimedTarget;
@@ -1409,6 +1412,17 @@ internal static class PhysicalInteraction
         return reach > 0f ? TakerPast(c, aim.position, aim.forward, reach) : null;
     }
 
+    /// <summary>With no target at the hand, a press now still takes the one that glowed last (<see cref="GrabGrace"/>).</summary>
+    private static bool Graced(Hand hand, Character c, Vector3 pos, InteractConfig cfg) =>
+        cfg.PhysicalGrab
+        && hand.Shown != null
+        && GrabGrace.Keeps(
+            Time.unscaledTime - hand.ShownAt,
+            Vector3.Distance(pos, hand.ShownPoint),
+            cfg.GrabRadius
+        )
+        && StillThere(hand.Shown, c);
+
     /// <summary>A target that glowed is still there to take: not destroyed, hidden by a pickup or held.</summary>
     private static bool StillThere(IInteractible target, Character c) =>
         target is Component comp
@@ -1433,6 +1447,7 @@ internal static class PhysicalInteraction
         hand.Preview = null;
         hand.PreviewAny = false;
         hand.TakesHover = false;
+        hand.PressTaker = null;
         hand.PreviewFrame = Time.frameCount;
         var t = rig.Hand(hand.Left);
         if (
@@ -1458,6 +1473,12 @@ internal static class PhysicalInteraction
         var d = Decide(hand, c, rig, cfg, t, preview: true);
         // A pointed pick is the aim's glow, not a target at the hand.
         hand.PreviewAny = d.Target != null && !d.Pointed;
+        // The press would take the target that glowed a moment ago, which the glow no longer shows.
+        if (
+            d.Action == GripPressAction.Extension
+            && (d.Target != null || !Graced(hand, c, t.position, cfg))
+        )
+            hand.PressTaker = d.Extension;
         // The fallback interact is a promise only while the game can take it (InteractReady).
         if (d.Action == GripPressAction.Interact && InteractReady)
         {
@@ -2716,6 +2737,41 @@ internal static class PhysicalInteraction
         var hand = left ? LeftHand : RightHand;
         ownGrip = hand.ReleaseOwnGrip;
         return hand.ReleaseTaker;
+    }
+
+    /// <summary>The grip extension that would take a grip of this open hand this frame, or null: the press's own decision
+    /// (<see cref="Decide"/>), as <see cref="HeldReleaseTaker"/> is the release's. For the body slots' cells.</summary>
+    internal static IGripExtension PressTaker(bool left) =>
+        (left ? LeftHand : RightHand).PressTaker;
+
+    /// <summary>This hand holds the item and opening it now throws it, by the test <see cref="OnGripRelease"/>
+    /// makes.</summary>
+    internal static bool ThrowsNow(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        return c != null
+            && rig != null
+            && LocalHold.ItemInLeftHand == left
+            && Holding(c, out var item)
+            && Throws(hand, item, HandVelocity(hand, rig), InteractConfig.Instance);
+    }
+
+    /// <summary>This hand moves at throw speed with an <paramref name="item"/> that can be thrown: <see cref="ThrowsNow"/>
+    /// for a pack carried beside the held item, which the game does not hold.</summary>
+    internal static bool AtThrowSpeed(bool left, Item item)
+    {
+        var rig = VRRig.Instance;
+        var cfg = InteractConfig.Instance;
+        return rig != null
+            && GripIntent.Throws(
+                item.UIData.canDrop,
+                item.UIData.canThrow,
+                HandVelocity(left ? LeftHand : RightHand, rig).magnitude,
+                cfg.ThrowSpeed,
+                cfg.PhysicalThrow
+            );
     }
 
     /// <summary>

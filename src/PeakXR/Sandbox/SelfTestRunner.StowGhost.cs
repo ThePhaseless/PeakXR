@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Inventory;
 using PeakXR.VR;
@@ -9,9 +8,10 @@ using UnityEngine;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>vr.601 (#271): the stow cue (the ghost at <see cref="BodyInventory.StowTarget"/> and the one tick) follows
-/// the release's own decision, so it shows exactly when letting go would put the item away. Every reading is taken at
-/// a frame's end, after <c>BodyInventory.Tick</c> and <c>SlotGhosts.LateUpdate</c> have both run.</summary>
+/// <summary>vr.601 (#271, #445): the stow cue (the grey cell at <see cref="BodyInventory.StowTarget"/> with the icon it
+/// will hold, and the one tick) follows the release's own decision, so it shows exactly when letting go would put the
+/// item away. Every reading is taken at a frame's end, after <c>BodyInventory.Tick</c> and
+/// <c>SlotGhosts.LateUpdate</c> have both run.</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>How far out along a slot's own facing a slow case starts its straight move in (m): past the largest
@@ -25,7 +25,6 @@ internal sealed partial class SelfTestRunner
     int pinTicks0;
     bool pinPred;
     int pinTarget;
-    int pinGs;
     bool pinHovered;
     bool pinAnyPred;
     string pinWhere;
@@ -39,9 +38,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var apple = FindItem(SandboxActions.Items, AppleFragment);
-        if (apple == null)
+        var bandages = FindItem(SandboxActions.Items, "Bandages");
+        if (apple == null || bandages == null)
         {
-            Fail("no Apple in the item database");
+            Fail("no Apple or Bandages in the item database");
             yield break;
         }
         stowNotes.Clear();
@@ -61,7 +61,10 @@ internal sealed partial class SelfTestRunner
                 yield return RefusedCase(left, apple);
                 if (!stepOk)
                     yield break;
-                yield return CrossSlotCase(left, apple);
+                yield return CrossSlotCase(left, apple, bandages);
+                if (!stepOk)
+                    yield break;
+                yield return NoPocketCase(left, apple);
                 if (!stepOk)
                     yield break;
             }
@@ -76,10 +79,12 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Empty hands, an empty hotbar, the case hand open at <see cref="ChestFront"/>.</summary>
+    /// <summary>Empty hands, an empty hotbar, the belt in the game's order, the case hand open at
+    /// <see cref="ChestFront"/>.</summary>
     IEnumerator StowCaseStart(bool left)
     {
         var c = Character.localCharacter;
+        BodyInventory.Instance.ResetOrder();
         if (HeldItem() != null)
         {
             yield return DropHeld();
@@ -135,7 +140,7 @@ internal sealed partial class SelfTestRunner
         // Straight out along the slot's own facing: no neighbour's reach lies on a hotbar slot's line; the line behind a
         // shoulder anchor is clear under the Belt layout, the only one case (f) runs in.
         var outward = inv.Facing(i) * Vector3.forward;
-        return inv.Anchor(i) + outward * (inv.Slot(i).GameSlot == 3 ? -ApproachOut : ApproachOut);
+        return inv.Anchor(i) + outward * (inv.Slot(i).Back ? -ApproachOut : ApproachOut);
     }
 
     /// <summary>Fails unless the hand is outside every slot and no stow is predicted, so the ticks counted from here
@@ -168,28 +173,112 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>Distance (tracking space) from the drawn ghost's bounds centre to slot <paramref name="slot"/>'s
-    /// anchor; NaN, failing, when no ghost is drawn.</summary>
-    float GhostNear(int slot, string what)
+    /// <summary>What is wrong with the grey cells while an item is in hand: grey belongs to the stow target, and in a swap
+    /// to the held item's own position <paramref name="swap"/> with it. Null when right, and once the hand is empty: an
+    /// open hand in a filled slot greys it for its own grip.</summary>
+    static string GreyFault(int swap)
     {
-        var g = SlotGhosts.StowGhostDrawn(out _);
-        var rs = g != null ? g.GetComponentsInChildren<Renderer>() : Array.Empty<Renderer>();
-        if (rs.Length == 0)
+        if (HeldItem() == null)
+            return null;
+        var inv = BodyInventory.Instance;
+        int target = inv.StowTarget;
+        for (int i = 0; i < inv.Count; i++)
         {
-            Fail(what + ": no stow ghost drawn");
+            bool want = target >= 0 && (i == target || i == swap);
+            if (SlotGhosts.GreyShown(i) != want)
+                return $"slot {i} drawn grey {!want} with the stow target {target}";
+        }
+        return null;
+    }
+
+    /// <summary>Fails unless slot <paramref name="i"/> is drawn with <paramref name="item"/>'s icon.</summary>
+    void ExpectIcon(string label, int i, Item item)
+    {
+        var icon = SlotGhosts.IconShown(i);
+        if (icon == null || icon != item.UIData.GetIcon())
+            Fail(
+                $"{label}: slot {i} shows the icon {(icon != null ? icon.name : "none")}, want the {item.name}'s"
+            );
+    }
+
+    /// <summary>Fails unless every item cell's frame is red, or none is.</summary>
+    void ExpectRed(string label, bool red)
+    {
+        for (int i = 0; i < BodySlotLayout.MaxHotbar; i++)
+            if (SlotGhosts.RedShown(i) != red)
+                Fail($"{label}: slot {i}'s frame is red {!red}, want {red}");
+    }
+
+    /// <summary>Both hands where <see cref="HandsAside"/> hangs them, out of the eye's way to the belt, their grips as
+    /// they are: what one holds stays in it.</summary>
+    IEnumerator CaseHandsAside()
+    {
+        foreach (bool left in new[] { true, false })
+        {
+            HeadFrame(out var head, out var forward, out var right);
+            var at = head + right * (left ? -0.3f : 0.3f) - forward * 0.25f + Vector3.down * 0.8f;
+            yield return MoveTo(left, () => VRRig.Instance.Origin.TransformPoint(at), 0.4f);
+        }
+    }
+
+    /// <summary>The luminance the eye gets from cell <paramref name="slot"/>'s own fill: a probe camera at the eye reads
+    /// the bare band between icon and frame, 3x3 pixels on each of its four sides. NaN, failing, when the cell or the
+    /// eye is missing.</summary>
+    float CellBand(int slot)
+    {
+        // Midway between the icon's edge (0.25 of the cell root's size) and the frame's inner edge (0.29).
+        const float band = 0.27f;
+        var rig = VRRig.Instance;
+        var cell = SlotGhosts.Drawn(slot);
+        if (cell == null || rig.HeadCamera == null)
+        {
+            Fail($"pixel proof: slot {slot} is not drawn, or no head camera");
             return float.NaN;
         }
-        var b = rs[0].bounds;
-        for (int i = 1; i < rs.Length; i++)
-            b.Encapsulate(rs[i].bounds);
-        var centre = VRRig.Instance.Origin.InverseTransformPoint(b.center);
-        return Vector3.Distance(centre, BodyInventory.Instance.Anchor(slot));
+        // Made and cleaned up as vr.247's head probe (SelfTestRunner.Head.cs).
+        var go = new GameObject("PeakXR.SelfTest.CellProbe");
+        var probe = go.AddComponent<Camera>();
+        probe.enabled = false;
+        probe.stereoTargetEye = StereoTargetEyeMask.None;
+        // Narrow, so the 4 cm band stays wider than the 3 pixels read from it.
+        probe.fieldOfView = 25f;
+        var texture = new RenderTexture(ProbeSize, ProbeSize, 24);
+        probe.targetTexture = texture;
+        try
+        {
+            go.transform.position = rig.HeadCamera.transform.position;
+            go.transform.LookAt(cell.position);
+            probe.Render();
+            float sum = 0f;
+            for (int side = 0; side < 4; side++)
+            {
+                var dir = Quaternion.Euler(0f, 0f, side * 90f) * Vector3.right;
+                var v = probe.WorldToViewportPoint(cell.TransformPoint(dir * band));
+                int x = Mathf.FloorToInt(v.x * ProbeSize) - 1,
+                    y = Mathf.FloorToInt(v.y * ProbeSize) - 1;
+                if (v.z <= 0f || x < 0 || y < 0 || x + 3 > ProbeSize || y + 3 > ProbeSize)
+                {
+                    Fail($"pixel proof: slot {slot}'s band is outside the probe's view");
+                    return float.NaN;
+                }
+                var (r, g, b) = DrawnPixels.MeanColour(ReadRect(texture, new RectInt(x, y, 3, 3)));
+                sum += Contrast.Luminance(new System.Numerics.Vector3(r, g, b) / 255f);
+            }
+            return sum / 4f;
+        }
+        finally
+        {
+            Destroy(go);
+            texture.Release();
+            Destroy(texture);
+        }
     }
 
     /// <summary>
     /// Holds the gripped item at body slot <paramref name="slot"/> (-1: at <see cref="ChestFront"/>), then opens the
     /// grip there. A slot is entered straight in from <see cref="Approach"/>; ticks count from that point, after
-    /// <see cref="StartClear"/>. Every sample checks that a ghost is drawn exactly when a stow is predicted.
+    /// <see cref="StartClear"/>. Every sample checks that the target's cell is grey exactly when a stow is predicted
+    /// (<see cref="GreyFault"/>); <paramref name="swap"/> is the held item's own position in a swap, grey with it.
     /// <paramref name="check"/> runs once after the first hold sample; the latch is the last normal hold sample.
     /// <paramref name="hovered"/>, when set, must stay hovered while the item is in hand.
     /// </summary>
@@ -197,8 +286,10 @@ internal sealed partial class SelfTestRunner
         bool left,
         int slot,
         string label,
-        Func<IEnumerator> check = null,
-        int hovered = -1
+        Action check = null,
+        int hovered = -1,
+        int swap = -1,
+        string shot = null
     )
     {
         var inv = BodyInventory.Instance;
@@ -226,13 +317,10 @@ internal sealed partial class SelfTestRunner
         bool Sample(string phase)
         {
             bool pred = inv.StowTarget >= 0;
-            bool ghost = SlotGhosts.StowGhostDrawn(out int gs) != null;
-            pinAnyPred |= pred || ghost;
-            if (ghost != pred)
+            pinAnyPred |= pred;
+            if (GreyFault(swap) is { } fault)
             {
-                Fail(
-                    $"{label} ({phase}): ghost drawn {ghost} (slot {gs}) but stow predicted {pred} (target {inv.StowTarget})"
-                );
+                Fail($"{label} ({phase}): {fault}");
                 return false;
             }
             if (hovered >= 0 && HeldItem() != null && !inv.Hovered(hovered))
@@ -242,7 +330,6 @@ internal sealed partial class SelfTestRunner
             }
             pinPred = pred;
             pinTarget = inv.StowTarget;
-            pinGs = gs;
             pinHovered = pinTarget >= 0 && inv.Hovered(pinTarget);
             pinWhere = F(
                 $"hand {Vector3.Distance(VRInput.Hand(left).Position, Point()):0.00} m from its point, release slot {inv.HeldSlot(c, left)}"
@@ -261,11 +348,12 @@ internal sealed partial class SelfTestRunner
             if (checkDue)
             {
                 checkDue = false;
-                // The hand keeps its last pinned point while the check spans its frames.
-                yield return check();
+                check();
                 if (!stepOk)
                     yield break;
-                // The hide flag and time the check put back take effect at this frame's LateUpdate.
+                // The hand keeps its last pinned point while the shot spans its frames.
+                if (shot != null)
+                    yield return ShotAt(shot, origin.TransformPoint(Point()));
                 yield return stowEndOfFrame;
                 continue;
             }
@@ -280,7 +368,6 @@ internal sealed partial class SelfTestRunner
             yield return stowEndOfFrame;
             bool held = pinPred;
             int target = pinTarget;
-            int gs = pinGs;
             bool hov = pinHovered;
             string where = pinWhere;
             if (!Sample("release"))
@@ -288,7 +375,6 @@ internal sealed partial class SelfTestRunner
             // The ramp's samples only check; the latch stays on the last hold sample.
             pinPred = held;
             pinTarget = target;
-            pinGs = gs;
             pinHovered = hov;
             pinWhere = where;
             if (t >= 0.3f)
@@ -302,7 +388,7 @@ internal sealed partial class SelfTestRunner
     {
         int ticks = BodyInventory.Instance.StowTicks - pinTicks0;
         stowNotes.Add(
-            $"{label}: predicted {pinPred} (target {pinTarget}, ghost slot {pinGs}), stowed {stowed}, ticks {ticks}, {pinWhere}"
+            $"{label}: predicted {pinPred} (target {pinTarget}), stowed {stowed}, ticks {ticks}, {pinWhere}"
         );
         if (stowed != expect)
             Fail($"{label}: stowed {stowed}, want {expect}");
@@ -312,7 +398,8 @@ internal sealed partial class SelfTestRunner
             Fail($"{label}: {ticks} stow ticks, want {(stowed ? 1 : 0)}");
     }
 
-    /// <summary>(a) Held still at its own slot: the ghost in that slot, one tick, a stow.</summary>
+    /// <summary>(a) Held still at its own slot: that cell grey with the Apple's icon, one tick, a stow. In the right hand
+    /// the drawn white (the Apple out, the hand away) and grey must also read apart.</summary>
     IEnumerator OwnSlotCase(bool left, Item apple, string shot)
     {
         var c = Character.localCharacter;
@@ -328,151 +415,55 @@ internal sealed partial class SelfTestRunner
         if (own < 0)
             yield break;
         byte game = inv.Slot(own).GameSlot;
-        IEnumerator Check()
+        bool reads = shot == null && !left;
+        float white = 0f;
+        if (reads)
         {
-            float d = GhostNear(own, label);
-            if (!stepOk)
-                yield break;
-            stowNotes.Add(
-                F(
-                    $"{label}: ghost centre {d:0.000} m from slot {own} (radius {inv.Slot(own).Radius:0.00})"
-                )
-            );
-            if (d > inv.Slot(own).Radius)
-            {
+            yield return CaseHandsAside();
+            yield return WaitFor(() => SlotGhosts.Cover(own) >= 1f, 2f);
+            yield return stowEndOfFrame;
+            if (!SlotGhosts.TileShown(own) || SlotGhosts.Cover(own) < 1f)
                 Fail(
                     F(
-                        $"{label}: the ghost centre is {d:0.00} m from slot {own}, past its radius {inv.Slot(own).Radius:0.00}"
+                        $"{label}: slot {own} is not drawn white and whole with its Apple in a hand held aside (white {SlotGhosts.TileShown(own)}, cover {SlotGhosts.Cover(own):0.00}, {SlotGhosts.CoveredBy(own)})"
                     )
                 );
+            else
+                white = CellBand(own);
+            if (!stepOk)
                 yield break;
-            }
-            var world = VRRig.Instance.Origin.TransformPoint(inv.Anchor(own));
-            yield return ShotAt(shot ?? "vr-601-stow-ghost-" + Side(left), world);
-            if (shot == null && !left)
-                yield return GhostPixels(own);
         }
-        yield return Pin(left, own, label, Check);
+        void Check()
+        {
+            ExpectIcon(label, own, apple);
+            if (!reads || !stepOk)
+                return;
+            float grey = CellBand(own);
+            if (!stepOk)
+                return;
+            float ratio = Contrast.Ratio(white, grey);
+            stowNotes.Add(
+                F($"pixels: white {white:0.000} to grey {grey:0.000} luminance, {ratio:0.00}:1")
+            );
+            if (white < grey || ratio < Contrast.MinPart)
+                Fail(
+                    F(
+                        $"pixel proof: a white cell (luminance {white:0.000}) reads {ratio:0.00}:1 against a grey one ({grey:0.000}), want {Contrast.MinPart:0}:1"
+                    )
+                );
+        }
+        yield return Pin(left, own, label, Check, shot: shot ?? "vr-601-stow-ghost-" + Side(left));
         if (!stepOk)
             yield break;
         yield return Until(() => HeldItem() == null, 2f, label + ": the Apple stayed in hand");
         if (!stepOk)
             yield break;
         StowOutcome(label, SlotHolds(c, game, apple.itemID) && HeldItem() == null, true);
-        if (stepOk && (pinGs != own || pinTarget != own))
-            Fail($"{label}: ghost slot {pinGs} and stow target {pinTarget}, want slot {own}");
+        if (stepOk && pinTarget != own)
+            Fail($"{label}: stow target {pinTarget}, want slot {own}");
     }
 
-    /// <summary>Right-hand (a): a probe camera at the eye, time held, proves the ghost's shape reads: hiding only the
-    /// ghost changes most of its silhouette, found by drawing it opaque for one render (Core
-    /// <see cref="DrawnPixels.ShapeReads"/>). A share of its box passed a ghost the sand swallowed (#271). It must also
-    /// only darken what it covers, untinted (<see cref="DrawnPixels.GhostTone"/>): the item's vertex paint turned the
-    /// old pale fill pink (#313).</summary>
-    IEnumerator GhostPixels(int own)
-    {
-        var rig = VRRig.Instance;
-        var ghost = SlotGhosts.StowGhostDrawn(out _);
-        if (ghost == null || rig.HeadCamera == null)
-        {
-            Fail("pixel proof: no ghost or no head camera");
-            yield break;
-        }
-        var parts = new List<Renderer>(ghost.GetComponentsInChildren<Renderer>());
-        // Made and cleaned up as vr.247's head probe (SelfTestRunner.Head.cs:74-80, :298-307).
-        var go = new GameObject("PeakXR.SelfTest.StowGhostProbe");
-        var probe = go.AddComponent<Camera>();
-        probe.enabled = false;
-        probe.stereoTargetEye = StereoTargetEyeMask.None;
-        var texture = new RenderTexture(ProbeSize, ProbeSize, 24);
-        probe.targetTexture = texture;
-        float saved = Time.timeScale;
-        try
-        {
-            go.transform.position = rig.HeadCamera.transform.position;
-            go.transform.LookAt(rig.Origin.TransformPoint(BodyInventory.Instance.Anchor(own)));
-            var rect = PartsRect(probe, parts);
-            if (rect.width * rect.height < 64)
-            {
-                Fail(
-                    $"pixel proof: the ghost projects to only {rect.width * rect.height} px in the probe"
-                );
-                yield break;
-            }
-            // vr.173's pattern: hand velocity runs on unscaled time (PhysicalInteraction.cs:626), so the pinned hand
-            // still reads slow; the ghost hands hidden add no noise (Head.cs:227).
-            Time.timeScale = 0f;
-            ReachGhost.HiddenForTest = true;
-            yield return stowEndOfFrame;
-            probe.Render();
-            var before = ReadRect(texture, rect);
-            // A frame passes, so the noise spans one frame like the signal (Head.cs:229-236).
-            yield return stowEndOfFrame;
-            probe.Render();
-            var shown = ReadRect(texture, rect);
-            // Same frame: only the colours differ, and they are back before the eye renders.
-            SlotGhosts.StowGhostSolidForTest(true);
-            probe.Render();
-            var solid = ReadRect(texture, rect);
-            SlotGhosts.StowGhostSolidForTest(false);
-            SlotGhosts.StowGhostHiddenForTest = true;
-            // That frame's LateUpdate turns the ghost root off.
-            yield return stowEndOfFrame;
-            if (SlotGhosts.StowGhostDrawn(out _) != null)
-            {
-                Fail("pixel proof: the ghost is still drawn with StowGhostHiddenForTest set");
-                yield break;
-            }
-            probe.Render();
-            var off = ReadRect(texture, rect);
-            float noise = DrawnPixels.ChangedShare(before, shown);
-            float signal = DrawnPixels.ChangedShare(shown, off);
-            // One dark silhouette now (#313): no fill part (off as fillSolid), so the silhouette's share decides.
-            bool reads = DrawnPixels.ShapeReads(
-                before,
-                shown,
-                off,
-                solid,
-                off,
-                out float rim,
-                out _
-            );
-            bool tone = DrawnPixels.GhostTone(
-                shown,
-                off,
-                solid,
-                out float spread,
-                out float darken
-            );
-            string read = F(
-                $"hiding the ghost changed {rim:P0} of its silhouette ({signal:P1} of its {rect.width}x{rect.height} px, the frame before {noise:P1}); channel spread {spread:0.00}, luminance x{darken:0.00}"
-            );
-            stowNotes.Add("pixels: " + read);
-            if (!reads)
-                Fail(
-                    F(
-                        $"pixel proof: the ghost's shape does not read: {read}; want {DrawnPixels.MinShapeShare:P0}"
-                    )
-                );
-            else if (!tone)
-                Fail(
-                    F(
-                        $"pixel proof: the ghost tints or lightens what it covers (channel spread {spread:0.00} > {DrawnPixels.MaxTintSpread:0.00} or luminance x{darken:0.00} > {DrawnPixels.MaxGhostDarken:0.00}); a black silhouette only darkens"
-                    )
-                );
-        }
-        finally
-        {
-            Time.timeScale = saved;
-            ReachGhost.HiddenForTest = false;
-            SlotGhosts.StowGhostHiddenForTest = false;
-            SlotGhosts.StowGhostSolidForTest(false);
-            UnityEngine.Object.Destroy(go);
-            texture.Release();
-            UnityEngine.Object.Destroy(texture);
-        }
-    }
-
-    /// <summary>(b) Held still at the chest-front point: no ghost, no tick, a drop.</summary>
+    /// <summary>(b) Held still at the chest-front point: no grey, no tick, a drop.</summary>
     IEnumerator ChestFrontCase(bool left, Item apple)
     {
         var c = Character.localCharacter;
@@ -493,10 +484,10 @@ internal sealed partial class SelfTestRunner
         bool inHotbar = selected.IsSome && SlotHolds(c, selected.Value, apple.itemID);
         StowOutcome(label, inHotbar, false);
         if (stepOk && pinAnyPred)
-            Fail(label + ": a ghost or a stow was predicted at the chest-front point");
+            Fail(label + ": a stow was predicted at the chest-front point");
     }
 
-    /// <summary>(c) Swung through its own slot at throw speed: no ghost or prediction on any frame, no tick, a throw.</summary>
+    /// <summary>(c) Swung through its own slot at throw speed: no grey or prediction on any frame, no tick, a throw.</summary>
     IEnumerator SwingCase(bool left, Item apple)
     {
         var c = Character.localCharacter;
@@ -530,11 +521,11 @@ internal sealed partial class SelfTestRunner
             if (t >= 0.7f)
                 Script(left).Grip = 0f;
             yield return stowEndOfFrame;
-            if (inv.StowTarget >= 0 || SlotGhosts.StowGhostDrawn(out _) != null)
+            if (inv.StowTarget >= 0 || GreyFault(-1) != null)
             {
                 Fail(
                     F(
-                        $"{label}: a stow ghost or prediction at t {t:0.00} (target {inv.StowTarget})"
+                        $"{label}: a grey cell or a stow predicted at t {t:0.00} (target {inv.StowTarget})"
                     )
                 );
                 yield break;
@@ -554,7 +545,8 @@ internal sealed partial class SelfTestRunner
             Fail($"{label}: {ticks} stow ticks on a throw");
     }
 
-    /// <summary>(d) The belt full, the overflow Apple at belt slot 0: no ghost, no tick, the Apple stays in hand.</summary>
+    /// <summary>(d) The belt full, the overflow Apple at belt slot 0: every item frame red, no grey, no tick, the Apple
+    /// stays in hand.</summary>
     IEnumerator RefusedCase(bool left, Item apple)
     {
         var c = Character.localCharacter;
@@ -567,23 +559,24 @@ internal sealed partial class SelfTestRunner
         yield return GiveTo(left, apple);
         if (!stepOk)
             yield break;
-        yield return Pin(left, 0, label);
+        yield return Pin(left, 0, label, () => ExpectRed(label, true));
         if (!stepOk)
             yield break;
         yield return Wait(0.5f);
         bool kept = HeldItem() != null;
         StowOutcome(label, !kept, false);
         if (stepOk && pinAnyPred)
-            Fail(label + ": a ghost or a stow was predicted for a refused release");
+            Fail(label + ": a stow was predicted for a refused release");
         yield return DropHeld();
         if (!stepOk)
             yield break;
         EmptyHotbar(c);
     }
 
-    /// <summary>(e) Held in belt slot 0 (a filler in it): slot 0 stays hovered, the ghost shows in the Apple's own
-    /// slot, one tick, the Apple lands there.</summary>
-    IEnumerator CrossSlotCase(bool left, Item apple)
+    /// <summary>(e) Held in belt slot 0 (Bandages in it): slot 0 stays hovered, it and the Apple's own position are grey
+    /// with each other's icon, one tick. The Apple is then shown there and the Bandages at the Apple's old position, each
+    /// in its own game slot still (#444).</summary>
+    IEnumerator CrossSlotCase(bool left, Item apple, Item bandages)
     {
         var c = Character.localCharacter;
         var inv = BodyInventory.Instance;
@@ -591,7 +584,7 @@ internal sealed partial class SelfTestRunner
         yield return StowCaseStart(left);
         if (!stepOk)
             yield break;
-        c.player.AddItem(apple.itemID, null, out _);
+        c.player.AddItem(bandages.itemID, null, out _);
         yield return GiveTo(left, apple);
         if (!stepOk)
             yield break;
@@ -607,42 +600,76 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         const int other = 0;
-        IEnumerator Check()
+        void Check()
         {
-            float d = GhostNear(own, label);
-            float dOther = GhostNear(other, label);
-            if (!stepOk)
-                yield break;
-            stowNotes.Add(
-                F(
-                    $"{label}: ghost centre {d:0.000} m from slot {own}, {dOther:0.000} m from slot {other}"
-                )
-            );
-            if (d > inv.Slot(own).Radius || dOther <= inv.Slot(other).Radius)
-                Fail(
-                    F(
-                        $"{label}: the ghost centre is {d:0.00} m from its own slot {own} and {dOther:0.00} m from slot {other}, want it in the own slot only"
-                    )
-                );
+            ExpectIcon(label, other, apple);
+            ExpectIcon(label, own, bandages);
         }
-        yield return Pin(left, other, label, Check, hovered: other);
+        yield return Pin(left, other, label, Check, hovered: other, swap: own);
         if (!stepOk)
             yield break;
         yield return Until(() => HeldItem() == null, 2f, label + ": the Apple stayed in hand");
         if (!stepOk)
             yield break;
         StowOutcome(label, SlotHolds(c, game, apple.itemID) && HeldItem() == null, true);
-        if (stepOk && (pinTarget != own || pinGs != own))
-            Fail(
-                $"{label}: stow target {pinTarget} and ghost slot {pinGs}, want the own slot {own}"
-            );
+        if (stepOk && pinTarget != other)
+            Fail($"{label}: stow target {pinTarget}, want the hovered slot {other}");
         else if (stepOk && SlotEmpty(c, 0))
             Fail($"{label}: the filler left hotbar slot 0");
+        else if (stepOk && (inv.Slot(other).GameSlot != game || inv.Slot(own).GameSlot != 0))
+            Fail(
+                $"{label}: position {other} shows hotbar slot {inv.Slot(other).GameSlot} and position {own} slot {inv.Slot(own).GameSlot}, want {game} and 0"
+            );
         EmptyHotbar(c);
     }
 
-    /// <summary>(f) Right hand, a Backpack worn: an Apple at the shoulder anchor shows the ghost there, ticks once and
-    /// goes into a pocket.</summary>
+    /// <summary>(g) An Apple that no slot takes (its own <c>canPocket</c> off) at its slot: every item frame red, its own
+    /// cell white, no tick, and it stays in hand. Away from the belt nothing is red.</summary>
+    IEnumerator NoPocketCase(bool left, Item apple)
+    {
+        var c = Character.localCharacter;
+        string label = $"{Side(left)} not pocketable";
+        yield return StowCaseStart(left);
+        if (!stepOk)
+            yield break;
+        yield return GiveTo(left, apple);
+        if (!stepOk)
+            yield break;
+        int own = HeldBodySlot(c);
+        if (own < 0)
+            yield break;
+        // The held instance's copy of the data, which goes with it.
+        HeldItem().UIData.canPocket = false;
+        yield return MoveTo(left, () => ChestFront(), 0.4f);
+        yield return stowEndOfFrame;
+        ExpectRed(label + " away from the belt", false);
+        if (!stepOk)
+            yield break;
+        yield return Pin(
+            left,
+            own,
+            label,
+            () =>
+            {
+                ExpectRed(label, true);
+                if (stepOk && !SlotGhosts.TileShown(own))
+                    Fail($"{label}: its own slot {own} is not white with the Apple in hand");
+            }
+        );
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.5f);
+        StowOutcome(label, HeldItem() == null, false);
+        if (stepOk && pinAnyPred)
+            Fail(label + ": a stow was predicted for a refused release");
+        yield return DropHeld();
+        if (!stepOk)
+            yield break;
+        EmptyHotbar(c);
+    }
+
+    /// <summary>(f) Right hand, a Backpack worn: an Apple at the shoulder anchor turns the pack's cell grey with the Apple
+    /// as its badge, ticks once and goes into a pocket.</summary>
     IEnumerator ShoulderCase(Item apple)
     {
         var c = Character.localCharacter;
@@ -672,17 +699,13 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         int pack = PackBodySlot();
-        IEnumerator Check()
+        void Check()
         {
-            float d = GhostNear(pack, label);
-            if (!stepOk)
-                yield break;
-            stowNotes.Add(F($"{label}: ghost centre {d:0.000} m from anchor {pack}"));
-            if (d > inv.Slot(pack).Radius)
+            ExpectIcon(label, pack, prefab);
+            var icon = SlotGhosts.BadgeShown(out int at);
+            if (stepOk && (at != pack || icon != apple.UIData.GetIcon()))
                 Fail(
-                    F(
-                        $"{label}: the ghost centre is {d:0.00} m from the shoulder anchor, past its radius {inv.Slot(pack).Radius:0.00}"
-                    )
+                    $"{label}: badge {(icon != null ? icon.name : "none")} on slot {at}, want the Apple's on {pack}"
                 );
         }
         yield return Pin(false, pack, label, Check);
@@ -696,17 +719,9 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         StowOutcome(label, true, true);
-        if (
-            stepOk
-            && (
-                pinTarget < 0
-                || inv.Slot(pinTarget).GameSlot != 3
-                || !pinHovered
-                || pinGs != pinTarget
-            )
-        )
+        if (stepOk && (pinTarget < 0 || !inv.Slot(pinTarget).Back || !pinHovered))
             Fail(
-                $"{label}: stow target {pinTarget} (hovered {pinHovered}), ghost slot {pinGs}, want the hovered shoulder anchor"
+                $"{label}: stow target {pinTarget} (hovered {pinHovered}), want the hovered shoulder anchor"
             );
         yield return ClearBack();
     }

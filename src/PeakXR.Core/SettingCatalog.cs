@@ -816,7 +816,8 @@ public static class SettingCatalog
             "Inventory|SlotRadius|Belt size",
             "Inventory|SlotHeight|Belt height",
             "Inventory|SlotDistance|Belt distance",
-            "Inventory|BackpackOverShoulder|Backpack over shoulder"
+            "Inventory|BackpackOverShoulder|Backpack over shoulder",
+            "Inventory|BackpackSlot|Backpack slot on belt"
         );
         Add(
             list,

@@ -1,4 +1,3 @@
-using System;
 using System.Numerics;
 
 namespace PeakXR.Core;
@@ -17,8 +16,8 @@ public enum SlotRelease
 /// </summary>
 public struct StowFacts
 {
-    /// <summary>The slot found at the hand is a shoulder anchor (the pack slot), not a belt slot.</summary>
-    public bool AtShoulder;
+    /// <summary>The slot found at the hand is the pack's (a shoulder anchor or its belt slot), not an item position.</summary>
+    public bool AtPack;
 
     /// <summary>The held item sits in a hotbar slot or the pack slot (not an overflow item).</summary>
     public bool OwnSlot;
@@ -29,8 +28,8 @@ public struct StowFacts
     /// <summary>Why switching is blocked (a cast, a climb), or None.</summary>
     public DenyReason Blocked;
 
-    /// <summary>The over-the-shoulder pack setting is on.</summary>
-    public bool OverShoulder;
+    /// <summary>The setting of that pack place is on: <c>BackpackOverShoulder</c> at a shoulder.</summary>
+    public bool PackZoneOn;
 
     /// <summary>The held item is the pack itself.</summary>
     public bool HoldingPack;
@@ -59,7 +58,7 @@ public static class SlotStow
     public static SlotRelease Verdict(in StowFacts f, out DenyReason why)
     {
         why = DenyReason.None;
-        if (!f.AtShoulder)
+        if (!f.AtPack)
         {
             if (!f.OwnSlot || !f.CanPocket)
                 why = DenyReason.CantHolster;
@@ -67,7 +66,7 @@ public static class SlotStow
                 why = f.Blocked;
             return why == DenyReason.None ? SlotRelease.Stow : SlotRelease.Refuse;
         }
-        if (!f.OverShoulder)
+        if (!f.PackZoneOn)
             return SlotRelease.Pass;
         if (f.HoldingPack)
         {
@@ -86,7 +85,7 @@ public static class SlotStow
     }
 
     /// <summary>Indices of the smallest (<paramref name="thin"/>) and middle (<paramref name="mid"/>) components of
-    /// <paramref name="size"/>, so a slot ghost lies flat with its thinnest side toward the eye.</summary>
+    /// <paramref name="size"/>, which leave the third as the item's long axis.</summary>
     public static void Axes(Vector3 size, out int thin, out int mid)
     {
         float x = size.X,
@@ -102,38 +101,32 @@ public static class SlotStow
             : 2;
         mid = thin == thick ? (thin + 1) % 3 : 3 - thin - thick;
     }
-
-    /// <summary>The uniform scale that makes the longest side of <paramref name="size"/> span
-    /// <paramref name="span"/>, or 0 for an empty box.</summary>
-    public static float FitScale(Vector3 size, float span)
-    {
-        var longest = MathF.Max(size.X, MathF.Max(size.Y, size.Z));
-        return longest > 1e-5f ? span / longest : 0f;
-    }
 }
 
 /// <summary>
-/// One haptic tick per approach: it fires when "a release would stow" turns true and stays quiet until the hand has
-/// left every slot, so a speed near the throw threshold, a cooldown edge or the next stowing slot cannot tick again.
+/// One haptic tick per result: it fires when "a release would stow" turns true at a slot and stays quiet while the hand
+/// is at that slot, so a speed near the throw threshold or a cooldown edge cannot tick again. Another slot puts the item
+/// somewhere else, so it ticks once more (#444).
 /// </summary>
 public sealed class StowCue
 {
-    bool latched;
+    int latched = -1;
 
-    /// <summary>True on the frame the tick should play.</summary>
-    public bool Update(bool stows, bool inSlot)
+    /// <summary>True on the frame the tick should play; <paramref name="at"/> is the slot the hand is at, -1 for
+    /// none.</summary>
+    public bool Update(bool stows, int at)
     {
-        if (!inSlot)
+        if (at < 0)
         {
-            latched = false;
+            latched = -1;
             return false;
         }
-        if (!stows || latched)
+        if (!stows || latched == at)
             return false;
-        latched = true;
+        latched = at;
         return true;
     }
 
     /// <summary>Clears the latch, as when the hand lets go.</summary>
-    public void Reset() => latched = false;
+    public void Reset() => latched = -1;
 }

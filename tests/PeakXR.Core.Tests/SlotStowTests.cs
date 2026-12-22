@@ -4,11 +4,11 @@ public class SlotStowTests
 {
     static StowFacts Belt() => new() { OwnSlot = true, CanPocket = true };
 
-    static StowFacts Shoulder() =>
+    static StowFacts Pack() =>
         new()
         {
-            AtShoulder = true,
-            OverShoulder = true,
+            AtPack = true,
+            PackZoneOn = true,
             OwnSlot = true,
             PackWorn = true,
             HasFreePocket = true,
@@ -58,17 +58,17 @@ public class SlotStowTests
     }
 
     [Fact]
-    public void Shoulder_OverShoulderOff_Passes()
+    public void Pack_ZoneOff_Passes()
     {
-        var f = Shoulder();
-        f.OverShoulder = false;
+        var f = Pack();
+        f.PackZoneOn = false;
         Assert.Equal((SlotRelease.Pass, DenyReason.None), Judge(f));
     }
 
     [Fact]
-    public void Shoulder_HoldingPack_StowsWithoutAWornPack()
+    public void Pack_HoldingPack_StowsWithoutAWornPack()
     {
-        var f = Shoulder();
+        var f = Pack();
         f.HoldingPack = true;
         f.PackWorn = false;
         f.HasFreePocket = false;
@@ -77,27 +77,27 @@ public class SlotStowTests
     }
 
     [Fact]
-    public void Shoulder_HoldingPackBlocked_RefusesWithTheBlock()
+    public void Pack_HoldingPackBlocked_RefusesWithTheBlock()
     {
-        var f = Shoulder();
+        var f = Pack();
         f.HoldingPack = true;
         f.Blocked = DenyReason.TooSoon;
         Assert.Equal((SlotRelease.Refuse, DenyReason.TooSoon), Judge(f));
     }
 
     [Fact]
-    public void Shoulder_NoPackWorn_Passes()
+    public void Pack_NoPackWorn_Passes()
     {
-        var f = Shoulder();
+        var f = Pack();
         f.PackWorn = false;
         f.Blocked = DenyReason.TooSoon;
         Assert.Equal((SlotRelease.Pass, DenyReason.None), Judge(f));
     }
 
     [Fact]
-    public void Shoulder_BlockedBeforePackFullBeforeCantHolster()
+    public void Pack_BlockedBeforePackFullBeforeCantHolster()
     {
-        var f = Shoulder();
+        var f = Pack();
         f.Blocked = DenyReason.NotWhileClimbing;
         f.HasFreePocket = false;
         f.CanBackpack = false;
@@ -109,69 +109,80 @@ public class SlotStowTests
     }
 
     [Fact]
-    public void Shoulder_Rocketpack_IsCantHolster()
+    public void Pack_Rocketpack_IsCantHolster()
     {
-        var f = Shoulder();
+        var f = Pack();
         f.Rocketpack = true;
         Assert.Equal((SlotRelease.Refuse, DenyReason.CantHolster), Judge(f));
     }
 
     [Fact]
-    public void Shoulder_NotBackpackable_IsCantHolster()
+    public void Pack_NotBackpackable_IsCantHolster()
     {
-        var f = Shoulder();
+        var f = Pack();
         f.CanBackpack = false;
         Assert.Equal((SlotRelease.Refuse, DenyReason.CantHolster), Judge(f));
     }
 
     [Fact]
-    public void Shoulder_OverflowItem_IsCantHolster()
+    public void Pack_OverflowItem_IsCantHolster()
     {
-        var f = Shoulder();
+        var f = Pack();
         f.OwnSlot = false;
         Assert.Equal((SlotRelease.Refuse, DenyReason.CantHolster), Judge(f));
     }
 
     [Fact]
-    public void Shoulder_Otherwise_Stows() =>
-        Assert.Equal((SlotRelease.Stow, DenyReason.None), Judge(Shoulder()));
+    public void Pack_Otherwise_Stows() =>
+        Assert.Equal((SlotRelease.Stow, DenyReason.None), Judge(Pack()));
 
     [Fact]
     public void Cue_TicksOnTheFirstStowFrameOnly()
     {
         var cue = new StowCue();
-        Assert.False(cue.Update(stows: false, inSlot: true));
-        Assert.True(cue.Update(stows: true, inSlot: true));
-        Assert.False(cue.Update(stows: true, inSlot: true));
-        Assert.False(cue.Update(stows: true, inSlot: true));
+        Assert.False(cue.Update(stows: false, at: 1));
+        Assert.True(cue.Update(stows: true, at: 1));
+        Assert.False(cue.Update(stows: true, at: 1));
+        Assert.False(cue.Update(stows: true, at: 1));
     }
 
     [Fact]
-    public void Cue_StaysSilentWhenTheStowFlickersWithinSlots()
+    public void Cue_StaysSilentWhenTheStowFlickersAtOnePosition()
     {
-        // A speed near ThrowSpeed, a cooldown edge or a move to the next stowing slot: still one tick.
+        // A speed near ThrowSpeed or a cooldown edge: still one tick.
         var cue = new StowCue();
-        Assert.True(cue.Update(true, true));
-        Assert.False(cue.Update(false, true));
-        Assert.False(cue.Update(true, true));
+        Assert.True(cue.Update(true, 0));
+        Assert.False(cue.Update(false, 0));
+        Assert.False(cue.Update(true, 0));
+    }
+
+    [Fact]
+    public void Cue_TicksOnceMoreAtTheNextPosition()
+    {
+        // Another position is another result (#444).
+        var cue = new StowCue();
+        Assert.True(cue.Update(true, 0));
+        Assert.True(cue.Update(true, 1));
+        Assert.False(cue.Update(true, 1));
+        Assert.True(cue.Update(true, 0));
     }
 
     [Fact]
     public void Cue_TicksAgainAfterLeavingEverySlot()
     {
         var cue = new StowCue();
-        Assert.True(cue.Update(true, true));
-        Assert.False(cue.Update(true, false));
-        Assert.True(cue.Update(true, true));
+        Assert.True(cue.Update(true, 2));
+        Assert.False(cue.Update(true, -1));
+        Assert.True(cue.Update(true, 2));
     }
 
     [Fact]
     public void Cue_ResetClearsTheLatch()
     {
         var cue = new StowCue();
-        Assert.True(cue.Update(true, true));
+        Assert.True(cue.Update(true, 2));
         cue.Reset();
-        Assert.True(cue.Update(true, true));
+        Assert.True(cue.Update(true, 2));
     }
 
     [Theory]
@@ -186,15 +197,4 @@ public class SlotStowTests
         SlotStow.Axes(new Vector3(x, y, z), out var t, out var m);
         Assert.Equal((thin, mid), (t, m));
     }
-
-    [Fact]
-    public void FitScale_LongestSideSpansTheSlot()
-    {
-        var size = new Vector3(0.02f, 0.3f, 0.05f);
-        Assert.Equal(0.156f, 0.3f * SlotStow.FitScale(size, 0.156f), 5);
-    }
-
-    [Fact]
-    public void FitScale_EmptyBox_IsZero() =>
-        Assert.Equal(0f, SlotStow.FitScale(Vector3.Zero, 0.156f));
 }

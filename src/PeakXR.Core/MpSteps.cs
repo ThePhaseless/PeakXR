@@ -64,6 +64,7 @@ public static class MpSteps
         "vr.592-mp-pack-carry",
         "vr.593-mp-pack-two-held",
         "vr.317b-mp-jetpack-held",
+        "vr.673-mp-belt-order",
         "feed-dagger-dwell",
         "pal-jump",
         "vr.420-reach-out-ledge",

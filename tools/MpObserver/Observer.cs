@@ -1019,6 +1019,9 @@ internal sealed partial class Observer : MonoBehaviour
         var c = at != null ? at.GetComponentInParent<Character>() : null;
         if (c == null && at is Item item)
             c = item.holderCharacter;
+        // A Player's object stands apart from its character's.
+        if (c == null && at is Player player)
+            c = player.character;
         var j = new JsonLine()
             .Str("name", method)
             .Num("t", Unix)
@@ -1150,6 +1153,8 @@ internal sealed partial class Observer : MonoBehaviour
             .Num("eventsTotal", TotalEvents())
             .Raw("eventCounts", events.Append('}').ToString())
             .Raw("rpcCounts", rpcs.ToString())
+            // Says that this observer watches the inventory RPCs at all (vr.673): none seen is then a result.
+            .Bool("inventoryRpcs", true)
             .Num("exceptions", exceptions)
             .Num("joinRaces", joinRaces)
             .Num("errors", errors)

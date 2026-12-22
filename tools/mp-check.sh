@@ -278,7 +278,7 @@ def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(
   else ["join", "eyes-airport", "walk-to-host", "emote", "scene-button", "board", "eyes-beach", "regroup", "ping", "ping-seen", "vr.632-peer-gaze", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "vr.363-peer-arm-edge", "luggage", "grab",
   "drop", "pickup", "throw", "vr.249b-mp-button-throw", "vr.321b-mp-drop-on-friend", "eat", "holster", "climb", "two-hand", "vr.509b-mp-free-item-prop", "rope-remote-grab", "feed", "feed-fetch-front", "feed-held-ahead", "feed-bag-aside", "feed-side", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.425-reach-out-grace-fist", "vr.424-reach-out-far",
-  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "carry-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "vr.317b-mp-jetpack-held", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
+  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "carry-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "vr.317b-mp-jetpack-held", "vr.673-mp-belt-order", "feed-dagger-dwell", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
 def naok: $naOk | split(" ") | map(select(. != ""));
 # The level angle (degrees) between two [x, z] directions; 180 when either has no length.
@@ -646,6 +646,19 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
            elif any($worn[]; . != $x.packHandWorn) then "FAIL vr.593 decoded pack hand: B read \($worn | unique | map(tostring) | join(", ")) in the Worn window, A sent \($x.packHandWorn)"
            elif $y.packHand != 0 then "FAIL vr.593 decoded pack hand: B read \($y.packHand) at the checkpoint, after the switch to Held (want 0)"
            else "PASS vr.593 decoded pack hand: B read \($x.packHandWorn) in all \($worn | length) samples of the Worn window and 0 once Held" end
+       end)
+    # The order of the belt is local to A (#444): an item put in another place and drawn again is two EquipSlotRpc to B, stowed
+    # and drawn from the slot it always had, and no inventory is written. The window runs on the clock of A, past the pickup.
+    elif $x.name == "vr.673-mp-belt-order" then
+      (if $x.windowStart == null or $x.windowEnd == null or $x.gameSlot == null then "FAIL vr.673-mp-belt-order: A wrote no window or slot"
+       elif $sum.inventoryRpcs == null then "FAIL vr.673-mp-belt-order: B does not watch the inventory RPCs (old observer? mise run build-observer)"
+       else
+         [$rpcs[] | from_a | select(.t >= $x.windowStart and .t <= $x.windowEnd + $lag)] as $r
+         | [$r[] | select(.name != "EquipSlotRpc") | .name] as $other
+         | [$r[] | select(.name == "EquipSlotRpc") | .args[0]] as $eq
+         | if $other != [] then "FAIL vr.673-mp-belt-order: B got \($other | join(", ")) from A in the window, want EquipSlotRpc alone"
+           elif $eq != [-1, $x.gameSlot] then "FAIL vr.673-mp-belt-order: B saw EquipSlotRpc \($eq) from A, want \([-1, $x.gameSlot])"
+           else "PASS vr.673-mp-belt-order: B saw A stow the item and draw it from slot \($x.gameSlot) again, and nothing else (belt \($x.belt // "?"))" end
        end)
     elif $x.name == "kick-mode" then
       (if any(seen($y)[]; .name == "RPCA_Fall" and .local) then "PASS kick-mode: the shove knocked B down"

@@ -3,7 +3,8 @@ namespace PeakXR.Core.Tests;
 public class SlotCellTests
 {
     // The game cell's outline colour, UI_InventoryItem/Outline (0.874, 0.857, 0.762).
-    static readonly float Cream = Contrast.Luminance(new(0.874f, 0.857f, 0.762f));
+    static readonly System.Numerics.Vector3 CreamColor = new(0.874f, 0.857f, 0.762f);
+    static readonly float Cream = Contrast.Luminance(CreamColor);
 
     static float MasterRing(float ground) => SlotCell.OldRingContrast(ground);
 
@@ -43,6 +44,26 @@ public class SlotCellTests
         );
         float hover = SlotCell.StrokeContrast(Cream, 1f, SlotCell.BackingAlpha, 0.85f);
         Assert.True(hover > rest * 1.05f, $"hover {hover:0.00}, rest {rest:0.00}");
+    }
+
+    /// <summary>White means the item is out, grey that a hand is about to act (#445): the two must be told apart on every
+    /// ground.</summary>
+    [Theory]
+    [InlineData(0.85f, 3.83f)]
+    [InlineData(0.3f, 3.44f)]
+    [InlineData(0.03f, 3.25f)]
+    public void WhiteCell_StandsOutFromTheGreyOne(float ground, float expected)
+    {
+        float ratio = SlotCell.FillContrast(CreamColor, ground);
+        Assert.True(ratio >= Contrast.MinPart, $"white on grey {ratio:0.00}:1");
+        Assert.InRange(ratio, expected - 0.02f, expected + 0.02f);
+    }
+
+    [Fact]
+    public void Frame_ReadsOnTheGreyCell()
+    {
+        float ratio = Contrast.Ratio(CreamColor, CreamColor * SlotCell.GreyShade);
+        Assert.True(ratio >= Contrast.MinPart, $"frame on grey {ratio:0.00}:1");
     }
 
     [Fact]

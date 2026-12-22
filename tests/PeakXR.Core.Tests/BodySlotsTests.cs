@@ -20,15 +20,33 @@ public class BodySlotsTests
     [Theory]
     [InlineData("Belt")]
     [InlineData("Chest")]
-    public void Layouts_HaveHotbarSlotsThenTwoBackAnchors(string name)
+    public void Layouts_HaveHotbarSlotsThenTwoBackAnchorsThenThePackSlot(string name)
     {
         var slots = BodySlotLayout.Create(name, 3, 0.12f, 0f);
-        Assert.Equal(5, slots.Length);
-        Assert.Equal(new byte[] { 0, 1, 2, 3, 3 }, slots.Select(s => s.GameSlot).ToArray());
+        Assert.Equal(6, slots.Length);
+        Assert.Equal(new byte[] { 0, 1, 2, 3, 3, 3 }, slots.Select(s => s.GameSlot).ToArray());
+        Assert.Equal(
+            new[] { false, false, false, true, true, false },
+            slots.Select(s => s.Back).ToArray()
+        );
+        Assert.All(slots, s => Assert.Equal(s.Back, s.With(0).Back));
         Assert.All(slots.Take(3), s => Assert.Equal(0.12f, s.Radius));
         // Back anchors sit behind the neck, above the hotbar slots.
         Assert.True(slots[3].Offset.Z < 0f && slots[4].Offset.Z < 0f);
         Assert.True(slots[3].Offset.Y > slots[0].Offset.Y);
+    }
+
+    /// <summary>#444: a reordered position shows another game slot at the same place.</summary>
+    [Fact]
+    public void With_ChangesTheGameSlotOnly()
+    {
+        var slot = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f)[2];
+        var with = slot.With(0);
+        Assert.Equal(0, with.GameSlot);
+        Assert.Equal(
+            (slot.Offset, slot.Radius, slot.Heading),
+            (with.Offset, with.Radius, with.Heading)
+        );
     }
 
     /// <summary>#324: a holding hand shaking 3 mm on a lit slot's edge used to leave and enter it every half wave.</summary>
@@ -42,7 +60,8 @@ public class BodySlotsTests
         const float edge = 0.12f * BodySlotLayout.ReleaseReach;
         int Held(float off, int was) =>
             BodySlotLayout.FindHeld(
-                anchors[2] + new Vector3(off, 0f, 0f),
+                // Down, where no neighbour's reach lies.
+                anchors[2] + new Vector3(0f, -off, 0f),
                 anchors,
                 slots,
                 slots.Length,
@@ -243,6 +262,65 @@ public class BodySlotsTests
         Assert.True(bad.Count == 0, $"{bad.Count} bad:\n" + string.Join("\n", bad));
     }
 
+    /// <summary>#464: wherever the sliders put the item slots, the pack's slot is the size of theirs, clear of them and
+    /// within an arm's reach, on the side it was asked for.</summary>
+    [Theory]
+    [InlineData("Belt", false)]
+    [InlineData("Belt", true)]
+    [InlineData("Chest", false)]
+    [InlineData("Chest", true)]
+    public void PackSlot_AtEverySlider_IsInReachAndClearOfTheItemSlots(string layout, bool left)
+    {
+        var bad = new List<string>();
+        foreach (var (radius, height, distance) in EverySetting())
+        {
+            var slots = BodySlotLayout.Create(layout, 3, radius, height, distance, left);
+            var anchors = AnchorsOf(slots);
+            int pack = slots.Length - 1;
+            string at = $"at size {radius:0.00} height {height:0.00} distance {distance:0.00}";
+            float reach = Vector3.Distance(anchors[pack], ReachOut.Shoulder(EyeNeck, 0f, left));
+            if (reach > 0.72f + 1e-4f)
+                bad.Add($"{reach:0.000} m from the shoulder {at}");
+            for (int i = 0; i < HotbarCount(slots); i++)
+                if (Vector3.Distance(anchors[pack], anchors[i]) < 2f * radius - 1e-4f)
+                    bad.Add($"overlaps slot {i} {at}");
+            if (slots[pack].Radius != radius || slots[pack].Offset.X < 0f != left)
+                bad.Add($"radius {slots[pack].Radius}, x {slots[pack].Offset.X} {at}");
+        }
+        Assert.True(bad.Count == 0, $"{bad.Count} bad:\n" + string.Join("\n", bad));
+    }
+
+    [Theory]
+    [InlineData("Belt")]
+    [InlineData("Chest")]
+    public void PackSlot_MirrorsWithTheMainHand_AndMovesNoOtherSlot(string layout)
+    {
+        var right = BodySlotLayout.Create(layout, 3, 0.12f, 0f);
+        var left = BodySlotLayout.Create(layout, 3, 0.12f, 0f, packLeft: true);
+        Assert.Equal(right.Take(5).Select(s => s.Offset), left.Take(5).Select(s => s.Offset));
+        TestUtil.Near(right[5].Offset * new Vector3(-1f, 1f, 1f), left[5].Offset);
+        TestUtil.Near(-right[5].Heading, left[5].Heading);
+        // Straight out to the side from the last item slot, a little farther than its neighbour.
+        TestUtil.Near(right[2].Offset + new Vector3(0.29f, 0f, 0f), right[5].Offset);
+    }
+
+    /// <summary>The pack's belt slot is in front of the neck, where the shoulder anchors take no hand.</summary>
+    [Fact]
+    public void PackSlot_AnswersInFrontOfTheNeck()
+    {
+        var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
+        var anchors = AnchorsOf(slots);
+        int n = slots.Length;
+        Assert.Equal(5, BodySlotLayout.Find(anchors[5], anchors, slots, n, 1f, EyeNeck, 0f));
+        for (int was = -1; was < n; was++)
+            Assert.Equal(
+                5,
+                BodySlotLayout.FindHeld(anchors[5], anchors, slots, n, was, EyeNeck, 0f)
+            );
+        // Left out of the count, as when it is hidden, it answers no hand.
+        Assert.Equal(-1, BodySlotLayout.FindHeld(anchors[5], anchors, slots, 5, 5, EyeNeck, 0f));
+    }
+
     /// <summary>An item in a resting or hanging hand is in no slot at the default settings. A player who moves the belt
     /// onto such a place has chosen that (#462).</summary>
     [Theory]
@@ -259,15 +337,20 @@ public class BodySlotsTests
             ("arm hanging", new(0.25f, -0.8f, 0f)),
             ("arm hanging on a walk", new(0.28f, -0.85f, 0.03f)),
             ("book held by its edge", new(0.15f, -0.08f, 0.29f)),
+            // Set from the neck: beside the hips, a step behind them, and where the self-tests hang the hands.
+            ("hanging beside the hip", EyeNeck + new Vector3(0.28f, -0.75f, 0.03f)),
+            ("hanging wide", EyeNeck + new Vector3(0.35f, -0.75f, -0.09f)),
+            ("hands aside", EyeNeck + new Vector3(0.3f, -0.7f, -0.34f)),
         };
         // The front chest slot lies where an item is pressed to the chest: that comes with slots on the chest.
         if (layout == BodySlotLayout.Belt)
             poses.Add(("body press", new(0.05f, -0.45f, 0.08f)));
-        var slots = BodySlotLayout.Create(layout, 3, 0.12f, 0f);
-        var anchors = AnchorsOf(slots);
+        foreach (bool packLeft in new[] { false, true })
         foreach (var (name, hand) in poses)
         foreach (float side in new[] { 1f, -1f })
         {
+            var slots = BodySlotLayout.Create(layout, 3, 0.12f, 0f, packLeft: packLeft);
+            var anchors = AnchorsOf(slots);
             int from = WrongFrom(slots, anchors, hand * new Vector3(side, 1f, 1f), at => at < 0);
             Assert.True(from == -2, $"{name}, side {side}: in a slot, coming from {from}");
         }
@@ -316,7 +399,10 @@ public class BodySlotsTests
         );
         var anchors = slots.Select(s => BodySlotLayout.Anchor(tracked, 0f, s)).ToArray();
         int n = slots.Length;
-        Assert.All(anchors.Skip(3), a => Assert.True(a.Z <= -0.15f, $"shoulder anchor at z={a.Z}"));
+        Assert.All(
+            anchors.Skip(3).Take(2),
+            a => Assert.True(a.Z <= -0.15f, $"shoulder anchor at z={a.Z}")
+        );
         Assert.Equal(
             -1,
             BodySlotLayout.FindHeld(
@@ -333,9 +419,9 @@ public class BodySlotsTests
     }
 
     [Theory]
-    [InlineData(1, new byte[] { 0, 3, 3 })]
-    [InlineData(2, new byte[] { 0, 1, 3, 3 })]
-    [InlineData(5, new byte[] { 0, 1, 2, 3, 3 })]
+    [InlineData(1, new byte[] { 0, 3, 3, 3 })]
+    [InlineData(2, new byte[] { 0, 1, 3, 3, 3 })]
+    [InlineData(5, new byte[] { 0, 1, 2, 3, 3, 3 })]
     public void HotbarCount_FollowsTheGameUpToThreeKeys(int count, byte[] expected)
     {
         var slots = BodySlotLayout.Create(BodySlotLayout.Belt, count, 0.12f, 0f);

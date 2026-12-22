@@ -12,17 +12,18 @@ namespace PeakXR.Inventory;
 
 /// <summary>
 /// The hotbar drawn on the body, replacing the game's 2D hotbar in VR (<see cref="HotbarHider"/>). Each belt slot is
-/// the game hotbar cell drawn from its measured shape (Core <see cref="SlotCell"/>): its frame, its fill while the
-/// slot's item is out, in the HUD cell's colours, or a generated ring until a HUD exists, with its item's icon on top,
-/// tilted up toward the eyes so it reads at a glance down; the ring lights up while a hand is in the slot. The shoulder
-/// (backpack) anchors show only while a hand comes near, since you cannot see them. Children of
+/// the game hotbar cell drawn from its measured shape (Core <see cref="SlotCell"/>) in the HUD cell's colours, or a
+/// generated ring until a HUD exists, with its item's icon on top, tilted up toward the eyes so it reads at a glance
+/// down. What a cell shows is decided in Core (<see cref="BeltCells"/>, #445), from the grips' and releases' own
+/// decisions: no fill for an item put away, the game's white tile for one in a hand (grown 1.2x), grey with the icon it
+/// will hold where a hand is about to act, a red frame where the held item is refused, and the held item's icon small
+/// beside the pack it would go into. The white tile takes the frame's place; the grey lies on the backing, under the
+/// frame. The pack's belt slot (#464) is a cell like the items'. The shoulder anchors show only while a hand comes near,
+/// since you cannot see them. Children of
 /// <see cref="VRRig.Origin"/>, placed at the tracking-space anchors of <see cref="BodyInventory"/>. Icons change only
 /// when a slot's item does. An item with fuel or uses left (the value the flat hotbar's fuel bar shows,
 /// A/InventoryItemUI.cs:159-181) gets a rimmed ring round its slot (<see cref="UsesRingView"/>) in place of the cell's
-/// frame, its backing and selected tile a disc inside the ring's hole, redrawn only when the value moves. While letting
-/// go would stow the held item (<see cref="BodyInventory.StowTarget"/>), a flat dark silhouette of it stands in for the
-/// icon of the slot it will land in, on that slot's light fill tile: two tones, so the pair reads on sand, snow, shadow
-/// or rock. The selected slot looks as the game's does: full-colour icon on the fill tile, grown 1.2x. The cells skip
+/// frame, its backing and selected tile a disc inside the ring's hole, redrawn only when the value moves. The cells skip
 /// the depth test so the body never hides them, so a cell with a drawn arm or the held item in front of it fades out
 /// (Core <see cref="SlotCover"/>, #313) rather than draw over the hand.
 /// </summary>
@@ -32,6 +33,9 @@ internal sealed class SlotGhosts : MonoBehaviour
     private static readonly Color FilledColor = new(1f, 0.95f, 0.75f, 1f);
     private static readonly Color SelectedColor = new(0.45f, 0.85f, 1f, 1f);
     private static readonly Color FullColor = new(1f, 0.25f, 0.2f, 1f);
+
+    /// <summary>The generated ring where a hand is about to act: the game cell's grey, before its colours are read.</summary>
+    private static readonly Color GreyRing = new(0.4f, 0.39f, 0.35f, 1f);
 
     /// <summary>Ring opacity at rest, and added while a hand is in the slot.</summary>
     private const float RingAlpha = 0.3f;
@@ -44,6 +48,10 @@ internal sealed class SlotGhosts : MonoBehaviour
     /// <summary>The icon's opacity, selected or not: the game keeps a selected item's icon at full colour
     /// (InventoryItemUI.SetSelected, A/InventoryItemUI.cs:237-260).</summary>
     private const float IconAlpha = 0.95f;
+
+    /// <summary>The badge (the item a release would stash) over the pack's icon: its place and size in the cell.</summary>
+    private static readonly Vector3 BadgeAt = new(0.2f, -0.2f, -0.04f);
+    private const float BadgeSize = 0.28f;
 
     /// <summary>Clearance between a ring cell's disc and the uses ring's hole, as a fraction of the catch diameter: the
     /// inner rim's soft edge stays clear of it.</summary>
@@ -103,6 +111,12 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly Material[] iconMats = new Material[Max];
     private readonly Item[] shown = new Item[Max];
     private readonly bool[] discs = new bool[Max];
+
+    /// <summary>The one badge, on the cell that shows it (<see cref="badgeOn"/>, -1 for none).</summary>
+    private Renderer badge;
+    private Material badgeMat;
+    private Item badgeItem;
+    private int badgeOn = -1;
     private readonly UsesRingView[] uses = new UsesRingView[Max];
     private bool menu;
 
@@ -119,55 +133,6 @@ internal sealed class SlotGhosts : MonoBehaviour
     /// <summary>The local character's shoulder, elbow and wrist bodyparts, left then right, bound once per character.</summary>
     private readonly Transform[] armParts = new Transform[6];
     private Character boundTo;
-
-    /// <summary>The stow ghost's silhouette. Black, because Internal-Colored multiplies in the item mesh's vertex paint
-    /// (UIMaterials.cs:17), which tinted the old pale fill pink on the apple (#313); black times any paint stays black.
-    /// It darkens the slot's light fill tile, shown at the stow target, so the pair reads on bright and dark ground.</summary>
-    private static readonly Color GhostShade = new(0f, 0f, 0f, 0.7f);
-
-    /// <summary>Self-test: the colour that draws the stow ghost's whole silhouette.</summary>
-    private static readonly Color GhostSolid = new(1f, 0f, 1f, 1f);
-
-    /// <summary>Stow ghosts built so far, by item id: built once, rebuilt only when a part's mesh died.</summary>
-    private readonly Dictionary<ushort, Ghost> ghosts = new();
-    private readonly Dictionary<(Material, int), Material[]> matsBySubmeshes = new();
-    private Material shadeMat;
-    private Transform shownGhost;
-    private int ghostAt = -1;
-
-    /// <summary>One cached stow ghost: its root and the parts whose meshes it borrows from the item.</summary>
-    private readonly struct Ghost(Transform root, MeshFilter[] parts)
-    {
-        public readonly Transform Root = root;
-        public readonly MeshFilter[] Parts = parts;
-    }
-
-    /// <summary>Self-test: the stow ghost while it is drawn, with its slot; else null and -1.</summary>
-    internal static Transform StowGhostDrawn(out int slot)
-    {
-        slot = -1;
-        if (
-            instance == null
-            || instance.shownGhost == null
-            || !instance.shownGhost.gameObject.activeInHierarchy
-        )
-            return null;
-        slot = instance.ghostAt;
-        return instance.shownGhost;
-    }
-
-    /// <summary>Self-test: turns off only the stow ghost (from the next LateUpdate); the slot's icon stays hidden,
-    /// so frames with and without it differ only by the ghost.</summary>
-    internal static bool StowGhostHiddenForTest { get; set; }
-
-    /// <summary>Self-test: draws the stow ghost opaque (for the next render, no frame needed), so a probe finds its
-    /// silhouette; false puts its colour back.</summary>
-    internal static void StowGhostSolidForTest(bool solid)
-    {
-        if (instance == null)
-            return;
-        instance.shadeMat.color = solid ? GhostSolid : GhostShade;
-    }
 
     /// <summary>Self-test: slot <paramref name="i"/>'s last cover fade (1 = drawn, 0 = faded under a hand, arm or held
     /// item); 1 while it is hidden.</summary>
@@ -219,15 +184,51 @@ internal sealed class SlotGhosts : MonoBehaviour
         return any;
     }
 
-    /// <summary>Self-test: slot <paramref name="i"/> is drawn with the game's light fill tile (selected, or the stow
-    /// target).</summary>
+    /// <summary>Self-test: slot <paramref name="i"/>'s game cell is drawn white (its item is in a hand): the fill tile,
+    /// or the fill on the backing under a red frame.</summary>
     internal static bool TileShown(int i) =>
         Drawn(i) != null
-        && instance.rings[i].enabled
         && (
-            instance.ringMats[i].mainTexture == fillTexture
-            || instance.ringMats[i].mainTexture == discTexture
+            (
+                instance.rings[i].enabled
+                && (
+                    instance.ringMats[i].mainTexture == fillTexture
+                    || instance.ringMats[i].mainTexture == discTexture
+                )
+            ) || BackingIs(i, fillColor)
         );
+
+    /// <summary>Self-test: slot <paramref name="i"/>'s game cell is drawn grey (a hand is about to act there), a cell
+    /// faded under a hand included.</summary>
+    internal static bool GreyShown(int i) => Drawn(i) != null && BackingIs(i, Grey(fillColor));
+
+    /// <summary>Self-test: slot <paramref name="i"/> is drawn with the red frame.</summary>
+    internal static bool RedShown(int i) =>
+        Drawn(i) != null
+        && instance.rings[i].enabled
+        && SameColor(instance.ringMats[i].color, FullColor);
+
+    /// <summary>Self-test: the icon drawn on slot <paramref name="i"/>, or null.</summary>
+    internal static Texture IconShown(int i) =>
+        Drawn(i) != null && instance.icons[i].enabled ? instance.iconMats[i].mainTexture : null;
+
+    /// <summary>Self-test: the badge's icon while it is drawn, with its slot; else null and -1.</summary>
+    internal static Texture BadgeShown(out int i)
+    {
+        bool drawn = instance != null && instance.badgeOn >= 0 && instance.badge.enabled;
+        i = drawn ? instance.badgeOn : -1;
+        return drawn ? instance.badgeMat.mainTexture : null;
+    }
+
+    private static bool BackingIs(int i, Color fill) =>
+        instance.backings[i].enabled && SameColor(instance.backingMats[i].color, fill);
+
+    /// <summary>The same colour at any opacity.</summary>
+    private static bool SameColor(Color a, Color b)
+    {
+        a.a = b.a;
+        return a == b;
+    }
 
     /// <summary>Self-test: slot <paramref name="i"/>'s uses ring while drawn, with its value; else null.</summary>
     internal static Transform UsesDrawn(int i, out float value)
@@ -341,7 +342,6 @@ internal sealed class SlotGhosts : MonoBehaviour
                 (x, y, texel) => SlotCell.DiscEdgeTexel(x, y, texel, half)
             );
         }
-        shadeMat = GhostMaterial(GhostShade, 3002);
         for (int i = 0; i < Max; i++)
         {
             var root = new GameObject($"Slot{i}").transform;
@@ -373,6 +373,11 @@ internal sealed class SlotGhosts : MonoBehaviour
             uses[i].Transform.localScale = new Vector3(SlotCell.UsesSize, SlotCell.UsesSize, 1f);
             root.gameObject.SetActive(false);
         }
+        badgeMat = TexturedMaterial(null, 3002);
+        badge = UIMaterials.MeshObject("Badge", mesh, badgeMat, transform).GetComponent<Renderer>();
+        badge.transform.localScale = new Vector3(BadgeSize, BadgeSize, 1f);
+        badge.sortingOrder = DrawOrder.HandUi;
+        badge.enabled = false;
     }
 
     private void OnDestroy()
@@ -387,13 +392,8 @@ internal sealed class SlotGhosts : MonoBehaviour
                 Destroy(iconMats[i]);
             uses[i]?.Destroy();
         }
-        foreach (var ghost in ghosts.Values)
-        {
-            if (ghost.Root != null)
-                Destroy(ghost.Root.gameObject);
-        }
-        if (shadeMat != null)
-            Destroy(shadeMat);
+        if (badgeMat != null)
+            Destroy(badgeMat);
         if (instance == this)
             instance = null;
     }
@@ -415,10 +415,6 @@ internal sealed class SlotGhosts : MonoBehaviour
         int count = show ? inv.Count : 0;
         menu = UsesRingView.MenuOpen;
         bool cell = show && (c != null ? GameCell(c) : cellRead);
-        // The slot a release would stow into shows the ghost in place of its icon.
-        int at = show ? inv.StowTarget : -1;
-        if (at >= count)
-            at = -1;
         // An arm in front fades a slot, but not the slots a belt page is moving: they must stay in sight.
         if (show && c != null && !VRTab.BeltOnShow)
             GatherOccluders(c);
@@ -427,10 +423,10 @@ internal sealed class SlotGhosts : MonoBehaviour
             occluderCount = 0;
             itemOccludes = false;
         }
+        badgeOn = -1;
         for (int i = 0; i < Max; i++)
         {
-            var look = i < count ? inv.Look(c, i) : SlotLook.Hidden;
-            if (look == SlotLook.Hidden || !Pose(inv, c, i, look, at, cell))
+            if (i >= count || inv.Look(c, i) == SlotLook.Hidden || !Pose(inv, c, i, cell))
             {
                 if (roots[i].gameObject.activeSelf)
                     roots[i].gameObject.SetActive(false);
@@ -439,10 +435,8 @@ internal sealed class SlotGhosts : MonoBehaviour
             if (!roots[i].gameObject.activeSelf)
                 roots[i].gameObject.SetActive(true);
         }
-        // A shoulder anchor faded out (Pose false) has nothing to show the ghost on.
-        if (at >= 0 && !roots[at].gameObject.activeSelf)
-            at = -1;
-        PoseGhost(at, at >= 0 ? c.data.currentItem : null);
+        if (badge.enabled != badgeOn >= 0)
+            badge.enabled = badgeOn >= 0;
     }
 
     /// <summary>Gathers what may lie between the eye and a cell this frame: the held item's long axis and the drawn arms
@@ -551,158 +545,6 @@ internal sealed class SlotGhosts : MonoBehaviour
         return armParts[index] != null;
     }
 
-    /// <summary>Shows the held item's ghost on slot <paramref name="at"/> (none for -1); Unity calls only on a change.</summary>
-    private void PoseGhost(int at, Item item)
-    {
-        Transform g = null;
-        if (at >= 0 && item != null && !StowGhostHiddenForTest)
-            g = GhostOf(item);
-        if (g == shownGhost && at == ghostAt)
-            return;
-        if (shownGhost != null)
-            shownGhost.gameObject.SetActive(false);
-        if (g != null)
-        {
-            g.SetParent(roots[at], false);
-            g.gameObject.SetActive(true);
-        }
-        shownGhost = g;
-        ghostAt = g != null ? at : -1;
-    }
-
-    /// <summary>The cached ghost of <paramref name="item"/>'s id, built or rebuilt as needed; null when it has no shape.</summary>
-    private Transform GhostOf(Item item)
-    {
-        if (ghosts.TryGetValue(item.itemID, out var ghost))
-        {
-            if (!Stale(ghost))
-                return ghost.Root;
-            if (ghost.Root != null)
-            {
-                if (shownGhost == ghost.Root)
-                    shownGhost = null;
-                Destroy(ghost.Root.gameObject);
-            }
-            ghosts.Remove(item.itemID);
-        }
-        var built = Build(item);
-        if (built.Root == null)
-            return null;
-        ghosts[item.itemID] = built;
-        return built.Root;
-    }
-
-    /// <summary>A part's mesh went with its item instance (a runtime mesh), so the ghost must be built again.</summary>
-    private static bool Stale(Ghost ghost)
-    {
-        if (ghost.Root == null)
-            return true;
-        for (int i = 0; i < ghost.Parts.Length; i++)
-        {
-            if (ghost.Parts[i] == null || ghost.Parts[i].sharedMesh == null)
-                return true;
-        }
-        return false;
-    }
-
-    /// <summary>An inactive ghost of <paramref name="item"/>'s active meshes (the set <see cref="ItemHoldInfo"/>'s bounds
-    /// read), laid flat with its thinnest side toward the eye: one dark silhouette whose longest side is the icon's
-    /// size (Core <see cref="SlotStow.Axes"/>, <see cref="SlotStow.FitScale"/>), drawn on the slot's light fill tile.
-    /// The icon's size keeps a round item inside the ring's white band. Default when the item has no usable
-    /// bounds.</summary>
-    private Ghost Build(Item item)
-    {
-        var info = HeldItemPoints.Info(item);
-        if (info == null)
-            return default;
-        var size = (info.BoundsMax - info.BoundsMin).N();
-        float scale = SlotStow.FitScale(size, IconSize);
-        if (scale <= 0f)
-            return default;
-        SlotStow.Axes(size, out int thin, out int mid);
-        var root = new GameObject($"StowGhost{item.itemID}");
-        root.SetActive(false);
-        root.transform.SetParent(transform, false);
-        var rot = Quaternion.Inverse(Quaternion.LookRotation(Axis(thin), Axis(mid)));
-        var centre = (info.BoundsMin + info.BoundsMax) * 0.5f;
-        var toItem = item.transform.worldToLocalMatrix;
-        var filters = item.GetComponentsInChildren<MeshFilter>();
-        // Skinned meshes in their bind pose, placed by their renderer.
-        var skins = item.GetComponentsInChildren<SkinnedMeshRenderer>();
-        var made = new List<MeshFilter>();
-        Layer("Silhouette", scale, shadeMat);
-        return new Ghost(root.transform, made.ToArray());
-
-        void Layer(string name, float s, Material material)
-        {
-            var layer = new GameObject(name).transform;
-            layer.SetParent(root.transform, false);
-            // The bounds centre on the slot centre, lifted toward the viewer (-Z) above the ring, as the icon is.
-            layer.SetLocalPositionAndRotation(
-                new Vector3(0f, 0f, -0.03f) - rot * (centre * s),
-                rot
-            );
-            layer.localScale = new Vector3(s, s, s);
-            foreach (var filter in filters)
-            {
-                if (filter.sharedMesh != null)
-                    made.Add(
-                        AddPart(
-                            filter.sharedMesh,
-                            toItem * filter.transform.localToWorldMatrix,
-                            layer,
-                            material
-                        )
-                    );
-            }
-            foreach (var skin in skins)
-            {
-                if (skin.sharedMesh != null)
-                    made.Add(
-                        AddPart(
-                            skin.sharedMesh,
-                            toItem * skin.transform.localToWorldMatrix,
-                            layer,
-                            material
-                        )
-                    );
-            }
-        }
-    }
-
-    private MeshFilter AddPart(Mesh mesh, Matrix4x4 toItem, Transform parent, Material material)
-    {
-        var go = UIMaterials.MeshObject(mesh.name, mesh, material, parent);
-        go.transform.SetLocalPositionAndRotation(toItem.GetPosition(), toItem.rotation);
-        go.transform.localScale = toItem.lossyScale;
-        var renderer = go.GetComponent<MeshRenderer>();
-        renderer.sharedMaterials = GhostMaterials(material, Mathf.Max(1, mesh.subMeshCount));
-        renderer.sortingOrder = DrawOrder.HandUi;
-        return go.GetComponent<MeshFilter>();
-    }
-
-    /// <summary>A ghost material once per submesh (as ReachGhost sizes its array), one shared array per material and count.</summary>
-    private Material[] GhostMaterials(Material material, int submeshes)
-    {
-        if (!matsBySubmeshes.TryGetValue((material, submeshes), out var mats))
-        {
-            mats = new Material[submeshes];
-            for (int i = 0; i < submeshes; i++)
-                mats[i] = material;
-            matsBySubmeshes[(material, submeshes)] = mats;
-        }
-        return mats;
-    }
-
-    /// <summary>As ControllerGhosts.NewMaterial: drawn over the body, far faces culled.</summary>
-    private static Material GhostMaterial(Color tint, int queue)
-    {
-        var material = UIMaterials.Create(tint, drawOnTop: true, renderQueue: queue);
-        material.SetInt("_Cull", (int)CullMode.Back); // far faces stay hidden under ZTest Always
-        material.hideFlags = HideFlags.HideAndDontSave;
-        return material;
-    }
-
     private static Vector3 Axis(int i) =>
         i switch
         {
@@ -711,21 +553,23 @@ internal sealed class SlotGhosts : MonoBehaviour
             _ => Vector3.forward,
         };
 
-    /// <summary>Places and colours one slot; false when it should not be drawn this frame. Slot <paramref name="at"/>
-    /// hides its icon for the stow ghost and shows the fill tile under it; <paramref name="cell"/> draws the game cell
-    /// in place of the ring.</summary>
-    private bool Pose(BodyInventory inv, Character c, int i, SlotLook look, int at, bool cell)
+    /// <summary>Places and colours one slot from its <see cref="BodyInventory.Cell"/>; false when it should not be drawn
+    /// this frame. <paramref name="cell"/> draws the game cell in place of the ring.</summary>
+    private bool Pose(BodyInventory inv, Character c, int i, bool cell)
     {
         var slot = inv.Slot(i);
+        var view = inv.Cell(i);
+        bool acts = view.Fill == CellFill.Acts;
+        // The game's selected tile, which takes the frame's place; a red frame needs its own layer, so white then lies on
+        // the backing, as grey does.
+        bool tile = view.Fill == CellFill.Out && !view.Red;
         bool hovered = inv.Hovered(i);
         // At the title there is only the ring, bright enough to read on the beach.
-        float alpha = RingAlpha + (hovered || inv.Preview ? HoverAlpha : 0f);
+        float alpha = RingAlpha + (hovered || acts || inv.Preview ? HoverAlpha : 0f);
         float fade = 1f;
         // Shoulder anchors sit behind you, out of any hand's way.
         float cover = 1f;
-        Item item = null;
-        ItemSlot itemSlot = null;
-        if (slot.GameSlot == BodySlotLayout.MaxHotbar)
+        if (slot.Back)
         {
             // Shoulder anchor: behind you, so only a fading hint while a hand is near.
             alpha = BodySlotLayout.GhostAlpha(
@@ -739,19 +583,20 @@ internal sealed class SlotGhosts : MonoBehaviour
         }
         else
         {
-            itemSlot = c != null ? c.player.GetItemSlot(slot.GameSlot) : null;
-            item = itemSlot != null && !itemSlot.IsEmpty() ? itemSlot.prefab : null;
             // Faded where a drawn arm or the held item is in front, since the cell skips the depth test. Not the slot a
-            // hand is in or the stow target (OnTop's hand-UI rule): those cues are about that hand. A hand reaching
+            // hand is in or puts something into (OnTop's hand-UI rule): those cues are about that hand. A hand reaching
             // into a neighbour sits within the depth margin of a catch radius, so it fades nothing either.
-            cover = hovered || i == at ? 1f : CellCover(inv, i, occluderCount, out _);
+            cover = hovered || inv.Lands(i) ? 1f : CellCover(inv, i, occluderCount, out _);
         }
         covers[i] = cover;
+        // The item the cell will hold while a hand is about to change that, else its own.
+        var itemSlot = c != null ? c.player.GetItemSlot(view.Shows) : null;
+        var item = itemSlot != null && !itemSlot.IsEmpty() ? itemSlot.prefab : null;
 
         // As the hotbar's fuel bar (InventoryItemUI.TrySetFuel): the slot's own instance data, unless the item hides it.
-        // Hidden under a menu or the laser.
+        // Hidden under a menu or the laser. A worn Jetpack's ring sits by the stamina bar (#256).
         float usesLeft =
-            item != null && itemSlot.data != null && !menu
+            item != null && itemSlot.data != null && !menu && view.Shows != BodySlotLayout.MaxHotbar
                 ? UsesRing.Shown(
                     itemSlot.data.TryGetDataEntry<FloatItemData>(
                         DataEntryKey.UseRemainingPercentage,
@@ -775,37 +620,37 @@ internal sealed class SlotGhosts : MonoBehaviour
             );
             backingMats[i].mainTexture = disc ? discTexture : backingTexture;
         }
-        // The game's selected cell shows its fill tile; so does the stow target, under the dark ghost.
-        bool tile = look == SlotLook.Selected || i == at;
-        // The disc's edge shows only to say something: the tile, a hand in the slot, a full belt.
-        bool framed =
-            !disc || hovered || tile || (look != SlotLook.Filled && look != SlotLook.Empty);
+        // The disc's edge shows only to say something: the tile, a hand in the slot or about to act, a refusal.
+        bool framed = !disc || hovered || tile || acts || view.Red;
         if (rings[i].enabled != framed)
             rings[i].enabled = framed;
 
-        // As the flat cell: one frame colour, the fill shown while selected; the red Full tint stays.
-        var color = cell
-            ? tile
-                ? fillColor
-                : look == SlotLook.Full
-                    ? FullColor
-                    : frameColor
-            : look switch
-            {
-                SlotLook.Filled => FilledColor,
-                SlotLook.Selected => SelectedColor,
-                SlotLook.Full => FullColor,
-                _ => EmptyColor,
-            };
+        Color color;
+        if (view.Red)
+            color = FullColor;
+        else if (cell)
+            // As the flat cell: one frame colour, the fill shown while selected.
+            color = tile ? fillColor : frameColor;
+        else
+            color =
+                acts ? GreyRing
+                : view.Out ? SelectedColor
+                : item != null ? FilledColor
+                : EmptyColor;
         // The game cell's outline reads over its dark backing: stronger at rest than the old ring, full with a hand in
         // the slot (Core SlotCell).
         color.a *=
-            (cell ? (hovered ? 1f : SlotCell.RestAlpha) * fade : Mathf.Min(1f, alpha)) * cover;
+            (cell ? (hovered || acts ? 1f : SlotCell.RestAlpha) * fade : Mathf.Min(1f, alpha))
+            * cover;
         if (backings[i].enabled != cell)
             backings[i].enabled = cell;
         if (cell)
         {
             var back = backingColor;
+            if (acts)
+                back = Grey(fillColor);
+            else if (view.Fill == CellFill.Out && view.Red)
+                back = Opaque(fillColor);
             back.a *= fade * cover;
             if (backingMats[i].color != back)
                 backingMats[i].color = back;
@@ -827,31 +672,19 @@ internal sealed class SlotGhosts : MonoBehaviour
             shown[i] = item;
             iconMats[i].mainTexture = item != null ? item.UIData.GetIcon() : null;
         }
-        // The stow ghost stands in for the icon of the slot it shows on.
-        bool hasIcon = item != null && i != at && iconMats[i].mainTexture != null;
+        bool hasIcon = item != null && iconMats[i].mainTexture != null;
         if (icons[i].enabled != hasIcon)
             icons[i].enabled = hasIcon;
-        // A cooked item takes the flat cell's cook tint (InventoryItemUI.UpdateCookedAmount, A/InventoryItemUI.cs:61-75).
         if (hasIcon)
-        {
-            var tint =
-                itemSlot.data != null
-                && itemSlot.data.TryGetDataEntry<IntItemData>(
-                    DataEntryKey.CookedAmount,
-                    out var cooked
-                )
-                    ? ItemCooking.GetCookColor(cooked.Value)
-                    : Color.white;
-            tint.a = IconAlpha * cover;
-            if (iconMats[i].color != tint)
-                iconMats[i].color = tint;
-        }
+            TintIcon(iconMats[i], itemSlot.data, fade * cover);
+        if (view.Badge)
+            PoseBadge(i, c != null ? c.data.currentItem : null, fade * cover);
 
         uses[i].Show(usesLeft, cover);
 
-        // Grown 1.2x while selected, as the game's cell (Core SlotCell.Grow); not inside a uses ring, which frames it.
-        float size =
-            slot.Radius * 2f * SlotCell.Grow(hovered, look == SlotLook.Selected, usesLeft >= 0f);
+        // Grown 1.2x while its item is out, as the game's selected cell (Core SlotCell.Grow); not inside a uses ring,
+        // which frames it.
+        float size = slot.Radius * 2f * SlotCell.Grow(hovered, view.Out, usesLeft >= 0f);
         roots[i]
             .SetLocalPositionAndRotation(
                 inv.Anchor(i),
@@ -859,6 +692,45 @@ internal sealed class SlotGhosts : MonoBehaviour
             );
         roots[i].localScale = new Vector3(size, size, size);
         return true;
+    }
+
+    /// <summary>The fill of a cell a hand is about to act on: the game's own, darker and opaque
+    /// (<see cref="SlotCell.GreyShade"/>).</summary>
+    private static Color Grey(Color fill) => Opaque(fill * SlotCell.GreyShade);
+
+    private static Color Opaque(Color c) => new(c.r, c.g, c.b, 1f);
+
+    /// <summary>A cooked item takes the flat cell's cook tint (InventoryItemUI.UpdateCookedAmount,
+    /// A/InventoryItemUI.cs:61-75).</summary>
+    private static void TintIcon(Material icon, ItemInstanceData data, float opacity)
+    {
+        var tint =
+            data != null
+            && data.TryGetDataEntry<IntItemData>(DataEntryKey.CookedAmount, out var cooked)
+                ? ItemCooking.GetCookColor(cooked.Value)
+                : Color.white;
+        tint.a = IconAlpha * opacity;
+        if (icon.color != tint)
+            icon.color = tint;
+    }
+
+    /// <summary>Puts <paramref name="held"/>'s icon, small, on the pack's cell <paramref name="i"/>.</summary>
+    private void PoseBadge(int i, Item held, float opacity)
+    {
+        if (held == null || GUIManager.instance == null)
+            return;
+        if (badgeItem != held)
+        {
+            badgeItem = held;
+            badgeMat.mainTexture = held.UIData.GetIcon();
+        }
+        if (badge.transform.parent != roots[i])
+        {
+            badge.transform.SetParent(roots[i], false);
+            badge.transform.localPosition = BadgeAt;
+        }
+        TintIcon(badgeMat, held.data, opacity);
+        badgeOn = i;
     }
 
     /// <summary>Alpha-blended textured material on a shader every player build ships (as <c>CinemaScreen</c>). Drawn on

@@ -762,7 +762,7 @@ internal sealed class PreviewStage : MonoBehaviour
         var count = (inv.Valid || inv.Preview) && rig.Origin != null ? inv.Count : 0;
         for (int i = 0; i < slots.Length; i++)
         {
-            var show = i < count && inv.Slot(i).GameSlot != BodySlotLayout.MaxHotbar;
+            var show = i < count && !inv.Slot(i).Back;
             if (show)
             {
                 slots[i].position = rig.Origin.TransformPoint(inv.Anchor(i));

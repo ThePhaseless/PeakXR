@@ -272,13 +272,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>The shoulder (pack) anchor on <paramref name="left"/>'s side in world, the product's own spot.</summary>
     static Vector3 ShoulderAnchorWorld(bool left)
     {
-        var inv = BodyInventory.Instance;
-        for (int i = 0; i < inv.Count; i++)
-        {
-            if (inv.Slot(i).GameSlot == 3 && inv.Slot(i).Offset.X < 0f == left)
-                return VRRig.Instance.Origin.TransformPoint(inv.Anchor(i));
-        }
-        return ShoulderWorld();
+        int slot = ShoulderSlot(left);
+        return slot < 0
+            ? ShoulderWorld()
+            : VRRig.Instance.Origin.TransformPoint(BodyInventory.Instance.Anchor(slot));
     }
 
     /// <summary>The release's numbers, as PackHold's <c>pack release</c> line (#443) reads them, plus the slots' yaw off
@@ -296,7 +293,7 @@ internal sealed partial class SelfTestRunner
         float nearest = float.PositiveInfinity;
         for (int i = 0; i < inv.Count; i++)
         {
-            if (inv.Slot(i).GameSlot == 3)
+            if (inv.Slot(i).Back)
                 nearest = Mathf.Min(nearest, Vector3.Distance(hand, inv.Anchor(i)));
         }
         float headYaw = Quaternion

@@ -257,7 +257,7 @@ public class SlotIntentTests
         var anchors = new Vector3[slots.Length];
         for (int i = 0; i < slots.Length; i++)
             anchors[i] = BodySlotLayout.Anchor(neck, yaw, slots[i]);
-        int target = left ? slots.Length - 2 : slots.Length - 1;
+        int target = Array.FindIndex(slots, s => s.Back && s.Offset.X < 0f == left);
         var from = head + UnityQuat.Rotate(r, new Vector3(left ? -0.25f : 0.25f, -0.45f, 0.25f));
         var to = anchors[target];
         var last = from;

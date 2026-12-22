@@ -5860,6 +5860,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(1.5f);
         Safe("mp.pack-off", MpPackOff);
         yield return MpStep("vr.317b-mp-jetpack-held", 90f, true, MpJetpackHeld());
+        yield return MpStep("vr.673-mp-belt-order", 100f, true, MpBeltOrder());
         // After every step that fetches an item: the dropped dagger refuses a second hand and vr.423's fetch would take it (#224).
         yield return MpStep("feed-dagger-dwell", 120f, true, FeedDaggerDwell());
         yield return HostWake();
@@ -9021,6 +9022,79 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return StandUp(left);
         stepNote = seen + ", put it back on";
+    }
+
+    /// <summary>
+    /// vr.673-mp-belt-order (#444): A lets a <see cref="MpPlainItem"/> go at another belt position than its own, a free
+    /// one when there is one, and draws it from there. A's own hotbar must hold the same items by game slot throughout.
+    /// mp-check: between <c>windowStart</c> and <c>windowEnd</c> B got an <c>EquipSlotRpc</c> -1 and one with
+    /// <c>gameSlot</c> from A, and nothing else.
+    /// </summary>
+    IEnumerator MpBeltOrder()
+    {
+        var c = Character.localCharacter;
+        var inv = Inventory.BodyInventory.Instance;
+        if (
+            !inv.Valid
+            || !Inventory.InventoryConfig.Instance.HolsterOnRelease
+            || !Inventory.SlotGhosts.Showing
+        )
+        {
+            stepSkip = "body slots, HolsterOnRelease or the slot ghosts off";
+            yield break;
+        }
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return GrabReachable(
+            i => i.name.StartsWith(MpPlainItem, StringComparison.Ordinal),
+            null,
+            NearItems,
+            3,
+            nextOnMiss: true,
+            spawn: MpPlainItem
+        );
+        if (!stepOk || stepSkip != null)
+            yield break;
+        var selected = c.refs.items.currentSelectedSlot;
+        if (selected.IsNone || selected.Value >= BodySlotLayout.MaxHotbar)
+        {
+            SetupSkip("A's pockets are full, so the item has no belt slot");
+            yield break;
+        }
+        byte game = selected.Value;
+        var item = c.player.GetItemSlot(game).prefab;
+        cpItemId = item.itemID;
+        // No later step starts with this order.
+        OnRestore(inv.ResetOrder);
+        inv.ResetOrder();
+        // In the game's order a position shows the slot of its own number.
+        int to = -1;
+        for (byte i = 0; i < BodySlotLayout.MaxHotbar; i++)
+            if (i != game && (to < 0 || (SlotEmpty(c, i) && !SlotEmpty(c, (byte)to))))
+                to = i;
+        var order = new[] { 0, 1, 2 };
+        order[to] = game;
+        order[game] = to;
+        string belt = string.Join(",", order);
+        bool left = LocalHold.ItemInLeftHand;
+        yield return CarryFoodBack(left);
+        // Past the pickup's own RPCs.
+        yield return Wait(1f);
+        cpExtra["gameSlot"] = game.ToString(CultureInfo.InvariantCulture);
+        Extra("belt", belt);
+        cpExtra["windowStart"] = Unix.ToString("0.###", CultureInfo.InvariantCulture);
+        yield return StowAtPosition(left, to, belt, "stow");
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.5f);
+        yield return DrawAtPosition(left, to, item, "draw");
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.5f);
+        cpExtra["windowEnd"] = Unix.ToString("0.###", CultureInfo.InvariantCulture);
+        stepNote =
+            $"{Side(left)} hand put {item.name} (game slot {game}) at position {to} and drew it from there; the belt then showed {belt}";
     }
 
     /// <summary>
