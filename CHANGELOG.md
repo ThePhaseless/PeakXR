@@ -8,10 +8,13 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 - Each time VR starts, PeakXR asks you to stand straight and pull the trigger, then measures your eye height over 2 s and shows it. The other trigger skips it, and `Camera.CalibrateHeightOnStart` turns it off. (#456, #426)
 - The first time you start in VR, the title opens a short setup page in the VR tab: comfort preset, turning, seated play, main hand, foveated rendering and anti-aliasing. Your current values are already picked, and leaving the page by any route counts as done. Players coming from 0.4.0 see it once too, with their own values kept. You can open it again from Guide and help. The practice offer comes after it. (#455)
+- You can set your item belt: Belt size, Belt height and Belt distance are under Items and gestures > Belt and backpack, and they are the second step of the VR setup page. Hold the trigger on a slider and look down, and the belt moves as you drag. It shows on the title screen too, and while you are on these pages it shows even with `Inventory.SlotGhosts` off. (#462)
 - The VR tab is one page in the settings window instead of a list of 21 config sections. It opens on seven categories (Comfort, Controls, Graphics, Interface, Items and gestures, Body and multiplayer, Guide and help). Each page has its title and a BACK button in the first row, and a strip at the bottom that explains the row you point at in one sentence. Fine-tuning settings sit behind an Advanced row on each page. (#455)
 
 ### Changed
 
+- The belt and chest slots follow you, not your character. They no longer drift ahead when your character stands a little off from you. The belt also sits 5 cm farther out by default. (#441)
+- `Inventory.SlotRadius` now goes from 0.08 to 0.13 m (it was 0.06 to 0.25) and `Inventory.SlotHeight` 15 cm up or down (it was 25). A saved value outside the new range moves to its nearest end. If you put the belt where your hand usually rests, letting go of an item there stows it. (#462)
 - `Render.MSAA` is held at 1 (off) while foveated rendering is on and can run: on OpenXR with Direct3D 12 or Vulkan and a GPU that supports it. The saved MSAA value is kept and applies again when you turn foveated rendering off. On Direct3D 12 with default settings this changes the picture: foveated rendering now runs for the first time and MSAA is off, where 0.4.0 ran MSAA 2 and no foveation. On Vulkan, where both used to run together, MSAA is now off as well. Direct3D 11 and OpenVR cannot foveate and keep MSAA as set. (#6)
 
 ### Fixed
@@ -36,6 +39,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - The reticle at your hand no longer jumps to the far distance and back when your aim slips off an edge. It keeps its depth for a moment, then glides. The menu laser, the fingertip press and the reticle are hidden while the headset's own menu has focus. (#430)
 - The teal ring on a held item's second grip now says what it is for: "Grip to hold with both hands". (#447)
 - On Steam Frame controllers your scout's hands point where your own hands point. They used to point about 47° too low. Held items turn with the hands, so a torch stands upright when your hand is level. The laser, throws and shots go where they went before. If you set `Avatar.HandPitch` to tilt the hands up, put it back to 0, because it now adds to the fix. Other controllers are unchanged. (#423)
+- The climbing rope on the airport's wall is back after a run when the host plays in VR, and friends without VR see it too. The game hangs it only when you first join a room, so on every later visit the wall was bare. When the host plays without PeakXR in VR, it still is. (#453)
 
 ### Removed
 

@@ -413,7 +413,7 @@ internal sealed partial class SelfTestRunner
 
         // Probe down from the slot's anchor for a point that is both at the pack and pressed to the torso. Under the
         // dwell (at most 22 frames), and the pack rule ends any cast there anyway. The depth, not the world point, is
-        // kept: the anchors ride the body.
+        // kept: the anchors move with the head and the body's yaw.
         float restDrop = -1f;
         string tried = "";
         for (int k = 0; k <= 10 && restDrop < 0f; k++)
@@ -660,9 +660,9 @@ internal sealed partial class SelfTestRunner
         Script(left).Grip = 0f;
     }
 
-    /// <summary>The hand stays in the slot while it waits and closes, as a player's follows the ghost: the slots ride the
-    /// body, which can be pushing under the head, and a hand left where it arrived missed the slot (#109: 0.29 m in that
-    /// time, with the stance pushing).</summary>
+    /// <summary>The hand stays in the slot while it waits and closes, as a player's follows the ghost: the slots move
+    /// with the head and the body's yaw, and a hand left where it arrived can miss the slot (#109: 0.29 m in that time,
+    /// when they rode a body the stance was pushing).</summary>
     IEnumerator GripAtSlot(bool left, int slot)
     {
         var inv = BodyInventory.Instance;

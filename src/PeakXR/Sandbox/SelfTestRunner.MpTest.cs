@@ -8631,7 +8631,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The least level distance (m) from A's eye to the host's pack for dummy.pack's grip: past A's own belt slots
-    /// (0.32 m round the hips and 0.13 m wide, Core BodySlotLayout), and within a real arm's reach.</summary>
+    /// (0.37 m round the hips and 0.13 m wide, Core BodySlotLayout), and within a real arm's reach.</summary>
     const float MpPackEyeClear = 0.65f;
 
     /// <summary>What <see cref="WatchPackHold"/> saw from the grip on: the game's hold on a worn pack, the pointed panel open

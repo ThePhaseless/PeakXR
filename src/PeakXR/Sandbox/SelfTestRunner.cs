@@ -261,6 +261,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             Skip("01d-flat-idle", CompatFlatSkip);
         SandboxActions.SetGodMode(true);
         yield return VRStep("vr.03-canvases", 20f, CanvasCheck());
+        yield return VRStep("vr.666-airport-rope-first", 40f, WallRope());
         yield return Run("01b-item-room-props", 15f, RoomPropsCheck());
         EndRoomProps();
         yield return Run("01c-item-room-layout", 120f, RoomLayoutCheck());
@@ -311,8 +312,13 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             if (VRRun)
                 EndHands();
             ClosePause();
-            yield return VRStep("vr.662-settings-setup", 30f, SettingsSetupStep());
+            yield return VRStep("vr.662-settings-setup", 40f, SettingsSetupStep());
             // A timed-out or thrown step skips its own restore.
+            SetupRestore();
+            if (VRRun)
+                EndHands();
+            ClosePause();
+            yield return VRStep("vr.664-belt-sliders", 120f, BeltSlidersStep());
             SetupRestore();
             if (VRRun)
                 EndHands();
@@ -476,10 +482,21 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return AstronomyTrip();
             // End-of-run slot (WP5): steps that advance the segment or end the run, ending at the airport.
             yield return EndOfRunSteps();
+            yield return AirportRopeAfterRun();
         }
-        // A real leave to the title, last: only the save check and the summary follow, and neither needs the level.
+        // A real leave to the title, last: nothing after it needs the level.
         if (!hold)
+        {
             yield return VRStep("vr.541-leave-void", 40f, LeaveVoidCheck());
+            // Asked before the step: once it has run, a filter that ends with it leaves everything out.
+            bool beltAtTitle = VRRun && !Filtered("vr.669-belt-title-after-run");
+            yield return VRStep("vr.669-belt-title-after-run", 40f, BeltTitleAfterRunStep());
+            if (beltAtTitle)
+            {
+                yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
+                SetupRestore();
+            }
+        }
         yield return Run("99-save-untouched", 5f, SaveUntouched());
         Finish();
     }
@@ -1475,7 +1492,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// <summary>
     /// Steps that only mean something after another: a filtered run that selects the first runs the second too.
     /// vr.93b's countdown needs vr.93's helicopter summon; vr.25b cooks over the fire vr.25 lights; vr.86b judges the
-    /// screens the end-of-run slot showed. vr.309d leaves the body off the head against its wall, and vr.309e's setup
+    /// screens the end-of-run slot showed; vr.667 looks at the airport a run comes back to; vr.669 stands on the title the run left for. vr.309d leaves the body off the head against its wall, and vr.309e's setup
     /// (turn, recenter, walk) steps it off before the next stance step's I1 (#285).
     /// </summary>
     readonly Dictionary<string, string[]> Needs = new(StringComparer.Ordinal)
@@ -1492,6 +1509,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         [CinemaEndId] = CinemaTripIds,
         [DefeatEndId] = DefeatTripIds,
         ["vr.656-astronomy-lens"] = MesaTripIds,
+        [RopeBackId] = RopeTripIds,
+        ["vr.669-belt-title-after-run"] = new[] { "vr.541-leave-void" },
     };
 
     HashSet<string> neededByFilter;
