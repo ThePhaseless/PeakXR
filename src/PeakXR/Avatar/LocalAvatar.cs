@@ -254,11 +254,12 @@ internal sealed class LocalAvatar : MonoBehaviour
             PackHand = LocalHold.PackHand,
         };
         // While the body warps, the view rides the warp's target (Character.VirtualCenter, Character.cs:258-270, from
-        // warping at :1918 until the move lands, :1948-1960; RigDriver.ViewRoot adds the same term), so the rig's head
-        // and hands stand metres from the hip the pose is built on. Taken back out, the IK maps them onto the body as
-        // the player holds them; left in, every physics step on this pose (five in a 100 ms frame, with the ragdoll's
-        // colliders off from :1933) pulled the arms to the target and could leave one folded behind the back (#297).
-        var lead = character.VirtualCenter - character.Center;
+        // warping at :1918) until the game has moved the body (RigDriver.ViewCentre, #472; ViewRoot adds the same term),
+        // so the rig's head and hands stand metres from the hip the pose is built on. Taken back out, the IK maps them
+        // onto the body as the player holds them; left in, every physics step on this pose (five in a 100 ms frame, with
+        // the ragdoll's colliders off from :1933) pulled the arms to the target and could leave one folded behind the
+        // back (#297).
+        var lead = RigDriver.ViewCentre(character) - character.Center;
         builtLead = lead;
         if (VRInput.HeadTracked)
         {

@@ -126,6 +126,23 @@ public class RigMathTests
         TestUtil.Near(target, RigMath.Follow(Vector3.Zero, target, 0.016f, -1f, -1f, 10f), 1e-6f);
     }
 
+    [Theory]
+    [InlineData(0f, 100f, true)] // No warp.
+    [InlineData(0.13f, 100f, true)] // A warp the game ignores, before its stamp (#472).
+    [InlineData(0.13f, 0f, true)] // The same, at the stamp.
+    [InlineData(1f, 100f, false)] // A short warp, the body not moved yet.
+    [InlineData(1f, 0.02f, false)] // A short warp, the body on its way.
+    [InlineData(0.12f, 0.05f, true)] // A warp that stopped early.
+    [InlineData(1f, 0.5f, true)] // The body fell back off the target.
+    [InlineData(3f, 0.6f, true)] // Fell 3 m after a throw at a wall.
+    [InlineData(5000f, 100f, false)] // A revive from the parked place.
+    [InlineData(8f, 2f, false)] // The stamp is an older warp's.
+    [InlineData(8f, 1f, true)] // Accepted: a second warp this soon keeps the view on the body until its own stamp.
+    public void WarpLanded_OnceTheGameHasMovedTheBody(float off, float sinceMove, bool landed)
+    {
+        Assert.Equal(landed, RigMath.WarpLanded(off, sinceMove, 0.02f));
+    }
+
     [Fact]
     public void HeightOffset_MapsMeasuredEyeToAvatarEye()
     {

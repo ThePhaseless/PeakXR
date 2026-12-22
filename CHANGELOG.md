@@ -63,6 +63,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - The ring on loading screens, and the recenter ring at the title, have sharp edges. The game's ring picture they used is blurred itself. Foveated rendering is off while a loading screen shows, so the ring and the art stay sharp there. (#434)
 - Aim marks far away no longer look metres wide. The launcher's sight, the red ring of a refused aim and the ping's dot grow much less past 8 m: at 40 m a launcher's sight is about 0.5 m wide, where it was 1.3 m. A label at a far spot stands above its ring instead of on it. (#446)
 - The small second line of hint labels, such as the one you get when you tap drop with nothing in hand, is large enough to read. (#459)
+- When the game moves you only a short way, for example a Warpsketball that lands at your feet or your own checkpoint flag beside you, the view stays with your body. It used to hang at the target and then slide back. (#472)
 
 ### Removed
 

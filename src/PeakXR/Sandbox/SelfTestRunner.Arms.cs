@@ -808,7 +808,7 @@ internal sealed partial class SelfTestRunner
                 targetMax = now;
                 // What names the cause of a far one: which hip it was read off, and what the warp did by then.
                 farthest = F(
-                    $"pose hip {(driver.PoseHip is { } built ? F($"{Vector3.Distance(built, hip.Rig.position):0.00} m off the hip now") : "none")}, view on the body {Rig.RigDriver.ViewOnBody}, warping {c.warping}, lead {Vector3.Distance(c.VirtualCenter, c.Center):0.00} m, origin {Vector3.Distance(rig.Origin.position, c.VirtualCenter):0.00} m off it"
+                    $"pose hip {(driver.PoseHip is { } built ? F($"{Vector3.Distance(built, hip.Rig.position):0.00} m off the hip now") : "none")}, view on the body {Rig.RigDriver.ViewOnBody}, warping {c.warping}, lead {Vector3.Distance(Rig.RigDriver.ViewCentre(c), c.Center):0.00} m, origin {Vector3.Distance(rig.Origin.position, Rig.RigDriver.ViewCentre(c)):0.00} m off it"
                 );
             }
             Measure();
