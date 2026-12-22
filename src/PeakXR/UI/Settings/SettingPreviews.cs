@@ -269,7 +269,7 @@ internal sealed class PreviewStage : MonoBehaviour
         else if (hint != null)
             text = hint;
         else if (!(Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown))
-            text = SettingCatalog.Page(VRTab.Nav.Current)?.Hint;
+            text = VRTab.PageHint;
         else
             text = null;
         footer.text = text ?? "";
@@ -297,6 +297,13 @@ internal sealed class PreviewStage : MonoBehaviour
 
     private void Update()
     {
+        // First, and whatever else shows: it also takes the title's belt away when the page or VR goes.
+        BodyInventory.Instance.TickPreview(
+            Character.localCharacter == null && VRTab.BeltOnShow,
+            Time.unscaledDeltaTime
+        );
+        if (BodyInventory.Instance.Preview)
+            SlotGhosts.Ensure();
         if (clock.Tick(Time.unscaledDeltaTime) && hoverEntry != null)
             Begin(hoverEntry, change: false);
         var now = Time.unscaledTime;
@@ -752,7 +759,7 @@ internal sealed class PreviewStage : MonoBehaviour
         var c = Accent;
         c.a = 0.3f * alpha;
         slotMaterial.color = c;
-        var count = inv.Valid && rig.Origin != null ? inv.Count : 0;
+        var count = (inv.Valid || inv.Preview) && rig.Origin != null ? inv.Count : 0;
         for (int i = 0; i < slots.Length; i++)
         {
             var show = i < count && inv.Slot(i).GameSlot != BodySlotLayout.MaxHotbar;

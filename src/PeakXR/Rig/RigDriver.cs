@@ -170,14 +170,15 @@ internal sealed class RigDriver : MonoBehaviour
     internal static Vector3 GroundDrift { get; private set; }
 
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
-    /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. The hips' neck, the held twist
-    /// taken out (<see cref="BodyPivot.HeldTwist"/>): the belt rides it. Zero while the view is elsewhere.</summary>
+    /// head's neck. The hips' neck, the held twist taken out (<see cref="BodyPivot.HeldTwist"/>). Only log lines
+    /// and the self-tests read it: the body slots hang from the tracked neck (#441). Zero while the view is
+    /// elsewhere.</summary>
     internal static Vector3 BodyFromView;
 
     /// <summary>The drawn chest's neck less the player's (world, level): <see cref="BodyFromView"/> plus what the lean
-    /// left of the twist's swing (<see cref="Avatar.AvatarPoseDriver.TwistSwingLeft"/>), where the chest layout sits (the
-    /// shoulder anchors ride the tracked neck, #442). The same point while the lean takes the swing; off it with the lean
-    /// closed or under the tilt cap. Zero while the view is elsewhere.</summary>
+    /// left of the twist's swing (<see cref="Avatar.AvatarPoseDriver.TwistSwingLeft"/>), read by the pack release
+    /// log and the self-tests. The same point while the lean takes the swing; off it with the lean closed or under the
+    /// tilt cap. Zero while the view is elsewhere.</summary>
     internal static Vector3 ChestFromView;
 
     /// <summary>A first sample of the local avatar's eyes landed: the pivot has a model to turn about.</summary>
@@ -2731,8 +2732,8 @@ internal sealed class RigDriver : MonoBehaviour
         );
         var head = BodyStance.FrameHead(view.N(), lag.N(), ViewHeld.N(), frameOwn);
         var headRot = rig.Head.rotation.N();
-        // The belt adds this to the tracked head's neck, which rides the view itself (lag included): S less the
-        // view's neck, so the slots stay on the body whatever the follow lag or the view hold.
+        // S less the view's own neck (lag included): how far the drawn body stands off the player, whatever the follow
+        // lag or the view hold.
         var viewDebt = BodyStance.NeckDebt(
             view.N(),
             headRot,
@@ -3306,14 +3307,16 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>What a tracking-space <see cref="BodyYaw"/> (the belt, a friend reach's shoulders) follows: looking level,
     /// the chest heading (T, <see cref="Avatar.AvatarPatches.BodyFacing.Heading"/>) the eyes and the pose stand on, so a
     /// glance turns neither off it; looking down (from <paramref name="lookDownPitch"/>) or without a heading, the head,
-    /// which <see cref="BodyYaw"/> then holds.</summary>
+    /// which <see cref="BodyYaw"/> then holds. Without a character (the title) the last run's heading is still there, so
+    /// the head answers.</summary>
     internal static float BodyYawInput(System.Numerics.Quaternion headRot, float lookDownPitch)
     {
         float head = BodySlotLayout.HeadYawDeg(headRot);
         var origin = VRRig.Instance != null ? VRRig.Instance.Origin : null;
         float heading = Avatar.AvatarPatches.BodyFacing.Heading;
         return
-            float.IsNaN(heading)
+            Character.localCharacter == null
+            || float.IsNaN(heading)
             || origin == null
             || BodySlotLayout.HeadPitchDeg(headRot) >= lookDownPitch
             ? head

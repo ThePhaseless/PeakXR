@@ -184,7 +184,12 @@ internal sealed class BodyInventory : IGripExtension
         }
 
         UpdateStow(c);
-        UpdateAnchors(c, cfg, dt);
+        // One belt slot per game hotbar slot (Player.itemSlots, Player.cs:17), capped at the keys DoSwitching reads.
+        UpdateAnchors(
+            c.player != null ? c.player.itemSlots.Length : BodySlotLayout.MaxHotbar,
+            cfg,
+            dt
+        );
         UpdateHand(c, 0, dt);
         UpdateHand(c, 1, dt);
 
@@ -199,10 +204,38 @@ internal sealed class BodyInventory : IGripExtension
         }
     }
 
-    private void UpdateAnchors(Character c, InventoryConfig cfg, float dt)
+    /// <summary>The slots are laid out with no character, for the belt settings at the title (#462): drawn, but no hand
+    /// uses them.</summary>
+    internal bool Preview { get; private set; }
+
+    /// <summary>Per frame from the settings' preview stage: <paramref name="on"/> while a belt page is on show with no
+    /// character, whose <see cref="Tick"/> would place the slots.</summary>
+    internal void TickPreview(bool on, float dt)
     {
-        // One belt slot per game hotbar slot (Player.itemSlots, Player.cs:17), capped at the keys DoSwitching reads.
-        int hotbar = c.player != null ? c.player.itemSlots.Length : BodySlotLayout.MaxHotbar;
+        var cfg = InventoryConfig.Instance;
+        on =
+            on
+            && Character.localCharacter == null
+            && VRSession.Active
+            && cfg.BodySlots
+            && VRInput.HeadTracked;
+        if (on != Preview)
+        {
+            // Neither the title nor the next level starts from the other's yaw.
+            Preview = on;
+            anchorsOk = false;
+            bodyYaw.Reset();
+        }
+        if (!on)
+            return;
+        Valid = false;
+        StowTarget = -1;
+        nearSlot[0] = nearSlot[1] = -1;
+        UpdateAnchors(BodySlotLayout.MaxHotbar, cfg, dt);
+    }
+
+    private void UpdateAnchors(int hotbar, InventoryConfig cfg, float dt)
+    {
         Array.Copy(anchors, lastAnchors, MaxSlots);
         lastAnchorsOk = anchorsOk;
         lastHeadNeck = headNeck;
@@ -211,7 +244,7 @@ internal sealed class BodyInventory : IGripExtension
         {
             revision = cfg.Revision;
             hotbarCount = hotbar;
-            slots = BodySlotLayout.Create(cfg.Layout, hotbar, cfg.Radius, cfg.Height);
+            slots = BodySlotLayout.Create(cfg.Layout, hotbar, cfg.Radius, cfg.Height, cfg.Distance);
             // Indices into the old array mean nothing now.
             nearSlot[0] = nearSlot[1] = drawSlot[0] = drawSlot[1] = -1;
             intent[0].Reset();
@@ -225,27 +258,12 @@ internal sealed class BodyInventory : IGripExtension
             BodySlotLayout.HeadPitchDeg(headRot),
             dt
         );
-        // The stance's neck, so headNeck + BodyFromView lands on the hips' neck and the neck settings move the belt.
+        // Every slot hangs from the player's tracked neck, with the player's own neck settings: the drawn body can stand
+        // well off the view (#441, #442). The shoulder anchors' gate sits on it too.
         headNeck = HeadNeck.Point(headPos, headRot, HeadNeck.Offset, 1f);
         headYaw = UnityQuat.YawOnly(headRot);
-        // The hotbar slots sit on the body the player sees, which stands off the head while it steps back for a look
-        // down or has not yet stepped under a turn or a lean (rig.camera's stance): tracking space, level. The belt
-        // rides the hips' neck, the Chest layout the drawn chest's (RigDriver.ChestFromView). The shoulder anchors and
-        // their gate sit on the player's tracked neck: the drawn body can stand well off the view (#442).
-        var hips = headNeck;
-        var chest = headNeck;
-        var rig = VRRig.Instance;
-        if (rig != null && rig.Origin != null)
-        {
-            hips += rig.Origin.InverseTransformVector(Rig.RigDriver.BodyFromView).N();
-            chest += rig.Origin.InverseTransformVector(Rig.RigDriver.ChestFromView).N();
-        }
         for (int i = 0; i < slots.Length; i++)
-            anchors[i] = BodySlotLayout.Anchor(
-                BodySlotLayout.Pivot(slots[i], cfg.Layout, headNeck, hips, chest),
-                yaw,
-                slots[i]
-            );
+            anchors[i] = BodySlotLayout.Anchor(headNeck, yaw, slots[i]);
         anchorsOk = true;
     }
 
@@ -279,8 +297,8 @@ internal sealed class BodyInventory : IGripExtension
                 entryTicks[hand]++;
             }
         }
-        // Only a hand that reached in, or closes its grip, holds the chest: the slots step back for a look down and
-        // swing under a turn onto hands that only hang (vr.45b, vr.45c rig run 1).
+        // Only a hand that reached in, or closes its grip, holds the chest: the head carries the slots, and a turn
+        // swings them, onto hands that only hang (vr.45b, vr.45c rig run 1).
         var pos = state.Position.N();
         bool reached =
             near >= 0
@@ -320,9 +338,9 @@ internal sealed class BodyInventory : IGripExtension
 
     public SlotLook Look(Character c, int i)
     {
-        if (c == null || c.player == null)
-            return SlotLook.Hidden;
         var slot = slots[i];
+        if (c == null || c.player == null)
+            return Preview && slot.GameSlot != PackSlot ? SlotLook.Empty : SlotLook.Hidden;
         var selected = c.refs.items.currentSelectedSlot;
         bool holding = c.data.currentItem != null;
         if (slot.GameSlot == PackSlot)

@@ -137,7 +137,7 @@ public static class SettingCatalog
     /// <summary>Filled by the guide (practice and demos), not by catalog rows.</summary>
     public const string GuidePage = "PEAKXR_PAGE_HELP_GUIDE";
 
-    /// <summary>The first-run page, filled from <see cref="SetupKeys"/>.</summary>
+    /// <summary>The first-run page, filled from <see cref="SetupKeys"/>, then <see cref="SetupBeltKeys"/>.</summary>
     public const string SetupPage = "PEAKXR_PAGE_SETUP";
 
     public const string HelpTroubleshootingPage = "PEAKXR_PAGE_HELP_TROUBLESHOOTING";
@@ -256,7 +256,7 @@ public static class SettingCatalog
             ItemsBeltPage,
             "Belt and backpack",
             ItemsPage,
-            "Body slots for items and how the backpack goes on."
+            "Look down to see your belt move as you set it, and choose how the backpack goes on."
         ),
         new(
             ItemsToolsPage,
@@ -348,6 +348,11 @@ public static class SettingCatalog
         ("Render", "Antialiasing"),
         ("Render", "MSAA"),
     ];
+
+    /// <summary>The settings of the first-run page's second step, in display order: a step of its own, because three
+    /// more rows would sit under the fold of the first.</summary>
+    public static IReadOnlyList<(string Section, string Key)> SetupBeltKeys { get; } =
+    [("Inventory", "SlotRadius"), ("Inventory", "SlotHeight"), ("Inventory", "SlotDistance")];
 
     /// <summary>The page with this id; null for an unknown id.</summary>
     public static SettingPage Page(string id) =>
@@ -793,14 +798,15 @@ public static class SettingCatalog
             SettingTier.Main,
             "Inventory|BodySlots|Belt slots",
             "Inventory|SlotLayout|Slot position",
+            "Inventory|SlotRadius|Belt size",
+            "Inventory|SlotHeight|Belt height",
+            "Inventory|SlotDistance|Belt distance",
             "Inventory|BackpackOverShoulder|Backpack over shoulder"
         );
         Add(
             list,
             ItemsBeltPage,
             SettingTier.Advanced,
-            "Inventory|SlotRadius",
-            "Inventory|SlotHeight",
             "Inventory|HolsterOnRelease",
             "Inventory|PackPanel",
             "Inventory|SlotGhosts"

@@ -64,10 +64,20 @@ public static class BodySlotLayout
     /// <summary>Belt arc axis (body frame, below and just behind the neck pivot) and radius: the front slot
     /// rides a forearm's length out from the belly, where a glance down sees it.</summary>
     public static readonly Vector3 BeltCenter = new Vector3(0f, -0.55f, -0.05f);
-    public const float BeltRadius = 0.32f;
+    public const float BeltRadius = 0.37f;
 
     static readonly Vector3 ChestCenter = new Vector3(0f, -0.3f, -0.05f);
     const float ChestRadius = 0.28f;
+
+    /// <summary>Ends of the size, height (used both ways) and distance settings, metres. At every combination, in both
+    /// layouts, the slots stay apart, in reach and in view, and clear of the mouth and the shoulder anchors
+    /// (BodySlotsTests, #462). The Chest layout bounds the large and the near end: 1 cm more of either puts a high side
+    /// slot out of view or on a shoulder anchor.</summary>
+    public const float MinRadius = 0.08f;
+    public const float MaxRadius = 0.13f;
+    public const float MaxHeightOffset = 0.15f;
+    public const float MinDistanceOffset = -0.03f;
+    public const float MaxDistanceOffset = 0.1f;
 
     // Where a palm lands reaching over a shoulder for the pack: on top of the shoulder and just behind it, about
     // 0.2 m below the eyes. The old spot (0.27 m behind the eyes at ear height) was further back than an arm
@@ -79,12 +89,19 @@ public static class BodySlotLayout
     /// Builds a layout by name (unknown names fall back to <see cref="Belt"/>) for a hotbar of
     /// <paramref name="hotbarCount"/> slots (capped at <see cref="MaxHotbar"/>). Neighbours sit at least
     /// <see cref="MinSpacing"/> and two radii apart; when the arc cannot fit that, the radius shrinks instead,
-    /// so catch spheres never overlap. <paramref name="heightOffset"/> moves the hotbar slots only.
+    /// so catch spheres never overlap. <paramref name="heightOffset"/> (up) and
+    /// <paramref name="distanceOffset"/> (away from the body) move the hotbar slots only.
     /// </summary>
-    public static BodySlot[] Create(string name, int hotbarCount, float radius, float heightOffset)
+    public static BodySlot[] Create(
+        string name,
+        int hotbarCount,
+        float radius,
+        float heightOffset,
+        float distanceOffset = 0f
+    )
     {
         var center = name == Chest ? ChestCenter : BeltCenter;
-        float arc = name == Chest ? ChestRadius : BeltRadius;
+        float arc = (name == Chest ? ChestRadius : BeltRadius) + distanceOffset;
         int n = Math.Max(0, Math.Min(hotbarCount, MaxHotbar));
 
         float spacing = Math.Max(MinSpacing, 2f * radius);
@@ -108,7 +125,8 @@ public static class BodySlotLayout
         return slots;
     }
 
-    /// <summary>World position of a slot for a neck pivot and a body yaw (degrees, Unity heading).</summary>
+    /// <summary>World position of a slot for a neck pivot and a body yaw (degrees, Unity heading). The pivot is the
+    /// player's tracked neck, never the drawn body, which can stand 0.2 m and more off the view (#441, #442).</summary>
     public static Vector3 Anchor(Vector3 neck, float bodyYawDeg, in BodySlot slot)
     {
         float r = bodyYawDeg * UnityQuat.Deg2Rad;
@@ -117,21 +135,6 @@ public static class BodySlotLayout
         var o = slot.Offset;
         return neck + new Vector3(o.X * c + o.Z * s, o.Y, o.Z * c - o.X * s);
     }
-
-    /// <summary>The neck pivot <paramref name="slot"/> hangs from. A shoulder anchor (the pack) rides the player's
-    /// tracked neck: it is reached blind, so it follows the player, never the drawn body, which can stand 0.2 m and more
-    /// off the view (#442). A hotbar slot rides the body the player sees: the belt the hips' neck, the chest layout the
-    /// drawn chest's.</summary>
-    public static Vector3 Pivot(
-        in BodySlot slot,
-        string layout,
-        Vector3 trackedNeck,
-        Vector3 hips,
-        Vector3 chest
-    ) =>
-        slot.GameSlot >= MaxHotbar ? trackedNeck
-        : layout == Chest ? chest
-        : hips;
 
     /// <summary>
     /// Index of the nearest of the first <paramref name="count"/> anchors whose radius (times

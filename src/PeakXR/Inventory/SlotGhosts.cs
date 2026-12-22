@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Common;
+using PeakXR.UI.Settings;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -258,9 +259,10 @@ internal sealed class SlotGhosts : MonoBehaviour
     }
 
     /// <summary>The body hotbar is drawn this frame (settings on, slots built, anchors tracked), so the 2D one can go.</summary>
-    public static bool Showing =>
+    public static bool Showing => InventoryConfig.Instance.Ghosts && CanShow;
+
+    private static bool CanShow =>
         InventoryConfig.Instance.BodySlots
-        && InventoryConfig.Instance.Ghosts
         && instance != null
         && BodyInventory.Instance.Valid
         && VRSession.HasFocus;
@@ -400,18 +402,30 @@ internal sealed class SlotGhosts : MonoBehaviour
     {
         var inv = BodyInventory.Instance;
         var c = Character.localCharacter;
-        bool show = inv.Valid && Showing && VRSession.Active && c != null && c.data.fullyConscious;
+        // A belt settings page always shows the slots it moves, at the title and with Inventory.SlotGhosts off (#462).
+        bool show =
+            inv.Preview
+            || (
+                CanShow
+                && (InventoryConfig.Instance.Ghosts || VRTab.BeltOnShow)
+                && VRSession.Active
+                && c != null
+                && c.data.fullyConscious
+            );
         int count = show ? inv.Count : 0;
         menu = UsesRingView.MenuOpen;
-        bool cell = show && GameCell(c);
+        bool cell = show && (c != null ? GameCell(c) : cellRead);
         // The slot a release would stow into shows the ghost in place of its icon.
         int at = show ? inv.StowTarget : -1;
         if (at >= count)
             at = -1;
-        if (show)
+        if (show && c != null)
             GatherOccluders(c);
         else
+        {
+            occluderCount = 0;
             itemOccludes = false;
+        }
         for (int i = 0; i < Max; i++)
         {
             var look = i < count ? inv.Look(c, i) : SlotLook.Hidden;
@@ -703,7 +717,8 @@ internal sealed class SlotGhosts : MonoBehaviour
     {
         var slot = inv.Slot(i);
         bool hovered = inv.Hovered(i);
-        float alpha = RingAlpha + (hovered ? HoverAlpha : 0f);
+        // At the title there is only the ring, bright enough to read on the beach.
+        float alpha = RingAlpha + (hovered || inv.Preview ? HoverAlpha : 0f);
         float fade = 1f;
         // Shoulder anchors sit behind you, out of any hand's way.
         float cover = 1f;
@@ -723,7 +738,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         }
         else
         {
-            itemSlot = c.player.GetItemSlot(slot.GameSlot);
+            itemSlot = c != null ? c.player.GetItemSlot(slot.GameSlot) : null;
             item = itemSlot != null && !itemSlot.IsEmpty() ? itemSlot.prefab : null;
             // Faded where a drawn arm or the held item is in front, since the cell skips the depth test. Not the slot a
             // hand is in or the stow target (OnTop's hand-UI rule): those cues are about that hand. A hand reaching
