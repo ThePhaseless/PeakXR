@@ -215,8 +215,13 @@ internal sealed partial class SelfTestRunner
     {
         foreach (bool left in new[] { true, false })
         {
-            HeadFrame(out var head, out var forward, out var right);
-            var at = head + right * (left ? -0.3f : 0.3f) - forward * 0.25f + Vector3.down * 0.8f;
+            // Beside the belt's own heading: after glances to the side the head stands up to 60 degrees off it (Core
+            // BodyYaw), and beside the head a hand would hang in the pack's slot.
+            HeadFrame(out var head, out _, out _);
+            var at =
+                head
+                + Quaternion.Euler(0f, BodyInventory.Instance.SlotYaw, 0f)
+                    * new Vector3(left ? -0.3f : 0.3f, -0.8f, -0.25f);
             yield return MoveTo(left, () => VRRig.Instance.Origin.TransformPoint(at), 0.4f);
         }
     }
