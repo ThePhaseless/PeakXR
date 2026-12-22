@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Framework;
+using PeakXR.Interact;
 using Photon.Pun;
 using Photon.Voice.Unity;
 using UnityEngine;
@@ -22,6 +23,9 @@ internal static class DummyFriend
     public static Character Body { get; private set; }
 
     public static bool Active => Body != null;
+
+    /// <summary>The dummy plays a player who keeps the climb button held (<see cref="DummyClimbPatch"/>).</summary>
+    internal static bool HoldsClimb;
 
     /// <summary>Set only inside <see cref="Spawn"/>'s <c>Instantiate</c>, where <c>Character.Awake</c> runs.</summary>
     internal static bool Spawning;
@@ -120,6 +124,41 @@ static class DummyRegisterPatch
         GameMember.Method(typeof(PlayerHandler), "RegisterCharacter", new[] { typeof(Character) });
 
     static bool Prefix() => !DummyFriend.Spawning;
+}
+
+/// <summary>
+/// A dummy that holds the climb button (<see cref="DummyFriend.HoldsClimb"/>) takes hold of the wall again by the game's
+/// own rule: <c>CharacterClimbing.Update</c> (CharacterClimbing.cs:101) already runs on this owned body and tries a grab
+/// whenever it is off the wall (<c>TryToStartWallClimb</c>, :549), but casts from the one <c>MainCamera</c>, which is A's.
+/// For that call the camera stands where the dummy's own flat camera would (MainCameraMovement.cs:299, :315-326), along
+/// its own look.
+/// </summary>
+[HarmonyPatch]
+static class DummyClimbPatch
+{
+    /// <summary>MainCameraMovement.GetHeadOffset's settled value.</summary>
+    const float HeadOffset = -0.5f;
+
+    static MethodBase TargetMethod() => GameMember.Method(typeof(CharacterClimbing), "Update");
+
+    static void Prefix(CharacterClimbing __instance, out CameraSwap __state)
+    {
+        __state = default;
+        var body = DummyFriend.Body;
+        if (!DummyFriend.HoldsClimb || body == null || body.refs.climbing != __instance)
+            return;
+        // What the held button writes (Character.cs:1239-1242).
+        body.data.sincePressClimb = 0f;
+        __state = CameraSwap.Begin(
+            // Character.GetCameraPos (Character.cs:1398, internal).
+            body.refs.ragdoll.partDict[BodypartType.Head]
+                .transform.TransformPoint(Vector3.up + Vector3.forward * HeadOffset),
+            Quaternion.LookRotation(body.data.lookDirection)
+        );
+    }
+
+    static Exception Finalizer(Exception __exception, CameraSwap __state) =>
+        CameraSwap.Restore(__exception, __state);
 }
 
 /// <summary>Keeps the player's recorder in voice: <c>Character.Awake</c> hands an IsMine body's recorder to

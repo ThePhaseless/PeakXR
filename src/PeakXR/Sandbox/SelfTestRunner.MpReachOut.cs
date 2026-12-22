@@ -351,7 +351,14 @@ internal sealed partial class SelfTestRunner
         yield return Posed(pose, () => c.data.isReaching, 0.5f);
         if (!c.data.isReaching)
         {
-            var wrong = ReachOutStaging(left, host);
+            // Off its feet every hand of A's is busy (PhysicalInteraction.HandBusy): a slip off a lip, not the reach.
+            var wrong =
+                ReachOutStaging(left, host)
+                ?? (
+                    GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded)
+                        ? null
+                        : "A is off its feet"
+                );
             Fail(
                 $"{(wrong != null ? $"staging: {wrong}; " : "")}no reach within 0.5 s of the {Side(left)} palm held out: {ReachOutState(left)}"
             );
@@ -2090,11 +2097,18 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             var trace = new StringBuilder();
+            // The highest the pull got them, the clench's 0.6 s included: off this thin wing they fall again within it.
+            float peak = 0f;
+            void Rising()
+            {
+                Pose();
+                peak = Mathf.Max(peak, host.Center.y - y);
+            }
             yield return ReachOutKeeps(
                 false,
                 host,
                 "a clench on the caught host",
-                Pose,
+                Rising,
                 0.6f,
                 new[] { (0f, 0.3f) },
                 null,
@@ -2102,18 +2116,21 @@ internal sealed partial class SelfTestRunner
             );
             if (!stepOk)
                 yield break;
-            yield return Posed(Pose, () => host.Center.y - y >= 0.3f || !host.data.isClimbing, 3f);
-            float rise = host.Center.y - y;
-            if (rise < 0.3f && host.data.isClimbing)
+            yield return Posed(Rising, () => peak >= LedgeRise || !host.data.isClimbing, 3f);
+            if (peak < LedgeRise)
             {
-                Fail(F($"caught, but the host rose only {rise:0.00} m and still climbs;{trace}"));
+                Fail(
+                    F(
+                        $"caught, but the host rose only {peak:0.00} m (climbing {host.data.isClimbing});{trace}"
+                    )
+                );
                 yield break;
             }
             yield return ReachOutDrawnBack(false, "over the lip");
             if (!stepOk)
                 yield break;
             stepNote = F(
-                $"{stepNote}; palm down {c.Center.y - y:0.0} m over the lip, no grip: reached in {reachOutStarted:0.00} s, caught, kept through a clench, host rose {rise:0.00} m (climbing {host.data.isClimbing});{trace}"
+                $"{stepNote}; palm down {c.Center.y - y:0.0} m over the lip, no grip: reached in {reachOutStarted:0.00} s, caught, kept through a clench, host rose {peak:0.00} m (climbing {host.data.isClimbing});{trace}"
             );
             yield return ReachOutPark();
         }
@@ -2122,6 +2139,10 @@ internal sealed partial class SelfTestRunner
             ReachOutTidy();
         }
     }
+
+    /// <summary>The least the pull must lift the host (m): leaving the wall alone is no help. Up onto the ledge is
+    /// dummy.vr.451c's and 451d's to show, on rock; here the host tops out on a thin wing and falls.</summary>
+    const float LedgeRise = 0.3f;
 
     /// <summary>A host left on the face or below the lip is warped back onto A (<see cref="HostOntoA"/>) for the next
     /// steps. It slides off A's head, so the checkpoint waits for it to stand: its pictures and B's own place are read
@@ -2172,14 +2193,15 @@ internal sealed partial class SelfTestRunner
     /// down casts on a 1 m grid, in the style of <see cref="FindWall"/>, one grid row per frame. Sets
     /// <see cref="ledgeFound"/>, <see cref="ledgeStand"/>, <see cref="ledgeOutward"/>, <see cref="ledgeHang"/> and
     /// <see cref="ledgeGround"/>. Passes over the lips within <see cref="LedgeAvoid"/> of <paramref name="avoid"/>, a lip
-    /// already tried.</summary>
+    /// already tried. <paramref name="also"/> takes the lip's ground point, its outward heading and the hang.</summary>
     IEnumerator FindLedge(
         Character c,
         float minDrop = LedgeDropMin,
         float maxDrop = LedgeDropMax,
         float floorOut = 0f,
         float radius = LedgeRadius,
-        Vector3? avoid = null
+        Vector3? avoid = null,
+        Func<Vector3, Vector3, Vector3, bool> also = null
     )
     {
         ledgeFound = false;
@@ -2211,7 +2233,10 @@ internal sealed partial class SelfTestRunner
                 for (int o = 0; o < 8; o++)
                 {
                     var dir = Quaternion.Euler(0f, o * 45f, 0f) * Vector3.forward;
-                    if (!Lip(ground.point, dir, mask, out var hang, minDrop, maxDrop, floorOut))
+                    if (
+                        !Lip(ground.point, dir, mask, out var hang, minDrop, maxDrop, floorOut)
+                        || (also != null && !also(ground.point, dir, hang))
+                    )
                         continue;
                     best = sq;
                     ledgeStand = ground.point;

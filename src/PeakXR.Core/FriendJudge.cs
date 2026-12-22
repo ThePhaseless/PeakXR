@@ -147,7 +147,10 @@ public static class FriendJudge
             // mp-check.sh:565-568.
             // dummy.vr.451 only (MpSteps.DummyOnly): its held phase keeps the grip 3 s after the catch, so the
             // friend's last grab is past GrabRecent at the step's end however well it caught.
-            case "vr.451-reach-out-real-arm":
+            case "vr.451-reach-out-real-arm"
+            or "vr.451b-pull-up-button"
+            or "vr.451c-pull-up-right"
+            or "vr.451d-pull-up-left":
                 return Verdict(
                     o.GrabbedInStep,
                     o.GrabbedInStep
@@ -155,6 +158,15 @@ public static class FriendJudge
                             $"the friend was grabbed during the step (last {o.SinceGrab ?? -1f:0.00} s before its end)"
                         )
                         : "the friend was never grabbed during the step",
+                    out note
+                );
+            // The friend is the helper there.
+            case "vr.451e-pulled-up":
+                return Verdict(
+                    !o.Dead && !o.Fell,
+                    o.Dead || o.Fell
+                        ? "the friend fell as they pulled"
+                        : "the friend kept their feet",
                     out note
                 );
             case "vr.420-reach-out-ledge":

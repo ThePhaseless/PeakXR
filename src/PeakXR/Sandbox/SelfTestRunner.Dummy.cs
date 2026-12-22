@@ -236,6 +236,17 @@ internal sealed partial class SelfTestRunner
         );
         yield return WarpHome();
         yield return HostWake();
+        // On a real rock wall, up onto the ledge: the game's own button first, then an open palm of each hand, then A pulled
+        // up by the friend (#451).
+        yield return DummyStep("dummy.vr.451b-pull-up-button", 90f, () => MpPullUp(null));
+        yield return WarpHome();
+        yield return DummyStep("dummy.vr.451c-pull-up-right", 90f, () => MpPullUp(false));
+        yield return WarpHome();
+        yield return DummyStep("dummy.vr.451d-pull-up-left", 90f, () => MpPullUp(true));
+        yield return WarpHome();
+        yield return DummyStep("dummy.vr.451e-pulled-up", 90f, MpPulledUp);
+        yield return WarpHome();
+        yield return HostWake();
         // Last: A wears the dummy's pack for it (they share a Player). A grip on the middle of the pack as drawn opens it
         // (#411), then a lift drops that pack at the body.
         yield return DummyStep("dummy.pack", MpPackBudget, MpPack);

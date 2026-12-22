@@ -79,6 +79,10 @@ public static class MpSteps
     public static readonly string[] DummyOnly =
     {
         "vr.451-reach-out-real-arm",
+        "vr.451b-pull-up-button",
+        "vr.451c-pull-up-right",
+        "vr.451d-pull-up-left",
+        "vr.451e-pulled-up",
         "look-feed",
         "feed-aim",
         "feed-aim-miss",

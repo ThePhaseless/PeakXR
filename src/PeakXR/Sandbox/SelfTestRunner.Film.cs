@@ -49,6 +49,10 @@ internal sealed partial class SelfTestRunner
     Vector3 filmPlacedAt;
     Vector3 filmOffset;
 
+    /// <summary>A place of the step's own for the front and side views: where the camera stands and what it looks at, for
+    /// a step whose point is two bodies. Null films A's body; every film starts so.</summary>
+    Func<(Vector3 At, Vector3 Aim)> filmSpot;
+
     /// <summary>Reads the film flags once at the start; false after aborting on a bad one.</summary>
     bool ParseFilm()
     {
@@ -114,6 +118,7 @@ internal sealed partial class SelfTestRunner
         filmShots = new ShotWriter(dir, FilmIndex, m => Plugin.Log.LogWarning(m));
         filmClock = new FilmClock(Now, filmFps, FilmSeconds);
         filmOf = null;
+        filmSpot = null;
         if (view == "eye")
         {
             RenderPipelineManager.endContextRendering += FilmEye;
@@ -235,6 +240,16 @@ internal sealed partial class SelfTestRunner
         }
         else
             filmCamera.Camera.transform.position = centre + filmOffset;
+        if (filmSpot != null)
+        {
+            var (at, aim) = filmSpot();
+            filmCamera.Camera.transform.SetPositionAndRotation(
+                at,
+                Quaternion.LookRotation(aim - at, Vector3.up)
+            );
+            // The body view is placed afresh once the spot is gone.
+            filmOf = null;
+        }
         var meta = ShotWriter
             .Meta(filmStepIndex, filmStep, "film", filmViewNow)
             .Num("n", filmClock.Frames);
