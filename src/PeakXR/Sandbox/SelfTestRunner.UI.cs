@@ -4,6 +4,7 @@ using BepInEx.Configuration;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Interact.Climb;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
@@ -2538,12 +2539,15 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.265: <c>UI.HUD.Reticle</c> Hand (set for the step) puts the game's reticle where the aiming hand points.
-    /// Empty-handed, the use hand aimed at the ground 3 m ahead: the reticle is drawn on that hand's aim ray, on the
-    /// ground, facing the eye, with the variant the game picked at 0.1 to 5 degrees. A RopeShooter held with a finger
+    /// vr.265: <c>UI.HUD.Reticle</c> Hand (set for the step) puts the game's reticle on what a hand can act on (#431).
+    /// Empty-handed it stays hidden on every frame over bare ground 3 m ahead, over the sky and with an arrow in the
+    /// player's own body. On an Apple in reach, each hand in turn, it is drawn on that hand's aim ray, on the Apple,
+    /// facing the eye, at least <see cref="MinReticleDegrees"/> wide with its dark edge, and a landing
+    /// (GUIManager.ReticleLand, GUIManager.cs:773) does not stretch it to a bar. At a wall hold it stands on the rock. A
+    /// RopeShooter aimed at the ground, held with a finger
     /// on its trigger draws its aim line, and the reticle marks the line's end (<see cref="Interact.Aim.AimReticle.EndPoint"/>)
     /// in place of PeakXR's end dot; the finger lifted, it is back on the launcher's barrel line
-    /// (<see cref="HandAim.TryHeld"/>). A climbing spike aimed at open sky draws its line refused, red with its own red
+    /// (<see cref="HandAim.TryHeld"/>), and stays on that line over open sky. A climbing spike aimed at open sky draws its line refused, red with its own red
     /// end dot, and the reticle stands aside (<see cref="RefusedAimReticle"/>). The drawn reticle is record-only: its thin rings changed
     /// 0.6 % of the eye's pixels against 1.2 % frame noise in the 2026-11-13 run, so the placement checks and the
     /// <c>vr-265-hand-reticle</c> shot carry the step.
@@ -2564,6 +2568,32 @@ internal sealed partial class SelfTestRunner
             var c = Character.localCharacter;
             var rig = VRRig.Instance;
             bool left = PhysicalInteraction.UseHandLeft(c, secondary: false);
+            var fails = new List<string>();
+            var notes = new List<string>();
+            var home = c.Center;
+            var facing = Flat(rig.Head.forward);
+            ClearStrayItems();
+            glowFaults.Clear();
+            glowNotRun.Clear();
+            yield return GlowCase("over nothing", left, ReticleOverNothing(left));
+            yield return GlowCase("own arrow", left, ReticleOwnArrow(left));
+            yield return GlowCase("other hand's Apple", !left, ReticleOnApple(!left, fails, notes));
+            yield return GlowCase("Apple", left, ReticleOnApple(left, fails, notes, landing: true));
+            RecordOnly(
+                "hand reticle: thin outline rings change fewer eye pixels than one frame of scene motion at 25-40 fps; the pixel proof hides the whole Canvas_HUD and its gate measures the rect, not the stroke"
+            );
+            // The head as tracked again: the cases above held its look on a point.
+            EndGlance();
+            yield return GlowCase("hold", left, ReticleAtHold(left, home, fails, notes));
+            yield return Wait(0.5f);
+            yield return WaitFor(() => !c.warping, 3f);
+            yield return Wait(1.5f);
+            rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), facing, Vector3.up));
+            yield return Wait(0.3f);
+            fails.AddRange(glowFaults);
+            if (glowNotRun.Count > 0)
+                notes.Add("NOT RUN: " + string.Join("; ", glowNotRun));
+
             HeadFrame(out var head, out var forward, out var right);
             SetHand(
                 left,
@@ -2573,21 +2603,6 @@ internal sealed partial class SelfTestRunner
                 rig.Head.position
                 + rig.Origin.TransformDirection(forward) * 3f
                 + Vector3.down * 1.6f;
-            float end = Now + 1f;
-            while (Now < end)
-            {
-                AimHand(rig, left, ground);
-                yield return null;
-            }
-            var fails = new List<string>();
-            var notes = new List<string>();
-            var aim = rig.Aim(left);
-            JudgeHandReticle("empty hand", aim.position, aim.forward, fails, notes);
-            RecordOnly(
-                "hand reticle: thin outline rings change fewer eye pixels than one frame of scene motion at 25-40 fps; the pixel proof hides the whole Canvas_HUD and its gate measures the rect, not the stroke"
-            );
-            yield return ShotAt("vr-265-hand-reticle", UI.World.HudSplit.ReticlePoint);
-
             yield return GiveAndHold(shooter);
             if (!stepOk)
                 yield break;
@@ -2622,6 +2637,7 @@ internal sealed partial class SelfTestRunner
                 JudgeHandReticle("RopeShooter", barrel, turn * Vector3.forward, fails, notes);
             else
                 fails.Add("no held aim for the RopeShooter");
+            yield return LauncherOverSky(hold, fails, notes);
             yield return RefusedAimReticle(fails, notes);
             if (!stepOk)
                 yield break;
@@ -2633,10 +2649,188 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>vr.265: the held RopeShooter, no finger on its trigger, aimed at the sky, where the game calls it unusable
+    /// (RopeShooter.cs:69): its sight stays on its barrel line on every frame for 1 s.</summary>
+    IEnumerator LauncherOverSky(bool left, List<string> fails, List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var held = Character.localCharacter.data.currentItem;
+        int frames = 0,
+            missed = 0,
+            hidden = 0;
+        float worst = 0f;
+        for (float start = Now; Now < start + 1.5f; )
+        {
+            HeldRay(rig, left, out var from, out _);
+            AimHeldAt(rig, left, from + (Vector3.up * 3f) + Flat(rig.Head.forward));
+            yield return SteadyFrameEnd;
+            // The hold follows the turned hand first.
+            if (Now < start + 0.5f || held == null)
+                continue;
+            frames++;
+            if (!held.CanUsePrimary())
+                missed++;
+            if (!UI.World.HudSplit.ReticleShown)
+                hidden++;
+            else if (HeldRay(rig, left, out var origin, out var dir))
+                worst = Mathf.Max(
+                    worst,
+                    Vector3.Cross(dir.normalized, UI.World.HudSplit.ReticlePoint - origin).magnitude
+                );
+        }
+        notes.Add(
+            F(
+                $"RopeShooter at the sky: {frames} frames, unusable on {missed}, sight hidden on {hidden}, at most {worst * 100f:0.0} cm off the barrel line"
+            )
+        );
+        if (missed == 0)
+            fails.Add("setup did not hold: the RopeShooter never missed over the sky");
+        else if (hidden > 0)
+            fails.Add(
+                $"the RopeShooter's sight was hidden on {hidden} of {frames} frames over the sky"
+            );
+    }
+
+    /// <summary>What is wrong while no hand has anything to act on, or null: the hand reticle shows.</summary>
+    static string ReticleShows() =>
+        UI.World.HudSplit.ReticleShown
+            ? F(
+                $"the hand reticle shows {Vector3.Distance(EyeNow(), UI.World.HudSplit.ReticlePoint):0.0} m out (hold ring L {ClimbHover.Drawn(true)} R {ClimbHover.Drawn(false)})"
+            )
+            : null;
+
+    /// <summary>vr.265: the hand aimed at bare ground 3 m ahead, then at the sky; the other hand at the sky.</summary>
+    IEnumerator ReticleOverNothing(bool left)
+    {
+        yield return GlowStage(left, touch: false);
+        if (!stepOk)
+            yield break;
+        if (!UI.World.HandReticle.Takes)
+        {
+            Fail("setup: UI.HUD.Reticle Hand not applied to a HUD");
+            yield break;
+        }
+        GlowAim(left, GlowSpot(0f, 3f, -1.6f));
+        yield return GlowWatch("aimed at bare ground", 1f, ReticleShows);
+        if (!stepOk)
+            yield break;
+        GlowFrame(left);
+        yield return GlowWatch("aimed at the sky", 1f, ReticleShows);
+    }
+
+    /// <summary>vr.265: both hands at the sky with an arrow in the player's own body, which the game answers for such an
+    /// aim (Interaction.cs:180-189).</summary>
+    IEnumerator ReticleOwnArrow(bool left)
+    {
+        yield return GlowStage(left, touch: false);
+        if (!stepOk)
+            yield break;
+        var c = Character.localCharacter;
+        var arrow = StickArrow(c, out var why);
+        if (arrow == null)
+        {
+            SetupSkip("arrow part: " + why);
+            yield break;
+        }
+        try
+        {
+            yield return GlowWatch("aimed at the sky", 1f, ReticleShows);
+        }
+        finally
+        {
+            if (arrow != null && arrow.stuckIn)
+                c.refs.afflictions.RemoveThorn(arrow, removedByPlayer: false);
+        }
+    }
+
+    /// <summary>vr.265: the hand aimed at an Apple in reach. <paramref name="landing"/>: then a landing while the reticle
+    /// shows, and the step's shot.</summary>
+    IEnumerator ReticleOnApple(
+        bool left,
+        List<string> fails,
+        List<string> notes,
+        bool landing = false
+    )
+    {
+        yield return GlowStage(left, touch: false);
+        if (!stepOk)
+            yield break;
+        var apple = GlowApple(GlowSpot(0.5f, 1.2f, -0.2f));
+        if (apple == null)
+            yield break;
+        GlowAim(left, CentreOf(apple));
+        yield return GlowHold(0.5f);
+        if (!AimOn(left, apple))
+            yield break;
+        var aim = VRRig.Instance.Aim(left);
+        JudgeHandReticle(
+            (left ? "left" : "right") + " hand on an Apple",
+            aim.position,
+            aim.forward,
+            fails,
+            notes,
+            apple
+        );
+        if (!landing)
+            yield break;
+        yield return ShotAt("vr-265-hand-reticle", UI.World.HudSplit.ReticlePoint);
+        var gui = GUIManager.instance;
+        var dot = gui.reticleDefaultImage.rectTransform;
+        gui.ReticleLand();
+        float widest = 0f;
+        for (float until = Now + 0.5f; Now < until; )
+        {
+            widest = Mathf.Max(widest, dot.rect.width / dot.rect.height);
+            GlowPose();
+            yield return null;
+            if (!UI.World.HudSplit.ReticleShown || !gui.reticleDefault.activeSelf)
+            {
+                Fail("the default reticle did not show through the landing");
+                yield break;
+            }
+        }
+        notes.Add(F($"landing: the reticle at most {widest:0.00} times as wide as high"));
+        if (widest > 1.2f)
+            Fail(F($"a landing stretched the reticle to {widest:0.00} times its height"));
+    }
+
+    /// <summary>vr.265: the open hand at a climbable wall, its solid ring on (a grip now catches): the reticle stands on
+    /// the wall. Warps back to <paramref name="home"/>.</summary>
+    IEnumerator ReticleAtHold(bool left, Vector3 home, List<string> fails, List<string> notes)
+    {
+        var interact = InteractConfig.Instance;
+        if (!interact.PhysicalClimb || !interact.ClimbHoverRing)
+        {
+            SetupSkip("hold part: Interaction.GrabToClimb or ClimbHoverRing off");
+            yield break;
+        }
+        try
+        {
+            yield return ToWall();
+            if (!wallReady)
+                yield break;
+            var hold = WallHold;
+            yield return MoveTo(left, () => hold, 0.5f);
+            yield return Until(
+                () => ClimbHover.Drawn(left),
+                1f,
+                "setup: no solid ring under the open hand at the wall"
+            );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.3f);
+            var aim = VRRig.Instance.Aim(left);
+            JudgeHandReticle("hand at a hold", aim.position, aim.forward, fails, notes);
+        }
+        finally
+        {
+            SandboxActions.Warp(Character.localCharacter, home);
+        }
+    }
+
     /// <summary>vr.265's refused aim: a climbing spike with a finger on its trigger, aimed where no terrain lies within
     /// 60 m (vr.60's search), draws its line red with PeakXR's red end dot; the game reticle must stand aside, or it
-    /// would mark the refused end as a fine one. Without that, <see cref="UI.World.HandReticle.TryPoint"/> rests at its
-    /// 40 m range and the reticle shows.</summary>
+    /// would mark the refused end as a fine one.</summary>
     IEnumerator RefusedAimReticle(List<string> fails, List<string> notes)
     {
         var spike = FindItemComponent<ClimbingSpikeComponent>();
@@ -2710,13 +2904,15 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.265's checks of the hand reticle against the ray it should follow.</summary>
+    /// <summary>vr.265's checks of the hand reticle against the ray it should follow and what it should stand on: the
+    /// <paramref name="target"/>, or terrain.</summary>
     static void JudgeHandReticle(
         string what,
         Vector3 origin,
         Vector3 dir,
         List<string> fails,
-        List<string> notes
+        List<string> notes,
+        Item target = null
     )
     {
         var root = UI.World.HudSplit.ReticleRoot;
@@ -2727,23 +2923,27 @@ internal sealed partial class SelfTestRunner
         }
         var p = UI.World.HudSplit.ReticlePoint;
         float off = Vector3.Cross(dir.normalized, p - origin).magnitude;
-        bool onGround = Physics.CheckSphere(
-            p,
-            0.05f,
-            HelperFunctions.terrainMapMask,
-            QueryTriggerInteraction.Ignore
-        );
+        string surface = target != null ? target.name : "ground";
+        bool on =
+            target != null
+                ? BoundsGap(target, p) <= 0.05f
+                : Physics.CheckSphere(
+                    p,
+                    0.05f,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                );
         var eye = VRRig.Instance.Head.position;
         float facing = Vector3.Angle(root.forward, p - eye);
         float deg = ReticleDegrees(root, eye, p, out var variant, out bool edged);
         notes.Add(
-            $"{what}: reticle {Vector3.Distance(origin, p):0.00} m out, {off * 100f:0.0} cm off the ray, on ground {onGround}, "
+            $"{what}: reticle {Vector3.Distance(origin, p):0.00} m out, {off * 100f:0.0} cm off the ray, on {surface} {on}, "
                 + $"{facing:0} deg off facing the eye, variant {(variant != null ? variant.name : "none")} {deg:0.00} deg, dark edge {edged}"
         );
         if (off > 0.02f)
             fails.Add($"{what}: reticle {off * 100f:0.0} cm off the aim ray");
-        else if (!onGround)
-            fails.Add($"{what}: reticle not on the ground the hand aims at");
+        else if (!on)
+            fails.Add($"{what}: reticle not on the {surface} the hand aims at");
         else if (facing > 2f)
             fails.Add($"{what}: reticle turned {facing:0} deg away from the eye");
         else if (variant == null)

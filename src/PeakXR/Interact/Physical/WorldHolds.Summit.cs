@@ -207,15 +207,17 @@ internal static partial class WorldHolds
         HeldProgress(left, statue);
     }
 
-    /// <summary>The hand whose grip presses the game's interact as the fallback (a pointed or head-aimed grip),
+    /// <summary>The hand whose fallback grip the game's interact acts for (<see cref="PhysicalInteraction.Picks"/>),
     /// else <paramref name="fallback"/>: the hand that feels a hold it did not grab by hand.</summary>
     internal static bool InteractingHand(bool fallback)
     {
-        if (PhysicalInteraction.HandAction(true) == GripPressAction.Interact)
+        if (Runs(true))
             return true;
-        if (PhysicalInteraction.HandAction(false) == GripPressAction.Interact)
-            return false;
-        return fallback;
+        return !Runs(false) && fallback;
+
+        static bool Runs(bool left) =>
+            PhysicalInteraction.HandAction(left) == GripPressAction.Interact
+            && PhysicalInteraction.Picks(left);
     }
 
     private static bool statueHeld;

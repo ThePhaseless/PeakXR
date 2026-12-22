@@ -844,4 +844,95 @@ public class GestureInteractTests
     ) =>
         // An empty fist climbed a rope 2.6 m off that only the head ray hovered (#281).
         Assert.Equal(takes, GripIntent.FallbackTakesClimbable(physicalGrab, handAimed));
+
+    [Theory]
+    [InlineData(true, false, false, 0)]
+    [InlineData(false, true, false, 1)]
+    [InlineData(true, false, true, 0)]
+    [InlineData(false, true, true, 1)]
+    [InlineData(true, true, false, 1)] // both aim at something: the dominant hand
+    [InlineData(true, true, true, 0)]
+    [InlineData(false, false, false, -1)] // neither: the head
+    [InlineData(false, false, true, -1)]
+    public void HoverHand_FollowsTheHandWithATarget(
+        bool left,
+        bool right,
+        bool leftHanded,
+        int hand
+    ) => Assert.Equal(hand, GripIntent.HoverHand(left, right, leftHanded));
+
+    [Theory]
+    [InlineData(true, true, false, PickSource.Hand)]
+    [InlineData(true, true, true, PickSource.Hand)]
+    [InlineData(true, false, true, PickSource.None)] // the other hand's item glows, the head's does not
+    [InlineData(true, false, false, PickSource.Head)]
+    [InlineData(false, true, false, PickSource.None)] // interact is taken (a rope, a lid): the game swallows the grip
+    [InlineData(false, false, false, PickSource.None)]
+    public void FallbackPick_IsWhatGlowed(
+        bool ready,
+        bool handAims,
+        bool otherHandAims,
+        PickSource pick
+    ) => Assert.Equal(pick, GripIntent.FallbackPick(ready, handAims, otherHandAims));
+
+    [Fact]
+    public void MayPoint_PromisesWhatTheFistReadsAsAPoint()
+    {
+        // Without finger curls the grip axis moves the other fingers, so an open hand never reads as pointing (#429).
+        var open = FingerCurlMapper.Map(0f, false, 0f, true, null);
+        var fist = FingerCurlMapper.Map(0f, false, 0.61f, true, null);
+        Assert.True(GripIntent.MayPoint(open));
+        Assert.False(GripIntent.IsPointing(open));
+        Assert.True(GripIntent.IsPointing(fist));
+
+        var touching = FingerCurlMapper.Map(0f, true, 0f, true, null);
+        var touchingFist = FingerCurlMapper.Map(0f, true, 0.61f, true, null);
+        Assert.False(GripIntent.MayPoint(touching));
+        Assert.False(GripIntent.IsPointing(touchingFist));
+    }
+
+    [Theory]
+    [InlineData(false, false, true, 0.1f, LineStep.Wait)] // the other fingers may still be closing
+    [InlineData(true, false, true, 0.1f, LineStep.Drop)] // a point: it takes the line
+    [InlineData(false, false, true, 0.3f, LineStep.Refuse)] // the middle finger never closed: "Too far", not silence
+    [InlineData(false, false, false, 0.2f, LineStep.Refuse)] // a quick squeeze took nothing either
+    [InlineData(false, true, true, 0.1f, LineStep.Drop)] // the aim slid onto a suitcase, whose hold runs
+    [InlineData(false, true, true, 0.3f, LineStep.Drop)]
+    [InlineData(false, true, false, 0.2f, LineStep.Drop)]
+    public void LateLine_IsRefusedOnlyWhenTheFistTookNothing(
+        bool pointing,
+        bool spent,
+        bool closed,
+        float closedFor,
+        LineStep step
+    ) => Assert.Equal(step, GripIntent.LateLine(pointing, spent, closed, closedFor));
+
+    [Theory]
+    [InlineData(true, false, true, false)] // the fist's own interact comes first
+    [InlineData(true, true, true, true)] // refused: the pockets are full
+    [InlineData(true, false, false, true)] // the game has acted on it
+    [InlineData(false, true, true, false)]
+    [InlineData(false, false, false, false)]
+    public void LeavesPickToHead_OnceTheFistIsDone(
+        bool feeds,
+        bool answered,
+        bool ready,
+        bool leaves
+    ) => Assert.Equal(leaves, GripIntent.LeavesPickToHead(feeds, answered, ready));
+
+    [Theory]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, false, false, false)] // the game changes the glow itself next frame: leave it
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, true, true, true)]
+    public void HeadGlowOff_OnlyForASettledHoverNoGripTakes(
+        bool settled,
+        bool takeable,
+        bool off,
+        bool stays
+    ) => Assert.Equal(stays, GripIntent.HeadGlowOff(settled, takeable, off));
 }

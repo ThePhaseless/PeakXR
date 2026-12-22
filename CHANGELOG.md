@@ -19,6 +19,8 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - `Inventory.SlotRadius` now goes from 0.08 to 0.13 m (it was 0.06 to 0.25) and `Inventory.SlotHeight` 15 cm up or down (it was 25). A saved value outside the new range moves to its nearest end. If you put the belt where your hand usually rests, letting go of an item there stows it. (#462)
 - `Render.MSAA` is held at 1 (off) while foveated rendering is on and can run: on OpenXR with Direct3D 12 or Vulkan and a GPU that supports it. The saved MSAA value is kept and applies again when you turn foveated rendering off. On Direct3D 12 with default settings this changes the picture: foveated rendering now runs for the first time and MSAA is off, where 0.4.0 ran MSAA 2 and no foveation. On Vulkan, where both used to run together, MSAA is now off as well. Direct3D 11 and OpenVR cannot foveate and keep MSAA as set. (#6)
 - A toss, a fall or a launch keeps you in your own eyes while you are awake, and the vignette closes in. When you pass out you still see your scout from outside. `Camera.DetachOnRagdoll` is now off and `ComfortEvents.Launch` is now a vignette pulse. A saved old default moves over once. For the old view behind your body, turn `Camera.DetachOnRagdoll` back on and set `ComfortEvents.Launch` to `ThirdPerson`. (#461)
+- The pause menu and its pages are smaller: at the default size none is wider than 65° of your view. `UI.MenuWidth` is now 2.2 m (a saved 2.4 moves to 2.2 once), and the main page's text reads about 1.4° tall. Small text on the main, controls and accolades pages grows as far as its button or box has room. (#433)
+- The reticle at your hand shows only over something that hand can use: what its grip would take, or rock in reach. Over plain ground or sky it is gone, and so are the game's reach, kick, boost, grasp, climb jump, rope, vine, spike and out-of-stamina marks there. A held launcher keeps its sight wherever you point it, because you aim with it. Set `UI.HUD.Reticle` to `Head` or `Hud` to keep the reticle on all the time. (#431)
 
 ### Fixed
 
@@ -46,6 +48,9 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - On Steam Frame controllers your scout's hands point where your own hands point. They used to point about 47° too low. Held items turn with the hands, so a torch stands upright when your hand is level. The laser, throws and shots go where they went before. If you set `Avatar.HandPitch` to tilt the hands up, put it back to 0, because it now adds to the fix. Other controllers are unchanged. (#423)
 - With your hands close to your body, your elbows hang down instead of rising over your fists or standing level with your hands. (#424)
 - The climbing rope on the airport's wall is back after a run when the host plays in VR, and friends without VR see it too. The game hangs it only when you first join a room, so on every later visit the wall was bare. When the host plays without PeakXR in VR, it still is. (#453)
+- What glows is what your grip takes, on every controller and with your finger on or off the trigger. An open hand aimed at an item lights that item, not the one you look at. What you look at glows only while neither free hand aims at something of its own, and it stays dark when no grip would take it, such as with both hands full. (#429)
+- With both fists closed and the right one aimed at an item, the item no longer lands in the left hand, and the hold ring and its ticks no longer play there. (#429)
+- Landing from a jump no longer stretches the reticle at your hand into a wide bar. (#431)
 
 ### Removed
 

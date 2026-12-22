@@ -96,4 +96,50 @@ public class ReadableTextTests
         Assert.Equal(20, ReadableText.Pixels(1f, 0.05f));
         Assert.Equal(21, ReadableText.Pixels(1.01f, 0.05f));
     }
+
+    // The settings page, 1693 px wide in 2.2 m at 1.8 m.
+    const float PagePixel = 2.2f / 1693f;
+
+    [Fact]
+    public void FloorPixels_GrowWithTheDistanceToTheText()
+    {
+        TestUtil.Near(31.4f, ReadableText.FloorPixels(1.8f, PagePixel), 0.05f);
+        // The Back button, 789 px left and 382 px up of the page's centre.
+        float d = MathF.Sqrt(1.8f * 1.8f + (789f * 789f + 382f * 382f) * PagePixel * PagePixel);
+        float px = ReadableText.FloorPixels(d, PagePixel);
+        TestUtil.Near(37.2f, px, 0.05f);
+        TestUtil.Near(ReadableText.MinDegrees, ReadableText.Degrees(px * PagePixel, d), 1e-3f);
+    }
+
+    [Fact]
+    public void FloorPixels_StayWhenAWallPullsTheMenuIn() =>
+        TestUtil.Near(
+            ReadableText.FloorPixels(1.8f, PagePixel),
+            ReadableText.FloorPixels(0.6f, PagePixel / 3f),
+            1e-3f
+        );
+
+    [Fact]
+    public void FloorPixels_DegenerateScaleAsksForNothing() =>
+        Assert.Equal(0f, ReadableText.FloorPixels(1.8f, 0f));
+
+    [Theory]
+    [InlineData(20f, 30f, 30f, 20.7f)] // REBIND: its 30 px box ends the growth
+    [InlineData(18f, 32.2f, 50f, 32.2f)] // "hold": room for all of it
+    [InlineData(30f, 24f, 45f, 30f)] // already over the floor
+    [InlineData(24f, 36f, 20f, 24f)] // a box too small for its own size never shrinks it
+    public void FitLine_StopsAtOneLineOfTheBox(
+        float own,
+        float target,
+        float box,
+        float expected
+    ) => TestUtil.Near(expected, ReadableText.FitLine(own, target, box, 1.45f), 0.05f);
+
+    [Fact]
+    public void MarginCut_SplitsWhatIsMissingAndNeverAddsMargin()
+    {
+        // Back's caption: a 47 px box, 54 px for a line at 37.2 px.
+        TestUtil.Near(3.5f, ReadableText.MarginCut(47f, 54f), 1e-4f);
+        Assert.Equal(0f, ReadableText.MarginCut(60f, 54f));
+    }
 }

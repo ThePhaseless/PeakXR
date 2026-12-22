@@ -26,6 +26,10 @@ public sealed class PhysicalInteractionFeature : Feature
             "TryToStartWallClimb",
             new[] { typeof(bool), typeof(Vector3), typeof(bool), typeof(float) }
         );
+        PhysicalInteraction.StuckPick = GameMember.Delegate<PhysicalInteraction.StuckTest>(
+            typeof(Interaction),
+            "TestItemsStuckToMe"
+        );
         PhysicalInteraction.SinceLastClimbStarted = GameMember.Field<CharacterClimbing, float>(
             "sinceLastClimbStarted"
         );

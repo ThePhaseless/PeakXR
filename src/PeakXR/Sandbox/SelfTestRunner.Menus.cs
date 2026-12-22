@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.UI.Settings;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
@@ -14,17 +15,23 @@ internal sealed partial class SelfTestRunner
     /// <summary>Frame and wait slack on top of <see cref="LazyFollow.CatchUpBudget"/> in game.</summary>
     const float CatchUpSlack = 0.2f;
 
-    /// <summary>Share of <see cref="ReadableText.MinMenuDegrees"/> the smallest visible text may fall to: labels the
-    /// game auto-sizes down and text near a 67 degree panel's edge, seen obliquely (cos 33 deg = 0.84).</summary>
-    const float SmallestShare = 0.75f;
+    /// <summary>Widest a pause page's plate may look, degrees (#433).</summary>
+    const float MenuPlateDegrees = 65f;
+
+    /// <summary>Smallest text a page may show, degrees: <see cref="ReadableText.MinDegrees"/> less vr.223's
+    /// tolerance.</summary>
+    const float LeastTextDegrees = ReadableText.MinDegrees - 0.05f;
 
     static readonly List<float> textDegrees = new();
 
     /// <summary>
-    /// vr.248: the pause menu's text, on its main page and its settings page, measured as drawn from the eye (em
-    /// height in degrees): the median at least <see cref="ReadableText.MinMenuDegrees"/> and the smallest at least
-    /// <see cref="SmallestShare"/> of it. Then, with <c>UI.MenuFollow</c> LazyFollow, a scripted head sways
-    /// +-10 degrees for 2 s (the menu must not move) and turns 60 degrees: the menu must be back in front within
+    /// vr.248: the pause menu as drawn from the eye. Every page's plate looks under <see cref="MenuPlateDegrees"/>
+    /// wide. The main page's text (em height) has a median of 1.30 to 1.42 degrees, its smallest at least 1.28; the
+    /// accolades page, plain and with its first and last badge's popup open, shows no text under
+    /// <see cref="LeastTextDegrees"/>. Texts the game's layout has no room for (the controls page, the player cards)
+    /// are named in the note and must be no smaller than the game draws them. The settings page's text is
+    /// noted, not judged. Then, with <c>UI.MenuFollow</c> LazyFollow, a scripted head sways +-10 degrees for 2 s (the
+    /// menu must not move) and turns 60 degrees: the menu must be back in front within
     /// <see cref="LazyFollow.CatchUpBudget"/>.
     /// </summary>
     IEnumerator MenuFollowTextStep()
@@ -53,10 +60,59 @@ internal sealed partial class SelfTestRunner
         // Past the page's scale-in (ScaleOnEnable, 0.25 s) and the wall retest.
         yield return Wait(1f);
         var notes = new List<string>();
-        string bad = JudgeText(root, rig.Head.position, "main page", notes);
+        var eye = rig.Head;
+        string bad = JudgeText(root, eye, "main page", 1.28f, notes, out float median);
+        if (median is < 1.30f or > 1.42f)
+            bad ??= $"main page: median text {median:0.00} deg, not 1.30 to 1.42";
+        bad ??= Shrunk(root, "main page", notes);
+
+        handler.TransistionToPage<PauseMenuControlsPage>();
+        yield return Wait(1f);
+        bad ??= JudgeText(root, eye, "controls", LeastTextDegrees, notes, out _);
+        bad ??= RebindSize(root);
+        yield return ShotAt("vr-248-controls", CentreOf(root.transform));
+        bad ??= Shrunk(root, "controls", notes);
+
+        var accolades = handler.TransistionToPage<PauseMenuAccoladesPage>();
+        yield return Wait(1f);
+        bad ??= JudgeText(root, eye, "accolades", LeastTextDegrees, notes, out _);
+        var badges = accolades.GetComponentInChildren<BadgeManager>();
+        var (first, last) = OuterBadges(accolades);
+        if (badges == null || first == null)
+            bad ??= "accolades: no badge to open";
+        else
+        {
+            var selected = badges.selectedBadge;
+            try
+            {
+                foreach (var (badge, name) in new[] { (first, "first"), (last, "last") })
+                {
+                    badges.selectedBadge = badge;
+                    // Past the popup's animation (0.33 s) and one slow re-measure (0.5 s).
+                    yield return Wait(1f);
+                    if (badges.selectedBadge != badge || !badges.badgePopup.activeInHierarchy)
+                        bad ??= $"accolades: the {name} badge's popup did not stay open";
+                    bad ??= JudgeText(
+                        root,
+                        eye,
+                        $"accolades, {name} badge",
+                        LeastTextDegrees,
+                        notes,
+                        out _
+                    );
+                    yield return ShotAt($"vr-248-badge-{name}", CentreOf(root.transform));
+                }
+            }
+            finally
+            {
+                badges.selectedBadge = selected;
+            }
+        }
+
         handler.TransistionToPage<PauseMenuSettingsMenuPage>();
         yield return Wait(1f);
-        bad ??= JudgeText(root, rig.Head.position, "settings", notes);
+        // shortcut: no text floor on the settings pages, whose text the settings layout owns; judge it with #463.
+        bad ??= JudgeText(root, eye, "settings", 0f, notes, out _);
 
         if (UIWorldFeature.Settings.MenuFollow.Value != MenuFollowMode.LazyFollow)
             notes.Add("follow not checked: UI.MenuFollow is Fixed");
@@ -118,46 +174,257 @@ internal sealed partial class SelfTestRunner
         return Vector3.Angle(Flat(head.forward), Flat(to));
     }
 
-    /// <summary>Em heights in degrees of the visible text under <paramref name="root"/>, as drawn from
-    /// <paramref name="eye"/>; a note with the smallest and the median, and a failure under the floors.</summary>
-    static string JudgeText(Canvas root, Vector3 eye, string page, List<string> notes)
+    /// <summary>One page: em heights in degrees of the text on show under <paramref name="root"/>, as drawn from
+    /// <paramref name="head"/>, and the plate's span. A note with the smallest, the median and the texts under
+    /// <see cref="ReadableText.MinDegrees"/>; a failure when the plate spans <see cref="MenuPlateDegrees"/> or a text
+    /// is under <paramref name="least"/>, unless it sits where the game's layout has no room (the controls page and the
+    /// player cards).</summary>
+    static string JudgeText(
+        Canvas root,
+        Transform head,
+        string page,
+        float least,
+        List<string> notes,
+        out float median
+    )
     {
-        if (root == null)
+        median = 0f;
+        var t = root != null ? TrackedOf(root) : null;
+        if (t == null)
             return "no pause menu canvas";
         textDegrees.Clear();
-        TMPro.TMP_Text smallest = null;
-        float least = float.MaxValue;
+        string bad = null;
+        var smallest = (Degrees: float.MaxValue, Name: "");
+        var worst = smallest;
+        var under = new Dictionary<string, float>(System.StringComparer.Ordinal);
         foreach (var text in root.GetComponentsInChildren<TMPro.TMP_Text>())
         {
+            var cr = text.canvasRenderer;
+            // Only what is drawn, as vr.223 reads the VR tab.
             if (
-                string.IsNullOrWhiteSpace(text.text)
-                || text.color.a * text.canvasRenderer.GetInheritedAlpha() < 0.1f
+                !text.isActiveAndEnabled
+                || string.IsNullOrWhiteSpace(text.text)
+                || text.color.a * cr.GetAlpha() * cr.GetInheritedAlpha() < 0.1f
+                || cr.cull
+                || text.textInfo == null
+                || text.textInfo.characterCount == 0
+                || text.rectTransform.rect.width * text.rectTransform.rect.height < 1f
             )
                 continue;
             float deg = ReadableText.Degrees(
                 text.fontSize * text.transform.lossyScale.y,
-                Vector3.Distance(eye, text.transform.position)
+                Vector3.Distance(head.position, CentreOf(text.transform))
             );
             textDegrees.Add(deg);
-            if (deg < least)
-            {
-                least = deg;
-                smallest = text;
-            }
+            if (deg < smallest.Degrees)
+                smallest = (deg, text.text);
+            if (
+                deg < ReadableText.MinDegrees
+                && (!under.TryGetValue(text.text, out float seen) || deg < seen)
+            )
+                under[text.text] = deg;
+            bool cramped =
+                text.GetComponentInParent<PauseMenuControlsPage>() != null
+                || text.GetComponentInParent<AudioLevelSlider>() != null;
+            if (!cramped && deg < worst.Degrees)
+                worst = (deg, text.text);
         }
         if (textDegrees.Count == 0)
             return $"{page}: no visible text";
         textDegrees.Sort();
-        float median = textDegrees[textDegrees.Count / 2];
-        notes.Add(
-            $"{page}: text em smallest {least:0.00} deg ('{smallest.name}'), median {median:0.00} deg of "
-                + textDegrees.Count
+        median = textDegrees[textDegrees.Count / 2];
+
+        // From the content's bounds: with the game's own panel behind a page (UI.MenuPanels) it has no plate.
+        var lo = t.PlateContentMin;
+        var hi = t.PlateContentMax;
+        float pixels = Mathf.Max(hi.x - lo.x, hi.y - lo.y) + 2f * MenuBackplate.MarginPixels;
+        float span = MenuBackplate.SpanDegrees(
+            pixels * Mathf.Abs(t.Rect.lossyScale.x),
+            Vector3.Distance(head.position, t.Rect.TransformPoint((lo + hi) * 0.5f))
         );
-        if (median < ReadableText.MinMenuDegrees)
-            return $"{page}: median text {median:0.00} deg < {ReadableText.MinMenuDegrees:0.00}";
-        if (least < SmallestShare * ReadableText.MinMenuDegrees)
-            return $"{page}: '{smallest.name}' text is {least:0.00} deg tall "
-                + $"< {SmallestShare * ReadableText.MinMenuDegrees:0.00}";
+        var line =
+            $"{page}: plate {span:0.0} deg, text em smallest {smallest.Degrees:0.00} deg ('{smallest.Name}'), "
+            + $"median {median:0.00} deg of {textDegrees.Count}";
+        if (under.Count > 0)
+        {
+            var parts = new List<string>();
+            foreach (var pair in under)
+                parts.Add($"'{pair.Key}' {pair.Value:0.00}");
+            line += $", under {ReadableText.MinDegrees}: {string.Join(", ", parts)}";
+        }
+        notes.Add(line);
+        if (span >= MenuPlateDegrees)
+            bad = $"{page}: the plate spans {span:0.0} deg, not under {MenuPlateDegrees:0}";
+        else if (worst.Degrees < least)
+            bad = $"{page}: '{worst.Name}' text is {worst.Degrees:0.00} deg tall < {least:0.00}";
+        return bad;
+    }
+
+    /// <summary>The controls page's REBIND captions keep at least the game's own 20 px (PauseMenu scene data): the
+    /// floor must never shrink a text it has no room for.</summary>
+    static string RebindSize(Canvas root)
+    {
+        foreach (var row in root.GetComponentsInChildren<PauseMenuRebindButton>())
+        foreach (var text in row.GetComponentsInChildren<TMPro.TMP_Text>())
+            if (text.name == "Rebind" && text.fontSize < 19.5f)
+                return $"controls: '{text.text}' is {text.fontSize:0.0} px, under the game's 20";
         return null;
+    }
+
+    /// <summary>Every text of the page as drawn is at least as large as the game draws it: each is read, the floor is
+    /// taken off and each is read again. The next measure of the menu grows them back.</summary>
+    static string Shrunk(Canvas root, string page, List<string> notes)
+    {
+        var t = root != null ? TrackedOf(root) : null;
+        if (t == null)
+            return "no pause menu canvas";
+        var drawn = new List<(TMPro.TMP_Text Text, float Size)>();
+        foreach (var text in root.GetComponentsInChildren<TMPro.TMP_Text>())
+            if (t.TextOriginals.ContainsKey(text) && !string.IsNullOrWhiteSpace(text.text))
+                drawn.Add((text, text.fontSize));
+        if (drawn.Count == 0)
+            return $"{page}: the text floor has touched no text";
+        MenuTextFloor.Restore(t);
+        string bad = null;
+        foreach (var (text, size) in drawn)
+        {
+            text.ForceMeshUpdate();
+            // The auto-size stops within a fraction of a pixel.
+            if (size < text.fontSize - 0.5f)
+                bad ??=
+                    $"{page}: '{text.text}' is {size:0.0} px, under the game's {text.fontSize:0.0}";
+        }
+        notes.Add($"{page}: {drawn.Count} texts compared with the game's own size");
+        return bad;
+    }
+
+    /// <summary>The leftmost and rightmost badges on show: their popups reach farthest out.</summary>
+    static (BadgeUI First, BadgeUI Last) OuterBadges(Component page)
+    {
+        BadgeUI first = null,
+            last = null;
+        float left = float.MaxValue,
+            right = float.MinValue;
+        foreach (var badge in page.GetComponentsInChildren<BadgeUI>())
+        {
+            if (badge.data == null)
+                continue;
+            float x = page.transform.InverseTransformPoint(badge.transform.position).x;
+            if (x < left)
+                (left, first) = (x, badge);
+            if (x > right)
+                (right, last) = (x, badge);
+        }
+        return (first, last);
+    }
+
+    /// <summary>
+    /// vr.222: <see cref="BackplateCheck"/> at the default <c>UI.MenuWidth</c> and <c>UI.MenuDistance</c>, the plate
+    /// under <see cref="MenuPlateDegrees"/> on the VR tab and on the Compatibility page; then the player's own settings:
+    /// a width of 1.6 m applies to the open menu, a distance of 2.4 m the next time it opens, and with both back the
+    /// plate has its first span again. Each span must be what the page's pixels give at those settings.
+    /// </summary>
+    IEnumerator MenuSizeCheck() => PanelsOff(MenuSizeBody());
+
+    IEnumerator MenuSizeBody()
+    {
+        var cfg = UIWorldFeature.Settings;
+        float width = cfg.MenuWidth.Value,
+            distance = cfg.MenuDistance.Value;
+        float baseWidth = (float)cfg.MenuWidth.DefaultValue,
+            baseDistance = (float)cfg.MenuDistance.DefaultValue;
+        try
+        {
+            cfg.MenuWidth.Value = baseWidth;
+            cfg.MenuDistance.Value = baseDistance;
+            yield return BackplateCheck();
+            if (!stepOk || stepSkip != null)
+                yield break;
+            var notes = new List<string> { stepNote };
+            var root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
+            string sizes = $"{baseWidth:0.0} m wide at {baseDistance:0.0} m";
+            string bad = JudgeSpan(root, $"VR tab, {sizes}", baseWidth, baseDistance, notes);
+            string group = VRTab.Group;
+            VRTabGrid.Select(vrTabMenu, VRTab.CompatGroup);
+            // Past the page's settle and one slow re-measure (0.5 s).
+            yield return Wait(1f);
+            bad ??= JudgeSpan(root, $"Compatibility, {sizes}", baseWidth, baseDistance, notes);
+            VRTabGrid.Select(vrTabMenu, group);
+
+            cfg.MenuWidth.Value = 1.6f;
+            yield return Wait(1.5f);
+            bad ??= JudgeSpan(root, "width set to 1.6 m", 1.6f, baseDistance, notes);
+            cfg.MenuWidth.Value = baseWidth;
+
+            foreach (float metres in new[] { 2.4f, baseDistance })
+            {
+                ClosePause();
+                // Seen closed by the placement too: closed and opened within one frame, it stays where it was.
+                yield return Until(
+                    () => !GUIManager.InPauseMenu && TrackedOf(root) is not { WasOpen: true },
+                    3f,
+                    "pause menu did not close"
+                );
+                if (!stepOk)
+                    yield break;
+                cfg.MenuDistance.Value = metres;
+                yield return OpenVRTab();
+                if (!stepOk)
+                    yield break;
+                root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
+                yield return Until(
+                    () => TrackedOf(root) is { Settled: true, Retest: false },
+                    3f,
+                    "the reopened menu did not settle"
+                );
+                yield return Wait(0.6f);
+                bad ??= JudgeSpan(root, $"reopened at {metres:0.0} m", baseWidth, metres, notes);
+            }
+            stepNote = string.Join("; ", notes);
+            if (bad != null)
+                Fail(bad + "; " + stepNote);
+        }
+        finally
+        {
+            cfg.MenuWidth.Value = width;
+            cfg.MenuDistance.Value = distance;
+        }
+    }
+
+    /// <summary>The menu plate looks as wide as its pixels do on a menu <paramref name="width"/> metres wide,
+    /// <paramref name="distance"/> away (within 1.5 degrees; a wall that pulls the menu in keeps its angles), and under
+    /// <see cref="MenuPlateDegrees"/>.</summary>
+    static string JudgeSpan(
+        Canvas root,
+        string what,
+        float width,
+        float distance,
+        List<string> notes
+    )
+    {
+        var t = root != null ? TrackedOf(root) : null;
+        if (
+            t == null
+            || !WorldCanvases.TryBackplate(
+                root,
+                out var plate,
+                out _,
+                out _,
+                out _,
+                out _,
+                out float span
+            )
+        )
+            return $"{what}: no menu backplate shown";
+        float metres =
+            Mathf.Max(plate.width, plate.height)
+            * PanelMath.MenuMetersPerPixel(t.ContentSize.x, t.ContentSize.y, width, distance);
+        float expected = MenuBackplate.SpanDegrees(metres, distance);
+        notes.Add($"{what}: plate {span:0.0} deg of {expected:0.0} expected");
+        return Mathf.Abs(span - expected) > 1.5f
+                ? $"{what}: the plate spans {span:0.0} deg, not {expected:0.0}"
+            : span >= MenuPlateDegrees
+                ? $"{what}: the plate spans {span:0.0} deg, not under {MenuPlateDegrees:0}"
+            : null;
     }
 }

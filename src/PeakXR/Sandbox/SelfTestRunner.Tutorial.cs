@@ -1194,8 +1194,8 @@ internal sealed partial class SelfTestRunner
     /// vr.133b (#409): with <c>UI.TargetPrompt</c> off (back after the step, a timeout too), an Apple off the head's ray,
     /// low beside you, glows through the game's highlight (<c>_Interactable</c> 1, Item.cs:1147) within 0.5 s of the
     /// empty right hand reaching it, and stops glowing within 0.5 s of the hand leaving (Item.HoverExit, :1155). The
-    /// game's own hover (the head's ray) must not be on it, or vanilla lit it: that read proves nothing and fails as
-    /// setup. Red when the grip glow ticks only with the prompt on (GripGlow ticked by TargetPrompt, as before #409).
+    /// head's ray must not be on it, before the hand comes and after it leaves, or vanilla lit it: that read proves
+    /// nothing and fails as setup. Red when the grip glow ticks only with the prompt on (GripGlow ticked by TargetPrompt, as before #409).
     /// </summary>
     IEnumerator GlowPromptOffStep()
     {
@@ -1218,20 +1218,21 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return Wait(0.3f);
         float before = Glow(world);
+        // Read with the hand away: at the item, the game's hover follows the hand (GripIntent.HoverHand).
+        bool headHover = ReferenceEquals(Interaction.instance.currentHovered, world);
         var restAt = Script(false).Position;
         yield return MoveTo(false, () => world != null ? world.Center() : spot, 0.5f);
         float reachedAt = Now;
         yield return WaitFor(() => Glow(world) >= 0.5f, 0.5f);
         float lit = Glow(world);
         float took = Now - reachedAt;
-        bool headHover = ReferenceEquals(Interaction.instance.currentHovered, world);
         yield return MoveTrack(false, restAt, 0.3f);
         float leftAt = Now;
         yield return WaitFor(() => Glow(world) < 0.5f, 0.5f);
         float after = Glow(world);
         bool headHoverAfter = ReferenceEquals(Interaction.instance.currentHovered, world);
         var note = F(
-            $"UI.TargetPrompt off: glow {before:0.##} before, {lit:0.##} {took:0.00} s after the hand reached it (head hover {headHover}), {after:0.##} {Now - leftAt:0.00} s after it left (head hover {headHoverAfter})"
+            $"UI.TargetPrompt off: glow {before:0.##} before (head hover {headHover}), {lit:0.##} {took:0.00} s after the hand reached it, {after:0.##} {Now - leftAt:0.00} s after it left (head hover {headHoverAfter})"
         );
         if (headHover || headHoverAfter)
             Fail("setup: the head's ray hovered the Apple, so vanilla lit it: " + note);

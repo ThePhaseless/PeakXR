@@ -85,7 +85,7 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
                 source,
                 hasItem,
                 LocalHold.ItemInLeftHand,
-                PhysicalInteraction.AimHand,
+                PhysicalInteraction.PickHand,
                 GripHand(),
                 VRInput.LeftHanded,
                 !Interact.Tools.HandPiton.Placing ? -1
@@ -118,19 +118,24 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
             Pose(rig, HandWidgetsFeature.Settings);
     }
 
-    /// <summary>The hand whose grip presses the game's interact (a grab or the grip fallback): -1 none, 0 left,
-    /// 1 right; the left wins a tie.</summary>
+    /// <summary>The hand whose grip the game's interact acts for (a grab, or the grip fallback that picks its target):
+    /// -1 none, 0 left, 1 right; the left wins a tie.</summary>
     private static int GripHand()
     {
-        static bool Presses(GripPressAction a) =>
-            a is GripPressAction.GrabInteractible or GripPressAction.Interact;
+        static bool Presses(bool left) =>
+            PhysicalInteraction.HandAction(left) switch
+            {
+                GripPressAction.GrabInteractible => true,
+                GripPressAction.Interact => PhysicalInteraction.Picks(left),
+                _ => false,
+            };
         // A hand laid on what it runs (the revival statue) holds interact without a grip.
         int touch = Interact.Physical.GestureRequests.InteractHand;
         if (touch >= 0)
             return touch;
-        if (Presses(PhysicalInteraction.HandAction(true)))
+        if (Presses(true))
             return 0;
-        return Presses(PhysicalInteraction.HandAction(false)) ? 1 : -1;
+        return Presses(false) ? 1 : -1;
     }
 
     private void Sync(MovedWidget widget, bool onHand, Transform item, string name)

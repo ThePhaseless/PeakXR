@@ -49,7 +49,7 @@ public enum WristSide
 
 public enum ReticleMode
 {
-    /// <summary>The game's reticle where the aiming hand's ray meets the world, while no other aim cue shows
+    /// <summary>The game's reticle on what a hand can act on or a held launcher aims at, while no other aim cue shows
     /// (<see cref="HandReticle"/>).</summary>
     Hand,
 
@@ -147,7 +147,7 @@ internal sealed class UIWorldSettings
                 "MenuWidth",
                 PanelMath.DefaultMenuWidth,
                 Range(
-                    "Width of the widest menu, in metres; menus and their text grow with it.",
+                    "Width of the widest menu pages, such as settings, in metres. Very narrow pages have smaller text.",
                     0.8f,
                     3f
                 )
@@ -293,7 +293,7 @@ internal sealed class UIWorldSettings
                 hud,
                 "Reticle",
                 ReticleMode.Hand,
-                "Where the reticle shows. Hand: where your hand points; Head: fixed in view; Hud: on the HUD; Hidden: off."
+                "Where the reticle shows. Hand: on what your hand can use; Head: fixed in view; Hud: on the HUD; Hidden: off."
             ),
 
             PointerHand = cfg.Bind(
@@ -336,6 +336,8 @@ internal sealed class UIWorldSettings
             ),
         };
         Migrate(cfg, s, hud);
+        // Menus smaller (#433): the old default covered 67 degrees of view.
+        Framework.ConfigMigration.FromOldDefault(s.MenuWidth, 2.4f);
         return s;
     }
 
@@ -365,7 +367,7 @@ internal sealed class UIWorldSettings
             if (s.Reticle.Value == ReticleMode.Head)
                 s.Reticle.Value = ReticleMode.Hidden;
         }
-        // Layout 2: menus wider (UI.MenuWidth 1.6 to 2.4 m), so settings text is readable.
+        // Layout 2: menus wider than the first default (UI.MenuWidth 1.6 m), so settings text is readable.
         if (version.Value < 2 && Mathf.Approximately(s.MenuWidth.Value, 1.6f))
             s.MenuWidth.Value = PanelMath.DefaultMenuWidth;
         // Layout 3: the reticle at the aiming hand (UI.HUD.Reticle Hidden to Hand).

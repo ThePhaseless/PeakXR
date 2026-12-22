@@ -289,7 +289,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.04-settings-panel", 70f, SettingsPanel());
             ClosePause();
-            yield return VRStep("vr.222-menu-backplate", 30f, BackplateCheck());
+            yield return VRStep("vr.222-menu-backplate", 45f, MenuSizeCheck());
             ClosePause();
             yield return VRStep("vr.651-restart-note", 70f, RestartNoteStep());
             ClosePause();
