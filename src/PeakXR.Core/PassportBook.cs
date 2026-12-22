@@ -362,38 +362,6 @@ public static class PassportPaging
     }
 }
 
-/// <summary>When the closed passport tells the free hand how it opens (#432): once per visit of that hand. The hand
-/// is on it within <see cref="Reach"/> of its surface or joined to it by its grip, and stays on it out to
-/// <see cref="Leave"/> more, so a fingertip trembling at the edge is told once. A passport that was just closed, drawn
-/// or passed to the other hand has nothing to tell the hand already on it.</summary>
-public sealed class ClosedPassportHint
-{
-    public const float Reach = 0.02f;
-    public const float Leave = 0.04f;
-    bool on = true,
-        told = true,
-        left;
-
-    /// <returns>True while the hint is due: show it, then call <see cref="Told"/>.</returns>
-    public bool Update(bool closed, bool bookLeft, float gap, bool joined)
-    {
-        if (!closed || bookLeft != left)
-        {
-            left = bookLeft;
-            on = told = true;
-            return false;
-        }
-        on = joined || DenyRange.Within(gap, Reach, on, Leave);
-        if (!on)
-            told = false;
-        return on && !told;
-    }
-
-    public void Told() => told = true;
-
-    public void Reset() => on = told = true;
-}
-
 /// <summary>
 /// Hand size for a held book whose game model is drawn oversized for the flat camera (PEAK's passport cover is
 /// 0.38 m long). In VR it sits in a real hand, so it shrinks about its grip to a size that fits the palm.

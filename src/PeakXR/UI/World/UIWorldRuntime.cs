@@ -135,6 +135,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
         }
         backdrop.Tick(rig, cfg, dt);
         split.Sync(cfg, rig);
+        split.PlaceDyingBar();
         split.PoseWrist(rig, cfg);
         split.PoseTop(rig.Head, cfg, dt);
         split.PoseReticle(rig.Head, hud, cfg);

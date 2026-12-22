@@ -18,8 +18,9 @@ public enum MirrorEye
 /// Feature <c>rig.camera</c>: creates <see cref="VRRig"/> (its own DontDestroyOnLoad root) when VR starts and
 /// turns the game's <c>MainCamera</c> into the head-tracked stereo camera. The game's camera code keeps running
 /// for its side effects (spectate selection, ghost, transitions) but never moves the view; shake is zeroed.
-/// When the game takes the camera (ragdoll, spectate, rocket, scripted shot, end cutscene) the view fades to
-/// black and switches to a comfort view chosen by <see cref="TakeoverViewEntry"/>.
+/// When the game takes the camera (passed out, spectate, rocket, scripted shot, end cutscene) the view fades to
+/// black and switches to a comfort view chosen by <see cref="TakeoverViewEntry"/>; a tumble awake stays in the own
+/// eyes unless <see cref="DetachOnRagdoll"/> is on.
 /// </summary>
 public sealed class CameraFeature : Feature
 {
@@ -81,17 +82,18 @@ public sealed class CameraFeature : Feature
             "TakeoverView",
             TakeoverView.ThirdPerson,
             new ConfigDescription(
-                "Your view when you ragdoll or spectate. ThirdPerson: behind the body, comfortable. FirstPerson: at the eyes."
+                "Your view when you are passed out or spectate. ThirdPerson: behind the body, comfortable. FirstPerson: at the eyes."
             )
         );
         DetachOnRagdoll = Plugin.Settings.Bind(
             section,
             "DetachOnRagdoll",
-            true,
+            false,
             new ConfigDescription(
-                "In the third-person view, also leave your body while it tumbles."
+                "While you tumble awake, also leave your body for the third-person view. Off: you stay in your own eyes."
             )
         );
+        ConfigMigration.FromOldDefault(DetachOnRagdoll, true);
         ThirdPersonDistance = Plugin.Settings.Bind(
             section,
             "ThirdPersonDistance",

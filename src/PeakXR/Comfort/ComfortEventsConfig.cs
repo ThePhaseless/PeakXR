@@ -70,6 +70,11 @@ internal static class ComfortEventsConfig
         );
         Bind(file, ComfortEvent.Knockback, "A blast, hit or bonk shoves your body.");
         Bind(file, ComfortEvent.Launch, "You are thrown far by a cannon, geyser or jump pad.");
+        // A config still on the old chase-view default stays in the own eyes; a later choice of it stays.
+        Framework.ConfigMigration.FromOldDefault(
+            treatments[(int)ComfortEvent.Launch],
+            ComfortTreatment.ThirdPerson
+        );
         Bind(file, ComfortEvent.Ragdoll, "Your body starts tumbling.");
         // A config still on the old rumble-only default gets the vignette; a player's own choice stays.
         Framework.ConfigMigration.FromOldDefault(

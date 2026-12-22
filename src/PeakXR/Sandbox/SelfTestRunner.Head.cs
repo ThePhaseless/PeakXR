@@ -566,7 +566,8 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.274-own-head-hidden</c>: the own head (HideTheBody.headRend, HideTheBody.cs:10), face (:14) and hats
     /// (CustomizationRefs.playerHats) must never be drawn by the eye camera while the view is on the own head, through
     /// a sprint, two jumps, a wall climb (the sandbox's test wall offline) and a 1.5 s ragdoll fall (RPCA_Fall,
-    /// Character.cs:1792). Each eye render is judged after <see cref="OwnHead"/> set its state: a renderer counts as
+    /// Character.cs:1792), which the view watches from the own eyes unless Camera.DetachOnRagdoll is on. Each eye render is
+    /// judged after <see cref="OwnHead"/> set its state: a renderer counts as
     /// drawn when it is on, not shadow-only or switched off, in the view, and neither hidden by the W/Character
     /// shader's ghost (<c>_VertexGhost</c> 1, every part within <see cref="Core.BodyGhost.Radius"/> flat) nor, for a
     /// face card the ghost does not reach (GD/Face Cards), seen from behind. In flat play (-peakxr-novr) the head must
@@ -669,7 +670,8 @@ internal sealed partial class SelfTestRunner
                     $"flat play with {OwnHead.Hidden.Count} head renderers hidden by PeakXR, want the game's own"
                 )
             );
-        // A ragdoll may take the view off the head (Camera.DetachOnRagdoll), so only the motions on foot must show.
+        // With Camera.DetachOnRagdoll on (off by default) the tumble takes the view off the head, so only the motions on
+        // foot must show.
         foreach (var p in new[] { "sprint", "jump" })
             if (!phaseFrames.ContainsKey(p))
                 fails.Add(p + ": no eye frame judged");
@@ -689,9 +691,9 @@ internal sealed partial class SelfTestRunner
 
     string climbNote;
 
-    /// <summary>vr.274's climb: the test wall (or a map wall) faced from 0.6 m, the game's own climb start toward it,
-    /// the stick up for <see cref="HeadPhaseSeconds"/>, then let go. A missing wall leaves a note, not a failure.</summary>
-    IEnumerator HeadClimb(Character c)
+    /// <summary>The test wall (or a map wall) faced from 0.6 m and the game's own climb start toward it; when it fails,
+    /// <see cref="climbNote"/> says why, else it is null and the body is on the wall.</summary>
+    IEnumerator StartClimb(Character c)
     {
         climbNote = null;
         if (PhysicalInteraction.StartWallClimb == null || !FindWall(c, out var wall, out var stand))
@@ -716,8 +718,16 @@ internal sealed partial class SelfTestRunner
         if (!c.data.isClimbing)
         {
             climbNote = "climb skipped: the climb did not start";
-            yield break;
         }
+    }
+
+    /// <summary>vr.274's climb: <see cref="StartClimb"/>, the stick up for <see cref="HeadPhaseSeconds"/>, then let go.
+    /// A missing wall leaves a note, not a failure.</summary>
+    IEnumerator HeadClimb(Character c)
+    {
+        yield return StartClimb(c);
+        if (climbNote != null)
+            yield break;
         SelfTestInputPatch.SprintUntil = Now + HeadPhaseSeconds;
         yield return Wait(HeadPhaseSeconds);
         SelfTestInputPatch.SprintUntil = 0f;

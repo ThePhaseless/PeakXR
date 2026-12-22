@@ -78,7 +78,7 @@ namespace PeakXR.Core
 
     /// <summary>
     /// The one table mapping comfort events to VR treatments. Defaults favour comfort: nothing the game does may
-    /// move the view, so motion becomes a vignette, a fade, a rumble or a detached view.
+    /// move the view, so motion becomes a vignette, a fade or a rumble. A detached view is there for who picks it.
     /// </summary>
     public static class ComfortPolicy
     {
@@ -101,9 +101,9 @@ namespace PeakXR.Core
                 case ComfortEvent.WindPush:
                 // A tumble moves the body the player did not move; a rumble alone gave the eye no cue.
                 case ComfortEvent.Ragdoll:
-                    return ComfortTreatment.VignettePulse;
+                // A launch keeps the player in their own eyes; the pulse is renewed for the whole flight.
                 case ComfortEvent.Launch:
-                    return ComfortTreatment.ThirdPerson;
+                    return ComfortTreatment.VignettePulse;
                 case ComfortEvent.ForcedLook:
                 case ComfortEvent.Shake:
                     return ComfortTreatment.HapticPulse;
@@ -421,7 +421,7 @@ namespace PeakXR.Core
 {
     /// <summary>
     /// Tracks one launch of the local body: active from the launch until it has landed and settled (or a cap),
-    /// so the detached view lasts the whole flight. Also detects launches no hook reports: a sudden jump in
+    /// so its treatment lasts the whole flight. Also detects launches no hook reports: a sudden jump in
     /// upward speed (bounce pads, geysers built in prefabs) counts as a launch; a jump or a slow rise does not.
     /// </summary>
     public sealed class LaunchTracker
@@ -429,7 +429,7 @@ namespace PeakXR.Core
         /// <summary>Shortest time a launch is shown, even if the body lands at once.</summary>
         public float MinSeconds = 0.4f;
 
-        /// <summary>Longest flight before the view returns anyway.</summary>
+        /// <summary>Longest flight before the treatment ends anyway.</summary>
         public float MaxSeconds = 8f;
 
         /// <summary>Seconds on the ground before the launch ends.</summary>
