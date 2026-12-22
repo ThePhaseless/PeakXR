@@ -393,9 +393,9 @@ public class EmoteGesturesTests
     [InlineData(0.4f, true)]
     [InlineData(0.45f, true)]
     [InlineData(0.6f, false)]
-    public void ThumbIntent_NaturalHoldsCountOnTheNominalArm(float ahead, bool counts)
+    public void ThumbIntent_NaturalHoldsCountOnTheReachsArm(float ahead, bool counts)
     {
-        // A fist from the eye, a little to its own side and 0.2 m down, for a player who has not stretched yet.
+        // A fist from the eye, a little to its own side and 0.2 m down.
         var head = new System.Numerics.Vector3(0f, 1.6f, 0f);
         var neck = HeadNeck.Point(
             head,
@@ -405,7 +405,7 @@ public class EmoteGesturesTests
         );
         var shoulder = ReachOut.Shoulder(neck, 0f, false);
         var hand = head + new System.Numerics.Vector3(0.1f, -0.2f, ahead);
-        float stretch = ReachOut.Stretch(shoulder, hand, ReachOut.NominalArm);
+        float stretch = ReachOut.Stretch(shoulder, hand, PalmReach.Arm);
         Assert.Equal(counts, EmoteGestures.ThumbOutFront(ahead, 0.2f, stretch));
     }
 

@@ -161,7 +161,8 @@ public struct GripContext
     /// <summary>What the hand's aim ray hits within the game's interact reach.</summary>
     public AimedTarget Aimed;
 
-    /// <summary>This arm is stretched at a friend it would reach for, ring and all (<see cref="ReachOut"/>).</summary>
+    /// <summary>This arm reaches for a friend and points within <see cref="PalmReach.PassDegrees"/> of them: it passes the held
+    /// item on the way (#149). The reach's own, far wider cone would refuse ordinary joins.</summary>
     public bool ReachingOut;
 
     /// <summary>An open hand's aim armed a loose item within the game's reach and in sight of the eyes (#270).</summary>

@@ -193,8 +193,9 @@ public class SettingCatalogTests
     public void Rows_AreTheWholeInventory()
     {
         // 256 rows, checked by script against the config the base build writes (plan A1), plus
-        // Camera.CalibrateHeightOnStart from feat/height-calib and Inventory.SlotDistance (#462).
-        Assert.Equal(258, SettingCatalog.Rows.Count);
+        // Camera.CalibrateHeightOnStart from feat/height-calib and Inventory.SlotDistance (#462), less
+        // Social.ReachOutStretch (#451).
+        Assert.Equal(257, SettingCatalog.Rows.Count);
     }
 
     [Fact]

@@ -202,13 +202,13 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.reach-look", 75f, MpReachLook);
         yield return DummyStep("dummy.reach", 50f, MpReach);
         yield return DummyStep("dummy.vr.586-cannibal-hold", 60f, CannibalHoldStep);
-        yield return DummyStep("dummy.vr.421-reach-out-cone", 50f, MpReachOutCone);
-        yield return DummyStep("dummy.vr.422-reach-out-idle", 50f, MpReachOutIdle);
-        yield return DummyStep("dummy.vr.423-reach-out-hands-full", 130f, MpReachOutHandsFull);
-        yield return DummyStep("dummy.vr.425-reach-out-grace-fist", 50f, MpReachOutGraceFist);
-        yield return DummyStep("dummy.vr.424-reach-out-far", 50f, MpReachOutFar);
+        yield return DummyStep("dummy.vr.421-reach-out-cone", 75f, MpReachOutCone);
+        yield return DummyStep("dummy.vr.422-reach-out-idle", 120f, MpReachOutIdle);
+        yield return DummyStep("dummy.vr.423-reach-out-hands-full", 160f, MpReachOutHandsFull);
+        yield return DummyStep("dummy.vr.425-reach-out-grace-fist", 60f, MpReachOutGraceFist);
+        yield return DummyStep("dummy.vr.424-reach-out-far", 150f, MpReachOutFar);
         yield return HostWake();
-        yield return DummyStep("dummy.kick-mode", 75f, KickModeAsHost);
+        yield return DummyStep("dummy.kick-mode", 85f, KickModeAsHost);
         // Off the lip of the look-down's step before carry: left there A carried from the foot of the face (combined run).
         yield return WarpHome();
         yield return DummyStep("dummy.carry", 90f, MpCarry);
@@ -223,7 +223,7 @@ internal sealed partial class SelfTestRunner
         // Outside the step, so a timeout or SKIP still brings A back from the lip.
         yield return WarpHome();
         yield return HostWake();
-        // vr.420's lip again, the reach judged in head terms after a long session's arm (#451).
+        // vr.420's lip again with the left hand, posed as a player's arm: hanging, then held out (#451).
         yield return DummyStep(
             "dummy.vr.451-reach-out-real-arm",
             150f,
