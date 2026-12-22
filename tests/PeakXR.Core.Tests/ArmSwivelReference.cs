@@ -1,8 +1,9 @@
 namespace PeakXR.Core.Tests;
 
 /// <summary><see cref="ArmSwivel.Target"/> as it stood before its inner loop was rewritten for speed (#6), kept word
-/// for word but for the weights of an arm out to the side (#199), which <c>sideWeights</c> leaves out: the rewrite must
-/// return the same bits, and any other arm the bits it had before those weights.</summary>
+/// for word but for the weights of an arm out to the side (#199) or folded in front of the body (#424), which
+/// <c>poseWeights</c> leaves out: the rewrite must return the same bits, and any other arm the bits it had before those
+/// weights.</summary>
 static class ArmSwivelReference
 {
     const int Candidates = ArmSwivel.Candidates;
@@ -32,7 +33,7 @@ static class ArmSwivelReference
         float margin,
         Vector3 current,
         out float sideGap,
-        bool sideWeights = true
+        bool poseWeights = true
     )
     {
         sideGap = 0f;
@@ -56,8 +57,15 @@ static class ArmSwivelReference
             e1 = Square(forward, u);
         e1 = Vector3.Normalize(e1);
         var e2 = Vector3.Cross(u, e1);
-        float aside = sideWeights ? ArmSwivel.Aside(side * Vector3.Dot(u, right)) : 0f;
+        float aside = poseWeights ? ArmSwivel.Aside(side * Vector3.Dot(u, right)) : 0f;
         float wHold = WHold + (ArmSwivel.WHoldAside - WHold) * aside;
+        float share = len / (upper + fore);
+        float weighed = poseWeights
+            ? aside * ArmSwivel.AsideReach(share)
+                + (1f - aside)
+                    * ArmSwivel.FoldedAhead
+                    * ArmSwivel.Folded(share, Vector3.Dot(u, forward))
+            : 0f;
 
         ElbowAt(shoulder, hand, upper, fore, Vector3.Zero, out float h);
         bool wrist = wristLine.LengthSquared() > 1e-8f;
@@ -70,13 +78,7 @@ static class ArmSwivelReference
             var dir = MathF.Cos(theta) * e1 + MathF.Sin(theta) * e2;
             float c = WBody * pl * (1f - Vector3.Dot(dir, pHat));
             float past = MathF.Max(0f, ArmSwivel.AsideFree - Vector3.Dot(dir, pHat));
-            c +=
-                ArmSwivel.WAside
-                * pl
-                * aside
-                * ArmSwivel.AsideReach(len / (upper + fore))
-                * past
-                * past;
+            c += ArmSwivel.WAside * pl * weighed * past * past;
             if (hold)
                 c += wHold * (1f - Vector3.Dot(dir, current));
             if (h >= MinCircle)

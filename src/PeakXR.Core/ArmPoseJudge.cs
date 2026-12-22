@@ -96,6 +96,36 @@ public static class ArmPoseJudge
     /// hand's own place already asks for 89 and up (world scale 1.10) did that read red, 3 of 102 launches (#351).</summary>
     public const float HeldWristFloorSlack = 10f;
 
+    /// <summary><see cref="WristFloorSlack"/> for an arm folded so far in front of the body that its forearm runs back to
+    /// the hand (<see cref="FoldedBack"/>): the best swivel holds the elbow over the hand and the shoulder there, and one
+    /// that hangs costs the wrist 18-34 degrees more on the arms the game drew at world scale 1.10 and up to 40 at 1.19, plus
+    /// the 5 every arm gets. Fists at the ribs (vr.500's tucked) read 87-96 with the elbow 0.13 m over the hand and bend
+    /// 102-107 with it about level (#424).</summary>
+    public const float FoldedWristFloorSlack = 45f;
+
+    /// <summary>Whether an arm of <paramref name="upper"/> and <paramref name="fore"/> is folded so far at
+    /// <paramref name="reach"/> from shoulder to hand that its elbow lies past the hand whatever the swivel, the forearm
+    /// running back to it: under 0.33 m on the scout's drawn arm. A person's two arm bones are nearly as long as each
+    /// other, so theirs hardly ever does.</summary>
+    public static bool FoldedBack(float upper, float fore, float reach) =>
+        reach * reach < upper * upper - fore * fore;
+
+    /// <summary>Most a hanging elbow (<see cref="ArmPoseSpec.Hangs"/>) may stand over the higher of its hand and its
+    /// shoulder, metres: a person's hangs under both. vr.500's tucked drew it 0.13 m over and vr.501's hips 0.11; about level
+    /// with the hand (0.04 over at most) is as low as the scout's folded arm lets it before the wrist breaks (#424).</summary>
+    public const float MaxElbowOver = 0.07f;
+
+    /// <summary>Furthest a hanging elbow may swing out from straight under the arm, degrees
+    /// (<see cref="SwivelDegrees"/>): hands at the sides drew it at 83, level with the hand, and hang it at 75, 0.04 m under
+    /// it. How far out it stands (0.17 m) hardly changes between the two: that is the arm's own length (#424). Not judged on an
+    /// arm <see cref="FoldedBack"/>, which <see cref="MaxElbowOver"/> judges.</summary>
+    public const float MaxHangDegrees = 80f;
+
+    /// <summary>How far the elbow stands over the higher of its hand and its shoulder along unit <paramref name="up"/>,
+    /// metres; negative under it.</summary>
+    public static float ElbowOver(Vector3 shoulder, Vector3 elbow, Vector3 hand, Vector3 up) =>
+        MathF.Min(Vector3.Dot(elbow - shoulder, up), Vector3.Dot(elbow - hand, up));
+
     /// <summary>
     /// The least wrist bend, degrees, any elbow swivel could give an arm of <paramref name="upper"/> and
     /// <paramref name="fore"/> from <paramref name="shoulder"/> to <paramref name="hand"/> whose hand's
