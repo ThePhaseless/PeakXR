@@ -279,6 +279,25 @@ internal sealed partial class SelfTestRunner
             );
         else if (string.IsNullOrEmpty(wheel.selectedEmoteName.text) != (want == null))
             Fail($"{when}: the name label reads '{wheel.selectedEmoteName.text}'");
+        else if (want != null)
+        {
+            // White letters over sunlit sand read only on their dark plate, and only where it reaches.
+            var shown = wheel.selectedEmoteName;
+            var at = shown.transform.parent.Find("PeakXR_EmoteNamePlate");
+            var plate = at != null ? at.GetComponent<UnityEngine.UI.Image>() : null;
+            var room = plate != null ? plate.rectTransform.rect : default;
+            if (
+                plate == null
+                || !plate.isActiveAndEnabled
+                || !room.Contains(
+                    at.InverseTransformPoint(shown.transform.TransformPoint(shown.textBounds.min))
+                )
+                || !room.Contains(
+                    at.InverseTransformPoint(shown.transform.TransformPoint(shown.textBounds.max))
+                )
+            )
+                Fail($"{when}: the name '{shown.text}' has no dark plate behind it");
+        }
     }
 
     /// <summary>A point of a slice's drawn wedge in the world: share of its width out and degrees round.</summary>

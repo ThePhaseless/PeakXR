@@ -244,6 +244,12 @@ internal sealed class WheelDriver
     private float span = 1f;
     private float drawScale = 1f;
 
+    // The dark plate under the hovered emote's name, and the name it was last fitted to.
+    private const float PlateOpacity = 0.85f;
+    private const float PlatePad = 0.4f;
+    private Image namePlate;
+    private string fitted;
+
     /// <param name="handDriven">The hand's travel from the wheel centre picks the slice (emote). Off: only the stick picks
     /// here, and another feature steers by hand (backpack, inventory.vr).</param>
     public WheelDriver(string name, bool handDriven)
@@ -346,12 +352,48 @@ internal sealed class WheelDriver
             selector.RingStep = WheelSegment.RingStep(outer);
             selector.Update(handOffset, out var direction);
             Steer(direction, authoritative: true, selector.Ring);
+            if (current is EmoteWheel named)
+                PlateName(named);
             return;
         }
         var stick = VRInput.Hand(left).Stick;
         var stickVector = new NVector2(stick.x, stick.y);
         if (stickVector.LengthSquared() >= RadialSelector.StickThresholdSq)
             Steer(stickVector, authoritative: true);
+    }
+
+    /// <summary>A dark plate behind the hovered emote's name. The game's white letters stood on its dimmer, which is hidden
+    /// here, or on the hand; with the hand out on a ring they were lost over sunlit sand. Fitted only when the name
+    /// changes.</summary>
+    private void PlateName(EmoteWheel e)
+    {
+        var name = e.selectedEmoteName;
+        if (ReferenceEquals(name.text, fitted) && namePlate != null)
+            return;
+        fitted = name.text;
+        if (namePlate == null)
+        {
+            namePlate = UIBuild.Child<Image>(name.transform.parent, "PeakXR_EmoteNamePlate");
+            namePlate.transform.SetSiblingIndex(name.transform.GetSiblingIndex());
+            namePlate.gameObject.AddComponent<PanelPart>();
+            namePlate.sprite = BackplateView.PlateSprite();
+            namePlate.type = Image.Type.Sliced;
+            var c = MenuBackplate.Color;
+            namePlate.color = new Color(c.X, c.Y, c.Z, PlateOpacity);
+            OnTop.Set(namePlate.transform, true);
+        }
+        namePlate.enabled = !string.IsNullOrEmpty(fitted);
+        if (!namePlate.enabled)
+            return;
+        name.ForceMeshUpdate();
+        var letters = name.textBounds;
+        var plate = namePlate.rectTransform;
+        plate.SetPositionAndRotation(
+            name.transform.TransformPoint(letters.center),
+            name.transform.rotation
+        );
+        plate.localScale = name.transform.localScale;
+        plate.sizeDelta = (Vector2)letters.size + 2f * PlatePad * name.fontSize * Vector2.one;
     }
 
     /// <summary>
@@ -465,7 +507,12 @@ internal sealed class WheelDriver
             if (slices[i] == null || slices[i].transform is not RectTransform slice)
                 continue;
             sum += rect.InverseTransformPoint(slice.position);
-            width = Mathf.Max(width, slice.rect.width * Mathf.Abs(slice.lossyScale.x) / boxScale);
+            // Its parent's scale: the game grows a hovered slice to 1.1, and one still grown from the last time the wheel
+            // was open made the whole wheel open 9 % smaller.
+            width = Mathf.Max(
+                width,
+                slice.rect.width * Mathf.Abs(slice.parent.lossyScale.x) / boxScale
+            );
             count++;
         }
         boxCenter = count > 0 ? (Vector2)(sum / count) : Vector2.zero;
@@ -604,6 +651,13 @@ internal sealed class WheelDriver
     /// frame's end.</summary>
     private void DropRings()
     {
+        if (namePlate != null)
+        {
+            namePlate.gameObject.SetActive(false);
+            Object.Destroy(namePlate.gameObject);
+        }
+        namePlate = null;
+        fitted = null;
         for (int i = perRing; i < slices.Length; i++)
         {
             if (slices[i] == null)

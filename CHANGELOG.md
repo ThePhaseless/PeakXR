@@ -31,6 +31,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ### Fixed
 
+- The emote wheel keeps its size. After you had pointed at an emote, it opened up to 9 % smaller the next time. (#439)
 - Text in the settings was too small when you opened them, until you changed tabs. (#463)
 - After VR stopped and started again, the game's Controls page showed no key names and yellow warnings on many rows. (#468)
 - While one hand holds the open passport or the boarding pass, your other hand has the laser by itself. It no longer has to pull its trigger once first. Closing the passport or the pass gives the laser back to the hand that had it before. (#432)
