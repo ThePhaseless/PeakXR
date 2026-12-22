@@ -404,7 +404,8 @@ internal sealed partial class SelfTestRunner
         if (a == null)
             yield break;
         var renderers = lug.GetComponentsInChildren<Renderer>();
-        var at = lug.Center();
+        // The solids' middle: the render centre lies over a LuggageClown's solid top (vr.82b), where the aim meets nothing.
+        var at = SolidBounds(lug).center;
         GlowAim(left, at);
         yield return GlowLook(CentreOf(a));
         if (!HeadOn(a))
@@ -507,7 +508,7 @@ internal sealed partial class SelfTestRunner
     {
         bool Holds() => ReferenceEquals(Interaction.instance.currentHeldInteractible, lug);
         glowAims[left ? 0 : 1] = Sky(left, left);
-        yield return GlowLook(lug.Center());
+        yield return GlowLook(SolidBounds(lug).center);
         if (!HeadOn(lug))
             yield break;
         yield return GlowGrip(left, 1f);
@@ -665,8 +666,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         LookAtPoint(GlowSpot(-0.6f, 1f, -1.3f), exact: true);
         Item pick = null;
+        // Not the RopeSpool: its own rope hangs 0.3 m before the eyes and stops the head's pick.
         foreach (var fragment in TwoHandItems)
-            if (pick == null)
+            if (pick == null && fragment != "RopeSpool")
                 pick = FindItem(SandboxActions.Items, fragment);
         yield return GiveAndHold(pick, left, judgeSlip: false);
         if (!stepOk)
@@ -684,9 +686,8 @@ internal sealed partial class SelfTestRunner
         yield return Until(() => LocalHold.TwoHand, 2f, "setup: the second hand did not join");
         if (!stepOk)
             yield break;
-        LookAtPoint(CentreOf(a), exact: true);
-        yield return GlowHovers(a);
-        if (!stepOk)
+        yield return GlowLook(CentreOf(a));
+        if (!HeadOn(a))
             yield break;
         yield return GlowWatch(
             "both hands on " + pick.name,
@@ -729,7 +730,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>(f) One hand hangs on a rope and holds interact down: the free hand's grip takes nothing, so nothing glows
-    /// for it, on its aim or under the look. On the ground again it all does.</summary>
+    /// for it, on its aim or under the look. With the feet down, and off the rope, it all does.</summary>
     IEnumerator GlowWhileHanging(bool left)
     {
         yield return GlowStage(left, touch: true);
@@ -739,33 +740,44 @@ internal sealed partial class SelfTestRunner
         if (testRope == null)
             yield break;
         glowAims[left ? 1 : 0] = null;
+        // Overhead, so the hold lifts the body off its feet.
+        HeadFrame(out var head, out var forward, out var right);
+        yield return MoveTrack(!left, head + forward * 0.3f + Vector3.up * 0.3f, 0.3f);
         yield return GrabRope(!left);
         if (!stepOk)
             yield break;
         var c = Character.localCharacter;
         yield return GlowHold(1f);
         yield return GlowHold(4f, () => c.data.avarageVelocity.sqrMagnitude < 0.01f);
-        glowEye = EyeNow();
-        HeadFrame(out var head, out var forward, out var right);
+        HeadFrame(out head, out forward, out right);
         var side = left ? -right : right;
         yield return MoveTrack(
             left,
             head + side * 0.35f + forward * 0.25f - Vector3.up * 0.1f,
             0.2f
         );
-        LookAtPoint(GlowSpot(-0.3f, 1f, 1.2f), exact: true);
-        yield return GlowHold(0.5f);
+        if (!c.data.isRopeClimbing || GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded))
+        {
+            Fail(
+                F(
+                    $"setup: not hanging, on the rope {c.data.isRopeClimbing}, grounded {c.data.isGrounded} ({c.data.sinceGrounded:0.00} s)"
+                )
+            );
+            yield break;
+        }
+        glowEye = EyeNow();
         var aimed = GlowApple(GlowSpot(1.1f, 0.8f, -0.2f));
-        var seen = GlowApple(GlowSpot(0.3f, 1.2f, 0.25f));
+        // Away from the rope, which hangs a hand's breadth before the eyes and stops the head's pick.
+        var away = Flat(glowEye - NearestRopeSegment(glowEye, out _).position);
+        var seen = GlowApple(glowEye + (away + glowSide * -0.5f).normalized * 1.2f);
         if (aimed == null || seen == null)
             yield break;
         GlowAim(left, CentreOf(aimed));
         yield return GlowHold(0.4f);
         if (!AimOn(left, aimed))
             yield break;
-        LookAtPoint(CentreOf(seen), exact: true);
-        yield return GlowHovers(seen);
-        if (!stepOk)
+        yield return GlowLook(CentreOf(seen));
+        if (!HeadOn(seen))
             yield break;
         yield return GlowWatch(
             "hanging by the other hand",
@@ -788,6 +800,9 @@ internal sealed partial class SelfTestRunner
         yield return LetGoAll(c);
         if (!stepOk)
             yield break;
+        yield return GlowPart("f, the feet down", left, GlowFeetDown(left));
+        // The rope too: it hangs in the aim of the hand below.
+        Despawn();
         yield return GlowStage(left, touch: true);
         if (!stepOk)
             yield break;
@@ -799,6 +814,55 @@ internal sealed partial class SelfTestRunner
         yield return GlowWatch("standing again", 0.5f, () => GlowFault(after, after, false));
         if (stepOk)
             yield return GlowTake(left, after);
+    }
+
+    /// <summary>(f) The other hand on the rope with the feet on the ground: an Apple that glows for the free hand's aim is
+    /// taken there too.</summary>
+    IEnumerator GlowFeetDown(bool left)
+    {
+        yield return GlowStage(left, touch: true, turn: false);
+        if (!stepOk)
+            yield break;
+        var c = Character.localCharacter;
+        glowAims[left ? 1 : 0] = null;
+        // Low on the rope, where taking it lifts the body off nothing.
+        HeadFrame(out var head, out var forward, out _);
+        yield return MoveTrack(!left, head + forward * 0.3f + Vector3.down * 0.8f, 0.3f);
+        yield return GrabRope(!left);
+        if (!stepOk)
+            yield break;
+        yield return GlowHold(1f);
+        yield return GlowHold(4f, () => c.data.avarageVelocity.sqrMagnitude < 0.01f);
+        if (!c.data.isGrounded)
+        {
+            SetupSkip("a low hold on the rope lifted the body off the ground");
+            yield return LetGoAll(c);
+            yield break;
+        }
+        // Clear of the rope: within the grab radius of it the free grip takes the rope (ClimbHands.Claimer).
+        HeadFrame(out head, out forward, out var right);
+        yield return MoveTrack(
+            left,
+            head + (left ? -right : right) * 0.45f + forward * 0.1f - Vector3.up * 0.1f,
+            0.2f
+        );
+        glowEye = EyeNow();
+        var apple = GlowApple(GlowSpot(1.1f, 0.8f, -0.2f));
+        if (apple == null)
+            yield break;
+        GlowAim(left, CentreOf(apple));
+        yield return GlowHold(0.5f);
+        bool glowed = ReferenceEquals(PhysicalInteraction.GripPreview(left), apple);
+        yield return GlowGrip(left, 1f);
+        yield return GlowHold(1.5f, () => Gone(apple));
+        if (Gone(apple) != glowed)
+            Fail(
+                $"the Apple glowed {glowed}, taken {Gone(apple)}, still on the rope {c.data.isRopeClimbing}; {PhysicalInteraction.LastGripNote}"
+            );
+        yield return GlowGrip(left, 0f);
+        yield return LetGoAll(c);
+        yield return DropHeld();
+        EmptyHotbar(c);
     }
 
     /// <summary>(g) A rope past the hand's reach, an Apple under the look beside it: with the index straight the hand's
@@ -1215,15 +1279,15 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         var friend = host.refs.interactible;
         glowAims[free ? 0 : 1] = () => HostPart(host, BodypartType.Torso);
-        // Down at the ground beside the friend, still facing them enough for the game's feed angle
-        // (CharacterInteractible.cs:151-171).
+        // Level past the friend's side, clear of the game's 0.5 m wide pick (Interaction.cs:9, :241), which met them on
+        // every look down beside them, and still facing them enough for its feed angle (CharacterInteractible.cs:151-171).
         string seen = "";
         bool ready = false;
-        foreach (float yaw in new[] { 45f, -45f, 65f, -65f })
+        foreach (float yaw in new[] { 70f, -70f, 80f, -80f })
         {
             var toward =
                 Quaternion.AngleAxis(yaw, Vector3.up) * Flat(host.Center - rig.Head.position);
-            LookAtPoint(EyeNow() + toward * 0.6f + Vector3.down * 1.4f, exact: true);
+            LookAtPoint(EyeNow() + toward * 2f, exact: true);
             yield return GlowHold(0.7f);
             var aim = rig.Aim(free);
             float reach = Interaction.instance.distance - Vector3.Distance(EyeNow(), aim.position);

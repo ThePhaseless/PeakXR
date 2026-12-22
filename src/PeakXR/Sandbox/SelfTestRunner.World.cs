@@ -2045,6 +2045,16 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        // Only the case the head sees is taken from inside (SunkInto); without the other hand's Apple, that hand's aim may
+        // hold the hover on the case instead.
+        if (
+            !ReferenceEquals(PhysicalInteraction.HeadPick, lug) && !ReferenceEquals(glowBefore, lug)
+        )
+        {
+            stepNote +=
+                $"; sunk-in grip skipped: the head sees {Label(PhysicalInteraction.HeadPick)}, not the case, and it does not glow";
+            yield break;
+        }
         float handIn = Gap(rig.Hand(left).position, lug);
         float originMoved = Vector3.Distance(originBefore, rig.Origin.position);
         // In reach of a wall, floor or lid the plain overlap takes the case and SunkInto never runs: no proof of it.
@@ -2122,29 +2132,39 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         otherHandFrom = Script(!left).Position;
         otherHandTurn = Script(!left).Rotation;
-        HandBesideHead(!left);
-        yield return null;
-        yield return null;
         HeadFrame(out _, out var forward, out var right);
         var side = Flat(rig.Origin.TransformDirection(left ? right : -right));
         var ahead = Flat(rig.Origin.TransformDirection(forward));
-        var from = rig.Hand(!left).position;
-        var apple = SpawnTestItem(AppleFragment, from + side * 0.8f);
-        if (apple == null)
-            yield break;
-        foreach (float turn in new[] { 0f, 0.5f, -0.5f })
+        Item apple = null;
+        // Beside a head stooped over the case the hand is in the case itself, which it then takes: up and back as well.
+        foreach (float back in new[] { 0f, 0.3f })
         {
-            GlowPlace(apple, from + (side + ahead * turn).normalized * 0.8f + Vector3.up * 0.1f);
-            for (float until = Now + 0.5f; Now < until; )
-            {
-                SetHand(left, rig.Origin.InverseTransformPoint(inside));
-                AimHand(rig, !left, CentreOf(apple));
-                yield return null;
-            }
-            if (ReferenceEquals(PhysicalInteraction.GripPreview(!left), apple))
-            {
-                otherHandApple = apple;
+            HandBesideHead(!left);
+            Script(!left).Position += (Vector3.up - forward) * back;
+            yield return null;
+            yield return null;
+            var from = rig.Hand(!left).position;
+            if (apple == null)
+                apple = SpawnTestItem(AppleFragment, from + side * 0.8f);
+            if (apple == null)
                 yield break;
+            foreach (float turn in new[] { 0f, 0.5f, -0.5f })
+            {
+                GlowPlace(
+                    apple,
+                    from + (side + ahead * turn).normalized * 0.8f + Vector3.up * 0.1f
+                );
+                for (float until = Now + 0.5f; Now < until; )
+                {
+                    SetHand(left, rig.Origin.InverseTransformPoint(inside));
+                    AimHand(rig, !left, CentreOf(apple));
+                    yield return null;
+                }
+                if (ReferenceEquals(PhysicalInteraction.GripPreview(!left), apple))
+                {
+                    otherHandApple = apple;
+                    yield break;
+                }
             }
         }
         stepNote +=
