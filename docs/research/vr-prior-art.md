@@ -170,6 +170,25 @@ Defaults for a first release:
 - Controller-estimated finger curls: SteamVR's skeletal input documents "estimated" skeletal tracking for controllers, where the hand pose is inferred from the buttons, triggers and capacitive sensors it touches (Valve OpenVR wiki, SteamVR Skeletal Input). The Valve Index, Oculus Touch and Touch Pro profiles expose analog `trigger`, `squeeze`, and touch controls (`triggerTouched`, `thumbstickTouched`, `primaryTouched`), enough to drive index, the other fingers and the thumb. Smooth the result.
 - Optional XR Hands + Index: use joints only when `isActive` for >1 s; else use analog curls.
 
+### Where the hand points on a controller (#423)
+
+The OpenXR grip pose defines the handle's axis and the palm normal. It does not say where the hand points, and a hand drawn at a right angle to the handle points too low. SteamVR gives the answer in each render model as the component `openxr_handmodel`. Turns about X in degrees, from SteamVR's render model files:
+
+| Controller | `openxr_grip` | `openxr_aim` | `openxr_handmodel` | hand above the grip's fingers |
+|---|---|---|---|---|
+| Steam Frame | +2.8091 | -40 | -39.4 | 47.8 |
+| Quest Touch | +20.6 | -39.4 | -39.4 | 30.0 |
+| Index | +15.392 | -40 (5 yaw) | -40 (5 yaw) | 34.6 |
+| Vive wand | +5.037 | +1.282 | +1.282 | 86.2 (not a hand direction) |
+
+The Index and Vive models have no `openxr_grip` or `openxr_aim`; their rows use `grip` and `tip`.
+
+The last column is 90 - (grip - hand model); a palm pose equal to the grip would give 90. SteamVR's own hand animations put the same line at 38 to 46.5 degrees on a Frame, so 47.8 is at the top of the plausible range.
+
+- Used: the palm pose, `XR_EXT_palm_pose`, which SteamVR maps to `openxr_handmodel`. On OpenVR, `GetComponentState` reads the component directly. PeakXR applies it on Steam Frame controllers only; Touch and Index are #460. Binding details are in stack.md section 5.
+- Not used, hand joints (`XR_EXT_hand_tracking`, or skeletal bones on OpenVR): Unity OpenXR 1.16.1 has no types for them (about 200 lines of native calls), nobody has shown the joints to be active with Frame controllers, and they move with the fingers (about 8 degrees in SteamVR's own poses).
+- Not used, the aim pose as the hand's direction: it matches the hand model within 0.6 degrees on SteamVR, but it is a pointing ray that a runtime or player may set differently.
+
 ---
 
 ## 7. Risks and open questions (for the next agent)

@@ -1,4 +1,5 @@
 #if PEAKXR_OPENXR
+using System;
 using UnityEngine.XR;
 using UnityEngine.XR.OpenXR;
 using UnityEngine.XR.OpenXR.Features;
@@ -20,9 +21,47 @@ sealed class SteamFrameControllerProfile : OpenXRInteractionFeature
     internal const string Profile = "/interaction_profiles/valve/frame_controller_valve";
     internal const string DeviceName = "Steam Frame Controller OpenXR";
 
-    /// <summary>Off when the runtime lacks the extension: OpenXRInput then skips this profile.</summary>
-    protected override bool OnInstanceCreate(ulong xrSession) =>
-        OpenXRRuntime.IsExtensionEnabled(Extension) && base.OnInstanceCreate(xrSession);
+    /// <summary>Adds the palm pose, where the hand itself points, to every hand controller profile (#423).</summary>
+    internal const string PalmExtension = "XR_EXT_palm_pose";
+    internal const string PalmPath = "/input/palm_ext/pose";
+
+    /// <summary>Whether the runtime accepted the palm pose for this instance.</summary>
+    bool palm;
+
+    /// <summary>Off when the runtime lacks the extension: OpenXRInput then skips this profile. The base class
+    /// calls the argument a session; it is the XrInstance.</summary>
+    protected override bool OnInstanceCreate(ulong xrSession)
+    {
+        if (!OpenXRRuntime.IsExtensionEnabled(Extension))
+            return false;
+        palm =
+            xrSession != 0
+            && OpenXRRuntime.IsExtensionEnabled(PalmExtension)
+            && PalmAccepted(xrSession);
+        return base.OnInstanceCreate(xrSession);
+    }
+
+    static bool PalmAccepted(ulong xrInstance)
+    {
+        // Inside the loader's native callback, and the controllers matter more than the palm: nothing may escape.
+        try
+        {
+            return PalmPoseProbe.Accepts(
+                xrGetInstanceProcAddr,
+                xrInstance,
+                Profile,
+                UserPaths.leftHand + PalmPath,
+                UserPaths.rightHand + PalmPath
+            );
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning(
+                $"[xr.bootstrap] the runtime refused the palm pose for the Steam Frame controllers ({e.Message}); they start without it and the hands use PeakXR's own angle"
+            );
+            return false;
+        }
+    }
 
     protected override void RegisterActionMapsWithRuntime()
     {
@@ -126,6 +165,13 @@ sealed class SteamFrameControllerProfile : OpenXRInteractionFeature
                     ),
                     Action("devicePose", ActionType.Pose, "Device", Both("/input/grip/pose")),
                     Action("pointer", ActionType.Pose, "Pointer", Both("/input/aim/pose")),
+                    // Last of the poses: Unity takes the controller's IsTracked from the first, which must stay the grip.
+                    .. palm
+                        ? new[]
+                        {
+                            Action("palm", ActionType.Pose, "Palm", Both("/input/palm_ext/pose")),
+                        }
+                        : [],
                     Action("haptic", ActionType.Vibrate, "Haptic", Both("/output/haptic")),
                 ],
             }

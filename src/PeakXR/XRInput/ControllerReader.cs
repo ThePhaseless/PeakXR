@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.XR;
+using NQuaternion = System.Numerics.Quaternion;
 using NVector3 = System.Numerics.Vector3;
 
 namespace PeakXR.XRInput;
@@ -83,14 +85,16 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         menu,
         padClick,
         padTouch,
-        isTracked;
+        isTracked,
+        palmTracked;
     private XRInputSampler.Usage<Vector2> stick,
         pad;
     private XRInputSampler.Usage<Vector3> position,
         velocity,
         aimPosition;
     private XRInputSampler.Usage<Quaternion> rotation,
-        aimRotation;
+        aimRotation,
+        palmRotation;
     private XRInputSampler.Usage<UnityEngine.XR.Hand> handData;
 
     public override string Role => left ? "left controller" : "right controller";
@@ -109,6 +113,10 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     /// <summary>The raw trackpad force this frame, 0 with none (vr.505 sees a pad squeeze arrive whatever Menu reads,
     /// #86).</summary>
     public float PadForce { get; private set; }
+
+    /// <summary>The turn from this controller's grip to the hand holding it, kept over a lost or sleeping controller
+    /// (#423).</summary>
+    public HandTurn HandTurn { get; } = new();
 
     /// <summary>How fast the device moved between the last two reads, m/s; 0 without both.</summary>
     public float Speed { get; private set; }
@@ -193,6 +201,8 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         isTracked = XRInputSampler.Usage<bool>.Find(n, "IsTracked");
         aimPosition = XRInputSampler.Usage<Vector3>.Find(n, "PointerPosition");
         aimRotation = XRInputSampler.Usage<Quaternion>.Find(n, "PointerRotation");
+        palmTracked = XRInputSampler.Usage<bool>.Find(n, "PalmIsTracked");
+        palmRotation = XRInputSampler.Usage<Quaternion>.Find(n, "PalmRotation");
 
         pad = XRInputSampler.Usage<Vector2>.Find(n, "Secondary2DAxis");
         padClick = XRInputSampler.Usage<bool>.Find(n, "Secondary2DAxisClick");
@@ -251,6 +261,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             s.Rotation *= gr;
         }
         // The runtime's aim (OpenXR has one); else out of the controller's front, never up the handle.
+        bool runtimeAim = false;
         if (
             aimPosition.Has
             && aimRotation.Has
@@ -260,12 +271,15 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         {
             s.AimPosition = ap;
             s.AimRotation = ar;
+            runtimeAim = true;
         }
         else
         {
             s.AimPosition = s.Position;
             s.AimRotation = s.Rotation * AimFromGrip;
         }
+        // After the aim, which starts from the controller's own grip.
+        TurnOntoHand(ref s, runtimeAim);
         if (velocity.Has && device.TryGetFeatureValue(velocity.Value, out Vector3 v))
             s.Velocity = v;
         else if (hadPosition && dt > 0f)
@@ -325,6 +339,69 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         s.SecondaryCancelled = s.WandPad && wandLatch.Cancelled;
 
         s.SkeletalCurls = ReadCurls() ? curls : null;
+    }
+
+    /// <summary>Turns the sampled grip onto the hand that holds the controller, about the grip's own origin, so the fist
+    /// stays on the handle (#423).</summary>
+    private void TurnOntoHand(ref HandState s, bool runtimeAim)
+    {
+        var gripRotation = s.Rotation;
+        string name;
+        NQuaternion? palm = null;
+        if (XRInputSampler.TestController is { } test)
+        {
+            name = test.Device;
+            s.AimRotation = gripRotation * test.Aim;
+            runtimeAim = true;
+            if (test.Palm is { } testPalm)
+                palm = (gripRotation * testPalm).N();
+        }
+        else if (VRSession.Running == VRRuntime.OpenVR)
+        {
+            name = PeakXR.XR.OpenVRGrip.ModelName(left);
+            if (PeakXR.XR.OpenVRGrip.TryPalm(left, out var rawPalm))
+                palm = (readRotation * rawPalm).N();
+        }
+        else
+        {
+            name = DeviceName;
+            if (
+                Bool(palmTracked)
+                && palmRotation.Has
+                && device.TryGetFeatureValue(palmRotation.Value, out Quaternion pr)
+            )
+                palm = pr.N();
+        }
+        if (s.Tracked && HandTurn.Read(name, gripRotation.N(), palm))
+            LogHandTurn(name, Quaternion.Inverse(gripRotation) * s.AimRotation, runtimeAim);
+        s.Rotation = gripRotation * HandTurn.Turn.U();
+    }
+
+    /// <summary>One line per hand and controller, for a report of hands at an angle. Allocates.</summary>
+    private void LogHandTurn(string name, Quaternion aimInGrip, bool runtimeAim)
+    {
+        float lift = HandTurn.Above((HandTurn.Turn.U() * Vector3.down).N());
+        string turned;
+        if (!HandTurn.SteamFrame)
+            turned = "grip kept";
+        else if (HandTurn.FromRuntime)
+            turned = $"turned up {lift:0.0} deg off the grip, read from the runtime's palm pose";
+        else
+            turned =
+                $"turned up {lift:0.0} deg off the grip, PeakXR's Steam Frame angle ({(float.IsNaN(HandTurn.PalmLift) ? "no palm pose" : $"the palm pose asks for {HandTurn.PalmLift:0.0} deg")})";
+        // Without a runtime aim PeakXR's own fixed one says nothing about the controller; its hand model does.
+        string angle;
+        if (runtimeAim)
+            angle =
+                $"the aim is {HandTurn.Above((aimInGrip * Vector3.forward).N()):0.0} deg above the grip's fingers";
+        else if (float.IsNaN(HandTurn.PalmLift))
+            angle = "no aim or hand model to compare";
+        else
+            angle = $"the hand model is {HandTurn.PalmLift:0.0} deg above the grip's fingers";
+        var cfg = AvatarConfig.Instance;
+        Plugin.Log.LogInfo(
+            $"[xr.input] {(left ? "left" : "right")} hand on '{name}': {turned}; {angle}; Avatar.HandPitch/Yaw/Roll {cfg.HandPitch:0.#}/{cfg.HandYaw:0.#}/{cfg.HandRoll:0.#} on top"
+        );
     }
 
     /// <summary>SteamVR Input bound other actions on this hand (bindings load after connect, or the player rebound):

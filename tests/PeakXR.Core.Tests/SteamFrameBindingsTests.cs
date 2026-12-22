@@ -32,6 +32,8 @@ public class SteamFrameBindingsTests
         "Axis2D /input/thumbstick",
         "Pose /input/grip/pose",
         "Pose /input/aim/pose",
+        // Not on Valve's list: XR_EXT_palm_pose adds it to every hand controller profile (#423).
+        "Pose /input/palm_ext/pose",
         "Vibrate /output/haptic",
     ];
 
@@ -118,6 +120,7 @@ public class SteamFrameBindingsTests
                 "MenuButton",
                 "Device",
                 "Pointer",
+                "Palm",
                 "Haptic",
             }
         )
@@ -133,6 +136,37 @@ public class SteamFrameBindingsTests
         Assert.Equal(
             ["/input/dpad_up/click", "/input/dpad_left/click", "/input/dpad_right/click"],
             On("SecondaryButton", "L")
+        );
+    }
+
+    /// <summary>#423: Unity takes the controller's <c>IsTracked</c> from its first pose action, which must stay the grip.
+    /// </summary>
+    [Fact]
+    public void TheGripPose_ComesBeforeThePalm()
+    {
+        var usages = Bindings().ConvertAll(b => b.Usage);
+        int grip = usages.IndexOf("Device");
+        int palm = usages.IndexOf("Palm");
+        Assert.True(grip >= 0 && grip < palm, $"grip at {grip}, palm at {palm}");
+    }
+
+    /// <summary>#423: a runtime that refuses the palm path refuses every other binding with it, so the palm is bound
+    /// only with its extension on and after the runtime accepted the path.</summary>
+    [Fact]
+    public void ThePalm_IsBoundOnlyWhenTheRuntimeAcceptsIt()
+    {
+        string source = Source();
+        Assert.Matches(
+            """palm\s*=\s*[^;]*IsExtensionEnabled\(PalmExtension\)\s*&&\s*PalmAccepted\(""",
+            source
+        );
+        Assert.Contains("PalmPoseProbe.Accepts(", source, StringComparison.Ordinal);
+        Assert.Matches("""\.\.\s*palm\s*\?\s*[^:]*Action\(\s*"palm",""", source);
+        var path = Regex.Match(source, """const string PalmPath = "([^"]+)";""");
+        Assert.True(path.Success, "PalmPath constant not found");
+        Assert.All(
+            Bindings().Where(b => b.Usage == "Palm"),
+            b => Assert.Equal($"Pose {path.Groups[1].Value}", b.Binding)
         );
     }
 

@@ -35,6 +35,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - The end screen and menus no longer stay behind you when your laser happens to rest on a panel. They follow you again once you look or step away, and hold still only while you press, touch a control or type. (#8)
 - The reticle at your hand no longer jumps to the far distance and back when your aim slips off an edge. It keeps its depth for a moment, then glides. The menu laser, the fingertip press and the reticle are hidden while the headset's own menu has focus. (#430)
 - The teal ring on a held item's second grip now says what it is for: "Grip to hold with both hands". (#447)
+- On Steam Frame controllers your scout's hands point where your own hands point. They used to point about 47° too low. Held items turn with the hands, so a torch stands upright when your hand is level. The laser, throws and shots go where they went before. If you set `Avatar.HandPitch` to tilt the hands up, put it back to 0, because it now adds to the fix. Other controllers are unchanged. (#423)
 
 ### Removed
 

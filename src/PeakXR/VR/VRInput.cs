@@ -13,12 +13,17 @@ public struct HandState
     /// or blanked hand counts as present.</summary>
     public bool Disconnected;
     public Vector3 Position;
+
+    /// <summary>The hand holding the controller, in <c>GripFrame</c>'s axes: the controller's own grip, except on a
+    /// Steam Frame, whose hand points higher (#423). This times <c>XRInputSampler.ControllerInHand</c> is the physical
+    /// controller again.</summary>
     public Quaternion Rotation;
     public Vector3 Velocity;
 
-    /// <summary>The pointing ray (+Z), as a runtime reports it beside the grip: OpenXR's aim pose, or the grip turned
-    /// by <c>GripFrame.AimFromGrip</c> where the runtime has none. Set with every tracked pose, so a scripted hand
-    /// needs one too (<c>new HandState</c> leaves an all-zero rotation).</summary>
+    /// <summary>The pointing ray (+Z), as a runtime reports it beside the grip: OpenXR's aim pose, or the
+    /// controller's own grip (not <see cref="Rotation"/>) turned by <c>GripFrame.AimFromGrip</c> where the runtime has
+    /// none. Set with every tracked pose, so a scripted hand needs one too (<c>new HandState</c> leaves an all-zero
+    /// rotation).</summary>
     public Vector3 AimPosition;
     public Quaternion AimRotation;
 

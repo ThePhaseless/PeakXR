@@ -216,6 +216,17 @@ Implementation rules:
 4. Add a debug dump (`device.TryGetFeatureUsages`) in the compat report to confirm the touch/force usages exist on the user's runtime.
 5. Optional second source: `InputSystem.GetDevice<XRController>`/OpenXR layouts for `triggerTouched` etc. if the dump shows missing usages. Keep it behind the same `VRInput` interface.
 
+### Palm pose on the Steam Frame profile (#423)
+
+- `XR_EXT_palm_pose` adds `/input/palm_ext/pose`: -Z runs along the straightened index finger, +X is the palm normal. The spec calls the pose "explicitly static for rigid controller type devices", so finger tracking does not move it. SteamVR maps it to the render model component `openxr_handmodel`; angles per controller are in vr-prior-art.md section 6.
+- With the extension active, the spec says a runtime "must accept" the path on every interaction profile valid for the listed user paths, "including those interaction profiles enabled through extensions", so it also applies to `frame_controller_valve`.
+- If a runtime breaks that rule, one bad path makes `xrSuggestInteractionProfileBindings` refuse the profile's whole suggestion, and nothing can be suggested again once the action sets are attached. The controllers would be dead for the session.
+- **Unity hides that refusal** (`UnityOpenXR.dll` 1.16.1, disassembled): at `0x180031ea4` the suggest function compares the runtime's result with -22 (`XR_ERROR_PATH_UNSUPPORTED`) and returns true for it. `Internal_SuggestBindings` therefore reports success and no "Failed to suggest bindings" line is written. Neither that `bool` nor the missing line proves a path was accepted.
+- PeakXR asks the runtime itself. In `OnInstanceCreate`, `PalmPoseProbe` creates its own action set with one pose action, suggests the two palm paths, reads the real `XrResult` and destroys the set. A later suggestion for the same profile replaces an earlier one, and Unity always suggests the full Frame profile afterwards.
+- Unity takes a device's `IsTracked` from its first pose action with a tracking state (`0x18003389a`), so the palm is bound after the grip and the aim.
+- Unity's own `PalmPoseInteraction` feature is not used: it registers a second input device.
+- Tested outside the game only: the probe's native structs, against a mock library built with `openxr.h`. The Windows SteamVR runtime is untested.
+
 Changes vs plan: none, but note the profile list and the "OpenXR actions are profile-defined" fact.
 
 ---
@@ -437,6 +448,7 @@ Rerun after every game update; if `hits` becomes non-zero, Single Pass Instanced
 - Unity registry https://packages.unity.com/ (openxr, management, hands, core-utils, inputsystem); URP stripper source https://github.com/Unity-Technologies/Graphics/tree/6000.3/staging/Packages/com.unity.render-pipelines.universal/Editor
 - XR resolution scaling https://docs.unity.com/en-us/engine/6000.3/manual/xr/graphics/resolution-scaling
 - SteamVR news (Steam API app 250820); SteamVR OpenXR extension list https://steamcommunity.com/app/250820/discussions/8/3121550424355682585/ ; Steam Frame engine notes https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom
+- `XR_EXT_palm_pose` https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#XR_EXT_palm_pose
 - Proton https://github.com/ValveSoftware/Proton/releases , wineopenxr https://github.com/ValveSoftware/Proton/tree/HEAD/wineopenxr , issues #291/#10275/#10236 ; GE-Proton https://github.com/GloriousEggroll/proton-ge-custom/releases ; Proton-CachyOS https://github.com/CachyOS/proton-cachyos/releases
 - LVRA wiki https://vronlinux.org/docs/fossvr/ ; VR on Linux DB https://db.vronlinux.org/games/3241660.html ; WiVRn https://github.com/WiVRn/WiVRn/releases
 - Photon https://doc.photonengine.com/pun/current/gameplay/rpcsandraiseevent , https://doc.photonengine.com/pun/current/reference/serialization-in-photon
