@@ -238,6 +238,10 @@ internal static class StanceSampler
     // did not need it, as when the getup's own shove covered the slide.
     static int getupOnlyFrames;
 
+    // A body off the ground sinking faster than this (m/s) falls: 0.15 s of free fall, past the 1.3 m/s a stance walk
+    // at its 2 m/s (StanceWalk.PushSpeed) sinks down a 40 degree slope.
+    const float FallSpeed = 1.5f;
+
     // The last time the body hold held (Time.time), for StepCause's "hold ended".
     static float holdOnAt = float.NegativeInfinity;
 
@@ -542,7 +546,8 @@ internal static class StanceSampler
     /// over the feet included (<see cref="GetupLatch"/>, #239: kept by the owner, 0.06-0.36 m of view slide after the
     /// fade-in): from the view's own ragdoll rule (<c>RigDriver.PlaceOrigin</c>: passed out, <c>fallSeconds</c>, or
     /// ragdoll control under <see cref="RigDriver.RagdollControlThreshold"/>) until the view is back on the body and
-    /// the body moves slower than 0.02 m/s, or 3 s after the view came back. I1 judges only these
+    /// the body moves slower than 0.02 m/s, or 3 s after the view came back. A drop off a ledge and its landing slide
+    /// are left out the same way (<see cref="FallSpeed"/>, #470). I1 judges only these
     /// frames.
     /// The 0.25 s grace counts only from 0.25 s after the last climb or hang: both reset <c>sinceGrounded</c> every step
     /// (decomp <c>CharacterClimbing.cs:274</c>, <c>:227</c>), so the fall or carry right after read as grounded (vr.46,
@@ -720,16 +725,19 @@ internal static class StanceSampler
 
     static System.Numerics.Vector2 Num(Vector2 v) => new(v.x, v.y);
 
-    /// <summary>Steps the getup latch (#239) and logs its end: the frame it armed, the frame the view came back, why
+    /// <summary>Steps the getup latch (#239; a fall arms it too, #470) and logs its end: the frame it armed, the frame the view came back, why
     /// and at what speed it let go, and the frames it took from the judges, so a rig run shows the window it skipped.</summary>
-    static void Getup(Character c, float speed)
+    static void Getup(Character c, float speed, float fallSpeed)
     {
         // The game's getup: Character.RPCA_Fall (Character.cs:1792) sets fallSeconds, under which the target control
         // is 0 (CharacterData.cs:492); control then climbs 0.5/s to 0.5 and 1/s past it (Character.cs:1131-1144).
+        // A drop off a ledge is the game's move the same way: the landing slid the body 0.02-0.09 m with no push of
+        // PeakXR's (vr.307, #470).
         bool down =
             c.data.passedOut
             || c.data.fallSeconds > 0f
-            || c.data.currentRagdollControll < RigDriver.RagdollControlThreshold;
+            || c.data.currentRagdollControll < RigDriver.RagdollControlThreshold
+            || !c.data.isGrounded && fallSpeed > FallSpeed;
         if (down && !getup.Active)
         {
             getupArmedFrame = Time.frameCount;
@@ -786,7 +794,7 @@ internal static class StanceSampler
             )
         )
             warpLanding = false;
-        Getup(c, new Vector2(v.x, v.z).magnitude);
+        Getup(c, new Vector2(v.x, v.z).magnitude, -v.y);
         driver = Avatar.AvatarPoseDriver.Of(c);
         BodyHeldNow = driver != null && driver.BodyHeld;
         if (BodyHeldNow)

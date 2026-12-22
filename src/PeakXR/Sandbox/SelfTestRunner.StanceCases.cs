@@ -132,6 +132,12 @@ internal sealed partial class SelfTestRunner
         SandboxActions.Warp(c, feet + lift);
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping && c.data.fullyConscious && c.data.isGrounded, 8f);
+        // The game's warp ends within 0.2 m of its target and moves nothing for a shorter way (Character.cs:1954), so
+        // vr.307 stood 0.15-0.6 m from an edge it means to stand 0.35 m from (#470): the rest of the way is moved here,
+        // between two ground points, so on a slope it runs along the ground.
+        var rest = feet - Feet(c);
+        c.refs.ragdoll.HaltBodyVelocity();
+        c.refs.ragdoll.MoveAllRigsInDirection(rest);
         yield return StillStand(c, 3f);
     }
 
