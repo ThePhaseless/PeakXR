@@ -3985,7 +3985,7 @@ internal static class PhysicalInteraction
         {
             // The game ended the climb (top-out, jump, stamina, ragdoll): grips must close again to climb.
             bool mantled =
-                climbInput.y > (FriendPulls(c) ? 0.1f : 0.3f)
+                climbInput.y > (FriendPulls(c) ? -0.3f : 0.3f)
                 && c.data.sinceClimbJump > 0.5f
                 && c.data.outOfStaminaFor <= 0f
                 && TryStartMantle(c, now);
@@ -4267,8 +4267,8 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>A friend's reach has the player now, or did within the game's own window for a grab after it
-    /// (CharacterClimbing.cs:377). They lift the body, so a gentler arm pull than a lone climber's tops out: the stick is
-    /// read on the one frame the wall ends and read 0.21 to 0.60 for the same pull (#451).</summary>
+    /// (CharacterClimbing.cs:377). They lift the body, so closed fists held still top out too, the owner's choice; only
+    /// arms climbing down, or opened grips, refuse the ledge (#451).</summary>
     private static bool FriendPulls(Character c) => c.data.sinceGrabFriend < 0.5f;
 
     /// <summary>Walkable ground <paramref name="ahead"/> m into the wall from the body. A climber's own pull leaves the
