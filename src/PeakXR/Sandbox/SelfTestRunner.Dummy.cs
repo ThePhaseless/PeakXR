@@ -200,7 +200,7 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.feed-refuse", 150f, FeedRefuse);
         yield return DummyStep("dummy.feed-aim", 180f, FeedAim);
         yield return DummyStep("dummy.feed-aim-miss", 180f, () => FeedAimMiss(worn: false));
-        yield return DummyStep("dummy.feed-idle", 240f, FeedIdle);
+        yield return DummyStep("dummy.feed-idle", 240f, () => OnFlatGround("feed-idle", FeedIdle));
         yield return DummyStep("dummy.heal", 240f, HealFriend);
         yield return DummyStep("dummy.reach-deny", 40f, ReachDeny);
         yield return DummyStep("dummy.reach-look", 75f, MpReachLook);
@@ -215,7 +215,7 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.kick-mode", 85f, KickModeAsHost);
         // Off the lip of the look-down's step before carry: left there A carried from the foot of the face (combined run).
         yield return WarpHome();
-        yield return DummyStep("dummy.carry", 90f, MpCarry);
+        yield return DummyStep("dummy.carry", 90f, () => OnFlatGround("carry", MpCarry));
         yield return DummyStep("dummy.feed-lying", 180f, FeedLying);
         yield return HostWake();
         yield return DummyStep("dummy.feed-dagger-dwell", 120f, FeedDaggerDwell);
@@ -258,6 +258,14 @@ internal sealed partial class SelfTestRunner
         );
         yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
         yield return HostWake();
+    }
+
+    /// <summary><paramref name="body"/> on the flattest ground near, not only open: a long run drifts down the beach, where
+    /// food at rest hangs outside the zone of a friend uphill, and A slides off its stand beside a lying one.</summary>
+    IEnumerator OnFlatGround(string id, Func<IEnumerator> body)
+    {
+        yield return Guard(HostOnOpenGround(id, flattest: true), Now + 30f, _ => { });
+        yield return body();
     }
 
     /// <summary><paramref name="body"/> with the friend wearing a pack (<see cref="FriendWearsPack"/>), taken off

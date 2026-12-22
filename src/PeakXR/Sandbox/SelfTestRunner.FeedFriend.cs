@@ -400,7 +400,8 @@ internal sealed partial class SelfTestRunner
             if (item != null && host != null)
                 hung = Mathf.Min(hung, Vector3.Distance(item.Center(), Mouth()));
         }
-        yield return Sampled(FeedStand(0.95f), Sample);
+        // From 0.95 m an arm's end lay no more than 0.54 m past their mouth.
+        yield return Sampled(FeedStand(0.85f), Sample);
         if (!stepOk || stepSkip != null)
             yield break;
         LookAtPoint(Mouth());
@@ -1461,6 +1462,7 @@ internal sealed partial class SelfTestRunner
         if (eats == null)
             yield break;
         idleNote = "";
+        FriendFacesUphill();
         yield return FeedGive(MpFeedFood, left);
         if (stepOk)
             yield return IdleAtRest(left);
@@ -1484,6 +1486,25 @@ internal sealed partial class SelfTestRunner
         yield return CarryFoodBack(left);
         yield return MpDropHeld();
         stepNote = idleNote;
+    }
+
+    /// <summary>Turns the dummy to the highest ground 1 m round it, where A then stands: food in a resting hand hangs under
+    /// the mouth of a friend uphill, outside their zone, and would prove nothing.</summary>
+    static void FriendFacesUphill()
+    {
+        var host = Host();
+        float highest = float.NegativeInfinity;
+        for (float yaw = 0f; yaw < 360f; yaw += 15f)
+        {
+            var at = host.Center + Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            if (
+                !Terrain(at + Vector3.up, Vector3.down, 4f, out var ground)
+                || ground.point.y <= highest
+            )
+                continue;
+            highest = ground.point.y;
+            host.data.lookValues = new Vector2(yaw, 0f);
+        }
     }
 
     /// <summary>The clauses of <see cref="FeedIdle"/> so far.</summary>
@@ -1528,6 +1549,14 @@ internal sealed partial class SelfTestRunner
         yield return FeedHold(left, pose, watch, 4f);
         if (!IdleKept($"(a) at rest, {mpFrontNote}, {FeedPick(left)}:", watch, item))
             yield break;
+        // Outside the zone nothing would feed anyway.
+        if (watch.Nearest > HandOver.Radius)
+        {
+            SetupFailed(
+                F($"(a) the food hung {watch.Nearest:0.00} m from their mouth, {idleNote}")
+            );
+            yield break;
+        }
         foreach (float degrees in new[] { 15f, 25f })
         {
             under = degrees;

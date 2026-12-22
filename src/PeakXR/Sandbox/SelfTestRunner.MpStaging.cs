@@ -118,21 +118,32 @@ internal sealed partial class SelfTestRunner
     /// between the two, A slid off it on every step in and stopped 1.66 m from the mouth, and the hull held the food
     /// back (#119). Stays when the ground is open already; with none near, the feed runs where B is and the log says so.
     /// </summary>
-    IEnumerator HostOnOpenGround(string before)
+    /// <param name="flattest">Takes the flattest open ground in reach, not the nearest: for a step that measures across from
+    /// body to body, where the beach's usual 14 degrees are 0.25 m.</param>
+    IEnumerator HostOnOpenGround(string before, bool flattest = false)
     {
         var host = Host();
-        if (host == null || OpenGround(host.Center, out _))
+        if (host == null || (!flattest && OpenGround(host.Center, out _, out _)))
             yield break;
         Vector3? best = null;
-        float bestSq = MpOpenSearch * MpOpenSearch;
+        float least = float.PositiveInfinity;
         for (float x = -MpOpenSearch; x <= MpOpenSearch; x++)
         {
             for (float z = -MpOpenSearch; z <= MpOpenSearch; z++)
             {
                 float sq = x * x + z * z;
-                if (sq >= bestSq || !OpenGround(host.Center + new Vector3(x, 0f, z), out var feet))
+                if (
+                    sq >= MpOpenSearch * MpOpenSearch
+                    || (!flattest && sq >= least)
+                    || !OpenGround(
+                        host.Center + new Vector3(x, 0f, z),
+                        out var feet,
+                        out float rise
+                    )
+                    || (flattest && rise >= least)
+                )
                     continue;
-                bestSq = sq;
+                least = flattest ? rise : sq;
                 best = feet;
             }
             yield return null;
@@ -170,17 +181,19 @@ internal sealed partial class SelfTestRunner
             );
         Plugin.Log.LogInfo(
             F(
-                $"[mptest] before {before}: the host moved from {from:F1} to open ground at {spot:F1}, now at {host.Center:F1}"
+                $"[mptest] before {before}: the host moved from {from:F1} to {(flattest ? F($"the flattest open ground ({least:0.00} m of rise)") : "open ground")} at {spot:F1}, now at {host.Center:F1}"
             )
         );
     }
 
     /// <summary>Level ground (no more than <see cref="MpFlatSlope"/>, within 1.5 m of the height at
     /// <paramref name="centre"/>) with room for a body at <paramref name="centre"/> and all round it
-    /// <see cref="MpOpenRadius"/> m out; <paramref name="feet"/> is the ground there.</summary>
-    static bool OpenGround(Vector3 centre, out Vector3 feet)
+    /// <see cref="MpOpenRadius"/> m out; <paramref name="feet"/> is the ground there, <paramref name="rise"/> the most (m)
+    /// the ground round it differs in height.</summary>
+    static bool OpenGround(Vector3 centre, out Vector3 feet, out float rise)
     {
         feet = default;
+        rise = 0f;
         if (!Terrain(centre + Vector3.up * 1.5f, Vector3.down, 4f, out var ground))
             return false;
         feet = ground.point;
@@ -201,6 +214,7 @@ internal sealed partial class SelfTestRunner
                     || !Standable(round)
                 )
                     return false;
+                rise = Mathf.Max(rise, Mathf.Abs(round.point.y - feet.y));
             }
         }
         return true;
