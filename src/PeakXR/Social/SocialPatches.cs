@@ -96,7 +96,8 @@ internal static class SocialPatches
     /// game's own <c>IsInteractible</c> (CharacterInteractible.cs:126), as the ray's pick does (Interaction.cs:233),
     /// so an item with <c>overrideFeedAngle</c> (CharacterInteractible.cs:167-172) keeps its vanilla feed window. The
     /// head-aim parts of that check for thorns, ticks and packs follow the hand (<see cref="HandPick"/>,
-    /// <see cref="PackPick"/>).
+    /// <see cref="PackPick"/>). The friend being fed is that target only while the use runs
+    /// (<see cref="SocialHands.FeedReady"/>), not while the ring only shows.
     /// </summary>
     [HarmonyPatch]
     internal static class Raycasts
@@ -280,10 +281,11 @@ internal static class SocialPatches
     }
 
     /// <summary>CharacterInteractible.IsSecondaryInteractible (CharacterInteractible.cs:156): vanilla requires both
-    /// players' look directions to face each other (:164). When a VR hand holds the item at this friend's mouth, the
-    /// hand's front rule (<see cref="Core.FeedZone.FromFront"/>, in <see cref="SocialHands"/>) replaces it: the food on their
-    /// face side, or the player before them with the hand at their mouth, not the two looks (#119). Items with their own feed
-    /// angle (overrideFeedAngle) keep vanilla's rule.</summary>
+    /// players' look directions to face each other (:164). When a VR hand holds the item out to this friend, where the
+    /// player stands (<see cref="Core.FeedZone.FeederBehind"/>, in <see cref="SocialHands"/>) decides instead, not the two
+    /// looks (#119), and an item with its own feed angle (overrideFeedAngle) keeps vanilla's rule. While the holding hand's
+    /// own pick is asked for (<see cref="SocialHands.Picking"/>), every item passes: the pick only says who the hand points
+    /// at, and the angles are judged after it.</summary>
     [HarmonyPatch]
     internal static class FeedAngle
     {
@@ -302,13 +304,17 @@ internal static class SocialPatches
         {
             if (__result || !VRSession.Active || interactor != Character.localCharacter)
                 return;
-            if (SocialHands.Instance.FeedTarget != __instance || __instance.character == interactor)
+            var hands = SocialHands.Instance;
+            if (
+                (!hands.Picking && hands.FeedTarget != __instance)
+                || __instance.character == interactor
+            )
                 return;
             var item = interactor.data.currentItem;
             if (
                 item != null
                 && item.canUseOnFriend
-                && !item.overrideFeedAngle
+                && (hands.Picking || !item.overrideFeedAngle)
                 && __instance.character != null
                 && !__instance.character.data.dead
             )

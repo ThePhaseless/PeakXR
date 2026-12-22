@@ -198,6 +198,10 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.feed-bag-aside", 180f, FeedBagAside);
         yield return DummyStep("dummy.feed-side", 120f, FeedFromSide);
         yield return DummyStep("dummy.feed-refuse", 150f, FeedRefuse);
+        yield return DummyStep("dummy.feed-aim", 180f, FeedAim);
+        yield return DummyStep("dummy.feed-aim-miss", 180f, () => FeedAimMiss(worn: false));
+        yield return DummyStep("dummy.feed-idle", 240f, FeedIdle);
+        yield return DummyStep("dummy.heal", 240f, HealFriend);
         yield return DummyStep("dummy.reach-deny", 40f, ReachDeny);
         yield return DummyStep("dummy.reach-look", 75f, MpReachLook);
         yield return DummyStep("dummy.reach", 50f, MpReach);
@@ -212,6 +216,7 @@ internal sealed partial class SelfTestRunner
         // Off the lip of the look-down's step before carry: left there A carried from the foot of the face (combined run).
         yield return WarpHome();
         yield return DummyStep("dummy.carry", 90f, MpCarry);
+        yield return DummyStep("dummy.feed-lying", 180f, FeedLying);
         yield return HostWake();
         yield return DummyStep("dummy.feed-dagger-dwell", 120f, FeedDaggerDwell);
         yield return HostWake();
@@ -245,6 +250,11 @@ internal sealed partial class SelfTestRunner
             "dummy.feed-refuse.worn-pack",
             150f,
             () => WithFriendPack(FeedRefuse)
+        );
+        yield return DummyStep(
+            "dummy.feed-aim-miss.worn-pack",
+            180f,
+            () => WithFriendPack(() => FeedAimMiss(worn: true))
         );
         yield return DummyStep("dummy.carry-pack", 90f, MpCarryPack);
         yield return HostWake();
@@ -286,6 +296,18 @@ internal sealed partial class SelfTestRunner
     /// room to show a fall (as the hunger eat gives A, #312).</summary>
     const float DummyFeedHunger = 0.3f;
 
+    /// <summary>The Injury a heal has to take off.</summary>
+    const float DummyInjury = 0.3f;
+
+    /// <summary>Brings <paramref name="ch"/> up to <see cref="DummyInjury"/>, never down.</summary>
+    static void Injure(Character ch)
+    {
+        var afflictions = ch.refs.afflictions;
+        float injury = afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Injury);
+        if (injury < DummyInjury)
+            afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Injury, DummyInjury - injury);
+    }
+
     /// <summary>
     /// Runs <paramref name="body"/> while watching the dummy every frame (feed starts, falls, pal jumps, the longest
     /// carry), then judges the friend's own state as tools/mp-check.sh judges B's (<see cref="FriendJudge"/>). Judged
@@ -302,7 +324,20 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var afflictions = d.refs.afflictions;
-        bool feed = mpId is "feed" or "feed-held-ahead" or "feed-bag-aside" or "look-feed";
+        bool feed =
+            mpId
+            is "feed"
+                or "feed-held-ahead"
+                or "feed-bag-aside"
+                or "look-feed"
+                or "feed-aim"
+                or "feed-idle"
+                or "feed-lying";
+        bool heal = mpId == "heal";
+        if (heal)
+            Injure(d);
+        float injuryBefore = afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Injury);
+        float injuryLeast = injuryBefore;
         float hunger = afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Hunger);
         if (feed && hunger < DummyFeedHunger)
             afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Hunger, DummyFeedHunger - hunger);
@@ -337,6 +372,11 @@ internal sealed partial class SelfTestRunner
                     int n = FeedsFor(view);
                     feedStarted |= n > feeds;
                     feeds = n;
+                    if (heal)
+                        injuryLeast = Mathf.Min(
+                            injuryLeast,
+                            afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Injury)
+                        );
                     fell |= d.data.fallSeconds > 0f;
                     // JumpRpc(true) zeroes it on the boosted body (CharacterMovement.cs:629); it only grows otherwise.
                     palJumped |= d.data.sincePalJump < pal;
@@ -370,7 +410,7 @@ internal sealed partial class SelfTestRunner
         // feed-bag-aside ends as soon as A's lastConsumedItem changes (A's FinishCastSecondary, Item.cs:1043), before
         // the friend's Consume (one frame later, Item.cs:1091) and A's unequip (CharacterItems.cs:507). A multi-use
         // food that keeps uses never consumes: the first wait then runs out.
-        if (feed && a.data.lastConsumedItem != aConsumed)
+        if ((feed || heal) && a.data.lastConsumedItem != aConsumed)
         {
             yield return WaitFor(
                 () =>
@@ -399,10 +439,12 @@ internal sealed partial class SelfTestRunner
             // Only GetFedItemRPC on the dummy makes it the fed item's holder (Character.cs:1686-1711), which both the
             // food's hunger action and DummyConsumePatch's stamp need; a multi-use food clears the holder inside the
             // RPC, so its hunger fall is its only trace here.
-            FedReached = consumed || hungerAfter < hungerBefore,
+            FedReached = consumed || hungerAfter < hungerBefore || injuryLeast < injuryBefore,
             Consumed = consumed,
             HungerBefore = hungerBefore,
             HungerAfter = hungerAfter,
+            InjuryBefore = injuryBefore,
+            InjuryAfter = injuryLeast,
             FeederHandEmpty = HeldItem() == null,
             Web = afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Web),
             SinceGrab = d.data.sinceGrabFriend,

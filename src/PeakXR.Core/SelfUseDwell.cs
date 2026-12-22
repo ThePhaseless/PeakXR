@@ -54,8 +54,8 @@ public sealed class SelfUseDwell
     /// <summary>On your chest or forearm: long enough to see it coming and leave.</summary>
     public const float BodyDwell = 0.6f;
 
-    /// <summary>At your mouth, as at a friend's: its zone is small, so a hand there means it.</summary>
-    public const float MouthDwell = HandOver.MouthDwell;
+    /// <summary>At your mouth: its zone is small, so a hand there means it.</summary>
+    public const float MouthDwell = 0.3f;
 
     /// <summary>Eye to eye: these items kill or warp you.</summary>
     public const float FaceDwell = 0.5f;

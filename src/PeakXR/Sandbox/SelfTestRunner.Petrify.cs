@@ -397,7 +397,7 @@ internal sealed partial class SelfTestRunner
                 }
                 control = F($", not at {below}");
             }
-            var over = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = squeeze };
+            var over = new HandOver { SqueezeOnly = squeeze };
             bool dwellApplies = false;
             // 2 s resting at the mouth with the trigger up, then a squeeze (vr.160, SelfTestRunner.Items.cs).
             for (int i = 0; i < 20; i++)

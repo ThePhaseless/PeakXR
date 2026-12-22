@@ -2,26 +2,66 @@ namespace PeakXR.Core.Tests;
 
 public class HandOverTests
 {
+    private const float Frame = 0.02f;
+
+    /// <summary>One frame of an item in the friend's zone unless said otherwise, held out and still while it is.</summary>
+    private static HandOverState Step(
+        HandOver h,
+        bool held = true,
+        bool trigger = false,
+        bool aimed = false,
+        bool usable = true,
+        bool claims = false,
+        bool? rests = null
+    ) => h.Update(held, trigger, usable, false, Frame, rests ?? held, claims, aimed);
+
+    /// <summary>Holds it out until the hold has applied it.</summary>
+    private static HandOver Held()
+    {
+        var h = new HandOver();
+        for (float t = 0f; t < HandOver.Dwell + 2f * Frame; t += Frame)
+            Step(h);
+        Assert.True(h.Applying);
+        return h;
+    }
+
+    // ---------------------------------------------------------------- the trigger
+
     [Fact]
-    public void StandingClose_NeverUses()
+    public void InTheZoneButNotHeldOut_NeverUses()
     {
         var h = new HandOver();
         for (int i = 0; i < 200; i++)
-            Assert.NotEqual(
-                HandOverState.Apply,
-                h.Update(inZone: true, trigger: false, usable: true)
-            );
-        Assert.Equal(HandOverState.Hint, h.Update(true, false, true));
+            Assert.Equal(HandOverState.Hint, Step(h, rests: false));
     }
 
     [Fact]
     public void TriggerPressedAtTheMouth_Uses()
     {
         var h = new HandOver();
-        h.Update(true, false, true);
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true));
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true));
+        Step(h);
+        Assert.Equal(HandOverState.Apply, Step(h, trigger: true));
+        Assert.Equal(HandOverState.Apply, Step(h, trigger: true));
         Assert.True(h.SuppressPrimary);
+    }
+
+    [Fact]
+    public void TheTriggerFeedsAtOnce_EvenWhileWalking()
+    {
+        var h = new HandOver();
+        Step(h, rests: false);
+        Assert.Equal(HandOverState.Apply, Step(h, trigger: true, rests: false));
+    }
+
+    [Fact]
+    public void TriggerPressedWithTheHandAimedAtThem_Uses()
+    {
+        // #415: 2 m away nothing starts by itself, and the trigger must have been up there first.
+        var h = new HandOver();
+        Assert.Equal(HandOverState.None, Step(h, held: false, aimed: true, trigger: true));
+        for (int i = 0; i < 100; i++)
+            Assert.Equal(HandOverState.Hint, Step(h, held: false, aimed: true));
+        Assert.Equal(HandOverState.Apply, Step(h, held: false, aimed: true, trigger: true));
     }
 
     [Fact]
@@ -40,6 +80,7 @@ public class HandOverTests
     {
         var h = new HandOver();
         Assert.Equal(HandOverState.None, h.Update(true, false, false));
+        Assert.False(h.SuppressPrimary);
         Assert.Equal(HandOverState.Refuse, h.Update(true, true, false));
         Assert.Equal(HandOverState.None, h.Update(true, true, false));
         h.Update(true, false, false);
@@ -51,183 +92,110 @@ public class HandOverTests
     {
         // A torch or a rope spool near a friend's head is no hand-over: its trigger stays its own, nothing refused.
         var h = new HandOver();
-        Assert.Equal(HandOverState.None, h.Update(true, false, false, ownUse: true));
-        Assert.False(h.SuppressPrimary);
+        for (int i = 0; i < 100; i++)
+        {
+            Assert.Equal(HandOverState.None, h.Update(true, false, false, ownUse: true, 0.1f));
+            Assert.False(h.SuppressPrimary);
+        }
         Assert.Equal(HandOverState.None, h.Update(true, true, false, ownUse: true));
         Assert.False(h.SuppressPrimary);
     }
 
     [Fact]
-    public void UnusableItemWithoutAUse_DoesNotTakeTheTriggerUntilPressed()
+    public void FromBehindThem_TheTriggerIsRefusedOncePerPress_AndNeverUsesItOnYou()
     {
+        // The item could be used on them, only not from here.
         var h = new HandOver();
-        h.Update(true, false, false);
-        Assert.False(h.SuppressPrimary);
-        Assert.Equal(HandOverState.Refuse, h.Update(true, true, false));
+        HandOverState Behind(bool trigger, bool held) =>
+            Step(h, held, trigger, aimed: true, usable: false, claims: true, rests: false);
+        foreach (bool held in new[] { true, false })
+        {
+            Assert.Equal(HandOverState.None, Behind(false, held));
+            Assert.True(h.SuppressPrimary);
+            Assert.Equal(HandOverState.Refuse, Behind(true, held));
+            Assert.Equal(HandOverRefusal.Squeeze, h.RefusedBy);
+            for (int i = 0; i < 50; i++)
+            {
+                Assert.True(h.SuppressPrimary);
+                Assert.Equal(HandOverState.None, Behind(true, held));
+            }
+        }
     }
 
     [Fact]
-    public void ApplyingHand_RidesOutAShortWobbleOutOfTheZone()
-    {
-        // MP run 15: the food wobbled out of the mouth zone for a frame and the squeeze never fed again.
-        var h = new HandOver();
-        h.Update(true, false, true, false, 0.02f);
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.02f));
-        for (int i = 0; i < 10; i++)
-            Assert.Equal(HandOverState.Apply, h.Update(false, true, true, false, 0.02f));
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.02f));
-    }
-
-    [Fact]
-    public void NoDt_GivesNoGrace()
-    {
-        // F14: the doc says dt = 0 gives no grace; it latched Apply out of the zone for good.
-        var h = new HandOver();
-        h.Update(true, false, true);
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true));
-        Assert.NotEqual(HandOverState.Apply, h.Update(false, true, true));
-    }
-
-    [Fact]
-    public void ApplyingHand_GivesUpAfterTheGrace()
+    public void FromBehindThem_HeldOut_IsRefusedOnce()
     {
         var h = new HandOver();
-        h.Update(true, false, true, false, 0.02f);
-        h.Update(true, true, true, false, 0.02f);
-        for (float t = 0f; t < h.Grace + 0.05f; t += 0.02f)
-            h.Update(false, true, true, false, 0.02f);
-        Assert.Equal(HandOverState.None, h.Update(false, true, true, false, 0.02f));
-        // Back in with the trigger still held: a new squeeze is needed.
-        Assert.Equal(HandOverState.None, h.Update(true, true, true, false, 0.02f));
+        int refused = 0;
+        for (float t = 0f; t < 3f; t += Frame)
+        {
+            var state = Step(h, usable: false, claims: true);
+            Assert.NotEqual(HandOverState.Apply, state);
+            refused += state == HandOverState.Refuse ? 1 : 0;
+        }
+        Assert.Equal(1, refused);
     }
 
     [Theory]
-    [InlineData(DenyReason.NoWall)]
-    [InlineData(DenyReason.CantUse)]
-    [InlineData(DenyReason.OutOfReach)]
-    public void AtAFriendsMouth_AnItemRefusalSaysCantFeed(DenyReason own)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARefusalFromBehind_NeverCountsAsTheHoldOnceTheyCanTakeIt(bool rests)
     {
-        // MP run 22: a piton squeezed at the host's mouth said NoWall, its own placement refusal.
-        Assert.Equal(DenyReason.CantUse, HandOver.ContextReason(own, atFriendMouth: true));
-    }
-
-    [Fact]
-    public void AwayFromAMouth_TheItemsOwnReasonStands()
-    {
-        Assert.Equal(
-            DenyReason.NoWall,
-            HandOver.ContextReason(DenyReason.NoWall, atFriendMouth: false)
-        );
-    }
-
-    [Fact]
-    public void BesideAFriendsMouth_ASqueezeSaysCloser_AtTheirMouth()
-    {
-        // MP run 26 said NotHere (your own mouth) there; a silent squeeze would break the no-silent-failures rule.
-        var r = HandOver.Context(DenyReason.NotHere, false, true, out bool atFriend);
-        Assert.Equal(DenyReason.OutOfReach, r);
-        Assert.True(atFriend);
-    }
-
-    [Fact]
-    public void NearAFriend_OtherRefusalsStand()
-    {
-        var r = HandOver.Context(DenyReason.NoStamina, false, true, out bool atFriend);
-        Assert.Equal(DenyReason.NoStamina, r);
-        Assert.False(atFriend);
-    }
-
-    [Fact]
-    public void AwayFromFriends_NotHereStands()
-    {
-        var r = HandOver.Context(DenyReason.NotHere, false, false, out bool atFriend);
-        Assert.Equal(DenyReason.NotHere, r);
-        Assert.False(atFriend);
-    }
-
-    [Fact]
-    public void AtTheMouthWithAnUnfeedableItem_CantUseWins()
-    {
-        var r = HandOver.Context(DenyReason.NotHere, true, true, out bool atFriend);
-        Assert.Equal(DenyReason.CantUse, r);
-        Assert.False(atFriend);
-    }
-
-    [Theory]
-    [InlineData(DenyReason.PocketFull, true, true)]
-    [InlineData(DenyReason.PackFull, true, false)]
-    [InlineData(DenyReason.NotHere, false, true)]
-    public void OnAPocketPanelRow_ThePanelsRefusalStands(
-        DenyReason own,
-        bool atMouth,
-        bool nearMouth
-    )
-    {
-        // A put on a pack's pocket at a friend's mouth is the panel's refusal, never "can't feed this".
-        var r = HandOver.Context(own, atMouth, nearMouth, out bool atFriend, onPanelRow: true);
-        Assert.Equal(own, r);
-        Assert.False(atFriend);
-    }
-
-    [Fact]
-    public void ContextNeverInventsARefusal()
-    {
-        Assert.Equal(DenyReason.None, HandOver.ContextReason(DenyReason.None, atFriendMouth: true));
+        // Refused from behind, then round to their front: a walk never feeds, and standing there takes a whole dwell.
+        var h = new HandOver();
+        for (float t = 0f; t < 1f; t += Frame)
+            Step(h, usable: false, claims: true);
+        for (float t = Frame; t < HandOver.Dwell - Frame; t += Frame)
+            Assert.Equal(HandOverState.Hint, Step(h, claims: true, rests: rests));
+        for (float t = 0f; t < 1f; t += Frame)
+            Step(h, claims: true, rests: rests);
+        Assert.Equal(rests, h.Applying);
     }
 
     [Fact]
     public void LeavingTheZone_Disarms()
     {
         var h = new HandOver();
-        h.Update(true, false, true);
-        Assert.Equal(HandOverState.None, h.Update(false, false, true));
+        Step(h);
+        Assert.Equal(HandOverState.None, Step(h, held: false));
         Assert.False(h.SuppressPrimary);
-        Assert.Equal(HandOverState.None, h.Update(true, true, true));
+        Assert.Equal(HandOverState.None, Step(h, trigger: true));
     }
 
-    // Food at a friend's mouth feeds like food at your own mouth: held there, no trigger needed.
-    static HandOver Mouth() => new() { Dwell = HandOver.MouthDwell };
+    [Fact]
+    public void ThePress_WaitsForTheGameToPickTheFriend()
+    {
+        // CharacterItems.DoUsing runs before Interaction.LateUpdate: a press on the first frame feeds the last pick.
+        object friend = new(),
+            other = new();
+        Assert.True(HandOver.Presses(friend, friend));
+        Assert.False(HandOver.Presses(other, friend));
+        Assert.False(HandOver.Presses(null, friend));
+        Assert.False(HandOver.Presses(null, null));
+    }
+
+    // ---------------------------------------------------------------- the hold
 
     [Fact]
-    public void FoodHeldAtTheMouth_FeedsAfterTheDwell()
+    public void HeldOut_FeedsAfterTheDwell()
     {
-        var h = Mouth();
-        for (float t = 0f; t < 0.25f; t += 0.05f)
-            Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.05f));
-        Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.1f));
+        var h = new HandOver();
+        for (float t = Frame; t < HandOver.Dwell - Frame; t += Frame)
+            Assert.Equal(HandOverState.Hint, Step(h));
         Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.05f));
         Assert.True(h.SuppressPrimary);
     }
 
     [Fact]
-    public void FoodCarriedPastTheMouthWhileWalking_NeverFeeds()
+    public void TheDwellCountsFromWhenItRests_AndAFeedUnderWayOutlastsAGlanceAside()
     {
-        // MP run 13 (#93): walking up to the host with food at chest height fed them after the dwell.
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(
-                HandOverState.Hint,
-                h.Update(true, false, true, false, 0.05f, still: false)
-            );
-    }
-
-    [Fact]
-    public void TheDwellCountsFromWhenTheFeederStops()
-    {
-        var h = Mouth();
-        h.Update(true, false, true, false, 0.25f, still: false);
-        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.25f));
-        Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.1f));
-        // Once it feeds, a step does not cut the feed short.
-        Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.05f, still: false));
-    }
-
-    [Fact]
-    public void TheTriggerFeedsAtOnce_EvenWhileWalking()
-    {
-        var h = Mouth();
-        h.Update(true, false, true, false, 0.05f, still: false);
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.05f, still: false));
+        var h = new HandOver();
+        h.Update(true, false, true, false, 0.4f);
+        h.Update(true, false, true, false, 5f, rests: false);
+        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.4f));
+        Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.2f));
+        for (int i = 0; i < 200; i++)
+            Assert.Equal(HandOverState.Apply, Step(h, rests: false));
     }
 
     [Theory]
@@ -241,1056 +209,647 @@ public class HandOverTests
     }
 
     [Fact]
-    public void DwellFeed_IgnoresATriggerHeldOnArrival()
-    {
-        var h = Mouth();
-        h.Update(true, true, true, false, 0.2f);
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.2f));
-    }
-
-    [Fact]
-    public void DwellFeed_RidesOutAWobble_WithoutATrigger()
-    {
-        var h = Mouth();
-        h.Update(true, false, true, false, 0.4f);
-        Assert.Equal(HandOverState.Apply, h.Update(false, false, true, false, 0.1f));
-        Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.02f));
-        for (float t = 0f; t < h.Grace + 0.05f; t += 0.05f)
-            h.Update(false, false, true, false, 0.05f);
-        Assert.Equal(HandOverState.None, h.Update(false, false, true, false, 0.05f));
-        // Back in: the dwell starts over.
-        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.05f));
-    }
-
-    [Fact]
-    public void DwellWithAnUnfeedableItem_RefusesOncePerVisit()
-    {
-        var h = Mouth();
-        Assert.Equal(HandOverState.None, h.Update(true, false, false, false, 0.2f));
-        Assert.Equal(HandOverState.Refuse, h.Update(true, false, false, false, 0.2f));
-        Assert.Equal(HandOverState.Refused, h.Update(true, false, false, false, 0.2f));
-        h.Update(false, false, false, false, 0.2f);
-        h.Update(true, false, false, false, 0.2f);
-        Assert.Equal(HandOverState.Refuse, h.Update(true, false, false, false, 0.2f));
-    }
-
-    [Fact]
-    public void DwellNeverTakesAnItemWithItsOwnUse()
-    {
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.None, h.Update(true, false, false, true, 0.1f));
-    }
-
-    [Fact]
-    public void AnItemThatKillsTheFriend_RingsOnTheDwell_AppliesOnlyOnASqueeze()
-    {
-        // The ritual dagger: 2 s resting at the mouth, far past the dwell, must not sacrifice them.
-        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.1f));
-        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.1f));
-    }
-
-    [Fact]
-    public void DwellReached_AfterTheDwell_AnItemThatKillsTheFriend_StillOnlyRings()
-    {
-        // #224: the MP self-test reads this to know the dagger sat through the dwell, since Hint alone does not show it.
-        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
-        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.2f));
-        Assert.False(h.DwellReached);
-        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.2f));
-        Assert.True(h.DwellReached);
-    }
-
-    [Fact]
-    public void DwellReached_NeedsStillAndThePlace()
-    {
-        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
-        for (int i = 0; i < 10; i++)
-            h.Update(true, false, true, false, 0.2f, still: false);
-        Assert.False(h.DwellReached);
-        for (int i = 0; i < 10; i++)
-            h.Update(
-                true,
-                false,
-                true,
-                false,
-                0.2f,
-                still: true,
-                placeGap: HandOver.PlaceRadius + 0.05f
-            );
-        Assert.False(h.DwellReached);
-    }
-
-    [Fact]
-    public void DwellReached_EndsWithTheVisit()
-    {
-        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
-        h.Update(true, false, true, false, 0.2f);
-        h.Update(true, false, true, false, 0.2f);
-        Assert.True(h.DwellReached);
-        h.EndZone();
-        Assert.False(h.DwellReached);
-    }
-
-    [Fact]
-    public void AnItemThatKillsTheFriend_IsStillRefusedOnTheDwell_WhenTheyCannotTakeIt()
-    {
-        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
-        Assert.Equal(HandOverState.None, h.Update(true, false, false, false, 0.2f));
-        Assert.Equal(HandOverState.Refuse, h.Update(true, false, false, false, 0.2f));
-        Assert.Equal(HandOverState.Refused, h.Update(true, false, false, false, 0.2f));
-    }
-
-    [Fact]
-    public void AHealingItemHeldOnTheChest_AppliesAfterTheDwell_NoTrigger()
-    {
-        // Issue #45: a bandage on a friend's chest works as pressing it to your own body does.
-        var h = new HandOver { Dwell = HandOver.DwellAt(chest: true) };
-        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.4f));
-        Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.4f));
-    }
-
-    [Fact]
-    public void BothZonesDwell_TheChestAsLongAsAPressToYourOwnBody()
-    {
-        Assert.Equal(HandOver.MouthDwell, HandOver.DwellAt(chest: false));
-        Assert.Equal(SelfUseDwell.BodyDwell, HandOver.DwellAt(chest: true));
-        Assert.True(HandOver.DwellAt(chest: true) > 0f);
-    }
-
-    [Fact]
-    public void TheDwellCountsOnlyWithTheItemsControllerHeldPlaceAtTheSpot()
-    {
-        // #119: the body weld held a bag on the host's head with the controller 0.63 m off, and food went in 1.15 s.
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(
-                HandOverState.Hint,
-                h.Update(true, false, true, false, 0.1f, true, placeGap: 0.63f)
-            );
-        Assert.Equal(
-            HandOverState.Hint,
-            h.Update(true, false, true, false, 0.1f, true, placeGap: HandOver.PlaceRadius)
-        );
-        Assert.Equal(
-            HandOverState.Hint,
-            h.Update(true, false, true, false, 0.1f, true, placeGap: 0.2f)
-        );
-        Assert.Equal(
-            HandOverState.Apply,
-            h.Update(true, false, true, false, 0.1f, true, placeGap: 0.2f)
-        );
-    }
-
-    [Fact]
-    public void TheControllerLeavingThePlaceStartsTheDwellOver()
-    {
-        var h = Mouth();
-        h.Update(true, false, true, false, 0.2f, true, placeGap: 0.1f);
-        h.Update(true, false, true, false, 0.01f, true, placeGap: 0.5f);
-        Assert.Equal(
-            HandOverState.Hint,
-            h.Update(true, false, true, false, 0.2f, true, placeGap: 0.1f)
-        );
-    }
-
-    [Fact]
-    public void TheTriggerStillFeedsAtOnceWithThePlaceFarOff()
-    {
-        var h = Mouth();
-        h.Update(true, false, true, false, 0.01f, true, placeGap: 0.63f);
-        Assert.Equal(
-            HandOverState.Apply,
-            h.Update(true, true, true, false, 0.01f, true, placeGap: 0.63f)
-        );
-    }
-
-    [Fact]
-    public void AnItemTheyCannotTakeIsNotRefusedWithThePlaceFarOff()
-    {
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.NotEqual(
-                HandOverState.Refuse,
-                h.Update(true, false, false, false, 0.1f, true, placeGap: 0.63f)
-            );
-    }
-
-    /// <summary>One frame of #112's modded B hold, as SocialHands.UpdateFeed calls it: the feeder at 0.02 m/s, the
-    /// friend still, the hand stopped.</summary>
-    private static HandOverState RestOnBelt(HandOver h, bool usable, float gap, float placeGap)
-    {
-        bool inZone = gap <= HandOver.PlaceRadius;
-        bool putAway = HandOver.YieldsToOwnSlot(
-            usable,
-            trigger: false,
-            slotTakes: true,
-            inZone,
-            packTakes: false
-        );
-        return h.Update(
-            inZone && !putAway,
-            false,
-            usable,
-            false,
-            0.024f,
-            !putAway && HandOver.Still(0.02f, 0f),
-            placeGap,
-            gap,
-            true
-        );
-    }
-
-    /// <summary>One frame of food the friend can take, the hand in your own slot's reach, as SocialHands.UpdateFeed calls
-    /// it: still, the place at the spot, the look on them.</summary>
-    private static HandOverState FoodOnBelt(HandOver h, bool inZone, bool trigger, float dt)
-    {
-        bool putAway = HandOver.YieldsToOwnSlot(
-            true,
-            trigger,
-            slotTakes: true,
-            inZone,
-            packTakes: false
-        );
-        if (putAway)
-            h.EndZone();
-        return h.Update(
-            inZone && !putAway,
-            trigger,
-            true,
-            true,
-            dt,
-            !putAway && HandOver.Still(0.02f, 0f),
-            0.05f,
-            0.1f,
-            true
-        );
-    }
-
-    [Fact]
-    public void YieldsToOwnSlot_AFriendsZoneWins_ElsewhereTheSlotStillDoes()
-    {
-        // Rig 2 at 1.10: food at a friend's mouth from their side, inside the front slot's reach, 3 s still with the look
-        // on them, and no feed and no word. In their zone the hand-over wins.
-        Assert.False(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: true, false));
-        // #147: carried to your own belt with no friend's zone there, the slot still wins, so nothing starts.
-        Assert.True(HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: false, false));
-        Assert.False(HandOver.YieldsToOwnSlot(true, true, true, inFriendZone: false, false));
-        Assert.False(HandOver.YieldsToOwnSlot(false, false, true, inFriendZone: false, false));
-        Assert.False(HandOver.YieldsToOwnSlot(true, false, false, inFriendZone: false, false));
-    }
-
-    [Fact]
-    public void YieldsToOwnSlot_APackSliceThatTakesIt_WinsEvenInAFriendsZone()
-    {
-        // Stashing into a pack at a friend's side brings food past their face (c935030b: reaching for their pack fed
-        // them): the wheel slice under the laser still wins there, as the trigger still wins over it.
-        Assert.True(
-            HandOver.YieldsToOwnSlot(true, false, true, inFriendZone: true, packTakes: true)
-        );
-        Assert.False(
-            HandOver.YieldsToOwnSlot(true, true, true, inFriendZone: true, packTakes: true)
-        );
-    }
-
-    [Fact]
-    public void FoodAtAFriendsMouthInYourSlotsReach_FeedsAtRestAndOnTheSqueeze()
-    {
-        var rest = Mouth();
-        HandOverState last = HandOverState.None;
-        for (float t = 0f; t < 0.5f && last != HandOverState.Apply; t += 0.02f)
-            last = FoodOnBelt(rest, true, false, 0.02f);
-        Assert.Equal(HandOverState.Apply, last);
-        // The squeeze: the trigger seen up in their zone, then down.
-        var squeeze = Mouth();
-        Assert.Equal(HandOverState.Hint, FoodOnBelt(squeeze, true, false, 0.02f));
-        Assert.Equal(HandOverState.Apply, FoodOnBelt(squeeze, true, true, 0.02f));
-    }
-
-    [Fact]
-    public void FoodRestingOnYourBeltOutsideAFriendsZone_EndsTheFeedAtOnce()
-    {
-        // #147: a feed under way does not ride its grace onto your own slot, so the release there is not refused as
-        // mid-use, and a rest there starts nothing.
-        var h = Mouth();
-        HandOverState last = HandOverState.None;
-        for (float t = 0f; t < 0.5f && last != HandOverState.Apply; t += 0.02f)
-            last = FoodOnBelt(h, true, false, 0.02f);
-        Assert.Equal(HandOverState.Apply, last);
-        for (float t = 0f; t < 2f; t += 0.02f)
-            Assert.NotEqual(HandOverState.Apply, FoodOnBelt(h, false, false, 0.02f));
-    }
-
-    [Fact]
-    public void ACompassAtTheMouthWithTheHandOnYourOwnBeltIsStillRefused()
-    {
-        // #112, modded B: Compass 0.16 m from the mouth, its place 0.00 m off, the controller 0.07 m from a belt slot, and
-        // nothing said for the whole hold.
-        var h = Mouth();
-        HandOverState last = HandOverState.None;
-        int cues = 0;
-        for (float t = 0f; t < 1f; t += 0.024f)
-        {
-            last = RestOnBelt(h, false, 0.16f, 0.00f);
-            cues += last == HandOverState.Refuse ? 1 : 0;
-        }
-        Assert.Equal(1, cues);
-        Assert.Equal(HandOverState.Refused, last);
-    }
-
-    [Fact]
-    public void ACompassBesideTheMouthWithTheHandOnYourOwnBeltStaysRefused()
-    {
-        var h = Mouth();
-        HandOverState last = HandOverState.None;
-        int cues = 0;
-        for (float t = 0f; t < 1f; t += 0.024f)
-        {
-            last = RestOnBelt(h, false, 0.30f, 0.30f);
-            cues += last == HandOverState.Refuse ? 1 : 0;
-        }
-        Assert.Equal(1, cues);
-        Assert.Equal(HandOverState.Refused, last);
-    }
-
-    [Fact]
-    public void AVisitsLineSaysWhichConditionWasClosed()
-    {
-        var v = new HandOverVisit();
-        v.Note(HandOverState.None, true, false, true, true, 0.02f, 0f, 0.5f, 0.16f, true, 2f);
-        v.Note(
-            HandOverState.Refuse,
-            true,
-            false,
-            false,
-            false,
-            0.6f,
-            0f,
-            0.1f,
-            0.3f,
-            false,
-            1f,
-            HandOverRefusal.Dwell
-        );
-        Assert.True(v.Open);
-        string line = v.End();
-        Assert.Contains("3.00 s, 3.00 s in the zone, nearest 0.16 m, its place 0.10 m", line);
-        Assert.Contains("hand moving 1.00 s, feeder 1.00 s, friend 0.00 s, place off 2.00 s", line);
-        Assert.Contains("not looking 1.00 s, own slot 2.00 s", line);
-        Assert.Contains("refused 1 time(s) (near 0, dwell 1, squeeze 0)", line);
-        Assert.False(v.Open);
-        v.Note(HandOverState.None, false, false, true, false, 0f, 0f, 0.3f, 0.3f, true, 1f);
-        Assert.Contains("1.00 s, 0.00 s in the zone, nearest 0.30 m", v.End());
-    }
-
-    [Fact]
     public void BothMoversHaveToBeStill()
     {
         Assert.True(HandOver.Still(0.1f, 0.1f));
+        // #93: walking up to the host with food at chest height fed them.
         Assert.False(HandOver.Still(0.6f, 0.1f));
         // A friend walking into food held out is no hand-over.
         Assert.False(HandOver.Still(0.1f, 0.6f));
     }
 
     [Fact]
-    public void ABandageOnTheChestOfAFriendWalkedIntoDoesNotCount()
+    public void TheHold_IgnoresATriggerHeldOnArrival()
     {
-        // docs/controls.md: "Passing close never starts one."
-        var h = new HandOver { Dwell = HandOver.DwellAt(chest: true) };
-        for (int i = 0; i < 20; i++)
-            Assert.NotEqual(
-                HandOverState.Apply,
-                h.Update(true, false, true, false, 0.1f, still: false, placeGap: 0.1f)
-            );
-    }
-
-    static HandOverState Near(
-        HandOver h,
-        bool usable = true,
-        float dt = 0.1f,
-        bool trigger = false,
-        bool ownUse = false,
-        bool still = true,
-        float placeGap = 0.4f,
-        float nearGap = 0.35f,
-        bool looking = true
-    ) => h.Update(false, trigger, usable, ownUse, dt, still, placeGap, nearGap, looking);
-
-    [Fact]
-    public void JustShortOfTheMouth_FoodGetsTheRingAfterTheDwell()
-    {
-        // #112: with the trigger up, 0.22-0.45 m off the mouth said nothing at all.
-        var h = Mouth();
-        Assert.Equal(HandOverState.None, Near(h));
-        Assert.Equal(HandOverState.None, Near(h));
-        Assert.Equal(HandOverState.Hint, Near(h, dt: 0.2f));
-        Assert.Equal(HandOverState.Hint, Near(h));
-        Assert.False(h.SuppressPrimary);
+        var h = new HandOver();
+        h.Update(true, true, true, false, 0.3f);
+        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.3f));
     }
 
     [Fact]
-    public void JustShortOfTheMouth_AnItemTheyCannotTakeIsRefusedOncePerVisit()
+    public void HoldingOutAnItemTheyCannotTake_RefusesOncePerVisit()
     {
-        var h = Mouth();
-        Assert.Equal(HandOverState.None, Near(h, usable: false));
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.Refused, Near(h, usable: false));
-        // Out of the band and back: a new try.
-        h.Update(false, false, false, false, 0.1f);
-        Near(h, usable: false, dt: 0.1f);
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_NothingWhileMoving()
-    {
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.None, Near(h, usable: false, still: false));
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_NothingWithTheHandElsewhere()
-    {
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.None, Near(h, usable: false, placeGap: 0.63f));
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_AMoveStartsTheDwellOver()
-    {
-        var h = Mouth();
-        Assert.Equal(HandOverState.None, Near(h, dt: 0.2f));
-        Assert.Equal(HandOverState.None, Near(h, dt: 0.01f, still: false));
-        Assert.Equal(HandOverState.None, Near(h, dt: 0.2f));
-        Assert.Equal(HandOverState.Hint, Near(h, dt: 0.2f));
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_AWobblePastTheBandIsTheSameVisit()
-    {
-        var h = Mouth();
-        Near(h, usable: false, dt: 0.1f);
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-        Assert.Equal(HandOverState.None, Near(h, usable: false, nearGap: 0.5f));
-        Assert.Equal(HandOverState.Refused, Near(h, usable: false, dt: 0.4f));
-        Assert.Equal(HandOverState.Refused, Near(h, usable: false, dt: 0.4f));
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_ClearlyPastTheBandIsANewVisit()
-    {
-        var h = Mouth();
-        Near(h, usable: false, dt: 0.1f);
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-        Assert.Equal(HandOverState.None, Near(h, usable: false, nearGap: 0.51f));
-        Near(h, usable: false, dt: 0.1f);
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_ARefusalWaitsForTheLook()
-    {
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.None, Near(h, usable: false, looking: false));
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false));
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_TheRingNeedsNoLook()
-    {
-        var h = Mouth();
-        Near(h, dt: 0.1f, looking: false);
-        Assert.Equal(HandOverState.Hint, Near(h, dt: 0.3f, looking: false));
-    }
-
-    [Fact]
-    public void AtTheMouth_ARefusalNeedsNoLook()
-    {
-        var h = Mouth();
-        h.Update(true, false, false, false, 0.1f, true, 0.1f, looking: false);
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, false, false, false, 0.3f, true, 0.1f, looking: false)
-        );
-    }
-
-    [Fact]
-    public void JustShortOfTheMouth_TheTriggerStaysTheItemsOwn()
-    {
-        // HeldGestures.MouthHint and UseDenial speak for a press here (HandOver.Context).
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
+        var h = new HandOver();
+        for (int visit = 0; visit < 2; visit++)
         {
-            Assert.Equal(HandOverState.None, Near(h, trigger: true));
-            Assert.False(h.SuppressPrimary);
+            Assert.Equal(HandOverState.None, h.Update(true, false, false, false, 0.3f));
+            Assert.Equal(HandOverState.Refuse, h.Update(true, false, false, false, 0.3f));
+            Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
+            Assert.Equal(HandOverState.Refused, h.Update(true, false, false, false, 0.3f));
+            Assert.Equal(HandOverRefusal.None, h.RefusedBy);
+            h.Update(false, false, false, false, 0.3f);
         }
     }
 
     [Fact]
-    public void JustShortOfTheMouth_AnItemWithItsOwnUseIsNoHandOver()
+    public void AnItemTheyCannotTakeAtRestBesideThem_IsNotRefused()
     {
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.None, Near(h, usable: false, ownUse: true));
+        var h = new HandOver();
+        for (int i = 0; i < 200; i++)
+            Assert.Equal(HandOverState.None, Step(h, usable: false, rests: false));
     }
 
     [Fact]
-    public void ARefusalAtTheMouthIsNotRepeatedBesideIt()
+    public void ASqueezeOnARefusedItem_RefusesAgain_EachPress()
     {
-        var h = Mouth();
-        h.Update(true, false, false, false, 0.1f);
+        var h = new HandOver();
+        Assert.Equal(HandOverState.Refuse, h.Update(true, false, false, false, 0.6f));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(HandOverState.Refused, h.Update(true, false, false, false, 0.1f));
+            Assert.Equal(HandOverState.Refuse, h.Update(true, true, false, false, 0.1f));
+            Assert.Equal(HandOverRefusal.Squeeze, h.RefusedBy);
+        }
+    }
+
+    [Fact]
+    public void ADwellRefusalWithTheTriggerHeldOnArrival_IsStillTheDwells()
+    {
+        var h = new HandOver();
+        h.Update(true, true, false, false, 0.3f);
+        Assert.Equal(HandOverState.Refuse, h.Update(true, true, false, false, 0.3f));
+        Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
+    }
+
+    [Fact]
+    public void AnItemThatWaitsForTheTrigger_RingsThroughTheDwell_AppliesOnlyOnASqueeze()
+    {
+        // The ritual dagger: held out far past the dwell, it must not sacrifice them (#224: the self-test reads DwellReached).
+        var h = new HandOver { SqueezeOnly = true };
+        Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.4f));
+        Assert.False(h.DwellReached);
+        for (int i = 0; i < 20; i++)
+            Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.2f));
+        Assert.True(h.DwellReached);
+        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.1f));
+        h.EndZone();
+        Assert.False(h.DwellReached);
+    }
+
+    [Fact]
+    public void DwellReached_NeedsRest()
+    {
+        var h = new HandOver { SqueezeOnly = true };
+        for (int i = 0; i < 100; i++)
+            Step(h, rests: false);
+        Assert.False(h.DwellReached);
+    }
+
+    [Fact]
+    public void AnItemThatWaitsForTheTrigger_IsStillRefusedOnTheDwell_WhenTheyCannotTakeIt()
+    {
+        var h = new HandOver { SqueezeOnly = true };
+        Assert.Equal(HandOverState.None, h.Update(true, false, false, false, 0.3f));
         Assert.Equal(HandOverState.Refuse, h.Update(true, false, false, false, 0.3f));
-        for (int i = 0; i < 20; i++)
-            Assert.NotEqual(HandOverState.Refuse, Near(h, usable: false));
-        Assert.Equal(HandOverState.Refused, Near(h, usable: false));
+    }
+
+    // ---------------------------------------------------------------- how a cast lives and ends
+
+    [Fact]
+    public void ApplyingHand_RidesOutAShortWobbleOutOfTheZone()
+    {
+        // MP run 15: the food wobbled out of the mouth zone for a frame and the squeeze never fed again.
+        var h = new HandOver();
+        Step(h);
+        Step(h, trigger: true);
+        for (int i = 0; i < 10; i++)
+            Assert.Equal(HandOverState.Apply, Step(h, held: false, trigger: true));
+        Assert.Equal(HandOverState.Apply, Step(h, trigger: true));
     }
 
     [Fact]
-    public void ARefusedItemKeptAgainstThemStaysRefused_NeverSilent()
+    public void NoDt_GivesNoGrace()
     {
-        // #112, modded B: the near band's CantUse fired, then the host's body kept the Compass 0.22 m off with its
-        // controller's place elsewhere, and nothing more came for 8 s.
-        var h = Mouth();
-        Near(h, usable: false, dt: 0.1f);
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(
-                HandOverState.Refused,
-                h.Update(true, false, false, false, 0.1f, true, placeGap: 0.63f, nearGap: 0.22f)
-            );
+        // F14: the doc says dt = 0 gives no grace; it latched Apply out of the zone for good.
+        var h = new HandOver();
+        h.Update(true, false, true);
+        Assert.Equal(HandOverState.Apply, h.Update(true, true, true));
+        Assert.NotEqual(HandOverState.Apply, h.Update(false, true, true));
     }
 
     [Fact]
-    public void InTheZonesExitRingWithThePlaceOff_AnItemTheyCannotTakeIsRefused()
+    public void BegunByTheHold_ItEndsWhenTheItemLeavesThem_WhereverTheHandPoints()
     {
-        // #112, dummy run fabove5-097-1: the visit had entered the zone, then the host's head kept a Compass 0.27 m off
-        // (inside the 0.3 m stay radius) with its place 0.25 m off (outside the dwell's 0.22 m): 3 s with nothing said.
-        var h = Mouth();
-        HandOverState state = HandOverState.None;
-        for (int i = 0; i < 10 && state == HandOverState.None; i++)
-            state = h.Update(
-                true,
-                false,
-                false,
-                false,
-                0.1f,
-                true,
-                placeGap: 0.25f,
-                nearGap: 0.27f
-            );
-        Assert.Equal(HandOverState.Refuse, state);
-        Assert.Equal(HandOverRefusal.Near, h.RefusedBy);
-        Assert.Equal(
-            HandOverState.Refused,
-            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.25f, nearGap: 0.27f)
-        );
+        var h = Held();
+        float applied = 0f;
+        while (Step(h, held: false, aimed: true) == HandOverState.Apply)
+            Assert.True((applied += Frame) < h.Grace);
+        Assert.False(h.Applying);
+        for (float t = 0f; t < 3f; t += Frame)
+        {
+            Assert.Equal(HandOverState.Hint, Step(h, held: false, aimed: true));
+            Assert.Equal(0f, h.Fill(0f, 1f));
+        }
     }
 
     [Fact]
-    public void InTheZonesExitRingWithThePlaceOff_FoodKeepsItsRingAndNeverFeeds()
+    public void BegunByTheHold_PullingTheTriggerMeanwhile_LetsTheAimCarryIt()
     {
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(
-                HandOverState.Hint,
-                h.Update(true, false, true, false, 0.1f, true, placeGap: 0.25f, nearGap: 0.27f)
-            );
+        var h = Held();
+        Step(h, held: false, aimed: true);
+        for (float t = 0f; t < 3f; t += Frame)
+            Assert.Equal(HandOverState.Apply, Step(h, held: false, aimed: true, trigger: true));
     }
 
     [Fact]
-    public void InTheZonesExitRingWithThePlaceOff_FoodsNearBandDwellStartsOverAsBefore()
+    public void BegunByTheTrigger_TheAimCarriesIt_UntilBothAreLost()
     {
-        // The exit-ring rule is for an item they cannot take: food passing through the zone with its place off restarts
-        // the near band's dwell, as it did before the rule.
-        var h = Mouth();
-        Assert.Equal(HandOverState.None, Near(h, dt: 0.2f));
-        h.Update(true, false, true, false, 0.05f, true, placeGap: 0.25f, nearGap: 0.27f);
-        Assert.Equal(HandOverState.None, Near(h, dt: 0.15f));
+        var h = new HandOver();
+        Step(h, rests: false);
+        for (float t = 0f; t < 3f; t += Frame)
+            Assert.Equal(HandOverState.Apply, Step(h, held: false, aimed: true, trigger: true));
+        float applied = 0f;
+        while (Step(h, held: false, trigger: true) == HandOverState.Apply)
+            Assert.True((applied += Frame) < h.Grace);
+        // Back with the trigger still held: a new squeeze is needed.
+        Assert.Equal(HandOverState.None, Step(h, aimed: true, trigger: true, rests: false));
     }
-
-    [Fact]
-    public void InTheZonesExitRingWithThePlaceOff_TheDwellStillRefusesOnceThePlaceComesIn()
-    {
-        var h = Mouth();
-        for (int i = 0; i < 5; i++)
-            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.25f, nearGap: 0.27f);
-        Assert.Equal(
-            HandOverState.Refused,
-            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f)
-        );
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, false, false, false, 0.3f, true, placeGap: 0.1f, nearGap: 0.1f)
-        );
-        Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
-    }
-
-    [Fact]
-    public void ARefusedItemBroughtToTheMouthIsRefusedThereToo()
-    {
-        var h = Mouth();
-        Near(h, usable: false, dt: 0.1f);
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-        Assert.Equal(
-            HandOverState.Refused,
-            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f)
-        );
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, false, false, false, 0.3f, true, placeGap: 0.1f, nearGap: 0.1f)
-        );
-        Assert.Equal(
-            HandOverState.Refused,
-            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f)
-        );
-    }
-
-    [Fact]
-    public void EachRefusalNamesItsSource()
-    {
-        // #112: the near band, then the mouth dwell, then a squeeze, in one hand-over; the step must tell them apart.
-        var h = Mouth();
-        Near(h, usable: false, dt: 0.1f);
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false, dt: 0.3f));
-        Assert.Equal(HandOverRefusal.Near, h.RefusedBy);
-        h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f);
-        Assert.Equal(HandOverRefusal.None, h.RefusedBy);
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, false, false, false, 0.3f, true, placeGap: 0.1f, nearGap: 0.1f)
-        );
-        Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
-        h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f);
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, true, false, false, 0.1f, true, placeGap: 0.1f, nearGap: 0.1f)
-        );
-        Assert.Equal(HandOverRefusal.Squeeze, h.RefusedBy);
-    }
-
-    [Fact]
-    public void ADwellRefusalWithTheTriggerHeldOnArrivalIsStillTheDwells()
-    {
-        // A trigger held on arrival is no squeeze (Step says None), so the dwell refuses with it down.
-        var h = Mouth();
-        h.Update(true, true, false, false, 0.1f, true, placeGap: 0.1f);
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, true, false, false, 0.3f, true, placeGap: 0.1f)
-        );
-        Assert.Equal(HandOverRefusal.Dwell, h.RefusedBy);
-    }
-
-    [Fact]
-    public void ASqueezeOnARefusedItemAtTheMouthRefusesAgain_EachPress()
-    {
-        var h = Mouth();
-        h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f);
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, false, false, false, 0.3f, true, placeGap: 0.1f)
-        );
-        Assert.Equal(
-            HandOverState.Refused,
-            h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f)
-        );
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, true, false, false, 0.1f, true, placeGap: 0.1f)
-        );
-        h.Update(true, false, false, false, 0.1f, true, placeGap: 0.1f);
-        Assert.Equal(
-            HandOverState.Refuse,
-            h.Update(true, true, false, false, 0.1f, true, placeGap: 0.1f)
-        );
-    }
-
-    /// <summary>The mouth's hand-over as <c>SocialHands</c> sets it: food resting there needs the look.</summary>
-    static HandOver WatchedMouth() => new() { Dwell = HandOver.MouthDwell, DwellNeedsLook = true };
-
-    static HandOverState Rest(HandOver h, bool looking, bool usable = true, float dt = 0.1f) =>
-        h.Update(true, false, usable, false, dt, true, placeGap: 0.1f, nearGap: 0.1f, looking);
-
-    [Fact]
-    public void FoodRestingAtTheMouth_FeedsNobodyWhileThePlayerLooksElsewhere()
-    {
-        // #372: a drink pressed against the host, chest to chest, for 4.98 s, the look off them all the time.
-        var h = WatchedMouth();
-        for (int i = 0; i < 50; i++)
-            Assert.Equal(HandOverState.Hint, Rest(h, looking: false));
-    }
-
-    [Fact]
-    public void TheMouthDwell_CountsFromTheLook()
-    {
-        var h = WatchedMouth();
-        Rest(h, looking: false, dt: 5f);
-        Assert.Equal(HandOverState.Hint, Rest(h, looking: true, dt: 0.2f));
-        Assert.Equal(HandOverState.Hint, Rest(h, looking: false));
-        Assert.Equal(HandOverState.Hint, Rest(h, looking: true, dt: 0.2f));
-        Assert.Equal(HandOverState.Apply, Rest(h, looking: true, dt: 0.2f));
-    }
-
-    [Fact]
-    public void AFeedUnderWay_OutlastsAGlanceAside()
-    {
-        var h = WatchedMouth();
-        Assert.Equal(HandOverState.Apply, Rest(h, looking: true, dt: 0.4f));
-        for (int i = 0; i < 20; i++)
-            Assert.Equal(HandOverState.Apply, Rest(h, looking: false));
-    }
-
-    [Fact]
-    public void ASqueezeAtTheMouth_NeedsNoLook()
-    {
-        var h = WatchedMouth();
-        Rest(h, looking: false);
-        Assert.Equal(
-            HandOverState.Apply,
-            h.Update(true, true, true, false, 0.02f, true, 0.1f, 0.1f, looking: false)
-        );
-    }
-
-    [Fact]
-    public void ARefusalAtTheWatchedMouth_NeedsNoLook()
-    {
-        var h = WatchedMouth();
-        Rest(h, looking: false, usable: false);
-        Assert.Equal(HandOverState.Refuse, Rest(h, looking: false, usable: false, dt: 0.3f));
-    }
-
-    /// <summary>A friend of the same height <paramref name="away"/> m ahead along Z: the player's eye 0.34 m over the mouth's
-    /// spot, as b66's checkpoints read it (the spot is the head bone, at the chin).</summary>
-    static bool Watches(float away, System.Numerics.Vector3 look) =>
-        HandOver.Watches(
-            new System.Numerics.Vector3(0f, 0.34f, 0f),
-            look,
-            new System.Numerics.Vector3(0f, 0f, away),
-            new System.Numerics.Vector3(0f, WitnessSight.HeadOver, away)
-        );
 
     [Theory]
-    [InlineData(0.25f)]
-    [InlineData(0.42f)]
-    [InlineData(1f)]
-    public void LookingThemInTheEyesUpClose_IsWatchingThem(float away)
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void BegunByTheTrigger_LettingGoEndsItAtOnce(bool held, bool aimed)
     {
-        Assert.True(Watches(away, System.Numerics.Vector3.UnitZ));
-        // Down at the food at their mouth.
-        Assert.True(Watches(away, new System.Numerics.Vector3(0f, -0.34f, away)));
+        var h = new HandOver();
+        Step(h, aimed: true, rests: false);
+        Assert.Equal(HandOverState.Apply, Step(h, aimed: true, trigger: true, rests: false));
+        Assert.NotEqual(HandOverState.Apply, Step(h, held, aimed: aimed, rests: false));
+        Assert.False(h.Applying);
     }
 
     [Fact]
-    public void LookingPastThem_IsNot()
+    public void AFinishedHold_GivesNoSecondHelping_UntilTheItemHasLeftThem()
     {
-        // #372's round: the host 62 degrees off the look on the level, 0.66 m away.
+        var h = Held();
+        h.Finish();
+        for (float t = 0f; t < 2f; t += Frame)
+        {
+            h.Served(stillThere: true);
+            Assert.Equal(HandOverState.Hint, Step(h));
+            Assert.Equal(0f, h.Fill(0f, 1f));
+        }
+        Assert.Equal(HandOverState.Apply, Step(h, trigger: true));
+        h.Finish();
+        h.Served(stillThere: false);
+        Step(h, held: false);
+        for (float t = 0f; t < HandOver.Dwell + 2f * Frame; t += Frame)
+            Step(h);
+        Assert.True(h.Applying);
+    }
+
+    [Fact]
+    public void AFinishedHeal_WithALookUpAtTheirFaceAndBack_SpendsNoSecondUse()
+    {
+        // The bandage rests on the chest all along; only the look on the chest offers it, so a glance up ends the hand-over.
+        var h = Held();
+        h.Finish();
+        for (int i = 0; i < 10; i++)
+        {
+            h.Served(stillThere: true);
+            h.EndZone();
+        }
+        for (float t = 0f; t < 2f; t += Frame)
+        {
+            h.Served(stillThere: true);
+            Assert.Equal(HandOverState.Hint, Step(h));
+        }
+        Assert.Equal(HandOverState.Apply, Step(h, trigger: true));
+    }
+
+    [Fact]
+    public void AFinishedTriggerUse_WaitsForTheTriggerToComeUp()
+    {
+        var h = new HandOver();
+        Step(h);
+        Step(h, trigger: true);
+        h.Finish();
+        for (float t = 0f; t < 2f; t += Frame)
+            Assert.Equal(HandOverState.None, Step(h, trigger: true));
+        Step(h);
+        Assert.Equal(HandOverState.Apply, Step(h, trigger: true));
+    }
+
+    // ---------------------------------------------------------------- the ring's fill
+
+    private const float Cast = 0.84f;
+
+    [Fact]
+    public void Fill_IsOneRunOverTheHoldAndTheCast()
+    {
+        var h = new HandOver();
+        Step(h, rests: false);
+        Assert.Equal(0f, h.Fill(0f, Cast));
+        h.Update(true, false, true, false, HandOver.Dwell);
+        Assert.True(h.Applying);
+        Assert.Equal(0.5f / 1.34f, h.Fill(0f, Cast), 4);
+        Assert.Equal(1f, h.Fill(1f, Cast), 4);
+        Assert.Equal(1f, h.Fill(0f, 0f), 4);
+    }
+
+    [Fact]
+    public void Fill_OnTheTriggerAlone_IsTheCast()
+    {
+        var h = new HandOver();
+        Step(h, rests: false);
+        Step(h, trigger: true, rests: false);
+        Assert.Equal(0.3f, h.Fill(0.3f, Cast), 4);
+        // An instant item: no hold and no cast is a full ring.
+        Assert.Equal(1f, h.Fill(0f, 0f));
+    }
+
+    [Fact]
+    public void Fill_NeverFallsWhileTheUseRuns()
+    {
+        // The trigger 0.3 s into the hold.
+        var early = new HandOver();
+        float was = 0f;
+        for (float t = 0f; t < 0.3f; t += Frame)
+            Step(early);
+        Rises(early, 0f, Cast, _ => true);
+        // The trigger pressed and let go in the middle of a cast the hold began.
+        was = 0f;
+        Rises(Held(), 0f, Cast, t => t is > 0.2f and < 0.5f);
+
+        void Rises(HandOver h, float from, float to, Func<float, bool> trigger)
+        {
+            for (float t = from; t < to; t += Frame)
+            {
+                Assert.Equal(HandOverState.Apply, Step(h, trigger: trigger(t)));
+                float fill = h.Fill(t / Cast, Cast);
+                Assert.True(fill >= was, $"{was} to {fill} at {t} s");
+                was = fill;
+            }
+        }
+    }
+
+    [Fact]
+    public void Fill_OfAnItemThatWaitsForTheTrigger_IsEmptyUntilIt()
+    {
+        var h = new HandOver { SqueezeOnly = true };
+        for (float t = 0f; t < 2f; t += Frame)
+        {
+            Assert.Equal(HandOverState.Hint, Step(h));
+            Assert.Equal(0f, h.Fill(0f, Cast));
+        }
+        Assert.True(h.DwellReached);
+        Step(h, trigger: true);
+        Assert.Equal(0.25f, h.Fill(0.25f, Cast), 4);
+    }
+
+    // ---------------------------------------------------------------- held out, or at rest
+
+    /// <summary>The scripts' player: metres from the eye, right hand (#415's measured poses).</summary>
+    private static readonly Vector3 Shoulder = new(0.18f, -0.25f, -0.09f);
+    private static readonly Vector3 AppleFromHand = new(-0.15f, 0.05f, 0.14f);
+    private static readonly Vector3 AppleHalf = new(0.158f, 0.133f, 0.16f);
+    private static readonly float[] Scales = { 0.97f, 1.10f, 1.19f };
+
+    public static TheoryData<float, float, float> Rests =>
+        new()
+        {
+            { 0.18f, -0.47f, 0.30f },
+            { 0.18f, -0.38f, 0.34f },
+            { 0.15f, -0.50f, 0.35f },
+        };
+
+    private static Vector3 Mirror(Vector3 v) => new(-v.X, v.Y, v.Z);
+
+    [Theory]
+    [MemberData(nameof(Rests))]
+    public void AHandAtRest_IsNotHeldOut(float x, float y, float z)
+    {
+        // Real metres on both sides, so the world's scale does not change it.
+        var hand = new Vector3(x, y, z);
+        foreach (bool was in new[] { false, true })
+        {
+            Assert.False(HandOver.HeldOut(Shoulder, hand, was));
+            Assert.False(HandOver.HeldOut(Mirror(Shoulder), Mirror(hand), was));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Rests))]
+    public void AHandAtRest_IsNotHeldOut_WithTheHeadBowed(float x, float y, float z)
+    {
+        // Looking 25 degrees down swings the eye about the neck; the shoulder stays under it.
+        var eye = new Vector3(0f, 1.6f, 0f);
+        var neck = eye + BodySlotLayout.NeckFromHead;
+        var bowed = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 25f * MathF.PI / 180f);
+        var head = neck - UnityQuat.Rotate(bowed, BodySlotLayout.NeckFromHead);
+        var hand = eye + new Vector3(x, y, z);
+        foreach (bool left in new[] { false, true })
+        {
+            var shoulder = ReachOut.Shoulder(
+                HeadNeck.Point(head, bowed, BodySlotLayout.NeckFromHead, 1f),
+                BodySlotLayout.HeadYawDeg(bowed),
+                left
+            );
+            TestUtil.Near(eye + (left ? Mirror(Shoulder) : Shoulder), shoulder);
+            var at = left ? hand with { X = -hand.X } : hand;
+            Assert.False(HandOver.HeldOut(shoulder, at, was: true));
+        }
+    }
+
+    /// <summary>The hand (real metres from the eye) that holds an apple before a friend's drawn mouth: the two bodies
+    /// <paramref name="apart"/> m from each other, the apple's middle <paramref name="under"/> m under the mouth and its
+    /// nearest point <paramref name="gap"/> m from it.</summary>
+    private static Vector3 HandBefore(float apart, float under, float gap, float scale)
+    {
+        float below = MathF.Max(under - AppleHalf.Y, 0f);
+        float z = MathF.Sqrt(gap * gap - below * below);
+        var mouth = new Vector3(0f, 1.51f - 1.60f, apart - 0.38f);
+        var hand = (mouth - new Vector3(0f, under, z + AppleHalf.Z) - AppleFromHand) / scale;
+        Assert.True(
+            float.IsFinite(hand.X) && float.IsFinite(hand.Y) && float.IsFinite(hand.Z),
+            "no such pose: the box cannot be that near so far under the mouth"
+        );
+        return hand;
+    }
+
+    [Theory]
+    [InlineData(1.0f, 0.1f, 0.10f)]
+    [InlineData(1.2f, 0.2f, 0.10f)]
+    [InlineData(1.4f, 0.1f, 0.30f)]
+    [InlineData(1.4f, 0.3f, 0.20f)]
+    [InlineData(1.6f, 0.3f, 0.38f)]
+    public void FoodHeldToAFriendsFace_IsHeldOut(float apart, float under, float gap)
+    {
+        foreach (float scale in Scales)
+        {
+            var hand = HandBefore(apart, under, gap, scale);
+            Assert.True(HandOver.HeldOut(Shoulder, hand, false), $"scale {scale}: {hand}");
+            Assert.True(HandOver.HeldOut(Mirror(Shoulder), Mirror(hand), false));
+        }
+    }
+
+    [Theory]
+    [InlineData(1.0f, 0.2f, 0.10f, 0.97f)]
+    [InlineData(1.2f, 0.3f, 0.20f, 1.10f)]
+    [InlineData(1.2f, 0.3f, 0.20f, 1.19f)]
+    public void FoodHeldLowCloseUp_ReadsAsAtRest_TheTriggerIsForIt(
+        float apart,
+        float under,
+        float gap,
+        float scale
+    ) => Assert.False(HandOver.HeldOut(Shoulder, HandBefore(apart, under, gap, scale), false));
+
+    [Fact]
+    public void AHandHeldOut_KeepsALittleMore()
+    {
+        var hand = Shoulder - new Vector3(0f, HandOver.RaisedUnder + 0.02f, 0f);
+        Assert.False(HandOver.HeldOut(Shoulder, hand, was: false));
+        Assert.True(HandOver.HeldOut(Shoulder, hand, was: true));
+    }
+
+    // ---------------------------------------------------------------- the look, and two friends
+
+    private static readonly Vector3 Eye = new(0f, 1.60f, 0f);
+
+    private static Vector3 FaceOf(float x, float apart) => new(x, 1.637f, apart);
+
+    /// <summary>The drawn mouth of a friend standing there, turned to face the player.</summary>
+    private static Vector3 MouthOf(float x, float apart)
+    {
+        var toEye = Vector3.Normalize(new Vector3(-x, 0f, -apart));
+        return new Vector3(x, 1.51f, apart) + toEye * 0.38f;
+    }
+
+    private static float Look(Vector3 at, float x, float apart) =>
+        HandOver.OffView(Eye, at - Eye, MouthOf(x, apart), FaceOf(x, apart));
+
+    [Fact]
+    public void AFriendYouLookPast_IsOutOfTheView()
+    {
+        // #372: a drink pressed on the host, chest to chest, 62 degrees off the look on the level.
         float a = 62f * MathF.PI / 180f;
-        Assert.False(Watches(0.66f, new System.Numerics.Vector3(MathF.Sin(a), 0f, MathF.Cos(a))));
-        Assert.False(Watches(0.42f, -System.Numerics.Vector3.UnitZ));
-    }
-
-    [Theory]
-    // How far the eye is from their mouth: the nearest two bodies come in the two-client rounds, then a bent arm's.
-    [InlineData(0.44f)]
-    [InlineData(0.6f)]
-    [InlineData(0.8f)]
-    public void WatchingTheFoodAtTheMouth_IsWatchingTheirFace(float eye)
-    {
-        // A berry 0.1 m across its middle on the zone's edge, on every side of the mouth the player can see it from.
-        float far = HandOver.PlaceRadius + 0.05f;
-        float widest = MathF.Asin(far / eye) * 180f / MathF.PI;
-        Assert.InRange(widest, 0f, HandOver.NearLookDegrees);
-    }
-
-    [Fact]
-    public void ALastingRefusalNeedsNoLook_ButTheFirstDoes()
-    {
-        var h = Mouth();
-        Near(h, usable: false, dt: 0.4f, looking: false);
-        Assert.Equal(HandOverState.None, Near(h, usable: false, looking: false));
-        Assert.Equal(HandOverState.Refuse, Near(h, usable: false));
-        Assert.Equal(HandOverState.Refused, Near(h, usable: false, looking: false));
-    }
-
-    [Theory]
-    [InlineData(true, 0.2f, true)]
-    [InlineData(true, 0.22f, true)]
-    [InlineData(true, 0.23f, false)]
-    [InlineData(false, 0.2f, false)]
-    public void AFriendsBodyHoldingTheItemOffCountsWithTheControllerAtTheSpot(
-        bool kept,
-        float placeGap,
-        bool counts
-    ) =>
-        // #112: a Frisbee on the host's head, 0.24 m off against the 0.22 m zone, with the controller on the mouth.
-        Assert.Equal(counts, HandOver.HeldOffAtSpot(kept, placeGap));
-
-    [Theory]
-    [InlineData(0.22f, true)]
-    [InlineData(0.23f, false)]
-    public void TheDwellCountsOutToThePlaceRadius(float placeGap, bool applies)
-    {
-        var h = Mouth();
-        h.Update(true, false, true, false, 0.2f, true, placeGap);
-        Assert.Equal(
-            applies ? HandOverState.Apply : HandOverState.Hint,
-            h.Update(true, false, true, false, 0.2f, true, placeGap)
+        var friend = new Vector3(MathF.Sin(a), 0f, MathF.Cos(a)) * 0.66f;
+        float off = HandOver.OffView(
+            Eye,
+            Vector3.UnitZ,
+            MouthOf(friend.X, friend.Z),
+            FaceOf(friend.X, friend.Z)
         );
+        Assert.True(off > HandOver.ViewDegrees + HandOver.ViewKeep, $"{off} degrees");
     }
 
     [Theory]
-    [InlineData(0.45f, HandOverState.Hint)]
-    [InlineData(0.46f, HandOverState.None)]
-    public void JustShortOfTheMouth_CountsOutToTheNearPlaceRadius(
-        float placeGap,
-        HandOverState state
+    [InlineData(0.8f)]
+    [InlineData(1.0f)]
+    [InlineData(1.2f)]
+    public void TalkingToTheirFace_DoesNotOfferABandageToTheirChest(float apart)
+    {
+        var chest = new Vector3(0f, 1.11f, apart - FeedZone.ChestAhead);
+        float off = HandOver.OffView(Eye, FaceOf(0f, apart) - Eye, chest, chest);
+        Assert.True(off > HandOver.OfferLook + HandOver.ViewKeep, $"{off} degrees");
+    }
+
+    private const int A = 0;
+    private const int B = 1;
+
+    [Theory]
+    // B, the friend looked at, in reach of the item too.
+    [InlineData(-0.3f, 1.5f, 0.4f, 1.1f, true, B)]
+    // Not yet: the food is at A, on its way past them, and A must not get it.
+    [InlineData(-0.3f, 1.5f, 0.4f, 1.1f, false, -1)]
+    [InlineData(0f, 1.7f, 0.5f, 1.1f, false, -1)]
+    public void TheFriendLookedAt_IsNeverRobbedByTheOneBeside(
+        float bx,
+        float bApart,
+        float ax,
+        float aApart,
+        bool atB,
+        int chosen
     )
     {
-        var h = Mouth();
-        Near(h, dt: 0.2f, placeGap: placeGap);
-        Assert.Equal(state, Near(h, dt: 0.2f, placeGap: placeGap));
+        var choice = new FriendChoice();
+        var look = FaceOf(bx, bApart);
+        choice.Add(A, Look(look, ax, aApart), near: true);
+        choice.Add(B, Look(look, bx, bApart), atB);
+        Assert.Equal(chosen, choice.Friend);
+        // The look on A instead: A.
+        choice.Clear();
+        look = FaceOf(ax, aApart);
+        choice.Add(A, Look(look, ax, aApart), near: true);
+        choice.Add(B, Look(look, bx, bApart), atB);
+        Assert.Equal(A, choice.Friend);
     }
 
     [Fact]
-    public void ABagKeptOnAFriendWithTheControllerAwayIsNotAtTheMouth()
+    public void AFriendAlone_IsChosenAnywhereInTheView()
     {
-        // #119, its worst case: 0.36 m from the grip to the far corner, pointing at the mouth, with the controller
-        // 0.63 m off. The friend's body keeps the box on their mouth; at the held place it is 0.27 m short.
-        var place = new Vector3(0.63f, 0f, 0f);
-        var kept = new Vector3(0.36f, 0f, 0f);
-        float gap = FeedZone.PlaceGap(
-            new Vector3(0.18f, 0f, 0f),
-            new Vector3(0.18f, 0.05f, 0.05f),
-            kept,
-            place,
-            Vector3.Zero
-        );
-        Assert.Equal(0.27f, gap, 3);
-        var h = Mouth();
-        for (int i = 0; i < 20; i++)
-            Assert.NotEqual(
-                HandOverState.Apply,
-                h.Update(true, false, true, false, 0.1f, true, gap)
-            );
+        var choice = new FriendChoice();
+        Assert.Equal(-1, choice.Friend);
+        choice.Add(3, 40f, near: true);
+        Assert.Equal(3, choice.Friend);
+    }
+
+    [Fact]
+    public void AFriendInLineBehind_DoesNotStealTheFoodFromTheOneInFront()
+    {
+        var food = MouthOf(0f, 1.2f) - new Vector3(0f, 0.2f, 0.1f + AppleHalf.Z);
+        var choice = new FriendChoice();
+        choice.Add(A, Look(food, 0f, 1.2f), near: true);
+        choice.Add(B, Look(food, 0f, 1.9f), near: false);
+        Assert.Equal(A, choice.Friend);
     }
 
     [Theory]
-    [InlineData("Apple Berry Red")]
-    [InlineData("Berrynana Yellow")]
-    public void RealFoodWithItsFarEndAtTheMouthCounts(string prefab)
+    [InlineData(9f, 1)]
+    [InlineData(11f, -1)]
+    public void TheMargin_IsTenDegrees(float look, int chosen)
     {
-        // Their pivots lie at one end of the box, 0.38 and 0.51 m from the end on the mouth: the pivot is no measure.
-        Assert.True(ItemDrawnBox.TryGet(prefab, out var lo, out var hi));
-        var place = new Vector3(0f, -lo.Y, 0f);
-        Assert.True(place.Y > 0.35f);
-        float gap = FeedZone.PlaceGap(
-            place + (lo + hi) / 2f,
-            (hi - lo) / 2f,
-            place,
-            place,
-            Vector3.Zero
-        );
-        var h = Mouth();
-        h.Update(true, false, true, false, 0.2f, true, gap);
-        Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.2f, true, gap));
+        var choice = new FriendChoice();
+        choice.Add(0, 0f, near: false);
+        choice.Add(1, look, near: true);
+        Assert.Equal(chosen, choice.Friend);
     }
 
-    [Fact]
-    public void FrontPress_ArmsOnATriggerSeenUp_AndCuesOncePerPress()
-    {
-        // #119: a squeeze at a friend's mouth from off their front says WrongAngle and must not eat the food yourself.
-        var p = new FrontPress();
-        Assert.False(p.Update(offFront: true, trigger: false));
-        Assert.True(p.OwnsTrigger);
-        Assert.True(p.Update(true, true));
-        Assert.True(p.OwnsTrigger);
-        Assert.False(p.Update(true, true));
-        Assert.True(p.OwnsTrigger);
-        Assert.False(p.Update(true, false));
-        Assert.True(p.Update(true, true));
-    }
+    // ---------------------------------------------------------------- your own slot, refusals, the log
 
-    [Fact]
-    public void FrontPress_ATriggerHeldOnArrival_IsLeftAlone()
-    {
-        var p = new FrontPress();
-        Assert.False(p.Update(true, true));
-        Assert.False(p.OwnsTrigger);
-        Assert.False(p.Update(true, true));
-        Assert.False(p.OwnsTrigger);
-    }
+    [Theory]
+    [InlineData(true, false, true, true)]
+    // The trigger says otherwise.
+    [InlineData(true, true, true, false)]
+    // #112: a Compass at a friend's mouth with the hand on the belt is still refused.
+    [InlineData(false, false, true, false)]
+    [InlineData(true, false, false, false)]
+    public void YourOwnSlotOrPack_WinsWithoutTheTrigger(
+        bool usable,
+        bool trigger,
+        bool taken,
+        bool yields
+    ) => Assert.Equal(yields, HandOver.YieldsToOwnSlot(usable, trigger, taken));
 
-    [Fact]
-    public void FrontPress_LeavingWithThePressHeld_KeepsItUntilRelease()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void OnYourOwnSlot_NothingStartsByItself_ButThePressIsTheFriends(bool held, bool aimed)
     {
-        var p = new FrontPress();
-        p.Update(true, false);
-        p.Update(true, true);
-        Assert.False(p.Update(false, true));
-        Assert.True(p.OwnsTrigger);
-        Assert.False(p.Update(false, false));
-        Assert.False(p.OwnsTrigger);
-    }
-
-    [Fact]
-    public void FrontPress_LeavingWithTheTriggerUp_DropsIt()
-    {
-        var p = new FrontPress();
-        p.Update(true, false);
-        Assert.True(p.OwnsTrigger);
-        Assert.False(p.Update(false, false));
-        Assert.False(p.OwnsTrigger);
-        Assert.False(p.Update(true, true));
-    }
-
-    private static bool Rests(FrontPress p, float dt, bool resting = true) =>
-        p.Update(offFront: true, trigger: false, resting, dt);
-
-    [Fact]
-    public void FrontPress_HeldToTheirMouth_IsRefusedOnceAVisit()
-    {
-        // #119: 10 s with the hand at the host's mouth, no feed and no cue.
-        var p = new FrontPress();
-        Assert.False(Rests(p, 0.4f));
-        Assert.True(Rests(p, 0.3f));
-        for (int i = 0; i < 50; i++)
-            Assert.False(Rests(p, 0.2f));
-        // A wobble over the zone's edge is the same visit.
-        Assert.False(p.Update(offFront: false, trigger: false, dt: 0.1f));
-        Assert.False(Rests(p, 0.7f));
-        Assert.False(p.Update(offFront: false, trigger: false, dt: 0.6f));
-        Assert.True(Rests(p, 0.7f));
-    }
-
-    [Fact]
-    public void FrontPress_AHandOnItsWay_SaysNothing()
-    {
-        var p = new FrontPress();
-        for (int i = 0; i < 20; i++)
+        var h = new HandOver();
+        for (float t = 0f; t < 2f; t += Frame)
         {
-            Assert.False(Rests(p, 0.5f));
-            Assert.False(Rests(p, 0.1f, resting: false));
+            Assert.Equal(HandOverState.None, h.Yield());
+            // A press must not reach the item's own use first.
+            Assert.True(h.SuppressPrimary);
         }
+        for (float t = 0f; t < 2f; t += Frame)
+            Assert.Equal(HandOverState.Apply, Step(h, held, trigger: true, aimed: aimed));
+        Assert.True(h.SuppressPrimary);
     }
 
     [Fact]
-    public void FrontPress_ASqueezeCuesAfterTheRestDid()
+    public void YourOwnSlot_EndsAUseTheHoldBegan_AtOnce()
     {
-        var p = new FrontPress();
-        Assert.True(Rests(p, 0.7f));
-        Assert.True(p.Update(offFront: true, trigger: true, resting: true, dt: 0.02f));
-        Assert.True(p.OwnsTrigger);
-        // And a visit a squeeze has answered needs no second word.
-        var q = new FrontPress();
-        Rests(q, 0.1f);
-        Assert.True(q.Update(offFront: true, trigger: true, resting: true, dt: 0.02f));
-        Assert.False(Rests(q, 0.7f));
-    }
-
-    [Fact]
-    public void FrontPress_FromBehind_TheRestIsRefusedOnce_TheSqueezeIsLeftToFeed()
-    {
-        // Rig 2 at 1.10: A 114 deg round the host, the food 0.21 m from their mouth in front of their face, 3 s at rest,
-        // no feed and no word. From there the squeeze feeds (#119), so only the rest is refused.
-        var p = new FrontPress();
-        Assert.False(p.Update(true, false, true, 0.4f, squeezeFeeds: true));
-        Assert.True(p.Update(true, false, true, 0.3f, squeezeFeeds: true));
-        Assert.False(p.OwnsTrigger);
-        // The squeeze is the feed's: no cue and no claim on the trigger, and the rest after it is the same visit.
-        Assert.False(p.Update(true, true, true, 0.02f, squeezeFeeds: true));
-        Assert.False(p.OwnsTrigger);
-        Assert.False(p.Update(true, false, true, 0.7f, squeezeFeeds: true));
-        // A squeeze before the rest earns its word does not cue either.
-        var q = new FrontPress();
-        Assert.False(q.Update(true, false, true, 0.5f, squeezeFeeds: true));
-        Assert.False(q.Update(true, true, true, 0.3f, squeezeFeeds: true));
-        Assert.False(q.OwnsTrigger);
-    }
-
-    [Fact]
-    public void FrontPress_ATry_NeedsStillHandsAndPlayersThePlaceTheLookAndNoWheel()
-    {
-        Assert.Equal(0, FrontPress.Shut(true, true, HandOver.PlaceRadius, true, false));
-        Assert.Equal(1, FrontPress.Shut(false, false, 1f, false, true));
-        Assert.Equal(2, FrontPress.Shut(true, false, 1f, false, true));
-        Assert.Equal(3, FrontPress.Shut(true, true, HandOver.PlaceRadius + 0.01f, false, true));
-        Assert.Equal(4, FrontPress.Shut(true, true, 0f, false, true));
-        Assert.Equal(5, FrontPress.Shut(true, true, 0f, true, true));
-    }
-
-    [Fact]
-    public void FrontPress_AtTheirMouthWithTheHandOnYourBelt_IsStillATry()
-    {
-        // b66 f3, player uphill: the head 1.60 m up and looking 45 degrees down, the body 0.11 m ahead of its neck, the hand
-        // at (0.10, 1.11, 0.31) for 3 s. The front slot's reach holds it there, and the refusal stayed silent.
-        var slots = BodySlotLayout.Create(BodySlotLayout.Belt, 3, 0.12f, 0f);
-        var look = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 4f);
-        var neck = HeadNeck.Point(new Vector3(0f, 1.6f, 0f), look, BodySlotLayout.NeckFromHead, 1f);
-        var hips = neck + new Vector3(0f, 0f, 0.11f);
-        var anchors = new Vector3[slots.Length];
-        for (int i = 0; i < slots.Length; i++)
-            anchors[i] = BodySlotLayout.Anchor(hips, 0f, slots[i]);
-        int slot = BodySlotLayout.FindHeld(
-            new Vector3(0.1f, 1.11f, 0.31f),
-            anchors,
-            slots,
-            slots.Length,
-            -1,
-            neck,
-            0f
-        );
-        Assert.Equal(1, slot);
-        // A feed gives way to the slot; its refusal does not.
-        Assert.True(
-            HandOver.YieldsToOwnSlot(
-                usable: true,
-                trigger: false,
-                slotTakes: slot >= 0,
-                inFriendZone: false,
-                packTakes: false
-            )
-        );
-        var p = new FrontPress();
-        bool told = false;
-        for (float t = 0f; t < 1f; t += 0.02f)
-            told |= p.Update(
-                true,
-                false,
-                FrontPress.Shut(true, true, 0.2f, true, false) == 0,
-                0.02f
-            );
-        Assert.True(told);
-    }
-
-    [Fact]
-    public void FrontPress_Reset_ClearsEverything()
-    {
-        var p = new FrontPress();
-        p.Update(true, false);
-        p.Update(true, true);
-        p.Reset();
-        Assert.False(p.OwnsTrigger);
-        Assert.False(p.Update(true, true));
-        Assert.False(p.OwnsTrigger);
+        var h = Held();
+        Assert.Equal(HandOverState.None, h.Yield());
+        Assert.False(h.Applying);
+        Assert.Equal(HandOverState.Hint, Step(h));
     }
 
     [Theory]
-    [InlineData(true, 0.47f, 0.33f, 0.33f)]
-    [InlineData(true, 0.40f, 0.44f, 0.40f)]
-    [InlineData(false, 0.47f, 0.33f, 0.47f)]
-    public void JustShortOfTheMouthAFriendsBodyHoldingTheItemOffCountsAtItsPlace(
-        bool kept,
-        float itemGap,
-        float placeGap,
-        float nearGap
-    ) =>
-        // #112, fin2-dmy-097: the host's head kept a Compass 0.47 m off with its place 0.33 m from the mouth, past the
-        // near band's 0.45 m, and nothing was said; at the mouth the same keep counts (HeldOffAtSpot).
-        Assert.Equal(nearGap, HandOver.NearGap(kept, itemGap, placeGap));
+    [InlineData(DenyReason.NoWall, DenyReason.CantUse)]
+    [InlineData(DenyReason.OutOfReach, DenyReason.CantUse)]
+    [InlineData(DenyReason.NotHere, DenyReason.WrongAngle)]
+    public void AtAFriend_ARefusalSaysWhatStandsBetweenThemAndTheItem(
+        DenyReason own,
+        DenyReason atFriend
+    )
+    {
+        // MP run 22: a piton squeezed at the host's mouth said NoWall, its own placement refusal.
+        Assert.Equal(atFriend, HandOver.Context(own, atFriend, true, out bool hint));
+        Assert.False(hint);
+    }
+
+    [Fact]
+    public void WithAFriendOutOfReach_ASqueezeSaysTooFar_AtTheirMouth()
+    {
+        // MP run 26 said NotHere (your own mouth) there.
+        var r = HandOver.Context(DenyReason.NotHere, DenyReason.None, true, out bool hint);
+        Assert.Equal(DenyReason.OutOfReach, r);
+        Assert.True(hint);
+    }
+
+    [Theory]
+    [InlineData(DenyReason.NotHere, false)]
+    [InlineData(DenyReason.NoStamina, true)]
+    // A piton in a resting hand beside a friend keeps its own reason.
+    [InlineData(DenyReason.NoWall, true)]
+    [InlineData(DenyReason.None, true)]
+    public void OtherRefusalsStand(DenyReason own, bool outOfReach)
+    {
+        Assert.Equal(own, HandOver.Context(own, DenyReason.None, outOfReach, out bool hint));
+        Assert.False(hint);
+    }
+
+    [Theory]
+    [InlineData(DenyReason.PocketFull, DenyReason.CantUse, true)]
+    [InlineData(DenyReason.PackFull, DenyReason.CantUse, false)]
+    [InlineData(DenyReason.NotHere, DenyReason.None, true)]
+    public void OnAPocketPanelRow_ThePanelsRefusalStands(
+        DenyReason own,
+        DenyReason atFriend,
+        bool outOfReach
+    )
+    {
+        // A put on a pack's pocket at a friend's mouth is the panel's refusal, never "can't feed this".
+        var r = HandOver.Context(own, atFriend, outOfReach, out bool hint, onPanelRow: true);
+        Assert.Equal(own, r);
+        Assert.False(hint);
+    }
+
+    [Fact]
+    public void ContextNeverInventsARefusal() =>
+        Assert.Equal(
+            DenyReason.None,
+            HandOver.Context(DenyReason.None, DenyReason.CantUse, true, out _)
+        );
+
+    [Fact]
+    public void AVisitsLineSaysWhichConditionWasClosed()
+    {
+        var v = new HandOverVisit();
+        v.Note(
+            HandOverState.None,
+            held: true,
+            aimed: false,
+            offered: true,
+            triggerDown: false,
+            handStill: true,
+            onOwnSlot: true,
+            0.02f,
+            0f,
+            0.16f,
+            2f
+        );
+        v.Note(
+            HandOverState.Refuse,
+            held: false,
+            aimed: true,
+            offered: false,
+            triggerDown: false,
+            handStill: false,
+            onOwnSlot: false,
+            0.6f,
+            0f,
+            0.3f,
+            1f,
+            HandOverRefusal.Dwell
+        );
+        Assert.True(v.Open);
+        string line = v.End();
+        Assert.Contains(
+            "3.00 s, 2.00 s in the zone, 1.00 s aimed at, nearest 0.16 m",
+            line,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "hand moving 1.00 s, feeder 1.00 s, friend 0.00 s, not held out 1.00 s, own slot 2.00 s",
+            line,
+            StringComparison.Ordinal
+        );
+        Assert.Contains("refused 1 time(s) (dwell 1, squeeze 0)", line, StringComparison.Ordinal);
+        Assert.False(v.Open);
+        Assert.Contains("0.00 s, 0.00 s in the zone", v.End(), StringComparison.Ordinal);
+    }
 }

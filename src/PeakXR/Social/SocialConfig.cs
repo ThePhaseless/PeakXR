@@ -80,7 +80,7 @@ internal sealed class SocialConfig
                 s,
                 "FeedAtMouth",
                 true,
-                "Hold food to a friend's mouth to feed them, or a bandage on their chest to heal them."
+                "Hold food out to a friend's face, or a bandage to their chest, or aim at them and pull the trigger."
             ),
             struggle = file.Bind(
                 s,

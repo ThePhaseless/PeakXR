@@ -3352,7 +3352,7 @@ internal sealed partial class SelfTestRunner
         bool squeezeApplies = false;
         if (held.canUseOnFriend)
         {
-            var over = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = squeezeOnly };
+            var over = new HandOver { SqueezeOnly = squeezeOnly };
             // 2 s resting in the zone with the trigger up, then a squeeze.
             for (int i = 0; i < 20; i++)
                 dwellApplies |= over.Update(true, false, true, false, 0.1f) == HandOverState.Apply;

@@ -499,10 +499,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        | if $y.localLastConsumed == null or $y.localHunger == null then "FAIL \($x.name): B wrote no localLastConsumed or localHunger (old observer?)"
          elif $p != null and ($y.localLastConsumed != $p.localLastConsumed or $y.localHunger < $p.localHunger)
          then "PASS \($x.name): B shows the feed itself (last consumed \($p.localLastConsumed | r2) -> \($y.localLastConsumed | r2), hunger \($p.localHunger | r2) -> \($y.localHunger | r2))"
-         else "FAIL \($x.name): the own last consumed and hunger of B did not change" end),
-      (if $x.name == "feed-held-ahead" and (($x.note // "") | test("kept by the host.s body 0\\.0 s"))
-       then "UNTESTED feed-held-ahead: the body of B never kept the food, so this run did not test the body keep: \($x.note)"
-       else empty end)
+         else "FAIL \($x.name): the own last consumed and hunger of B did not change" end)
     elif $x.name == "feed-fetch-front" then
       # seen, not after: the window after this checkpoint holds feed-held-ahead, a real feed of the same food.
       (if any(seen($y)[]; .name == "SendFeedDataRPC" and .on == $x.item)
@@ -518,15 +515,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       # holds the end of the feed step before it (GetFedItemRPC and Consume arrive about 0.1 s after that checkpoint).
       (if any(after($y)[]; .name == "SendFeedDataRPC" and .on == $x.item)
        then "FAIL feed-refuse: B got a feed RPC for the refused \($x.item)"
-       else "PASS feed-refuse: B got no feed RPC for the refused \($x.item)" end),
-      # The two cases of #112 each pass with their own cue (decision "112 A"): the item itself at the mouth of B, refused
-      # by the mouth dwell, or the head and shoulders of B holding it off, refused by the dwell or the near band. The
-      # step of A fails on silence; this line says which case the round played.
-      (if ($x.note // "") | test("case held off: ")
-       then "PASS feed-refuse case: the body of B held the item off and A got the refusal (\($x.note | capture("case held off: (?<r>[a-z ]+) CantUse").r))"
-       elif ($x.note // "") | test("case at the mouth: ")
-       then "PASS feed-refuse case: the item rested at the mouth of B and the mouth dwell refused it"
-       else empty end)
+       else "PASS feed-refuse: B got no feed RPC for the refused \($x.item)" end)
     elif $x.name == "feed-dagger-dwell" then
       # Nothing else in this window feeds (after vr.593 and the pack-off), and A drops the dagger before its checkpoint,
       # so any feed RPC here is from the dagger.
@@ -536,10 +525,9 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       (if $y.localDead == null then "FAIL feed-dagger-dwell: B wrote no localDead (old observer? mise run build-observer)"
        elif $y.localDead then "FAIL feed-dagger-dwell: B was dead at the checkpoint after the dagger rested at its mouth"
        else "PASS feed-dagger-dwell: B stayed alive" end),
-      # #224 asks for the dagger itself in the zone for the mouth dwell (HandOver.MouthDwell), not its place with the body of
-      # B keeping it off.
+      # #224 asks for the dagger held out through the dwell of the hand-over (HandOver.Dwell).
       (if ($x.mouthDwell | not)
-       then "UNTESTED feed-dagger-dwell: the dagger never rested at the mouth of B itself (\(if $x.mouthDwell == null then "A wrote no mouthDwell" else "no mouth dwell finished on it" end)): \($x.note)"
+       then "UNTESTED feed-dagger-dwell: the dagger never sat through the hand-over dwell at the mouth of B (\(if $x.mouthDwell == null then "A wrote no mouthDwell" else "the dwell never finished on it" end)): \($x.note)"
        else empty end)
     elif $x.name == "reach-deny" then
       (if any(after($y)[]; .name == "RPCA_Fall" and .local) then "FAIL reach-deny: B fell (RPCA_Fall) from a refused grip"

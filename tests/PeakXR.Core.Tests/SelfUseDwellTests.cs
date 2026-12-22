@@ -205,7 +205,7 @@ public class SelfUseDwellTests
     public void AMovingHandDoesNotCountForAFriendsDwellEither()
     {
         // The same hand rule on a friend's chest: a slow carry past them, both bodies standing still, never heals.
-        var over = new HandOver { Dwell = HandOver.DwellAt(chest: true) };
+        var over = new HandOver();
         var still = new HandStill();
         var from = new Vector3(0f, 1.2f, 0.4f);
         for (float t = 0f; t < 2f; t += Dt)
@@ -217,10 +217,6 @@ public class SelfUseDwellTests
             );
         }
     }
-
-    [Fact]
-    public void AFriendsChestWaitsAsLongAsYourOwnBody() =>
-        Assert.Equal(SelfUseDwell.BodyDwell, HandOver.DwellAt(chest: true));
 
     /// <summary>The body press as HeldGestures feeds it: the item touches, and the hand itself is at the torso.</summary>
     private static bool Contact(Vector3 hand, float reach) =>
@@ -566,27 +562,13 @@ public class SelfUseDwellTests
     }
 
     [Fact]
-    public void ReachingYourOwnSlotEndsAFriendsCastAtOnceAndItsNearRefusalStaysSpent()
+    public void ReachingYourOwnSlotEndsAFriendsCastAtOnce()
     {
-        var over = new HandOver { Dwell = HandOver.DwellAt(chest: true) };
+        var over = new HandOver();
         Assert.Equal(HandOverState.Apply, over.Update(true, false, true, false, 1f));
         // At the slot: the hand-over lets go now, not after its grace, so the release is not refused as mid-use.
         over.EndZone();
-        Assert.Equal(
-            HandOverState.None,
-            over.Update(false, false, true, false, Dt, still: false, nearGap: 0.3f)
-        );
-
-        // A refused visit to the near band, a rest at a slot inside it, and on: the visit has not ended.
-        var near = new HandOver { Dwell = HandOver.MouthDwell };
-        HandOverState Step(bool still) =>
-            near.Update(false, false, false, false, 0.2f, still, 0.3f, 0.3f, true);
-        Step(true);
-        Assert.Equal(HandOverState.Refuse, Step(true));
-        near.EndZone();
-        Assert.Equal(HandOverState.None, Step(false));
-        Step(true);
-        Assert.Equal(HandOverState.Refused, Step(true));
+        Assert.Equal(HandOverState.None, over.Update(false, false, true, false, Dt, rests: false));
     }
 
     /// <summary>Runs <paramref name="seconds"/> of the book held at <paramref name="distance"/> from the zone, the hand

@@ -103,13 +103,14 @@ internal static class HeldGestures
         FacePutAway = false;
     }
 
-    /// <summary>The held item is at your own body this frame, whether or not it counts yet (self-test vr.495).</summary>
+    /// <summary>The held item is at your own body this frame, whether or not it counts yet: with
+    /// <see cref="HandAtBody"/> it is yours, not a friend's beside you (interact.social, #415).</summary>
     public static bool AtBody => Body.Active;
 
     /// <summary>How far the held item is from your own torso or other forearm this frame, m (self-test vr.495).</summary>
     public static float BodyGap { get; private set; } = float.PositiveInfinity;
 
-    /// <summary>The hand itself is at the body this frame, so an item there means it (self-test vr.495).</summary>
+    /// <summary>The hand itself is at the body this frame, so an item there means it (<see cref="AtBody"/>).</summary>
     public static bool HandAtBody { get; private set; }
 
     /// <summary>The face gesture holds primary this frame (self-test reads it).</summary>

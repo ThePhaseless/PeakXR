@@ -1,6 +1,7 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using UnityEngine;
@@ -13,21 +14,14 @@ namespace PeakXR.Social;
 /// <c>Interaction.DoInteractableRaycasts</c> result) and holds the game's interact or reach input, so carrying,
 /// dropping, eating, thorn removal, pack opening and helping up all run through vanilla code and RPCs; vanilla
 /// peers see the normal result. An open palm held out toward a friend in trouble holds the reach with no grip (Core
-/// <see cref="PalmReach"/>). Feeding holds the game's use-on-friend while a feedable item stays at a friend's
-/// mouth. In kick mode a two-palm shove taps the game's reach (its kick). A grip the game would ignore is refused
+/// <see cref="PalmReach"/>). Feeding holds the game's use-on-friend while a feedable item is held out to a
+/// friend, or aimed at them with the trigger. In kick mode a two-palm shove taps the game's reach (its kick). A grip the game would ignore is refused
 /// with a cue (<see cref="SocialIntent"/>). Grips arrive through <see cref="IGripExtension"/> from
 /// <c>interact.physical</c>.
 /// </summary>
 internal sealed class SocialHands : IGripExtension
 {
     public static readonly SocialHands Instance = new();
-
-    /// <summary>How near (m) the held item's nearest point must come to a friend's head to feed them.</summary>
-    internal const float FeedRadius = HandOver.PlaceRadius;
-
-    /// <summary>A friend already in the feed zone stays in it out to this (m): a squeeze meant to be outside the zone
-    /// must be past this, not only past <see cref="FeedRadius"/>.</summary>
-    internal const float FeedExitRadius = 0.3f;
 
     /// <summary>How near a thorn, tick or stuck item must be, as a share of the reach for a body.</summary>
     private const float SmallShare = 0.5f;
@@ -47,6 +41,7 @@ internal sealed class SocialHands : IGripExtension
     private readonly StruggleGesture struggle = new();
     private readonly ShoveGesture shove = new();
 
+    /// <summary>The friend the held item was for last frame: held out to them, aimed at them or in use on them.</summary>
     private Character feedCandidate;
     private bool wasSticky;
 
@@ -81,7 +76,8 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>The friend a held item is being fed to; relaxes the face-each-other check.</summary>
     public CharacterInteractible FeedTarget { get; private set; }
 
-    /// <summary>The item has been held at <see cref="FeedTarget"/> for the dwell time: the player means to feed.</summary>
+    /// <summary>The item was held out to <see cref="FeedTarget"/> for the dwell, or the trigger pressed: the player means to
+    /// feed.</summary>
     public bool FeedReady { get; private set; }
 
     /// <summary>Lifts the local VR player started (RPCA_StartCarry run for them), for the MP test: a lift and drop
@@ -827,8 +823,18 @@ internal sealed class SocialHands : IGripExtension
         else
             ResetFeed();
 
-        RaycastTarget = active ?? FeedTarget;
+        // The friend is the game's pick only while a use runs: at 2 m the ring alone would take every free-hand grip. A hold
+        // already running (a lid, a pack) finishes first; a cast once started keeps its friend.
+        var interaction = Interaction.instance;
+        bool toFriend =
+            feeding
+            && interaction != null
+            && (c.data.currentItem.isUsingSecondary || interaction.currentHeldInteractible == null);
+        RaycastTarget = active ?? (toFriend ? FeedTarget : null);
         FeedReady = feeding;
+        // A grip meanwhile is spent: on a passed-out friend it would start the carry (Interaction.cs:109-124).
+        if (toFriend && input.interactIsPressed)
+            interaction.readyToInteract = false;
 
         interactEdge.Update(active != null, dt);
         input.interactWasPressed |= interactEdge.Pressed;
@@ -840,7 +846,8 @@ internal sealed class SocialHands : IGripExtension
             Affordance.Progress(LocalHold.ItemInLeftHand, c.data.currentItem.progress);
 
         UpdateShove(c, cfg, dt);
-        secondaryEdge.Update(reaching || feeding || shoveHold > 0f, dt);
+        bool press = toFriend && HandOver.Presses(interaction.currentHovered, FeedTarget);
+        secondaryEdge.Update(reaching || press || shoveHold > 0f, dt);
         fed = feeding;
         input.useSecondaryWasPressed |= secondaryEdge.Pressed;
         input.useSecondaryIsPressed |= secondaryEdge.Held;
@@ -1353,9 +1360,8 @@ internal sealed class SocialHands : IGripExtension
         return hand != null ? hand.position : fallback;
     }
 
-    /// <summary>Last <c>CharacterInput.Sample</c> postfix: while the item is at a friend's mouth or chest, its trigger
-    /// is the hand-over's squeeze, or off their front the WrongAngle squeeze's (#119), so it must not also start the
-    /// item's own use (eating it yourself, usePrimary).</summary>
+    /// <summary>Last <c>CharacterInput.Sample</c> postfix: while the item is held out to a friend, or aimed at them, its
+    /// trigger is the hand-over's, so it must not also start the item's own use (eating it yourself, usePrimary).</summary>
     public void GuardHandOver(CharacterInput input)
     {
         if (!VRSession.Active || !HandOverOwnsTrigger)
@@ -1673,296 +1679,196 @@ internal sealed class SocialHands : IGripExtension
         || (item.canUseOnFriend && Interact.UseDenial.FeedWouldPetrify(feeder, item, friend));
 
     /// <summary>
-    /// Feed or heal as a hand-over (<see cref="HandOver"/>): a canUseOnFriend item held at another player's mouth, or a
-    /// healing item on their torso, for the zone's dwell (<see cref="HandOver.DwellAt"/>), or the holding hand's
-    /// trigger squeezed there, holds the game's use-on-friend (Item.StartUseSecondary, Item.cs:977, its cast and ring)
-    /// while it stays. Passing close never spends one (external review row 9): the item has to rest there and would be
-    /// there at its controller-held place too (<see cref="FeedZone.PlaceGap"/>), food needs the player's look on the friend's
-    /// face (<see cref="HandOver.DwellNeedsLook"/>, #372), the feeder, the friend and the feeder's
-    /// hand must be nearly still for the dwell (#93: walking up with food at chest height fed them; #119: a friend's body
-    /// held the food on them with the controller 0.63 m off; #147: a hand on its way to the belt healed whoever stood
-    /// close), and your own slot or pack in reach wins over a use, unless the trigger says otherwise, though not over a
-    /// refusal (<see cref="HandOver.YieldsToOwnSlot"/>). A friend's copy has a live velocity: their own client's <c>averageVelocity</c> arrives in every sync package
-    /// (CharacterSyncer.cs:116-117) and their ragdoll simulates here between them (CharacterMovement.cs:295, :683-697). A
-    /// teal ring marks the mouth or chest while in range and through the cast. An item they cannot take is refused at
-    /// the mouth after the dwell or on the squeeze (CharacterInteractible.HasItemCanUseOnFriend, :90), and so is a bot (:128).
-    /// Rested just short of the zone (<see cref="NearFriendRadius"/>), the ring comes too, or the refusal with the view on
-    /// them (#112), and a refused item resting there or at the mouth keeps a silent red ring at the item, so it is never
-    /// left with nothing, while a squeeze at the mouth refuses again in full. A
-    /// friend's body holding the item off the spot its controller has reached counts as there. An item that kills the
-    /// friend (the ritual dagger) never goes on the dwell: it rings and waits for the squeeze (<see cref="KillsWhenFed"/>).
-    /// A feed that would petrify the feeder to 100 (the healing gem) also waits for the squeeze, with a WouldPetrify
-    /// warning at the mouth (<see cref="FeedSqueezeOnly"/>).
-    /// At the mouth it feeds only from the friend's front (#119, decision 2026-12-02): the food's drawn middle within
-    /// <see cref="FeedZone.FrontDegrees"/> of their own look to enter the zone or the near band, within
-    /// <see cref="FeedZone.FrontKeepDegrees"/> to stay, and in the body keep its controller-held place too or, with that
-    /// inside their head, the feeder not behind them (<see cref="FeedZone.KeptFromFront"/>). A player who stands in that
-    /// cone with the hand at their mouth feeds wherever the food hangs (<see cref="FeedZone.Offered"/>). Exempt, as the game is (<see cref="Gated"/>): an item they
-    /// cannot take, a bot, the game's own feed window (overrideFeedAngle) and a friend fully passed out. Off their front
-    /// at the mouth, a squeeze says WrongAngle at their mouth once per press and keeps the trigger from the item's own
-    /// use (<see cref="FrontPress"/>), and so does food held to their mouth at rest with the look on them, once a visit, also
-    /// from behind them, where only the squeeze feeds; a hand there on its way to their pack says nothing.
+    /// Feed or heal as a hand-over (<see cref="HandOver"/>, #415): the item held out to a friend's drawn mouth, or a healing
+    /// item to their chest (<see cref="Spot"/>), for <see cref="HandOver.Dwell"/>, or the holding hand's trigger pressed
+    /// there or with that hand aimed at them within the game's reach, holds the game's use-on-friend
+    /// (Item.StartUseSecondary, Item.cs:977, its cast and ring). A teal ring stands on the spot and fills; no ring, no
+    /// feed, but for a trigger pressed at the player's own slot or pack (<see cref="HandOver.Yield"/>): its ring comes with
+    /// the press.
+    /// <list type="bullet">
+    /// <item>The item is measured where the controller holds it, and the friend is the one the player looks at
+    /// (<see cref="FriendChoice"/>), or the one the holding hand aims at.</item>
+    /// <item>Passing close never spends one: the hold wants the hand raised or out (<see cref="HandOver.HeldOut"/>), and
+    /// the hand, the feeder and the friend nearly still (#93, #119, #147). A friend's copy has a live velocity: their own
+    /// client's <c>averageVelocity</c> arrives in every sync package (CharacterSyncer.cs:116-117).</item>
+    /// <item>The player comes first: a use of their own, the item on their own body, and their own slot or pack in reach
+    /// (<see cref="HandOver.YieldsToOwnSlot"/>) win. An item whose bare trigger does something of its own keeps that
+    /// trigger at rest beside a friend.</item>
+    /// <item>From behind them (<see cref="FeedZone.FeederBehind"/>) it says WrongAngle, and an item they cannot take, or a
+    /// bot (CharacterInteractible.cs:90, :128), CantUse: once a visit and once a press (#112).</item>
+    /// <item>An item that kills the friend, would petrify the feeder, or does something on the trigger waits for the
+    /// trigger (<see cref="HandOver.SqueezeOnly"/>).</item>
+    /// </list>
     /// </summary>
     private bool UpdateFeed(Character c)
     {
         var item = c.data.currentItem;
-        if (item == null)
+        var rig = VRRig.Instance;
+        var interaction = Interaction.instance;
+        if (item == null || rig == null || rig.Head == null || interaction == null)
         {
+            handOver.Served(stillThere: false);
             ResetFeed();
             return false;
         }
-        var point = item.Center();
-        // Healing items go on the body (interact.items PressToBody), food at the mouth.
-        var part =
-            Interact.Physical.ItemGestures.StatusItem
-            && Interact.Physical.ItemGesturesConfig.Instance.PressToBody
-                ? BodypartType.Torso
-                : BodypartType.Head;
-        float grow = part == BodypartType.Torso ? 0.08f : 0f;
-        var box = ItemBounds(item);
-        // Out to the near band's exit: a wobble over its edge is the same visit (HandOver.NearExitMargin).
-        var near = NearestPart(
-            c,
-            part,
-            box,
-            NearFriendRadius + HandOver.NearExitMargin + grow,
-            item,
-            keep: lastNear
-        );
-        // A friend's body holding the item off counts at its place here too, as at the mouth (HandOver.NearGap, #112).
-        var keepDriver = Avatar.AvatarPoseDriver.Of(c);
-        var keeper = keepDriver != null ? keepDriver.HeldBackBody : null;
-        if (
-            near == null
-            && keeper != null
-            && PlaceGap(c, item, box, PartPosition(keeper, part, point)) - grow
-                <= NearFriendRadius + HandOver.NearExitMargin
-        )
-            near = keeper;
-        lastNear = near;
-        var nearSpot = near != null ? PartPosition(near, part, point) : point;
-        float nearGap =
-            near != null
-                ? HandOver.NearGap(
-                    ReferenceEquals(near, keeper),
-                    Gap(box, nearSpot),
-                    PlaceGap(c, item, box, nearSpot)
-                ) - grow
-                : float.PositiveInfinity;
-        nearFriendMouth = nearGap <= NearFriendRadius;
-        nearFriendSpot = nearFriendMouth ? nearSpot : null;
-        // The friend being fed stays the target through a short wobble out of the zone (HandOver.Grace).
-        var friend = feedCandidate;
-        if (
-            friend != null
-            && (
-                !friend.gameObject.activeInHierarchy
-                || (
-                    !NearPart(friend, part, box, FeedExitRadius + grow, item)
-                    && !HeldOffAtSpot(
-                        c,
-                        friend,
-                        item,
-                        box,
-                        part,
-                        point,
-                        grow,
-                        FeedZone.FrontKeepDegrees
-                    )
-                )
-            )
-        )
-            feedCandidate = null;
-        if (feedCandidate == null)
-            feedCandidate = NearestPart(c, part, box, FeedRadius + grow, item, keep: null);
-        // A friend whose body keeps it, the hand at their mouth, refused only for the side it comes from.
-        Character keptOff = null;
-        if (feedCandidate == null)
-        {
-            // The body keep does not let go here: it would snap the item inside them (#116, #119). It counts instead.
-            var driver = Avatar.AvatarPoseDriver.Of(c);
-            var body = driver != null ? driver.HeldBackBody : null;
-            if (
-                body != null
-                && HeldOffAtSpot(c, body, item, box, part, point, grow, FeedZone.FrontDegrees)
-            )
-                feedCandidate = body;
-            else
-            {
-                if (
-                    // Any side at all: the front rule, however wide, still wants the player within 90 degrees (b66 f1: the
-                    // player 101 round, 3 s at the mouth, no word). An ungated friend is the candidate already.
-                    body != null
-                    && part == BodypartType.Head
-                    && HandOver.HeldOffAtSpot(
-                        true,
-                        PlaceGap(c, item, box, PartPosition(body, part, point)) - grow
-                    )
-                )
-                    keptOff = body;
-                LogKeepMiss(driver, body, item, box, part, point, grow);
-            }
-        }
-        else
-            keepMissWhy = -1;
         bool left = LocalHold.ItemInLeftHand;
-        bool trigger = VRInput.Hand(left).Trigger > HandOverTrigger;
-        // Off their front at the mouth (#119): no feed, and a squeeze says so at their mouth instead of eating it
-        // yourself. Only a gated friend can be found here: any other would already be the candidate.
-        var off =
-            part == BodypartType.Head && feedCandidate == null
-                ? NearestPart(c, part, box, FeedRadius + grow, item, null, anyAngle: true)
-                : null;
-        if (off == null)
-            off = keptOff;
-        // From behind them food at rest feeds nobody (behind, below), even in front of their face: that rest is refused
-        // too, the squeeze still feeds (#119; rig 2 at 1.10, 114 deg round, 3 s at their mouth and no word).
-        bool restBehind =
-            part == BodypartType.Head
-            && feedCandidate != null
-            && Gated(item, feedCandidate)
-            && FeedZone.FeederBehind(
-                OffFront(feedCandidate, PartPosition(c, BodypartType.Head, c.Center))
-            );
-        if (restBehind)
-            off = feedCandidate;
+        var hand = rig.Hand(left);
         bool handStill = feedHand.Update(Interact.Physical.HeldGestures.RestPoint(left));
-        // Held to their mouth and left there, with the look on them: a try, not a hand on its way to their pack.
-        bool tries = false;
-        if (off != null)
+        // Healing items go on the body (interact.items PressToBody), food at the mouth.
+        bool chest =
+            Interact.Physical.ItemGestures.StatusItem
+            && Interact.Physical.ItemGesturesConfig.Instance.PressToBody;
+        var last = feedCandidate;
+        bool ours = FeedState == HandOverState.Apply;
+        if (ours && item.isUsingSecondary && item.finishedCast)
         {
-            var mouth = PartPosition(off, part, point);
-            var panel = Inventory.PackPanel.Instance;
-            int shut = FrontPress.Shut(
-                handStill,
-                HandOver.Still(LevelSpeed(c), LevelSpeed(off)),
-                PlaceGap(c, item, box, mouth),
-                LooksAt(off, part, mouth),
-                panel.PointHand >= 0 || panel.WouldPut(left)
-            );
-            tries = shut == 0;
-            offFrontGates[shut] += Time.unscaledDeltaTime;
+            // The game keeps a finished feed going until its button is let go (Item.FinishCastSecondary, Item.cs:1034-1058).
+            handOver.Finish();
+            servedItem = item;
+            servedFriend = last;
         }
-        if (offFrontPress.Update(off != null, trigger, tries, Time.unscaledDeltaTime, restBehind))
-        {
-            Affordance.DenyAtHand(
-                left,
-                DenyReason.WrongAngle,
-                DenyHint.At(PartPosition(off, part, point)),
-                item
-            );
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"[interact.social] {item.name} refused at a friend's mouth, WrongAngle on the {(trigger ? "squeeze" : restBehind ? "rest from behind" : "rest")}: off their front the item {OffFront(off, box.center):0} deg, the hand {OffFront(off, HoldingHand(point)):0}, the player {OffFront(off, PartPosition(c, BodypartType.Head, c.Center)):0} (#119)"
+        // By distance alone: a glance off the chest ends the hand-over, and the look back must not spend a second use.
+        handOver.Served(
+            servedFriend != null
+                && ReferenceEquals(item, servedItem)
+                && FeedGap(item, Spot(servedFriend, chest)) <= HandOver.ExitRadius
+        );
+        bool applying =
+            handOver.Applying
+            && last != null
+            && !last.data.dead
+            && last.gameObject.activeInHierarchy;
+        // Read next frame by the eat route, MouthHint and RefusalContext, so set whoever is the target (#359). A feed under
+        // way, this hand's or the other's by look, keeps your own mouth from biting it off.
+        OffersFood = item.canUseOnFriend && (applying || item.isUsingSecondary);
+        shortSpot = null;
+        bool wasOffered = offered;
+        offered = false;
+        // A use of your own, the item on your own body, or the off hand's feed by look, is left alone.
+        if (
+            !applying
+            && (
+                (item.isUsingSecondary && !ours)
+                || item.isUsingPrimary
+                || PhysicalInteraction.PrimaryAtMouth
+                || Interact.Physical.GestureRequests.PrimaryHeld
+                || (
+                    Interact.Physical.HeldGestures.AtBody
+                    && Interact.Physical.HeldGestures.HandAtBody
                 )
-            );
-        }
-        // The latch lets go only past the zone's exit radius, so jitter at the 0.22 m edge does not log every frame.
-        if (off == null)
-            offFrontLogged =
-                offFrontLogged
-                && part == BodypartType.Head
-                && feedCandidate == null
-                && NearestPart(c, part, box, FeedExitRadius + grow, item, null, anyAngle: true)
-                    != null;
-        else if (!offFrontLogged && !restBehind)
+            )
+        )
         {
-            offFrontLogged = true;
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"[interact.social] {item.name} at a friend's mouth {OffFront(off, box.center):0} deg off their front: no feed (#119)"
-                )
-            );
-        }
-        bool inZone = feedCandidate != null;
-        var who = inZone ? feedCandidate : friend;
-        // Rested just short of the zone it still says something (#112).
-        if (who == null || !who.gameObject.activeInHierarchy)
-            who = near;
-        if (who == null)
-        {
-            EndFeedVisit();
-            handOver.Reset();
-            atFriendMouth = false;
-            OffersFood = false;
-            feedLogged = false;
-            FeedState = HandOverState.None;
+            EndHandOver();
             return false;
         }
-        // The game feeds no bot (CharacterInteractible.IsInteractible, CharacterInteractible.cs:128): refused, not silent.
-        bool usable = item.canUseOnFriend && who.refs.interactible != null && !who.isBot;
-        OffersFood = usable && nearFriendMouth;
-        atFriendMouth = inZone && !usable;
-        // Food held at their mouth feeds as at your own, a bandage on their chest as on your own body.
-        handOver.Dwell = HandOver.DwellAt(chest: part == BodypartType.Torso);
-        // Not on their chest: there the look goes to the hand or the wound, not to a face (#372).
-        handOver.DwellNeedsLook = part == BodypartType.Head;
-        bool kills = KillsWhenFed(item);
-        bool petrifies = !kills && FeedSqueezeOnly(c, item, who);
-        handOver.SqueezeOnly = kills || petrifies;
-        var spot = PartPosition(who, part, point);
+        heldOut = HandOver.HeldOut(Shoulder(left), VRInput.Hand(left).Position.N(), heldOut);
+        var ownMouth = Interact.Physical.HeldGestures.OwnMouth(rig.Head);
+        // World units, like the friend's gap it is compared with; a bandage has no business at your mouth.
+        float own = chest
+            ? float.PositiveInfinity
+            : Vector3.Distance(
+                Interact.Physical.ItemGestures.MouthContact(item, hand, left, ownMouth),
+                ownMouth
+            );
+        bool atOwnLips =
+            !applying && own < RealScale.World(Interact.Physical.HeldGestures.AwayFromMouth);
+        float reach = interaction.distance;
+        Character held;
+        if (!applying)
+            held = HeldTo(c, item, rig.Head, chest, own, reach, wasOffered);
+        else
+            held = FeedGap(item, Spot(last, chest)) <= HandOver.ExitRadius ? last : null;
+        var aimed =
+            atOwnLips || !item.canUseOnFriend ? null : AimedFriend(c, rig, left, chest, reach);
+        var ownHead = PartPosition(c, BodypartType.Head, c.Center);
+        // The aim wins, unless the friend it finds could not take the item from here: that offer is not theirs.
+        if (held != null && aimed != null && aimed != held && !Takes(item, aimed, ownHead))
+            aimed = null;
+        var who =
+            applying ? last
+            : aimed != null ? aimed
+            : held;
+        if (who == null)
+        {
+            EndHandOver();
+            return false;
+        }
+        // A hold never carries over from one friend to the next.
+        if (who != last)
+            handOver.EndZone();
+        if (who != servedFriend)
+            handOver.Served(stillThere: false);
+        feedCandidate = who;
+        bool trigger = VRInput.Hand(left).Trigger > HandOverTrigger;
+        bool canTake = CanTake(item, who);
+        bool usable = applying ? canTake : Takes(item, who, ownHead);
+        bool behind = canTake && !usable;
+        friendRefusal =
+            usable ? DenyReason.None
+            : behind ? DenyReason.WrongAngle
+            : DenyReason.CantUse;
+        bool petrifies = !KillsWhenFed(item) && FeedSqueezeOnly(c, item, who);
+        handOver.SqueezeOnly =
+            petrifies
+            || KillsWhenFed(item)
+            || Interact.Physical.ItemGestures.UseOf(item)
+                is UseGesture.Inflate
+                    or UseGesture.Activate
+                    or UseGesture.Commune;
+        var panel = Inventory.PackPanel.Instance;
+        bool onOwnSlot =
+            Inventory.BodyInventory.Instance.TakesHeld(c, left) || panel.WouldPut(left);
+        // From behind, an item on its way to their pack's wheel is no try at feeding them.
+        bool onWheel = panel.PointHand >= 0 || panel.WouldPut(left);
         float feederSpeed = LevelSpeed(c);
         float friendSpeed = LevelSpeed(who);
-        float placeGap = PlaceGap(c, item, box, spot);
-        bool onOwnSlot = Inventory.BodyInventory.Instance.TakesHeld(c, left);
-        bool putAway = HandOver.YieldsToOwnSlot(
-            usable,
-            trigger,
-            onOwnSlot,
-            inZone,
-            Inventory.PackPanel.Instance.WouldPut(left)
-        );
-        bool looking = LooksAt(who, part, spot);
-        // Over their shoulder food comes to rest before their face as you walk into their back (b66, reaching for a pack):
-        // from behind only the squeeze feeds (#119).
-        bool behind =
-            part == BodypartType.Head
-            && Gated(item, who)
-            && FeedZone.FeederBehind(OffFront(who, PartPosition(c, BodypartType.Head, c.Center)));
-        // Your own slot ends a use on a friend now, not after the grace: the release there must not be refused as mid-use.
-        if (putAway)
-            handOver.EndZone();
-        var state = handOver.Update(
-            inZone && !putAway,
-            trigger,
-            usable,
-            item.CanUsePrimary(),
-            Time.unscaledDeltaTime, // the hand-over's dwells are the player's, in real seconds
-            // Never on the walk up, as a friend walks into it, or with the hand on its way somewhere (#93, #119, #147). A
-            // real nearGap, not an infinite one: that would end the near band's visit and repeat its refusal.
-            handStill && !putAway && !behind && HandOver.Still(feederSpeed, friendSpeed),
-            placeGap - grow,
-            nearGap,
-            looking
-        );
+        var state = HandOver.YieldsToOwnSlot(usable, trigger, onOwnSlot)
+            ? handOver.Yield()
+            : handOver.Update(
+                held == who,
+                trigger,
+                usable,
+                !canTake && item.CanUsePrimary(),
+                Time.unscaledDeltaTime, // the hand-over's dwells are the player's, in real seconds
+                held == who
+                    && offered
+                    && !(behind && onWheel)
+                    && handStill
+                    && HandOver.Still(feederSpeed, friendSpeed),
+                canTake,
+                aimed == who
+            );
         FeedState = state;
+        var spot = Spot(who, chest);
+        float gap = FeedGap(item, spot);
         if (!feedVisit.Open)
             feedVisitItem = item.name;
         feedVisit.Note(
             state,
-            inZone,
+            held == who,
+            aimed == who,
+            offered || applying,
             trigger,
             handStill,
             onOwnSlot,
             feederSpeed,
             friendSpeed,
-            placeGap - grow,
-            nearGap,
-            looking,
+            gap,
             Time.unscaledDeltaTime, // the visit's times, on the hand-over's clock
             handOver.RefusedBy
         );
         if (handOver.RefusedBy != HandOverRefusal.None)
             feedRefusals[(int)handOver.RefusedBy]++;
-        if (!inZone && state == HandOverState.Apply)
-            feedCandidate = who;
-        if (usable && (inZone || state == HandOverState.Apply))
+        if (usable && state is HandOverState.Hint or HandOverState.Apply)
             FeedTarget = who.refs.interactible;
+        if (state != HandOverState.Apply)
+            feedLogged = false;
         switch (state)
         {
             case HandOverState.Hint:
-                // A squeeze-only item outside its feed window (the dagger from the front) warns before the squeeze:
-                // without the dwell it never reaches FeedReady, where the Raycasts postfix would say so.
+                // An item outside its own feed window (the dagger from the front) warns before the trigger: the Raycasts
+                // postfix says so only once it is pressed.
                 if (
                     handOver.SqueezeOnly
                     && item.overrideFeedAngle
@@ -1974,28 +1880,196 @@ internal sealed class SocialHands : IGripExtension
                     Affordance.Hover(left, spot, DenyReason.WrongAngle);
                     return false;
                 }
-                // A red warning, not the teal "would work" mark: it must show with UI.ActionHints off too.
+                // A red warning, not the teal ring.
                 if (petrifies)
                 {
                     Affordance.Hover(left, spot, DenyReason.WouldPetrify, DenyHint.At(spot));
                     return false;
                 }
-                Affordance.Mark(left, spot, DenyHint.At(spot));
+                Affordance.Goal(left, spot, handOver.Fill(0f, item.totalSecondaryUsingTime));
                 return false;
             case HandOverState.Refuse:
-                Affordance.Deny(left, point, DenyReason.CantUse, default, item);
-                return false;
-            case HandOverState.Refused:
+                if (behind)
+                    Affordance.DenyAtHand(left, DenyReason.WrongAngle, DenyHint.At(spot), item);
+                else
+                    Affordance.Deny(left, item.Center(), DenyReason.CantUse, default, item);
                 return false;
             case HandOverState.Apply:
-                // The friend stays marked while the game's feed cast fills its ring at the hand.
-                Affordance.Mark(left, spot, DenyHint.At(spot));
-                LogApplied(c, who, item, spot, left, placeGap, feederSpeed, friendSpeed);
+                // One fill over the hold and the game's cast, whose own ring at the hand runs too.
+                Affordance.Goal(
+                    left,
+                    spot,
+                    handOver.Fill(
+                        item.isUsingSecondary ? item.castProgress : 0f,
+                        item.totalSecondaryUsingTime
+                    )
+                );
+                LogApplied(who, item, left, gap, held == who, feederSpeed, friendSpeed);
                 return FeedTarget != null;
             default:
-                feedLogged = false;
                 return false;
         }
+    }
+
+    /// <summary>The friend the item is held out to (<see cref="FriendChoice"/>): they are in view and the item is in their
+    /// zone, nearer their mouth than your own. Sets <see cref="offered"/>, and <see cref="OffersFood"/> and
+    /// <see cref="shortSpot"/> also when it returns nobody.</summary>
+    /// <param name="own">The item from your own mouth (world units); infinite for the chest.</param>
+    /// <param name="reach">How far a spot may be from the eye.</param>
+    /// <param name="wasOffered">The item was held out last frame.</param>
+    private Character HeldTo(
+        Character self,
+        Item item,
+        Transform head,
+        bool chest,
+        float own,
+        float reach,
+        bool wasOffered
+    )
+    {
+        var last = feedCandidate;
+        var eye = head.position;
+        var all = Character.AllCharacters;
+        choice.Clear();
+        for (int i = 0; i < all.Count; i++)
+        {
+            var ch = all[i];
+            if (!Other(ch, self))
+                continue;
+            var at = Spot(ch, chest);
+            if (Vector3.Distance(eye, at) > reach)
+                continue;
+            bool kept = ReferenceEquals(ch, last);
+            // The face counts for the chest too: who you look at is a matter of faces, and a farther chest is nearer the view.
+            float look = HandOver.OffView(eye.N(), head.forward.N(), at.N(), Face(ch, at).N());
+            if (kept)
+                look -= HandOver.ViewKeep;
+            if (look > HandOver.ViewDegrees)
+                continue;
+            bool near = FeedGap(item, at) <= (kept ? HandOver.ExitRadius : HandOver.Radius);
+            choice.Add(i, look, near);
+            // Whoever is chosen, and however near your own mouth it is (#359).
+            if (near && CanTake(item, ch))
+                OffersFood = true;
+        }
+        if (choice.Friend < 0)
+            return null;
+        var who = all[choice.Friend];
+        var spot = Spot(who, chest);
+        // The chest, and a friend on the ground, are under your shoulder: there the look says what the hand's height cannot.
+        offered =
+            heldOut
+            || (
+                (chest || who.data.fullyPassedOut)
+                && HandOver.OffView(
+                    eye.N(),
+                    head.forward.N(),
+                    spot.N(),
+                    (chest ? spot : Face(who, spot)).N()
+                )
+                    <= HandOver.OfferLook
+                        + (wasOffered && ReferenceEquals(who, last) ? HandOver.ViewKeep : 0f)
+            );
+        // At rest beside them a bandage, compass or balloon keeps its own trigger, and an item they cannot take its own
+        // refusal (a piton's NoWall).
+        if (!offered && (OwnTrigger(item) || !CanTake(item, who)))
+            return null;
+        if (FeedGap(item, spot) < own)
+            return who;
+        if (CanTake(item, who))
+            shortSpot = spot;
+        return null;
+    }
+
+    /// <summary>The item's bare trigger does something of its own: a healing item, balloon, compass or amulet, and food
+    /// while <c>TriggerEats</c> is on.</summary>
+    private static bool OwnTrigger(Item item) =>
+        item.CanUsePrimary()
+        && ItemUse.Trigger(
+            Interact.Physical.ItemGestures.UseOf(item),
+            Interact.Physical.ItemGesturesConfig.Instance.TriggerEats
+        ) == TriggerUse.Use;
+
+    /// <summary>The game's pick is being asked for the holding hand's aim: the two looks need not face each other then
+    /// (<see cref="SocialPatches.FeedAngle"/>); <see cref="UpdateFeed"/> judges the side itself.</summary>
+    internal bool Picking { get; private set; }
+
+    /// <summary>The friend the holding hand points at within <paramref name="reach"/> of the eye, by the game's own pick along
+    /// that hand's aim (its line of sight, its 0.5 m tolerance). Sets <see cref="shortSpot"/> for one out of reach.</summary>
+    private Character AimedFriend(Character self, VRRig rig, bool left, bool chest, float reach)
+    {
+        var aim = rig.Aim(left);
+        if (aim == null || !VRInput.Hand(left).Tracked)
+            return null;
+        var eye = rig.Head.position;
+        // The pick's sphere answers a little past the game's reach: nobody that near, no cast.
+        bool any = false;
+        var all = Character.AllCharacters;
+        for (int i = 0; i < all.Count && !any; i++)
+            any =
+                Other(all[i], self)
+                && Vector3.Distance(eye, Spot(all[i], chest)) <= reach + PickPast;
+        if (!any)
+            return null;
+        IInteractible pick;
+        Picking = true;
+        try
+        {
+            pick = PhysicalInteraction.PickFrom(rig, left, out _);
+        }
+        finally
+        {
+            Picking = false;
+        }
+        // A worn pack, a thorn or a tick is its own target on a friend's body: aimed at, it is that friend.
+        var at = pick is Object o && o != null ? pick.GetTransform() : null;
+        var ch = at != null ? at.GetComponentInParent<Character>() : null;
+        if (!Other(ch, self))
+            return null;
+        var spot = Spot(ch, chest);
+        // That sphere starts around the hand and can answer a friend beside it (Interaction.cs:249): the aim must be on them.
+        if (
+            HandOver.OffView(aim.position.N(), aim.forward.N(), spot.N(), ch.Center.N())
+            > HandOver.ViewDegrees
+        )
+            return null;
+        if (Vector3.Distance(eye, spot) <= reach)
+            return ch;
+        if (!chest)
+            shortSpot = spot;
+        return null;
+    }
+
+    /// <summary>How far (world units) past its reach the game's pick can still answer a friend (Interaction.cs:249).</summary>
+    private const float PickPast = 1f;
+
+    /// <summary>Another living character with a body here.</summary>
+    private static bool Other(Character ch, Character self) =>
+        ch != null
+        && ch != self
+        && !ch.data.dead
+        && ch.gameObject.activeInHierarchy
+        && ch.refs.ragdoll != null;
+
+    /// <summary>The game lets <paramref name="ch"/> take the item. It feeds no bot (CharacterInteractible.IsInteractible,
+    /// CharacterInteractible.cs:128).</summary>
+    private static bool CanTake(Item item, Character ch) =>
+        item.canUseOnFriend && ch.refs.interactible != null && !ch.isBot;
+
+    /// <summary><see cref="CanTake"/>, from where the feeder's head is.</summary>
+    private static bool Takes(Item item, Character ch, Vector3 ownHead) =>
+        CanTake(item, ch) && !(Gated(item, ch) && FeedZone.FeederBehind(OffFront(ch, ownHead)));
+
+    /// <summary>The holding hand's shoulder (tracking space, real metres), as reach-out has it, but on the fixed neck: the
+    /// <c>Avatar.NeckDrop</c> setting must not move the held-out limits.</summary>
+    internal static System.Numerics.Vector3 Shoulder(bool left)
+    {
+        var rot = VRInput.HeadRotation.N();
+        return ReachOut.Shoulder(
+            HeadNeck.Point(VRInput.HeadPosition.N(), rot, BodySlotLayout.NeckFromHead, 1f),
+            BodySlotLayout.HeadYawDeg(rot),
+            left
+        );
     }
 
     private bool feedLogged;
@@ -2003,124 +2077,16 @@ internal sealed class SocialHands : IGripExtension
     private readonly HandOverVisit feedVisit = new();
     private string feedVisitItem;
 
-    private void EndFeedVisit()
-    {
-        if (feedVisit.Open)
-            Plugin.Log.LogInfo(
-                $"[interact.social] hand-over visit ended: {feedVisitItem}, {feedVisit.End()}"
-            );
-    }
-
-    /// <summary>What the hand-over did this frame (self-test: the ring just short of the mouth, #112).</summary>
+    /// <summary>What the hand-over did this frame (self-test).</summary>
     internal HandOverState FeedState { get; private set; }
 
-    /// <summary>The mouth or chest dwell finished this visit (self-test #224).</summary>
+    /// <summary>The hold's dwell finished this visit (self-test #224).</summary>
     internal bool FeedDwellReached => handOver.DwellReached;
 
     /// <summary>Refusals so far, by the rule that gave them (<see cref="HandOver.RefusedBy"/>). Never reset: the self-test compares two readings (#112).</summary>
-    private readonly int[] feedRefusals = new int[4];
+    private readonly int[] feedRefusals = new int[3];
 
     internal int FeedRefusals(HandOverRefusal by) => feedRefusals[(int)by];
-
-    /// <summary><paramref name="friend"/>'s body keeps the item in the hand with its controller at their mouth or chest
-    /// (<see cref="HandOver.HeldOffAtSpot"/>), from within <paramref name="degrees"/> of their front at the mouth: the
-    /// item, and its controller-held place (PlaceGap's shifted centre) or, with that inside their head, the feeder
-    /// (<see cref="FeedZone.KeptFromFront"/>).</summary>
-    private static bool HeldOffAtSpot(
-        Character c,
-        Character friend,
-        Item item,
-        Bounds box,
-        BodypartType part,
-        Vector3 point,
-        float grow,
-        float degrees
-    )
-    {
-        var driver = Avatar.AvatarPoseDriver.Of(c);
-        return driver != null
-            && HandOver.HeldOffAtSpot(
-                ReferenceEquals(driver.HeldBackBody, friend),
-                PlaceGap(c, item, box, PartPosition(friend, part, point)) - grow
-            )
-            && KeptFromFront(c, friend, item, box, part, HeldPlace(driver, item, box), degrees);
-    }
-
-    /// <summary>Where the controller holds the drawn item's middle, whatever a body has pushed it off.</summary>
-    private static Vector3 HeldPlace(Avatar.AvatarPoseDriver driver, Item item, Bounds box) =>
-        box.center + (driver.HeldItemPlace - item.rig.position);
-
-    /// <summary>The front rule for an item <paramref name="friend"/>'s body keeps: <see cref="FeedZone.KeptFromFront"/>
-    /// where it applies (<see cref="Fronts"/> has the exemptions).</summary>
-    private static bool KeptFromFront(
-        Character c,
-        Character friend,
-        Item item,
-        Bounds box,
-        BodypartType part,
-        Vector3 place,
-        float degrees
-    ) =>
-        part != BodypartType.Head
-        || !Gated(item, friend)
-        || FeedZone.KeptFromFront(
-            PartPosition(friend, BodypartType.Head, friend.Center).N(),
-            friend.data.lookDirection_Flat.N(),
-            box.center.N(),
-            place.N(),
-            HoldingHand(place).N(),
-            PartPosition(c, BodypartType.Head, c.Center).N(),
-            degrees
-        );
-
-    /// <summary>The gates the last <see cref="LogKeepMiss"/> line named (1 place off, 2 off their front); -1 when no
-    /// friend's body keeps the item uncounted.</summary>
-    private int keepMissWhy = -1;
-
-    private float keepMissAt = float.NegativeInfinity;
-
-    /// <summary>A friend's body keeps the item in the hand and the keep does not count as at their mouth
-    /// (<see cref="HeldOffAtSpot"/>): which gate held it back, when that changes, at most every 0.5 s. #119: in
-    /// feed-held-ahead's raise the host's body kept the food 0.42 m off its place for 10 s and no visit opened, so
-    /// nothing said whether the place or the front rule refused it.</summary>
-    private void LogKeepMiss(
-        Avatar.AvatarPoseDriver driver,
-        Character body,
-        Item item,
-        Bounds box,
-        BodypartType part,
-        Vector3 point,
-        float grow
-    )
-    {
-        if (body == null)
-        {
-            keepMissWhy = -1;
-            return;
-        }
-        var spot = PartPosition(body, part, point);
-        var c = Character.localCharacter;
-        float placeGap = PlaceGap(c, item, box, spot) - grow;
-        var place = HeldPlace(driver, item, box);
-        bool front = KeptFromFront(c, body, item, box, part, place, FeedZone.FrontDegrees);
-        int why = (placeGap <= HandOver.PlaceRadius ? 0 : 1) | (front ? 0 : 2);
-        if (why == keepMissWhy || Time.unscaledTime - keepMissAt < 0.5f)
-            return;
-        keepMissWhy = why;
-        keepMissAt = Time.unscaledTime;
-        // The front rule skips the angles off the mouth and for exempt items or friends: none to read there.
-        string frontNote =
-            part == BodypartType.Head && Gated(item, body)
-                ? System.FormattableString.Invariant(
-                    $"off their front: the food {OffFront(body, box.center):0} deg, its place {OffFront(body, place):0} (limit {FeedZone.FrontDegrees:0}; inside their head the player's counts), the hand {OffFront(body, HoldingHand(place)):0}, the player {OffFront(body, PartPosition(c, BodypartType.Head, c.Center)):0} (limit {FeedZone.FrontDegrees:0} with the hand at their face, else {FeedZone.FeederDegrees:0})"
-                )
-                : "front rule n/a";
-        Plugin.Log.LogInfo(
-            System.FormattableString.Invariant(
-                $"[interact.social] {item.name} kept by a friend's body, not counted at the spot (#119): item {Gap(box, spot) - grow:0.00} m from it, its place {placeGap:0.00} m (zone {HandOver.PlaceRadius:0.00}), {frontNote}, item {driver.HeldItemGap:0.00} m from its place"
-            )
-        );
-    }
 
     private static float LevelSpeed(Character ch)
     {
@@ -2128,35 +2094,13 @@ internal sealed class SocialHands : IGripExtension
         return new Vector2(v.x, v.z).magnitude;
     }
 
-    /// <summary>The drawn item at its controller-held place from <paramref name="spot"/> (m,
-    /// <see cref="FeedZone.PlaceGap"/>); with no hand-carried pose, infinite: nothing says the player holds it there.</summary>
-    private static float PlaceGap(Character c, Item item, Bounds box, Vector3 spot)
-    {
-        var driver = Avatar.AvatarPoseDriver.Of(c);
-        return driver != null && driver.HeldItemGap >= 0f
-            ? FeedZone.PlaceGap(
-                box.center.N(),
-                box.extents.N(),
-                item.rig.position.N(),
-                driver.HeldItemPlace.N(),
-                spot.N()
-            )
-            : float.PositiveInfinity;
-    }
-
-    /// <summary><see cref="PlaceGap"/> for the local player's held <paramref name="item"/>. For the MP test.</summary>
-    internal static float FeedPlaceGap(Item item, Vector3 target) =>
-        PlaceGap(Character.localCharacter, item, Instance.ItemBounds(item), target);
-
-    /// <summary>Once per hand-over, as it applies: where the item is, how far it lags its controller, and the gates the
-    /// dwell read, which tells food held to the mouth from food a friend's body held there (#119).</summary>
+    /// <summary>Once per hand-over, as it applies: what started it, and where everyone was.</summary>
     private void LogApplied(
-        Character c,
         Character friend,
         Item item,
-        Vector3 spot,
         bool left,
-        float placeGap,
+        float gap,
+        bool held,
         float feederSpeed,
         float friendSpeed
     )
@@ -2164,13 +2108,10 @@ internal sealed class SocialHands : IGripExtension
         if (feedLogged)
             return;
         feedLogged = true;
-        var driver = Avatar.AvatarPoseDriver.Of(c);
-        string sides = System.FormattableString.Invariant(
-            $", off the friend's front: the item {OffFront(friend, item.Center()):0} deg, the hand {OffFront(friend, HoldingHand(spot)):0}, the player {OffFront(friend, PartPosition(c, BodypartType.Head, c.Center)):0}"
-        );
+        var c = Character.localCharacter;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[interact.social] hand-over applies: {item.name} {FeedGap(item, spot):0.00} m from the spot, {(driver != null ? driver.HeldItemGap : -1f):0.00} m from its place on the controller, drawn at that place {placeGap:0.00} m from the spot, trigger {VRInput.Hand(left).Trigger:0.00}, feeder {feederSpeed:0.00} m/s, friend {friendSpeed:0.00} m/s{sides}"
+                $"[interact.social] hand-over applies: {item.name} {gap:0.00} m from the spot, {(held ? "held out" : "aimed")}, trigger {VRInput.Hand(left).Trigger:0.00}, feeder {feederSpeed:0.00} m/s, friend {friendSpeed:0.00} m/s, the player {OffFront(friend, PartPosition(c, BodypartType.Head, c.Center)):0} deg off their front"
             )
         );
     }
@@ -2179,22 +2120,22 @@ internal sealed class SocialHands : IGripExtension
     private const float HandOverTrigger = 0.6f;
 
     private readonly HandOver handOver = new();
+    private readonly FriendChoice choice = new();
     private readonly HandStill feedHand = new();
 
-    /// <summary>The hand-over owns the holding hand's trigger this frame (<see cref="HandOver.SuppressPrimary"/>), or
-    /// a squeeze at a friend's mouth from off their front does (<see cref="FrontPress"/>, #119).</summary>
-    public bool HandOverOwnsTrigger => handOver.SuppressPrimary || offFrontPress.OwnsTrigger;
+    /// <summary>The item and friend of the last finished cast (<see cref="HandOver.Served"/>).</summary>
+    private Item servedItem;
+    private Character servedFriend;
 
-    /// <summary>The off-front squeeze at a friend's mouth (#119) and whether this approach has logged it.</summary>
-    private readonly FrontPress offFrontPress = new();
+    /// <summary>The item is held out to <see cref="feedCandidate"/>, not at rest beside them: by the hand
+    /// (<see cref="heldOut"/>) or, for the chest and a friend on the ground, by the look.</summary>
+    private bool offered;
 
-    /// <summary>Seconds food was at a friend's mouth from off their front, by what kept it from being a try
-    /// (<see cref="FrontPress.Shut"/>), since the self-test last cleared it.</summary>
-    internal readonly float[] offFrontGates = new float[FrontPress.ShutKinds];
-    private bool offFrontLogged;
+    /// <summary>The holding hand is raised or out (<see cref="HandOver.HeldOut"/>).</summary>
+    private bool heldOut;
 
-    /// <summary>The near band's friend last frame: they keep the wider front cone (<see cref="FeedZone.FrontKeepDegrees"/>).</summary>
-    private Character lastNear;
+    /// <summary>The hand-over owns the holding hand's trigger this frame (<see cref="HandOver.SuppressPrimary"/>).</summary>
+    public bool HandOverOwnsTrigger => handOver.SuppressPrimary;
 
     /// <summary>How far (degrees) <paramref name="point"/> is off <paramref name="ch"/>'s front, from their head on the
     /// level along their own look (<c>lookDirection_Flat</c>, synced from every client): <see cref="FeedZone.OffFront"/>.</summary>
@@ -2205,67 +2146,39 @@ internal sealed class SocialHands : IGripExtension
             point.N()
         );
 
-    /// <summary>The front rule applies: an item the friend can take (as <c>usable</c> in <see cref="UpdateFeed"/>),
-    /// without the game's own feed window (<c>overrideFeedAngle</c>, the ritual dagger) and not on a friend fully
-    /// passed out, who has no angle rule (CharacterInteractible.cs:160-172).</summary>
+    /// <summary>The front rule applies: an item the friend can take (<see cref="CanTake"/>), without the game's own feed
+    /// window (<c>overrideFeedAngle</c>, the ritual dagger) and not on a friend fully passed out, who has no angle rule
+    /// (CharacterInteractible.cs:160-172).</summary>
     private static bool Gated(Item item, Character ch) =>
-        item.canUseOnFriend
-        && ch.refs.interactible != null
-        && !ch.isBot
-        && !item.overrideFeedAngle
-        && !ch.data.fullyPassedOut;
+        CanTake(item, ch) && !item.overrideFeedAngle && !ch.data.fullyPassedOut;
 
-    /// <summary>The item in <paramref name="box"/> may feed <paramref name="ch"/> at <paramref name="part"/>: anywhere but the
-    /// mouth, an item exempt from the front rule (<see cref="Gated"/>), within <paramref name="degrees"/> of their
-    /// front, or held out by a player who is (<see cref="Offered"/>).</summary>
-    private static bool Fronts(
-        Character ch,
-        BodypartType part,
-        Item item,
-        Bounds box,
-        float degrees
-    ) =>
-        part != BodypartType.Head
-        || !Gated(item, ch)
-        || OffFront(ch, box.center) <= degrees
-        || Offered(ch, item, box, degrees);
-
-    /// <summary>The local player stands within <paramref name="degrees"/> of <paramref name="ch"/>'s front and holds the
-    /// item to their mouth, wherever it hangs (<see cref="FeedZone.Offered"/>).</summary>
-    private static bool Offered(Character ch, Item item, Bounds box, float degrees)
+    /// <summary>Where on <paramref name="ch"/> an item goes: their drawn mouth, or their chest on the shirt
+    /// (<see cref="FeedZone"/>), along the bone's own axes.</summary>
+    internal static Vector3 Spot(Character ch, bool chest)
     {
-        var c = Character.localCharacter;
-        var driver = Avatar.AvatarPoseDriver.Of(c);
-        var head = PartPosition(ch, BodypartType.Head, ch.Center);
-        // No hand-carried pose reads as infinite: nothing is offered then. One under way keeps to the zone's exit radius.
-        float reach = degrees > FeedZone.FrontDegrees ? FeedExitRadius : HandOver.PlaceRadius;
-        if (PlaceGap(c, item, box, head) > reach)
-            return false;
-        return FeedZone.Offered(
-            head.N(),
-            ch.data.lookDirection_Flat.N(),
-            HoldingHand(HeldPlace(driver, item, box)).N(),
-            PartPosition(c, BodypartType.Head, c.Center).N(),
-            degrees
-        );
+        if (
+            ch.refs.ragdoll == null
+            || !ch.refs.ragdoll.partDict.TryGetValue(
+                chest ? BodypartType.Torso : BodypartType.Head,
+                out var part
+            )
+        )
+            return ch.Center;
+        var t = part.transform;
+        return chest
+            ? t.position + t.forward * FeedZone.ChestAhead
+            : t.position + t.up * FeedZone.MouthUp + t.forward * FeedZone.MouthAhead;
     }
 
-    /// <summary>The controller in the hand that holds the item.</summary>
-    private static Vector3 HoldingHand(Vector3 fallback) =>
-        VRRig.Instance != null ? VRRig.Instance.Hand(LocalHold.ItemInLeftHand).position : fallback;
-
-    /// <summary>The view is on <paramref name="ch"/> (<see cref="HandOver.Watches"/>): on the spot the item goes to or, at
-    /// the mouth, on their face.</summary>
-    private static bool LooksAt(Character ch, BodypartType part, Vector3 spot)
+    /// <summary>How far the item in the local player's hand is from <paramref name="spot"/>, by its nearest point as drawn,
+    /// where the controller holds it: a friend's body that keeps it off does not count (#119).</summary>
+    internal static float FeedGap(Item item, Vector3 spot)
     {
-        var eye = VRRig.Instance != null ? VRRig.Instance.Head : null;
-        return eye != null
-            && HandOver.Watches(
-                eye.position.N(),
-                eye.forward.N(),
-                spot.N(),
-                (part == BodypartType.Head ? Face(ch, spot) : spot).N()
-            );
+        bool left = LocalHold.ItemInLeftHand;
+        return Vector3.Distance(
+            HeldItemPoints.Nearest(item, VRRig.Instance.Hand(left), left, spot),
+            spot
+        );
     }
 
     private static Vector3 PartPosition(Character ch, BodypartType part, Vector3 fallback) =>
@@ -2280,10 +2193,12 @@ internal sealed class SocialHands : IGripExtension
             ? h.transform.position + h.transform.up * WitnessSight.HeadOver
             : fallback;
 
-    /// <summary>A held item the friend cannot take sits at their mouth or chest this frame: any refusal of its own
-    /// use at the holding hand is said as CantUse (<see cref="HandOver.ContextReason"/>, via
-    /// <see cref="Affordance.ReasonContext"/>).</summary>
-    private bool atFriendMouth;
+    /// <summary>Why the friend the item is for cannot take it (CantUse, WrongAngle): said for any refusal of the item's own
+    /// use at the holding hand (<see cref="HandOver.Context"/>, via <see cref="Affordance.ReasonContext"/>).</summary>
+    private DenyReason friendRefusal;
+
+    /// <summary>The spot of the friend the item is meant for but does not reach, for "too far" and its hint.</summary>
+    private Vector3? shortSpot;
 
     /// <summary>Installed as <see cref="Affordance.ReasonContext"/> by <see cref="SocialFeature"/>.</summary>
     internal static DenyReason RefusalContext(bool left, DenyReason reason, ref DenyHint hint)
@@ -2293,153 +2208,41 @@ internal sealed class SocialHands : IGripExtension
         var self = Instance;
         var r = HandOver.Context(
             reason,
-            self.atFriendMouth,
-            self.nearFriendMouth,
+            self.friendRefusal,
+            self.shortSpot != null,
             out bool atFriend,
             Inventory.PackPanel.Instance.OnRow(left)
         );
-        // "Closer", with the ring on the friend's mouth the item should go to.
-        if (atFriend && self.nearFriendSpot is { } spot)
+        if (atFriend && self.shortSpot is { } spot)
             hint = DenyHint.At(spot);
         return r;
     }
 
-    /// <summary>The friend's mouth or chest the held item is near (<see cref="nearFriendMouth"/>), for the hint.</summary>
-    private Vector3? nearFriendSpot;
-
-    /// <summary>The held item is near a friend's mouth or chest (within <see cref="NearFriendRadius"/>, wider than the
-    /// feed zone so a squeeze just off it still counts): the own-mouth eat refusal says "closer" at their mouth there.</summary>
-    private bool nearFriendMouth;
-
-    internal const float NearFriendRadius = HandOver.NearPlaceRadius;
-
-    /// <summary>The held item is at, or just short of, the mouth or chest of a friend who can take it: food there is not
+    /// <summary>The held item is in the zone of a friend in view who can take it, or is being fed to one: food there is not
     /// yet a bite of your own (<see cref="HeadUseReach.ForYourself"/>, #359).</summary>
     internal bool OffersFood { get; private set; }
 
-    private void ResetFeed()
+    /// <summary>Nobody is the target this frame. <see cref="OffersFood"/> and <see cref="shortSpot"/> stay: they also speak
+    /// of a friend the item does not reach.</summary>
+    private void EndHandOver()
     {
-        EndFeedVisit();
-        atFriendMouth = false;
-        nearFriendMouth = false;
-        OffersFood = false;
-        nearFriendSpot = null;
+        if (feedVisit.Open)
+            Plugin.Log.LogInfo(
+                $"[interact.social] hand-over visit ended: {feedVisitItem}, {feedVisit.End()}"
+            );
+        handOver.EndZone();
         feedCandidate = null;
-        lastNear = null;
-        keepMissWhy = -1;
-        handOver.Reset();
-        offFrontPress.Reset();
-        offFrontLogged = false;
+        friendRefusal = DenyReason.None;
         feedLogged = false;
         FeedState = HandOverState.None;
     }
 
-    /// <summary>The current friend stays in the zone: within <paramref name="radius"/>, and from their front at the
-    /// mouth (<see cref="FeedZone.FrontKeepDegrees"/>).</summary>
-    private static bool NearPart(
-        Character ch,
-        BodypartType part,
-        Bounds box,
-        float radius,
-        Item item
-    )
+    /// <summary>No item, no feeding (the setting, a menu) or a grip at work.</summary>
+    private void ResetFeed()
     {
-        if (ch.refs.ragdoll == null || !ch.refs.ragdoll.partDict.TryGetValue(part, out var body))
-            return false;
-        return Gap(box, body.transform.position) <= radius
-            && Fronts(ch, part, item, box, FeedZone.FrontKeepDegrees);
-    }
-
-    private static float Gap(Bounds box, Vector3 target) =>
-        FeedZone.Gap(box.center.N(), box.extents.N(), target.N());
-
-    private Item boundsItem;
-    private Collider[] boundsColliders;
-
-    /// <summary>The held item's solid colliders' world bounds, the colliders looked up once per item; its centre alone
-    /// without colliders.</summary>
-    private Bounds ItemBounds(Item item)
-    {
-        if (!ReferenceEquals(item, boundsItem))
-        {
-            boundsItem = item;
-            boundsColliders = item.GetComponentsInChildren<Collider>();
-        }
-        var box = new Bounds(item.Center(), Vector3.zero);
-        bool any = false;
-        for (int i = 0; i < boundsColliders.Length; i++)
-        {
-            var col = boundsColliders[i];
-            if (col == null || !col.enabled || col.isTrigger)
-                continue;
-            if (any)
-                box.Encapsulate(col.bounds);
-            else
-                box = col.bounds;
-            any = true;
-        }
-        // As the item is drawn in the hand (avatar.local's HeldItemScale): the feed zone meets what the player sees.
-        float f = Avatar.HeldItemScale.Factor(item);
-        if (f < 1f)
-            box = new Bounds(Avatar.HeldItemScale.ToVisual(item, box.center), box.size * f);
-        return box;
-    }
-
-    /// <summary>How far <paramref name="item"/> is from <paramref name="target"/> the way the feed zone counts it: from
-    /// the nearest point of its bounds (<see cref="FeedZone.Gap"/>). For the MP test.</summary>
-    internal static float FeedGap(Item item, Vector3 target) =>
-        Gap(Instance.ItemBounds(item), target);
-
-    /// <summary>The nearest other character whose <paramref name="part"/> is within <paramref name="radius"/> of the
-    /// item's box, and, unless <paramref name="anyAngle"/>, from their front (<see cref="Fronts"/>: the wider keep cone
-    /// for <paramref name="keep"/>).</summary>
-    private static Character NearestPart(
-        Character self,
-        BodypartType part,
-        Bounds box,
-        float radius,
-        Item item,
-        Character keep,
-        bool anyAngle = false
-    )
-    {
-        Character best = null;
-        float bestGap = radius;
-        var all = Character.AllCharacters;
-        for (int i = 0; i < all.Count; i++)
-        {
-            var ch = all[i];
-            if (
-                ch == null
-                || ch == self
-                || ch.data.dead
-                || !ch.gameObject.activeInHierarchy
-                || ch.refs.ragdoll == null
-                || !ch.refs.ragdoll.partDict.TryGetValue(part, out var body)
-            )
-                continue;
-            float d = Gap(box, body.transform.position);
-            if (
-                d <= bestGap
-                && (
-                    anyAngle
-                    || Fronts(
-                        ch,
-                        part,
-                        item,
-                        box,
-                        ReferenceEquals(ch, keep)
-                            ? FeedZone.FrontKeepDegrees
-                            : FeedZone.FrontDegrees
-                    )
-                )
-            )
-            {
-                bestGap = d;
-                best = ch;
-            }
-        }
-        return best;
+        EndHandOver();
+        OffersFood = offered = heldOut = false;
+        shortSpot = null;
     }
 
     /// <summary>Webs and fly traps (CharacterMovement.cs:657): each shake stroke is one jump press, felt as a ramp tick

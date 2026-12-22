@@ -57,29 +57,6 @@ public class SelfTestChecksTests
         Assert.Equal(expected, SelfTestChecks.OnLip(over));
 
     [Theory]
-    // #112's title case, MP run 17: the host 0.2 m lower about 1 m away; a little steeper is still a stand.
-    [InlineData(0.3f, true)]
-    [InlineData(0.2f, true)]
-    [InlineData(0.45f, true)]
-    // Level ground (the open ground of #119) is not the case; nor a drop the feed reach cannot get down to.
-    [InlineData(0.15f, false)]
-    [InlineData(0.6f, false)]
-    [InlineData(float.NaN, false)]
-    public void DownhillSpot_TakesASlopeAFeederCanStillReachDown(float drop, bool expected) =>
-        Assert.Equal(expected, SelfTestChecks.DownhillSpot(drop));
-
-    [Theory]
-    // After the step-ins down the slope the two stand about 0.7 m apart: most of the staged drop is left.
-    [InlineData(0.16f, true)]
-    [InlineData(0.1f, true)]
-    // A walked round to level ground, or below the host: the case was not played.
-    [InlineData(0.05f, false)]
-    [InlineData(-0.2f, false)]
-    [InlineData(float.NaN, false)]
-    public void DownhillAtHold_NeedsTheHostStillLower(float drop, bool expected) =>
-        Assert.Equal(expected, SelfTestChecks.DownhillAtHold(drop));
-
-    [Theory]
     // Ignored by the game's warp: lifted until the target is just past its 0.2 m.
     [InlineData(0.16f, 0f, 0.05f)]
     [InlineData(0.1f, -0.1f, 0.05f)]
@@ -108,45 +85,6 @@ public class SelfTestChecksTests
             0f,
             SelfTestChecks.ShortWarpLift(Vector3.Zero, new Vector3(level, up, 0f), near)
         );
-
-    [Theory]
-    // The worn-pack red: the eye 0.84 m from a mouth 0.55 m under it, wanted at 0.68 m: 0.63 m level becomes 0.40 m.
-    [InlineData(0.84f, 0.55f, 0.68f, 0.235f)]
-    // Already near enough, or nearer: no step back.
-    [InlineData(0.68f, 0.45f, 0.68f, 0f)]
-    [InlineData(0.57f, 0.4f, 0.68f, 0f)]
-    // A mouth further under the eye than the wanted gap: as near as level allows, never past it.
-    [InlineData(0.8f, 0.75f, 0.68f, 0.278f)]
-    public void LevelStepToGap_BringsTheEyeToTheGap(
-        float gap,
-        float drop,
-        float want,
-        float expected
-    ) => Assert.Equal(expected, SelfTestChecks.LevelStepToGap(gap, drop, want), 3);
-
-    [Theory]
-    // The item itself rested in the zone: the mouth dwell's refusal (#112).
-    [InlineData(HandOverRefusal.Dwell, 0.15f, false, FeedRefuseCase.AtMouth)]
-    [InlineData(HandOverRefusal.Dwell, 0.2f, true, FeedRefuseCase.AtMouth)]
-    // Inside the stay radius on its own, not kept: still in the zone.
-    [InlineData(HandOverRefusal.Dwell, 0.27f, false, FeedRefuseCase.AtMouth)]
-    // The friend's head and shoulders held it 0.26-0.42 m off (the slope runs): either rule may answer.
-    [InlineData(HandOverRefusal.Dwell, 0.26f, true, FeedRefuseCase.HeldOff)]
-    [InlineData(HandOverRefusal.Dwell, 0.42f, true, FeedRefuseCase.HeldOff)]
-    [InlineData(HandOverRefusal.Near, 0.42f, true, FeedRefuseCase.HeldOff)]
-    [InlineData(HandOverRefusal.Near, 0.47f, true, FeedRefuseCase.HeldOff)]
-    // Past the stay radius the zone holds only through a keep, which the frame-late read can miss.
-    [InlineData(HandOverRefusal.Dwell, 0.35f, false, FeedRefuseCase.HeldOff)]
-    // The near band on the way in, nothing holding the item: neither case.
-    [InlineData(HandOverRefusal.Near, 0.4f, false, FeedRefuseCase.None)]
-    [InlineData(HandOverRefusal.Squeeze, 0.1f, false, FeedRefuseCase.None)]
-    [InlineData(HandOverRefusal.None, 0.1f, true, FeedRefuseCase.None)]
-    public void RefuseCase_NamesWhereTheRefusalFoundTheItem(
-        HandOverRefusal by,
-        float itemGap,
-        bool kept,
-        FeedRefuseCase expected
-    ) => Assert.Equal(expected, SelfTestChecks.RefuseCase(by, itemGap, kept));
 
     [Theory]
     // A ground item: level, on the ground.

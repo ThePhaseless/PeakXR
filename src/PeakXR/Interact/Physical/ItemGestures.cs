@@ -219,7 +219,7 @@ internal static class ItemGestures
     /// <summary>
     /// The game feeds whoever its ray picked (Item.cs:977-990, :1034-1058): outside the hand-over that is a bare
     /// off-hand trigger. A feed that kills the friend (the ritual dagger) or would petrify the feeder to 100 waits for
-    /// the hand-over's squeeze (SocialHands.cs:1311-1318: KillsWhenFed :1311-1312, FeedSqueezeOnly :1316-1318). The
+    /// the hand-over's squeeze (<see cref="Social.SocialHands.FeedSqueezeOnly"/>). The
     /// petrify refusal names its cause; the lethal one buzzes (CantUse is haptic-only, as on the dagger's main trigger).
     /// StartUseSecondary runs on the level press, so a held trigger that sweeps onto a friend is checked too; a finished
     /// feed is left to the release (FeederAction ran once, StartUseSecondary is a no-op while using).
