@@ -63,25 +63,30 @@ internal sealed partial class SelfTestRunner
             || filler == null
             || pack == null
             || !Plugin.Settings.TryGetEntry("Inventory", "BackpackSlot", out ConfigEntry<bool> slot)
+            || !Plugin.Settings.TryGetEntry("UI", "ButtonLabels", out ConfigEntry<bool> labels)
             || !Plugin.Settings.TryGetEntry<string>("Input", "DominantHand", out var dominant)
         )
         {
             Fail(
-                "needs a Compass, an Apple, Bandages, a Backpack and the BackpackSlot and DominantHand settings"
+                "needs a Compass, an Apple, Bandages, a Backpack and the BackpackSlot, ButtonLabels and DominantHand settings"
             );
             yield break;
         }
         bool slotWas = slot.Value;
+        bool labelsWere = labels.Value;
         string handWas = dominant.Value;
         OnRestore(() =>
         {
             slot.Value = slotWas;
+            labels.Value = labelsWere;
             dominant.Value = handWas;
             foreach (var sheet in groundSheets)
                 Destroy(sheet);
             Destroy(groundMaterial);
         });
         slot.Value = true;
+        // A drawn item's hints and their see-through controller cross the cells whose colour is measured.
+        labels.Value = false;
         MakeGroundSheets();
         beltStateNotes.Clear();
         try
