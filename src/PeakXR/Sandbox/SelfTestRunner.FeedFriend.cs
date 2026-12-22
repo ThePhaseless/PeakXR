@@ -602,6 +602,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk || stepSkip != null)
             yield break;
         yield return FeedFromSideHeld(HeldItem());
+        FreeTurn(!LocalHold.ItemInLeftHand);
         // Let go before the checkpoint: its hand check steps A back round to the host's front, where the food feeds (b66 f4).
         Script(LocalHold.ItemInLeftHand).Trigger = 0f;
         yield return MpDropHeld();
@@ -638,6 +639,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         Vector3 Mouth() => SocialHands.Spot(host, chest: false);
+        // The free hand pointing at a pack on their back opens its wheel, and then a rest is not refused, on purpose.
+        HeadFrame(out _, out var forward, out _);
+        yield return MoveTrack(!left, FreeSide(!left), 0.3f);
+        HoldTurn(!left, HandLook(Vector3.down, forward));
         yield return MoveTrack(left, LowAhead(left), 0.3f);
         Affordance.ResetGate();
         float said = CueMark();
@@ -1098,12 +1103,12 @@ internal sealed partial class SelfTestRunner
     /// the hand does not point at (Interaction.cs:249).</summary>
     static string FeedPick(bool left)
     {
-        var pick = Interact.PhysicalInteraction.PickFrom(VRRig.Instance, left, out _);
+        var pick = SocialHands.Instance.AimPick(VRRig.Instance, left);
         return $"the hand's pick is {Label(pick)}{(PickedFriend(left) != null ? " (the friend)" : "")}";
     }
 
     static Character PickedFriend(bool left) =>
-        Interact.PhysicalInteraction.PickFrom(VRRig.Instance, left, out _) is Component pick
+        SocialHands.Instance.AimPick(VRRig.Instance, left) is Component pick
         && pick != null
         && pick.GetComponentInParent<Character>() is { } who
         && who != Character.localCharacter
@@ -1488,7 +1493,7 @@ internal sealed partial class SelfTestRunner
         if (eats == null)
             yield break;
         idleNote = "";
-        FriendFacesUphill();
+        FriendFaces(uphill: true);
         yield return FeedGive(MpFeedFood, left);
         if (stepOk)
             yield return IdleAtRest(left);
@@ -1514,21 +1519,25 @@ internal sealed partial class SelfTestRunner
         stepNote = idleNote;
     }
 
-    /// <summary>Turns the dummy to the highest ground 1 m round it, where A then stands: food in a resting hand hangs under
-    /// the mouth of a friend uphill, outside their zone, and would prove nothing.</summary>
-    static void FriendFacesUphill()
+    /// <summary>Turns the dummy to the ground 1 m round it where A then stands: the highest for <paramref name="uphill"/>
+    /// (food in a resting hand hangs under the mouth of a friend uphill, outside their zone, and would prove nothing), else
+    /// the most level with it.</summary>
+    static void FriendFaces(bool uphill)
     {
         var host = Host();
-        float highest = float.NegativeInfinity;
+        if (!Terrain(host.Center, Vector3.down, 4f, out var under))
+            return;
+        float best = float.NegativeInfinity;
         for (float yaw = 0f; yaw < 360f; yaw += 15f)
         {
             var at = host.Center + Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-            if (
-                !Terrain(at + Vector3.up, Vector3.down, 4f, out var ground)
-                || ground.point.y <= highest
-            )
+            if (!Terrain(at + Vector3.up, Vector3.down, 4f, out var ground))
                 continue;
-            highest = ground.point.y;
+            float rise = ground.point.y - under.point.y;
+            float fit = uphill ? rise : -Mathf.Abs(rise);
+            if (fit <= best)
+                continue;
+            best = fit;
             host.data.lookValues = new Vector2(yaw, 0f);
         }
     }
@@ -1930,6 +1939,7 @@ internal sealed partial class SelfTestRunner
         const bool left = false;
         var c = Character.localCharacter;
         yield return Guard(HostOnOpenGround("heal"), Now + 30f, _ => { });
+        FriendFaces(uphill: false);
         yield return FreeHands();
         if (!stepOk)
             yield break;
@@ -2193,7 +2203,8 @@ internal sealed partial class SelfTestRunner
         LookAtPoint(watch.Spot, exact: true);
         HeadFrame(out var head, out var forward, out _);
         // On the front of A's chest (0.22 m round its axis), which puts the bandage in the friend's zone too.
-        var goal = FeedHand(left, 0.05f, 0.45f, 0.14f);
+        // No lower: with the look 45 degrees down it is at A's belt, which keeps the item (#147).
+        var goal = FeedHand(left, 0.05f, 0.38f, 0.14f);
         if (forearm)
         {
             // Its forearm lies 0.05 to 0.3 m behind the grip (BodyZones.ForearmStart, ForearmEnd).
@@ -2209,6 +2220,8 @@ internal sealed partial class SelfTestRunner
         float angle = 0f;
         bool atBody = false;
         bool handAtBody = false;
+        // Resting at A's own slot starts no use, on purpose (#147): the hand must be clear of one.
+        int slot = -1;
         while (Now < end && !HealDone(c) && !watch.Spent && item != null && HeldItem() == item)
         {
             // Not on the bandage: their chest is then 38 degrees off the look, and nothing would be offered to them.
@@ -2222,6 +2235,7 @@ internal sealed partial class SelfTestRunner
                 angle = Vector3.Angle(eye.forward, watch.Spot - eye.position);
                 atBody = Interact.Physical.HeldGestures.AtBody;
                 handAtBody = Interact.Physical.HeldGestures.HandAtBody;
+                slot = Inventory.BodyInventory.Instance.HeldSlot(c, left);
             }
             if (trigger && Now >= placed + 0.45f)
                 Script(left).Trigger = 1f;
@@ -2231,7 +2245,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         watch.Sample();
         string note = F(
-            $"{what}: {watch.Note()}, {gap:0.00} m from their chest, which is {angle:0} deg off the look, at the body {atBody}, the hand too {handAtBody}, A's injury {Injury(c):0.00}, theirs {Injury(host):0.00}; {mpFrontNote}. "
+            $"{what}: {watch.Note()}, {gap:0.00} m from their chest, which is {angle:0} deg off the look, at the body {atBody}, the hand too {handAtBody}, at A's slot {slot}, the look {VRRig.Instance.Head.eulerAngles.x:0} deg down, A's injury {Injury(c):0.00}, theirs {Injury(host):0.00}; {mpFrontNote}. "
         );
         healNote += note;
         yield return FeedLetGo();

@@ -1998,6 +1998,20 @@ internal sealed class SocialHands : IGripExtension
     /// (<see cref="SocialPatches.FeedAngle"/>); <see cref="UpdateFeed"/> judges the side itself.</summary>
     internal bool Picking { get; private set; }
 
+    /// <summary>The game's own pick along the holding hand's aim, whichever way the two players look.</summary>
+    internal IInteractible AimPick(VRRig rig, bool left)
+    {
+        Picking = true;
+        try
+        {
+            return PhysicalInteraction.PickFrom(rig, left, out _);
+        }
+        finally
+        {
+            Picking = false;
+        }
+    }
+
     /// <summary>The friend the holding hand points at within <paramref name="reach"/> of the eye, by the game's own pick along
     /// that hand's aim (its line of sight, its tolerance). Sets <see cref="shortSpot"/> for one out of reach.</summary>
     private Character AimedFriend(Character self, VRRig rig, bool left, bool chest, float reach)
@@ -2015,16 +2029,7 @@ internal sealed class SocialHands : IGripExtension
                 && Vector3.Distance(eye, Spot(all[i], chest)) <= reach + PickPast;
         if (!any)
             return null;
-        IInteractible pick;
-        Picking = true;
-        try
-        {
-            pick = PhysicalInteraction.PickFrom(rig, left, out _);
-        }
-        finally
-        {
-            Picking = false;
-        }
+        var pick = AimPick(rig, left);
         // A worn pack, a thorn or a tick is its own target on a friend's body: aimed at, it is that friend.
         var at = pick is Object o && o != null ? pick.GetTransform() : null;
         var ch = at != null ? at.GetComponentInParent<Character>() : null;
