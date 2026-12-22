@@ -21,6 +21,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - A toss, a fall or a launch keeps you in your own eyes while you are awake, and the vignette closes in. When you pass out you still see your scout from outside. `Camera.DetachOnRagdoll` is now off and `ComfortEvents.Launch` is now a vignette pulse. A saved old default moves over once. For the old view behind your body, turn `Camera.DetachOnRagdoll` back on and set `ComfortEvents.Launch` to `ThirdPerson`. (#461)
 - The pause menu and its pages are smaller: at the default size none is wider than 65° of your view. `UI.MenuWidth` is now 2.2 m (a saved 2.4 moves to 2.2 once), and the main page's text reads about 1.4° tall. Small text on the main, controls and accolades pages grows as far as its button or box has room. (#433)
 - The reticle at your hand shows only over something that hand can use: what its grip would take, or rock in reach. Over plain ground or sky it is gone, and so are the game's reach, kick, boost, grasp, climb jump, rope, vine, spike and out-of-stamina marks there. A held launcher keeps its sight wherever you point it, because you aim with it. Set `UI.HUD.Reticle` to `Head` or `Hud` to keep the reticle on all the time. (#431)
+- You feed and heal a friend from a normal distance. Hold food out about 40 cm from their mouth, or a bandage about 40 cm from their chest, keep still for half a second, and it starts. Or point the hand with the item at them from up to 2 m and pull its trigger. A teal ring on their mouth or chest shows who gets the item and fills until they have it; with no ring, nothing is fed by itself. Food or a bandage in a resting hand does nothing by itself while you talk. From behind a friend both now say "Wrong angle"; before, a bandage worked from any side. Balloons, warp compasses and the healing amulet go to a friend only on the trigger. (#415)
 
 ### Fixed
 
@@ -51,6 +52,8 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - What glows is what your grip takes, on every controller and with your finger on or off the trigger. An open hand aimed at an item lights that item, not the one you look at. What you look at glows only while neither free hand aims at something of its own, and it stays dark when no grip would take it, such as with both hands full. (#429)
 - With both fists closed and the right one aimed at an item, the item no longer lands in the left hand, and the hold ring and its ticks no longer play there. (#429)
 - Landing from a jump no longer stretches the reticle at your hand into a wide bar. (#431)
+- Food held to a friend's lips feeds them. The spot it had to reach was inside their neck, 43 cm behind the mouth you see, so you had to push the food into their face. The spot for bandages was inside the chest too. (#415)
+- A bandage on your own chest or forearm treats you, also right next to a friend. (#415)
 
 ### Removed
 
