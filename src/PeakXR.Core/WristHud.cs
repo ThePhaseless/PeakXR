@@ -103,8 +103,8 @@ public static class WristHud
     /// centre.</summary>
     public const float IconsAbove = 32f;
 
-    /// <summary>Top of the numb mushrooms' group over the frame's top.</summary>
-    public const float MushroomsAbove = 59f;
+    /// <summary>Top of the numb mushrooms over the frame's top: their group ends at 59, but the caps swell past it.</summary>
+    public const float MushroomsAbove = 75f;
 
     /// <summary>Space between what already sits above the bar and the dying bar's row.</summary>
     public const float DyingGap = 8f;
@@ -112,8 +112,8 @@ public static class WristHud
     /// <summary>From the dying bar's centre to the left edge of the circle at its left end.</summary>
     public const float DyingLeft = 245f;
 
-    /// <summary>From the dying bar's centre down to the lower edge of its give-up prompt.</summary>
-    public const float DyingBelow = 27f;
+    /// <summary>From the dying bar's centre down to the lower edge of its two-line give-up prompt.</summary>
+    public const float DyingBelow = 44.5f;
 
     /// <summary>From the dying bar's centre down to the lower edge of the ghost message, shown once dead.</summary>
     public const float DeadBelow = 122f;

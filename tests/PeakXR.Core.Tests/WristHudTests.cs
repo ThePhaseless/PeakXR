@@ -62,8 +62,8 @@ public class WristHudTests
     }
 
     [Theory]
-    [InlineData(1f, false, 27f)]
-    [InlineData(1.5f, false, 27f)]
+    [InlineData(1f, false, 44.5f)]
+    [InlineData(1.5f, false, 44.5f)]
     [InlineData(1f, true, 122f)]
     [InlineData(1.5f, true, 122f)]
     public void DyingBar_StartsAtTheFramesLeftEdge_ClearOfTheIconsAndTheMushrooms(
@@ -75,7 +75,7 @@ public class WristHudTests
         var frame = new System.Numerics.Vector2(63f, 156f);
         // Px over the frame's top that the affliction icons and the numb mushrooms reach.
         foreach (
-            var (above, top) in new[] { (WristHud.IconsAbove, 32f), (WristHud.MushroomsAbove, 59f) }
+            var (above, top) in new[] { (WristHud.IconsAbove, 32f), (WristHud.MushroomsAbove, 75f) }
         )
         {
             var centre = WristHud.DyingBarCentre(frame, above, scale, dead);

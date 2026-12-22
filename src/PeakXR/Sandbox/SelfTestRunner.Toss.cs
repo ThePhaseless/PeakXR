@@ -18,11 +18,11 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>The toss as <c>CharacterGrabbing.Throw</c> sends it (CharacterGrabbing.cs:340-345): an acceleration for
-    /// one physics step, scaled per part by 0.7 to 1, so the body tumbles. About 6.5 m/s up and 3 m/s ahead, for
+    /// one physics step, scaled per part by 0.7 to 1, so the body tumbles. Tuned in game for
     /// <see cref="TossMinAir"/> in the air.</summary>
-    const float TossUp = 380f;
+    const float TossUp = 700f;
 
-    const float TossAhead = 180f;
+    const float TossAhead = 260f;
 
     const float TossMinRandom = 0.7f;
 
@@ -187,6 +187,7 @@ internal sealed partial class SelfTestRunner
         bool aloft = false;
         bool returning = false;
         var velocity = Vector3.zero;
+        var before = Vector3.zero;
         var frames = new List<TossFrame>(1024);
         // Private in the game; resolved here because only this step sends it.
         var push = GameMember.Method(
@@ -219,7 +220,8 @@ internal sealed partial class SelfTestRunner
             if (step.Frame != seen && step.Dt > 0f)
             {
                 seen = step.Frame;
-                var off = step.Anchor - velocity * step.Dt;
+                // The mean of the body's speed at both ends of the frame: at 15 fps gravity alone changes it by 1 m/s.
+                var off = step.Anchor - (velocity + before) * (0.5f * step.Dt);
                 frames.Add(
                     new TossFrame
                     {
@@ -273,6 +275,7 @@ internal sealed partial class SelfTestRunner
                     }
                 }
             }
+            before = velocity;
             velocity = RigDriver.ViewVelocity(c);
             returning = lowFrame >= 0 && control > TossReturnControl;
             if (lowFrame < 0 || control <= 0.9f)

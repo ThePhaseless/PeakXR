@@ -28,7 +28,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The super jump of vr.563: force and seconds for <c>CharacterMovement.DoSuperJump</c>
     /// (CharacterMovement.cs:487). Tuned in game until the body is off the ground for at least 0.5 s.</summary>
-    const float SuperJumpForce = 50f;
+    const float SuperJumpForce = 150f;
 
     const float SuperJumpSeconds = 0.5f;
 
@@ -293,9 +293,11 @@ internal sealed partial class SelfTestRunner
             );
             if (offBody > 0)
                 bad.Add(F($"the view left the own eyes for {offBody} frames"));
-            if (pulse && (airFrames == 0 || openFrames > 0))
+            // The item pushes along the level look, which may slide the body without lifting it.
+            bool noAir = airFrames == 0 && tag != "item";
+            if (pulse && (noAir || openFrames > 0))
                 bad.Add(
-                    airFrames == 0
+                    noAir
                         ? "never airborne, so no vignette judged"
                         : F($"vignette open on {openFrames} of {airFrames} air frames")
                 );

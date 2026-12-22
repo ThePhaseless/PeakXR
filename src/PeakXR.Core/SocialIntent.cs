@@ -192,11 +192,11 @@ public sealed class GiveUpHold
     public const string TriggersHint = "Pull both triggers";
 
     /// <summary>The game's give-up prompt in VR, in place of its keyboard key (#437), in the button names the
-    /// controller labels print.</summary>
+    /// controller labels print. On two lines: one would reach far past the stamina bar it stands over.</summary>
     public static readonly string Prompt =
         "BOTH: "
         + ControllerLabels.Glyph(VRControl.Grip)
-        + " + "
+        + "\n+ "
         + ControllerLabels.Glyph(VRControl.Trigger);
 
     /// <summary>Seconds both grips stay closed without the triggers before the hint: a full fist closes grip and
