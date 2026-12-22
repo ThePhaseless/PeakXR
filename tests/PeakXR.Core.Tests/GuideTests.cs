@@ -352,6 +352,39 @@ public class GuideTests
     }
 
     [Fact]
+    public void HelpUpDemo_AnOpenPalmTowardThemIsEnough()
+    {
+        // Issue #451: the palm held out is the reach; no grip, and no ring that asks for one.
+        const float Catch = 1f;
+        var demo = GuideTable.Get(GuideTopic.HelpUp);
+        Assert.Contains("open palm", demo.Caption, StringComparison.Ordinal);
+        Assert.All(demo.Right.Keys, k => Assert.Equal(0f, k.Grip + k.Trigger));
+        Assert.DoesNotContain(demo.Props, p => p.Shape == GuideShape.Target);
+        Assert.Contains(
+            demo.Sounds,
+            s => s.Sound == CueSound.WouldWork && Math.Abs(s.Time - Catch) < 0.01f
+        );
+
+        int friend = Array.FindIndex(demo.Props, p => p.Shape == GuideShape.Ball);
+        var toFriend = demo.PropPosition(friend, Catch) - demo.HandPosition(false, Catch);
+        Assert.InRange(toFriend.Length(), 0.15f, 0.25f);
+
+        // The ghost pad turns as Unity's Euler does: roll, then pitch.
+        var hand = demo.Right.Sample(Catch);
+        var palm = Vector3.Transform(
+            GripFrame.Palm(false),
+            Quaternion.CreateFromAxisAngle(Vector3.UnitX, hand.Pitch * MathF.PI / 180f)
+                * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, hand.Roll * MathF.PI / 180f)
+        );
+        Assert.True(
+            Vector3.Dot(palm, Vector3.Normalize(toFriend)) > 0.7f,
+            $"palm {palm} faces away from the friend {toFriend}"
+        );
+
+        TestUtil.Near(demo.HandPosition(false, 1.8f), demo.PropPosition(friend, 1.8f));
+    }
+
+    [Fact]
     public void GiveUpDemo_BothGripsAndBothTriggers()
     {
         var giveUp = GuideTable.Get(GuideTopic.GiveUp);
