@@ -184,7 +184,8 @@ internal sealed class PingPreview : MonoBehaviour
         var rig = VRRig.Instance;
         var eye = rig != null && rig.Head != null ? rig.Head.position : origin;
         DrawRay(withLine, origin, end, eye);
-        float size = VoiceIndicator.WorldSize(Vector3.Distance(eye, end), DotDegrees);
+        float distance = Vector3.Distance(eye, end);
+        float size = VoiceIndicator.WorldSize(distance, DotDegrees * MarkSize.FarShare(distance));
         var t = dot.transform;
         t.position = end;
         t.localScale = new Vector3(size, size, size);

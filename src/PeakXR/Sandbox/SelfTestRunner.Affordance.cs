@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
@@ -19,6 +20,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator AffordanceSteps()
     {
         yield return HandStep("vr.60-deny-piton-range", 20f, DenyPitonStep());
+        yield return HandStep("vr.675-far-marks", 60f, FarMarksStep());
         yield return HandStep("vr.61-deny-two-hands", 20f, DenyTwoHandStep());
         yield return HandStep("vr.62-deny-unusable", 20f, DenyUnusableStep());
         yield return HandStep("vr.63-sticky-throw", 25f, StickyThrowStep());
@@ -635,6 +637,213 @@ internal sealed partial class SelfTestRunner
         {
             UnityEngine.Object.Destroy(wall);
         }
+    }
+
+    /// <summary>
+    /// vr.675 (#446): the marks at the end of a far aim do not grow with the distance. A ChainShooter in the right hand,
+    /// then a RescueHook in the left, each aimed 20 degrees up at open sky. Its sight (<c>UI.HUD.Reticle</c> Hand, no
+    /// finger on the trigger), at least 35 m out, is at most 0.6 m and at least 0.65 degrees wide. With the finger on, the
+    /// refused aim's ring is within 10 % of 2.5 degrees times its far share (0.70 m at 40 m), and with
+    /// <c>UI.ActionHintText</c> on the reason's text stands clear above that ring. The limits are written out here, so the
+    /// step also runs on a build without the cap.
+    /// </summary>
+    IEnumerator FarMarksStep()
+    {
+        var cfg = UI.World.UIWorldFeature.Settings;
+        var hintText = AffordanceFeature.ActionHintText;
+        if (cfg == null || hintText == null || !Affordance.Enabled)
+        {
+            Fail("setup did not hold: no ui.world settings or ui.affordance");
+            yield break;
+        }
+        var wasReticle = cfg.Reticle.Value;
+        bool wasText = hintText.Value;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        try
+        {
+            cfg.Reticle.Value = UI.World.ReticleMode.Hand;
+            for (int i = 0; i < LauncherRingItems.Length; i++)
+            {
+                hintText.Value = false;
+                yield return FarMarksOf(LauncherRingItems[i], left: i == 1, fails, notes);
+                if (!stepOk)
+                    yield break;
+                yield return ReleaseHeld();
+                SweepNewItems();
+                EmptyHotbar(Character.localCharacter);
+            }
+            Conclude(fails, notes);
+        }
+        finally
+        {
+            cfg.Reticle.Value = wasReticle;
+            hintText.Value = wasText;
+        }
+    }
+
+    /// <summary>vr.675 for one launcher in one hand; <c>UI.ActionHintText</c> is off as it starts.</summary>
+    IEnumerator FarMarksOf(string launcher, bool left, List<string> fails, List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var pick = FindItem(SandboxActions.Items, launcher);
+        // Exact: a missing item must not resolve to its variant (RescueHook_Infinite).
+        if (pick == null || !string.Equals(pick.name, launcher, System.StringComparison.Ordinal))
+        {
+            fails.Add("setup did not hold: " + launcher + " not in the database");
+            yield break;
+        }
+        HeadFrame(out var head, out var forward, out var right);
+        float side = left ? -0.15f : 0.15f;
+        SetHand(left, head + forward * 0.35f + Vector3.down * 0.25f + right * side);
+        // The free hand hangs aside: no second grip, whose own label would show.
+        SetHand(!left, head - right * (side * 2f) - forward * 0.1f + Vector3.down * 0.7f);
+        // A resting thumb, or the open hand is the ping-aim pose (vr.265b); no finger, or the aim line draws.
+        Script(left).ThumbrestTouch = true;
+        Script(left).TriggerTouch = false;
+        yield return Wait(0.2f);
+        yield return GiveAndHold(pick, left);
+        if (!stepOk)
+            yield break;
+        yield return Wait(EquipWeldSettle);
+        if (LocalHold.ItemInLeftHand != left)
+        {
+            fails.Add(
+                $"setup did not hold: {launcher} not in the {(left ? "left" : "right")} hand"
+            );
+            yield break;
+        }
+
+        // 20 degrees up on the first heading with nothing in the way within 60 m.
+        var c = Character.localCharacter;
+        var level = Flat(rig.Head.forward);
+        var aim = Vector3.zero;
+        for (int i = 0; i < 12 && aim == Vector3.zero; i++)
+        {
+            var heading = Quaternion.Euler(0f, i * 30f, 0f) * level;
+            var up =
+                heading * Mathf.Cos(20f * Mathf.Deg2Rad)
+                + Vector3.up * Mathf.Sin(20f * Mathf.Deg2Rad);
+            if (Meets(rig.Head.position, up))
+                continue;
+            EndGlance();
+            rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), heading, Vector3.up));
+            LookAtPoint(rig.Head.position + up * 40f);
+            yield return HoldAim(up, () => false, 0.6f);
+            // The barrel starts beside the eye: its own line must be free too.
+            if (HeldRay(rig, left, out var from, out var dir) && !Meets(from, dir))
+                aim = up;
+        }
+        if (aim == Vector3.zero)
+        {
+            fails.Add(
+                $"setup did not hold: {launcher}: no heading of 12 free for 60 m at 20 deg up"
+            );
+            yield break;
+        }
+
+        // The sight. Its depth eases out to the miss (ReticleDepth), then the variant's own pop settles.
+        yield return HoldAim(aim, () => SightOut() >= 35f, 3f);
+        yield return HoldAim(aim, () => false, 0.5f);
+        float sightAt = SightOut();
+        if (sightAt < 35f)
+        {
+            fails.Add(
+                F(
+                    $"setup did not hold: {launcher}: its sight {sightAt:0.0} m out, not 35 m or more"
+                )
+            );
+        }
+        else
+        {
+            var p = UI.World.HudSplit.ReticlePoint;
+            float deg = ReticleDegrees(
+                UI.World.HudSplit.ReticleRoot,
+                rig.Head.position,
+                p,
+                out _,
+                out _
+            );
+            float wide = SpatialMath.SpanMeters(sightAt, deg);
+            string sight = F($"{launcher} sight {deg:0.00} deg, {wide:0.00} m at {sightAt:0.0} m");
+            notes.Add(sight);
+            if (wide > 0.6f || deg < 0.65f)
+                fails.Add(sight + ": outside 0.65 deg to 0.6 m");
+            yield return ShotAt($"vr-675-{launcher}-sight", p);
+        }
+
+        // The refused aim, before any press.
+        Script(left).TriggerTouch = true;
+        yield return HoldAim(aim, () => Interact.Aim.AimReticle.Red && Ring(out _, out _), 2f);
+        yield return HoldAim(aim, () => false, 0.3f);
+        if (!Interact.Aim.AimReticle.Red || !Ring(out var at, out float radius))
+        {
+            fails.Add(
+                $"setup did not hold: {launcher}: no refused aim ring (aim line red {Interact.Aim.AimReticle.Red})"
+            );
+            yield break;
+        }
+        float ringAt = Vector3.Distance(rig.Head.position, at);
+        float ringDeg = CueLayout.AngularDegrees(radius, ringAt);
+        float want = 2.5f * Mathf.Clamp(8f / ringAt, 0.4f, 1f);
+        string ring = F(
+            $"{launcher} refused ring {ringDeg:0.00} deg, {radius * 2f:0.00} m at {ringAt:0.0} m"
+        );
+        notes.Add(ring);
+        // 10 % at 40 m is 0.63 to 0.77 m, 0.9 to 1.1 degrees.
+        if (Mathf.Abs(ringDeg - want) > want * 0.1f)
+            fails.Add(ring + F($": not {want:0.00} deg within 10 %"));
+        yield return ShotAt($"vr-675-{launcher}-refused", at);
+
+        // Its reason's text, over the ring as the eye sees it.
+        AffordanceFeature.ActionHintText.Value = true;
+        yield return HoldAim(aim, () => AffordanceRuntime.LabelShown, 2f);
+        yield return HoldAim(aim, () => false, 0.3f);
+        if (!AffordanceRuntime.LabelShown || !Ring(out at, out radius))
+        {
+            fails.Add($"{launcher}: no text at the refused aim with UI.ActionHintText on");
+            yield break;
+        }
+        var label = AffordanceRuntime.Label;
+        var bounds = label.textBounds;
+        var eye = rig.Head.position;
+        var low = label.transform.TransformPoint(new Vector3(bounds.center.x, bounds.min.y, 0f));
+        // Elevations, not heights: the label stands nearer to the eye than its ring.
+        float clear =
+            Elevation(low - eye)
+            - Elevation(at - eye)
+            - CueLayout.AngularDegrees(radius, Vector3.Distance(at, eye)) * 0.5f;
+        string text = F(
+            $"{launcher} text '{AffordanceRuntime.LabelText.Split('\n')[0]}' {clear:0.00} deg over the ring's top"
+        );
+        notes.Add(text);
+        if (!(clear > 0f))
+            fails.Add(text + ": it lies on the ring");
+        yield return ShotAt($"vr-675-{launcher}-refused-text", at);
+
+        // Holds the barrel along a world direction until the condition holds or the time is up.
+        IEnumerator HoldAim(Vector3 along, System.Func<bool> done, float seconds)
+        {
+            for (float end = Now + seconds; Now < end && !done(); )
+            {
+                if (HeldRay(rig, left, out var start, out _))
+                    AimHeldAt(rig, left, start + along * 40f);
+                yield return null;
+            }
+        }
+
+        bool Meets(Vector3 from, Vector3 dir) =>
+            Interact.HandAim.FirstHit(c, from, dir, 60f, out _, QueryTriggerInteraction.Ignore);
+
+        float SightOut() =>
+            UI.World.HudSplit.ReticleShown
+                ? Vector3.Distance(rig.Head.position, UI.World.HudSplit.ReticlePoint)
+                : 0f;
+
+        bool Ring(out Vector3 centre, out float r) =>
+            AffordanceRuntime.HoverDrawn(left, out _, out centre, out r);
+
+        static float Elevation(Vector3 v) => Mathf.Asin(v.normalized.y) * Mathf.Rad2Deg;
     }
 
     /// <summary>The second half of vr.60: <paramref name="wall"/> moved so its face stands 1 m past the spike's

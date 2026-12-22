@@ -102,6 +102,16 @@ public class DenyCueTests
         Assert.Contains("off", why);
     }
 
+    [Theory]
+    [InlineData(30f, true)]
+    [InlineData(1f, false)]
+    public void Readable_ASmallRingPassesOnlyFarOut(float distance, bool readable)
+    {
+        var action = Eye + new Vector3(0f, 0f, distance);
+        float r = SpatialMath.SpanMeters(distance, 2f) * 0.5f;
+        Assert.Equal(readable, CueLayout.Readable(Eye, action, action, r, out _));
+    }
+
     [Fact]
     public void IsTinted_AcceptsTheValuesReadBackInGame()
     {

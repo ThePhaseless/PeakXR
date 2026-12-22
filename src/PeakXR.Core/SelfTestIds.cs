@@ -554,6 +554,7 @@ public static class SelfTestIds
         "vr.65-hints-off",
         "vr.66-refusal-over-ambient",
         "vr.67-edge-ring",
+        "vr.675-far-marks",
         "vr.70-passport",
         "vr.71-kiosk",
         "vr.72-keyboard",

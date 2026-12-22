@@ -25,6 +25,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private const int RingPoints = 24;
     private const float LabelPixels = 30f;
 
+    /// <summary>Em height in degrees of a short hint's label at <c>UI.TextScale</c> 1, for the self-test.</summary>
+    internal const float HintDegrees = LabelPixels * SpatialRuntime.MinDegreesPerPixel;
+
     /// <summary>The label of a mark whose text is the message (rig.camera's start height prompt): the game's interact
     /// prompt size, <see cref="ReadableText.PromptDegrees"/> at the floor <see cref="SpatialRuntime.MinDegreesPerPixel"/>,
     /// so its small line (72 %) still clears <see cref="ReadableText.MinDegrees"/>. <see cref="LabelPixels"/> is a
@@ -34,8 +37,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         SpatialRuntime.MinDegreesPerPixel
     );
 
-    /// <summary>Degrees kept between a prompt label's text and its own ring under it.</summary>
-    private const float PromptRingGap = 0.5f;
+    /// <summary>Degrees kept between a label's text and the ring under it.</summary>
+    private const float LabelRingGap = 0.5f;
     private const float LabelWidth = 480f;
     private const float LabelHeight = 100f;
     private const float HoverLabelAfter = 0.4f;
@@ -106,7 +109,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         public DenyHint Spot;
         public bool Notice;
 
-        /// <summary>Angular diameter of its rings (<see cref="CueLayout"/>).</summary>
+        /// <summary>Angular diameter of its rings (<see cref="CueLayout"/>), less far out
+        /// (<see cref="MarkSize.FarShare"/>).</summary>
         public float Degrees;
 
         /// <summary>The refused spot was the hand itself (a held item): the cue rides above the hand, clear of it.</summary>
@@ -560,10 +564,20 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// refused ring (else its teal valid-spot ring) is enabled and clearly visible. <paramref name="reason"/> is the
     /// hover's reason, <paramref name="center"/> that ring's centre. Hovers never reach <see cref="CueLog"/>, so this
     /// is how a step sees them.</summary>
-    public static bool HoverDrawn(bool left, out DenyReason reason, out Vector3 center)
+    public static bool HoverDrawn(bool left, out DenyReason reason, out Vector3 center) =>
+        HoverDrawn(left, out reason, out center, out _);
+
+    /// <summary>As above, with that ring's <paramref name="radius"/> in metres.</summary>
+    public static bool HoverDrawn(
+        bool left,
+        out DenyReason reason,
+        out Vector3 center,
+        out float radius
+    )
     {
         reason = DenyReason.None;
         center = default;
+        radius = 0f;
         var self = instance;
         if (self == null || !self.built)
             return false;
@@ -576,6 +590,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (ring == null)
             return false;
         center = ring.transform.position;
+        radius = ring.transform.localScale.x;
         return ring.sharedMaterial.color.a > 0.3f;
     }
 
@@ -1060,14 +1075,16 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         d.Drawn = true;
         var t = ring.transform;
         var center = t.position;
+        float distance = Vector3.Distance(center, eye);
         CueLog.Capture.Ring(
             d.Left,
             d.Reason,
             d.Glyph,
             center.N(),
-            CueLayout.AngularDegrees(t.localScale.x, Vector3.Distance(center, eye)),
+            CueLayout.AngularDegrees(t.localScale.x, distance),
             DenyTint.Active && tintOwner == d,
-            now
+            now,
+            distance
         );
     }
 
@@ -1123,16 +1140,17 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (!labelRoot.activeSelf)
             labelRoot.SetActive(true);
         // An overhang refusal is on a ceiling: its label hangs below it, not inside the rock.
-        var reason = labelOwner >= 0 ? OwnerCue.Reason : denied.Reason;
+        var cue = labelOwner >= 0 ? OwnerCue : denied;
+        // At a spot it rises along the text's own up: world up shrinks in view on a steep aim, back onto the ring.
         var p =
             anchor
-            + Vector3.up
-                * (
-                    reason == DenyReason.Overhang ? -0.12f
-                    : atHand ? CueLayout.AboveHand + 0.07f
-                    : labelOwner >= 0 && OwnerCue.ForceText ? PromptRise(anchor, eye)
-                    : 0.1f
-                );
+            + (
+                cue.Reason == DenyReason.Overhang ? Vector3.up * -0.12f
+                : atHand ? Vector3.up * (CueLayout.AboveHand + 0.07f)
+                : SpatialRuntime.FaceEye(anchor, eye, rig.Head.up)
+                    * Vector3.up
+                    * LabelRise(cue, anchor, eye)
+            );
         // Toward the eye, off the surface it is about (more for far spots), and never closer than a comfortable focus.
         var toEye = eye - p;
         float d = toEye.magnitude;
@@ -1163,25 +1181,27 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         );
         labelRoot.transform.SetPositionAndRotation(p, SpatialRuntime.FaceEye(p, eye, rig.Head.up));
         labelRoot.transform.localScale = new Vector3(mpp, mpp, mpp);
-        bool notice = labelOwner < 0 ? denied.Notice : OwnerCue.Notice;
-        var tc = ColorOf(notice);
+        var tc = ColorOf(cue.Notice);
         tc.a = alpha;
         label.color = tc;
     }
 
-    /// <summary>World metres a prompt label stands over its ring: the usual 0.1, or more when its taller text (more
-    /// <c>UI.TextScale</c>, a smaller world scale that moves the label away) would reach down into the ring.</summary>
-    private float PromptRise(Vector3 ring, Vector3 eye) =>
-        Mathf.Max(
+    /// <summary>Metres a label stands over the ring it is about: the usual 0.1, or more when its text would reach
+    /// down into the ring (a far spot, where 0.1 m is next to nothing in view; more <c>UI.TextScale</c>).</summary>
+    private float LabelRise(Cue cue, Vector3 ring, Vector3 eye)
+    {
+        float distance = Vector3.Distance(ring, eye);
+        return Mathf.Max(
             0.1f,
             0.5f
                 * SpatialMath.SpanMeters(
-                    Vector3.Distance(ring, eye),
+                    distance,
                     label.preferredHeight * SpatialRuntime.DegreesPerPixel
-                        + OwnerCue.Degrees
-                        + 2f * PromptRingGap
+                        + cue.Degrees * MarkSize.FarShare(distance)
+                        + 2f * LabelRingGap
                 )
         );
+    }
 
     private static void PoseCue(Cue cue, Vector3 eye, float alpha)
     {
@@ -1217,8 +1237,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         }
         link.SetPosition(0, cue.Position);
         link.SetPosition(1, spot);
+        float far = Vector3.Distance(spot, eye);
         link.widthMultiplier =
-            SpatialMath.SpanMeters(Vector3.Distance(spot, eye), cue.Degrees) * 0.06f;
+            SpatialMath.SpanMeters(far, cue.Degrees * MarkSize.FarShare(far)) * 0.06f;
         // A cue at the hand whose hint spot is on the body, with the hand at the face: no bar across the view.
         SetLine(
             link,
@@ -1317,7 +1338,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         }
         var dir = along / length;
         var at = from + along * CueMotion.Travel(now);
-        float size = SpatialMath.SpanMeters(Vector3.Distance(at, eye), cue.Degrees) * 0.4f;
+        float far = Vector3.Distance(at, eye);
+        float size = SpatialMath.SpanMeters(far, cue.Degrees * MarkSize.FarShare(far)) * 0.4f;
         var side = Vector3.Cross(dir, eye - at);
         side = side.sqrMagnitude > 1e-8f ? side.normalized : Vector3.up;
         cue.Chevron.SetPosition(0, at - dir * size + side * size * 0.8f);
@@ -1371,7 +1393,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             return;
         }
         float d = Vector3.Distance(pos, eye);
-        float r = SpatialMath.SpanMeters(d, degrees) * 0.5f;
+        float r = SpatialMath.SpanMeters(d, degrees * MarkSize.FarShare(d)) * 0.5f;
         // Depth-tested, so a ring behind a rock stays hidden (stereo-correct); lifted toward the eye off the surface it
         // marks so the surface does not cut it.
         if (d > 1e-3f)
@@ -1387,7 +1409,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     }
 
     /// <summary>Sets the label text when its owner, reason or distance (in 10 cm steps) changes: a TMP text change
-    /// re-meshes and the string allocates, so never per frame.</summary>
+    /// re-meshes and the string allocates, so never per frame. Every label text passes here, so this is where a small
+    /// line is held to the readable floor.</summary>
     private void SetLabel(int owner, DenyReason reason, float meters, string text)
     {
         int dm = Mathf.RoundToInt(Mathf.Max(0f, meters) * 10f);

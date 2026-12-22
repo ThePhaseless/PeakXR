@@ -694,8 +694,8 @@ internal sealed class HudSplit
     }
 
     /// <summary>Poses the head-locked or hand reticle. Called late and again right before rendering. The hand one shows
-    /// only over what a hand can act on (<see cref="HandReticle.TryPoint"/>), keeps the head one's angular size at any
-    /// distance and faces the eye; the game still picks and tints its variant (GUIManager.UpdateReticle,
+    /// only over what a hand can act on (<see cref="HandReticle.TryPoint"/>), keeps one angular size near and stops
+    /// growing far out (<see cref="MarkSize.FarShare"/>), and faces the eye; the game still picks and tints its variant (GUIManager.UpdateReticle,
     /// GUIManager.cs:667-745).</summary>
     public void PoseReticle(Transform head, HudLayout hud, UIWorldSettings cfg)
     {
@@ -732,6 +732,7 @@ internal sealed class HudSplit
                     MarkSize.Degrees(pixels * scale, distance),
                     MarkSize.ReticleRectDegrees
                 )
+                * MarkSize.FarShare(distance)
         );
         reticleBox.Rect.SetPositionAndRotation(
             point,

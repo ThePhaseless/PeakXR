@@ -20,6 +20,33 @@ public class MarkSizeTests
         );
     }
 
+    [Theory]
+    [InlineData(0f, 1f)]
+    [InlineData(3f, 1f)]
+    [InlineData(8f, 1f)]
+    [InlineData(20f, 0.4f)]
+    [InlineData(30f, 0.4f)]
+    [InlineData(40f, 0.4f)]
+    public void FarShare_IsFullNear_AndKeepsALeastShareFar(float distance, float share) =>
+        Assert.Equal(share, MarkSize.FarShare(distance), 4);
+
+    [Theory]
+    [InlineData(12f)]
+    [InlineData(20f)]
+    public void FarShare_KeepsTheMetresOfAMarkPastTheNearRange(float distance)
+    {
+        // #446: a fixed angle made the hand reticle 1.3 m wide at 40 m, an object in stereo.
+        static float Metres(float d) =>
+            SpatialMath.SpanMeters(d, MarkSize.ReticleRectDegrees * MarkSize.FarShare(d));
+        float near = Metres(8f);
+        Assert.InRange(Metres(distance), near * 0.99f, near * 1.01f);
+    }
+
+    [Fact]
+    public void FarShare_KeepsARefusalRingAtTheLeastSizeThatIsSeen() =>
+        // Under 2 degrees such a ring went unseen (CueLayout).
+        Assert.True(CueLayout.DenyDegrees * MarkSize.FarShare(1000f) >= 2f);
+
     [Fact]
     public void ReticleRect_InksAtLeastTheOldEndDot()
     {

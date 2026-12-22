@@ -181,6 +181,20 @@ public class CueCaptureTests
     }
 
     [Theory]
+    [InlineData(30f, true)]
+    [InlineData(1f, false)]
+    public void ASmallRing_PassesOnlyFarOut(float distance, bool fired)
+    {
+        // A ping refused at the sky, 30 m out: its ring is 2 degrees there (#446).
+        var c = new CueCapture();
+        Refuse(c, true, DenyReason.NoWall, 10f);
+        c.Ring(true, DenyReason.NoWall, CueGlyph.Slash, Spot, 2f, false, 10f, distance);
+        Assert.Equal(fired, c.Fired(true, DenyReason.NoWall, 9f, out var why));
+        if (!fired)
+            Assert.Contains("too small", why);
+    }
+
+    [Theory]
     [InlineData("reason")]
     [InlineData("ring")]
     [InlineData("haptic")]

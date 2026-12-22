@@ -387,13 +387,13 @@ public static class CueTones
 /// </summary>
 public static class CueLayout
 {
-    /// <summary>Angular diameter of a refused attempt's ring (about 4 cm at the hand, 22 cm at 2.5 m).</summary>
+    /// <summary>Angular diameter of a refused attempt's ring, up to <see cref="MarkSize.NearMeters"/> out (about 4 cm at the hand, 22 cm at 2.5 m).</summary>
     public const float DenyDegrees = 5f;
 
     /// <summary>Angular diameter of a pre-emptive "can't" ring: quieter than a refusal, it shows while aiming.</summary>
     public const float HoverDegrees = 2.5f;
 
-    /// <summary>The self-test's floor for a denial cue's angular diameter.</summary>
+    /// <summary>The self-test's floor for a denial cue's angular diameter, times <see cref="MarkSize.FarShare"/>.</summary>
     public const float MinDegrees = 3.5f;
 
     /// <summary>The self-test's limit for how far off the action's direction the cue may sit, in degrees.</summary>
@@ -448,7 +448,7 @@ public static class CueLayout
     /// <summary>
     /// The self-test's rule for a denial cue: seen from <paramref name="eye"/> looking at <paramref name="action"/>
     /// (the refused spot or hand), a ring at <paramref name="center"/> of <paramref name="radius"/> lies within
-    /// <see cref="MaxOffDegrees"/> of that view and spans at least <see cref="MinDegrees"/>.
+    /// <see cref="MaxOffDegrees"/> of that view and spans at least <see cref="MinDegrees"/> (less far out).
     /// </summary>
     public static bool Readable(
         Vector3 eye,
@@ -459,12 +459,14 @@ public static class CueLayout
     )
     {
         float off = SelfTestChecks.AngleOff(eye, action - eye, center);
-        float size = AngularDegrees(radius, Vector3.Distance(center, eye));
+        float distance = Vector3.Distance(center, eye);
+        float size = AngularDegrees(radius, distance);
+        float least = MinDegrees * MarkSize.FarShare(distance);
         why =
             off > MaxOffDegrees ? $"cue {off:0} deg off the action (max {MaxOffDegrees:0})"
-            : size < MinDegrees ? $"cue too small: {size:0.0} deg (min {MinDegrees:0.0})"
+            : size < least ? $"cue too small: {size:0.0} deg (min {least:0.0})"
             : $"cue {size:0.0} deg, {off:0} deg off the action";
-        return off <= MaxOffDegrees && size >= MinDegrees;
+        return off <= MaxOffDegrees && size >= least;
     }
 }
 

@@ -166,7 +166,11 @@ internal sealed class ThrowAimCue : MonoBehaviour
         bool landing = hit && !game;
         if (landing)
         {
-            float size = VoiceIndicator.WorldSize(Vector3.Distance(eye, info.point), LandDegrees);
+            float distance = Vector3.Distance(eye, info.point);
+            float size = VoiceIndicator.WorldSize(
+                distance,
+                LandDegrees * MarkSize.FarShare(distance)
+            );
             land.transform.position = info.point;
             land.transform.localScale = new Vector3(size, size, size);
         }

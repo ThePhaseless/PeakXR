@@ -58,7 +58,7 @@ public sealed class CueCapture
     }
 
     /// <summary>This frame the cue's ring is drawn: its centre and angular diameter from the eye; whether the red
-    /// preview is on.</summary>
+    /// preview is on; how far from the eye it is, metres (0: near).</summary>
     public void Ring(
         bool isLeft,
         DenyReason reason,
@@ -66,7 +66,8 @@ public sealed class CueCapture
         Vector3 center,
         float degrees,
         bool tint,
-        float time
+        float time,
+        float distance = 0f
     )
     {
         ref var h = ref Hand(isLeft);
@@ -74,6 +75,7 @@ public sealed class CueCapture
         h.Glyph = glyph;
         h.RingCenter = center;
         h.RingDegrees = degrees;
+        h.RingDistance = distance;
         h.RingAt = time;
         if (tint)
             h.TintAt = time;
@@ -156,7 +158,7 @@ public sealed class CueCapture
 
     /// <summary>
     /// True when, since <paramref name="since"/>, <paramref name="reason"/> was reported for this hand and its ring was
-    /// drawn at a readable size (<see cref="CueLayout.MinDegrees"/>), its sound played (refused, or the notice bell for
+    /// drawn at a readable size (<see cref="CueLayout.MinDegrees"/>, less far out), its sound played (refused, or the notice bell for
     /// a notice, none for a coaching mark, per <see cref="CueBudget.SoundFor"/>) and a haptic pulse reached the hand
     /// (or was muted by the setting). <paramref name="why"/> names the
     /// first missing channel, or describes the cue.
@@ -182,9 +184,10 @@ public sealed class CueCapture
             why = $"no ring drawn for {reason}";
             return false;
         }
-        if (h.RingDegrees < CueLayout.MinDegrees)
+        float least = CueLayout.MinDegrees * MarkSize.FarShare(h.RingDistance);
+        if (h.RingDegrees < least)
         {
-            why = $"ring too small: {h.RingDegrees:0.0} deg (min {CueLayout.MinDegrees:0.0})";
+            why = $"ring too small: {h.RingDegrees:0.0} deg (min {least:0.0})";
             return false;
         }
         if (tint && h.TintAt < since)
@@ -314,6 +317,9 @@ public struct CueHand
     public CueGlyph Glyph;
     public Vector3 RingCenter;
     public float RingDegrees;
+
+    /// <summary>Metres from the eye to the ring's centre: a far one may be smaller (<see cref="MarkSize.FarShare"/>).</summary>
+    public float RingDistance;
     public float RingAt;
 
     /// <summary>The in-view edge copy of the ring (<see cref="CueEdge"/>), drawn when the real spot is out of
