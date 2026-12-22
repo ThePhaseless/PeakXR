@@ -244,7 +244,9 @@ internal sealed partial class SelfTestRunner
         yield return WarpHome();
         yield return DummyStep("dummy.vr.451d-pull-up-left", 90f, () => MpPullUp(true));
         yield return WarpHome();
-        yield return DummyStep("dummy.vr.451e-pulled-up", 90f, MpPulledUp);
+        yield return DummyStep("dummy.vr.451e-pulled-up", 90f, () => MpPulledUp(false));
+        yield return WarpHome();
+        yield return DummyStep("dummy.vr.451f-pulled-up-still", 90f, () => MpPulledUp(true));
         yield return WarpHome();
         yield return HostWake();
         // Last: A wears the dummy's pack for it (they share a Player). A grip on the middle of the pack as drawn opens it

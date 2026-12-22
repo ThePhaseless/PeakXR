@@ -161,7 +161,7 @@ public static class FriendJudge
                     out note
                 );
             // The friend is the helper there.
-            case "vr.451e-pulled-up":
+            case "vr.451e-pulled-up" or "vr.451f-pulled-up-still":
                 return Verdict(
                     !o.Dead && !o.Fell,
                     o.Dead || o.Fell

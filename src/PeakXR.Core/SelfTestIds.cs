@@ -99,6 +99,7 @@ public static class SelfTestIds
         "dummy.vr.451c-pull-up-right",
         "dummy.vr.451d-pull-up-left",
         "dummy.vr.451e-pulled-up",
+        "dummy.vr.451f-pulled-up-still",
         "dummy.vr.586-cannibal-hold",
         "dummy.walk-to-host",
         "eat",

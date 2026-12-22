@@ -83,6 +83,7 @@ public static class MpSteps
         "vr.451c-pull-up-right",
         "vr.451d-pull-up-left",
         "vr.451e-pulled-up",
+        "vr.451f-pulled-up-still",
         "look-feed",
         "feed-aim",
         "feed-aim-miss",

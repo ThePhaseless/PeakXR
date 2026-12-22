@@ -11,7 +11,7 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// dummy.vr.451b to 451e: a climber on a real rock wall is pulled up until they stand on the ledge (#451), the friend by
+/// dummy.vr.451b to 451f: a climber on a real rock wall is pulled up until they stand on the ledge (#451), the friend by
 /// A's reach and A by the friend's. The friend is a player who keeps the climb button held
 /// (<see cref="DummyFriend.HoldsClimb"/>). vr.420's stage is a thin aircraft wing, where a pull ends in a fall whatever the
 /// reach does.
@@ -59,9 +59,13 @@ internal sealed partial class SelfTestRunner
         foreach (var jelly in pullJellies)
             if (jelly != null && Vector3.Distance(jelly.transform.position, lip) < 3f)
                 return false;
+        var across = Vector3.Cross(Vector3.up, dir);
+        // For A as wide as both hands: one line up the middle missed a 109 degree facet beside it.
+        float half = roundLip ? 0.3f : 0f;
+        for (float side = -half; side <= half + 0.05f; side += 0.3f)
         for (float y = hang.y; y < lip.y - 0.3f; y += 0.25f)
         {
-            var from = new Vector3(lip.x, y, lip.z) + dir * 1.6f;
+            var from = new Vector3(lip.x, y, lip.z) + across * side + dir * 1.6f;
             if (
                 !Terrain(from, -dir, 2.4f, out var face)
                 || !ClimbRules.GrabAngleOk(Vector3.Angle(face.normal, Vector3.up))
@@ -70,7 +74,6 @@ internal sealed partial class SelfTestRunner
             )
                 return false;
         }
-        var across = Vector3.Cross(Vector3.up, dir);
         for (float back = 0f; back <= 1.2f; back += 0.6f)
         for (float side = -0.5f; side <= 0.5f; side += 0.5f)
         {
@@ -89,13 +92,14 @@ internal sealed partial class SelfTestRunner
         return true;
     }
 
-    /// <summary>Up: standing on ground no lower than the lip, off the wall. The ground flag drops for single steps on a
+    /// <summary>Up: standing on top of the rock, off the wall, at most a sloping shoulder lower than the lip (two runs stood
+    /// for 6 s on one 0.5 m down). Nobody hangs less than 1.5 m under it. The ground flag drops for single steps on a
     /// still stand (<see cref="GripIntent.OnFeet"/>).</summary>
     bool OnLedgeTop(Character who) =>
         GripIntent.OnFeet(who.data.isGrounded, who.data.sinceGrounded)
         && !who.data.isClimbing
-        && who.data.groundPos.y > ledgeStand.y - 0.4f
-        && who.Center.y > ledgeStand.y + 0.5f;
+        && who.data.groundPos.y > ledgeStand.y - 0.8f
+        && who.Center.y > ledgeStand.y + 0.2f;
 
     (Vector3 Stand, Vector3 Outward, Vector3 Hang, string Ground)? pullShelf;
 
@@ -392,9 +396,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The other way round (dummy.vr.451e): A hangs on the wall by both grips, the friend on the ledge holds the game's
     /// reach button and looks at A. A pulls down with both arms as the pull comes, as a climber does, and must end up
-    /// standing on the ledge: the closed grips do not pin the body to its holds.
+    /// standing on the ledge: the closed grips do not pin the body to its holds. <paramref name="still"/> (dummy.vr.451f): A
+    /// only keeps both fists closed and must end up there too.
     /// </summary>
-    IEnumerator MpPulledUp()
+    IEnumerator MpPulledUp(bool still)
     {
         var c = Character.localCharacter;
         yield return FreeHands();
@@ -485,7 +490,7 @@ internal sealed partial class SelfTestRunner
             float stood = -1f;
             while (Now - start < PullTopSeconds && (stood < 0f || Now - stood < PullStands))
             {
-                if (Now - start < 0.6f)
+                if (!still && Now - start < 0.6f)
                     foreach (bool left in new[] { true, false })
                         SetHand(
                             left,
