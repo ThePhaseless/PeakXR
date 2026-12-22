@@ -31,6 +31,18 @@ public class VRTabColumnTests
     }
 
     [Fact]
+    public void TextScale_OnTheDefaultMenu_MeetsTheFloorAtTheFarCorner()
+    {
+        // The settings page, 1693x990 px, as wide as UI.MenuWidth makes it.
+        float d = PanelMath.DefaultMenuDistance;
+        float mpp = PanelMath.MenuMetersPerPixel(1693f, 990f, PanelMath.DefaultMenuWidth, d);
+        float far = VRTabColumn.FarDistance(d, 1693f * mpp, 990f * mpp);
+        float s = VRTabColumn.TextScale(24f, far, mpp);
+        Assert.InRange(s, 1.5f, 1.7f);
+        Assert.Equal(ReadableText.MinDegrees, ReadableText.Degrees(24f * mpp * s, far), 2);
+    }
+
+    [Fact]
     public void TextScale_NeverShrinksLargeText() =>
         Assert.Equal(1f, VRTabColumn.TextScale(60f, 1.5f, 0.001f));
 

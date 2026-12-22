@@ -23,8 +23,8 @@ public static class ReadableText
     /// published VR reading sizes: in distance-independent mm (1 dmm = 1 mm at 1 m, 17.5 dmm a degree) Google's
     /// Daydream guidelines size titles at 32 dmm and Dingler et al. 2018 found 41 +- 14 dmm preferred, both as cited
     /// by Kojic et al., QoMEX 2020 (arXiv:2004.01545), whose readers chose body text a little under Google's; Microsoft's HoloLens study puts comfortable reading at 0.6-0.75 degrees on a much sharper
-    /// display (learn.microsoft.com/windows/mixed-reality/design/typography). A whole menu cannot reach
-    /// <see cref="MinDegrees"/>: PEAK's 1773 px settings page would span 85 degrees.</summary>
+    /// display (learn.microsoft.com/windows/mixed-reality/design/typography). The boarding card in the hand is held to
+    /// it.</summary>
     public const float MinMenuDegrees = 1f;
 
     /// <summary>Largest <c>UI.TextScale</c>.</summary>
@@ -63,6 +63,24 @@ public static class ReadableText
         float needed = 2f * distance * MathF.Tan(MinDegrees * 0.5f * UnityQuat.Deg2Rad);
         return Math.Clamp(needed / height, 1f, MathF.Max(1f, maxScale));
     }
+
+    /// <summary>Font size, in canvas pixels of <paramref name="metersPerPixel"/>, whose em spans
+    /// <see cref="MinDegrees"/> at <paramref name="distance"/> metres; 0 for a degenerate scale. A menu a wall pulls in
+    /// shrinks with its distance, so it needs the same pixels.</summary>
+    public static float FloorPixels(float distance, float metersPerPixel) =>
+        metersPerPixel > 1e-9f
+            ? 2f * distance * MathF.Tan(MinDegrees * 0.5f * UnityQuat.Deg2Rad) / metersPerPixel
+            : 0f;
+
+    /// <summary>Size of an auto-sized text raised from its <paramref name="own"/> toward <paramref name="target"/> as
+    /// far as its box holds one line (<paramref name="lineHeight"/> in em); never below its own.</summary>
+    public static float FitLine(float own, float target, float boxHeight, float lineHeight) =>
+        MathF.Max(own, MathF.Min(target, boxHeight / lineHeight));
+
+    /// <summary>What each of two opposite margins gives up so the <paramref name="room"/> between them becomes
+    /// <paramref name="needed"/>; 0 when it already is that much.</summary>
+    public static float MarginCut(float room, float needed) =>
+        MathF.Max(0f, (needed - room) * 0.5f);
 
     /// <summary>Median of the first <paramref name="count"/> values, the body text size of a group so one
     /// footnote or heading does not decide it. Sorts that part of the array in place; 0 when empty.</summary>
