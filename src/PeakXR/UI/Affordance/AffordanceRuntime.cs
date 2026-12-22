@@ -97,6 +97,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             InnerRim;
         public LineRenderer Chevron;
 
+        /// <summary>Ring at a spot only: how much of <see cref="Inner"/> is drawn, 0 to 1.</summary>
+        public float Fill = 1f;
+
         public CueGlyph Glyph;
         public Vector3 Position;
         public DenyReason Reason;
@@ -187,9 +190,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private Cue tintOwner;
     private readonly Cue[] hovers = { new(), new() };
 
-    /// <summary>Per hand, the ring at a held item's second grip (<see cref="GripRing"/>): only its
-    /// <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/> and <see cref="Cue.Alpha"/>, and its
-    /// <see cref="Cue.Text"/> on the label when that is free.</summary>
+    /// <summary>Per hand, the ring at a held item's second grip, or at the spot a held item is meant for
+    /// (<see cref="GripRing"/>): only its <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/>
+    /// and <see cref="Cue.Alpha"/>, and its <see cref="Cue.Text"/> on the label when that is free.</summary>
     private readonly Cue[] grips = { new(), new() };
     private LineRenderer ray;
     private GameObject labelRoot;
@@ -486,9 +489,16 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// The free hand's ring at the held item's second grip: the hover's teal double ring at <paramref name="spot"/>
     /// at <paramref name="alpha"/>, which the caller fades (Core <see cref="SecondGripRing"/>), with no line, chevron
     /// or sound. <paramref name="text"/> shows on the label while nothing else does, whatever
-    /// <c>UI.ActionHintText</c> says. Call every frame it shows; a frame without a call hides it.
+    /// <c>UI.ActionHintText</c> says. <paramref name="fill"/> is how much of the inner ring is drawn, for a hold that
+    /// fills it (<see cref="Affordance.Goal"/>). Call every frame it shows; a frame without a call hides it.
     /// </summary>
-    public static void GripRing(bool left, Vector3 spot, float alpha, string text = null)
+    public static void GripRing(
+        bool left,
+        Vector3 spot,
+        float alpha,
+        string text = null,
+        float fill = 1f
+    )
     {
         var self = instance;
         if (self == null)
@@ -497,6 +507,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         g.Position = spot;
         g.Alpha = alpha;
         g.Text = text;
+        g.Fill = fill;
         g.Reason = DenyReason.Coach;
         g.Notice = true;
         g.ForceText = text != null;
@@ -517,6 +528,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             return false;
         center = g.Hint.transform.position;
         alpha = GripAlpha(g);
+        return true;
+    }
+
+    /// <summary>As above, with how much of the inner ring is drawn (0 to 1, in steps of one ring segment).</summary>
+    public static bool GripRingDrawn(bool left, out Vector3 center, out float alpha, out float fill)
+    {
+        fill = 0f;
+        if (!GripRingDrawn(left, out center, out alpha))
+            return false;
+        var inner = instance.grips[left ? 0 : 1].Inner;
+        if (inner.enabled)
+            fill = inner.loop ? 1f : (inner.positionCount - 1f) / RingPoints;
         return true;
     }
 
@@ -939,12 +962,19 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             PoseRing(g.Hint, g.Position, eye, alpha, GripColor, g.Degrees * CueMotion.Breathe(now));
             bool on = alpha > 0.001f;
             g.Inner.widthMultiplier = g.Hint.widthMultiplier;
-            SetLine(g.Inner, on, alpha, GripColor);
+            bool filled = on && g.Fill > 0f;
+            if (filled)
+            {
+                SetFill(g.Inner, g.Fill);
+                SetFill(g.InnerRim, g.Fill);
+            }
+            SetLine(g.Inner, filled, alpha, GripColor);
             g.HintRim.widthMultiplier = g.InnerRim.widthMultiplier =
                 g.Hint.widthMultiplier * GripRimWidth;
             SetLine(g.HintRim, on, alpha, GripRimColor);
-            SetLine(g.InnerRim, on, alpha, GripRimColor);
-            if (on && g.Text != null && (labelOwner == 2 + i || (none && !refusal)))
+            SetLine(g.InnerRim, filled, alpha, GripRimColor);
+            // A ring without text that follows one with text at the same hand clears its label.
+            if (on && (labelOwner == 2 + i || (g.Text != null && none && !refusal)))
             {
                 SetLabel(2 + i, DenyReason.Coach, 0f, g.Text);
                 // Taken in this pose, shown in this pose: a refusal with no text to show leaves no blank frame.
@@ -1306,6 +1336,23 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         }
         if (line.enabled != on)
             line.enabled = on;
+    }
+
+    /// <summary>The ring's first <paramref name="fill"/> as an arc from the top, clockwise as the eye sees it; the whole
+    /// closed ring from 1. Points are written only when their number changes.</summary>
+    private static void SetFill(LineRenderer ring, float fill)
+    {
+        bool full = fill >= 1f;
+        int n = full ? RingPoints : Mathf.Max(2, 1 + Mathf.RoundToInt(fill * RingPoints));
+        if (ring.loop == full && ring.positionCount == n)
+            return;
+        ring.loop = full;
+        ring.positionCount = n;
+        for (int i = 0; i < n; i++)
+        {
+            float a = i * Mathf.PI * 2f / RingPoints;
+            ring.SetPosition(i, new Vector3(Mathf.Sin(a), Mathf.Cos(a), 0f));
+        }
     }
 
     private static void PoseRing(
