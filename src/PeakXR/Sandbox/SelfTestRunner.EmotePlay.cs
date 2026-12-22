@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Emotes;
@@ -49,9 +48,6 @@ internal sealed partial class SelfTestRunner
     /// <summary><see cref="VRFade.Target"/> on the frame the emote started: <c>EmoteState.Begin</c> sets its hold
     /// synchronously, before the pick's hand move back delays the first read.</summary>
     float emotePlayStartFade;
-
-    /// <summary>Whether a pick flipped the wheel's page (the game's own page button, not the laser).</summary>
-    bool emotePlayFlipped;
 
     /// <summary>vr.582: under TrackedUnlessFullBody, AlwaysTracked and AlwaysAnimated with the default full-body list,
     /// then TrackedUnlessFullBody with the list naming the wheel emote, one wheel emote and the backflip are each picked
@@ -113,8 +109,6 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
         }
-        if (emotePlayFlipped)
-            notes.Add("pages were turned with the game's page button, not the laser");
         var all = string.Join("; ", notes);
         if (fails.Count > 0)
             Fail(string.Join("; ", fails) + " | " + all);
@@ -339,26 +333,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Turns the gesture emotes off for the step (a raised hand can wave, a fist thumbs-up, which would
-    /// replace the emote under test) and puts the wheel back on the page it showed.</summary>
+    /// replace the emote under test).</summary>
     void EmotePlayPin()
     {
         bool gestures = EmotesFeature.Gestures.Value;
-        var gui = GUIManager.instance;
-        var wheel =
-            gui != null && gui.emoteWheel != null
-                ? gui.emoteWheel.GetComponentInChildren<EmoteWheel>(true)
-                : null;
-        var page = GameMember.Field<EmoteWheel, int>("page");
-        int shown = wheel != null ? page(wheel) : 0;
         EmotesFeature.Gestures.Value = false;
-        emotePlayFlipped = false;
-        bodyRestore += () =>
-        {
-            EmotesFeature.Gestures.Value = gestures;
-            // The wheel is shut by now; its next OnEnable re-inits the slices from this page (EmoteWheel.cs:44-58).
-            if (wheel != null)
-                page(wheel) = shown;
-        };
+        bodyRestore += () => EmotesFeature.Gestures.Value = gestures;
     }
 
     /// <summary>One emote played from the wheel, then watched for <see cref="EmotePlayWatch"/> s. Frames 0.3-1.5 s in
@@ -475,7 +455,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Opens the emote wheel on <paramref name="hand"/>, hovers the slice playing <paramref name="anim"/> (null: the
-    /// first emote on the page shown that is neither Play Dead nor the backflip) by moving the hand across it, and lets
+    /// first emote on the wheel that is neither Play Dead nor the backflip) by moving the hand across it, and lets
     /// go. Sets <see cref="emotePlayData"/> and <see cref="emotePlayStart"/>, and brings the hand back to where it was.
     /// A wrong hover is taken back to the centre before the release: Play Dead would fall for 3 s.
     /// <paramref name="beforeRelease"/> runs with the slice hovered, just before the hand lets go.
@@ -511,23 +491,21 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return Wait(0.3f);
         var wheel = gui.emoteWheel.GetComponentInChildren<EmoteWheel>(true);
-        var sliceData = GameMember.Field<EmoteWheelSlice, EmoteWheelData>("emoteData");
-        var slice = wheel != null ? EmotePlaySlice(wheel, anim, sliceData) : null;
-        if (slice == null && wheel != null && anim != null && EmotePlayFlip(wheel, anim))
-        {
-            yield return null;
-            slice = EmotePlaySlice(wheel, anim, sliceData);
-        }
-        if (slice == null)
+        var slices = RadialWheels.EmoteSlices;
+        int at = EmotePlaySlice(slices, anim);
+        if (wheel == null || at < 0)
         {
             Script(hand).Secondary = false;
             Fail($"no '{anim ?? "wheel emote"}' slice on the emote wheel");
             yield break;
         }
-        var want = sliceData(slice);
-        var chosenEmote = GameMember.Field<EmoteWheel, EmoteWheelData>("chosenEmoteData");
-        // Most of the way across the drawn ring (WheelSize is its outer diameter), along the slice's steer direction.
-        float travel = UIWheelsFeature.Size.Value * 0.5f * 0.85f;
+        var slice = (EmoteWheelSlice)slices[at];
+        var want = UIWheelsFeature.SliceEmote(slice);
+        // Onto the middle of the slice in its own ring, along the slice's steer direction.
+        float travel = WheelSegment.Reach(
+            UIWheelsFeature.Size.Value * 0.5f,
+            at / wheel.slices.Length
+        );
         var across =
             Quaternion.AngleAxis(EmotePlaySliceTurn, slice.transform.forward) * slice.transform.up;
         yield return MoveTrack(
@@ -536,14 +514,14 @@ internal sealed partial class SelfTestRunner
             0.3f
         );
         yield return Wait(0.3f);
-        var chosen = chosenEmote(wheel);
+        var chosen = UIWheelsFeature.Chosen(wheel);
         if (chosen != want)
         {
             yield return MoveTrack(hand, start, 0.3f);
             yield return Wait(0.3f);
             Script(hand).Secondary = false;
             Fail(
-                $"the hand hovered '{(chosen != null ? chosen.anim : "nothing")}', not '{want.anim}' (now '{(chosenEmote(wheel) != null ? chosenEmote(wheel).anim : "nothing")}' at the release)"
+                $"the hand hovered '{(chosen != null ? chosen.anim : "nothing")}', not '{want.anim}' (now '{(UIWheelsFeature.Chosen(wheel) != null ? UIWheelsFeature.Chosen(wheel).anim : "nothing")}' at the release)"
             );
             yield break;
         }
@@ -567,17 +545,13 @@ internal sealed partial class SelfTestRunner
         yield return MoveTrack(hand, start, 0.2f);
     }
 
-    /// <summary>The slice on the wheel's current page playing <paramref name="anim"/>, or with null the first other
-    /// emote (not Play Dead or the backflip).</summary>
-    static EmoteWheelSlice EmotePlaySlice(
-        EmoteWheel wheel,
-        string anim,
-        AccessTools.FieldRef<EmoteWheelSlice, EmoteWheelData> data
-    )
+    /// <summary>Where in the open wheel's rings the slice playing <paramref name="anim"/> is, or with null the first
+    /// other emote (not Play Dead or the backflip); -1 when there is none.</summary>
+    static int EmotePlaySlice(UIWheelSlice[] slices, string anim)
     {
-        foreach (var slice in wheel.slices)
+        for (int i = 0; i < slices.Length; i++)
         {
-            var d = slice != null ? data(slice) : null;
+            var d = slices[i] is EmoteWheelSlice slice ? UIWheelsFeature.SliceEmote(slice) : null;
             if (d == null)
                 continue;
             if (
@@ -585,27 +559,9 @@ internal sealed partial class SelfTestRunner
                     ? d.anim == anim
                     : d.anim != EmotePlayDead && d.anim != EmotesFeature.PlayEmote.BackFlip
             )
-                return slice;
+                return i;
         }
-        return null;
-    }
-
-    /// <summary>Turns the open wheel to the page holding <paramref name="anim"/> with its own page buttons
-    /// (EmoteWheel.cs:68-83; slices show data[slice + 8 * page]). False when no page holds it.</summary>
-    bool EmotePlayFlip(EmoteWheel wheel, string anim)
-    {
-        int at = -1;
-        for (int i = 0; i < wheel.data.Length && at < 0; i++)
-            if (wheel.data[i] != null && wheel.data[i].anim == anim)
-                at = i;
-        if (at < 0 || wheel.slices.Length == 0)
-            return false;
-        var page = GameMember.Field<EmoteWheel, int>("page");
-        int target = at / wheel.slices.Length;
-        for (int i = 0; i < wheel.pages && page(wheel) != target; i++)
-            (page(wheel) < target ? wheel.nextButton : wheel.prevButton).onClick.Invoke();
-        emotePlayFlipped = true;
-        return page(wheel) == target;
+        return -1;
     }
 
     /// <summary>The drawn hand's grip off its controller, m, by vr.08's measure (<see cref="JudgeDrawnHand"/>).

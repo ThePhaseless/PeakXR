@@ -76,6 +76,15 @@ public class DrawOrderTests
     }
 
     [Fact]
+    public void Wheel_SortsOverHandUiAndUnderEveryHeldPage()
+    {
+        // The two rings cover the wrist display and the belt slots (#439); a page held up still covers the wheel.
+        Assert.True(DrawOrder.Wheel > DrawOrder.HandUi);
+        foreach (int original in new[] { int.MinValue, 0, 5, int.MaxValue })
+            Assert.True(DrawOrder.HeldPage(original) > DrawOrder.Wheel);
+    }
+
+    [Fact]
     public void LoadingRoom_SortsBehindEverythingOnIt()
     {
         Assert.True(DrawOrder.LoadingRoom < 0);

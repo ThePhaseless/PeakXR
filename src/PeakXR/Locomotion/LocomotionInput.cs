@@ -439,11 +439,11 @@ internal static class LocomotionInput
             input.interactWasReleased |= Mapper.Released(VRAction.Interact);
         }
         bool canSwitch = !input.itemSwitchBlocked;
-        // The emote wheel flips its page on the same two flags (EmoteWheel.cs:32-39); in VR only the opening hand's
-        // flick does that (RadialWheels, #439).
-        bool cycles = canSwitch && !UI.Wheels.RadialWheels.Paging;
-        input.selectSlotForwardWasPressed |= cycles && Mapper.Pressed(VRAction.HotbarNext);
-        input.selectSlotBackwardWasPressed |= cycles && Mapper.Pressed(VRAction.HotbarPrevious);
+        input.selectSlotForwardWasPressed |= canSwitch && Mapper.Pressed(VRAction.HotbarNext);
+        input.selectSlotBackwardWasPressed |= canSwitch && Mapper.Pressed(VRAction.HotbarPrevious);
+        // The open emote wheel would turn its page on these two (EmoteWheel.cs:32-39); in VR all pages show at once (#439).
+        if (UI.Wheels.RadialWheels.EmoteOpen)
+            input.selectSlotForwardWasPressed = input.selectSlotBackwardWasPressed = false;
 
         var move = active ? MoveStick(dominantLeft, dt) : Ramp.Update(NVector2.Zero, dt);
         if (Time.time < testPushUntil)
@@ -603,12 +603,9 @@ internal static class LocomotionInput
     {
         ref var hand = ref VRInput.Hand(!dominantLeft);
         // A chord holding this stick's click (recenter, bug report) is not a walk: a Vive wand's rim click walks.
-        // Nor is a flick that turned the emote page and is still over as the wheel closes: walking ends the emote
-        // (CharacterAnimations.cs:278, #439).
-        bool taken =
-            Diagnostics.DebugGesture.StickTaken(!dominantLeft)
-            || UI.Wheels.RadialWheels.FlipHeld(!dominantLeft);
-        var raw = taken ? NVector2.Zero : Num2(hand.Stick);
+        var raw = Diagnostics.DebugGesture.StickTaken(!dominantLeft)
+            ? NVector2.Zero
+            : Num2(hand.Stick);
         var stick = Stick.Apply(raw, LocomotionConfig.Deadzone, 0.95f);
         if (LocomotionConfig.HandRelative && hand.Tracked && VRInput.HeadTracked)
             stick = MoveInput.HandRelative(

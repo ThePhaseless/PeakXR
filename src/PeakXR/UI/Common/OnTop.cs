@@ -8,8 +8,8 @@ namespace PeakXR.UI.Common;
 
 /// <summary>
 /// The rule for UI at the player's own hands (wheels, wrist display, friend feed): draw it without the depth test, so
-/// the hand, forearm and held item it belongs to never cover or cut it, and sort it at <see cref="DrawOrder.HandUi"/>,
-/// after smoke but under the comfort overlays. Small hand UI showing through a wall the hand is pressed against is
+/// the hand, forearm and held item it belongs to never cover or cut it, and sort it at <see cref="DrawOrder.HandUi"/>
+/// (the opened wheels at <see cref="DrawOrder.Wheel"/>), after smoke but under the comfort overlays. Small hand UI showing through a wall the hand is pressed against is
 /// the accepted cost. A material modifier rather than a swapped material: the game keeps owning the graphic's
 /// material, the mask stencil (applied before this) is kept, and TMP text runs it too
 /// (TMP_MaterialManager.GetMaterialForRendering calls every IMaterialModifier). UI shaders read their ZTest from
@@ -63,13 +63,14 @@ internal sealed class OnTop : MonoBehaviour, IMaterialModifier
         Scratch.Clear();
     }
 
-    /// <summary>Gives <paramref name="box"/>'s own (nested) canvas the hand-UI sorting order.</summary>
-    public static void Sort(Component box)
+    /// <summary>Gives <paramref name="box"/>'s own (nested) canvas its sorting order: <see cref="DrawOrder.HandUi"/>, or
+    /// <see cref="DrawOrder.Wheel"/> for the opened wheels.</summary>
+    public static void Sort(Component box, short order = DrawOrder.HandUi)
     {
         if (box == null || !box.TryGetComponent<Canvas>(out var canvas))
             return;
         canvas.overrideSorting = true;
-        canvas.sortingOrder = DrawOrder.HandUi;
+        canvas.sortingOrder = order;
     }
 
     /// <summary>Destroys every clone (VR stopped); graphics still on top build fresh ones on their next rebuild.</summary>

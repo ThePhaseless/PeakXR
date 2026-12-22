@@ -2,10 +2,8 @@ using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
-using PeakXR.UI.Spatial;
 using PeakXR.UI.World;
 using PeakXR.VR;
-using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -21,10 +19,9 @@ namespace PeakXR.UI.Wheels;
 /// the hand, forearm and a backpack under the hand never cover it; it is shrunk to look as big as a wheel at the
 /// hand. Each frame the hand's travel from that spot picks a slice through <see cref="RadialSelector"/>, and the slice's own
 /// Hover/Dehover run, so releasing the button resolves through the game's Choose exactly as with a gamepad.
-/// The emote wheel is picked by the hand over its drawn ring or the laser (shown while it is open; the slices' own
-/// pointer enter/exit hover them). The opening hand's stick flicked sideways turns its page (<see cref="PageFlick"/>,
-/// #439; on a Vive wand, whose pad is busy holding the wheel, the other hand's pad), so the game's page buttons are
-/// hidden and a label over the wheel names the page and the control. Its full-screen dimmer is hidden. The backpack wheel opens
+/// The emote wheel shows all its pages at once (#439): page 1 is the inner ring and each further page a ring around it.
+/// It is picked by the hand over a drawn ring or the laser (shown while it is open; the slices' own pointer enter/exit
+/// hover them), and the game's page buttons are hidden. Its full-screen dimmer is hidden. The backpack wheel opens
 /// only with <c>Inventory.PackPanel</c> off (with it on, inventory.vr draws its own copies of it in the world, PackWheelView); here it gets a place
 /// in view (<see cref="WheelPlane.InView"/>, toward the opening hand's lower corner) and is picked with its stick or
 /// the laser.
@@ -113,15 +110,12 @@ internal sealed class RadialWheels : MonoBehaviour
         return true;
     }
 
-    /// <summary>The emote wheel is open on a VR hand, whose stick turns its page: nothing else may.</summary>
-    public static bool Paging => instance != null && instance.emote.IsOpen;
+    /// <summary>The emote wheel is open on a VR hand.</summary>
+    public static bool EmoteOpen => instance != null && instance.emote.IsOpen;
 
-    /// <summary>This controller's stick turned an emote page and has not been back in the centre since: it neither walks
-    /// nor turns until then, also once the wheel has closed.</summary>
-    public static bool FlipHeld(bool left) => instance != null && instance.emote.FlipHeld(left);
-
-    /// <summary>Self-test: the page label over the emote wheel, null before the first open.</summary>
-    internal static TextMeshProUGUI PageLabel => instance != null ? instance.emote.PageText : null;
+    /// <summary>Self-test: the open emote wheel's slices, the inner ring first; empty while it is closed.</summary>
+    internal static UIWheelSlice[] EmoteSlices =>
+        EmoteOpen ? instance.emote.Slices : System.Array.Empty<UIWheelSlice>();
 
     private void LateUpdate()
     {
@@ -238,6 +232,9 @@ internal sealed class WheelDriver
     private UIWheelSlice[] slices = System.Array.Empty<UIWheelSlice>();
     private NVector2[] directions = System.Array.Empty<NVector2>();
     private bool[] enabled = System.Array.Empty<bool>();
+
+    // Slices in one ring; the further rings follow the inner one in the arrays above.
+    private int perRing = 1;
     private bool open,
         left;
     private int selected = -1;
@@ -247,25 +244,8 @@ internal sealed class WheelDriver
     private float span = 1f;
     private float drawScale = 1f;
 
-    // The emote wheel's pages: whose stick turns them, and what the label over the wheel says now.
-    private readonly PageFlick flick = new();
-    private bool pageLeft,
-        flipped;
-    private TextMeshProUGUI pageText;
-    private (int Page, bool Left, bool Pad)? labelled;
-
-    // Between the ring and the label, as a share of the wheel's drawn diameter.
-    private const float LabelGap = 0.04f;
-
-    // The label's plate: as opaque as the wrist display's, and its margin in letter heights.
-    private const float PlateOpacity = 0.85f;
-    private const float PlatePad = 0.4f;
-
-    // Extra eye distance (m) the label is sized for, so leaning back keeps it readable.
-    private const float LeanBack = 0.1f;
-
-    /// <param name="handDriven">The hand's travel from the wheel centre picks the slice and its stick turns the page
-    /// (emote). Off: only the stick picks here, and another feature steers by hand (backpack, inventory.vr).</param>
+    /// <param name="handDriven">The hand's travel from the wheel centre picks the slice (emote). Off: only the stick picks
+    /// here, and another feature steers by hand (backpack, inventory.vr).</param>
     public WheelDriver(string name, bool handDriven)
     {
         box = new HudBox(name);
@@ -285,16 +265,13 @@ internal sealed class WheelDriver
     /// <summary>The hand is over the ring and its travel picks the slice; the laser stands down meanwhile.</summary>
     public bool HandPicking => open && handDriven && selector.Active;
 
-    public bool FlipHeld(bool hand) => flick.Held && pageLeft == hand;
-
-    public TextMeshProUGUI PageText => pageText;
+    public UIWheelSlice[] Slices => slices;
 
     public void Forget()
     {
         hidden.Clear();
         box.Forget();
-        flick.Reset();
-        pageText = null;
+        DropRings();
         open = false;
         wheel = null;
         drawn = null;
@@ -311,10 +288,7 @@ internal sealed class WheelDriver
         // Before `open` goes: the game shows its own page buttons again on a wheel that stays up without VR.
         if (open && wheel is EmoteWheel e && e != null)
             e.InitWheel();
-        flick.Reset();
-        if (pageText != null)
-            Object.Destroy(pageText.transform.parent.gameObject);
-        pageText = null;
+        DropRings();
         open = false;
         selected = -1;
     }
@@ -334,9 +308,6 @@ internal sealed class WheelDriver
             }
             open = false;
             selected = -1;
-            // Only a flick still over: ordinary walking is none of the wheel's.
-            if (flick.Held)
-                flick.Update(PageStick());
             return;
         }
         if (!open || current != wheel)
@@ -359,18 +330,6 @@ internal sealed class WheelDriver
 
         if (handDriven)
         {
-            bool turned = flipped;
-            flipped = false;
-            if (current is EmoteWheel pages)
-            {
-                TurnPage(pages);
-                HidePageButtons(pages);
-                LabelPage(pages, rig);
-                // The new page's slices learn in their own Update whether they can play (EmoteWheelSlice.cs:31-34), so
-                // the pick waits one frame: hovered now, an on-the-ground emote would be taken in mid-air.
-                if (flipped)
-                    return;
-            }
             var hand = rig.Hand(left);
             // Travel in the wheel's plane; the eye-ward shift is along its normal, so it drops out here.
             var travel = hand != null ? hand.position - center : Vector3.zero;
@@ -378,123 +337,21 @@ internal sealed class WheelDriver
                 Vector3.Dot(travel, rotation * Vector3.right),
                 Vector3.Dot(travel, rotation * Vector3.up)
             );
-            // The hand picks only over the drawn ring: not in its centre hole, not past its outer edge. The wheel's
-            // drawn diameter is WheelSize (see Open), so the ring's radii follow from the wedge's measured shape.
+            // The hand picks only over the drawn rings: not in the centre hole, not past the last one's outer edge. The
+            // inner ring's drawn diameter is WheelSize (see Open), so the radii follow from the wedge's measured shape.
             float outer = UIWheelsFeature.Size.Value * 0.5f;
             selector.FlickDistance = WheelSegment.PickStart(outer, UIWheelsFeature.PickDepth.Value);
             selector.MaxDistance = outer;
+            selector.Rings = slices.Length / perRing;
+            selector.RingStep = WheelSegment.RingStep(outer);
             selector.Update(handOffset, out var direction);
-            Steer(direction, authoritative: true);
-            if (turned)
-                HoverUnderLaser();
+            Steer(direction, authoritative: true, selector.Ring);
             return;
         }
         var stick = VRInput.Hand(left).Stick;
         var stickVector = new NVector2(stick.x, stick.y);
         if (stickVector.LengthSquared() >= RadialSelector.StickThresholdSq)
             Steer(stickVector, authoritative: true);
-    }
-
-    /// <summary>The stick that turns the page. A wand's pad reports a side click from 0.5 out
-    /// (<see cref="WandPad.TurnSide"/>), and every one counts, so its side goes in as a full deflection.</summary>
-    private NVector2 PageStick()
-    {
-        ref var hand = ref VRInput.Hand(pageLeft);
-        var stick = hand.Stick;
-        if (hand.WandPad)
-            return new NVector2(
-                stick.x > 0f ? 1f
-                    : stick.x < 0f ? -1f
-                    : 0f,
-                0f
-            );
-        return new NVector2(stick.x, stick.y);
-    }
-
-    /// <summary>A flick runs the game's own page button (EmoteWheel.TabNext/TabPrev, A/EmoteWheel.cs:26-27 and :66-81,
-    /// which work while the button is hidden); past the first or last page it is an end stop.</summary>
-    private void TurnPage(EmoteWheel pages)
-    {
-        // A wand's pad already holds the wheel open: the other hand's turns the page, where it also turns the player.
-        pageLeft = VRInput.Hand(left).WandPad ? !left : left;
-        int step = flick.Update(PageStick());
-        if (step == 0)
-            return;
-        int target = UIWheelsFeature.WheelPage(pages) + step;
-        if (target < 0 || target >= pages.pages)
-        {
-            Affordance.EndStop(pageLeft);
-            return;
-        }
-        (step > 0 ? pages.nextButton : pages.prevButton).onClick.Invoke();
-        flipped = true;
-        if (UIWheelsFeature.Haptics.Value > 0f)
-            UIHaptics.Play(pageLeft, HapticVocabulary.Tick);
-    }
-
-    /// <summary>InitWheel shows them again on every open and flip (A/EmoteWheel.cs:53-64), so flat play has them back
-    /// without a restore.</summary>
-    private static void HidePageButtons(EmoteWheel pages)
-    {
-        if (pages.nextButton.gameObject.activeSelf)
-            pages.nextButton.gameObject.SetActive(false);
-        if (pages.prevButton.gameObject.activeSelf)
-            pages.prevButton.gameObject.SetActive(false);
-    }
-
-    /// <summary>The page and its control over the ring, in the wheel's own lettering on a dark plate: white with a shadow
-    /// alone was lost over sunlit sand. Under the wheel's root, so it shows
-    /// and hides with it; written only when it changes.</summary>
-    private void LabelPage(EmoteWheel pages, VRRig rig)
-    {
-        (int Page, bool Left, bool Pad) now = (
-            UIWheelsFeature.WheelPage(pages),
-            pageLeft,
-            VRInput.Hand(pageLeft).WandPad
-        );
-        if (labelled == now && pageText != null)
-            return;
-        if (pageText == null)
-        {
-            var back = UIBuild.Child<Image>(drawn, "PeakXR_EmotePage");
-            back.gameObject.AddComponent<PanelPart>();
-            back.sprite = BackplateView.PlateSprite();
-            back.type = Image.Type.Sliced;
-            var c = MenuBackplate.Color;
-            back.color = new Color(c.X, c.Y, c.Z, PlateOpacity);
-            back.rectTransform.pivot = new Vector2(0.5f, 0f);
-            pageText = UIBuild.Child<TextMeshProUGUI>(back.transform, "PeakXR_EmotePageText");
-            var name = pages.selectedEmoteName;
-            pageText.font = name.font;
-            pageText.fontSharedMaterial = name.fontSharedMaterial;
-            pageText.color = name.color;
-            pageText.alignment = TextAlignmentOptions.Center;
-            pageText.textWrappingMode = TextWrappingModes.NoWrap;
-        }
-        labelled = now;
-        var rect = (RectTransform)pageText.transform.parent;
-        rect.position = Plane.TransformPoint(boxCenter + Vector2.up * (span * (0.5f + LabelGap)));
-        pageText.fontSize =
-            ReadableText.FloorPixels(
-                Vector3.Distance(rig.Head.position, rect.position) + LeanBack,
-                Mathf.Abs(rect.lossyScale.y)
-            ) * SpatialRuntime.TextScale;
-        pageText.text = PageFlick.Label(now.Page, pages.pages, now.Left, now.Pad);
-        float pad = pageText.fontSize * PlatePad;
-        rect.sizeDelta = pageText.GetPreferredValues() + 2f * pad * Vector2.one;
-        UIBuild.Stretch(pageText.rectTransform, pad);
-        OnTop.Set(rect, true);
-    }
-
-    /// <summary>A page turn clears the choice (A/EmoteWheel.cs:55), and a laser that rests on a slice brings no new
-    /// pointer enter: letting go would play nothing.</summary>
-    private void HoverUnderLaser()
-    {
-        if (selected >= 0 || !LaserPointer.Showing || LaserPointer.Over == null)
-            return;
-        var slice = LaserPointer.Over.GetComponentInParent<EmoteWheelSlice>();
-        if (slice != null)
-            slice.Hover();
     }
 
     /// <summary>
@@ -545,13 +402,34 @@ internal sealed class WheelDriver
         var canvas = root.GetComponentInParent<Canvas>();
         if (hand == null || rig.Head == null || canvas == null)
             return false;
+        if (current is EmoteWheel e)
+        {
+            // Flat play may have left it on another page.
+            if (UIWheelsFeature.WheelPage(e) != 0)
+            {
+                UIWheelsFeature.WheelPage(e) = 0;
+                e.InitWheel();
+            }
+            // InitWheel shows them again on every open (A/EmoteWheel.cs:53-64), so flat play has them back.
+            e.nextButton.gameObject.SetActive(false);
+            e.prevButton.gameObject.SetActive(false);
+        }
+        // The copies in the outer rings are made once and kept until VR or the scene goes.
+        if (current != wheel || slices.Length == 0)
+        {
+            DropRings();
+            slices = CollectSlices(current);
+            perRing = Mathf.Max(
+                1,
+                current is EmoteWheel rings ? rings.slices.Length : slices.Length
+            );
+        }
         wheel = current;
         if (drawn != root)
             OnTop.Set(drawn, false);
         drawn = root;
         left = handLeft;
         selected = -1;
-        slices = CollectSlices(current);
         if (directions.Length != slices.Length)
         {
             directions = new NVector2[slices.Length];
@@ -566,7 +444,7 @@ internal sealed class WheelDriver
         if (direct == null)
         {
             box.Move(root);
-            OnTop.Sort(rect);
+            OnTop.Sort(rect, DrawOrder.Wheel);
             // The box is a nested canvas: its graphics are raycast only by a raycaster of its own. With it the laser
             // reaches the emote wheel, and WheelRaycaster keeps slice hits to their drawn wedges. The backpack
             // wheel gets none: no laser shows over it, and a ray from the hidden laser's stale pose would hover its
@@ -575,14 +453,14 @@ internal sealed class WheelDriver
                 rect.gameObject.AddComponent<WheelRaycaster>();
         }
 
-        // Wheel geometry in container pixels, from the slice rects alone: each is centred on the wheel and draws
-        // its wedge out to WheelSegment.OuterFraction of its width. Their children (a 3000 px invisible raycast
-        // mask) and the wheel object (full screen) would make the wheel a few centimetres wide.
+        // Wheel geometry in container pixels, from the inner ring's slice rects alone: each is centred on the
+        // wheel and draws its wedge out to WheelSegment.OuterFraction of its width. Their children (a 3000 px invisible
+        // raycast mask) and the wheel object (full screen) would make the wheel a few centimetres wide.
         var sum = Vector3.zero;
         int count = 0;
         float width = 0f;
         float boxScale = Mathf.Max(1e-9f, Mathf.Abs(rect.lossyScale.x));
-        for (int i = 0; i < slices.Length; i++)
+        for (int i = 0; i < perRing && i < slices.Length; i++)
         {
             if (slices[i] == null || slices[i].transform is not RectTransform slice)
                 continue;
@@ -620,9 +498,6 @@ internal sealed class WheelDriver
         rotationLocal =
             Quaternion.Inverse(origin.rotation) * Quaternion.LookRotation(facing, Vector3.up);
         selector.Reset();
-        flick.Reset();
-        flipped = false;
-        labelled = null;
         return true;
     }
 
@@ -679,13 +554,14 @@ internal sealed class WheelDriver
         );
     }
 
-    /// <summary>The slices the game's gamepad path considers (EmoteWheel.cs:106, BackpackWheel.cs:253).</summary>
+    /// <summary>The slices the game's gamepad path considers (EmoteWheel.cs:106, BackpackWheel.cs:253), and the emote
+    /// wheel's other pages.</summary>
     private static UIWheelSlice[] CollectSlices(UIWheel current)
     {
         switch (current)
         {
             case EmoteWheel e:
-                return e.slices;
+                return AllPages(e);
             case BackpackWheel b:
                 var all = new UIWheelSlice[b.slices.Length + (b.jetpackSlice != null ? 1 : 0)];
                 for (int i = 0; i < b.slices.Length; i++)
@@ -698,12 +574,52 @@ internal sealed class WheelDriver
         }
     }
 
+    /// <summary>Every page at once (#439): the game's slices stay page 1, and each further page is a ring of copies of them
+    /// around it, same size, straight out from the slice they copy. The copies are the game's own slice, so hovering,
+    /// greying and playing run its code. A place the data does not fill is the game's own blank slice.</summary>
+    private static UIWheelSlice[] AllPages(EmoteWheel e)
+    {
+        int count = e.slices.Length;
+        var all = new UIWheelSlice[count * Mathf.Max(1, e.pages)];
+        for (int i = 0; i < all.Length; i++)
+        {
+            var source = e.slices[i % count];
+            if (i < count || source == null)
+            {
+                all[i] = source;
+                continue;
+            }
+            var copy = Object.Instantiate(source, source.transform.parent);
+            copy.name = $"PeakXR_EmoteSlice{i}";
+            var rect = (RectTransform)copy.transform;
+            var offset = WheelSegment.RingOffset(i / count, rect.rect.width);
+            rect.localPosition += rect.localRotation * new Vector3(offset.X, offset.Y, 0f);
+            copy.Init(i < e.data.Length ? e.data[i] : null, e);
+            all[i] = copy;
+        }
+        return all;
+    }
+
+    /// <summary>Lets go of the slices and removes the copies in the outer rings, hidden at once: Destroy waits for the
+    /// frame's end.</summary>
+    private void DropRings()
+    {
+        for (int i = perRing; i < slices.Length; i++)
+        {
+            if (slices[i] == null)
+                continue;
+            slices[i].gameObject.SetActive(false);
+            Object.Destroy(slices[i].gameObject);
+        }
+        slices = System.Array.Empty<UIWheelSlice>();
+    }
+
     /// <summary>
-    /// Hovers the slice nearest <paramref name="input"/> (x right, y up in the wheel's plane), like the game's
-    /// gamepad path does. A zero or short input clears the choice only for the driver itself; another caller
+    /// Hovers the slice of <paramref name="ring"/> (0 the inner one) nearest <paramref name="input"/> (x right, y up in
+    /// the wheel's plane), like the game's gamepad path does. A zero or short input clears the choice only for the driver itself; another caller
     /// (the game's resting stick) leaves it alone, so it cannot undo a choice made by hand.
     /// </summary>
-    public void Steer(NVector2 input, bool authoritative)
+    public void Steer(NVector2 input, bool authoritative, int ring = 0)
     {
         var plane = Plane;
         if (plane == null || slices.Length == 0)
@@ -715,7 +631,8 @@ internal sealed class WheelDriver
             var offset = Quaternion.Euler(0f, 0f, SliceOffsetDegrees);
             for (int i = 0; i < slices.Length; i++)
             {
-                enabled[i] = slices[i] != null && slices[i].gameObject.activeSelf;
+                enabled[i] =
+                    i / perRing == ring && slices[i] != null && slices[i].gameObject.activeSelf;
                 if (!enabled[i])
                     continue;
                 var up = offset * plane.InverseTransformDirection(slices[i].transform.up);
@@ -743,11 +660,17 @@ internal sealed class WheelDriver
             else if (system != null)
                 system.SetSelectedGameObject(null);
         }
-        else if (next >= 0 && handDriven)
+        else if (
+            next >= 0
+            && wheel is EmoteWheel e
+            && slices[next] is EmoteWheelSlice resting
+            && UIWheelsFeature.Chosen(e) != UIWheelsFeature.SliceEmote(resting)
+        )
         {
-            // A page flip re-inits the emote slices and clears the choice (EmoteWheel.cs:56); hovering every
-            // frame like the gamepad path picks the new page's emote up.
-            Hover(slices[next]);
+            // A resting hand's choice can still change: a greyed emote wakes when the player lands, and the laser that
+            // rested on this slice clears it as it goes (EmoteWheelSlice.cs:58). Only then: Hover looks the name up, and
+            // that allocates (LocalizedText.cs:388). On a greyed slice it returns before the lookup.
+            resting.Hover();
         }
     }
 

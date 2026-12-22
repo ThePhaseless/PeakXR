@@ -73,6 +73,86 @@ public class RadialSelectorTests
         Assert.False(s.Update(new Vector2(0f, 0.2f), out _));
     }
 
+    /// <summary>The emote wheel at its default size: page 2 is a second ring (#439).</summary>
+    private static RadialSelector TwoRings() =>
+        new()
+        {
+            FlickDistance = 0.08f,
+            MaxDistance = 0.15f,
+            Rings = 2,
+            RingStep = WheelSegment.RingStep(0.15f),
+        };
+
+    private static bool Move(RadialSelector s, float travel) =>
+        s.Update(new Vector2(0f, travel), out _);
+
+    [Fact]
+    public void HandTravel_PicksTheRingItIsOver()
+    {
+        var s = TwoRings();
+        Assert.True(Move(s, 0.11f));
+        Assert.Equal(0, s.Ring);
+        // One quick frame lands on the outer ring.
+        Assert.True(Move(s, 0.207f));
+        Assert.Equal(1, s.Ring);
+        Assert.True(Move(s, 0.255f));
+        Assert.False(Move(s, 0.262f));
+
+        // A first pick takes no overshoot, and back in the centre nothing is held.
+        Assert.False(Move(TwoRings(), 0.247f));
+        Assert.True(Move(s, 0.207f));
+        Assert.False(Move(s, 0.02f));
+        Assert.True(Move(s, 0.11f));
+        Assert.Equal(0, s.Ring);
+    }
+
+    [Fact]
+    public void BetweenTheRings_TheHeldRingStays()
+    {
+        var s = TwoRings();
+        Move(s, 0.11f);
+        Assert.True(Move(s, 0.155f));
+        Assert.Equal(0, s.Ring);
+        Move(s, 0.207f);
+        Assert.True(Move(s, 0.155f));
+        Assert.Equal(1, s.Ring);
+    }
+
+    [Fact]
+    public void SlowPassWithTremor_ChangesRingOnceEachWay()
+    {
+        var s = TwoRings();
+        Move(s, 0.14f);
+        const int Frames = 180;
+        for (int way = 0; way < 2; way++)
+        {
+            int changes = 0;
+            for (int i = 0; i <= Frames; i++)
+            {
+                float t = i / (float)Frames;
+                float travel = float.Lerp(0.14f, 0.18f, way == 0 ? t : 1f - t);
+                int before = s.Ring;
+                Assert.True(Move(s, travel + 0.002f * MathF.Sin(i * 0.9f)));
+                if (s.Ring != before)
+                    changes++;
+            }
+            Assert.Equal(1, changes);
+            Assert.Equal(1 - way, s.Ring);
+        }
+    }
+
+    [Fact]
+    public void NoRings_ActsLikeOne()
+    {
+        // A wheel without slices after a game update.
+        var s = TwoRings();
+        s.Rings = 0;
+        Assert.True(Move(s, 0.11f));
+        Assert.Equal(0, s.Ring);
+        Assert.False(Move(s, 0.207f));
+        Assert.Equal(0, s.Ring);
+    }
+
     [Fact]
     public void Reset_ClearsActive()
     {

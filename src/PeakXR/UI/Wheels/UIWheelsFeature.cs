@@ -11,7 +11,7 @@ namespace PeakXR.UI.Wheels;
 /// toward that hand's lower corner (<see cref="RadialWheels"/>).
 /// The game still opens, closes and resolves the wheels (emote held, interact held on a backpack); only the
 /// slice under the selection comes from VR: the hand moved away from the emote wheel's centre or the laser, and the
-/// backpack wheel's hand's stick. On the emote wheel that stick turns the page.
+/// backpack wheel's hand's stick. The emote wheel shows all its pages at once, as rings (#439).
 /// The game freezes camera look while a wheel is open, which in a headset would be a world that turns with
 /// your head, so head look keeps running.
 /// </summary>
@@ -30,6 +30,12 @@ public sealed class UIWheelsFeature : Feature
     /// <summary>The page the emote wheel shows, from 0 (EmoteWheel.cs:20, private).</summary>
     internal static AccessTools.FieldRef<EmoteWheel, int> WheelPage;
 
+    /// <summary>The emote that letting go would play (EmoteWheel.cs:14, private).</summary>
+    internal static AccessTools.FieldRef<EmoteWheel, EmoteWheelData> Chosen;
+
+    /// <summary>The emote a slice shows, null on a blank one (EmoteWheelSlice.cs:8, private).</summary>
+    internal static AccessTools.FieldRef<EmoteWheelSlice, EmoteWheelData> SliceEmote;
+
     protected internal override void Install()
     {
         const string section = "UI.Wheels";
@@ -38,7 +44,7 @@ public sealed class UIWheelsFeature : Feature
             "WheelSize",
             0.3f,
             new ConfigDescription(
-                "Diameter of the emote wheel at your hand, in metres; the backpack wheel looks as big.",
+                "Diameter of the emote wheel's inner ring at your hand, in metres; the second ring reaches about 1.6 times as far. The backpack wheel looks as big as the inner ring.",
                 new AcceptableValueRange<float>(0.15f, 0.6f)
             )
         );
@@ -64,6 +70,8 @@ public sealed class UIWheelsFeature : Feature
 
         MovementCharacter = GameMember.Field<CharacterMovement, Character>("character");
         WheelPage = GameMember.Field<EmoteWheel, int>("page");
+        Chosen = GameMember.Field<EmoteWheel, EmoteWheelData>("chosenEmoteData");
+        SliceEmote = GameMember.Field<EmoteWheelSlice, EmoteWheelData>("emoteData");
         HeadLookWhileWheelOpenPatch.CameraLook =
             GameMember.Delegate<System.Action<CharacterMovement>>(
                 typeof(CharacterMovement),

@@ -9,7 +9,8 @@ namespace PeakXR.Core;
 /// away from the wheel centre into such a direction: the hand needs
 /// <see cref="FlickDistance"/> to start and keeps pointing until it comes back past
 /// <see cref="KeepFraction"/> of that, so small tremors do not flicker the choice. Past <see cref="MaxDistance"/>
-/// (the drawn outer edge) the hand is over empty space and picks nothing.
+/// (the drawn outer edge) the hand is over the next ring of slices, when the wheel has one, and past the last ring
+/// over empty space, where it picks nothing.
 /// </summary>
 public sealed class RadialSelector
 {
@@ -22,11 +23,21 @@ public sealed class RadialSelector
     /// <summary>Hand travel from the wheel centre, in metres, that starts a selection.</summary>
     public float FlickDistance = 0.05f;
 
-    /// <summary>Share of <see cref="MaxDistance"/> a held selection may overshoot before it is dropped.</summary>
+    /// <summary>Share of <see cref="MaxDistance"/> at which a held selection leaves the inner ring, for the next one or
+    /// for nothing; a further ring's edge is overshot by the same distance.</summary>
     public const float KeepOvershoot = 1.1f;
 
-    /// <summary>Hand travel past which the hand is beyond the drawn wheel and selects nothing.</summary>
+    /// <summary>Hand travel to the drawn outer edge of the inner ring.</summary>
     public float MaxDistance = float.PositiveInfinity;
+
+    /// <summary>Rings of slices around the centre.</summary>
+    public int Rings = 1;
+
+    /// <summary>How much farther out each further ring's edge is, in metres.</summary>
+    public float RingStep;
+
+    /// <summary>The ring the hand points at while <see cref="Active"/>, 0 the inner one.</summary>
+    public int Ring { get; private set; }
 
     /// <summary>True while the hand points at a slice.</summary>
     public bool Active { get; private set; }
@@ -41,12 +52,21 @@ public sealed class RadialSelector
         direction = Vector2.Zero;
         float travel = handOffset.Length();
         float needed = Active ? FlickDistance * KeepFraction : FlickDistance;
-        float limit = Active ? MaxDistance * KeepOvershoot : MaxDistance;
-        if (travel >= needed && travel <= limit && travel > 1e-6f)
+        // A held slice is kept this far past its ring's edge; coming back in, the outer one until the inner ring's edge.
+        float over = Active ? MaxDistance * (KeepOvershoot - 1f) : 0f;
+        if (!Active)
+            Ring = 0;
+        while (Ring < Rings - 1 && travel > Edge(Ring) + over)
+            Ring++;
+        while (Ring > 0 && travel <= Edge(Ring - 1))
+            Ring--;
+        if (travel >= needed && travel <= Edge(Ring) + over && travel > 1e-6f)
             direction = handOffset / travel;
         Active = direction != Vector2.Zero;
         return Active;
     }
+
+    private float Edge(int ring) => MaxDistance + ring * RingStep;
 
     /// <summary>Index of the enabled direction with the smallest angle to <paramref name="input"/>, or -1.</summary>
     public static int Nearest(Vector2 input, Vector2[] directions, bool[] enabled, int count)

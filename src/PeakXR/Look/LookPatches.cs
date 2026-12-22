@@ -108,10 +108,7 @@ internal static class LookPatches
         Turn.SmoothSpeed = ComfortConfig.SmoothTurnSpeed;
         if (CanTurn())
         {
-            // A pad click that flipped the emote page and is still down when the wheel closes is no turn (#439).
-            var stick = UI.Wheels.RadialWheels.FlipHeld(VRInput.LeftHanded)
-                ? Vector2.zero
-                : VRInput.Hand(VRInput.LeftHanded).Stick;
+            var stick = VRInput.Hand(VRInput.LeftHanded).Stick;
             // Turning is the player's, in real seconds (Speedy Mode, GameUtils.cs:84); capped like deltaTime so a
             // hitch is no lurch.
             rig.RotateYaw(

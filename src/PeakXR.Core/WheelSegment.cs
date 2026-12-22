@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 namespace PeakXR.Core;
 
@@ -20,6 +21,27 @@ public static class WheelSegment
     /// <summary>A point in the middle of the drawn wedge.</summary>
     public const float MidDegrees = (StartDegrees + EndDegrees) * 0.5f;
     public const float MidFraction = (InnerFraction + OuterFraction) * 0.5f;
+
+    /// <summary>How much farther out each further ring's slices sit, as a share of their width: the least round value at
+    /// which a hovered slice, which the game grows to 1.1, clears the ring outside it (#439).</summary>
+    public const float RingStepFraction = 0.29f;
+
+    /// <summary>The same step as hand travel, on a wheel whose inner ring is drawn out to
+    /// <paramref name="outerRadius"/>.</summary>
+    public static float RingStep(float outerRadius) =>
+        outerRadius * (RingStepFraction / OuterFraction);
+
+    /// <summary>Hand travel to the middle of a ring's slices, ring 0 the inner one.</summary>
+    public static float Reach(float outerRadius, int ring) =>
+        outerRadius * ((MidFraction + ring * RingStepFraction) / OuterFraction);
+
+    /// <summary>Where a slice of <paramref name="ring"/> sits from its place in the inner ring, in the slice's own axes:
+    /// straight out along the middle of its wedge.</summary>
+    public static Vector2 RingOffset(int ring, float width)
+    {
+        const float Mid = MidDegrees * (MathF.PI / 180f);
+        return new Vector2(-MathF.Sin(Mid), MathF.Cos(Mid)) * (ring * RingStepFraction * width);
+    }
 
     /// <summary>
     /// Hand travel that starts a pick on a wheel whose drawn outer radius is <paramref name="outerRadius"/>:

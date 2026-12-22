@@ -29,9 +29,13 @@ public static class DrawOrder
     /// <summary>The VR keyboard canvas.</summary>
     public const short Keyboard = 30000;
 
-    /// <summary>UI on or near a hand (labels, rings, wrist display, wheels, belt slots) and world labels: after
-    /// smoke and other transparent effects, under the keyboard and every comfort overlay.</summary>
+    /// <summary>UI on or near a hand (labels, rings, wrist display, the backpack wheels in the world, belt slots)
+    /// and world labels: after smoke and other transparent effects, under the keyboard and every comfort overlay.</summary>
     public const short HandUi = 29000;
+
+    /// <summary>A wheel open at the hand: its rings reach over the wrist display and the belt slots, and cover them while
+    /// it is open (#439).</summary>
+    public const short Wheel = HandUi + 1;
 
     /// <summary>The controller model at a hinted hand, or in place of the scout's at a menu: under its labels and leader
     /// lines.</summary>
@@ -59,7 +63,7 @@ public static class DrawOrder
     /// It keeps its depth test: a glove in front still covers it, and the UI on that glove shows with it.</summary>
     /// <param name="original">The game's own order, which still ranks the page's parts.</param>
     public static short HeldPage(int original) =>
-        (short)(HandUi + 1 + System.Math.Clamp(original, 0, 800));
+        (short)(Wheel + 1 + System.Math.Clamp(original, 0, 800));
 
     /// <summary>Why a hand was refused, and where: over a held page too, or a refusal at the page would be silent.</summary>
     public const short Refusal = HandUi + 900;

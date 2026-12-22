@@ -125,7 +125,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.18-emote-wheel", 20f, EmoteStep());
         // Restoring: it switches the main hand, the pointer hand, the wheel's page and the gesture emotes, and stops VR,
         // which go back after it (#439).
-        yield return Restoring("vr.674-emote-pages", 150f, EmotePagesStep());
+        yield return Restoring("vr.674-emote-rings", 150f, EmoteRingsStep());
         yield return HandStep("vr.19-laser", Budget(10f), LaserStep());
         yield return HandStep("vr.265-hand-reticle", 85f, HandReticleStep());
         yield return HandStep("vr.265b-reticle-steady", 90f, ReticleSteadyStep());
@@ -1656,7 +1656,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         yield return Wait(0.3f);
-        // Most of the way across the drawn ring (WheelSize is its outer diameter): past any PickDepth, inside the edge.
+        // Most of the way across the drawn ring (WheelSize is the inner ring's outer diameter): past any PickDepth, inside the edge.
         float travel = UIWheelsFeature.Size.Value * 0.5f * 0.85f;
         yield return MoveTrack(hand, Script(hand).Position + Vector3.up * travel, 0.3f);
         yield return Wait(0.3f);
