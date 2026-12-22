@@ -3,18 +3,21 @@ using System;
 namespace PeakXR.Core;
 
 /// <summary>
-/// Picks the view's root, the mass centre (upright) or the torso (climbing, hanging, gliding, ragdolled), and
-/// switches it in one frame: a blend would glide the view at every climb start and top-out.
-/// Hysteresis keeps a one-tick ground drop or control hovering at 0.5 from flipping it. The switch's vertical jump
+/// Picks the view's root, the mass centre (upright or tumbling) or the torso (climbing, hanging or gliding under
+/// control), and switches it in one frame: a blend would glide the view at every climb start and top-out.
+/// A tumble is always on the mass centre, which flies a smooth arc while the torso circles it; one that starts on a
+/// wall leaves the torso at once. Between <see cref="TumbleControl"/> and <see cref="ReturnControl"/> the root stays, so
+/// a one-tick ground drop or hovering control never flips it. The switch's vertical jump
 /// is held in <see cref="K"/> so the view does not move; it bleeds only while view motion masks it, and the rest
 /// goes behind the next black frame (<see cref="Clear"/>).
 /// </summary>
 public sealed class RootLatch
 {
-    /// <summary>Ragdoll control under this moves the root to the torso at once.</summary>
-    public const float SwitchControl = 0.5f;
+    /// <summary>Ragdoll control under this is a tumble: the game ends a climb here (CharacterClimbing.cs:152).</summary>
+    public const float TumbleControl = 0.25f;
 
-    /// <summary>Ragdoll control the body must hold, upright, to return the root to the mass centre.</summary>
+    /// <summary>Ragdoll control the body needs to take the torso off its feet, and to hold, upright, to return the root
+    /// to the mass centre.</summary>
     public const float ReturnControl = 0.6f;
 
     /// <summary>Seconds the body must hold upright at <see cref="ReturnControl"/> before the root returns.</summary>
@@ -37,15 +40,14 @@ public sealed class RootLatch
     /// <summary>Steps the latch; true on the frame the root switches, when the caller latches the jump.</summary>
     public bool Update(float dt, bool upright, float control)
     {
-        bool down = !upright || control < SwitchControl;
         if (!OnTorso)
         {
-            OnTorso = down;
+            OnTorso = !upright && control >= ReturnControl;
             held = 0f;
-            return down;
+            return OnTorso;
         }
         held = upright && control >= ReturnControl ? held + dt : 0f;
-        if (held < ReturnSeconds)
+        if (control >= TumbleControl && held < ReturnSeconds)
             return false;
         OnTorso = false;
         held = 0f;

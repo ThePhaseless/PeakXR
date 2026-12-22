@@ -81,9 +81,12 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.146-slope", Budget(10f), SlopeStep());
         yield return WarpBack();
         yield return HandStep("vr.148-ragdoll-getup", Budget(22f), GetUpStep());
+        // Restoring: it holds the head and pins two settings; a toss can end it far from the spawn.
+        yield return Restoring("vr.148b-toss-own-eyes", Budget(60f), TossStep());
+        yield return WarpBack();
         yield return HandStep("vr.149-knockback-side", Budget(16f), KnockbackSideStep());
-        // #217: three launches, each warped back home; the WarpBack after covers a launch cut off by the timeout.
-        yield return Restoring("vr.563-launches", Budget(70f), LaunchesStep());
+        // #217: four launches, each warped back home; the WarpBack after covers a launch cut off by the timeout.
+        yield return Restoring("vr.563-launches", Budget(90f), LaunchesStep());
         yield return WarpBack();
         yield return Restoring("vr.564-status-flash", Budget(20f), StatusFlashStep());
         yield return Restoring("vr.565-post-effect", Budget(22f), PostEffectStep());
@@ -1172,8 +1175,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1792): when control returns past 0.9 the off hand gets
     /// the footing tick, and the stick walks again. Its stance clause <c>vr.148-return</c>: no stance walk within 2 s of
-    /// the return and the drawn eyes on the view (I3) within 6 s; the return being a placement behind black is the
-    /// whole-step I2. The I4 baseline is taken standing before the fall; lying is never a rest.</summary>
+    /// the return and the drawn eyes on the view (I3) within 6 s. The view stays in the own eyes through the tumble
+    /// (Camera.DetachOnRagdoll off), so the return is no placement behind black and the whole-step I2 judges it like any
+    /// other motion. The I4 baseline is taken standing before the fall; lying is never a rest.</summary>
     IEnumerator GetUpStep()
     {
         var c = Character.localCharacter;

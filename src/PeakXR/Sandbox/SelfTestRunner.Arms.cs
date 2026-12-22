@@ -599,7 +599,7 @@ internal sealed partial class SelfTestRunner
     /// ragdoll hands stay within <see cref="MaxRagdollHandFromChest"/> of the chest, the tracked hand targets stay
     /// within <see cref="MaxHandTargetFromHip"/> of the hip even when the view detaches, and the arms are tracked
     /// again within 6 s of the fall ending. With <c>Camera.TakeoverView</c> ThirdPerson and <c>DetachOnRagdoll</c> on,
-    /// the view must detach during the fall, so the held-hands path runs. Once tracked again, each arm is judged as in
+    /// the view must detach during the fall, so the held-hands path runs; otherwise (the default) it must not. Once tracked again, each arm is judged as in
     /// vr.08, and in vr.08's reaches (<see cref="JudgeReaches"/>): an arm left twisted behind the torso fails.
     /// </summary>
     IEnumerator RagdollArmsCheck()
@@ -688,6 +688,8 @@ internal sealed partial class SelfTestRunner
             && Rig.CameraFeature.TakeoverViewEntry.Value == TakeoverView.ThirdPerson;
         if (expectDetach && !detached)
             fails.Add("view never detached during the fall with DetachOnRagdoll on");
+        else if (!expectDetach && detached)
+            fails.Add("view left the own eyes during the fall");
         if (hiddenWhileDetached > 0)
             fails.Add(
                 F(

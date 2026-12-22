@@ -221,6 +221,7 @@ public static class SelfTestIds
         "vr.146-slope",
         "vr.147-morale-glow",
         "vr.148-ragdoll-getup",
+        "vr.148b-toss-own-eyes",
         "vr.149-knockback-side",
         "vr.14b-two-hand-between",
         "vr.14e-second-hand-surface",

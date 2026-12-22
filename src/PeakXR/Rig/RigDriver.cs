@@ -59,7 +59,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     private static RigDriver instance;
 
-    /// <summary>comfort.events wants the horizon-locked chase view this frame (a launch).</summary>
+    /// <summary>comfort.events wants the horizon-locked chase view this frame (an event set to ThirdPerson).</summary>
     internal static bool EventDetach;
 
     /// <summary>comfort.events opted in to gliding after a moving cutscene camera instead of fading between
@@ -473,10 +473,10 @@ internal sealed class RigDriver : MonoBehaviour
     private bool pendingHandsIn;
     private string pendingEyesLog;
 
-    /// <summary>The view's root: the mass centre upright on foot, where the lean runs; the torso on a pitched
-    /// body (climbing, hanging, gliding, ragdolled), where a root at the hip puts the eyes 0.8 (1 - cos pitch) off, twice
-    /// the torso's error. It switches in one frame with the jump latched (<see cref="UpdateRootLatch"/>), so no glide at a
-    /// climb start or top-out.</summary>
+    /// <summary>The view's root: the mass centre upright on foot, where the lean runs, and in a tumble, whose torso
+    /// circles it; the torso on a pitched body under control (climbing, hanging, gliding), where a root at the hip puts
+    /// the eyes 0.8 (1 - cos pitch) off, twice the torso's error. It switches in one frame with the jump latched
+    /// (<see cref="UpdateRootLatch"/>), so no glide at a climb start or top-out.</summary>
     private RootLatch rootLatch = new();
 
     /// <summary>The eye model the view uses now, e: over the torso or the mass centre, as <see cref="rootLatch"/> says.</summary>
@@ -2050,7 +2050,7 @@ internal sealed class RigDriver : MonoBehaviour
         anchor = snap
             ? goal
             : RigMath.Follow(anchor.N(), viewGoal.N(), dt, rate, verticalRate, maxLag).U();
-        // The detached chase moves the view without the player (spectating, passed out, carried, a tumble, a launch):
+        // The detached chase moves the view without the player (spectating, passed out, or a tumble or launch set to it):
         // artificial locomotion, so it eases in and out at a capped acceleration and speed (ViewMotionLimit). A body
         // that gets away re-places the view behind a fade (TryGoal's Blink), never a fast glide.
         bool chasing = shownKind == ViewKind.ThirdPerson && !snap;
@@ -2325,8 +2325,8 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>
     /// The root latch, first on the follow chain: on the frame the root switches, the goal's level jump goes into
     /// a rigid shift and its vertical jump into k, so the view does not move; the switch logs both. A first-person
-    /// placement starts a fresh latch, so a body placed down rides the torso at once and one placed standing the mass
-    /// centre; the placement's own clear (<see cref="OnPlaced"/>) drops k. A switch while
+    /// placement starts a fresh latch, so a body placed on a climb rides the torso at once and one placed standing or lying
+    /// the mass centre; the placement's own clear (<see cref="OnPlaced"/>) drops k. A switch while
     /// the body warps, or with a level jump over <see cref="JumpDistance"/>, is the warp's jump: it returns true, and the
     /// caller places the view on the body instead.
     /// </summary>
@@ -2353,8 +2353,8 @@ internal sealed class RigDriver : MonoBehaviour
         ledger.Settle();
         haveLedgerGoal = false;
         float level = new Vector2(jump.x, jump.z).magnitude;
-        // TryCheckpoint drops control and warps in one frame (Character.cs:661-663), and while warping VirtualCenter is
-        // the target (Character.cs:258-270): holding that jump back read the head 2 m off the body and warned far (#180).
+        // TryCheckpoint off a climb drops control and warps in one frame (Character.cs:661-663), and while warping
+        // VirtualCenter is the target (Character.cs:258-270): holding that jump back read the head 2 m off the body and warned far (#180).
         if (c.warping || level > JumpDistance)
         {
             Plugin.Log.LogInfo(
@@ -2378,7 +2378,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary><see cref="Upright"/> as the root latch reads it: the glider's airborne term waits out
     /// <see cref="HoldGate.GroundGrace"/>, so a one-tick ground drop (CharacterMovement.cs:757) never flips the root.
-    /// Ragdoll control is the latch's own (<see cref="RootLatch.SwitchControl"/>, <see cref="RootLatch.ReturnControl"/>).</summary>
+    /// Ragdoll control is the latch's own (<see cref="RootLatch.TumbleControl"/>, <see cref="RootLatch.ReturnControl"/>).</summary>
     private static bool LatchUpright(Character c)
     {
         var d = c.data;

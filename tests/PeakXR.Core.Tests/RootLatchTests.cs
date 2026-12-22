@@ -89,8 +89,8 @@ public class RootLatchTests
             Assert.False(l.Update(dt, true, 0.5f + (0.045f * (1f + MathF.Sin(i * 1.7f)))));
         Assert.False(l.OnTorso);
 
-        // Control drops under 0.5: the torso at once.
-        Assert.True(l.Update(dt, true, 0.45f));
+        // A climb: the torso at once.
+        Assert.True(l.Update(dt, false, 0.6f));
         Assert.True(l.OnTorso);
 
         // Noise of 0.48-0.55 and one-tick ground drops never bring it back.
@@ -115,5 +115,62 @@ public class RootLatchTests
         held += dt;
         Assert.False(l.OnTorso);
         Assert.InRange(held, RootLatch.ReturnSeconds - 1e-4f, RootLatch.ReturnSeconds + dt + 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(144f)]
+    public void Tumble_KeepsTheMassCentre(float hz)
+    {
+        float dt = 1f / hz;
+        var l = new RootLatch();
+        for (int i = 0; i < (int)(3f * hz); i++)
+            Assert.False(l.Update(dt, upright: i % 7 != 0, control: 0f));
+        for (float c = 0f; c <= 1f; c += 0.5f * dt)
+            Assert.False(l.Update(dt, upright: true, c));
+        Assert.False(l.OnTorso);
+    }
+
+    [Fact]
+    public void KnockedOffAWall_LeavesTheTorsoOnThatFrameAndStaysOff()
+    {
+        var l = OnTorsoWithJump(0.01f, 0f);
+        Assert.True(l.Update(0.01f, upright: false, control: 0f)); // still flagged climbing this frame
+        for (int i = 0; i < 300; i++)
+            Assert.False(l.Update(0.01f, upright: i > 2, control: 0f));
+        for (float c = 0f; c <= 1f; c += 0.005f)
+            Assert.False(l.Update(0.01f, upright: true, c));
+        Assert.False(l.OnTorso);
+    }
+
+    [Fact]
+    public void GrabbingTheWallAgain_TakesTheTorsoOnce()
+    {
+        var l = new RootLatch();
+        Assert.False(l.Update(0.01f, true, 0f));
+        int switches = 0;
+        for (float c = 0f; c <= 1f; c += 0.005f)
+            if (l.Update(0.01f, upright: false, c))
+                switches++;
+        Assert.Equal(1, switches);
+        Assert.True(l.OnTorso);
+    }
+
+    [Theory]
+    [InlineData(0.25f)]
+    [InlineData(0.6f)]
+    public void ControlHoveringAtAThreshold_OffTheFeet_SwitchesAtMostOnce(float at)
+    {
+        // From either root.
+        foreach (bool onTorso in new[] { false, true })
+        {
+            var l = onTorso ? OnTorsoWithJump(0.01f, 0f) : new RootLatch();
+            int switches = 0;
+            for (int i = 0; i < 300; i++)
+                if (l.Update(0.01f, upright: false, at + (0.03f * MathF.Sin(i * 1.7f))))
+                    switches++;
+            Assert.InRange(switches, 0, 1);
+        }
     }
 }
