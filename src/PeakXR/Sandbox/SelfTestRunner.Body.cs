@@ -2393,6 +2393,9 @@ internal sealed partial class SelfTestRunner
         while (Now - start < 4f)
         {
             yield return null;
+            // Awake again, the view rides the body as it gets up: no chase to judge.
+            if (chase && !RigDriver.ViewDetached)
+                break;
             // The view step RigDriver made last LateUpdate, with its own frame time (sampling the origin here would
             // pair a move with the next frame's dt: run 49's 12.5 m/s^2 with the limiter right).
             var step = RigDriver.LastViewStep;

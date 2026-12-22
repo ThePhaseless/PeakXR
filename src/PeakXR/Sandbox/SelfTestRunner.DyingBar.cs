@@ -319,8 +319,10 @@ internal sealed partial class SelfTestRunner
             || held.yMin > bar.yMin + MenuBackplate.FoldPixels
         )
             return $"the plate {held} does not hold the dying bar {drawn} and the stamina bar {bar}";
-        if (size.x > most || size.y > 0.5f * rest)
-            return F($"the plate is {size.x:0}x{size.y:0} px, over {most:0}x{0.5f * rest:0}");
+        // The extra stamina bar, up or not as the steps before left it, adds its own row (0.07 bar widths).
+        float tall = (ExtraBarShown() ? 0.57f : 0.5f) * rest;
+        if (size.x > most || size.y > tall)
+            return F($"the plate is {size.x:0}x{size.y:0} px, over {most:0}x{tall:0}");
         return null;
     }
 
