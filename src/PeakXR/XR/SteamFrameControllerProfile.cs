@@ -10,9 +10,10 @@ namespace PeakXR.XR;
 /// The Steam Frame controllers' native OpenXR profile, which Unity OpenXR 1.16.1 does not ship. Paths come
 /// from Valve's Steam Frame input page; buttons map the way SteamVR's own Touch emulation maps them, so a
 /// player sees the same layout either way (right A is A; B/X/Y are B; left D-pad down is X, the other three
-/// directions Y; View and Menu are Menu; system and bumpers stay unbound). No Input System layout is
-/// registered: XRLayoutBuilder gives a HeldInHand controller the XRController layout, and PeakXR reads
-/// controllers through InputDevices usages anyway.
+/// directions Y; View and Menu are Menu). East, West, North and Bumper feed only the drawn controller model,
+/// which shows each button on its own (#467). The system button stays unbound: SteamVR takes it. No Input
+/// System layout is registered: XRLayoutBuilder gives a HeldInHand controller the XRController layout, and
+/// PeakXR reads controllers through InputDevices usages anyway.
 /// See https://partner.steamgames.com/doc/steamhardware/steamframe/input
 /// </summary>
 sealed class SteamFrameControllerProfile : OpenXRInteractionFeature
@@ -144,6 +145,60 @@ sealed class SteamFrameControllerProfile : OpenXRInteractionFeature
                         Bind("/input/dpad_up/touch", L),
                         Bind("/input/dpad_left/touch", L),
                         Bind("/input/dpad_right/touch", L)
+                    ),
+                    Action(
+                        "eastButton",
+                        ActionType.Binary,
+                        "EastButton",
+                        Bind("/input/b/click", R),
+                        Bind("/input/dpad_right/click", L)
+                    ),
+                    Action(
+                        "eastTouched",
+                        ActionType.Binary,
+                        "EastTouch",
+                        Bind("/input/b/touch", R),
+                        Bind("/input/dpad_right/touch", L)
+                    ),
+                    Action(
+                        "westButton",
+                        ActionType.Binary,
+                        "WestButton",
+                        Bind("/input/x/click", R),
+                        Bind("/input/dpad_left/click", L)
+                    ),
+                    Action(
+                        "westTouched",
+                        ActionType.Binary,
+                        "WestTouch",
+                        Bind("/input/x/touch", R),
+                        Bind("/input/dpad_left/touch", L)
+                    ),
+                    Action(
+                        "northButton",
+                        ActionType.Binary,
+                        "NorthButton",
+                        Bind("/input/y/click", R),
+                        Bind("/input/dpad_up/click", L)
+                    ),
+                    Action(
+                        "northTouched",
+                        ActionType.Binary,
+                        "NorthTouch",
+                        Bind("/input/y/touch", R),
+                        Bind("/input/dpad_up/touch", L)
+                    ),
+                    Action(
+                        "bumperButton",
+                        ActionType.Binary,
+                        "BumperButton",
+                        Both("/input/bumper/click")
+                    ),
+                    Action(
+                        "bumperTouched",
+                        ActionType.Binary,
+                        "BumperTouch",
+                        Both("/input/bumper/touch")
                     ),
                     Action("trigger", ActionType.Axis1D, "Trigger", Both("/input/trigger/value")),
                     Action(

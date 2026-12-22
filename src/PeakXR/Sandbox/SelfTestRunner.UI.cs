@@ -35,7 +35,7 @@ internal sealed partial class SelfTestRunner
         yield return WithOn("ui.02-button-labels", 26f, ButtonLabelStep(), s?.ButtonLabels);
         yield return WithOn(
             "ui.02b-controller-model",
-            120f,
+            140f,
             ControllerModelStep(),
             s?.ButtonLabels,
             ControllerGhostFeature.Enabled
@@ -1205,6 +1205,11 @@ internal sealed partial class SelfTestRunner
                 GhostControl.Pad => Has(Wand ? "Primary2DAxisTouch" : "Secondary2DAxisTouch"),
                 GhostControl.Menu => Has("MenuTouch"),
                 GhostControl.Thumbrest => Has("ThumbrestTouch"),
+                // Only a model that has the button shows a finger on it.
+                GhostControl.East => HasPart(c) && Has("EastTouch"),
+                GhostControl.West => HasPart(c) && Has("WestTouch"),
+                GhostControl.North => HasPart(c) && Has("NorthTouch"),
+                GhostControl.Bumper => HasPart(c) && Has("BumperTouch"),
                 _ => false,
             };
 
@@ -1242,6 +1247,28 @@ internal sealed partial class SelfTestRunner
                 case GhostControl.Thumbrest:
                     s.ThumbrestTouch = touch;
                     break;
+                case GhostControl.East:
+                    s.EastTouch = touch;
+                    s.East = press;
+                    break;
+                case GhostControl.West:
+                    s.WestTouch = touch;
+                    s.West = press;
+                    break;
+                case GhostControl.North:
+                    s.NorthTouch = touch;
+                    s.North = press;
+                    break;
+                case GhostControl.Bumper:
+                    s.BumperTouch = touch;
+                    s.Bumper = press;
+                    break;
+            }
+            // The profile binds these three to Secondary too.
+            if (c is GhostControl.East or GhostControl.West or GhostControl.North)
+            {
+                s.SecondaryTouch = touch;
+                s.Secondary = press;
             }
             return s;
         }
@@ -1368,26 +1395,57 @@ internal sealed partial class SelfTestRunner
         [.. LiveTouchParts, GhostControl.Menu]
     );
 
+    static readonly string[] LiveFrameUsages =
+    {
+        "Primary2DAxis",
+        "Grip",
+        "GripButton",
+        "MenuButton",
+        "MenuTouch",
+        "PrimaryButton",
+        "PrimaryTouch",
+        "SecondaryButton",
+        "SecondaryTouch",
+        "Trigger",
+        "TriggerButton",
+        "TriggerTouch",
+        "Primary2DAxisClick",
+        "Primary2DAxisTouch",
+        "EastButton",
+        "EastTouch",
+        "WestButton",
+        "WestTouch",
+        "NorthButton",
+        "NorthTouch",
+        "BumperButton",
+        "BumperTouch",
+    };
+
+    /// <summary>What a Steam Frame shows as without its own model, under a name no model is known for, so this look is judged
+    /// on machines with SteamVR too.</summary>
+    static readonly LivePad LiveStandIn = new(
+        "frame-stand-in",
+        "Unknown Controller OpenXR",
+        LiveFrameUsages,
+        LiveGenericParts
+    );
+
+    /// <summary>The Steam Frame's own model from the installed SteamVR (#467). Its Secondary is three buttons.</summary>
     static readonly LivePad LiveFrame = new(
         "frame",
         XR.SteamFrameControllerProfile.DeviceName,
+        LiveFrameUsages,
         [
-            "Primary2DAxis",
-            "Grip",
-            "GripButton",
-            "MenuButton",
-            "MenuTouch",
-            "PrimaryButton",
-            "PrimaryTouch",
-            "SecondaryButton",
-            "SecondaryTouch",
-            "Trigger",
-            "TriggerButton",
-            "TriggerTouch",
-            "Primary2DAxisClick",
-            "Primary2DAxisTouch",
-        ],
-        LiveGenericParts
+            GhostControl.Trigger,
+            GhostControl.Grip,
+            GhostControl.Primary,
+            GhostControl.Stick,
+            GhostControl.Menu,
+            GhostControl.East,
+            GhostControl.West,
+            GhostControl.North,
+            GhostControl.Bumper,
+        ]
     );
 
     static readonly LivePad LiveWmr = new(
@@ -1416,12 +1474,13 @@ internal sealed partial class SelfTestRunner
         LivePro,
         LiveVive,
         LiveReverb,
+        LiveStandIn,
         LiveFrame,
         LiveWmr,
     };
 
-    /// <summary>The controls a finger presses or rests on, and the hint that means each; the pad and the thumbrest have
-    /// none of their own.</summary>
+    /// <summary>The controls a finger presses or rests on, and the hint that means each; the pad, the thumbrest
+    /// and a Steam Frame's bumper and upper buttons have none of their own.</summary>
     static readonly (GhostControl Control, VRControl? Hint)[] LiveFingered =
     {
         (GhostControl.Trigger, VRControl.Trigger),
@@ -1431,6 +1490,10 @@ internal sealed partial class SelfTestRunner
         (GhostControl.Menu, VRControl.Menu),
         (GhostControl.Pad, null),
         (GhostControl.Thumbrest, null),
+        (GhostControl.East, null),
+        (GhostControl.West, null),
+        (GhostControl.North, null),
+        (GhostControl.Bumper, null),
     };
 
     /// <summary>A thumb off the pad's middle, both ways at once.</summary>
@@ -1481,15 +1544,40 @@ internal sealed partial class SelfTestRunner
     IEnumerator LiveController(LivePad pad, bool itemLeft, List<string> fails, List<string> notes)
     {
         liveHint = null;
+        // The last pad's shot stays out of the frame that takes the new model.
+        yield return null;
         ControllerGhosts.Test = (pad.Device, pad.Layout, default);
-        yield return WaitFor(() => LiveUp(pad, true) && LiveUp(pad, false), 1.5f);
+        // A frame's length is known on the next one.
+        yield return null;
+        float longest = 0f;
+        bool Up()
+        {
+            longest = Mathf.Max(longest, Time.unscaledDeltaTime);
+            return LiveUp(pad, true) && LiveUp(pad, false);
+        }
+        if (pad == LiveFrame)
+        {
+            // Both hands are read or neither is.
+            yield return WaitFor(() => Up() || SteamFrameModels.Get(true) != null, 5f);
+            if (SteamFrameModels.Get(true) == null)
+            {
+                if (FrameControllers)
+                    fails.Add("frame: no controller model from SteamVR for the controllers in use");
+                else
+                    notes.Add("frame: no controller model from SteamVR, not judged");
+                yield break;
+            }
+        }
+        yield return WaitFor(Up, 1.5f);
         if (!LiveUp(pad, true) || !LiveUp(pad, false))
         {
             fails.Add($"{pad.Tag}: its model did not show on both hands");
             yield break;
         }
+        if (pad == LiveFrame)
+            notes.Add(F($"frame longest frame while it loaded {longest * 1000f:0} ms"));
         foreach (bool left in new[] { true, false })
-            for (var c = GhostControl.Trigger; c <= GhostControl.Stylus; c++)
+            for (var c = GhostControl.Trigger; c <= GhostControl.Bumper; c++)
                 if (ControllerGhosts.TryPart(left, c, out _, out _, out _) != pad.HasPart(c))
                     fails.Add(
                         $"{pad.Tag} {Side(left)}: {c} {(pad.HasPart(c) ? "has no mesh" : "has a mesh")}"
@@ -1503,7 +1591,7 @@ internal sealed partial class SelfTestRunner
                 yield return LiveStick(pad, fails, notes);
             yield return LiveFingers(pad, fails);
             yield return LiveHints(pad, fails);
-            yield return LiveOwn(pad, itemLeft, fails);
+            yield return LiveOwn(pad, itemLeft, fails, notes);
         }
 
         var mixed = new ControllerSample
@@ -1514,6 +1602,7 @@ internal sealed partial class SelfTestRunner
             StickTouch = pad.Wand,
             PrimaryTouch = pad.Senses(GhostControl.Primary),
             Secondary = pad.Has("SecondaryButton"),
+            North = pad == LiveFrame,
             PadTouch = pad == LiveWmr,
         };
         yield return LiveShot(pad, true, "ui-02b-live-" + pad.Tag + "-L", mixed);
@@ -1648,13 +1737,14 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>A hinted trigger, then with a finger on it, then pulled too while an unhinted Secondary is pressed; on a
-    /// Steam Frame the same for Primary, which is a dot there.</summary>
+    /// <summary>A hinted trigger, then with a finger on it, then pulled too while an unhinted Secondary (North on the
+    /// Steam Frame's own model) is pressed. Both Steam Frame looks get the same for Primary: a dot on the stand-in, a part on
+    /// its own model.</summary>
     IEnumerator LiveHints(LivePad pad, List<string> fails)
     {
         foreach (var hint in new[] { VRControl.Trigger, VRControl.Primary })
         {
-            if (hint == VRControl.Primary && pad != LiveFrame)
+            if (hint == VRControl.Primary && pad != LiveFrame && pad != LiveStandIn)
                 continue;
             var c = ControllerGhostModel.ControlOf(hint);
             GhostControl[] finger = pad.Senses(c) ? [c] : null;
@@ -1678,13 +1768,15 @@ internal sealed partial class SelfTestRunner
                 );
             var both = pad.Input(c, touch: finger != null, press: true);
             both.Secondary = pad.Has("SecondaryButton");
+            both.North = pad == LiveFrame;
+            var upper = pad == LiveFrame ? GhostControl.North : GhostControl.Secondary;
             yield return LiveState(
                 pad,
                 $"{c} hinted and pressed",
                 both,
                 fails,
                 looks: both.Secondary
-                    ? [(c, GhostLook.HintPress), (GhostControl.Secondary, GhostLook.Press)]
+                    ? [(c, GhostLook.HintPress), (upper, GhostLook.Press)]
                     : [(c, GhostLook.HintPress)],
                 fingers: finger,
                 hint: hint
@@ -1693,7 +1785,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>What only some controllers have.</summary>
-    IEnumerator LiveOwn(LivePad pad, bool itemLeft, List<string> fails)
+    IEnumerator LiveOwn(LivePad pad, bool itemLeft, List<string> fails, List<string> notes)
     {
         if (pad == LiveIndex)
         {
@@ -1703,6 +1795,8 @@ internal sealed partial class SelfTestRunner
         }
         else if (pad == LiveVive)
             yield return LiveVivePad(pad, itemLeft, fails);
+        else if (pad == LiveFrame)
+            yield return LiveFrameButtons(pad, fails, notes);
         else if (pad.Layout.HasTriggerFinger)
             yield return LiveTriggerFinger(pad, fails);
 
@@ -1893,6 +1987,143 @@ internal sealed partial class SelfTestRunner
         LiveDotSize(pad, "stylus force", GhostControl.Stylus, 15f, fails);
     }
 
+    /// <summary>The Steam Frame's own model (#467): its three buttons behind Secondary, and whether SteamVR's files still
+    /// mean what the reader takes them to mean, by where the parts sit and which way they move.</summary>
+    IEnumerator LiveFrameButtons(LivePad pad, List<string> fails, List<string> notes)
+    {
+        // The hint lights what its label names: "B/X/Y" all three on the right, "D-PAD UP" one arm on the left.
+        yield return LiveInput(pad, default, VRControl.Secondary);
+        foreach (bool left in new[] { true, false })
+        {
+            (GhostControl, GhostLook)[] lit = left
+                ? [(GhostControl.North, GhostLook.Hint)]
+                :
+                [
+                    (GhostControl.East, GhostLook.Hint),
+                    (GhostControl.West, GhostLook.Hint),
+                    (GhostControl.North, GhostLook.Hint),
+                ];
+            string bad = LiveFault(left, pad, default, lit, [], VRControl.Secondary, 1f);
+            if (bad.Length > 0)
+                fails.Add($"{pad.Tag} {Side(left)}, Secondary hinted: {bad}");
+        }
+        // OpenVR does not say which of the three it is.
+        yield return LiveState(
+            pad,
+            "only Secondary pressed",
+            new ControllerSample { Secondary = true },
+            fails,
+            looks:
+            [
+                (GhostControl.East, GhostLook.Press),
+                (GhostControl.West, GhostLook.Press),
+                (GhostControl.North, GhostLook.Press),
+            ]
+        );
+        foreach (bool left in new[] { true, false })
+            LiveFrameShape(pad, left, fails, notes);
+        foreach (bool left in new[] { true, false })
+        {
+            string hand = left ? "-L" : "-R";
+            yield return LiveShot(
+                pad,
+                left,
+                "ui-02b-live-frame-up" + hand,
+                pad.Input(GhostControl.North, touch: false, press: true)
+            );
+            yield return LiveShot(
+                pad,
+                left,
+                "ui-02b-live-frame-hint-secondary" + hand,
+                default,
+                VRControl.Secondary
+            );
+        }
+    }
+
+    /// <summary>In grip space: the trigger is drawn toward +Y, the buttons sink toward -Y, and the stick and the four face
+    /// buttons lie and lean the way their names say.</summary>
+    static void LiveFrameShape(LivePad pad, bool left, List<string> fails, List<string> notes)
+    {
+        var model = ControllerGhosts.Instance.Model(left);
+        string who = $"{pad.Tag} {Side(left)}";
+        ControllerGhostPart Part(GhostControl c) =>
+            System.Array.Find(model.Parts, p => p.Control == c);
+
+        // How far the part's centre goes, in millimetres.
+        Vector3 Moved(GhostControl c, in ControllerSample s)
+        {
+            var part = Part(c);
+            part.Pose(GhostInput.Of(c, pad.Layout, s), out var pos, out var rot);
+            var centre = part.Centre.U();
+            return (pos.U() + rot.U() * centre - centre) * 1000f;
+        }
+        void Expect(string what, float mm, float least)
+        {
+            // Not "less than", which NaN never is.
+            if (!(mm >= least))
+                fails.Add(F($"{who}: {what} by {mm:0.00} mm, not {least:0.0} or more"));
+        }
+
+        Expect(
+            "the trigger is drawn toward +Y",
+            Moved(GhostControl.Trigger, new ControllerSample { Trigger = 1f }).y,
+            0.3f
+        );
+        foreach (
+            var c in new[]
+            {
+                GhostControl.Primary,
+                GhostControl.East,
+                GhostControl.West,
+                GhostControl.North,
+                GhostControl.Menu,
+            }
+        )
+            Expect(
+                $"{c} sinks toward -Y",
+                -Moved(c, pad.Input(c, touch: false, press: true)).y,
+                0.3f
+            );
+        Expect(
+            "the stick leans toward +X at x = 1",
+            Moved(GhostControl.Stick, new ControllerSample { Stick = new(1f, 0f) }).x,
+            0.3f
+        );
+        Expect(
+            "the stick leans toward -Y at y = 1",
+            -Moved(GhostControl.Stick, new ControllerSample { Stick = new(0f, 1f) }).y,
+            0.3f
+        );
+
+        foreach (
+            var (c, opposite) in new[]
+            {
+                (GhostControl.North, GhostControl.Primary),
+                (GhostControl.East, GhostControl.West),
+            }
+        )
+        {
+            var apart = (Part(c).Centre - Part(opposite).Centre).U() * 1000f;
+            bool up = c == GhostControl.North;
+            Expect(
+                $"{c} lies on the {(up ? "-Y" : "+X")} side of {opposite}",
+                up ? -apart.y : apart.x,
+                3f
+            );
+            // One rocker under four arms: which one goes down says that the cut and the tilt agree.
+            if (!left)
+                continue;
+            foreach (var (down, other) in new[] { (c, opposite), (opposite, c) })
+            {
+                var s = pad.Input(down, touch: false, press: true);
+                float further = Moved(other, s).y - Moved(down, s).y;
+                Expect($"D-pad {down} pressed goes further toward -Y than {other}", further, 0.5f);
+                notes.Add(F($"D-pad {down} {further:0.0} mm"));
+            }
+        }
+    }
+
     /// <summary>A WMR pad stands in for the face buttons by zone, on a model with no pad: the thumb shows as one finger
     /// dot at three places, and a click there turns on one dot.</summary>
     IEnumerator LiveZones(LivePad pad, List<string> fails)
@@ -2053,7 +2284,7 @@ internal sealed partial class SelfTestRunner
             if (off > 0.1f || turn > 0.1f)
                 bad.Add(F($"{part.Node} stands {off:0.00} mm and {turn:0.00} deg off its pose"));
         }
-        for (var c = GhostControl.Trigger; c <= GhostControl.Stylus; c++)
+        for (var c = GhostControl.Trigger; c <= GhostControl.Bumper; c++)
         {
             var want = GhostLook.Rest;
             foreach (var (control, look) in looks)
@@ -2122,7 +2353,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>The hand shows <paramref name="pad"/>'s own model.</summary>
     static bool LiveUp(LivePad pad, bool left, float alpha = 0.9f) =>
         ControllerGhosts.TryState(left, out var key, out float shown, out var root)
-        && key == ControllerProfiles.For(pad.Device).Key(left)
+        && key
+            == (
+                pad == LiveFrame
+                    ? SteamFrameModels.Key(left)
+                    : ControllerProfiles.For(pad.Device).Key(left)
+            )
         && shown >= alpha
         && root != null
         && root.gameObject.activeSelf;

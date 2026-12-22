@@ -9,6 +9,7 @@ namespace PeakXR.UI.Controllers;
 /// labels, spectate arrows, VR Guide demos), with the button the hint means lit. A label saying "TRIGGER" still leaves
 /// a new player hunting for it; the lit button on their own controller's shape does not. While it shows, the model
 /// mirrors the real controller: parts move and colour with their controls, and a dot marks each finger's touch (#466).
+/// A Steam Frame's model is read from the player's own SteamVR, with a shipped one standing in without it (#467).
 /// The loaded model also gives label leaders the real button spots. Where a menu takes the laser and the scout's hands
 /// are not there (the title, the pause menu while spectating), both tracked controllers show solid in their place
 /// (#338).

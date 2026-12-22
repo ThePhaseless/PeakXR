@@ -701,7 +701,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.137 (#466): both models as a Steam Frame's, whose buttons are dots buried in the solid stand-in body, with a
+    /// vr.137 (#466): both models as the generic stand-in, whose face buttons are dots buried in its solid body, with a
     /// finger on Primary and Secondary pressed: the right hand's press dot and finger dot reach both eyes' pixels.
     /// </summary>
     IEnumerator ControllerDotsShown()
@@ -710,14 +710,14 @@ internal sealed partial class SelfTestRunner
         try
         {
             var sample = new ControllerSample { PrimaryTouch = true, Secondary = true };
-            ControllerGhosts.Test = (LiveFrame.Device, LiveFrame.Layout, sample);
+            ControllerGhosts.Test = (LiveStandIn.Device, LiveStandIn.Layout, sample);
             yield return WaitFor(
-                () => LiveUp(LiveFrame, true, 1f) && LiveUp(LiveFrame, false, 1f),
+                () => LiveUp(LiveStandIn, true, 1f) && LiveUp(LiveStandIn, false, 1f),
                 1.5f
             );
-            if (!LiveUp(LiveFrame, true, 1f) || !LiveUp(LiveFrame, false, 1f))
+            if (!LiveUp(LiveStandIn, true, 1f) || !LiveUp(LiveStandIn, false, 1f))
             {
-                Fail("the title does not show both models as a Steam Frame's");
+                Fail("the title does not show the generic stand-in model on both hands");
                 yield break;
             }
             if (
