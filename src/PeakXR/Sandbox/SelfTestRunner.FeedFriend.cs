@@ -59,42 +59,63 @@ internal sealed partial class SelfTestRunner
         yield return FeedStep(apart);
     }
 
-    /// <summary>The last of <see cref="FeedStand"/>, along the line A stands on: short steps in or back.</summary>
+    /// <summary>The last of <see cref="FeedStand"/>, along the line A stands on.</summary>
     IEnumerator FeedStep(float apart)
+    {
+        var host = Host();
+        yield return StepsTo(
+            () => host.Center,
+            () => HostPart(host, BodypartType.Head),
+            () => apart,
+            -0.02f,
+            0.1f
+        );
+        if (stepsLanded)
+            mpFrontNote += F($", {apart + stepsOff:0.00} m from them");
+        else
+            SetupSkip(
+                F(
+                    $"could not stand {apart:0.00} m from the host: {apart + stepsOff:0.00} m; {mpFrontNote}"
+                )
+            );
+    }
+
+    /// <summary>How <see cref="StepsTo"/> ended: in its band, and how far (m) past the level distance asked.</summary>
+    bool stepsLanded;
+    float stepsOff;
+
+    /// <summary>Short steps in or back until A's eye is <paramref name="level"/> m on the level from
+    /// <paramref name="point"/>, <paramref name="least"/> to <paramref name="most"/> m past it, facing
+    /// <paramref name="face"/>.</summary>
+    IEnumerator StepsTo(
+        Func<Vector3> point,
+        Func<Vector3> face,
+        Func<float> level,
+        float least,
+        float most
+    )
     {
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
-        var host = Host();
-        float off = 0f;
         float before = 0f;
         float asked = 0f;
         // What the ground takes off a step: on a 14 degree slope one of 0.1 m went nowhere, five times over.
         float lost = 0f;
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; ; i++)
         {
             yield return EyeOverBody();
-            Face(HostPart(host, BodypartType.Head));
+            Face(face());
             yield return WaitStanceQuiet();
-            off = FlatDistance(rig.Head.position, host.Center) - apart;
-            if (i > 0)
-                lost = Mathf.Clamp(lost + asked - (before - off), -0.4f, 0.4f);
-            if (off is >= -0.02f and <= 0.1f)
-            {
-                mpFrontNote += F($", {apart + off:0.00} m from them");
+            stepsOff = FlatDistance(rig.Head.position, point()) - level();
+            stepsLanded = stepsOff >= least && stepsOff <= most;
+            if (stepsLanded || i >= 9)
                 yield break;
-            }
-            // Nothing would measure the last step.
-            if (i == 9)
-                break;
-            before = off;
-            asked = off - 0.04f;
-            yield return MpStepWalk(
-                c.Center + Flat(host.Center - rig.Head.position) * (asked + lost)
-            );
+            if (i > 0)
+                lost = Mathf.Clamp(lost + asked - (before - stepsOff), -0.4f, 0.4f);
+            before = stepsOff;
+            asked = stepsOff - (least + most) * 0.5f;
+            yield return MpStepWalk(c.Center + Flat(point() - rig.Head.position) * (asked + lost));
         }
-        SetupSkip(
-            F($"could not stand {apart:0.00} m from the host: {apart + off:0.00} m; {mpFrontNote}")
-        );
     }
 
     /// <summary>
@@ -400,7 +421,7 @@ internal sealed partial class SelfTestRunner
             if (item != null && host != null)
                 hung = Mathf.Min(hung, Vector3.Distance(item.Center(), Mouth()));
         }
-        // From 0.95 m an arm's end lay no more than 0.54 m past their mouth.
+        // So near, or an arm's end lies under 0.55 m past their mouth.
         yield return Sampled(FeedStand(0.85f), Sample);
         if (!stepOk || stepSkip != null)
             yield break;
@@ -415,7 +436,7 @@ internal sealed partial class SelfTestRunner
             var ahead = Flat(mouth - rig.Head.position);
             var beside = Vector3.Cross(Vector3.up, ahead) * (left ? -1f : 1f);
             var goal = rig.Origin.InverseTransformPoint(
-                CapToReach(mouth + (ahead + beside * 2f) * past - grip.World(rig, Script(left)))
+                CapToReach(mouth + (ahead + beside * 2.5f) * past - grip.World(rig, Script(left)))
             );
             bool there = Vector3.Distance(Script(left).Position, goal) < 0.02f;
             // On past the least it rests at, or the host's sway keeps starting the rest over.
@@ -1058,6 +1079,9 @@ internal sealed partial class SelfTestRunner
     /// nothing.</summary>
     static Vector3 FreeSide(bool left) => FeedHand(left, 0.45f, 0.45f, 0.05f);
 
+    /// <summary>The holding hand out and a little back at A's side: an item there touches neither A's body nor the friend.</summary>
+    static Vector3 ClearSide(bool left) => FeedHand(left, 0.5f, 0.45f, -0.15f);
+
     /// <summary>A hand at chest height, as a player points one: neither raised nor out.</summary>
     static Vector3 ChestHigh(bool left) => FeedHand(left, 0.2f, 0.35f, 0.35f);
 
@@ -1094,6 +1118,8 @@ internal sealed partial class SelfTestRunner
     {
         yield return MpDropHeld();
         EmptyHotbar(Character.localCharacter);
+        // Given ahead of A, it met the friend's body there and slipped in the hand.
+        yield return MoveTrack(left, ClearSide(left), 0.3f);
         yield return GiveAndHold(FindItem(SandboxActions.Items, prefab), left);
         if (!stepOk)
             yield break;
@@ -1347,7 +1373,7 @@ internal sealed partial class SelfTestRunner
         float reach = Interaction.instance.distance;
         if (!worn)
         {
-            yield return FeedApart(reach + 0.68f);
+            yield return FeedApart(reach + 0.55f);
             if (FeedOver || !FeedEyeAt(pose.Look(), reach + 0.03f, reach + 0.5f))
                 yield break;
             yield return FeedMiss(left, pose, "a-too-far", DenyReason.OutOfReach, false, false);
@@ -1949,7 +1975,7 @@ internal sealed partial class SelfTestRunner
         yield return FeedLetGo();
         // Clear of both bodies, or a use starts on the way and runs into the clause: food's place at the hip treats A, and
         // a hand straight out at the side is in the friend's zone from 0.9 m.
-        yield return FeedStand(apart - 0.04f, FeedHand(left, 0.5f, 0.45f, -0.15f));
+        yield return FeedStand(apart - 0.04f, ClearSide(left));
     }
 
     /// <summary>The bandage took at least a tenth off <see cref="DummyInjury"/>.</summary>
@@ -2091,7 +2117,7 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator HealAimed(bool left)
     {
-        yield return HealReady(left, 1.99f);
+        yield return HealReady(left, 2.05f);
         var host = Host();
         if (FeedOver || !FeedEyeAt(SocialHands.Spot(host, chest: true), 1.6f, 2.2f))
             yield break;
@@ -2373,26 +2399,14 @@ internal sealed partial class SelfTestRunner
     {
         yield return FeedLetGo();
         yield return CarryFoodBack(LocalHold.ItemInLeftHand);
-        var c = Character.localCharacter;
         Vector3 Mouth() => SocialHands.Spot(host, chest: false);
         Vector3 Beyond() =>
             Mouth() + Flat(HostPart(host, BodypartType.Head) - host.Center) * level();
         yield return MpWalkAround(Beyond, 0.15f, 5f, 2);
-        float off = 0f;
-        for (int i = 0; i < 6; i++)
-        {
-            yield return EyeOverBody();
-            Face(Mouth());
-            yield return WaitStanceQuiet();
-            var eye = VRRig.Instance.Head.position;
-            off = FlatDistance(eye, Mouth()) - level();
-            if (Mathf.Abs(off) <= 0.1f)
-            {
-                mpFrontNote = F($"A {level() + off:0.00} m level from the lying friend's mouth");
-                yield break;
-            }
-            yield return MpStepWalk(c.Center + Flat(Mouth() - eye) * off);
-        }
-        SetupFailed(F($"could not stand over the lying friend's head: {off:0.00} m off"));
+        yield return StepsTo(Mouth, Mouth, level, -0.1f, 0.1f);
+        if (stepsLanded)
+            mpFrontNote = F($"A {level() + stepsOff:0.00} m level from the lying friend's mouth");
+        else
+            SetupFailed(F($"could not stand over the lying friend's head: {stepsOff:0.00} m off"));
     }
 }
