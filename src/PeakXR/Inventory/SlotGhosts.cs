@@ -419,7 +419,8 @@ internal sealed class SlotGhosts : MonoBehaviour
         int at = show ? inv.StowTarget : -1;
         if (at >= count)
             at = -1;
-        if (show && c != null)
+        // An arm in front fades a slot, but not the slots a belt page is moving: they must stay in sight.
+        if (show && c != null && !VRTab.BeltOnShow)
             GatherOccluders(c);
         else
         {
