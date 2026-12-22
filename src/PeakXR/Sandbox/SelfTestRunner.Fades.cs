@@ -324,6 +324,141 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
+    /// <summary>Most (m) the view may leave the body over vr.560c's level warp: the fault is the full 0.15 m.</summary>
+    const float ShortWarpAsideMax = 0.10f;
+
+    /// <summary>The same for its warp 1 m up: the view's follow lags a fall by up to 0.1 m (RigDriver), the fault is
+    /// the whole drop.</summary>
+    const float ShortWarpUpMax = 0.35f;
+
+    /// <summary>
+    /// <c>vr.560c-short-warp</c> (#472): over a warp too short for the warp fade the view stays with the body. The game
+    /// keeps its stand-in on the target for about 0.6 s after the move (<c>Character.VirtualCenter</c>, decomp
+    /// Character.cs:258-270), yet moves nothing within 0.2 m of it (:1954), and the body can fall off it meanwhile: a
+    /// view that rode the stand-in hung there, then slid back. Warps 0.15 m aside, then 1 m up, and reads the head
+    /// against the body at the end of each frame from 0.1 s after the move began (<c>timeLastWarped</c>, :1948).
+    /// </summary>
+    IEnumerator ShortWarpStep()
+    {
+        Recover();
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (c == null || rig == null || rig.Head == null)
+        {
+            SetupFailed("no character or rig");
+            yield break;
+        }
+        var fails = new List<string>();
+        var notes = new List<string>();
+        var endOfFrame = new WaitForEndOfFrame();
+        yield return WaitFor(() => !c.warping && c.data.isGrounded, 3f);
+        foreach (bool up in new[] { false, true })
+        {
+            string pass = up ? "1 m up" : "0.15 m aside";
+            float limit = up ? ShortWarpUpMax : ShortWarpAsideMax;
+            // No lean owed: a warp places the view with none, which would read as the view leaving the body.
+            yield return RecenterHead(rig);
+            yield return endOfFrame;
+            var start = c.Center;
+            var rest = rig.Head.position - start;
+            float stamp = c.timeLastWarped;
+            var target = start + (up ? Vector3.up : Flat(rig.Head.right) * 0.15f);
+            if (!SandboxActions.Warp(c, target))
+            {
+                SetupFailed("the warp was refused (not the master client)");
+                yield break;
+            }
+            float worst = 0f;
+            float worstAt = 0f;
+            float moved = 0f;
+            float fade = 0f;
+            float reachedAt = -1f;
+            float landedAt = -1f;
+            float landedOff = 0f;
+            Vector3? viewFrom = null;
+            float viewLevel = 0f;
+            float endedAt = -1f;
+            float until = Now + 4f;
+            while (Now < until && (endedAt < 0f || Now - endedAt < 0.5f))
+            {
+                yield return endOfFrame;
+                var body = c.Center;
+                var head = rig.Head.position;
+                fade = Mathf.Max(fade, VRFade.Target);
+                moved = Mathf.Max(moved, Vector3.Distance(body, start));
+                if (c.timeLastWarped <= stamp)
+                    continue;
+                if (!c.warping && endedAt < 0f)
+                    endedAt = Now;
+                float since = Time.time - c.timeLastWarped;
+                if (reachedAt < 0f && Vector3.Distance(body, target) <= 0.25f)
+                    reachedAt = since;
+                if (up && moved > 0.5f && landedAt < 0f && body.y - start.y <= 0.1f)
+                {
+                    landedAt = since;
+                    landedOff = FlatDistance(body, target);
+                }
+                // Two physics steps: the move and its drawing. Before that the view leads the body on purpose.
+                if (since >= 0.04f)
+                {
+                    viewFrom ??= head;
+                    viewLevel = Mathf.Max(viewLevel, FlatDistance(head, viewFrom.Value));
+                }
+                if (since < 0.1f)
+                    continue;
+                var off = head - body - rest;
+                if (!up)
+                    off.y = 0f;
+                if (off.magnitude > worst)
+                {
+                    worst = off.magnitude;
+                    worstAt = since;
+                }
+            }
+            if (endedAt < 0f)
+            {
+                SetupFailed(
+                    $"{pass}: the warp never {(c.timeLastWarped > stamp ? "ended" : "started")} within 4 s"
+                );
+                yield break;
+            }
+            string reached =
+                reachedAt < 0f
+                    ? "never at the target"
+                    : F($"at the target after {reachedAt:0.000} s");
+            notes.Add(
+                F(
+                    $"{pass}: view off the body max {worst:0.000} m at {worstAt:0.00} s, body moved {moved:0.00} m, {reached}, fade target max {fade:0.00}"
+                )
+            );
+            if (up)
+            {
+                string landed =
+                    landedAt < 0f
+                        ? "body not back down"
+                        : F(
+                            $"body down after {landedAt:0.00} s, {landedOff:0.000} m level from the target"
+                        );
+                notes.Add(
+                    F($"{pass}: {landed}, view moved {viewLevel:0.000} m level from 0.04 s on")
+                );
+                // A body that never went up cannot show the fault.
+                if (moved <= 0.5f)
+                {
+                    SetupFailed(string.Join("; ", notes));
+                    yield break;
+                }
+            }
+            if (worst > limit)
+                fails.Add(
+                    F(
+                        $"{pass}: the view was {worst:0.000} m off the body {worstAt:0.00} s after the warp's move > {limit:0.00} m"
+                    )
+                );
+        }
+        Conclude(fails, notes);
+    }
+
     /// <summary>vr.560's before and after at a full fade of its own (#234). The eyes are read once with
     /// post-processing kept, with the frame census listening (the head camera's render-graph passes and its active
     /// volume components go to the log: what runs over the black), then once as the product draws it. A red floor that
