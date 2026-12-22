@@ -58,8 +58,8 @@ public static class SlotCell
 
     /// <summary>The grey of a cell a hand is about to act on: this share of the fill colour's sRGB channels, drawn opaque.
     /// Darker than the owner's drawing (#445), whose grey falls under <see cref="Contrast.MinPart"/> against the
-    /// see-through white tile; above about 0.48 this one does too, over dark ground.</summary>
-    public const float GreyShade = 0.46f;
+    /// see-through white tile; at 0.46 this one still did on the beach at dusk (vr.601: 2.94:1).</summary>
+    public const float GreyShade = 0.44f;
 
     /// <summary>Contrast of a white cell (the fill colour <paramref name="fill"/>, sRGB, at <see cref="RestAlpha"/> over the
     /// backing, over ground of luminance <paramref name="ground"/>) against the opaque grey one. Takes the colour, not

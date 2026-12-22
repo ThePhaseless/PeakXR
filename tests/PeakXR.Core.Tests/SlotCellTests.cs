@@ -49,9 +49,9 @@ public class SlotCellTests
     /// <summary>White means the item is out, grey that a hand is about to act (#445): the two must be told apart on every
     /// ground.</summary>
     [Theory]
-    [InlineData(0.85f, 3.83f)]
-    [InlineData(0.3f, 3.44f)]
-    [InlineData(0.03f, 3.25f)]
+    [InlineData(0.85f, 4.09f)]
+    [InlineData(0.3f, 3.68f)]
+    [InlineData(0.03f, 3.47f)]
     public void WhiteCell_StandsOutFromTheGreyOne(float ground, float expected)
     {
         float ratio = SlotCell.FillContrast(CreamColor, ground);
