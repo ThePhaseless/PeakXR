@@ -10,6 +10,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using Zorro.ControllerSupport;
 
 namespace PeakXR.Sandbox;
 
@@ -430,6 +431,8 @@ internal sealed partial class SelfTestRunner
             fails.Add($"{when}: the page is not laid out for VR");
             yield break;
         }
+        if (InputHandler.GetCurrentUsedInputScheme() == InputScheme.Unknown)
+            fails.Add($"{when}: the game is on neither its keyboard nor its gamepad scheme");
         for (int frame = 1; frame <= 3; frame++)
         {
             foreach (var tab in UISettingsFeature.TabsRef(menu).buttons)

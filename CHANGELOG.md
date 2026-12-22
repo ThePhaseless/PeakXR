@@ -23,6 +23,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 ### Fixed
 
 - Text in the settings was too small when you opened them, until you changed tabs. (#463)
+- After VR stopped and started again, the game's Controls page showed no key names and yellow warnings on many rows. (#468)
 - While one hand holds the open passport or the boarding pass, your other hand has the laser by itself. It no longer has to pull its trigger once first. Closing the passport or the pass gives the laser back to the hand that had it before. (#432)
 - On Direct3D 12 with `Render.MSAA` 2 or 4, PeakXR no longer asks Unity for foveated rendering. Unity refused it in every pass there and wrote about 1,300 error lines a second to its log, so the picture stays the same. PeakXR now holds MSAA at 1 there instead, see Changed. (#6)
 - On Direct3D 12 and 11, the perf line in the log names the GPU when the GPU misses the headset's frame budget. It used to blame the main thread on Direct3D 12 and judge nothing on Direct3D 11. (#6)
