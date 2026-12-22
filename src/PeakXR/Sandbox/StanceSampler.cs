@@ -732,12 +732,12 @@ internal static class StanceSampler
         // The game's getup: Character.RPCA_Fall (Character.cs:1792) sets fallSeconds, under which the target control
         // is 0 (CharacterData.cs:492); control then climbs 0.5/s to 0.5 and 1/s past it (Character.cs:1131-1144).
         // A drop off a ledge is the game's move the same way: the landing slid the body 0.02-0.09 m with no push of
-        // PeakXR's (vr.307, #470).
+        // PeakXR's (vr.307, #470). It starts with nothing under either foot, before the speed tells.
         bool down =
             c.data.passedOut
             || c.data.fallSeconds > 0f
             || c.data.currentRagdollControll < RigDriver.RagdollControlThreshold
-            || !c.data.isGrounded && fallSpeed > FallSpeed;
+            || !c.data.isGrounded && (float.IsNaN(StandGround) || fallSpeed > FallSpeed);
         if (down && !getup.Active)
         {
             getupArmedFrame = Time.frameCount;
