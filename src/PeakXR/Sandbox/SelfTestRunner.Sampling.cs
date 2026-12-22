@@ -21,6 +21,7 @@ namespace PeakXR.Sandbox;
 /// waits for the sampler to read it steady, and judges its value, that everything else stays at rest, and the
 /// controller pose moves as told. The trigger, grip and stick drives also judge what the live controller model reads
 /// (<see cref="GhostInput"/> on <see cref="XRInputSampler.Inputs"/>, #466), which ui.02b replaces with its own input.
+/// Steam Frame controllers on OpenXR then get each of their buttons pressed in turn (<see cref="DriveFrameButtons"/>, #467).
 /// On OpenVR every run also fails a hand whose render model has no grip component, so it keeps the raw controller
 /// pose (#227), and notes each grip offset. The start pose read gives both hands in the head frame, to compare the
 /// grip across runtimes, and the menu drive goes to the hand the right controller's <see cref="ControllerLayout"/>
@@ -311,6 +312,9 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return DriveSampling(fails, notes, forced);
+            // OpenVR does not tell a Steam Frame's face buttons apart and has no bumper.
+            if (FrameControllers && VRSession.Running == VRRuntime.OpenXR)
+                yield return DriveFrameButtons(fails, notes);
         }
         finally
         {
@@ -552,6 +556,117 @@ internal sealed partial class SelfTestRunner
             refRot = VRInput.Right.Rotation;
             refAim = VRInput.Right.AimRotation;
         }
+    }
+
+    /// <summary>Every button of the Steam Frame controllers, what the controller model must read for it, and what the game
+    /// must read, null for nothing. The menu buttons go last: they open the pause menu.</summary>
+    static readonly (bool Left, string Button, GhostControl Control, Drive? Reads)[] FrameButtons =
+    {
+        (false, "a", GhostControl.Primary, Drive.Primary),
+        (false, "b", GhostControl.East, Drive.Secondary),
+        (false, "x", GhostControl.West, Drive.Secondary),
+        (false, "y", GhostControl.North, Drive.Secondary),
+        (false, "bumper", GhostControl.Bumper, null),
+        (true, "dpad_down", GhostControl.Primary, Drive.Primary),
+        (true, "dpad_right", GhostControl.East, Drive.Secondary),
+        (true, "dpad_left", GhostControl.West, Drive.Secondary),
+        (true, "dpad_up", GhostControl.North, Drive.Secondary),
+        (true, "bumper", GhostControl.Bumper, null),
+        (false, "menu", GhostControl.Menu, Drive.Menu),
+        (true, "view", GhostControl.Menu, Drive.Menu),
+    };
+
+    /// <summary>vr.505 (#467): each button of the Steam Frame controllers through the real sampler: the controller model reads
+    /// that one and no other, and the game reads its action and nothing else.</summary>
+    IEnumerator DriveFrameButtons(List<string> fails, List<string> notes)
+    {
+        // The menu drive before this left the pause menu open.
+        ClosePause();
+        int n = FrameButtons.Length;
+        int unread = 0;
+        for (int i = 0; i < n; i++)
+        {
+            var (left, button, control, reads) = FrameButtons[i];
+            var label = $"frame {i + 1}/{n} {Side(left)} press_button {button}";
+            EmitDrive(SamplingId, label, Released(RigDrive.Press(0.1f, left, button)));
+            int steady = 0;
+            yield return WaitFor(
+                () =>
+                {
+                    steady = FrameButtonsDown(left).Contains(control) ? steady + 1 : 0;
+                    return steady >= 10;
+                },
+                DriveWait
+            );
+            var down = string.Join("+", FrameButtonsDown(left));
+            if (steady < 10)
+            {
+                fails.Add(
+                    $"{label}: never read (controller model {(down.Length > 0 ? down : "nothing")}; {Sampled(left)})"
+                );
+                // More of these waits would run into the step's own timeout, which loses the report.
+                if (++unread < 2)
+                    continue;
+                fails.Add($"frame buttons stopped after {i + 1}/{n}: two never read");
+                break;
+            }
+            var h = VRInput.Hand(left);
+            bool read = reads switch
+            {
+                Drive.Primary => h.Primary,
+                Drive.Secondary => h.Secondary,
+                Drive.Menu => h.Menu,
+                _ => true,
+            };
+            string bad = null;
+            if (down != control.ToString())
+                bad = $"the controller model reads {down}, not {control}";
+            else if (!read)
+                bad = $"the game does not read {reads}";
+            else if (!HandAtRest(h, reads))
+                bad = $"other inputs read {Sampled(left)}";
+            else if (!HandAtRest(VRInput.Hand(!left)))
+                bad = $"the other hand reads {Sampled(!left)}";
+            XRInputSampler.Inputs(left, out var layout, out var sample);
+            string seen = $"{down}, touch {GhostInput.Of(control, layout, sample).Touch}";
+            Plugin.Log.LogInfo(
+                $"[selftest] {SamplingId}: read {label}: {seen}{(bad == null ? "" : " BAD " + bad)}"
+            );
+            if (bad != null)
+                fails.Add($"{label}: {bad}");
+            else
+                notes.Add($"{Side(left)} {button} {seen}");
+        }
+        EmitDrive(SamplingId, "frame buttons release", Released());
+        // Menu opens the pause menu as it is let go, which would freeze the body in the next step.
+        yield return WaitFor(
+            () => HandAtRest(VRInput.Left) && HandAtRest(VRInput.Right),
+            DriveWait
+        );
+        yield return Wait(0.3f);
+        ClosePause();
+        yield return WaitFor(() => !GUIManager.InPauseMenu, 3f);
+    }
+
+    /// <summary>The buttons the controller model shows pressed on the hand, from its real input.</summary>
+    static List<GhostControl> FrameButtonsDown(bool left)
+    {
+        XRInputSampler.Inputs(left, out var layout, out var sample);
+        var down = new List<GhostControl>();
+        foreach (
+            var c in new[]
+            {
+                GhostControl.Primary,
+                GhostControl.East,
+                GhostControl.West,
+                GhostControl.North,
+                GhostControl.Menu,
+                GhostControl.Bumper,
+            }
+        )
+            if (GhostInput.Of(c, layout, sample).Press > 0f)
+                down.Add(c);
+        return down;
     }
 
     static string Side(bool left) => left ? "left" : "right";

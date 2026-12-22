@@ -4,7 +4,9 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>A physical control of the controller model. Unlike <see cref="VRControl"/>, which names what a hint asks for,
-/// this names what the finger is on: one stick, and the pad, thumbrest and stylus of their own.</summary>
+/// this names what the finger is on: one stick, and the pad, thumbrest and stylus of their own. <see cref="East"/>,
+/// <see cref="West"/> and <see cref="North"/> are a Steam Frame's three buttons behind <see cref="Secondary"/>, by their
+/// place around <see cref="Primary"/> at the bottom.</summary>
 public enum GhostControl
 {
     Body,
@@ -17,6 +19,10 @@ public enum GhostControl
     Menu,
     Thumbrest,
     Stylus,
+    East,
+    West,
+    North,
+    Bumper,
 }
 
 /// <summary>
@@ -39,7 +45,7 @@ public struct GhostInput
     public bool Touch;
 
     /// <summary>The stick's tilt or the finger on the pad (+Y forward); on the trigger, the finger's curl and
-    /// slide.</summary>
+    /// slide; on the bottom, east, west and north buttons, which way they lean if they are the arms of one D-pad.</summary>
     public Vector2 Axes;
 
     public static GhostInput Of(GhostControl c, in ControllerLayout l, in ControllerSample s)
@@ -67,6 +73,7 @@ public struct GhostInput
             case GhostControl.Primary:
                 i.Press = Down(wmr ? PadClicked(s, PadZone.Down) : s.Primary && !l.SelectIsGrip);
                 i.Touch = !wmr && s.PrimaryTouch;
+                i.Axes = Rock(s);
                 break;
             case GhostControl.Secondary:
                 i.Press = Down(wmr ? PadClicked(s, PadZone.Up) : s.Secondary && !l.SelectIsGrip);
@@ -100,6 +107,25 @@ public struct GhostInput
             case GhostControl.Stylus:
                 i.Press = s.StylusForce;
                 break;
+            case GhostControl.East:
+                i.Press = Down(Upper(s, s.East));
+                i.Touch = UpperTouch(s, s.EastTouch);
+                i.Axes = Rock(s);
+                break;
+            case GhostControl.West:
+                i.Press = Down(Upper(s, s.West));
+                i.Touch = UpperTouch(s, s.WestTouch);
+                i.Axes = Rock(s);
+                break;
+            case GhostControl.North:
+                i.Press = Down(Upper(s, s.North));
+                i.Touch = UpperTouch(s, s.NorthTouch);
+                i.Axes = Rock(s);
+                break;
+            case GhostControl.Bumper:
+                i.Press = Down(s.Bumper);
+                i.Touch = s.BumperTouch;
+                break;
         }
         return i;
     }
@@ -113,6 +139,20 @@ public struct GhostInput
         || MathF.Abs(Axes.Y - o.Axes.Y) > Step;
 
     static float Down(bool pressed) => pressed ? 1f : 0f;
+
+    /// <summary>A runtime that does not tell the three upper buttons apart reports only Secondary: then each shows
+    /// it.</summary>
+    static bool Upper(in ControllerSample s, bool own) =>
+        own || (s.Secondary && !(s.East || s.West || s.North));
+
+    /// <inheritdoc cref="Upper"/>
+    static bool UpperTouch(in ControllerSample s, bool own) =>
+        own || (s.SecondaryTouch && !(s.EastTouch || s.WestTouch || s.NorthTouch));
+
+    /// <summary>Which way a D-pad leans: its arms are one piece, so each needs all four. Separate buttons have no such
+    /// move and ignore it.</summary>
+    static Vector2 Rock(in ControllerSample s) =>
+        new(Down(s.East) - Down(s.West), Down(Upper(s, s.North)) - Down(s.Primary));
 
     static bool PadClicked(in ControllerSample s, PadZone zone) =>
         s.PadClick && TrackpadButtons.Zone(s.Pad) == zone;

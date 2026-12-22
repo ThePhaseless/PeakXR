@@ -153,26 +153,32 @@ public static class RigDrive
         );
 
     /// <summary>
-    /// 16 steps that let every input go, left hand then right: trigger, grip, stick, the buttons of every
-    /// <see cref="RigInput"/>, the system button, and the trigger's touch sensor. A drive starts with it so nothing an
-    /// earlier drive (or a killed launch) held or touched carries over.
+    /// Steps that let every input go, left hand then right: trigger, grip, stick, the buttons of every
+    /// <see cref="RigInput"/>, a Steam Frame's other buttons, the system button, and the trigger's touch sensor. 16 steps,
+    /// 22 on a Steam Frame. A drive starts with it so nothing an earlier drive (or a killed launch) held or touched carries
+    /// over.
     /// </summary>
     public static string[] ReleaseAll(float at, bool frame = false)
     {
-        var steps = new string[16];
-        int i = 0;
+        var steps = new List<string>();
         foreach (bool left in new[] { true, false })
         {
-            steps[i++] = Trigger(at, left, 0f);
-            steps[i++] = Grip(at, left, 0f, frame);
-            steps[i++] = Stick(at, left, 0f, 0f);
-            steps[i++] = Release(at, left, Button(RigInput.Primary, left, frame));
-            steps[i++] = Release(at, left, Button(RigInput.Secondary, left, frame));
-            steps[i++] = Release(at, left, Button(RigInput.Menu, left, frame));
-            steps[i++] = Release(at, left, "system");
-            steps[i++] = Touch(at, left, "trigger", false);
+            steps.Add(Trigger(at, left, 0f));
+            steps.Add(Grip(at, left, 0f, frame));
+            steps.Add(Stick(at, left, 0f, 0f));
+            steps.Add(Release(at, left, Button(RigInput.Primary, left, frame)));
+            steps.Add(Release(at, left, Button(RigInput.Secondary, left, frame)));
+            steps.Add(Release(at, left, Button(RigInput.Menu, left, frame)));
+            if (frame)
+            {
+                steps.Add(Release(at, left, left ? "dpad_left" : "x"));
+                steps.Add(Release(at, left, left ? "dpad_right" : "y"));
+                steps.Add(Release(at, left, "bumper"));
+            }
+            steps.Add(Release(at, left, "system"));
+            steps.Add(Touch(at, left, "trigger", false));
         }
-        return steps;
+        return steps.ToArray();
     }
 
     static string Hand(bool left) => left ? "\"hand\":\"left\"" : "\"hand\":\"right\"";
