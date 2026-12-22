@@ -385,6 +385,19 @@ public class GuideTests
     }
 
     [Fact]
+    public void FeedDemo_TheHandStopsShortOfTheMouth()
+    {
+        // Issue #415: food is held out before the face, not in it, and the ring stays up while the hand holds.
+        const float Holding = 1.5f;
+        var demo = GuideTable.Get(GuideTopic.Feed);
+        var ring = Assert.Single(demo.Props, p => p.Shape == GuideShape.Target);
+        var mouth = ring.Track.Keys[0].Pos;
+        Assert.All(demo.Right.Keys, k => Assert.True(Vector3.Distance(k.Pos, mouth) >= 0.2f));
+        Assert.InRange(Vector3.Distance(demo.HandPosition(false, Holding), mouth), 0.2f, 0.4f);
+        Assert.True(ring.VisibleAt(Holding), "the ring is up while the hand holds");
+    }
+
+    [Fact]
     public void GiveUpDemo_BothGripsAndBothTriggers()
     {
         var giveUp = GuideTable.Get(GuideTopic.GiveUp);

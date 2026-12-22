@@ -21,8 +21,15 @@ public class FriendJudgeTests
     [InlineData("feed-held-ahead")]
     [InlineData("feed-bag-aside")]
     [InlineData("look-feed")]
-    public void Feed_PassesWhenTheFriendAteAndTheHandEmptied(string id) =>
+    [InlineData("feed-aim")]
+    [InlineData("feed-idle")]
+    [InlineData("feed-lying")]
+    public void FeedSteps_PassOnlyWhenTheFriendAteAndTheHandEmptied(string id)
+    {
         Assert.True(Judge(id, Fed));
+        Assert.False(Judge(id, default));
+        Assert.False(Judge(id, Fed with { FeederHandEmpty = false }));
+    }
 
     [Fact]
     public void Feed_FailsWhenNoFeedReachedTheFriend()
@@ -74,6 +81,7 @@ public class FriendJudgeTests
     [InlineData("feed-fetch-front")]
     [InlineData("feed-side")]
     [InlineData("feed-refuse")]
+    [InlineData("feed-aim-miss")]
     public void NoFeedSteps_PassOnlyWithoutAFeed(string id)
     {
         Assert.True(Judge(id, default));
@@ -82,6 +90,26 @@ public class FriendJudgeTests
         Assert.False(
             Judge(id, default(FriendObservation) with { FeedStarted = true, FedReached = false })
         );
+    }
+
+    static readonly FriendObservation Healed = new()
+    {
+        FeedStarted = true,
+        FedReached = true,
+        InjuryBefore = 0.3f,
+        InjuryAfter = 0f,
+    };
+
+    [Fact]
+    public void Heal_NeedsACastThatTookTheInjuryOrTheItem()
+    {
+        // The bandage may keep a use, so A's hand need not empty.
+        Assert.True(Judge("heal", Healed));
+        Assert.True(Judge("heal", Healed with { Consumed = true, InjuryAfter = 0.3f }));
+        Assert.False(Judge("heal", Healed with { FeedStarted = false }));
+        Assert.False(Judge("heal", Healed with { FedReached = false }));
+        Assert.False(FriendJudge.Judge("heal", Healed with { InjuryAfter = 0.3f }, out var note));
+        Assert.Contains("injury did not fall", note, StringComparison.Ordinal);
     }
 
     [Fact]

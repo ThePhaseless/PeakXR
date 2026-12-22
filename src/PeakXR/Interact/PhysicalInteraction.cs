@@ -920,7 +920,7 @@ internal static class PhysicalInteraction
     /// meets (<see cref="StuckPick"/>, Interaction.cs:156-194). A pick equal to that answer never came from the ray:
     /// the ray skips arrows then (<c>HitAnArrow</c>), and any other such answer returns before it.
     /// </summary>
-    private static IInteractible PickFrom(VRRig rig, bool left, out bool byAim)
+    internal static IInteractible PickFrom(VRRig rig, bool left, out bool byAim)
     {
         byAim = true;
         var interaction = Interaction.instance;

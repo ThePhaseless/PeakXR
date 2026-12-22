@@ -69,7 +69,7 @@ public enum GuideTopic : byte
     /// <summary>Grip a passed-out friend with both hands to carry them.</summary>
     Carry,
 
-    /// <summary>Hold food at a friend's mouth to feed them.</summary>
+    /// <summary>Hold food out to a friend's face, or aim at them and pull the trigger, to feed them.</summary>
     Feed,
 
     /// <summary>Shake both hands to break out of a web.</summary>
@@ -1681,14 +1681,14 @@ public static class GuideTable
             new GuideDemo(
                 GuideTopic.Feed,
                 "Feed a friend",
-                "Hold food at a friend's mouth to feed them.",
+                "Hold food out to a friend's face until the ring fills.",
                 3f,
                 null,
                 restLeft,
                 T(
                     K(0f, RestR, grip: 1f),
-                    K(0.9f, friendMouth + V(0f, -0.03f, -0.05f), grip: 1f),
-                    K(1.9f, friendMouth + V(0f, -0.03f, -0.05f), grip: 1f),
+                    K(0.9f, friendMouth + V(0f, -0.03f, -0.25f), grip: 1f),
+                    K(1.9f, friendMouth + V(0f, -0.03f, -0.25f), grip: 1f),
                     K(2.5f, RestR, grip: 1f),
                     K(3f, RestR, grip: 1f)
                 ),
@@ -1696,7 +1696,7 @@ public static class GuideTable
                 {
                     P(GuideShape.Ball, 0.22f, friendMouth + V(0f, 0.12f, 0.1f)),
                     Held(GuideShape.Ball, 0.08f, R, Vector3.Zero, 1.8f, Apple),
-                    P(GuideShape.Target, 0.12f, friendMouth, 0f, 0.9f),
+                    P(GuideShape.Target, 0.12f, friendMouth, 0f, 1.8f),
                 },
                 new[] { S(1.8f, CueSound.WouldWork, friendMouth) }
             )

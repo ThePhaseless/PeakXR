@@ -525,6 +525,16 @@ internal static class Affordance
             );
     }
 
+    /// <summary>A teal ring at the <paramref name="spot"/> the item in the <paramref name="left"/> hand is meant for,
+    /// while called every frame; its inner ring closes with <paramref name="fill"/> (0 to 1). It uses the holding hand's
+    /// ring slot, which is free: the second-grip ring is always the free hand's. Drawn on top, because the food held out
+    /// hides a ring on the face behind it. Shows with <c>UI.ActionHints</c> off too: no ring means no feed.</summary>
+    public static void Goal(bool left, Vector3 spot, float fill)
+    {
+        if (Enabled)
+            AffordanceRuntime.GripRing(left, spot, 1f, null, fill);
+    }
+
     /// <summary>ui.affordance can draw, and no other feature marks the <paramref name="left"/> hand this frame or
     /// the last: a forced-text <see cref="Mark"/> goes up, and stays up, only while this holds.</summary>
     public static bool MarkFree(bool left) => Enabled && AffordanceRuntime.HoverFree(left);

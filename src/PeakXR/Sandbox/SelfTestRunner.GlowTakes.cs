@@ -1264,6 +1264,10 @@ internal sealed partial class SelfTestRunner
         if (!stepOk || stepSkip != null)
             yield break;
         yield return CarryFoodBack(left);
+        // From nearer than 1.2 m the game's wide pick meets the friend 80 degrees off the look.
+        yield return FeedStep(1.3f);
+        if (stepSkip != null)
+            yield break;
         try
         {
             Script(free).ThumbrestTouch = true;

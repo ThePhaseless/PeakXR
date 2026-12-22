@@ -86,22 +86,6 @@ public static class SelfTestChecks
     /// about 1 m over the feet. Under it is A at the foot of the face (#95); well above is A on something next to it.</summary>
     public static bool OnLip(float over) => over is >= 0f and <= 1.4f;
 
-    /// <summary>The least drop (m) of <see cref="DownhillSpot"/>: #112's title case, MP run 17, the host 0.2 m lower about
-    /// 1 m away.</summary>
-    public const float DownhillLeast = 0.2f;
-
-    /// <summary>The most drop (m) of <see cref="DownhillSpot"/>: steeper, the feed reach (0.82 m from the eye) cannot get
-    /// the item down to the mouth.</summary>
-    public const float DownhillMost = 0.45f;
-
-    /// <summary>feed-refuse's slope: B's ground <paramref name="drop"/> m under A's, 1 m apart.</summary>
-    public static bool DownhillSpot(float drop) => drop is >= DownhillLeast and <= DownhillMost;
-
-    /// <summary>At feed-refuse's hold B's ground is still <paramref name="drop"/> m under A's: after the step-ins down the
-    /// slope the two stand about 0.7 m apart, so of <see cref="DownhillLeast"/> some 0.14 m is left. Less is A walked
-    /// round onto level ground, and the slope case was not played.</summary>
-    public static bool DownhillAtHold(float drop) => drop >= 0.1f;
-
     /// <summary>The game's warp moves nothing when its target is this near (m) the body's middle (Character.cs:1954).</summary>
     public const float WarpIgnoredWithin = 0.2f;
 
@@ -117,31 +101,6 @@ public static class SelfTestChecks
             ? 0f
             : MathF.Sqrt(past * past - levelSq) - off.Y;
     }
-
-    /// <summary>How far (m, level) to bring an eye <paramref name="gap"/> from a spot <paramref name="drop"/> under it in, so
-    /// it ends <paramref name="want"/> away (feed-refuse's stand on the slope, #112): never back, and never past the spot's
-    /// own level when it lies further down than <paramref name="want"/>.</summary>
-    public static float LevelStepToGap(float gap, float drop, float want)
-    {
-        float level = MathF.Sqrt(MathF.Max(gap * gap - drop * drop, 0f));
-        return MathF.Max(level - MathF.Sqrt(MathF.Max(want * want - drop * drop, 0f)), 0f);
-    }
-
-    /// <summary>Which of #112's two cases a refusal at a friend's mouth answered (feed-refuse): the item itself in the zone
-    /// (<paramref name="itemGap"/>, its nearest point, within the entry radius, or the stay radius with nothing keeping it)
-    /// refused by the mouth dwell, or the friend's body holding it off (<paramref name="kept"/>) refused by the dwell or
-    /// the near band. Past the stay radius the zone holds only through a keep, whose frame-late read can miss: that errs
-    /// to held off, never to the mouth. The near band with nothing holding the item, and a squeeze, are neither.</summary>
-    public static FeedRefuseCase RefuseCase(HandOverRefusal by, float itemGap, bool kept) =>
-        by switch
-        {
-            HandOverRefusal.Dwell
-                when itemGap <= HandOver.PlaceRadius
-                    || (!kept && itemGap <= MouthTries.ExitRadius) => FeedRefuseCase.AtMouth,
-            HandOverRefusal.Dwell => FeedRefuseCase.HeldOff,
-            HandOverRefusal.Near when kept => FeedRefuseCase.HeldOff,
-            _ => FeedRefuseCase.None,
-        };
 
     /// <summary>A ground item a player can walk up to and pick up: terrain under it no steeper than
     /// <see cref="FetchSlope"/>, not a bush (MP run 33: an apple in a berry bush on a 48 degree slope), and its centre at
@@ -386,18 +345,6 @@ public static class HandScript
         return d <= step || d < 1e-6f ? target : current + to * (step / d);
     }
 
-    /// <summary>How fast (m/s) a scripted hand moves to bring an item that lags it to the middle of a band of gaps
-    /// from a target: positive toward the target, negative away. It slows as the item nears the band, so an arm catching
-    /// up does not carry the item through it (#119).</summary>
-    public static float BandSpeed(float gap, float low, float high) =>
-        Math.Clamp((gap - 0.5f * (low + high)) * 1.2f, -0.5f, 0.5f);
-
-    /// <summary>The gap a scripted hand steers by to rest a held item just short of a friend's mouth: the nearer of the
-    /// item's own gap and its gap at its place on the controller (infinite with no held pose). A friend's body can hold
-    /// the item off while the controller goes on to the zone, where the dwell counts the keep as at the mouth (#119,
-    /// b48: the apple kept 0.72 m off, its place 0.22 m, the host fed before the squeeze).</summary>
-    public static float BandGap(float itemGap, float placeGap) => Math.Min(itemGap, placeGap);
-
     /// <summary>One frame of a hand that steers an item onto a target by the item's own measured <paramref name="error"/>:
     /// in proportion to it and never over 0.6 m/s, so a hand does not run ahead of an item that lags it (#149: 5 cm a
     /// frame wound the hand up, and the Compass stopped 0.12 to 0.42 m from where it was wanted).</summary>
@@ -416,16 +363,4 @@ public enum ThrowVerdict
     AimedDown,
     HitOnTheWay,
     ShortOnFlat,
-}
-
-/// <summary>Where a refusal at a friend's mouth found the item (<see cref="SelfTestChecks.RefuseCase"/>, #112).</summary>
-public enum FeedRefuseCase
-{
-    None,
-
-    /// <summary>The item itself rested in the zone.</summary>
-    AtMouth,
-
-    /// <summary>The friend's head or shoulders held it off the zone.</summary>
-    HeldOff,
 }

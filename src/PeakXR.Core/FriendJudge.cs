@@ -23,6 +23,12 @@ public readonly record struct FriendObservation
     public float HungerBefore { get; init; }
     public float HungerAfter { get; init; }
 
+    /// <summary>The Injury a heal had to take off.</summary>
+    public float InjuryBefore { get; init; }
+
+    /// <summary>The friend's lowest Injury over the step: dummy.heal injures them again between its heals.</summary>
+    public float InjuryAfter { get; init; }
+
     /// <summary>The feeder's hand was empty after the feed (the consumed food left A's slot).</summary>
     public bool FeederHandEmpty { get; init; }
 
@@ -73,10 +79,19 @@ public static class FriendJudge
         switch (mpId)
         {
             // mp-check.sh:493-502; the hand: Item.cs:1110-1118.
-            case "feed" or "feed-held-ahead" or "feed-bag-aside" or "look-feed":
+            case "feed"
+            or "feed-held-ahead"
+            or "feed-bag-aside"
+            or "look-feed"
+            or "feed-aim"
+            or "feed-idle"
+            or "feed-lying":
                 return Feed(o, out note);
+            // dummy.heal only (MpSteps.DummyOnly).
+            case "heal":
+                return Heal(o, out note);
             // mp-check.sh:506-520.
-            case "feed-fetch-front" or "feed-side" or "feed-refuse":
+            case "feed-fetch-front" or "feed-side" or "feed-refuse" or "feed-aim-miss":
                 return Verdict(
                     !o.FeedStarted,
                     o.FeedStarted
@@ -234,6 +249,22 @@ public static class FriendJudge
                 : Invariant(
                     $"the food was not consumed (hunger {o.HungerBefore:0.00} -> {o.HungerAfter:0.00}), so A's hand was not required to empty"
                 ),
+            out note
+        );
+    }
+
+    static bool Heal(FriendObservation o, out string note)
+    {
+        if (!o.FeedStarted)
+            return Verdict(false, "no healing item was used on the friend", out note);
+        if (!o.FedReached)
+            return Verdict(false, "the cast started but never finished on the friend", out note);
+        bool healed = o.Consumed || o.InjuryAfter < o.InjuryBefore;
+        return Verdict(
+            healed,
+            Invariant(
+                $"the friend's injury {(o.InjuryAfter < o.InjuryBefore ? "fell" : "did not fall")} ({o.InjuryBefore:0.00} -> {o.InjuryAfter:0.00}), item consumed {o.Consumed}"
+            ),
             out note
         );
     }
