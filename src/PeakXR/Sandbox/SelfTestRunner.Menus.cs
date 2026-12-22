@@ -359,7 +359,14 @@ internal sealed partial class SelfTestRunner
             foreach (float metres in new[] { 2.4f, baseDistance })
             {
                 ClosePause();
-                yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
+                // Seen closed by the placement too: closed and opened within one frame, it stays where it was.
+                yield return Until(
+                    () => !GUIManager.InPauseMenu && TrackedOf(root) is not { WasOpen: true },
+                    3f,
+                    "pause menu did not close"
+                );
+                if (!stepOk)
+                    yield break;
                 cfg.MenuDistance.Value = metres;
                 yield return OpenVRTab();
                 if (!stepOk)
