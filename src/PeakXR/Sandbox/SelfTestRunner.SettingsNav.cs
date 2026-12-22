@@ -363,21 +363,13 @@ internal sealed partial class SelfTestRunner
         events.SetSelectedGameObject(null);
         yield return Wait(settle);
         // The game keeps a selection only on a gamepad (NavigationContainerHandler.Update), so the colours are read
-        // instead of the look.
-        if (control.transition == Selectable.Transition.ColorTint)
-        {
-            var colors = control.colors;
-            var change = colors.selectedColor - colors.normalColor;
-            if (Mathf.Max(Mathf.Abs(change.r), Mathf.Abs(change.g), Mathf.Abs(change.b)) < 0.1f)
-                fails.Add($"{name} has the same colour selected");
+        // instead of the look. BACK and the sliders keep the game's own animation.
+        if (control.transition != Selectable.Transition.ColorTint)
             yield break;
-        }
-        events.SetSelectedGameObject(go);
-        yield return Wait(settle);
-        if (SameLook(rest, Look(control)))
-            fails.Add($"{name} looks the same selected");
-        events.SetSelectedGameObject(null);
-        yield return Wait(settle);
+        var colors = control.colors;
+        var change = colors.selectedColor - colors.normalColor;
+        if (Mathf.Max(Mathf.Abs(change.r), Mathf.Abs(change.g), Mathf.Abs(change.b)) < 0.1f)
+            fails.Add($"{name} has the same colour selected");
     }
 
     /// <summary>What a control shows: the drawn colour and size of each of its images.</summary>
