@@ -34,7 +34,7 @@ sealed class OpenXRBackend : ManagedXRBackend
         (
             typeof(SteamFrameControllerProfile),
             "Steam Frame Controller Profile",
-            SteamFrameControllerProfile.Extension
+            SteamFrameControllerProfile.Extension + " " + SteamFrameControllerProfile.PalmExtension
         ),
         (typeof(ValveIndexControllerProfile), "Valve Index Controller Profile", ""),
         (typeof(OculusTouchControllerProfile), "Oculus Touch Controller Profile", ""),

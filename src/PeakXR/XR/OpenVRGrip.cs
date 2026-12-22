@@ -13,8 +13,9 @@ namespace PeakXR.XR;
 /// grip as a component, so this reads the pose of <c>openxr_grip</c>, else <c>grip</c>, else <c>handgrip</c> (SteamVR's
 /// own fallback order; the Index models carry only <c>grip</c>/<c>handgrip</c>) in the raw frame
 /// (IVRRenderModels::GetComponentState, <c>mTrackingToComponentLocal</c>) and xr.input applies it, so every runtime
-/// hands PeakXR the same grip (<see cref="Core.GripFrame"/>). Looked up once per controller and model, retried at most
-/// once a second; nothing per frame allocates.
+/// hands PeakXR the same grip (<see cref="Core.GripFrame"/>). The component <c>openxr_handmodel</c>, which SteamVR
+/// serves as OpenXR's palm pose, says where the hand on that grip points (#423). Looked up once per controller
+/// and model, retried at most once a second; nothing per frame allocates.
 /// </summary>
 internal static class OpenVRGrip
 {
@@ -25,6 +26,8 @@ internal static class OpenVRGrip
         public bool Valid;
         public Vector3 Position;
         public Quaternion Rotation;
+        public bool HasPalm;
+        public Quaternion Palm;
         public float NextCheck;
     }
 
@@ -48,6 +51,18 @@ internal static class OpenVRGrip
         return h.Valid;
     }
 
+    /// <summary>The palm pose's rotation in the controller's raw frame (Unity axes), as the last <see cref="TryGet"/>
+    /// found it; false when the grip or the model's hand component is not known.</summary>
+    public static bool TryPalm(bool isLeft, out Quaternion rotation)
+    {
+        ref var h = ref isLeft ? ref left : ref right;
+        rotation = h.Palm;
+        return h.HasPalm;
+    }
+
+    /// <summary>The render model's name as the last <see cref="TryGet"/> found it, or null.</summary>
+    public static string ModelName(bool isLeft) => isLeft ? left.Model : right.Model;
+
 #if PEAKXR_OPENVR
     private static readonly System.Text.StringBuilder Name = new(256);
 
@@ -61,6 +76,7 @@ internal static class OpenVRGrip
         if (system == null || models == null)
         {
             h.Valid = false;
+            h.HasPalm = false;
             // So the next refresh looks the model up again instead of keeping Valid false for the session.
             h.Model = null;
             return;
@@ -69,6 +85,7 @@ internal static class OpenVRGrip
         if (device == OpenVR.k_unTrackedDeviceIndexInvalid)
         {
             h.Valid = false;
+            h.HasPalm = false;
             h.Device = device;
             return;
         }
@@ -84,6 +101,7 @@ internal static class OpenVRGrip
         if (error != ETrackedPropertyError.TrackedProp_Success || Name.Length == 0)
         {
             h.Valid = false;
+            h.HasPalm = false;
             // So the next refresh looks the model up again instead of keeping Valid false for the session.
             h.Model = null;
             return;
@@ -94,6 +112,7 @@ internal static class OpenVRGrip
         h.Device = device;
         h.Model = Name.ToString();
         h.Valid = false;
+        h.HasPalm = false;
         string used = null;
         var component = default(RenderModel_ComponentState_t);
         foreach (var name in Components)
@@ -109,7 +128,21 @@ internal static class OpenVRGrip
             }
         }
         if (h.Valid)
+        {
             ToUnity(component.mTrackingToComponentLocal, out h.Position, out h.Rotation);
+            var controller = default(VRControllerState_t);
+            var mode = default(RenderModel_ControllerMode_State_t);
+            component = default;
+            h.HasPalm = models.GetComponentState(
+                h.Model,
+                "openxr_handmodel",
+                ref controller,
+                ref mode,
+                ref component
+            );
+            if (h.HasPalm)
+                ToUnity(component.mTrackingToComponentLocal, out _, out h.Palm);
+        }
         Plugin.Log.LogInfo(
             h.Valid
                 ? $"[xr.input] OpenVR {(isLeft ? "left" : "right")} '{h.Model}': grip from {used} at {h.Position:F3}, {h.Rotation.eulerAngles:F0}"
