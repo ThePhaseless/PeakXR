@@ -6,6 +6,7 @@ using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
 using PeakXR.UI.World;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -178,7 +179,9 @@ internal sealed class SpectateView
         if (hand == null)
             return;
         ControllerHints.Mark(left, control);
-        var p = hand.TransformPoint(ControllerLabels.Offset(control, left).ToUnity());
+        var p = hand.TransformPoint(
+            XRInputSampler.ControllerInHand(left) * ControllerLabels.Offset(control, left).ToUnity()
+        );
         // Points out of the controller's front (toward the fingers): forward for stick up, back for stick down.
         var to = p - eye;
         arrow.SetPositionAndRotation(

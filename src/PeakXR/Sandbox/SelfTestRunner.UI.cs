@@ -1108,7 +1108,7 @@ internal sealed partial class SelfTestRunner
             fails.Add($"the loaded model {profile} has no trigger spot");
         else
         {
-            var local = spot.ToUnity();
+            var local = XRInputSampler.ControllerInHand(left) * spot.ToUnity();
             // The leader moves in ButtonLabels' LateUpdate: retry a moment for it to settle on this hand.
             yield return WaitFor(
                 () =>

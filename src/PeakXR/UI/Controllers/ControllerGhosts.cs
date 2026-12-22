@@ -36,10 +36,16 @@ internal sealed class ControllerGhosts : MonoBehaviour
     /// <summary>The model loaded for <paramref name="left"/>'s controller, or null.</summary>
     internal ControllerGhostModel Model(bool left) => Ghost(left).Model;
 
-    /// <summary>Where <paramref name="c"/> is on the hand's controller, in grip space: the loaded model's spot, or
-    /// the Index table (<see cref="ControllerLabels"/>).</summary>
+    /// <summary>Where <paramref name="c"/> is on the hand's controller, in the hand's space: the loaded model's
+    /// spot, or the Index table (<see cref="ControllerLabels"/>), turned back onto the physical controller
+    /// (<see cref="XRInputSampler.ControllerInHand"/>, #423).</summary>
     internal static NVector3 Spot(VRControl c, bool left) =>
-        ControllerLabels.Spot(c, left, Instance != null ? Instance.Model(left) : null);
+        (
+            XRInputSampler.ControllerInHand(left)
+            * ControllerLabels
+                .Spot(c, left, Instance != null ? Instance.Model(left) : null)
+                .ToUnity()
+        ).ToNumerics();
 
     /// <summary>The name printed on <paramref name="left"/>'s controller for <paramref name="c"/> (#448).</summary>
     internal static string Glyph(VRControl c, bool left) =>
@@ -55,8 +61,8 @@ internal sealed class ControllerGhosts : MonoBehaviour
             XRInputSampler.ControllerUsages(left)
         );
 
-    /// <summary>The loaded model's own spot for <paramref name="c"/>, with no table fallback; false with no model or
-    /// no node for it.</summary>
+    /// <summary>The loaded model's own spot for <paramref name="c"/> in grip space, with no table fallback; false with
+    /// no model or no node for it.</summary>
     internal static bool TryModelSpot(bool left, VRControl c, out NVector3 grip)
     {
         grip = default;
@@ -220,6 +226,8 @@ internal sealed class ControllerGhosts : MonoBehaviour
                 Root.transform.SetParent(hand, false);
                 SetLayer(hand.gameObject.layer);
             }
+            // Each tick: the hand's turn off the controller can settle after the ghost is built (#423).
+            Root.transform.localRotation = XRInputSampler.ControllerInHand(left);
             if (!Root.activeSelf)
                 Root.SetActive(true);
             if (Mathf.Abs(alpha - lastAlpha) >= 1f / 255f || (alpha >= 1f && lastAlpha < 1f))
