@@ -226,6 +226,9 @@ internal sealed partial class SelfTestRunner
         if (SettleProblem(c, needSpot: false) is { } moving)
             stepExtras.Add($"{hand} hand: not standing still under the rope: {moving}");
         BeginHands();
+        // At chest height: the rope runs down to the floor, and the grab takes the segment nearest the hand.
+        var chest = VRInput.HeadRotation * new Vector3(left ? -0.12f : 0.12f, 0f, 0.35f);
+        SetHand(left, VRInput.HeadPosition + new Vector3(chest.x, -0.3f, chest.z));
         yield return Wait(0.3f);
         yield return GrabRope(left);
         if (!stepOk)
