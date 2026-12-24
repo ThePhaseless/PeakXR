@@ -2,7 +2,9 @@
 
 Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. Releases before 0.4.0 are listed at https://github.com/ThePhaseless/PeakXR/releases.
 
-## Unreleased
+## 0.5.0
+
+You can play this version with friends who still have 0.4.0.
 
 ### New
 
