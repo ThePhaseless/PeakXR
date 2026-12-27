@@ -142,7 +142,9 @@ internal sealed partial class SelfTestRunner
         if (!placed)
         {
             SetupSkip(
-                F($"no stand with a view of statue {root.name}, its flames round {box.center}: {why}")
+                F(
+                    $"no stand with a view of statue {root.name}, its flames round {box.center}: {why}"
+                )
             );
             yield break;
         }
@@ -184,8 +186,14 @@ internal sealed partial class SelfTestRunner
                 last = "; last: " + uneven;
             }
             else if (
-                ViewProblem(ground.point + Vector3.up * eyeHeight, ahead, box, fires, out int seen)
-                is { } unseen
+                ViewProblem(
+                    ground.point + Vector3.up * eyeHeight,
+                    ahead,
+                    box,
+                    fires,
+                    out int seen
+                ) is
+                { } unseen
             )
             {
                 blind++;
