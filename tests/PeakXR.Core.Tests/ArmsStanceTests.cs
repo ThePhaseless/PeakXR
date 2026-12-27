@@ -535,7 +535,7 @@ public class ArmsStanceTests
                 Vector2.Zero,
                 0.15f,
                 neck,
-                reach
+                YawMath.Rotate(reach, -hips)
             ) + Neck(hips + rigTurn, YawMath.Rotate(reach, rigTurn));
         var after =
             BodyPivot.StepShift(
@@ -547,11 +547,34 @@ public class ArmsStanceTests
                 Vector2.Zero,
                 0.15f,
                 neck,
-                reach
+                YawMath.Rotate(reach, -hips)
             ) + Neck(hips + rigTurn + turn, YawMath.Rotate(reach, rigTurn + turn));
         Assert.InRange(Vector2.Distance(afterRig, after), 0f, 1e-4f);
 
         static Vector2 Neck(float heading, Vector2 reach) =>
             YawMath.Rotate(new Vector2(0f, neck), heading) - reach;
+    }
+
+    /// <summary>A long frame runs several physics steps on one frame's inputs (vr.45b: 10 steps, 0.012 m off).</summary>
+    [Fact]
+    public void ManyStepsOnOneFramesInputs_TurnTheBodyAsOneStepDoes()
+    {
+        var reach = new Vector2(0.03f, 0.05f);
+        Vector2 Step(float from, float to) =>
+            BodyPivot.StepShift(
+                0f,
+                from,
+                to,
+                Vector2.Zero,
+                Vector2.Zero,
+                Vector2.Zero,
+                0.15f,
+                0.2f,
+                reach
+            );
+        var sum = Vector2.Zero;
+        for (int i = 0; i < 10; i++)
+            sum += Step(20f + 4f * i, 24f + 4f * i);
+        Assert.InRange(Vector2.Distance(Step(20f, 60f), sum), 0f, 1e-4f);
     }
 }
