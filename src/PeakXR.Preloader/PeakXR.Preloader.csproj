@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    BepInEx 5 preloader patcher. Installs the native XR runtime (OpenXR or OpenVR) into the game's
-    data folder before Unity enumerates subsystems, and hands the chosen runtime to the plugin
-    through the PEAKXR_RUNTIME environment variable.
+    BepInEx 5 preloader patcher. Installs the native OpenXR plugin into the game's data folder before
+    Unity enumerates subsystems, and hands the chosen runtime to the plugin through the
+    PEAKXR_RUNTIME environment variable.
   -->
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>

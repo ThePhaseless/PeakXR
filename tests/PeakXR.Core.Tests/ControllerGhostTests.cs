@@ -477,7 +477,6 @@ public class ControllerGhostTests
     [InlineData("KHR Simple Controller OpenXR", "generic-trigger-squeeze-thumbstick")]
     [InlineData(null, "generic-trigger-squeeze-thumbstick")]
     [InlineData("", "generic-trigger-squeeze-thumbstick")]
-    [InlineData("OpenVR Controller(Knuckles Left)", "valve-index")]
     [InlineData("vive_cosmos", "generic-trigger-squeeze-thumbstick")]
     [InlineData("VIVE Focus 3", "generic-trigger-squeeze-thumbstick")]
     [InlineData("Windows MR", "generic-trigger-squeeze-thumbstick")]

@@ -8,12 +8,12 @@ using Zorro.UI.Modal;
 namespace PeakXR.XR;
 
 /// <summary>
-/// The file behind <see cref="XRStartGuard"/>: written once per launch right before the first runtime's native init
-/// and deleted once a runtime runs and reports a frame shown (OpenVR's frame present count, OpenXR's VISIBLE or FOCUSED
-/// state; at least three frames after the session is set up, else after <see cref="XRStartGuard.ShownTimeoutSeconds"/>
-/// with a warning), or every runtime failed without crashing, or the game quits normally. Everything in between
-/// counts: the native init and subsystem start of each runtime tried (OpenXR, then the OpenVR fallback), the wait for
-/// the display (up to <c>XR.StartTimeoutSeconds</c> per runtime), the session setup and those first frames. So a process that ends in
+/// The file behind <see cref="XRStartGuard"/>: written once per launch right before the runtime's native init
+/// and deleted once the runtime runs and reports a frame shown (OpenXR's VISIBLE or FOCUSED state; at least
+/// three frames after the session is set up, else after <see cref="XRStartGuard.ShownTimeoutSeconds"/>
+/// with a warning), or the start failed without crashing, or the game quits normally. Everything in between
+/// counts: the native init and subsystem start, the wait for the display (up to
+/// <c>XR.StartTimeoutSeconds</c>), the session setup and those first frames. So a process that ends in
 /// that window any other way counts as a crashed start, a kill included (Steam's Stop, closing the window from the
 /// task manager while it waits for the headset). After two such starts in a row, launches start flat and say so on
 /// the title screen, until "Try VR again" on that title notice deletes the file. Test and compat launches (<c>-peakxr-selftest</c>, <c>-peakxr-mptest</c>, <c>-peakxr-compat</c>) never
@@ -59,7 +59,7 @@ internal static class XRStartSentinel
         Notice("PeakXR: VR on next launch", "Restart the game to start VR.");
     }
 
-    /// <summary>Right before the first runtime's native init calls, once per launch.</summary>
+    /// <summary>Right before the runtime's native init calls, once per launch.</summary>
     internal static void Starting()
     {
         if (Ignored)
@@ -76,8 +76,8 @@ internal static class XRStartSentinel
         }
     }
 
-    /// <summary>The start came back: a runtime runs and reported a frame shown (or rendered until the timeout), every
-    /// runtime failed cleanly, or the game quit normally.</summary>
+    /// <summary>The start came back: the runtime runs and reported a frame shown (or rendered until the timeout), it
+    /// failed cleanly, or the game quit normally.</summary>
     internal static void Finished()
     {
         if (Ignored)
@@ -128,7 +128,7 @@ internal static class XRStartSentinel
 
     private static string noRuntimeText;
 
-    /// <summary>Every runtime failed cleanly (headset off, runtime not started): say why on the title screen, now when
+    /// <summary>The runtime failed cleanly (headset off, runtime not started): say why on the title screen, now when
     /// it shows, else when it loads (#152). Not in test launches, whose harness reads the log.</summary>
     internal static void NoticeNoRuntime(string text)
     {

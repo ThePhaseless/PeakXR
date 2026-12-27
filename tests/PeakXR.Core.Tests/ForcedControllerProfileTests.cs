@@ -17,41 +17,16 @@ public class ForcedControllerProfileTests
     }
 
     [Theory]
-    [InlineData(
-        "index",
-        "Valve Index Controller Profile",
-        "Index Controller OpenXR",
-        "knuckles",
-        true
-    )]
-    [InlineData(
-        "touch",
-        "Oculus Touch Controller Profile",
-        "Oculus Touch Controller OpenXR",
-        "oculus_touch",
-        true
-    )]
-    [InlineData(
-        "vive",
-        "HTC Vive Controller Profile",
-        "HTC Vive Controller OpenXR",
-        "vive_controller",
-        false
-    )]
+    [InlineData("index", "Valve Index Controller Profile", "Index Controller OpenXR", true)]
+    [InlineData("touch", "Oculus Touch Controller Profile", "Oculus Touch Controller OpenXR", true)]
+    [InlineData("vive", "HTC Vive Controller Profile", "HTC Vive Controller OpenXR", false)]
     [InlineData(
         "simple",
         "Khronos Simple Controller Profile",
         "KHR Simple Controller OpenXR",
-        null,
         false
     )]
-    public void EachName_GivesItsEntry(
-        string name,
-        string feature,
-        string device,
-        string openVrType,
-        bool indexFamily
-    )
+    public void EachName_GivesItsEntry(string name, string feature, string device, bool indexFamily)
     {
         var e = ForcedControllerProfile.Parse(
             new[] { "-peakxr-selftest", ForcedControllerProfile.Flag, name, "-x" },
@@ -62,7 +37,6 @@ public class ForcedControllerProfileTests
         Assert.Equal(name, e.Name);
         Assert.Equal(feature, e.OpenXRFeature);
         Assert.Equal(device, e.DeviceName);
-        Assert.Equal(openVrType, e.OpenVRType);
         Assert.Equal(indexFamily, e.IndexFamily);
     }
 
@@ -70,16 +44,6 @@ public class ForcedControllerProfileTests
     public void Value_IsCaseInsensitive()
     {
         Assert.Equal("touch", Parse(ForcedControllerProfile.Flag, "TOUCH").Name);
-    }
-
-    [Fact]
-    public void OpenVRTypes_HaveDefaultBindings()
-    {
-        foreach (var name in new[] { "index", "touch", "vive" })
-            Assert.Contains(
-                Parse(ForcedControllerProfile.Flag, name).OpenVRType,
-                OpenVRActions.ControllerTypes
-            );
     }
 
     [Fact]

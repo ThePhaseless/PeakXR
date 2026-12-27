@@ -18,9 +18,9 @@ sealed class XRStartOptions
 }
 
 /// <summary>
-/// One XR provider (OpenXR or OpenVR). Concrete backends live in their own files and are the only
-/// code that names types from the XR packages; this base and <see cref="XRBackends"/> do not, so a
-/// missing RuntimeDeps DLL surfaces as a catchable exception from <see cref="XRBackends.Create"/>
+/// One XR provider. The concrete backend lives in its own files, which are the only code that names
+/// types from the XR packages; this base and <see cref="XRBackends"/> do not, so a missing
+/// RuntimeDeps DLL surfaces as a catchable exception from <see cref="XRBackends.Create"/>
 /// instead of breaking the plugin assembly.
 /// </summary>
 abstract class XRBackend
@@ -59,7 +59,6 @@ static class XRBackends
         runtime switch
         {
             VRRuntime.OpenXR => CreateOpenXR(),
-            VRRuntime.OpenVR => CreateOpenVR(),
             _ => null,
         };
 
@@ -76,25 +75,11 @@ static class XRBackends
 #endif
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    static XRBackend CreateOpenVR()
-    {
-#if PEAKXR_OPENVR
-        return new OpenVRBackend();
-#else
-        Plugin.Log.LogWarning(
-            "[xr.bootstrap] This build has no OpenVR backend (built without `mise run deps`)"
-        );
-        return null;
-#endif
-    }
-
     /// <summary>Assemblies a backend needs, in load order.</summary>
     public static string[] RequiredAssemblies(VRRuntime runtime) =>
         runtime switch
         {
             VRRuntime.OpenXR => [XRAssemblyLoader.Management, XRAssemblyLoader.OpenXR],
-            VRRuntime.OpenVR => [XRAssemblyLoader.Management, XRAssemblyLoader.OpenVR],
             _ => Array.Empty<string>(),
         };
 }
@@ -111,29 +96,13 @@ static class XRSessionState
     /// <summary>Set when the runtime asked the app to quit or lost the instance.</summary>
     public static bool ExitRequested;
 
-    /// <summary>OpenVR: dashboard open or another app holds input focus.</summary>
-    public static bool OpenVRFocusLost;
-
-    /// <summary>OpenVR: the headset is idle (proximity sensor off: user interaction ended, or SteamVR standby), the
-    /// closest OpenVR has to an OpenXR session that is not shown.</summary>
-    public static bool OpenVRIdle;
-
     /// <summary>The headset has a wear sensor. Without one Unity's OpenXR provider reads <c>userPresence</c> as true all
     /// the time (UnityOpenXR.dll 1.16.1, the getter behind <c>NativeConfig_GetUserPresence</c>), so "worn" proves
     /// nothing (<see cref="XRBootstrapDriver.KnownWorn"/>).</summary>
     public static bool WearSensor;
 
     /// <summary>Recenters from the SteamVR or headset menu (#341), on their way to <c>VRRig.Recenter</c>. Not
-    /// <c>XRInputSubsystem.trackingOriginUpdated</c>: that one follows PeakXR's own choice of origin mode, and neither
-    /// provider raises it when the runtime moves the space it already tracks in.</summary>
+    /// <c>XRInputSubsystem.trackingOriginUpdated</c>: that one follows PeakXR's own choice of origin mode, and OpenXR's
+    /// provider does not raise it when the runtime moves the space it already tracks in.</summary>
     public static readonly RuntimeRecenter Recenter = new();
-
-    public static void Reset()
-    {
-        WearSensor = false;
-        OpenXRState = 0;
-        ExitRequested = false;
-        OpenVRFocusLost = false;
-        OpenVRIdle = false;
-    }
 }

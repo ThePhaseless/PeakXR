@@ -87,7 +87,7 @@ public static class FoveationPolicy
         if (!f.FeatureOn)
         {
             why =
-                "foveation was off when VR started, or VR runs on OpenVR; restart the game with Render.Foveation above 0 on OpenXR";
+                "foveation was off when VR started; restart the game with Render.Foveation above 0";
             return FoveationMode.NeedsRestart;
         }
         if (f.Caps == 0)

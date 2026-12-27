@@ -56,7 +56,6 @@ public class SettingPreviewTests
 
     [Theory]
     [InlineData("XR", "DepthSubmission", true)]
-    [InlineData("XR", "FallbackToOpenVR", true)]
     [InlineData("Interaction.Binoculars", "LensResolution", false)]
     [InlineData("UI", "TitleOnBeach", true)]
     [InlineData("Render", "RenderScale", true)]

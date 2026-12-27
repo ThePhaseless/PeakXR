@@ -149,12 +149,10 @@ cmd_setup() {
     cp -a "$dist/PeakXR/BepInEx/." "$I/game/BepInEx/"
     cfg="$I/game/BepInEx/config/com.thephaseless.peakxr.cfg"
     [[ -z ${RIG_CFG:-} ]] || cp "$RIG_CFG" "$cfg"
-    # Never fall back to OpenVR: that would look for a running SteamVR.
-    sed -i 's/^FallbackToOpenVR = true/FallbackToOpenVR = false/' "$cfg"
-    sed -i 's/^OpenVRFallback = true/OpenVRFallback = false/' "$I/game/BepInEx/config/PeakXR.Preloader.cfg"
     cp "$cfg" "$I/peakxr.cfg"
     cp "$I/game/PEAK_Data/boot.config" "$I/boot.config"
-    # config/ is the instance's XDG_CONFIG_HOME. Proton reads its OpenVR folder from it: Monado's own, never SteamVR's.
+    # config/ is the instance's XDG_CONFIG_HOME. Proton's helper asks OpenVR first, also for an OpenXR game, and reads its
+    # folder from here: Monado's own driver has to answer, never SteamVR's.
     printf '{"version":1,"jsonid":"vrpathreg","runtime":["%s"],"config":["%s"],"log":["%s"]}\n' \
         "$MONADO/share/st-openvr" "$I/config" "$I/config" > "$I/config/openvr/openvrpaths.vrpath"
     # The Linux OpenXR loader reads this one. XR_RUNTIME_JSON would reach the game's Windows loader too, which has to

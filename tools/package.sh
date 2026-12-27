@@ -9,7 +9,7 @@
 #   BepInEx/plugins/PeakXR/licenses/*                        upstream licenses of the XR deps and models
 #   BepInEx/plugins/PeakXR/controllers/<profile>/*.glb       controller models (webxr-input-profiles, MIT)
 #   BepInEx/patchers/PeakXR/PeakXR.Preloader.dll
-#   BepInEx/patchers/PeakXR/RuntimeDeps/{OpenXR,OpenVR}/*    native plugins + subsystem manifests
+#   BepInEx/patchers/PeakXR/RuntimeDeps/OpenXR/*             native plugins + subsystem manifest
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -50,16 +50,8 @@ cp "$PRELOADER_BIN/PeakXR.Preloader.dll" "$PATCHER_DIR/"
 
 # Managed XR assemblies, loaded by the plugin.
 cp "$ROOT"/deps/xr/managed/*.dll "$PLUGIN_DIR/RuntimeDeps/"
-# Native runtimes, installed into <Game>_Data by the preloader.
+# Native runtime, installed into <Game>_Data by the preloader.
 cp "$ROOT"/deps/xr/native/* "$PATCHER_DIR/RuntimeDeps/OpenXR/"
-# The preloader's Auto detection loads RuntimeDeps/OpenVR/openvr_api.dll, so a package without it never starts VR.
-if [[ -f "$ROOT/deps/openvr/managed/Unity.XR.OpenVR.dll" && -f "$ROOT/deps/openvr/native/openvr_api.dll" ]]; then
-    mkdir -p "$PATCHER_DIR/RuntimeDeps/OpenVR"
-    cp "$ROOT"/deps/openvr/managed/*.dll "$PLUGIN_DIR/RuntimeDeps/"
-    cp "$ROOT"/deps/openvr/native/* "$PATCHER_DIR/RuntimeDeps/OpenVR/"
-else
-    die "OpenVR deps missing; Auto detection needs openvr_api.dll; run 'mise run deps'"
-fi
 cp "$ROOT"/deps/licenses/* "$PLUGIN_DIR/licenses/"
 # Controller models, committed in assets/controllers/ by `mise run models`.
 mkdir -p "$PLUGIN_DIR/controllers"
@@ -84,8 +76,7 @@ $DESCRIPTION
 Work in progress. See $WEBSITE for install notes and launch options.
 
 PeakXR is MIT licensed. The bundled Unity XR assemblies and native plugins (OpenXR, XR Management) are under
-the Unity Companion License, Valve's OpenVR plugin under BSD-3-Clause and the controller models
-(webxr-input-profiles) under MIT; see BepInEx/plugins/PeakXR/licenses/.
+the Unity Companion License and the controller models (webxr-input-profiles) under MIT; see BepInEx/plugins/PeakXR/licenses/.
 EOF
 fi
 [[ -f "$ROOT/assets/icon.png" ]] || die "assets/icon.png is missing; export a 256x256 PNG from assets/icon.svg"

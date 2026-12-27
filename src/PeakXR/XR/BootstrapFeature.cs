@@ -16,17 +16,15 @@ public enum DepthSubmission
 
 /// <summary>
 /// Feature <c>xr.bootstrap</c>: loads the managed XR assemblies from RuntimeDeps, creates the XR
-/// Management settings and the OpenXR (or OpenVR) loader in code, starts the subsystems and sets
-/// <see cref="VRSession.Active"/> once a display subsystem runs. OpenXR falls back to OpenVR when the
-/// preloader registered it, and anything else falls back to flat play. While running it watches for
-/// the runtime shutting down and for focus loss (dashboard open), which pauses the game's input and
-/// dims the view.
+/// Management settings and the OpenXR loader in code, starts the subsystems and sets
+/// <see cref="VRSession.Active"/> once a display subsystem runs. A start that fails leaves the game
+/// flat. While running it watches for the runtime shutting down and for focus loss
+/// (dashboard open), which pauses the game's input and dims the view.
 /// </summary>
 public sealed class BootstrapFeature : Feature
 {
     internal static ConfigEntry<DepthSubmission> DepthSubmissionEntry;
     internal static ConfigEntry<float> StartTimeout;
-    internal static ConfigEntry<bool> FallbackToOpenVR;
     internal static ConfigEntry<bool> PauseOnFocusLoss;
 
     public override string Id => "xr.bootstrap";
@@ -49,16 +47,8 @@ public sealed class BootstrapFeature : Feature
             "StartTimeoutSeconds",
             20f,
             new ConfigDescription(
-                "How long to wait for the headset to show the game before trying the next VR runtime.",
+                "How long to wait for the headset to show the game before playing flat.",
                 new AcceptableValueRange<float>(5f, 120f)
-            )
-        );
-        FallbackToOpenVR = Plugin.Settings.Bind(
-            "XR",
-            "FallbackToOpenVR",
-            true,
-            new ConfigDescription(
-                "When OpenXR does not start, tries SteamVR's OpenVR before playing flat."
             )
         );
         PauseOnFocusLoss = Plugin.Settings.Bind(
@@ -77,6 +67,11 @@ public sealed class BootstrapFeature : Feature
         string devices = ConfigMigration.Removed(Plugin.Settings, "XR", "LogInputDevices");
         if (devices != null && !IsBool(devices, true))
             Plugin.Log.LogInfo("[config] XR.LogInputDevices is removed: PeakXR uses true");
+        string fallback = ConfigMigration.Removed(Plugin.Settings, "XR", "FallbackToOpenVR");
+        if (fallback != null && !IsBool(fallback, false))
+            Plugin.Log.LogInfo(
+                "[config] XR.FallbackToOpenVR is removed: PeakXR starts VR through OpenXR only"
+            );
 
         // Missing XR Management means no backend can work: fail this feature, keep the game flat.
         if (!XRAssemblyLoader.TryLoad(XRAssemblyLoader.Management))

@@ -764,7 +764,7 @@ internal sealed class RenderDriver : MonoBehaviour
     private long paceStamp;
 
     /// <summary>
-    /// Headset off (OpenXR SYNCHRONIZED, STOPPING, IDLE; OpenVR proximity off or standby; <see cref="XRFocus.Hidden"/>):
+    /// Headset off (OpenXR SYNCHRONIZED, STOPPING, IDLE; <see cref="XRBootstrapDriver.HeadsetHidden"/>):
     /// the runtime stops pacing frames once the session ends (SteamVR in standby too), and with the FPS cap and VSync
     /// off for VR (<see cref="Apply"/>) the game then runs as fast as the GPU allows, behind a flat desktop view. Unity's own cap cannot help: "XR platforms ignore both
     /// QualitySettings.vSyncCount and Application.targetFrameRate. Instead, the XR SDK controls the frame rate"

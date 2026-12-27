@@ -1,4 +1,6 @@
 using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
 using BepInEx.Logging;
 using PeakXR.Preloader;
 
@@ -100,5 +102,86 @@ public sealed class RuntimeInstallerTests : IDisposable
         var state = File.ReadAllText(State);
         Assert.Contains("Plugins/x86_64/UnityOpenXR.dll", state, StringComparison.Ordinal);
         Assert.Contains("Plugins/x86_64/openxr_loader.dll", state, StringComparison.Ordinal);
+    }
+
+    string OpenVRManifest =>
+        Path.Combine(data, "UnitySubsystems", "XRSDKOpenVR", RuntimeInstaller.ManifestFileName);
+
+    /// <summary>The files and state an install from before the OpenVR backend was removed left behind.</summary>
+    void InstallOldOpenVR()
+    {
+        string[] files =
+        [
+            "Plugins/x86_64/XRSDKOpenVR.dll",
+            "Plugins/x86_64/openvr_api.dll",
+            "UnitySubsystems/XRSDKOpenVR/UnitySubsystemsManifest.json",
+        ];
+        var lines = files.Select(rel =>
+        {
+            var path = Path.Combine(data, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, rel);
+            return Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))) + "\t" + rel;
+        });
+        File.WriteAllLines(State, lines);
+    }
+
+    [Fact]
+    public void OpenXRRemovesTheRetiredOpenVRFiles()
+    {
+        InstallOldOpenVR();
+
+        Assert.Equal(RuntimeMode.OpenXR, Apply(RuntimeMode.OpenXR));
+
+        Assert.False(File.Exists(Dll("XRSDKOpenVR.dll")));
+        Assert.False(File.Exists(Dll("openvr_api.dll")));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(OpenVRManifest)));
+        Assert.DoesNotContain(
+            "OpenVR",
+            File.ReadAllText(State),
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.True(File.Exists(Dll("UnityOpenXR.dll")));
+        Assert.True(File.Exists(Dll("openxr_loader.dll")));
+        Assert.True(File.Exists(Manifest));
+    }
+
+    [Fact]
+    public void ARetiredFileChangedSinceStays()
+    {
+        InstallOldOpenVR();
+        File.WriteAllText(Dll("openvr_api.dll"), "edited");
+
+        Assert.Equal(RuntimeMode.OpenXR, Apply(RuntimeMode.OpenXR));
+
+        Assert.Equal("edited", File.ReadAllText(Dll("openvr_api.dll")));
+        Assert.False(File.Exists(Dll("XRSDKOpenVR.dll")));
+        Assert.False(File.Exists(OpenVRManifest));
+    }
+
+    [Fact]
+    public void DisabledRemovesTheRetiredOpenVRFiles()
+    {
+        InstallOldOpenVR();
+
+        Assert.Equal(RuntimeMode.Disabled, Apply(RuntimeMode.Disabled));
+
+        Assert.Empty(Directory.GetFiles(data, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void ARetiredFileInUseIsRemovedAtTheNextLaunch()
+    {
+        InstallOldOpenVR();
+        using (File.Open(Dll("openvr_api.dll"), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Equal(RuntimeMode.OpenXR, Apply(RuntimeMode.OpenXR));
+
+        Assert.True(File.Exists(Dll("openvr_api.dll")));
+        Assert.Contains("openvr_api.dll", File.ReadAllText(State), StringComparison.Ordinal);
+
+        Assert.Equal(RuntimeMode.OpenXR, Apply(RuntimeMode.OpenXR));
+
+        Assert.False(File.Exists(Dll("openvr_api.dll")));
+        Assert.DoesNotContain("openvr_api.dll", File.ReadAllText(State), StringComparison.Ordinal);
     }
 }

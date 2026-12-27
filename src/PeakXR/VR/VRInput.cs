@@ -71,7 +71,7 @@ public static class VRInput
     public static Quaternion HeadRotation = Quaternion.identity;
 
     /// <summary>Where the eyes look (+Z), in tracking space like <see cref="HeadRotation"/>, from OpenXR's
-    /// XR_EXT_eye_gaze_interaction. Untracked with no eye tracker, under OpenVR, or flat; a scripted gaze sets both in
+    /// XR_EXT_eye_gaze_interaction. Untracked with no eye tracker or flat; a scripted gaze sets both in
     /// <see cref="TestOverride"/>.</summary>
     public static bool GazeTracked;
     public static Quaternion GazeRotation = Quaternion.identity;

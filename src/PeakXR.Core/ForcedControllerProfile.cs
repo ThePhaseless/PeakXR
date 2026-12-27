@@ -12,14 +12,9 @@ public static class ForcedControllerProfile
 {
     public const string Flag = "-peakxr-controller-profile";
 
-    /// <summary>A forced profile: its OpenXR feature name (as in OpenXRBackend.Profiles), the Unity device name
-    /// it gives, and its OpenVR default-binding type (null when the Index remap has none).</summary>
-    public sealed record Entry(
-        string Name,
-        string OpenXRFeature,
-        string DeviceName,
-        string OpenVRType
-    )
+    /// <summary>A forced profile: its OpenXR feature name (as in OpenXRBackend.Profiles), and the Unity device
+    /// name it gives.</summary>
+    public sealed record Entry(string Name, string OpenXRFeature, string DeviceName)
     {
         /// <summary>Layouts with a/b and a thumbstick, which the vr.505 drives cover.</summary>
         public bool IndexFamily => Name is "index" or "touch";
@@ -27,16 +22,10 @@ public static class ForcedControllerProfile
 
     static readonly Entry[] Table =
     {
-        new("index", "Valve Index Controller Profile", "Index Controller OpenXR", "knuckles"),
-        new(
-            "touch",
-            "Oculus Touch Controller Profile",
-            "Oculus Touch Controller OpenXR",
-            "oculus_touch"
-        ),
-        new("vive", "HTC Vive Controller Profile", "HTC Vive Controller OpenXR", "vive_controller"),
-        // The Index remap has no `generic` layout, so OpenVR keeps every binding.
-        new("simple", "Khronos Simple Controller Profile", "KHR Simple Controller OpenXR", null),
+        new("index", "Valve Index Controller Profile", "Index Controller OpenXR"),
+        new("touch", "Oculus Touch Controller Profile", "Oculus Touch Controller OpenXR"),
+        new("vive", "HTC Vive Controller Profile", "HTC Vive Controller OpenXR"),
+        new("simple", "Khronos Simple Controller Profile", "KHR Simple Controller OpenXR"),
     };
 
     /// <summary>The profile named after <see cref="Flag"/> in <paramref name="args"/>; null with a null

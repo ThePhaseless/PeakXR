@@ -1,4 +1,4 @@
-#if PEAKXR_OPENXR || PEAKXR_OPENVR
+#if PEAKXR_OPENXR
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -8,7 +8,7 @@ using UnityEngine.XR.Management;
 namespace PeakXR.XR;
 
 /// <summary>
-/// XR Management plumbing shared by both providers. The game ships no XR settings asset, so the
+/// XR Management plumbing of a provider. The game ships no XR settings asset, so the
 /// general settings, the manager and the loader are created at runtime; the manager's
 /// "registered loaders" set is filled by reflection because <see cref="XRManagerSettings.TryAddLoader"/>
 /// only accepts editor-registered loaders in a player. Manual init as documented in

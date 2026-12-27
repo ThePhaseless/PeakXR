@@ -180,7 +180,7 @@ public class FoveationPolicyTests
     [InlineData("Direct3D11", 0.5f, 1, true, false, false)] // cannot foveate: MSAA stays free, no setup row
     [InlineData("Direct3D12", 0f, 1, true, false, true)] // foveation off: free, and the setup row is offered
     [InlineData("Direct3D12", 0.5f, 0, true, false, false)] // GPU without variable rate shading
-    [InlineData("Direct3D12", 0.5f, 1, false, false, false)] // OpenVR never foveates
+    [InlineData("Direct3D12", 0.5f, 1, false, false, false)] // no OpenXR: flat
     public void MsaaLockedAndOffered_ByMachine(
         string api,
         float level,
