@@ -173,7 +173,7 @@ PeakXR draws foveation with its own shading rate image, the same code on Direct3
 
 - Unity's path on Direct3D12 at level 0.5 changed nothing in the picture and logged 4,444 `DispatchComputeProgram is forbidden during a render pass!` lines. That is Unity issue UUM-111783: the shipped URP records the foveation setup (`ScriptableRenderer.BeginRenderGraphXRRendering`) in a raster pass.
 - With that issue's fix patched in (an unsafe pass) the errors were gone and the picture still did not change, at level 1. Why is not known.
-- PeakXR's own image worked on both APIs with 0 errors: a sharp disc where it was put, blocks outside it. `ShadingRateInfo` reported 16x16 px tiles, 1x1 to 4x4 blocks and an `R8_UInt` image. An `R8_UInt` `Texture2D` cannot be created, so the values go through an `R8_UNorm` one and `CopyTexture`.
+- PeakXR's own image, set on the command buffer inside `DrawObjectsPass.ExecutePass` in a throwaway build, worked on both APIs with 0 errors: a sharp disc where it was put, blocks outside it. `ShadingRateInfo` reported 16x16 px tiles, 1x1 to 4x4 blocks and an `R8_UInt` image. An `R8_UInt` `Texture2D` cannot be created, so the values go through an `R8_UNorm` one and `CopyTexture`.
 - 4x4 areas have crisper blocks on Vulkan than on Direct3D12, where something smooths them. The cause is not known.
 - A fragment size set in the begin-XR pass had no effect, because it was reset before the draws. Set inside `DrawObjectsPass.ExecutePass`, it reached the whole picture.
 
@@ -188,13 +188,13 @@ PeakXR draws foveation with its own shading rate image, the same code on Direct3
 
 - Unity's requirement (doc, https://docs.unity.com/en-us/engine/6000.5/manual/xr/graphics/foveated-rendering/support) holds for the own image too: Direct3D12 or Vulkan on an RTX 20 / RX 6000 or newer GPU. Direct3D11 has no shading rate. The check at run time is `ShadingRateInfo.supportsPerImageTile`.
 - On Direct3D12 the 4x4 rate exists only for single-sampled rendering (https://microsoft.github.io/DirectX-Specs/d3d/VariableRateShading.html). On Vulkan the driver may lower a rate it does not support at a sample count. PeakXR holds MSAA at 1 on both while foveation is on (`FoveationPolicy.MsaaLocked`, `RenderFixesFeature.EffectiveMsaa`).
-- Neither API allows a texture copy inside a render pass, so the image is copied in an unsafe pass before the opaques. Direct3D12 allows the resource state change inside a pass (https://microsoft.github.io/DirectX-Specs/d3d/RenderPasses.html); Vulkan is stricter about layout changes there.
+- Neither API allows a texture copy inside a render pass, so the image is copied in an unsafe pass before the opaques.
 - `_FOVEATED_RENDERING_NON_UNIFORM_RASTER`, which this build strips, is for Metal and Qualcomm variable-rate rasterization. A shading rate image needs no shader variant.
 - Eye tracking needs only `XR_EXT_eye_gaze_interaction`, on either API. The Steam Frame has it (Valve Steamworks docs, https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom).
 
 **The render graph sets the image.** A patch on URP's `DrawObjectsPass.Render` gives the opaque pass's builder the image with `SetShadingRateImageAttachment`, the route Unity supports: `NativePassCompiler.cs` sets the rate before the native pass begins and calls `ResetShadingRate` after it ends. Attachment and rate also keep the opaque pass from being merged with its neighbours (`DifferentShadingRateImages`). Measured on 2026-12-27 with `vr.531-foveation-picture` on both APIs: the sharp area follows a scripted gaze to all four sides, stays in the middle without eye tracking, lies the right way up, and a transparent keeps the full rate (0.99 to 1.00 of the full-rate contrast, 0.01 in a coarse cell).
 
-The image was first set on the command buffer inside `DrawObjectsPass.ExecutePass`. Core RP's `NativePassCompiler.cs` (around line 2102) says "VRS ShadingRate(Image) cannot be set inside a render pass (cmdBuf)", and in PeakXR's build it did nothing on Vulkan.
+The image was first set on the command buffer inside `DrawObjectsPass.ExecutePass`. Core RP's `NativePassCompiler.cs` (around line 2102) says "VRS ShadingRate(Image) cannot be set inside a render pass (cmdBuf)", and in PeakXR's build it did nothing on Vulkan, although the throwaway build above showed blocks there. Why the two differ is not known.
 
 A renderer that the GPU Resident Drawer holds goes on being drawn with the opaques after its material's `renderQueue` has changed to a transparent's. `vr.531` keeps its test wall out of the drawer for that reason; before that it read a coarse "transparent" on both APIs.
 
