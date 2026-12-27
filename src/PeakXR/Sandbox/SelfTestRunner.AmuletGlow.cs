@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Peak;
 using PeakXR.Core;
@@ -30,6 +31,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>A grid pixel is the glow's when switching the glow off moves its luma by more than this.</summary>
     const float GlowMaskStep = 6f;
+
+    /// <summary>Stands before the statue the step warps to before it gives up.</summary>
+    const int GlowStandTries = 4;
+
+    /// <summary>Room (m) round a flame's origin: the mask box's margin, and how near it a sight line may end.</summary>
+    const float FireRoom = 0.5f;
 
     /// <summary>Shaders the eye-diff inventory (2026-12-21) found keyed to the eye position or the screen (HIGH and
     /// MEDIUM, plus SmokeParticle, see <see cref="EyeKeyed"/>): their pattern differs per eye and moves with the head.</summary>
@@ -100,48 +107,124 @@ internal sealed partial class SelfTestRunner
         Plugin.Log.LogInfo(
             $"[selftest] {AmuletGlowId}: inventory statue {root.name} at {root.transform.position}: {GlowInventory(root)}"
         );
-        // By its meshes and the origins of what plays, never particle bounds: an empty system reports the world's origin
-        // and the live flames 31-61 m, which put the stand 80-90 m under the statue.
-        var meshes = root.GetComponentsInChildren<MeshRenderer>();
-        if (meshes.Length == 0)
-        {
-            SetupSkip($"statue {root.name} has no active mesh to stand before");
-            yield break;
-        }
-        var box = RendererBounds(meshes);
+        // By the origins of what plays: particle bounds are the world's origin or 31-61 m wide, and the statue's meshes
+        // make a box some 15 m wide, which put the stand 12.7 m out in the air over a slope.
+        var fires = new List<Vector3>();
         foreach (var ps in root.GetComponentsInChildren<ParticleSystem>())
             if (ps.isPlaying)
-                box.Encapsulate(ps.transform.position);
-        // Room for the flames, 0.5 m a side.
-        box.Expand(1f);
-        // Clear of the box at any turn: a corner behind the eye empties the mask.
-        yield return WarpFacing(
-            box.center,
-            new Vector2(box.extents.x, box.extents.z).magnitude + 1.5f
-        );
-        yield return EyesSettled();
-        if (!stepOk)
-            yield break;
-        var eye = rig.Head.position;
-        var to = box.center - eye;
-        bool hidden =
-            Terrain(eye, to.normalized, to.magnitude, out var hit)
-            && !hit.transform.IsChildOf(statue.transform);
-        float off = Vector3.Angle(rig.Head.forward, to);
-        if (hidden || off > 30f)
+                fires.Add(ps.transform.position);
+        if (fires.Count == 0)
         {
-            string way = hidden
-                ? F($"{hit.collider.name} in the way at {hit.distance:0.0} m")
-                : "nothing in the way";
+            SetupSkip($"statue {root.name}: no particle system is playing");
+            yield break;
+        }
+        var box = new Bounds(fires[0], Vector3.zero);
+        foreach (var at in fires)
+            box.Encapsulate(at);
+        // Room for the flames, 0.5 m a side.
+        box.Expand(2f * FireRoom);
+        var stands = StandsBefore(box, fires, rig.Head.position.y - Feet(c).y, out string why);
+        bool placed = false;
+        for (int i = 0; i < stands.Count && i < GlowStandTries && !placed; i++)
+        {
+            yield return WarpTo(stands[i]);
+            yield return TurnToward(box.center, "amulet statue");
+            // A ray that starts inside a concave mesh reports nothing, so the landing decides (#54).
+            float rise = Feet(c).y - stands[i].y;
+            string problem =
+                Mathf.Abs(rise) > 0.3f
+                    ? F($"landed {rise:0.00} m off its ground")
+                    : ViewProblem(rig.Head.position, rig.Head.forward, box, fires, out _);
+            placed = problem == null;
+            if (!placed)
+                why += F($"; stand {i + 1} at {stands[i]}: {problem}");
+        }
+        if (!placed)
+        {
             SetupSkip(
-                F(
-                    $"no clear view of statue {root.name}: its centre {box.center}, the head {eye}, {off:0} degrees off the look (limit 30), {way}"
-                )
+                F($"no stand with a view of statue {root.name}, its flames round {box.center}: {why}")
             );
             yield break;
         }
+        yield return EyesSettled();
+        if (!stepOk)
+            yield break;
         yield return GlowTarget(cam, display, "statue " + root.name, root, box, fails, notes);
         Conclude(fails, notes);
+    }
+
+    /// <summary>Open ground round <paramref name="box"/> with a view of the flames, every 30 degrees in four rings: a
+    /// statue sits on a slope with any yaw, so no one side is sure to have ground. Those that see the most of
+    /// <paramref name="fires"/> come first, then the nearest. <paramref name="why"/> counts what was turned down.</summary>
+    static List<Vector3> StandsBefore(
+        Bounds box,
+        List<Vector3> fires,
+        float eyeHeight,
+        out string why
+    )
+    {
+        var found = new List<(Vector3 At, int Seen)>();
+        int bare = 0,
+            rough = 0,
+            blind = 0;
+        string last = "";
+        // Clear of the box at any turn: a corner behind the eye empties the mask.
+        float near = new Vector2(box.extents.x, box.extents.z).magnitude + 1.5f;
+        for (int ring = 0; ring < 4; ring++)
+        for (int yaw = 0; yaw < 360; yaw += 30)
+        {
+            var ahead = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            var over = box.center - ahead * (near + ring) + Vector3.up * 2f;
+            // 6 m under the middle: from 6 m out, 30 degrees up reaches the middle from ground 5 m under it.
+            if (!Terrain(over, Vector3.down, 8f, out var ground))
+                bare++;
+            else if (OpenProblem(ground) is { } uneven)
+            {
+                rough++;
+                last = "; last: " + uneven;
+            }
+            else if (
+                ViewProblem(ground.point + Vector3.up * eyeHeight, ahead, box, fires, out int seen)
+                is { } unseen
+            )
+            {
+                blind++;
+                last = "; last: " + unseen;
+            }
+            else
+                found.Add((ground.point, seen));
+        }
+        why =
+            $"{found.Count} stands found, {bare} spots without ground, {rough} not flat and open, {blind} without a view{last}";
+        // OrderByDescending is stable, so the nearest ring stays first among equals.
+        return found.OrderByDescending(s => s.Seen).Select(s => s.At).ToList();
+    }
+
+    /// <summary>Why <paramref name="eye"/>, looking along <paramref name="look"/>, has no view of the flames, or null.
+    /// The statue's own stone hides them too: from behind it nothing would be read. <paramref name="seen"/> counts the
+    /// origins in sight.</summary>
+    static string ViewProblem(
+        Vector3 eye,
+        Vector3 look,
+        Bounds box,
+        List<Vector3> fires,
+        out int seen
+    )
+    {
+        seen = 0;
+        float off = Vector3.Angle(look, box.center - eye);
+        if (off > 30f)
+            return F($"{off:0} degrees off the look (limit 30) from {eye}");
+        string blocker = null;
+        foreach (var fire in fires)
+        {
+            var to = fire - eye;
+            if (Terrain(eye, to.normalized, to.magnitude - FireRoom, out var hit))
+                blocker = F($"{hit.collider.name} in the way at {hit.distance:0.0} m from {eye}");
+            else
+                seen++;
+        }
+        return seen > 0 ? null : blocker;
     }
 
     /// <summary>Reads one target in each variant and judges it, inside <paramref name="box"/> (world). Only particle
@@ -498,15 +581,6 @@ internal sealed partial class SelfTestRunner
             if (r != null && !r.isVisible)
                 return false;
         return true;
-    }
-
-    static Bounds RendererBounds(IReadOnlyList<Renderer> parts)
-    {
-        var b = parts.Count > 0 ? parts[0].bounds : default;
-        foreach (var r in parts)
-            if (r != null)
-                b.Encapsulate(r.bounds);
-        return b;
     }
 
     static List<Vector3> Corners(Bounds b)
