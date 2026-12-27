@@ -609,7 +609,7 @@ internal sealed partial class SelfTestRunner
                     "vr.45b-feet-twist",
                     torso.HMost <= 1f && lower == 0 && torso.FeetMost <= 0.02f,
                     F(
-                        $"{at}: the hips moved {torso.HMost:0.00} deg with {lower} lower-body turns through the turn and its hold, each foot at most {torso.FeetMost:0.000} m, the chest {torso.TMost:0.0} deg, twist {AvatarPatches.BodyFacing.Twist:0.0} deg; {torso.Slots()}"
+                        $"{at}: the hips moved {torso.HMost:0.00} deg with {lower} lower-body turns through the turn and its hold, each foot at most {torso.FeetMost:0.000} m ({torso.Feet()}), the chest {torso.TMost:0.0} deg, twist {AvatarPatches.BodyFacing.Twist:0.0} deg; {torso.Slots()}"
                     ),
                     "1 deg, 0 lower-body turns, 0.02 m",
                     fails,

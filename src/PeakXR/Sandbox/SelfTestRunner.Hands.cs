@@ -223,7 +223,10 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         // Every hand step starts from the same still, recentred stance (SelfTestRunner.Settle.cs).
+        // The settle works off what the step before left: a step warning there is true and not this step's (vr.45b, I19).
+        StanceJudges.Part = "settle";
         yield return Settle();
+        StanceJudges.Part = null;
         if (!stepOk)
             yield break;
         var c = Character.localCharacter;
