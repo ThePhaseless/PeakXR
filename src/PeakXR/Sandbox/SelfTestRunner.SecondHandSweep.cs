@@ -12,10 +12,10 @@ namespace PeakXR.Sandbox;
 /// <summary><c>vr.14f-second-hand-sweep</c> (#452): vr.14e's on-grip join over every item that takes a second hand.</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Seconds the step may take per item in the database. A hand that joins takes about 4.9 s (the settle
-    /// 0.8, the natural hold 0.9, one carry before the chest and the way back from it 1.2, the close 0.55, the read 0.6,
-    /// the open and the way back 0.5, the release and the primary's open about 0.3), so an item in both hands about
-    /// 10 s, and 0.9 s more for each further carry; a skipped item a give at most.</summary>
+    /// <summary>Seconds the step may take per item in the database. A hand that joins takes about 5.2 s (the settle
+    /// 0.8, the natural hold 0.9, one turn and carry before the chest and the way back from it 1.5, the close 0.55, the
+    /// read 0.6, the open and the way back 0.5, the release and the primary's open about 0.3), so an item in both hands
+    /// about 10.5 s, and 1.2 s more for each further carry; a skipped item a give at most.</summary>
     internal const float SecondSweepPerItem = 12f;
 
     /// <summary>Seconds one item may take, both hands, before it is recorded as lost: a hand that never joins waits
@@ -24,12 +24,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.14f-second-hand-sweep</c> (#452): each holdable item of vr.504's list (<see cref="SweepSkip"/>, narrowed by
-    /// <see cref="SweepItemsFlag"/>) held naturally in the right hand, then the left, and carried before the chest within
-    /// reach of both shoulders (<see cref="CarryInReach"/>, #457); the free hand joins on the drawn second grip and is
-    /// judged as vr.14e judges it (<see cref="SecondHandJoin"/>). A join still past the drawn arms' reach is listed as
-    /// not judged. An item the join refuses
+    /// <see cref="SweepItemsFlag"/>) held naturally in the right hand, then the left, and carried, its grips
+    /// square, before the chest within reach of both shoulders (<see cref="CarryInReach"/>, #457); the free hand joins
+    /// on the drawn second grip and is judged as vr.14e judges it (<see cref="SecondHandJoin"/>). A join still past the
+    /// drawn arms' reach is listed as not judged. An item the join refuses
     /// (<c>rightHandOnly</c>, a book, <see cref="ItemHoldTable.AcceptsSecondHand"/> false) or a hand offered no second
-    /// grip (<see cref="ItemHoldInfo.SecondGrip"/>) is listed as skipped with the reason.
+    /// grip (<see cref="ItemHoldInfo.SecondGrip"/>) is listed as skipped with the reason. A named item that is not in the
+    /// list fails the step (<see cref="SweepUnmatched"/>).
     /// </summary>
     IEnumerator SecondHandSweepStep()
     {
@@ -54,6 +55,7 @@ internal sealed partial class SelfTestRunner
         string died = null;
         var home = c.Center;
         var only = SweepOnly();
+        string unmatched = SweepUnmatched(only);
         var components = new HashSet<string>(StringComparer.Ordinal);
         var info = new ItemHoldInfo();
         // The natural hold brings every item before the face: no use reaches the game (vr.504, #221).
@@ -132,9 +134,10 @@ internal sealed partial class SelfTestRunner
         string tally = F(
             $"item hands: {passed.Count} pass, {failed.Count} fail, {unjudged.Count} not judged (out of reach), {skipped.Count} skipped (an item or one hand of it, see the 'vr.14f skipped' line), {lost.Count} lost"
         );
-        if (failed.Count > 0 || lost.Count > 0 || died != null)
+        if (failed.Count > 0 || lost.Count > 0 || died != null || unmatched != null)
             Fail(
-                (died != null ? $"the holder died or went down at {died}; " : "")
+                (unmatched != null ? unmatched + "; " : "")
+                    + (died != null ? $"the holder died or went down at {died}; " : "")
                     + (failed.Count > 0 ? "failing: " + string.Join("; ", failed) + " | " : "")
                     + (lost.Count > 0 ? "lost: " + string.Join("; ", lost) + " | " : "")
                     + tally

@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
+using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.VR;
 using UnityEngine;
@@ -17,6 +18,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>Where the free hand closes from, drawn out from the second grip away from the Apple's centre (m): the
     /// logged approach, inside the join's 0.25 m snap (Core <c>TwoHandPose.SecondGripReach</c>).</summary>
     const float SecondHandOut = 0.15f;
+
+    /// <summary>How far before the shoulders' middle vr.14f carries the grips, metres. The join then draws the free hand
+    /// up to 0.08 m back out of the item and its look at the grip leans the shoulders about 0.07 m forward: this keeps
+    /// the seat outside the arm's fold (<c>BodyClearance.MinReach</c>, 0.25 m on the scout).</summary>
+    const float SecondHandAhead = 0.40f;
 
     /// <summary>
     /// <c>vr.14e-second-hand-surface</c> (#452): an Apple in the right hand, then the left, held naturally. The free hand,
@@ -124,10 +130,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// #457: an item held in the <paramref name="left"/> hand carried, at its turn, before the chest as
-    /// <see cref="BookBeforeChest"/> carries a book, until the main bone and the drawn second grip are each within
-    /// <see cref="BookChestReach"/> of their own shoulder, at most 3 carries: from the natural hold the drawn arms of a
-    /// two-hand hold ended 0.1-0.2 m short of the seat. Logs both distances at the end under <paramref name="label"/>:
+    /// #457: an item held in the <paramref name="left"/> hand turned about world up until its grips lie square across
+    /// the chest and carried <see cref="SecondHandAhead"/> before it, as <see cref="BookBeforeChest"/> carries a book,
+    /// until the main bone and the drawn second grip are each within <see cref="BookChestReach"/> of their own shoulder,
+    /// at most 3 carries: from the natural hold the drawn arms of a two-hand hold ended 0.1-0.2 m short of the seat.
+    /// Logs both distances at the end under <paramref name="label"/>:
     /// the join then looks at the grip, and the body that follows can take a hand out of reach again.
     /// </summary>
     IEnumerator CarryInReach(
@@ -147,8 +154,12 @@ internal sealed partial class SelfTestRunner
             carries++;
             Vector3 l = ReachShoulder(c, driver, true),
                 r = ReachShoulder(c, driver, false);
+            // Square across the chest: at the natural turn one grip came 0.15 m from its shoulder, inside the arm's fold.
+            yield return TurnBookAlong(left, grip - BoneNow(left), left ? r - l : l - r);
+            if (!info.SecondGrip(left, out grip))
+                break;
             var ahead = Vector3.Cross(Flat(r - l), Vector3.up);
-            var chest = (l + r) * 0.5f + ahead * BookChestAhead;
+            var chest = (l + r) * 0.5f + ahead * SecondHandAhead;
             var bone = chest - (grip - BoneNow(left)) * 0.5f;
             // Straight ahead at that height, as BookHandsInReach: the chest lies under the eyes, and a look at it turns
             // the body.
@@ -179,7 +190,8 @@ internal sealed partial class SelfTestRunner
     /// vr.14e and vr.14f (#452): the free hand of a <paramref name="primaryLeft"/> hold, opened and turned so its fist
     /// points at the held item's drawn centre, closes with its bone on the drawn second grip (or
     /// <see cref="SecondHandOut"/> out from it, away from the centre); once joined, its drawn fist, bone and fingertips
-    /// are read off the item and the fist must be at least <see cref="FistClearMin"/> off. Leaves the hand closed:
+    /// are read off the item and the fist must be at least <see cref="FistClearMin"/> off, against the drawn surface as
+    /// it lay when the hands joined; the live gap is printed beside it. Leaves the hand closed:
     /// the caller shoots, passes or opens it. <paramref name="notes"/> may be null. With <paramref name="unreached"/>
     /// (vr.14f), a join with either hand bone over <see cref="BookTwoHandReach"/> from its shoulder at the read is
     /// listed there instead of having its fist judged.
@@ -214,6 +226,16 @@ internal sealed partial class SelfTestRunner
         yield return CloseBoneOn(free, null, Target);
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         secondHandJoined = LocalHold.TwoHand;
+        // The hold seats the hand once, as it joins. The game may move the mesh in the item afterwards (ScoutsHonor bobs):
+        // the mesh's place now is kept, to judge the fist against the surface it was seated on.
+        var seatMesh =
+            held == null ? null
+            : held.mainRenderer != null ? held.mainRenderer.transform
+            : held.transform;
+        var itemToMesh =
+            seatMesh != null
+                ? seatMesh.worldToLocalMatrix * held.transform.localToWorldMatrix
+                : Matrix4x4.identity;
         if (!secondHandJoined)
             fails.Add($"{label}: did not join; grip note {PhysicalInteraction.LastGripNote}");
         else
@@ -242,16 +264,26 @@ internal sealed partial class SelfTestRunner
             );
 
         // Every drawn point is read in the hold target's item frame, as vr.14b's Measure does: a main arm short of its
-        // controller carries the item only as far as it reaches, which is not the second hand's seat.
-        float Gap(Vector3 p)
+        // controller carries the item only as far as it reaches, which is not the second hand's seat. With asJoined, off
+        // the drawn surface as it lay at the join; the colliders need not move with the mesh, so they are read live.
+        float Gap(Vector3 p, bool asJoined = false)
         {
             if (held == null || !driver.HeldTarget(out var tp, out var tr))
                 return float.NaN;
             var onItem =
                 held.transform.position
                 + held.transform.rotation * (Quaternion.Inverse(tr) * (p - tp));
-            return info.SurfaceGapWorld(HeldItemScale.FromVisual(held, onItem), out _, out _)
-                * HeldItemScale.Factor(held);
+            var world = HeldItemScale.FromVisual(held, onItem);
+            float gap = info.SurfaceGapWorld(world, out _, out bool onTable);
+            if (asJoined && onTable && seatMesh != null)
+                gap = info.SurfaceGapWorld(
+                    seatMesh.TransformPoint(
+                        itemToMesh.MultiplyPoint3x4(held.transform.InverseTransformPoint(world))
+                    ),
+                    out _,
+                    out _
+                );
+            return gap * HeldItemScale.Factor(held);
         }
 
         // Where the hold seats the free fist; false when it did not join.
@@ -288,22 +320,30 @@ internal sealed partial class SelfTestRunner
                 return;
             }
             // DrawnFist reads zero without a drawn arm, which would pass as far off the item.
-            if (!DrawnArm(c, free, out _, out _, out var hand))
+            if (!DrawnArm(c, free, out var upper, out var fore, out var hand))
             {
                 fails.Add(label + ": no drawn arm");
                 return;
             }
             var rig = driver.HandRigOf(free);
             var drawnFist = DrawnFist(c, driver, free);
-            float fist = Gap(drawnFist);
+            float fist = Gap(drawnFist, asJoined: true);
             // Where the hold seats the hand, beside where the arm drew it: an arm short of its seat is the pose's (#457).
             string seat = info.Aimed
                 ? "no seat (a launcher: the join does not place its support hand)"
                 : "no seat (the hold did not join)";
-            if (SeatFist(out var seatFist))
+            if (SeatFist(out var seatFist) && driver.SecondHandSeat(out var seatBone, out _))
+            {
+                // The arm is solved from its own ragdoll shoulder, not the ghost's (FromShoulder): a seat inside its shut
+                // fold keeps the drawn hand off it by at least the shortfall.
+                var shoulder = upper.transform.position;
+                float upperLength = Vector3.Distance(shoulder, fore.transform.position),
+                    foreLength = Vector3.Distance(fore.transform.position, hand.transform.position),
+                    toSeat = Vector3.Distance(shoulder, seatBone);
                 seat = F(
-                    $"seat fist {Gap(seatFist):0.0000} m, drawn fist {Vector3.Distance(drawnFist, seatFist):0.0000} m off its seat"
+                    $"seat fist {Gap(seatFist):0.0000} m, drawn fist {Vector3.Distance(drawnFist, seatFist):0.0000} m off its seat, seat bone {toSeat:0.000} m from the arm's own shoulder (folds shut at {BodyClearance.ShutReach(upperLength, foreLength):0.000} m, fold shortfall {BodyClearance.FoldShortfall(upperLength, foreLength, toSeat):0.000} m)"
                 );
+            }
             var drawn = DrawnHands.DrawnBone(hand.transform);
             float bone = Gap(drawn.position);
             var t = VRRig.Instance.Hand(free);
@@ -321,7 +361,7 @@ internal sealed partial class SelfTestRunner
             float mainFar = FromShoulder(primaryLeft),
                 freeFar = FromShoulder(free);
             string line = F(
-                $"{label}: fist {fist:0.000} m, bone {bone:0.000} m, fingertips {tips:0.000} m, item {lag:0.000} m off its hold, hand {angle:0} deg off its controller, surface {info.SurfaceSource}, {seat}; seat at the join {atJoin}, at the read {SeatNow()}; main bone {mainFar:0.00} m, free bone {freeFar:0.00} m from their shoulders; grip note {PhysicalInteraction.LastGripNote}"
+                $"{label}: fist {fist:0.000} m off the surface as joined ({Gap(drawnFist):0.000} m live), bone {bone:0.000} m, fingertips {tips:0.000} m, item {lag:0.000} m off its hold, hand {angle:0} deg off its controller, surface {info.SurfaceSource}, {seat}; seat at the join {atJoin}, at the read {SeatNow()}; main bone {mainFar:0.00} m, free bone {freeFar:0.00} m from their shoulders; grip note {PhysicalInteraction.LastGripNote}"
             );
             Plugin.Log.LogInfo("[selftest] " + line);
             notes?.Add(line);

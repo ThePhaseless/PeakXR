@@ -53,7 +53,8 @@ internal sealed partial class SelfTestRunner
     const float SweepForearmFallback = 0.1f;
 
     /// <summary>Hold only these items: the next argument is a comma-separated list of item names as the shots spell
-    /// them (<see cref="SweepFileName"/>: <c>Cursed-Skull,Airplane-Food</c>). For a quick run on a few items.</summary>
+    /// them (<see cref="SweepFileName"/>: <c>Cursed-Skull,Airplane-Food</c>). For a quick run on a few items. A name that
+    /// matches no item fails the step (<see cref="SweepUnmatched"/>).</summary>
     const string SweepItemsFlag = "-peakxr-sweep-items";
 
     struct SweepHold
@@ -334,6 +335,7 @@ internal sealed partial class SelfTestRunner
         var home = c.Center;
         bool recentreHelps = true;
         var only = SweepOnly();
+        string unmatched = SweepUnmatched(only);
         var viewWatch = new SweepViewWatch();
         StartCoroutine(WatchSweepView(viewWatch));
         OnRestore(() => viewWatch.On = false);
@@ -550,13 +552,15 @@ internal sealed partial class SelfTestRunner
             || sweepSurfaceMismatch.Count > 0
             || overMedian.Count > 0
             || died != null
+            || unmatched != null
         )
             Fail(
-                (
-                    died != null
-                        ? $"the holder died or passed out at {died}, the sweep stopped; "
-                        : ""
-                )
+                (unmatched != null ? unmatched + "; " : "")
+                    + (
+                        died != null
+                            ? $"the holder died or passed out at {died}, the sweep stopped; "
+                            : ""
+                    )
                     + tally
                     + (worst.Count > 0 ? "; worst: " + string.Join("; ", worst) : "")
                     + (lost.Count > 0 ? "; lost: " + string.Join("; ", lost) : "")
@@ -1476,6 +1480,21 @@ internal sealed partial class SelfTestRunner
         int i = Array.IndexOf(args, SweepItemsFlag);
         return i >= 0 && i + 1 < args.Length
             ? new HashSet<string>(args[i + 1].Split(','), StringComparer.OrdinalIgnoreCase)
+            : null;
+    }
+
+    /// <summary>The names in <paramref name="only"/> that no item in the game's list carries, as a fail note, or null: a
+    /// run on <c>C_King</c> for <c>C-King</c> left the item out and said nothing.</summary>
+    static string SweepUnmatched(HashSet<string> only)
+    {
+        if (only == null)
+            return null;
+        var missing = new HashSet<string>(only, only.Comparer);
+        foreach (var prefab in SandboxActions.Items)
+            if (prefab != null)
+                missing.Remove(SweepFileName(prefab.name));
+        return missing.Count > 0
+            ? $"{SweepItemsFlag} names no item: '{string.Join("', '", missing)}' (spelled as the shots are, C-King for C_King)"
             : null;
     }
 
