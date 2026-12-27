@@ -3529,13 +3529,7 @@ public partial class AvatarPoseDriver
     )
     {
         var turned = launcherAim
-            .Turn(
-                rot.N(),
-                ctrlPos.N(),
-                support.N(),
-                Interact.HandAim.TwoHandMinSeparation,
-                now
-            )
+            .Turn(rot.N(), ctrlPos.N(), support.N(), Interact.HandAim.TwoHandMinSeparation, now)
             .U();
         pos = ctrlPos + turned * Quaternion.Inverse(rot) * (pos - ctrlPos);
         rot = turned;
