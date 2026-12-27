@@ -24,9 +24,8 @@ namespace PeakXR.Render;
 /// <para>The render graph sets the image: <c>SetShadingRateImageAttachment</c> on the opaque pass's own builder, which
 /// puts it on before that native pass begins and off after it ends. The builder is a local of URP's internal
 /// <c>DrawObjectsPass.Render</c> (decompiled URP 17.3 DrawObjectsPass.cs:208), so <see cref="OpaquePass"/> marks the call
-/// and <see cref="OpaqueBuilder"/> takes it at <c>EnableFoveatedRasterization</c> (:264). Setting it inside the pass on
-/// the command buffer kept the coarse rate on for the transparents on Direct3D12 and did nothing on Vulkan (vr.531,
-/// 2026-12-27).</para>
+/// and <see cref="OpaqueBuilder"/> takes it at <c>EnableFoveatedRasterization</c> (:264). Setting it on the command buffer
+/// inside the pass did nothing on Vulkan (vr.531, 2026-12-27).</para>
 /// <para>The sharp area moves by a copy of another window of a source built once (<see cref="ShadingRateMap"/>). Neither
 /// API allows a copy inside a render pass, so <see cref="EyeMatrixFeature"/>'s unsafe pass does it before the opaques.
 /// Tile row 0 is the bottom of the view: URP draws into its intermediate target upside down on both APIs

@@ -329,7 +329,10 @@ internal sealed partial class SelfTestRunner
         Strip<Collider>(quad);
         quad.transform.SetPositionAndRotation(head.position + head.forward, head.rotation);
         quad.transform.localScale = Vector3.one * 1.6f;
-        quad.GetComponent<MeshRenderer>().sharedMaterial = material;
+        var renderer = quad.GetComponent<MeshRenderer>();
+        // The resident drawer keeps drawing it with the opaques after its queue has changed to a transparent's.
+        ResidentDrawer.Allow(renderer, false);
+        renderer.sharedMaterial = material;
         return material;
     }
 
