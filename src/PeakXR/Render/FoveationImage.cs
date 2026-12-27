@@ -113,9 +113,32 @@ internal static class FoveationImage
         }
     }
 
+    /// <summary>Foveation off for good, with one warning. An exception while URP records drops the whole eye's graph, and
+    /// the eye would stay black for as long as it repeats.</summary>
+    private static void Stop(Exception e)
+    {
+        Available = false;
+        Level = 0f;
+        recording = null;
+        Plugin.Log.LogWarning($"{Tag} foveated rendering stopped: {e.GetType().Name}: {e.Message}");
+    }
+
     /// <summary>Chooses this frame's window for the eye being recorded, building its image first when its size, view or
     /// the level changed. Null when the eye draws at the full rate; else the caller runs <see cref="Eye.Upload"/>.</summary>
     internal static Eye Prepare(UniversalCameraData camera, bool backBuffer)
+    {
+        try
+        {
+            return Choose(camera, backBuffer);
+        }
+        catch (Exception e)
+        {
+            Stop(e);
+            return null;
+        }
+    }
+
+    private static Eye Choose(UniversalCameraData camera, bool backBuffer)
     {
         var xr = camera.xr;
         var eye = Eyes[xr.multipassId & 1];
@@ -124,12 +147,17 @@ internal static class FoveationImage
             return null;
         var target = camera.cameraTargetDescriptor;
         var p = xr.GetProjMatrix(0);
+        if (p.m00 == 0f || p.m11 == 0f)
+            return null;
         var (left, right, bottom, top) = StereoCull.Tangents(p.m00, p.m02, p.m11, p.m12);
         var tile = ShadingRateInfo.imageTileSize;
         var perTangent = new NVector2(
             target.width / (right - left) / tile.x,
             target.height / (top - bottom) / tile.y
         );
+        // Also false for a NaN projection, which would build an image coarse everywhere and keep it.
+        if (perTangent.X is not (> 0f and < 1e6f) || perTangent.Y is not (> 0f and < 1e6f))
+            return null;
         if (
             eye.Width != target.width
             || eye.Height != target.height
@@ -222,7 +250,8 @@ internal static class FoveationImage
             name = "PeakXR shading rate image",
             hideFlags = HideFlags.HideAndDontSave,
         };
-        eye.Image.Create();
+        if (!eye.Image.Create())
+            throw new InvalidOperationException("the shading rate image was not created");
         eye.Handle = RTHandles.Alloc(eye.Image);
         eye.SourceId = new RenderTargetIdentifier(eye.Source);
         eye.ImageId = new RenderTargetIdentifier(eye.Image);
@@ -275,16 +304,23 @@ internal static class FoveationImage
         )
         {
             recording = null;
-            if (Level <= 0f || !isOpaque(__instance))
-                return;
-            var xr = frameData.Get<UniversalCameraData>().xr;
-            if (!xr.enabled)
-                return;
-            var eye = Eyes[xr.multipassId & 1];
-            if (eye.Frame != Time.frameCount)
-                return;
-            graph = renderGraph;
-            recording = eye;
+            try
+            {
+                if (Level <= 0f || !isOpaque(__instance))
+                    return;
+                var xr = frameData.Get<UniversalCameraData>().xr;
+                if (!xr.enabled)
+                    return;
+                var eye = Eyes[xr.multipassId & 1];
+                if (eye.Frame != Time.frameCount)
+                    return;
+                graph = renderGraph;
+                recording = eye;
+            }
+            catch (Exception e)
+            {
+                Stop(e);
+            }
         }
 
         private static void Finalizer() => recording = null;
@@ -311,17 +347,24 @@ internal static class FoveationImage
                 return;
             var eye = recording;
             recording = null;
-            var builder = (IRasterRenderGraphBuilder)__instance;
-            builder.SetShadingRateImageAttachment(graph.ImportTexture(eye.Handle));
-            builder.SetShadingRateCombiner(
-                ShadingRateCombinerStage.Primitive,
-                ShadingRateCombiner.Keep
-            );
-            builder.SetShadingRateCombiner(
-                ShadingRateCombinerStage.Fragment,
-                ShadingRateCombiner.Override
-            );
-            Draws++;
+            try
+            {
+                var builder = (IRasterRenderGraphBuilder)__instance;
+                builder.SetShadingRateImageAttachment(graph.ImportTexture(eye.Handle));
+                builder.SetShadingRateCombiner(
+                    ShadingRateCombinerStage.Primitive,
+                    ShadingRateCombiner.Keep
+                );
+                builder.SetShadingRateCombiner(
+                    ShadingRateCombinerStage.Fragment,
+                    ShadingRateCombiner.Override
+                );
+                Draws++;
+            }
+            catch (Exception e)
+            {
+                Stop(e);
+            }
         }
     }
 }

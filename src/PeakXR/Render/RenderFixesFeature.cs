@@ -373,7 +373,6 @@ public sealed class RenderFixesFeature : Feature
             );
         }
         SharedShadowMap.Install(Patch);
-        FoveationImage.Install(Patch);
         bool selfTest =
             System.Array.IndexOf(
                 System.Environment.GetCommandLineArgs(),
@@ -391,6 +390,8 @@ public sealed class RenderFixesFeature : Feature
         Patch(typeof(RenderPatches.ScoutmasterGrain));
         Patch(typeof(RenderPatches.HazardSmokeStarts));
         Patch(typeof(RenderPatches.EffectSpawns));
+        // Last: a required patch above that fails takes the feature back, and foveation must not count as available then.
+        FoveationImage.Install(Patch);
         var go = new GameObject("PeakXR.RenderFixes") { hideFlags = HideFlags.HideAndDontSave };
         Object.DontDestroyOnLoad(go);
         go.AddComponent<RenderDriver>();
