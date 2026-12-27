@@ -108,16 +108,22 @@ class Driver(threading.Thread):
         self.said = said
 
 
-def haptics(log):
+def clocks():
+    """The time of day, and the clock XRMimic's log counts on, which nothing keeps in step with it."""
+    return time.time(), time.perf_counter() if WINDOWS else time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
+def haptics(log, pace=1):
     """The pulses in XRMimic's log as rows for tools/haptics-check.py. The log counts from its first line, and its last
-    one is as old as the file."""
+    one is as old as the file; pace is the time of day that passes in a second of the log (over an hour, 17 millionths
+    put the pulses 60 ms off, and the check allows 20)."""
     lines = re.findall(r"^\[ *([\d.]+)\] (.*)$", text(log), re.M)
     if not lines:
         return []
-    start = log.stat().st_mtime - float(lines[-1][0])
+    start = log.stat().st_mtime - float(lines[-1][0]) * pace
 
     def row(at, **fields):
-        at = datetime.datetime.fromtimestamp(start + float(at), datetime.timezone.utc)
+        at = datetime.datetime.fromtimestamp(start + float(at) * pace, datetime.timezone.utc)
         return {"at": at.isoformat(timespec="milliseconds"), **fields}
 
     rows = [row(lines[0][0], recording=True)]
@@ -252,7 +258,7 @@ def run(n, name, limit, args):
         driver.start()
         with open(out / "game.log", "w") as console:
             playing = subprocess.Popen(start, cwd=game, env=env, stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT)
-        begun, end = time.monotonic(), None
+        begun, end, before = time.monotonic(), None, clocks()
         while not end:
             time.sleep(1)
             gone, took = playing.poll() is not None, time.monotonic() - begun  # before the log: it may end in between
@@ -285,7 +291,8 @@ def run(n, name, limit, args):
             shutil.copy2(file, out)
     if (shots := game / "BepInEx/PeakXR-selftest").exists():
         shutil.copytree(shots, out / "shots")
-    (out / "haptics.jsonl").write_text("".join(json.dumps(row) + "\n" for row in haptics(out / "xrmimic.log")))
+    day, count = (now - then for now, then in zip(clocks(), before))
+    (out / "haptics.jsonl").write_text("".join(json.dumps(row) + "\n" for row in haptics(out / "xrmimic.log", day / count)))
     sha = lambda file: hashlib.sha256(file.read_bytes()).hexdigest()[:8]
     lines = [f"{end} after {took:.0f} s, PeakXR.dll {sha(game / 'BepInEx/plugins/PeakXR/PeakXR.dll')}, "
              f"XRMimic {XRMIMIC.name} (DLL {sha(XRMIMIC / 'xrmimic_runtime.dll')}), args: {' '.join(args)}"]
@@ -366,6 +373,7 @@ def self_check():
         pulse = {"step": "vr.1", "hand": "left", "unix": 1005.0, "at": 5}
         game = [{**pulse, "kind": "sent", "amp": 0.2, "sec": 0.025, "prio": "Cue"}, {**pulse, "kind": "judged", "cue": "Tick"}]
         assert importlib.import_module("haptics-check").check(game, rows)[1] == 0
+        assert haptics(log, 0.99)[1]["at"] == "1970-01-01T00:16:45.050+00:00", "the log's clock runs fast"
         assert haptics(out / "none.log") == []
 
         if not WINDOWS:
