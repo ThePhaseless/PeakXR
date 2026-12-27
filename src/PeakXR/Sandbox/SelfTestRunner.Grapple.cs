@@ -26,8 +26,10 @@ internal sealed partial class SelfTestRunner
     /// <c>Interaction.RequireTwoHands</c> is off for the step so the free hand is free for the wall.
     /// vr.353 (<paramref name="hookHand"/>, #21): the hand still closed on the hook goes to the wall instead and must
     /// climb without opening, the hook put away by the climb.
+    /// vr.251b (<paramref name="letGo"/>, #452): both hands fire it and the support hand opens during the pull
+    /// (<see cref="HookLetGo"/>).
     /// </summary>
-    IEnumerator HookPullStep(bool hookHand = false)
+    IEnumerator HookPullStep(bool hookHand = false, bool letGo = false)
     {
         var c = Character.localCharacter;
         var hook = FindItem(SandboxActions.Items, "RescueHook");
@@ -87,6 +89,25 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
 
+        if (letGo)
+        {
+            // Straight ahead of the fist along the barrel: there the second hand steers the aim nowhere else.
+            yield return MoveTo(
+                !left,
+                () => VR.VRRig.Instance.Hand(left).position + held.transform.forward * 0.25f,
+                0.4f
+            );
+            yield return GripTo(!left, 1f, 0.1f);
+            yield return WaitFor(() => LocalHold.TwoHand, 2f);
+            if (!LocalHold.TwoHand)
+            {
+                SetupFailed(
+                    "the second hand did not join: " + Interact.PhysicalInteraction.LastGripNote
+                );
+                yield break;
+            }
+            yield return Wait(0.4f);
+        }
         bool usableAtPress = held.CanUsePrimary();
         int refusals = Affordance.Count;
         Script(left).Trigger = 1f;
@@ -102,6 +123,12 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float fired = Now;
+        if (letGo)
+        {
+            yield return HookLetGo(c, left);
+            yield return LetGoAll(c);
+            yield break;
+        }
         // The game lets go of a wall pull 2 m from the hook point (RescueHook.cs:201, the prefab's stopPullDistance 2)
         // and the body coasts on: from 9 m the eye stopped 1.41 m from the face (run 4), past the game's own climb reach
         // from the camera (1.25 m thickened by 0.1 m, CharacterClimbing.cs:549-576), so a flat player has to walk in
@@ -197,5 +224,54 @@ internal sealed partial class SelfTestRunner
         else
             Note(note);
         yield return LetGoAll(c);
+    }
+
+    /// <summary>How far (m) the hook's hold may lie from the hand once the arms are back.</summary>
+    const float HookHoldOff = 0.4f;
+
+    /// <summary>
+    /// The support hand opens during the pull, while the ragdoll has the arms off and nothing poses the hook. When the arms
+    /// come back the hold must start at the hand: it once eased from the place of the shot, metres behind.
+    /// </summary>
+    IEnumerator HookLetGo(Character c, bool left)
+    {
+        var driver = AvatarPoseDriver.Of(c);
+        var hand = VR.VRRig.Instance.Hand(left);
+        float fired = Now;
+        var from = hand.position;
+        yield return WaitFor(() => !Interact.HandAim.HoldPoseOn(c), 2f);
+        bool released = !Interact.HandAim.HoldPoseOn(c);
+        yield return Wait(0.2f);
+        yield return GripTo(!left, 0f, 0.05f);
+        yield return WaitFor(() => !LocalHold.TwoHand, 1f);
+        bool open = !LocalHold.TwoHand;
+        bool stillOff = !Interact.HandAim.HoldPoseOn(c);
+        yield return WaitFor(() => Interact.HandAim.HoldPoseOn(c), 6f);
+        float back = Now;
+        float carried = Vector3.Distance(from, hand.position);
+        float most = 0f;
+        int frames = 0;
+        for (; Now < back + 0.5f; frames++)
+        {
+            yield return new WaitForEndOfFrame();
+            if (Interact.HandAim.HoldPoseOn(c) && driver.HeldTarget(out var at, out _))
+                most = Mathf.Max(most, Vector3.Distance(at, hand.position));
+        }
+        string note = F(
+            $"arms off {released}, support hand open {open} with the arms still off {stillOff}, arms back {back - fired:0.00} s after the shot, the hand carried {carried:0.0} m; the hold at most {most:0.00} m from the hand over {frames} frames (limit {HookHoldOff:0.0})"
+        );
+        if (
+            !released
+            || !open
+            || !stillOff
+            || carried < 3f
+            || HeldItem() == null
+            || !Interact.HandAim.HoldPoseOn(c)
+        )
+            SetupFailed("no release during a pull: " + note);
+        else if (most > HookHoldOff)
+            Fail("the hook came back from behind the player: " + note);
+        else
+            Note(note);
     }
 }
