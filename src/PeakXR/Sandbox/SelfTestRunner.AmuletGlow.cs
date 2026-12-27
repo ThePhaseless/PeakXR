@@ -157,7 +157,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Open ground round <paramref name="box"/> with a view of the flames, every 30 degrees in four rings: a
     /// statue sits on a slope with any yaw, so no one side is sure to have ground. Those that see the most of
-    /// <paramref name="fires"/> come first, then the nearest. <paramref name="why"/> counts what was turned down.</summary>
+    /// <paramref name="fires"/> come first, then those that look straightest at it. <paramref name="why"/> counts what was turned down.</summary>
     static List<Vector3> StandsBefore(
         Bounds box,
         List<Vector3> fires,
@@ -165,7 +165,7 @@ internal sealed partial class SelfTestRunner
         out string why
     )
     {
-        var found = new List<(Vector3 At, int Seen)>();
+        var found = new List<(Vector3 At, int Seen, float Off)>();
         int bare = 0,
             rough = 0,
             blind = 0;
@@ -200,12 +200,22 @@ internal sealed partial class SelfTestRunner
                 last = "; last: " + unseen;
             }
             else
-                found.Add((ground.point, seen));
+                found.Add(
+                    (
+                        ground.point,
+                        seen,
+                        Vector3.Angle(ahead, box.center - ground.point - Vector3.up * eyeHeight)
+                    )
+                );
         }
         why =
             $"{found.Count} stands found, {bare} spots without ground, {rough} not flat and open, {blind} without a view{last}";
-        // OrderByDescending is stable, so the nearest ring stays first among equals.
-        return found.OrderByDescending(s => s.Seen).Select(s => s.At).ToList();
+        // The nearest ring looked down on the flames at 33-38 degrees once the head had settled.
+        return found
+            .OrderByDescending(s => s.Seen)
+            .ThenBy(s => s.Off)
+            .Select(s => s.At)
+            .ToList();
     }
 
     /// <summary>Why <paramref name="eye"/>, looking along <paramref name="look"/>, has no view of the flames, or null.
