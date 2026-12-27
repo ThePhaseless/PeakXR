@@ -1303,7 +1303,7 @@ A `VOID` line means that the run says nothing about the build: the game ran on a
 
 ### Several at once
 
-On Linux up to three instances run side by side, numbers 1 to 3. For a full run in three parts, `tools/rig2.sh shards 3 <full run>/PeakXR-selftest.log` prints the step lists. A number is in use until its `rig.py` has written the results and ended. Until then a second run of it is refused; the script does not wait.
+On Linux up to three instances run side by side, numbers 1 to 3. For a full run in three parts, `tools/rig2.sh shards 3 <full run>/PeakXR-selftest.log` prints the step lists. A number is in use until its `rig.py` has written the results and ended. Until then a second run of it is refused; the script does not wait. On a laptop, watch the battery: three games can draw more power than the charger gives, and a run of an hour and a half has drained one that was plugged in.
 
 Three games fill an 8 GB card. When a launch fails there, or a step that stops and starts VR (`vr.261`, `vr.456`, `vr.588`), repeat it alone before it counts.
 
