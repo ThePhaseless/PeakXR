@@ -198,7 +198,16 @@ The image was first set on the command buffer inside `DrawObjectsPass.ExecutePas
 
 A renderer that the GPU Resident Drawer holds goes on being drawn with the opaques after its material's `renderQueue` has changed to a transparent's. `vr.531` keeps its test wall out of the drawer for that reason; before that it read a coarse "transparent" on both APIs.
 
-**Still open:** GPU time gained; native Windows drivers; AMD and Intel (other tile sizes, some GPUs without 4x4); how gaze lag and the disc's size feel on a headset with eye tracking; and three-game runs at level 1 on Unity's patched path that twice stopped producing frames, most likely from 8 GB of video memory shared by three games.
+**Frames gained** (`vr.507-perf-ab-beach`, 2026-12-27, the same laptop RTX 4070 under Proton, `Render.RenderScale` 2 so that the GPU is the limit, MSAA 1, two runs in opposite order):
+
+| | off | level 0.5 | level 1 |
+| --- | --- | --- | --- |
+| Direct3D12 | 27-29 fps | 33-39 | 38-45 |
+| Vulkan | 25 fps | 27-29 | 27-31 |
+
+At the default render scale the same scene held the rig's 72 Hz without foveation, so nothing shows there. On Direct3D12 the frame times with foveation on jump between two levels (24 to 26 and 34 to 41 ms at 0.5); why is not known. A run of 1000 s at level 1 on Direct3D12 kept drawing to its end, beside one other game.
+
+**Still open:** GPU times (this rig reports none); native Windows drivers; AMD and Intel (other tile sizes, some GPUs without 4x4); how gaze lag and the disc's size feel on a headset with eye tracking; and three-game runs at level 1 on Unity's patched path that twice stopped producing frames, most likely from 8 GB of video memory shared by three games.
 
 **Proton:** Vulkan VR crashes on NVIDIA under Proton, which leaves Direct3D12 for foveation there. Direct3D12 VR under Proton ran in the measurements above, but docs/test-report.md records a setup where it failed to create a device. The graphics advice for NVIDIA under Proton therefore stays with Direct3D11, whatever `Render.Foveation` says.
 
