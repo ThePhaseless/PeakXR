@@ -2,6 +2,19 @@
 
 Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. Releases before 0.4.0 are listed at https://github.com/ThePhaseless/PeakXR/releases.
 
+## 0.6.0
+
+### Changed
+
+- PeakXR starts VR through OpenXR only; Valve's OpenVR plugin is gone. If OpenXR does not start on your PC, the game now plays flat where 0.5.0 tried OpenVR next.
+- Your old settings carry over. `Mode = OpenVR` in `PeakXR.Preloader.cfg` becomes `Mode = OpenXR` once, and the launch option `-peakxr-openvr` does the same as `-peakxr-openxr`; the log has a warning for each. `OpenVRFallback` and `XR.FallbackToOpenVR` are removed from the config files. The first launch deletes the OpenVR files 0.5.0 left in the game's data folder.
+- On Windows, a headset on SteamVR works even when another OpenXR runtime is active: PeakXR picks SteamVR's runtime for the game only and leaves your system setting alone. If PEAK runs as administrator, OpenXR ignores that choice and SteamVR has to be the active runtime.
+- On Linux, SteamVR has to be set as the OpenXR runtime (SteamVR settings, OpenXR, "Set SteamVR as OpenXR runtime"). Otherwise the game starts flat, and the `[detect]` line in the log asks about it.
+- On Windows, a launch with SteamVR running and the headset off can wait up to 10 s before the game goes on flat; it was 4 s. With SteamVR stopped there is no wait.
+- When SteamVR quits during play, the game always keeps running flat. On OpenVR it used to close.
+
+If you update by hand, delete `BepInEx/plugins/PeakXR` and `BepInEx/patchers/PeakXR` before you copy the new version.
+
 ## 0.5.0
 
 You can play this version with friends who still have 0.4.0.

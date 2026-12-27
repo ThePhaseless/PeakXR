@@ -17,7 +17,7 @@ This is an early release. Almost all testing so far has been on SteamVR, mostly 
 ## Install
 
 1. Install PeakXR with r2modman or the Thunderstore Mod Manager. It pulls in BepInExPack_PEAK for you.
-2. Set SteamVR as your OpenXR runtime (SteamVR settings, OpenXR, "Set SteamVR as OpenXR runtime"). Other OpenXR runtimes have their own switch.
+2. Set SteamVR as your OpenXR runtime (SteamVR settings, OpenXR, "Set SteamVR as OpenXR runtime"). Other OpenXR runtimes have their own switch. On Linux the game starts flat unless SteamVR is the OpenXR runtime.
 3. Set the launch options below.
 4. Start SteamVR, put the headset on, then press "Start modded" in the mod manager. Do it in this order: the game checks for the headset once, as it starts, and never starts SteamVR itself. Started without SteamVR, it plays flat.
 
@@ -43,7 +43,7 @@ The DLL override lets BepInEx load under Proton. On NVIDIA, Vulkan VR crashes in
 
 ### Check that it works
 
-You should stand on the beach with the title menu in front of you. If the game starts flat, look in `BepInEx/LogOutput.log`. `[xr.bootstrap] VR active` means VR started. Otherwise the `[detect]` line near the top says why: `NoHeadset` means SteamVR was not running, reported no headset, or did not answer in time when the game started. Start SteamVR and the headset first, then the game. To play flat while SteamVR runs, launch with `-peakxr-novr`. If the game crashes while it starts, `-peakxr-novr` also gets you back in: that launch loads nothing VR. Attach `BepInEx/PeakXR-probe.log` to the report: its last line names the step of the SteamVR check the game died in.
+You should stand on the beach with the title menu in front of you. If the game starts flat, look in `BepInEx/LogOutput.log`. `[xr.bootstrap] VR active` means VR started. Otherwise the `[detect]` line near the top says why: `NoHeadset` means SteamVR was not running, reported no headset, did not answer in time when the game started or, on Linux, is not set as the OpenXR runtime. Start SteamVR and the headset first, then the game. To play flat while SteamVR runs, launch with `-peakxr-novr`. If the game crashes while it starts, `-peakxr-novr` also gets you back in: that launch loads nothing VR. Attach `BepInEx/LogOutput.log` to the report. On Windows, if SteamVR was running, attach `BepInEx/PeakXR-probe.log` too: its last line names the step of the headset check the game reached. On Linux PeakXR does not write that file, and one you find there is from 0.5.0 or older.
 
 ## Controls
 
@@ -79,6 +79,6 @@ Most of PeakXR's code was written with an AI coding assistant (Anthropic's Claud
 
 ## License
 
-MIT. PeakXR is written from scratch and contains no code from other PEAK or Unity VR mods. The XR runtime files come from Unity's packages (Unity Companion License) and Valve's unity-xr-plugin (BSD-3-Clause). The controller models come from the W3C Immersive Web webxr-input-profiles assets (MIT), with their notice in `BepInEx/plugins/PeakXR/licenses/`; controller names and shapes are trademarks of their makers.
+MIT. PeakXR is written from scratch and contains no code from other PEAK or Unity VR mods. The XR runtime files come from Unity's packages (Unity Companion License). The controller models come from the W3C Immersive Web webxr-input-profiles assets (MIT), with their notice in `BepInEx/plugins/PeakXR/licenses/`; controller names and shapes are trademarks of their makers.
 
 Source: https://github.com/ThePhaseless/PeakXR

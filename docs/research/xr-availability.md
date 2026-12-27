@@ -4,6 +4,41 @@ Researched 2026-11-28 for #260 ("Flat play with PeakXR installed must match vani
 
 Clean room: every fact below comes from Khronos, Valve (OpenVR SDK, Proton, Proton's Wine fork), Unity's OpenXR package, runtime vendors' own open-source runtimes or docs, and the DLLs we ship. No source from PeakVR (Andrey04o), PEAK_VR, LCVR, CWVR or RepoXR was read.
 
+## OpenXR only (2026-12-27)
+
+PeakXR no longer has an OpenVR backend and ships no OpenVR library, so the check no longer runs `VR_InitInternal2(Background)`. OpenXR now says whether there is a headset. Everything below about OpenVR calls is the record of the 2026-11-28 design; "Chosen order" is the current one.
+
+**Decision on the process check (user, 2026-12-27).** On Windows PeakXR may look for a running `vrserver.exe` before it asks OpenXR, so that asking does not start SteamVR. It is only a gate: OpenXR's answer decides whether there is a headset. This replaces the "never by checking whether a process is running" line of #260.
+
+**Proton already asks OpenXR.** Read on `proton_11.0`, `proton_10.0` and `proton_9.0`.
+
+- Proton's helper creates a host OpenXR instance and calls `xrGetSystem` for a head-mounted display (`wineopenxr/openxr_loader.c`, `get_extensions`).
+- It writes `openxr_vulkan_device_extensions` under `HKCU\Software\Wine\VR` only when that succeeds (`wineopenxr_init_registry`; in 9.0 `steam_helper/steam.cpp:903-920`).
+- It sets `state = 1` after that call returns (`vrclient_x64/vrclient_main.c`, `initialize_vr_data`; in 9.0 `steam.cpp:951`), so a reader that sees 1 can trust the value.
+- With `state = 1` and no value, wineopenxr refuses to start (`get_vulkan_extensions`), so flat is the right answer there.
+- `state` still depends on OpenVR: the helper asks the Linux vrclient first, and -1 means that failed. While SteamVR runs, a host whose active OpenXR runtime is missing or has no headset gives `state = 1` without the value.
+
+Reading two registry values replaces the OpenVR init that took 2.1 s ("Measured").
+
+**Windows, SteamVR running, no headset.** Two outcomes are known, and both give flat:
+
+- `xrGetSystem` returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` (-35). Valve changed SteamVR so that `xrCreateInstance` works without a headset: https://steamcommunity.com/app/250820/discussions/8/3783625016029084617/
+- `xrCreateInstance` itself fails. #152 has a Windows log with `XR_ERROR_RUNTIME_FAILURE` 5.5 s after the attempt began, with the headset not connected. The 10 s limit (`XRStartDecision.OpenXRWait`) leaves room for that.
+
+**Windows, SteamVR stopped.** Public sources disagree on whether `xrCreateInstance` starts SteamVR, so PeakXR does not call it then.
+
+**Where SteamVR's manifest is.** `vrserver.exe` runs from `<SteamVR>\bin\win64\` (SteamVR's own logs), and `steamxr_win64.json` lies in `<SteamVR>` (seen on a test PC, below). PeakXR takes the folder from the running process, so it is the SteamVR that really runs.
+
+**`XR_RUNTIME_JSON`.**
+
+- The loader reads it before the registry (`manifest_file.cpp`, `FindManifestFiles`, release 1.1.53) and ignores it in an elevated process (`platform_utils.hpp`, `PlatformUtilsGetSecureEnv`).
+- On Windows, while SteamVR runs, PeakXR sets it for its own process to that `steamxr_win64.json`, after checking that the file exists. A value the player set stays. The collector restart passes the environment on, so the restarted game keeps the choice.
+- Proton 10 and later (also Experimental and Proton-CachyOS) do not hand `XR_*` variables from Linux to the game: `is_ignored_env_var` in Wine's `dlls/ntdll/unix/env.c`, commit `365e3b1451` "ntdll: Don't pass OpenXR environment variables from Linux". Proton 9, 8 and 7 have no such rule. A Linux path then reaches the game's Windows loader, which takes it instead of wineopenxr, and OpenXR fails.
+- So a launch that starts OpenXR clears a value that begins with `/`. `SetEnvironmentVariable` changes only the Windows-side copy: Wine keeps the Unix `environ` apart and copies back only two Ubisoft names when a process starts (`kernelbase/process.c`, `sync_env_var_to_unix`; Proton 9 has no such copy). The host's Linux loader inside wineopenxr still sees the player's choice.
+- `WINEXR_RUNTIME_JSON` forces a value into the game on any Proton (`get_initial_environment`), which tests the clearing without an old Proton.
+
+**Not measured yet:** the whole Windows path, and what SteamVR answers with the headset off or, on the rig, with ALVR disconnected (A-sleep below asks the same of OpenVR).
+
 ## Sources and versions
 
 | Source | Ref | Files |
@@ -29,6 +64,8 @@ Line numbers cite these refs. On both Proton branches `steam.c` and `unixlib.cpp
 All six exports the probe needs are present in `openvr_api.dll`. The OpenVR DLL matches the SDK tag the headers come from (Valve unity-xr-plugin 1.2.4, `deps/versions.txt`).
 
 ## Native signatures (OpenVR 2.12.14) and the C# marshalling
+
+2026-12-27: history. PeakXR no longer ships or calls OpenVR; see "OpenXR only" at the top.
 
 Linkage macros (`openvr.h:2225-2256`): on Windows `VR_INTERFACE` is `extern "C" __declspec(dllimport)` (`dllexport` when building the DLL) and `VR_CALLTYPE` is `__cdecl`. In `openvr_capi.h:20-24`, `OPENVR_FNTABLE_CALLTYPE` is `__stdcall` on `_WIN32`. On x64 Windows, `__cdecl` and `__stdcall` are both the single Microsoft x64 convention, so `CallingConvention.Cdecl` and `CallingConvention.StdCall` produce the same call.
 
@@ -115,6 +152,8 @@ So the helper itself runs our exact signal, a Background init that never starts 
 
 ### What this means for the plan
 
+2026-12-27: history. PeakXR no longer ships or calls OpenVR; see "OpenXR only" at the top.
+
 - The Decision 2a rules hold. -1 gives `NoServer` with no DLL load. 0 means poll inside the budget. 1 means go on to the OpenVR probe.
 - **"Absent" goes to (b) and logs `Failed` ("VRInitError_Init_InterfaceNotFound"), not `NoServer`, under Proton.** The verdict is the same (NoHeadset). On Windows the key is absent by design, and (b) behaves normally there.
 - Read `state` with `RRF_RT_REG_DWORD` and convert it with `unchecked((int)value)`, so `0xFFFFFFFF` becomes -1 (plan minor 1).
@@ -144,7 +183,7 @@ So the helper itself runs our exact signal, a Background init that never starts 
 | Any | `VR_IsRuntimeInstalled`, `VR_GetRuntimePath` | no (file read) | no | <10 ms (assumption) | `openvr_api_public.cpp:227-317` |
 | SteamVR, Windows | `VR_InitInternal2(Background)`, server down | no | no: Background "should not start SteamVR" | fast; N1 measures it | `openvr.h:1673` |
 | SteamVR, Windows | `VR_InitInternal2(Background)`, server up | short | no | assumption: up to about 2 s ("Without overriding the app_key vrclient waits 2 seconds", `unixlib.cpp:189`); R4/N2 measure it | |
-| SteamVR, Windows | `xrCreateInstance` (`steamxr_win64.json`) | yes | yes, starts SteamVR (plan "Availability signals") | seconds | |
+| SteamVR, Windows | `xrCreateInstance` (`steamxr_win64.json`) | yes | with SteamVR stopped: sources disagree, so PeakXR does not call it then | seconds; a failing call took 5.5 s | #152 |
 | Proton, `state` -1 or key absent | `VR_InitInternal2` | no | no | fast | `vrclient_main.c:69-94` |
 | Proton, `state` 0 | `VR_InitInternal2` or wineopenxr negotiate | forever, until `state` changes | no | unbounded | `vrclient_main.c:96-123`, `openxr_loader.c:111-135` |
 | Proton, `state` 1 | `VR_InitInternal2(Background)` | short | no | assumption ≤2 s, R4 measures it | |
@@ -156,14 +195,17 @@ So the helper itself runs our exact signal, a Background init that never starts 
 
 ## Chosen order
 
-1. Proton `state` (only if the key exists). -1 gives NoServer. 0 means poll every 100 ms inside a 5 s budget. 1, or no key, goes to step 2.
-2. The OpenVR probe on the `PeakXR.OpenVRProbe` background thread: `VR_IsRuntimeInstalled`, `VR_GetRuntimePath`, `VR_InitInternal2(&err, 3, NULL)`. On success, `VR_GetGenericInterface("FnTable:IVRSystem_023")`, then `IsTrackedDeviceConnected(0)` (index 20) and `GetTrackedDeviceClass(0) == 1` (index 19), then `VR_ShutdownInternal`. It gets its own 4 s after the Proton wait, so a slow Proton helper cannot starve a running headset (A-timing, Measured). Each call is first appended to `BepInEx/PeakXR-probe.log`, and `BepInEx/PeakXR.probe-running` exists while the probe runs, also past a timeout until the abandoned thread returns: a launch that finds it skips the probe once and starts flat, because the last one ended the game.
-3. Read the active OpenXR manifest (env var, then registry, then the file) and `Classify` it. This only picks which runtime to start after a Headset result.
-4. `Detect`. Only `Headset` starts VR.
+Replaced on 2026-12-27; the first version ran an OpenVR Background init and picked the runtime from the active OpenXR manifest.
+
+1. Read Proton's `state`. While it is 0, poll every 100 ms for up to 5 s.
+2. `state` has a value (Proton): -1 gives NoServer, a lasting 0 gives TimedOut, and 1 gives Headset when `openxr_vulkan_device_extensions` exists, else NoHeadset. No DLL loads.
+3. No value (Windows): without a running `vrserver.exe` the result is NoServer. Otherwise point `XR_RUNTIME_JSON` at that SteamVR's `steamxr_win64.json`, unless the player set the variable.
+4. Then, on the `PeakXR.OpenXRProbe` background thread, call `xrCreateInstance`, `xrGetSystem` and `xrDestroyInstance` through the shipped `openxr_loader.dll`, for up to 10 s. Each call is first appended to `BepInEx/PeakXR-probe.log`. `BepInEx/PeakXR.probe-running` exists while the probe runs, also past a timeout until the abandoned thread returns: a launch that finds it skips the probe once and starts flat, because the last one ended the game.
+5. `Detect`. Only `Headset` starts VR, through OpenXR.
 
 ## Rejected signals
 
-- **Process checks** (vrserver, vrmonitor, OVRServer). The user decided against them (#260 body): a process can run while the headset is off.
+- **Process checks** (vrserver, vrmonitor, OVRServer) as a headset signal: a process can run while the headset is off (#260 body). Since 2026-12-27 `vrserver.exe` is allowed as a gate only, before PeakXR asks OpenXR on Windows.
 - **`VR_IsHmdPresent`, with or without init.**
   - Before init, it loads vrclient and calls `IVRClientCore::BIsHmdPresent` (`openvr_api_public.cpp:200-224`); after init, it calls the same method (`:204-208`).
   - Valve's reply on openvr#428 (2017-05-04) says `BIsHmdPresent` matches the USB VID/PID pairs listed in the installed drivers' manifests. Installed Oculus drivers alone made it return true on a PC with no headset, and later replies through 2026 still report true with nothing attached.
@@ -174,7 +216,7 @@ So the helper itself runs our exact signal, a Background init that never starts 
   - `Scene` (1) and `Overlay` (2) may start SteamVR (openvr#428: "VR_Init starts SteamVR unconditionally").
   - `Utility` (4) loads no drivers, so it cannot see a headset (`openvr.h:1675-1676`).
   - `Other` (0) is unspecified.
-- **`xrCreateInstance` against a runtime that is not allow-listed.** It starts SteamVR on Windows, hangs on native Linux SteamVR, and its behaviour on other vendors is unsourced.
+- **`xrCreateInstance` against a runtime that is not allow-listed.** It may start SteamVR on Windows, hangs on native Linux SteamVR, and its behaviour on other vendors is unsourced.
 
 ## Allow-list verdict (OpenXR `xrCreateInstance` + `xrGetSystem` probe)
 
@@ -182,17 +224,19 @@ The bar for an entry: a cited source shows that, on every path the probe takes, 
 
 | Candidate | Verdict | Why |
 |---|---|---|
-| SteamVR (Windows) | no | `xrCreateInstance` starts SteamVR. The OpenVR Background probe covers it |
-| wineopenxr (Proton) | no | Blocks while `state` is 0. The `state` key plus the OpenVR probe already answer the question |
+| SteamVR (Windows) | only while `vrserver.exe` runs (2026-12-27) | `xrCreateInstance` may start a stopped SteamVR; sources disagree |
+| wineopenxr (Proton) | no | Blocks while `state` is 0. The registry values Proton's helper leaves already answer the question |
 | Virtual Desktop (VDXR) | no, for now | The source has no process start in `xrCreateInstance` (`instance.cpp`; a repo code search finds no `CreateProcess` or `ShellExecute`), and it shows that `xrGetSystem` returns -35 when `ensureOVRSession()` fails (`system.cpp:59-62`). But with the Streamer not running, `initializeOVR` falls back to the Oculus runtime (default `allow_oculus_runtime = true`), whose start behaviour is unsourced, and `ovr_Create` errors other than `ovrError_NoHmd` go to `CHECK_OVRCMD`, not -35. Assumption A-VDXR below |
 | Meta (Oculus PC / Horizon Link) | no | Closed runtime, no vendor doc on process start or the no-headset `xrGetSystem` result. The one Meta forum thread found only reports that `xrGetSystem` blocks about 0.5 s with AirLink off (2022) |
 | Windows Mixed Reality | no | No Microsoft doc found on either point. WMR is deprecated |
 | Pimax (Pimax Play runtime) | no | Closed runtime with no doc. The older open-source PimaxXR (`mbucchia/Pimax-OpenXR`, MIT) has a -35 path in `system.cpp`, but it is not the runtime Pimax ships now |
 | Varjo (Varjo Base) | no | Varjo docs cover setup only (the runtime installs with Varjo Base; toggles under System > Compatibility). Nothing on process start or `xrGetSystem` |
 
-**Allow-list: none.** The code carries the `shortcut:` comment from Decision 2e. Players of these runtimes set `Mode = OpenXR` (A3).
+**Allow-list: SteamVR only, behind the process gate.** Players of the other runtimes set `Mode = OpenXR` (A3).
 
 ## Assumptions and the runs that settle them
+
+2026-12-27: history where they name the OpenVR probe. A-state0 and A-wineserver still hold for the registry read.
 
 - **A-timing.** A Background init with the server up takes about 2 s at most, and with the server down it fails fast (Windows). Settled by the `[detect]` ms in R4 (Proton, up), N1 (Windows, down) and N2 (Windows, up).
 - **A-state0.** At preloader time under Proton, `state` is usually still 0, because the helper's thread does a Background init, a Vulkan instance and extension queries (`unixlib.cpp:179-271`). It turns 1 within the 5 s budget when SteamVR is up. Settled by R4: the Proton state and poll ms in `[detect]`.
@@ -203,6 +247,8 @@ The bar for an entry: a cited source shows that, on every path the probe takes, 
 - **A-GE.** Under GE-Proton with WiVRn or Monado and no SteamVR, `state` may be -1 or the OpenVR probe fails. Either way the result is NoHeadset and flat, and the player forces `Mode = OpenXR`. Not tested.
 
 ## Measured
+
+2026-12-27: these runs used the OpenVR probe, since removed. The Proton `state` times still apply.
 
 Proton runs from 2026-11-28 on branch `fix/flat-vanilla` at `2d459b67`. The rig is Linux with Proton-CachyOS 11.0 and SteamVR plus ALVR (a virtual headset), and PEAK 3.1.0 renders on the integrated GPU. Every ms below comes from the run's `[detect]` line.
 
