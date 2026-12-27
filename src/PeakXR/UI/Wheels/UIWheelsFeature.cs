@@ -44,7 +44,7 @@ public sealed class UIWheelsFeature : Feature
             "WheelSize",
             0.3f,
             new ConfigDescription(
-                "Diameter of the emote wheel's inner ring at your hand, in metres; the second ring reaches about 1.6 times as far. The backpack wheel looks as big as the inner ring.",
+                "Diameter in metres of the backpack wheel and the emote wheel's inner ring; its outer ring is about 1.6x that.",
                 new AcceptableValueRange<float>(0.15f, 0.6f)
             )
         );
