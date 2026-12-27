@@ -211,11 +211,7 @@ internal sealed partial class SelfTestRunner
         why =
             $"{found.Count} stands found, {bare} spots without ground, {rough} not flat and open, {blind} without a view{last}";
         // The nearest ring looked down on the flames at 33-38 degrees once the head had settled.
-        return found
-            .OrderByDescending(s => s.Seen)
-            .ThenBy(s => s.Off)
-            .Select(s => s.At)
-            .ToList();
+        return found.OrderByDescending(s => s.Seen).ThenBy(s => s.Off).Select(s => s.At).ToList();
     }
 
     /// <summary>Why <paramref name="eye"/>, looking along <paramref name="look"/>, has no view of the flames, or null.
