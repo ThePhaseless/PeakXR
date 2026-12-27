@@ -274,6 +274,10 @@ internal sealed partial class SelfTestRunner
                 ? InHand(aim * Vector3.forward)
                 : Vector3.zero;
             var aside = Aside(rig.Origin.InverseTransformDirection(aim * Vector3.forward));
+            // On the short ChainShooter the fore grip lies nearer the fist than the distance from which a support hand
+            // steers; its Sweep takes the hand far enough ahead.
+            float apart = Vector3.Distance(rig.Hand(free).position, rig.Hand(left).position);
+            bool steers = apart >= HandAim.TwoHandMinSeparation;
             yield return MoveTrack(free, Script(free).Position + aside * 0.1f, 0.3f);
             yield return Wait(0.4f);
             yield return new WaitForEndOfFrame();
@@ -296,9 +300,9 @@ internal sealed partial class SelfTestRunner
             float turned = Vector3.Angle(before, InHand(shot));
             float off = Vector3.Angle(held.transform.forward, shot);
             line += F(
-                $"; support hand 0.10 m sideways: aim turned {turned:0.0} deg, barrel {off:0.0} deg off it"
+                $"; hands {apart:0.000} m apart{(steers ? "" : " (too near to steer)")}, support hand 0.10 m sideways: aim turned {turned:0.0} deg, barrel {off:0.0} deg off it"
             );
-            if (turned < BarrelOnAimDegrees)
+            if (steers && turned < BarrelOnAimDegrees)
                 failures.Add(
                     F($"{item}: the support hand ahead did not steer the aim ({turned:0.0} deg)")
                 );
