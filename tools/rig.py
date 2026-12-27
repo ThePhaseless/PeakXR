@@ -9,7 +9,8 @@ On Linux each run is a podman container, peakxr-rig-N with N from 1 to 3, and `p
 number is in use until its results are written. On Windows the game runs as it is, one at a time (N is 1). Steam has to run,
 offline. Exit status 0: the self-test reached its summary on XRMimic (failed steps are in the summary).
 Env: RIG_XRMIMIC (XRMimic's package, default <RIG_XR_HOME>/xrmimic), RIG_XR_HOME, PEAK_DIR, STEAM_DIR, RIG_BEPINEX (folder
-that holds BepInEx/ and winhttp.dll; an r2modman profile, say), RIG_PROTON. docs/testing.md. Standard library only.
+that holds BepInEx/ and winhttp.dll; an r2modman profile, say), RIG_PROTON, RIG_API (-force-d3d11, -force-d3d12 or
+-force-vulkan). docs/testing.md. Standard library only.
 """
 import datetime, hashlib, http.client, importlib, json, math, os, re, shutil, signal, subprocess, sys, threading, time
 from pathlib import Path
@@ -237,7 +238,7 @@ def run(n, name, limit, args):
     env = {"SteamAppId": APP, "SteamGameId": APP, "XRMIMIC_WINDOW": "off", "XRMIMIC_LOG": win(out / "xrmimic.log"),
            "XRMIMIC_DEVICE_FILE": win(out / "headset.ini"), "XRMIMIC_CONTROL": "127.0.0.1:0",  # any free port
            "XRMIMIC_CONTROL_FILE": win(out / "control.txt")}
-    args = ["-force-d3d11", "-peakxr-openxr", "-peakxr-selftest", *args]
+    args = [os.environ.get("RIG_API", "-force-d3d11"), "-peakxr-openxr", "-peakxr-selftest", *args]
     for folder in (game, here / "compat"):
         folder.mkdir(parents=True, exist_ok=True)
     if WINDOWS:

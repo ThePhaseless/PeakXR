@@ -1338,6 +1338,7 @@ The game opens with the player's own window settings and shares them, as every s
 | `PEAK_DIR` | The installed game, only read | `<STEAM_DIR>/steamapps/common/PEAK` |
 | `RIG_BEPINEX` | The folder that holds `BepInEx/`, `winhttp.dll` and `doorstop_config.ini`, only read | `<PEAK_DIR>` |
 | `RIG_PROTON` | Proton (Linux) | `<STEAM_DIR>/compatibilitytools.d/Proton-CachyOS Latest-x86_64_v3` |
+| `RIG_API` | the graphics API flag; foveation (`vr.530`, `vr.531`) needs `-force-d3d12` or `-force-vulkan` | `-force-d3d11` |
 
 Every run deletes and remakes `i<N>/game` in `RIG_XR_HOME`, so never point it at the Monado rig's folder (`RIG_HOME`), which names its instances the same way.
 
