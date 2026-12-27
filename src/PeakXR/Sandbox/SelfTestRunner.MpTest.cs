@@ -6665,6 +6665,7 @@ internal sealed partial class SelfTestRunner
     /// is judged only for an item that touched their foot, surface to surface within <see cref="MpFootTouch"/> m. A go is
     /// the fetch, the stand, the reach and the drop: when the item hung off its drop point or missed the foot, up to
     /// <see cref="MpFootGoes"/> goes while <see cref="MpFootTime"/> leaves room for one more, then SKIP.
+    /// The dummy stands in another idle on each go; a real friend keeps their own.
     /// </summary>
     IEnumerator MpDropOnFriendFoot()
     {
@@ -6676,6 +6677,10 @@ internal sealed partial class SelfTestRunner
             string before = missed;
             missed = null;
             float from = Now;
+            // The game rolls a random idle for the dummy at spawn (CharacterCustomization.cs:565) and it keeps it: one with
+            // a bent knee over the drop point held the item off on every go. A VR friend's idle first, another on each go.
+            if (DummyFriend.Active)
+                SetIdle(Host(), AvatarPatches.FixedIdle.Index + 1 - go);
             yield return MpDropOnFoot(why => missed = why);
             if (missed == null)
             {
@@ -6959,7 +6964,7 @@ internal sealed partial class SelfTestRunner
     const float MpFootApart = 1f;
 
     /// <summary>How many whole goes (fetch, stand, reach and drop) A makes before the step skips: their knee still catches
-    /// the item at times, and a dropped one can roll off beside the foot.</summary>
+    /// the item at times, and a dropped one can roll off beside the foot. The dummy takes another idle for each.</summary>
     const int MpFootGoes = 3;
 
     /// <summary>The time (s) the goes may take: another starts only when one as long as the longest so far still fits, so a
