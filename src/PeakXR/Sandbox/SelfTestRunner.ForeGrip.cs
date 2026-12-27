@@ -277,7 +277,9 @@ internal sealed partial class SelfTestRunner
             // On the short ChainShooter the fore grip lies nearer the fist than the distance from which a support hand
             // steers; its Sweep takes the hand far enough ahead.
             float apart = Vector3.Distance(rig.Hand(free).position, rig.Hand(left).position);
-            bool steers = apart >= HandAim.TwoHandMinSeparation;
+            bool steers =
+                apart >= HandAim.TwoHandMinSeparation
+                || !string.Equals(name, "ChainShooter", StringComparison.Ordinal);
             yield return MoveTrack(free, Script(free).Position + aside * 0.1f, 0.3f);
             yield return Wait(0.4f);
             yield return new WaitForEndOfFrame();

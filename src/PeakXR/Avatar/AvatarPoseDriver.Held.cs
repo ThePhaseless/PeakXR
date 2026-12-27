@@ -3406,8 +3406,9 @@ public partial class AvatarPoseDriver
     private Quaternion aimInCtrlRot = Quaternion.identity;
 
     /// <summary>
-    /// Both hands on the item: the item sits between them (Core <see cref="TwoHandPose"/>), its grips'
-    /// middle on the hands' middle, its grip axis along theirs and its roll from both hands, eased in from the one-hand pose. The second hand's grip is the item's <c>Hand_L</c> (as
+    /// Both hands on the item: the item sits between them (Core <see cref="TwoHandPose"/>), its grips' middle on the
+    /// hands' middle, its grip axis along theirs and its roll from both hands, eased in from the one-hand pose. The
+    /// second hand's grip is the item's <c>Hand_L</c> (as
     /// this hold has it) when it closed near there, else where it closed on the body. The second hand letting go eases
     /// the item back onto the main hand's grip, and the main hand off its two-hand grip with it (<see
     /// cref="TwoHandGrip"/>). Local physics only, as the one-hand pose. A launcher turns about the main hand instead
@@ -3536,8 +3537,9 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>The second hand has just closed on the item held in one hand at <paramref name="pos"/>/
-    /// <paramref name="rot"/> (a launcher: as the two hands will hold it): where it holds it, the up
-    /// each hand carries (an item's front stays where the one-hand hold showed it, toward the eyes) and the hand's turn on the item. False when it closed on the main grip itself,
+    /// <paramref name="rot"/> (a launcher: as the two hands will hold it): where it holds it, the up each hand carries
+    /// (an item's front stays where the one-hand hold showed it, toward the eyes) and the hand's turn on the item. False
+    /// when it closed on the main grip itself,
     /// which gives no axis: the hold stays in one hand. <paramref name="grip1"/> (<c>Hand_R</c>) is only the pivot
     /// the second grip shrinks about, as the drawn item does.</summary>
     private bool JoinTwoHand(
