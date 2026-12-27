@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Avatar;
@@ -8,6 +9,7 @@ using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.Rendering.Universal.Internal;
 using NVector2 = System.Numerics.Vector2;
@@ -19,12 +21,12 @@ namespace PeakXR.Render;
 /// and 2x2, then 4x4 blocks further out, on the opaque draws only. Sky, transparents (menus, labels, all world text) and
 /// post effects keep the full rate. Unity's own path is not used: on Direct3D12 it changed nothing in the picture and
 /// logged an error in every pass (UUM-111783), and on Vulkan it needs VK_EXT_fragment_density_map, which desktop GPUs lack.
-/// <para>The image is set round <c>DrawObjectsPass.ExecutePass</c> (internal; decompiled URP 17.3 DrawObjectsPass.cs:114,
-/// its <c>PassData</c> :9), on the command buffer behind URP's wrapper (Core RP
-/// <c>BaseCommandBuffer.m_WrappedCommandBuffer</c>). Unity says this is not supported (Core RP NativePassCompiler.cs,
-/// around :2102): "VRS ShadingRate(Image) cannot be set inside a render pass (cmdBuf)". It is done anyway because it was
-/// measured to work on Direct3D12 and Vulkan (RTX 4070), and self-test vr.531 guards the set and the reset.
-/// <c>SetShadingRateImageAttachment</c> on the pass's builder is the supported route if an API or a driver refuses.</para>
+/// <para>The render graph sets the image: <c>SetShadingRateImageAttachment</c> on the opaque pass's own builder, which
+/// puts it on before that native pass begins and off after it ends. The builder is a local of URP's internal
+/// <c>DrawObjectsPass.Render</c> (decompiled URP 17.3 DrawObjectsPass.cs:208), so <see cref="OpaquePass"/> marks the call
+/// and <see cref="OpaqueBuilder"/> takes it at <c>EnableFoveatedRasterization</c> (:264). Setting it inside the pass on
+/// the command buffer kept the coarse rate on for the transparents on Direct3D12 and did nothing on Vulkan (vr.531,
+/// 2026-12-27).</para>
 /// <para>The sharp area moves by a copy of another window of a source built once (<see cref="ShadingRateMap"/>). Neither
 /// API allows a copy inside a render pass, so <see cref="EyeMatrixFeature"/>'s unsafe pass does it before the opaques.
 /// Tile row 0 is the bottom of the view: URP draws into its intermediate target upside down on both APIs
@@ -57,6 +59,7 @@ internal static class FoveationImage
         public (int X, int Y) From;
         public Texture2D Source;
         public RenderTexture Image;
+        public RTHandle Handle;
         public RenderTargetIdentifier SourceId;
         public RenderTargetIdentifier ImageId;
 
@@ -82,9 +85,12 @@ internal static class FoveationImage
     private static GazeHold gaze;
 #pragma warning restore S3459
 
-    private static AccessTools.FieldRef<BaseCommandBuffer, CommandBuffer> wrapped;
-    private static AccessTools.FieldRef<object, UniversalCameraData> cameraOf;
-    private static AccessTools.FieldRef<object, bool> isOpaque;
+    private static AccessTools.FieldRef<DrawObjectsPass, bool> isOpaque;
+
+    /// <summary>The eye whose opaque pass is being recorded, until its builder takes the image.</summary>
+    private static Eye recording;
+
+    private static RenderGraph graph;
 
     internal static void Install(Action<Type> patch)
     {
@@ -95,22 +101,9 @@ internal static class FoveationImage
             return;
         try
         {
-            wrapped = GameMember.Field<BaseCommandBuffer, CommandBuffer>("m_WrappedCommandBuffer");
-            // BHA0001: the analyzer cannot resolve this URP-internal class by name (it ships in URP 17.3).
-#pragma warning disable BHA0001
-            var data =
-                AccessTools.Inner(typeof(DrawObjectsPass), "PassData")
-                ?? throw new MissingMemberException(nameof(DrawObjectsPass), "PassData");
-            cameraOf = AccessTools.FieldRefAccess<object, UniversalCameraData>(
-                AccessTools.Field(data, "cameraData")
-                    ?? throw new MissingFieldException("DrawObjectsPass.PassData", "cameraData")
-            );
-            isOpaque = AccessTools.FieldRefAccess<object, bool>(
-                AccessTools.Field(data, "isOpaque")
-                    ?? throw new MissingFieldException("DrawObjectsPass.PassData", "isOpaque")
-            );
-#pragma warning restore BHA0001
-            patch(typeof(OpaqueRates));
+            isOpaque = GameMember.Field<DrawObjectsPass, bool>("m_IsOpaque");
+            patch(typeof(OpaquePass));
+            patch(typeof(OpaqueBuilder));
             Available = true;
         }
         catch (Exception e)
@@ -231,6 +224,7 @@ internal static class FoveationImage
             hideFlags = HideFlags.HideAndDontSave,
         };
         eye.Image.Create();
+        eye.Handle = RTHandles.Alloc(eye.Image);
         eye.SourceId = new RenderTargetIdentifier(eye.Source);
         eye.ImageId = new RenderTargetIdentifier(eye.Image);
         Plugin.Log.LogInfo(
@@ -242,6 +236,8 @@ internal static class FoveationImage
 
     private static void Drop(Eye eye)
     {
+        eye.Handle?.Release();
+        eye.Handle = null;
         if (eye.Image != null)
         {
             eye.Image.Release();
@@ -253,43 +249,79 @@ internal static class FoveationImage
         eye.Source = null;
     }
 
-    /// <summary>The image on for one eye's opaque draw and off right after it. <c>ExecutePass</c> is shared with the
-    /// transparents and with every other camera, which keep the full rate.</summary>
+    /// <summary>Marks the recording of one eye's opaque pass. The transparents share the method and keep the full rate, as
+    /// does every camera whose eye was not prepared in this frame.</summary>
     [HarmonyPatch]
-    internal static class OpaqueRates
+    internal static class OpaquePass
     {
-        private static MethodBase TargetMethod() =>
-            GameMember.Method(typeof(DrawObjectsPass), "ExecutePass");
-
-        private static void Prefix(RasterCommandBuffer cmd, object data, out bool __state)
+        private static IEnumerable<MethodBase> TargetMethods()
         {
-            __state = false;
-            if (Level <= 0f || !isOpaque(data))
+            yield return GameMember.Method(typeof(DrawObjectsPass), "Render");
+            // BHA0001: the analyzer cannot resolve this URP-internal class by name (it ships in URP 17.3).
+#pragma warning disable BHA0001
+            var layers = AccessTools.TypeByName(
+                "UnityEngine.Rendering.Universal.Internal.DrawObjectsWithRenderingLayersPass"
+            );
+#pragma warning restore BHA0001
+            if (layers != null)
+                yield return GameMember.Method(layers, "Render");
+        }
+
+        private static void Prefix(
+            DrawObjectsPass __instance,
+            RenderGraph renderGraph,
+            ContextContainer frameData
+        )
+        {
+            recording = null;
+            if (Level <= 0f || !isOpaque(__instance))
                 return;
-            var xr = cameraOf(data).xr;
+            var xr = frameData.Get<UniversalCameraData>().xr;
             if (!xr.enabled)
                 return;
             var eye = Eyes[xr.multipassId & 1];
             if (eye.Frame != Time.frameCount)
                 return;
-            var raw = wrapped(cmd);
-            raw.SetShadingRateImage(eye.ImageId);
-            raw.SetShadingRateCombiner(
+            graph = renderGraph;
+            recording = eye;
+        }
+
+        private static void Finalizer() => recording = null;
+    }
+
+    /// <summary>Puts the image on the marked pass's builder.</summary>
+    [HarmonyPatch]
+    internal static class OpaqueBuilder
+    {
+        // BHA0001: as above, Core RP's internal builder.
+#pragma warning disable BHA0001
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(
+                AccessTools.TypeByName(
+                    "UnityEngine.Rendering.RenderGraphModule.RenderGraphBuilders"
+                )
+                    ?? throw new TypeLoadException("RenderGraphBuilders"),
+                "EnableFoveatedRasterization"
+            );
+#pragma warning restore BHA0001
+
+        private static void Prefix(object __instance)
+        {
+            if (recording == null)
+                return;
+            var eye = recording;
+            recording = null;
+            var builder = (IRasterRenderGraphBuilder)__instance;
+            builder.SetShadingRateImageAttachment(graph.ImportTexture(eye.Handle));
+            builder.SetShadingRateCombiner(
                 ShadingRateCombinerStage.Primitive,
                 ShadingRateCombiner.Keep
             );
-            raw.SetShadingRateCombiner(
+            builder.SetShadingRateCombiner(
                 ShadingRateCombinerStage.Fragment,
                 ShadingRateCombiner.Override
             );
             Draws++;
-            __state = true;
-        }
-
-        private static void Postfix(RasterCommandBuffer cmd, bool __state)
-        {
-            if (__state)
-                wrapped(cmd).ResetShadingRate();
         }
     }
 }
