@@ -263,8 +263,10 @@ internal static class FoveationImage
                 "UnityEngine.Rendering.Universal.Internal.DrawObjectsWithRenderingLayersPass"
             );
 #pragma warning restore BHA0001
+            // Its own Render: a plain lookup is ambiguous with the inherited one.
             if (layers != null)
-                yield return GameMember.Method(layers, "Render");
+                yield return AccessTools.DeclaredMethod(layers, "Render")
+                    ?? throw new MissingMethodException(layers.FullName, "Render");
         }
 
         private static void Prefix(
@@ -299,8 +301,7 @@ internal static class FoveationImage
             GameMember.Method(
                 AccessTools.TypeByName(
                     "UnityEngine.Rendering.RenderGraphModule.RenderGraphBuilders"
-                )
-                    ?? throw new TypeLoadException("RenderGraphBuilders"),
+                ) ?? throw new TypeLoadException("RenderGraphBuilders"),
                 "EnableFoveatedRasterization"
             );
 #pragma warning restore BHA0001
