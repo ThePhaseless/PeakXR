@@ -12,10 +12,11 @@ namespace PeakXR.Sandbox;
 /// <summary><c>vr.14f-second-hand-sweep</c> (#452): vr.14e's on-grip join over every item that takes a second hand.</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Seconds the step may take per item in the database. A hand that joins takes about 3.7 s (the settle
-    /// 0.8, the natural hold 0.9, the close 0.55, the read 0.6, the open and the way back 0.5, the release and the
-    /// primary's open about 0.3), so an item in both hands about 7.5 s; a skipped item a give at most.</summary>
-    internal const float SecondSweepPerItem = 9f;
+    /// <summary>Seconds the step may take per item in the database. A hand that joins takes about 4.9 s (the settle
+    /// 0.8, the natural hold 0.9, one carry before the chest and the way back from it 1.2, the close 0.55, the read 0.6,
+    /// the open and the way back 0.5, the release and the primary's open about 0.3), so an item in both hands about
+    /// 10 s, and 0.9 s more for each further carry; a skipped item a give at most.</summary>
+    internal const float SecondSweepPerItem = 12f;
 
     /// <summary>Seconds one item may take, both hands, before it is recorded as lost: a hand that never joins waits
     /// 2 s more and is shot.</summary>
@@ -23,8 +24,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.14f-second-hand-sweep</c> (#452): each holdable item of vr.504's list (<see cref="SweepSkip"/>, narrowed by
-    /// <see cref="SweepItemsFlag"/>) held naturally in the right hand, then the left; the free hand joins on the
-    /// drawn second grip and is judged as vr.14e judges it (<see cref="SecondHandJoin"/>). An item the join refuses
+    /// <see cref="SweepItemsFlag"/>) held naturally in the right hand, then the left, and carried before the chest within
+    /// reach of both shoulders (<see cref="CarryInReach"/>, #457); the free hand joins on the drawn second grip and is
+    /// judged as vr.14e judges it (<see cref="SecondHandJoin"/>). A join still past the drawn arms' reach is listed as
+    /// not judged. An item the join refuses
     /// (<c>rightHandOnly</c>, a book, <see cref="ItemHoldTable.AcceptsSecondHand"/> false) or a hand offered no second
     /// grip (<see cref="ItemHoldInfo.SecondGrip"/>) is listed as skipped with the reason.
     /// </summary>
@@ -47,6 +50,7 @@ internal sealed partial class SelfTestRunner
         var failed = new List<string>();
         var skipped = new List<string>();
         var lost = new List<string>();
+        var unjudged = new List<(string Hand, string Read)>();
         string died = null;
         var home = c.Center;
         var only = SweepOnly();
@@ -74,7 +78,7 @@ internal sealed partial class SelfTestRunner
             string itemName = prefab.name;
             bool broke = false;
             yield return Guard(
-                SecondSweepItem(c, driver, prefab, info, passed, failed, skipped, lost),
+                SecondSweepItem(c, driver, prefab, info, passed, failed, skipped, lost, unjudged),
                 Now + SecondSweepItemBudget,
                 e =>
                 {
@@ -118,10 +122,15 @@ internal sealed partial class SelfTestRunner
             "[selftest] vr.14f skipped: "
                 + (skipped.Count > 0 ? string.Join("; ", skipped) : "none")
         );
+        if (unjudged.Count > 0)
+            Plugin.Log.LogInfo(
+                "[selftest] vr.14f not judged, out of reach: "
+                    + string.Join("; ", unjudged.ConvertAll(u => $"{u.Hand}: {u.Read}"))
+            );
         if (lost.Count > 0)
             Plugin.Log.LogInfo("[selftest] vr.14f lost: " + string.Join("; ", lost));
         string tally = F(
-            $"item hands: {passed.Count} pass, {failed.Count} fail, {skipped.Count} skipped (an item or one hand of it, see the 'vr.14f skipped' line), {lost.Count} lost"
+            $"item hands: {passed.Count} pass, {failed.Count} fail, {unjudged.Count} not judged (out of reach), {skipped.Count} skipped (an item or one hand of it, see the 'vr.14f skipped' line), {lost.Count} lost"
         );
         if (failed.Count > 0 || lost.Count > 0 || died != null)
             Fail(
@@ -131,7 +140,20 @@ internal sealed partial class SelfTestRunner
                     + tally
             );
         else
-            stepNote = tally;
+        {
+            string note =
+                tally
+                + (
+                    unjudged.Count > 0
+                        ? "; not checked: " + string.Join(", ", unjudged.ConvertAll(u => u.Hand))
+                        : ""
+                );
+            // Every joined hand out of reach: no fist was judged, so there is nothing to pass.
+            if (passed.Count == 0 && unjudged.Count > 0)
+                SetupSkip("no joined hand within reach; " + note);
+            else
+                stepNote = note;
+        }
     }
 
     /// <summary>One item of vr.14f: given and judged with the right hand primary, then given again with the left.
@@ -144,7 +166,8 @@ internal sealed partial class SelfTestRunner
         List<string> passed,
         List<string> failed,
         List<string> skipped,
-        List<string> lost
+        List<string> lost,
+        List<(string Hand, string Read)> unjudged
     )
     {
         string itemName = prefab.name;
@@ -210,8 +233,11 @@ internal sealed partial class SelfTestRunner
             var rest = Script(free).Position;
             yield return GripTo(primaryLeft, 1f, 0.1f);
             yield return HoldNaturally(primaryLeft);
+            var natural = Script(primaryLeft).Position;
             string label = F($"vr.14f {itemName} {hand} primary on grip");
+            yield return CarryInReach(c, driver, info, primaryLeft, label);
             var fails = new List<string>();
+            var unreached = new List<string>();
             yield return SecondHandJoin(
                 c,
                 driver,
@@ -221,7 +247,8 @@ internal sealed partial class SelfTestRunner
                 onGrip: true,
                 label,
                 null,
-                fails
+                fails,
+                unreached
             );
             if (fails.Count > 0)
                 yield return Witness($"{SweepFileName(itemName)}-{hand}-joined");
@@ -240,6 +267,8 @@ internal sealed partial class SelfTestRunner
                 Plugin.Log.LogInfo("[selftest] vr.14f fail " + verdict);
                 failed.Add(verdict);
             }
+            else if (unreached.Count > 0)
+                unjudged.Add(($"{itemName} {hand}", unreached[0]));
             else
                 passed.Add($"{itemName} {hand}");
             // Out of the game before the primary opens, which would drop it.
@@ -247,6 +276,9 @@ internal sealed partial class SelfTestRunner
             if (!heldReleased)
                 lost.Add($"{itemName} stayed in hand: {heldReleaseNote}");
             yield return GripTo(primaryLeft, 0f, 0.1f);
+            // Back off the chest, where the next item is given.
+            FreeTurn(primaryLeft);
+            yield return MoveTrack(primaryLeft, natural, 0.3f);
         }
     }
 }
