@@ -1252,7 +1252,7 @@ Run one section with `-peakxr-selftest-only set.Comfort`, or every section with 
 
 PeakXR needs fixes that are not in XRMimic's release 0.1.0. Build the package from a checkout of XRMimic's branch `fix/vulkan-proton`, which is not published yet, at commit 53f994d or later. An older commit does not do: 53f994d is the one that makes the package build on x86_64 Linux.
 
-These commands were **not run yet on x86_64 Linux**. Run them in that checkout:
+Run these commands in that checkout:
 
 ```sh
 podman build -t xrmimic-build tools/linux && podman run --rm --security-opt label=disable -v "$PWD:/src" -w /src xrmimic-build sh tools/linux/package-windows.sh
