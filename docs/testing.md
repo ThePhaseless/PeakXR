@@ -1244,9 +1244,114 @@ Each key that never went off default is grouped under its reason: its exclusion 
 
 Run one section with `-peakxr-selftest-only set.Comfort`, or every section with `"set.*"`. The `set.` steps add about 2 min to a full VR run. With the fade, comfort-event, turning and walking steps and clauses (#215 to #218), a full VR run is about 4.5 min longer. A full VR run took about 128 min (7655 s) on 2026-12-02; the guard steps and clauses for #128, #129, #154, #155, #162, #170, #178 and #220 (`vr.610` to `vr.617`) add about 3 min to that, and the `dummy.<step>` block about 9 min, about 140 min in all. The script's guard is 170 min, so the block's steps can all run to their budgets (about 32 min) before it trips.
 
+## Self-test rig on XRMimic
+
+`tools/rig.py` runs the VR self-test on XRMimic, an OpenXR runtime that simulates an Index headset inside the game's own process. One script serves Linux, where the game runs through Proton in a rootless podman container, and Windows, where it runs as it is. The renderer is Direct3D 11, with one client per run. This rig is to replace the Monado rig below once the full step list passes on it (#474). It runs on somebody's machine, never in CI.
+
+### Building XRMimic
+
+PeakXR needs fixes that are not in XRMimic's release 0.1.0. Build the package from a checkout of XRMimic's branch `fix/vulkan-proton`, which is not published yet, at commit 53f994d or later. An older commit does not do: 53f994d is the one that makes the package build on x86_64 Linux.
+
+These commands were **not run yet on x86_64 Linux**. Run them in that checkout:
+
+```sh
+podman build -t xrmimic-build tools/linux && podman run --rm --security-opt label=disable -v "$PWD:/src" -w /src xrmimic-build sh tools/linux/package-windows.sh
+```
+
+```sh
+mkdir -p ~/.local/share/peakxr-rig && cp -rT target/package/XRMimic-windows-x64-gnu ~/.local/share/peakxr-rig/xrmimic-$(git rev-parse --short HEAD) && ln -sfn xrmimic-$(git rev-parse --short HEAD) ~/.local/share/peakxr-rig/xrmimic
+```
+
+The package folder is then called `xrmimic-53f994d`, or after the later commit it was built from, and `xrmimic` links to it. Keep the `-T`: when the folder exists already, a plain `cp -r` puts the new package inside it and the rig goes on with the old DLL. Each `result.txt` names the folder and the DLL's hash. Windows uses a copy of the same folder.
+
+### On Linux
+
+The rig needs rootless podman, the NVIDIA driver, Proton, AC power and a Steam that runs in offline mode for the whole run. A Steam started from an agent's session dies with that session, so start it in a unit of its own, for example `systemd-run --user --collect --unit=steam-offline steam -silent`.
+
+The arguments are the instance's number, a new name for the run, the most seconds it may take, and options for the game:
+
+```sh
+mise run package
+tools/rig.py 1 smoke 900 -peakxr-perf-lenient -peakxr-rig-driver -peakxr-selftest-only vr.505-controller-sampling
+```
+
+The first run builds the container image from `tools/rig.Dockerfile`. Every run copies the installed game anew and puts this checkout's `dist/` into the copy, with no other mod. On btrfs the copy costs no space if `RIG_XR_HOME` is on the same file system as the game; without copy-on-write it is 16 GB per instance, written again for each run.
+
+The script wears the headset itself: it answers the `rig-drive` lines and takes the headset off and on for `vr.260`, as `tools/rig2-remote.py` does for Monado.
+
+### Results
+
+They land in `<RIG_XR_HOME>/i<N>/runs/<name>`:
+
+- `result.txt`: how the run ended and after how long, the hashes of `PeakXR.dll` and XRMimic's DLL, the game's options, any `VOID` lines and the self-test's summary. The script prints the same lines.
+- `PeakXR-selftest.log`, `LogOutput.log`, `Player.log` and `shots/`, as from any self-test.
+- `haptics.jsonl`: the pulses XRMimic received. Check them with `tools/haptics-check.py <run>/shots <run>/haptics.jsonl`.
+- `xrmimic.log`, `remote.log` (what the wearer did) and `game.log` (the console output of the game and, on Linux, of Proton and the container).
+- `headset.ini` and `control.txt`: the simulated headset and the address of XRMimic's control port.
+
+`result.txt` starts with one of these words:
+
+| Word | Meaning |
+|---|---|
+| `SUMMARY` | The self-test reached its summary. Failed steps are in the summary. |
+| `GONE` | The game ended before the summary. |
+| `FLAT` | No XR runtime started, so the game went on without VR. |
+| `HUNG` | No BepInEx log after 300 s. Run it again; the script does not. |
+| `TIMEOUT` | The run took longer than its limit. |
+
+A `VOID` line means that the run says nothing about the build: the game ran on another runtime than XRMimic or on none (`not on XRMimic`), or the script could not drive the headset (`nobody wore the headset`). The exit status is 0 only for `SUMMARY` without a `VOID` line. Failed steps do not change it, so read the summary.
+
+### Several at once
+
+On Linux up to three instances run side by side, numbers 1 to 3. For a full run in three parts, `tools/rig2.sh shards 3 <full run>/PeakXR-selftest.log` prints the step lists. A number is in use until its `rig.py` has written the results and ended. Until then a second run of it is refused; the script does not wait.
+
+Three games fill an 8 GB card. When a launch fails there, or a step that stops and starts VR (`vr.261`, `vr.456`, `vr.588`), repeat it alone before it counts.
+
+Never run it beside `tools/rig2.sh` or `tools/flat-bench.sh`: they do not see each other's games. The script does not keep builds away either, so hold `/tmp/peakxr-build.lock` once around the whole group.
+
+`podman rm -f peakxr-rig-1` stops instance 1 only. Its run ends as `GONE` and keeps its logs. If `rig.py` itself was killed with `kill -9`, the container goes on until that command or until its own time limit, 120 s past the run's.
+
+### On Windows
+
+**Not run yet.** It needs Python 3.10 or newer, Steam in offline mode and a terminal without administrator rights.
+
+1. `mise run package` runs on Linux. Copy that checkout's `tools/` and `dist/PeakXR` into one folder on the PC, so that it holds `tools\` and `dist\PeakXR\` side by side.
+2. Copy the `xrmimic-<commit>` folder too and set `RIG_XRMIMIC` to it. Its name then shows in `result.txt`.
+3. Set `RIG_BEPINEX` when BepInEx is in an r2modman profile, and `STEAM_DIR` and `PEAK_DIR` when Steam or the game is in another folder than the default.
+4. Start it from the folder of step 1, and stop it with Ctrl+C:
+
+```powershell
+py tools\rig.py 1 smoke 900 -peakxr-perf-lenient -peakxr-rig-driver -peakxr-selftest-only vr.505-controller-sampling
+```
+
+The first copy of the game takes 16 GB and some minutes; later runs copy only what changed. Only number 1 works, one run at a time. The script refuses to start while PEAK runs, but it does not see another start that is still copying the game, so start the next one only after the first has ended.
+
+The game opens with the player's own window settings and shares them, as every self-test on Windows does.
+
+### Environment variables
+
+| Variable | What it is | Default |
+|---|---|---|
+| `RIG_XR_HOME` | The rig's folder: instances, runs and the XRMimic package | `~/.local/share/peakxr-rig`; on Windows `%USERPROFILE%\AppData\Local\peakxr-rig` |
+| `RIG_XRMIMIC` | XRMimic's package | `<RIG_XR_HOME>/xrmimic` |
+| `STEAM_DIR` | Steam | `~/.local/share/Steam`; on Windows `C:\Program Files (x86)\Steam` |
+| `PEAK_DIR` | The installed game, only read | `<STEAM_DIR>/steamapps/common/PEAK` |
+| `RIG_BEPINEX` | The folder that holds `BepInEx/`, `winhttp.dll` and `doorstop_config.ini`, only read | `<PEAK_DIR>` |
+| `RIG_PROTON` | Proton (Linux) | `<STEAM_DIR>/compatibilitytools.d/Proton-CachyOS Latest-x86_64_v3` |
+
+Every run deletes and remakes `i<N>/game` in `RIG_XR_HOME`, so never point it at the Monado rig's folder (`RIG_HOME`), which names its instances the same way.
+
+### What it cannot test
+
+- Vulkan: every run passes `-force-d3d11`, as `result.txt` shows.
+- OpenVR and the SteamVR dashboard.
+- Steam Frame controllers.
+- Foveation.
+- The picture after the compositor.
+
 ## Extra rigs on the NVIDIA GPU
 
-`tools/rig2.sh` runs the VR self-test without SteamVR: PEAK on the NVIDIA GPU, with Monado as the OpenXR runtime and a virtual headset with two Index controllers. It exists so that single-client runs can go side by side. Each instance has a number and its own game copy, Proton prefix, Monado, logs and screenshots under `~/.local/share/peakxr-rig2/i<N>`. The instances share the Steam client that is already running.
+`tools/rig2.sh` runs the VR self-test without SteamVR: PEAK on the NVIDIA GPU, with Monado as the OpenXR runtime and a virtual headset with two Index controllers. It exists so that single-client runs can go side by side. Each instance has a number and its own game copy, Proton prefix, Monado, logs and screenshots under `~/.local/share/peakxr-rig2/i<N>`. The instances share the Steam client that is already running. The [XRMimic rig](#self-test-rig-on-xrmimic) is to replace this one (#474); until the full step list passes there, this one stays.
 
 1. Once per machine: `tools/rig2.sh build`. It builds Monado in a podman container, with `tools/rig2-monado.patch` on top.
 2. Per instance and build: `tools/rig2.sh setup 1 <worktree>/dist`. On btrfs the 16 GB game copy shares its blocks with the original. A queue that feeds instances uses `tools/rig2.sh ensure 1 <worktree>/dist` before each run instead: it compares the DLLs in the instance's game folder with the build's and sets the instance up again only when one differs or is missing, so a deploy by someone else between runs is never mistaken for the build under test (#422).
