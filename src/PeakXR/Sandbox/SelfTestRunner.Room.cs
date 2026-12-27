@@ -290,9 +290,7 @@ internal sealed partial class SelfTestRunner
                 )
                 {
                     keycaps++;
-                    Problem(
-                        $"a key glyph drawn in VR ({icon.name} under {icon.transform.root.name})"
-                    );
+                    Problem($"a key glyph drawn in VR ({ScenePath(icon.transform)})");
                 }
         var unlit = RoomProps.Unlit(room.TableRoots.Length > 0 ? room.TableRoots[0].parent : null);
         if (unlit != null)

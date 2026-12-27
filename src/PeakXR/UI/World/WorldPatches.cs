@@ -188,8 +188,9 @@ internal static class ReticleLandPatch
 /// [INTERACT] tags still drew. The one exception is the dying bar's give-up key, which names the VR chord
 /// (<c>GiveUpHold.Prompt</c>, #437; the grip alone with <c>Social.GiveUpGuard</c> off) so a passed-out player is told
 /// what to hold; GUIManager.cs:118 <c>dyingBarObject</c>,
-/// toggled at :606. A/InputIcon.cs:54 <c>OnDeviceChange</c> (on enable and every scheme change, sets the
-/// glyph through SetText :103), A/InLineInputPrompts.cs:45 <c>UpdateText</c> (writes sprite tags into the text, :67).</summary>
+/// toggled at :606. A/InputIcon.cs:103 <c>SetText</c> (on enable and every scheme change through OnDeviceChange :54;
+/// since game 3.2.0 GUIManager.RefreshInventoryInputIcons also calls it for the hotbar),
+/// A/InLineInputPrompts.cs:45 <c>UpdateText</c> (writes sprite tags into the text, :67).</summary>
 [HarmonyPatch]
 internal static class InputGlyphPatch
 {
@@ -217,7 +218,7 @@ internal static class InputGlyphPatch
 
     private static System.Collections.Generic.IEnumerable<MethodBase> TargetMethods()
     {
-        yield return iconChange = GameMember.Method(typeof(InputIcon), "OnDeviceChange");
+        yield return iconChange = GameMember.Method(typeof(InputIcon), "SetText");
         yield return inlineText = GameMember.Method(typeof(InLineInputPrompts), "UpdateText");
     }
 
