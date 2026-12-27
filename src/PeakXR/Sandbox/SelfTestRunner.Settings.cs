@@ -616,8 +616,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.663 (#6): the MSAA row is held at Off while foveated rendering is on and can run, the game's own disabled
     /// dropdown with a reason caption, redrawn in place in the frame the Foveation row changes, and URP renders with
-    /// one sample; the saved Render.MSAA stays. The rig runs Direct3D11 without foveation caps, so the machine is
-    /// forced (<see cref="RenderFixesFeature.ForcedMachine"/>). Ends in a fixed order also after a failed check: the
+    /// one sample; the saved Render.MSAA stays. Some rigs run Direct3D11, so the machine is forced
+    /// (<see cref="RenderFixesFeature.ForcedMachine"/>). Ends in a fixed order also after a failed check: the
     /// live machine, both settings back, a quality apply, and URP's count checked against the effective MSAA.
     /// </summary>
     IEnumerator MsaaLockStep()
@@ -651,7 +651,7 @@ internal sealed partial class SelfTestRunner
         var foveation = RenderFixesFeature.Foveation;
         msaa.Value = 2;
         foveation.Value = 0f;
-        RenderFixesFeature.ForcedMachine = ("Direct3D12", 1, false, true);
+        RenderFixesFeature.ForcedMachine = ("Direct3D12", true, true);
         VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
         // Past the fill and the quality debounce of the two writes above.
         yield return Wait(1f);
@@ -718,19 +718,13 @@ internal sealed partial class SelfTestRunner
         yield return UrpMsaa(2, "free again", fails, notes);
         yield return ShotAt("vr-663-free", CentreOf(cell.transform));
 
-        RenderFixesFeature.ForcedMachine = ("Vulkan", 1, true, true);
+        RenderFixesFeature.ForcedMachine = ("Vulkan", true, true);
         foveation.Value = 0.5f;
         VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
         yield return Wait(0.5f);
-        MsaaRowIs(
-            "Vulkan with XR_FB_foveation at 0.5",
-            DropdownOf(SettingPreviews.CellOf(msaa)),
-            true,
-            1,
-            fails
-        );
+        MsaaRowIs("Vulkan at 0.5", DropdownOf(SettingPreviews.CellOf(msaa)), true, 1, fails);
 
-        RenderFixesFeature.ForcedMachine = ("Direct3D11", 1, false, true);
+        RenderFixesFeature.ForcedMachine = ("Direct3D11", true, true);
         VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
         yield return Wait(0.5f);
         MsaaRowIs("Direct3D11 at 0.5", DropdownOf(SettingPreviews.CellOf(msaa)), false, 2, fails);

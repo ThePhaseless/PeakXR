@@ -34,14 +34,8 @@ static class XRRuntimeInfo
     /// <summary>The running runtime's name and version (<c>XRBackend.Describe</c>), for bug reports.</summary>
     public static string Description = "none";
 
-    /// <summary>The OpenXR foveation feature was loaded and initialized at VR start (Render.Foveation above 0).</summary>
-    public static bool FoveationFeature;
-
-    /// <summary>The runtime enabled XR_FB_foveation (the swapchain foveation path, not Unity's compute fallback).</summary>
-    public static bool FbFoveation;
-
-    /// <summary>The runtime enabled XR_META_foveation_eye_tracked (gaze-driven foveation on Vulkan).</summary>
-    public static bool GazeExtension;
+    /// <summary>The runtime enabled XR_EXT_eye_gaze_interaction.</summary>
+    public static bool EyeGaze;
 }
 
 /// <summary>
@@ -233,12 +227,6 @@ sealed class XRBootstrapDriver : MonoBehaviour
             DepthSubmission = (int)BootstrapFeature.DepthSubmissionEntry.Value,
             // Unity predicts the display time; set explicitly, because the OpenXR package flipped its default in 1.17.
             UseRuntimePredictedTime = false,
-            // Load the foveation feature only where Unity can foveate, so Direct3D11 sessions keep the plain loader.
-            Foveation =
-                FoveationWanted
-                && FoveationPolicy.ApiCanFoveate(
-                    UnityEngine.SystemInfo.graphicsDeviceType.ToString()
-                ),
         };
         try
         {
@@ -298,9 +286,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
             XRRuntimeInfo.Display = null;
             XRRuntimeInfo.Input = null;
             XRRuntimeInfo.Description = "none";
-            XRRuntimeInfo.FoveationFeature = false;
-            XRRuntimeInfo.FbFoveation = false;
-            XRRuntimeInfo.GazeExtension = false;
+            XRRuntimeInfo.EyeGaze = false;
             VRSession.Running = VRRuntime.Disabled;
             VRSession.SetActive(false);
             SafeShutdown(running);
@@ -316,9 +302,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
         XRRuntimeInfo.Input = FindInput();
         ConfigureTrackingOrigin();
         ConfigureStereo();
-        XRRuntimeInfo.FoveationFeature = false;
-        XRRuntimeInfo.FbFoveation = false;
-        XRRuntimeInfo.GazeExtension = false;
+        XRRuntimeInfo.EyeGaze = false;
         backend.OnRunning();
 
         VRSession.Running = backend.Runtime;
@@ -400,11 +384,11 @@ sealed class XRBootstrapDriver : MonoBehaviour
         gpu =
             $"GPU vendor 0x{vendor:X4} \"{device}\"; NVIDIA {verdict} ({how}); "
             + $"Proton Wayland driver {(wayland ? "on" : "off")}";
-        // Direct3D12 with MSAA above 1 cannot foveate, so the speed advice (-force-d3d11) applies again (#6).
-        // shortcut: reads the held count (RenderFixesFeature.EffectiveMsaa), not URP's; differs only under Deferred, which PEAK does not use
+        // Where foveation cannot run on Direct3D12 (no per-tile rate, a failed patch), the speed advice
+        // (-force-d3d11) applies again (#6). MSAA is held at 1 exactly where it can run.
         bool foveation =
             FoveationWanted
-            && !FoveationPolicy.MsaaBlocks(api.ToString(), RenderFixesFeature.EffectiveMsaa);
+            && (!FoveationPolicy.ApiCanFoveate(api.ToString()) || RenderFixesFeature.MsaaLocked);
         return GraphicsAdvice.For(api.ToString(), wine, nvidia, wayland, foveation);
     }
 

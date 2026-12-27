@@ -5,22 +5,18 @@ public class FoveationPolicyTests
     private static FoveationFacts Facts(
         float level = 1f,
         bool eyeTracked = true,
-        bool featureOn = true,
         string api = "Vulkan",
-        int caps = 1,
-        bool fb = true,
-        bool gaze = true,
+        bool image = true,
+        bool eyeGaze = true,
         int msaa = 1
     ) =>
         new()
         {
             Level = level,
             EyeTracked = eyeTracked,
-            FeatureOn = featureOn,
             Api = api,
-            Caps = caps,
-            FbFoveation = fb,
-            GazeExtension = gaze,
+            Image = image,
+            EyeGaze = eyeGaze,
             Msaa = msaa,
         };
 
@@ -48,27 +44,6 @@ public class FoveationPolicyTests
     }
 
     [Fact]
-    public void Direct3D11_FeatureOff_SaysTheApiCannotFoveate()
-    {
-        // The feature is only added on Direct3D12 or Vulkan, so a restart would not help on Direct3D11.
-        Assert.Equal(
-            FoveationMode.Unsupported,
-            FoveationPolicy.Decide(Facts(featureOn: false, api: "Direct3D11"), out var why)
-        );
-        Assert.Contains("Direct3D11 cannot foveate", why);
-    }
-
-    [Fact]
-    public void FeatureOff_NeedsRestart()
-    {
-        Assert.Equal(
-            FoveationMode.NeedsRestart,
-            FoveationPolicy.Decide(Facts(featureOn: false), out var why)
-        );
-        Assert.Contains("restart the game", why);
-    }
-
-    [Fact]
     public void Direct3D11_IsUnsupported()
     {
         Assert.Equal(
@@ -78,77 +53,65 @@ public class FoveationPolicyTests
         Assert.Equal("Direct3D11 cannot foveate; it needs Direct3D12 or Vulkan", why);
     }
 
-    [Fact]
-    public void NoCaps_IsUnsupported()
+    [Theory]
+    [InlineData("Direct3D12")]
+    [InlineData("Vulkan")]
+    public void EyeTrackedWithEyeGaze_IsGaze(string api)
     {
-        Assert.Equal(
-            FoveationMode.Unsupported,
-            FoveationPolicy.Decide(Facts(caps: 0), out var why)
-        );
-        Assert.Contains("no foveation support", why);
+        Assert.Equal(FoveationMode.Gaze, FoveationPolicy.Decide(Facts(api: api), out var why));
+        Assert.Contains("XR_EXT_eye_gaze_interaction enabled", why);
     }
 
-    [Fact]
-    public void EyeTrackedVulkanWithGazeExtension_IsGaze()
-    {
-        Assert.Equal(FoveationMode.Gaze, FoveationPolicy.Decide(Facts(), out var why));
-        Assert.Equal("eye-tracked: XR_META_foveation_eye_tracked enabled on Vulkan", why);
-    }
-
-    [Fact]
-    public void EyeTrackingOff_IsFixed()
+    [Theory]
+    [InlineData("Direct3D12")]
+    [InlineData("Vulkan")]
+    public void WithoutEyeGaze_IsFixed(string api)
     {
         Assert.Equal(
             FoveationMode.Fixed,
-            FoveationPolicy.Decide(Facts(eyeTracked: false), out var why)
+            FoveationPolicy.Decide(Facts(api: api, eyeGaze: false), out var why)
+        );
+        Assert.Equal("fixed: the runtime offers no XR_EXT_eye_gaze_interaction", why);
+    }
+
+    [Theory]
+    [InlineData("Direct3D12")]
+    [InlineData("Vulkan")]
+    public void EyeTrackingOff_IsFixed(string api)
+    {
+        Assert.Equal(
+            FoveationMode.Fixed,
+            FoveationPolicy.Decide(Facts(api: api, eyeTracked: false), out var why)
         );
         Assert.Equal("fixed: Render.FoveationEyeTracked is off", why);
     }
 
-    [Fact]
-    public void Direct3D12_IsFixed()
+    [Theory]
+    [InlineData("Direct3D12")]
+    [InlineData("Vulkan")]
+    public void WithoutTheImage_IsUnsupportedAndNotLockedOrOffered(string api)
     {
-        Assert.Equal(
-            FoveationMode.Fixed,
-            FoveationPolicy.Decide(Facts(api: "Direct3D12", fb: false), out var why)
-        );
-        Assert.Equal("fixed: eye tracking needs Vulkan (-force-vulkan)", why);
-    }
-
-    [Fact]
-    public void VulkanWithoutGazeExtension_IsFixed()
-    {
-        Assert.Equal(FoveationMode.Fixed, FoveationPolicy.Decide(Facts(gaze: false), out var why));
-        Assert.Equal("fixed: the runtime offers no XR_META_foveation_eye_tracked", why);
-    }
-
-    [Fact]
-    public void VulkanWithoutFbFoveation_StaysOff()
-    {
-        Assert.Equal(
-            FoveationMode.Unsupported,
-            FoveationPolicy.Decide(Facts(gaze: false, fb: false), out var why)
-        );
-        Assert.Contains("UUM-96799", why);
-        Assert.EndsWith("use Direct3D12 for fixed foveation", why);
+        var f = Facts(api: api, image: false);
+        Assert.Equal(FoveationMode.Unsupported, FoveationPolicy.Decide(f, out var why));
+        Assert.Contains("no per-tile shading rate", why);
+        Assert.False(FoveationPolicy.MsaaLocked(f, openXr: true));
+        Assert.False(FoveationPolicy.Offered(f, openXr: true));
     }
 
     [Theory]
-    [InlineData(2)]
-    [InlineData(4)]
-    public void Direct3D12WithMsaa_IsUnsupported(int msaa)
+    [InlineData("Direct3D12", 2)]
+    [InlineData("Direct3D12", 4)]
+    [InlineData("Vulkan", 2)]
+    [InlineData("Vulkan", 4)]
+    public void WithMsaa_IsUnsupported(string api, int msaa)
     {
         Assert.Equal(
             FoveationMode.Unsupported,
-            FoveationPolicy.Decide(Facts(api: "Direct3D12", fb: false, msaa: msaa), out var why)
+            FoveationPolicy.Decide(Facts(api: api, msaa: msaa), out var why)
         );
         Assert.Contains($"Render.MSAA {msaa}", why);
         Assert.EndsWith("this clears when the quality settings apply", why);
     }
-
-    [Fact]
-    public void VulkanWithMsaa_StaysGaze() =>
-        Assert.Equal(FoveationMode.Gaze, FoveationPolicy.Decide(Facts(msaa: 2), out _));
 
     [Fact]
     public void Direct3D12WithMsaa_LevelZeroIsOff() =>
@@ -157,59 +120,42 @@ public class FoveationPolicyTests
             FoveationPolicy.Decide(Facts(level: 0f, api: "Direct3D12", msaa: 2), out _)
         );
 
-    [Fact]
-    public void Direct3D12WithMsaa_FeatureOffNeedsRestart() =>
-        Assert.Equal(
-            FoveationMode.NeedsRestart,
-            FoveationPolicy.Decide(Facts(featureOn: false, api: "Direct3D12", msaa: 2), out _)
-        );
-
     [Theory]
     [InlineData("Direct3D12", 0, false)]
     [InlineData("Direct3D12", 1, false)]
     [InlineData("Direct3D12", 2, true)]
     [InlineData("Direct3D12", 4, true)]
-    [InlineData("Vulkan", 4, false)]
+    [InlineData("Vulkan", 1, false)]
+    [InlineData("Vulkan", 4, true)]
     [InlineData("Direct3D11", 4, false)]
-    public void MsaaBlocks_OnlyDirect3D12AboveOne(string api, int msaa, bool blocks) =>
+    public void MsaaBlocks_OnlyWhereFoveating(string api, int msaa, bool blocks) =>
         Assert.Equal(blocks, FoveationPolicy.MsaaBlocks(api, msaa));
 
     [Theory]
-    [InlineData("Direct3D12", 0.5f, 1, true, true, true)] // the 0.4.0 defaults on Windows
-    [InlineData("Vulkan", 0.5f, 1, true, true, true)] // the owner's decision: Vulkan too
-    [InlineData("Direct3D11", 0.5f, 1, true, false, false)] // cannot foveate: MSAA stays free, no setup row
-    [InlineData("Direct3D12", 0f, 1, true, false, true)] // foveation off: free, and the setup row is offered
-    [InlineData("Direct3D12", 0.5f, 0, true, false, false)] // GPU without variable rate shading
-    [InlineData("Direct3D12", 0.5f, 1, false, false, false)] // no OpenXR: flat
+    [InlineData("Direct3D12", 0.5f, true, true, true, true)] // the 0.4.0 defaults on Windows
+    [InlineData("Vulkan", 0.5f, true, true, true, true)] // the owner's decision: Vulkan too
+    [InlineData("Direct3D11", 0.5f, true, true, false, false)] // cannot foveate: MSAA stays free, no setup row
+    [InlineData("Direct3D12", 0f, true, true, false, true)] // foveation off: free, and the setup row is offered
+    [InlineData("Direct3D12", 0.5f, false, true, false, false)] // GPU without a per-tile rate
+    [InlineData("Vulkan", 0.5f, false, true, false, false)] // the same on Vulkan
+    [InlineData("Direct3D12", 0.5f, true, false, false, false)] // no OpenXR: flat
     public void MsaaLockedAndOffered_ByMachine(
         string api,
         float level,
-        int caps,
+        bool image,
         bool openXr,
         bool locked,
         bool offered
     )
     {
-        var f = Facts(level: level, featureOn: false, api: api, caps: caps, msaa: 2);
+        var f = Facts(level: level, api: api, image: image, msaa: 2);
         Assert.Equal(locked, FoveationPolicy.MsaaLocked(f, openXr));
         Assert.Equal(locked ? 1 : 2, FoveationPolicy.EffectiveMsaa(f, openXr, 2));
         Assert.Equal(offered, FoveationPolicy.Offered(f, openXr));
     }
 
     [Theory]
-    [InlineData(0f)]
-    [InlineData(0.5f)]
-    public void VulkanBeforeTheExtensionIsKnown_IsOfferedAndNotLocked(float level)
-    {
-        // A Vulkan session that started with foveation off never asked for XR_FB_foveation.
-        var f = Facts(level: level, featureOn: false, api: "Vulkan", fb: false, msaa: 2);
-        Assert.True(FoveationPolicy.Offered(f, openXr: true));
-        Assert.False(FoveationPolicy.MsaaLocked(f, openXr: true));
-    }
-
-    [Theory]
     [InlineData(FoveationMode.Off, 0f)]
-    [InlineData(FoveationMode.NeedsRestart, 0f)]
     [InlineData(FoveationMode.Unsupported, 0f)]
     [InlineData(FoveationMode.Fixed, 0.5f)]
     [InlineData(FoveationMode.Gaze, 0.5f)]
@@ -218,7 +164,6 @@ public class FoveationPolicyTests
 
     [Theory]
     [InlineData(FoveationMode.Off)]
-    [InlineData(FoveationMode.NeedsRestart)]
     [InlineData(FoveationMode.Unsupported)]
     [InlineData(FoveationMode.Fixed)]
     [InlineData(FoveationMode.Gaze)]

@@ -35,9 +35,9 @@ public enum VRAntialiasing
 /// the eyes, with a haze in their place (<see cref="SmokeNearFade"/>, <c>Render.NearSmokeFade</c>).
 /// Flames, spores and the Warpsketball's stripes, which the game shapes per eye or screen pixel, are drawn the same in
 /// both eyes (<see cref="SharedEyeEffects"/>, <c>Render.SharedEyeEffects</c>).
-/// Foveated rendering is on by default (<c>Render.Foveation</c> 0.5) where the graphics API and runtime allow it: see
-/// <see cref="FoveationDriver"/>. While foveation is on and can run here, MSAA is held at 1 at runtime
-/// (<see cref="EffectiveMsaa"/>): Unity refuses foveation on Direct3D12 with MSAA above 1, and the saved
+/// Foveated rendering is on by default (<c>Render.Foveation</c> 0.5) on Direct3D12 and Vulkan where the GPU can: see
+/// <see cref="FoveationDriver"/> and <see cref="FoveationImage"/>. While foveation is on and can run here, MSAA is held at 1 at runtime
+/// (<see cref="EffectiveMsaa"/>): 4x4 blocks need one sample, and the saved
 /// <c>Render.MSAA</c> is kept, so turning foveation off gives it back.
 /// </summary>
 public sealed class RenderFixesFeature : Feature
@@ -63,12 +63,7 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<bool> FoveationEyeTracked;
 
     /// <summary>Self-test seam (vr.663): the machine <see cref="Facts"/> reports instead of the live one; null for live.</summary>
-    internal static (
-        string Api,
-        int Caps,
-        bool FbFoveation,
-        bool OpenXR
-    )? ForcedMachine { get; set; }
+    internal static (string Api, bool Image, bool OpenXR)? ForcedMachine { get; set; }
 
     /// <summary>The graphics API name, read once: the lock is checked on every setting change.</summary>
     private static string liveApi;
@@ -82,17 +77,15 @@ public sealed class RenderFixesFeature : Feature
             Level = Foveation?.Value ?? 0f,
             EyeTracked = FoveationEyeTracked?.Value ?? false,
             Msaa = Msaa?.Value ?? 1,
-            FeatureOn = XRRuntimeInfo.FoveationFeature,
-            GazeExtension = XRRuntimeInfo.GazeExtension,
+            EyeGaze = XRRuntimeInfo.EyeGaze,
         };
         if (ForcedMachine is { } m)
         {
-            (f.Api, f.Caps, f.FbFoveation, openXr) = m;
+            (f.Api, f.Image, openXr) = m;
             return f;
         }
         f.Api = liveApi ??= SystemInfo.graphicsDeviceType.ToString();
-        f.Caps = (int)SystemInfo.foveatedRenderingCaps;
-        f.FbFoveation = XRRuntimeInfo.FbFoveation;
+        f.Image = FoveationImage.Available;
         var runtime =
             VRSession.Running != VRRuntime.Disabled ? VRSession.Running : VRSession.Requested;
         openXr = runtime == VRRuntime.OpenXR;
@@ -342,7 +335,7 @@ public sealed class RenderFixesFeature : Feature
             "Foveation",
             0.5f,
             new ConfigDescription(
-                "Draws the edges of your view in less detail to save GPU time. Turning it on needs a restart.",
+                "Draws the edges of your view in less detail to save GPU time. Needs Direct3D12 or Vulkan.",
                 new AcceptableValueRange<float>(0f, 1f)
             )
         );
@@ -380,6 +373,7 @@ public sealed class RenderFixesFeature : Feature
             );
         }
         SharedShadowMap.Install(Patch);
+        FoveationImage.Install(Patch);
         bool selfTest =
             System.Array.IndexOf(
                 System.Environment.GetCommandLineArgs(),

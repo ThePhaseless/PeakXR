@@ -1,12 +1,10 @@
 #if PEAKXR_OPENXR
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.XR.Management;
 using UnityEngine.XR.OpenXR;
 using UnityEngine.XR.OpenXR.Features;
@@ -17,10 +15,9 @@ namespace PeakXR.XR;
 
 /// <summary>
 /// Unity OpenXR provider, configured entirely in code (docs/research/stack.md sections 3-6):
-/// MultiPass (the game's shaders have no stereo variants); the Legacy foveation API unless Render.Foveation is
-/// above 0 at start, then SRPFoveation plus Unity's FoveatedRenderingFeature (URP needs no shader variant for VRS:
-/// the NonUniformRaster keyword is only set when caps include it); depth submission and runtime predicted time set
-/// explicitly so an OpenXR package update cannot change them; every controller interaction profile the package
+/// MultiPass (the game's shaders have no stereo variants); no foveation feature or extension, since foveated rendering
+/// is PeakXR's own shading rate image (<see cref="Render.FoveationImage"/>); depth submission and runtime
+/// predicted time set explicitly so an OpenXR package update cannot change them; every controller interaction profile the package
 /// ships plus PeakXR's Steam Frame profile, and the eye-gaze profile (<see cref="VRInput.GazeRotation"/>). No composition-layer features: wineopenxr mis-sizes any layer after
 /// the projection layer.
 /// </summary>
@@ -63,23 +60,11 @@ sealed class OpenXRBackend : ManagedXRBackend
         ),
     ];
 
-    /// <summary>FoveatedRenderingFeature's extension string (its editor attribute, Unity OpenXR 1.16.1
-    /// Runtime/Features/FoveatedRenderingFeature.cs), which a player must fill in itself. SteamVR offers the FB/META
-    /// ones (partner.steamgames.com/doc/steamhardware/steamframe/engines/custom); the loader only requests each
-    /// one, so a missing extension never fails the start (OpenXRLoader.cs:591-599).</summary>
-    const string FoveationExtensions =
-        "XR_UNITY_foveation XR_FB_foveation XR_FB_foveation_configuration XR_FB_swapchain_update_state "
-        + "XR_FB_foveation_vulkan XR_META_foveation_eye_tracked XR_META_vulkan_swapchain_create_info";
-
-    /// <summary>The foveation feature CreateLoader built, or null when Render.Foveation was 0 at start.</summary>
-    static OpenXRFeature foveationFeature;
-
     public override VRRuntime Runtime => VRRuntime.OpenXR;
 
     public override void Shutdown()
     {
         base.Shutdown();
-        foveationFeature = null;
         // OpenXR may have queued a delayed restart (restart or get-system loop) that later deinitializes whatever
         // XRGeneralSettings.Manager is then. Its coroutines die with their object (OpenXRRestarter.cs:87); the
         // package recreates it on the next OpenXR start.
@@ -97,10 +82,8 @@ sealed class OpenXRBackend : ManagedXRBackend
         settings.depthSubmissionMode = (OpenXRSettings.DepthSubmissionMode)
             Math.Max(0, Math.Min(2, options.DepthSubmission));
         settings.useOpenXRPredictedTime = options.UseRuntimePredictedTime;
-        // Opt-in only: the feature hooks xrGetInstanceProcAddr, which default users (and wineopenxr) never see.
-        settings.foveatedRenderingApi = options.Foveation
-            ? OpenXRSettings.BackendFovationApi.SRPFoveation
-            : OpenXRSettings.BackendFovationApi.Legacy;
+        // Set explicitly so a package update cannot turn Unity's own foveation on beside PeakXR's.
+        settings.foveatedRenderingApi = OpenXRSettings.BackendFovationApi.Legacy;
         settings.latencyOptimization = OpenXRSettings.LatencyOptimization.PrioritizeRendering;
 
         // #213: -peakxr-controller-profile suggests one profile only, so SteamVR remaps other controllers to it.
@@ -129,18 +112,6 @@ sealed class OpenXRBackend : ManagedXRBackend
             );
         }
         int profiles = priority;
-        foveationFeature = null;
-        if (options.Foveation)
-        {
-            foveationFeature = MakeFeature(
-                typeof(FoveatedRenderingFeature),
-                "Foveated Rendering",
-                FoveatedRenderingFeature.featureId,
-                FoveationExtensions,
-                priority
-            );
-            features.Add(foveationFeature);
-        }
         features.Add(
             MakeFeature(
                 typeof(PeakXRSessionFeature),
@@ -160,7 +131,7 @@ sealed class OpenXRBackend : ManagedXRBackend
         Plugin.Log.LogInfo(
             $"[xr.bootstrap] OpenXR settings: renderMode={settings.renderMode}, depthSubmission={settings.depthSubmissionMode}, "
                 + $"predictedTime={settings.useOpenXRPredictedTime}, foveation={settings.foveatedRenderingApi}, "
-                + $"profiles={profiles}, compositionLayers=none, foveationFeature={(options.Foveation ? "on" : "off")}"
+                + $"profiles={profiles}, compositionLayers=none"
         );
         if (forced != null)
             Plugin.Log.LogInfo(
@@ -199,15 +170,12 @@ sealed class OpenXRBackend : ManagedXRBackend
 
     public override void OnRunning()
     {
-        // enabled turns false when the feature's OnInstanceCreate failed (OpenXRFeature.cs:55).
-        XRRuntimeInfo.FoveationFeature = foveationFeature != null && foveationFeature.enabled;
         // Missing extensions only disable their profile; list what the runtime offers and what it gave us, so a
-        // Steam Frame log shows whether SteamVR (or wineopenxr) offers the Frame profile and foveation.
+        // Steam Frame log shows whether SteamVR (or wineopenxr) offers the Frame profile and eye gaze.
         try
         {
-            XRRuntimeInfo.FbFoveation = OpenXRRuntime.IsExtensionEnabled("XR_FB_foveation");
-            XRRuntimeInfo.GazeExtension = OpenXRRuntime.IsExtensionEnabled(
-                "XR_META_foveation_eye_tracked"
+            XRRuntimeInfo.EyeGaze = OpenXRRuntime.IsExtensionEnabled(
+                EyeGazeInteraction.extensionString
             );
             Plugin.Log.LogInfo(
                 $"[xr.bootstrap] OpenXR extensions available: {string.Join(" ", OpenXRRuntime.GetAvailableExtensions())}"
@@ -225,51 +193,13 @@ sealed class OpenXRBackend : ManagedXRBackend
             );
             Plugin.Log.LogInfo(
                 $"[xr.bootstrap] Eye gaze: {EyeGazeInteraction.extensionString} "
-                    + (
-                        OpenXRRuntime.IsExtensionEnabled(EyeGazeInteraction.extensionString)
-                            ? "enabled"
-                            : "not offered"
-                    )
+                    + (XRRuntimeInfo.EyeGaze ? "enabled" : "not offered")
             );
-            if (XRRuntimeInfo.FoveationFeature)
-                LogFoveation();
         }
         catch (Exception e)
         {
             Plugin.Log.LogWarning($"[xr.bootstrap] Could not list OpenXR extensions: {e.Message}");
         }
-    }
-
-    /// <summary>Legacy mode (FoveatedRenderingFeature.OnInstanceCreate sets it when
-    /// <c>GraphicsSettings.defaultRenderPipeline</c> is null) means SRP foveation will not run, so the log shows it with
-    /// both pipelines and the foveation extensions.</summary>
-    static void LogFoveation()
-    {
-        string legacy;
-        try
-        {
-            var get = typeof(FoveatedRenderingFeature).GetMethod(
-                "Internal_Unity_GetUseFoveatedRenderingLegacyMode",
-                BindingFlags.NonPublic | BindingFlags.Static
-            );
-            legacy = get == null ? "unknown" : get.Invoke(null, null).ToString();
-        }
-        catch (Exception e)
-        {
-            legacy = $"unknown ({e.GetBaseException().Message})";
-        }
-        var defaultPipeline = GraphicsSettings.defaultRenderPipeline;
-        var currentPipeline = GraphicsSettings.currentRenderPipeline;
-        Plugin.Log.LogInfo(
-            $"[xr.bootstrap] OpenXR foveation: legacy mode {legacy}, "
-                + $"default pipeline {(defaultPipeline == null ? "null" : defaultPipeline.name)}, "
-                + $"current pipeline {(currentPipeline == null ? "null" : currentPipeline.name)}, "
-                + $"XR_FB_foveation {OpenXRRuntime.IsExtensionEnabled("XR_FB_foveation")}, "
-                + $"XR_FB_foveation_vulkan {OpenXRRuntime.IsExtensionEnabled("XR_FB_foveation_vulkan")}, "
-                + $"XR_FB_swapchain_update_state {OpenXRRuntime.IsExtensionEnabled("XR_FB_swapchain_update_state")}, "
-                + $"XR_META_foveation_eye_tracked {OpenXRRuntime.IsExtensionEnabled("XR_META_foveation_eye_tracked")}, "
-                + $"XR_META_vulkan_swapchain_create_info {OpenXRRuntime.IsExtensionEnabled("XR_META_vulkan_swapchain_create_info")}"
-        );
     }
 
     /// <summary>Unity's OpenXR provider (UnityOpenXR.dll 1.16.1) registers no frame present count stat, only dropped

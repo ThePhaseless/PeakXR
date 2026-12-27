@@ -448,8 +448,7 @@ internal static class VRTab
     }
 
     /// <summary>The first-run page: the setup keys of the step on show through the usual rows. Foveated rendering
-    /// only where it is offered (it shows on Vulkan before XR_FB_foveation is known), the graphics rows only with
-    /// render.fixes.</summary>
+    /// only where it is offered (the GPU has a per-tile shading rate), the graphics rows only with render.fixes.</summary>
     private static void AppendSetup(List<Setting> list)
     {
         bool render = FeatureManager.IsActive<RenderFixesFeature>();

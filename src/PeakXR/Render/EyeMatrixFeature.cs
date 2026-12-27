@@ -15,7 +15,9 @@ namespace PeakXR.Render;
 /// (GD/ScreenFog, GD/SphereFog), SC Post Effects Fog, Cloud Shadows, Caustics and Sketch, FogOrb, DarkFade, FireHaze,
 /// LavaPost, RainPost, NickPost/Injury and Decal, and the forward one by SC Post Effects DepthNormals, which the outline
 /// pass reconstructs normals with (SerializedPass name tables read from the game data, 2026-10-29 scan). One pass per
-/// eye, after the camera setup and the prepasses, fixes all. Right before each eye's cull it also records what that eye
+/// eye, after the camera setup and the prepasses, fixes all. The same pass puts this frame's shading rates into the eye's
+/// image (<see cref="FoveationImage"/>): it runs right before the opaques and outside any render pass, where a texture
+/// copy is allowed. Right before each eye's cull it also records what that eye
 /// renders with (<see cref="Eyes"/>, for self-tests vr.480 to vr.483) and moves the head-locked overlays ahead of it
 /// (<see cref="StatusOverlays.PoseForEye"/>).
 /// </summary>
@@ -93,6 +95,7 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
         {
             public Matrix4x4 Projection;
             public Matrix4x4 InvProjection;
+            public FoveationImage.Eye Rates;
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -102,9 +105,8 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
                 return;
             // Only the depth-normal prepass creates this texture (URP UniversalRenderer.cs:2176), and it ran before this pass.
             ref var eye = ref Eyes[camera.xr.multipassId & 1];
-            eye.NormalsPrepass = frameData
-                .Get<UniversalResourceData>()
-                .cameraNormalsTexture.IsValid();
+            var resources = frameData.Get<UniversalResourceData>();
+            eye.NormalsPrepass = resources.cameraNormalsTexture.IsValid();
             using var builder = renderGraph.AddUnsafePass<PassData>(
                 "PeakXR eye inverse projection",
                 out var data
@@ -112,6 +114,7 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
             // Unity's convention for these: the eye's (non-GPU) projection and its inverse.
             data.Projection = camera.GetProjectionMatrix(0);
             data.InvProjection = data.Projection.inverse;
+            data.Rates = FoveationImage.Prepare(camera, resources.isActiveTargetBackBuffer);
             builder.AllowPassCulling(false);
             builder.AllowGlobalStateModification(true);
             builder.SetRenderFunc(
@@ -119,6 +122,7 @@ internal sealed class EyeMatrixFeature : ScriptableRendererFeature
                 {
                     context.cmd.SetGlobalMatrix(ProjectionId, d.Projection);
                     context.cmd.SetGlobalMatrix(InvProjectionId, d.InvProjection);
+                    d.Rates?.Upload(CommandBufferHelpers.GetNativeCommandBuffer(context.cmd));
                 }
             );
         }

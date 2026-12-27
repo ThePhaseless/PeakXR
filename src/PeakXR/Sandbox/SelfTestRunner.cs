@@ -385,6 +385,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
             yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
+            if (!hold)
+                yield return EyeStep("vr.531-foveation-picture", 60f, FoveationPictureStep());
             yield return VRStep("vr.663-msaa-lock", 40f, MsaaLockStep());
             // A timed-out or thrown step skips its own end: the live machine and the saved MSAA come back here.
             MsaaLockRestore();
