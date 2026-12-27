@@ -473,10 +473,26 @@ public class TwoHandPoseTests
         Assert.Equal(-1, way);
     }
 
+    [Theory]
+    // The wrist is inside too, so only the way back along the hand is left, and it is longer than a fist sunk to the wrist.
+    [InlineData("straight in", 0f)]
+    [InlineData("slanted right", 0.03f)]
+    [InlineData("slanted left", -0.03f)]
+    public void FistOut_WristInsideToo_GoesBackAlongTheHand(string hand, float side)
+    {
+        var bone = new Vector3(0f, -0.054f, 0f);
+        var fist = bone + 0.07f * Vector3.Normalize(new Vector3(side, -0.07f, 0f));
+        Vector3[] ways = [Vector3.Zero, Vector3.Zero, bone - fist];
+        var shift = TwoHandPose.FistOut(fist, ways, Face, out int way);
+        Assert.True(way == 2, $"{hand}: way {way}");
+        AssertAlong(bone - fist, shift);
+        AssertSeated(Face, fist, shift);
+    }
+
     [Fact]
     public void FistOut_NoWayClears_StaysAsItClosed()
     {
-        // Deep in a large item: 0.15 m along every way is still inside.
+        // Deep in a large item: OutMaxRun along every way is still inside.
         var fist = new Vector3(0.5f, 0f, 0f);
         var bone = new Vector3(0.57f, 0f, 0f);
         Vector3[] ways = [Vector3.Zero, Vector3.Zero, bone - fist];
