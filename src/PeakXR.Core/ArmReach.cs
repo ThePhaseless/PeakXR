@@ -166,8 +166,8 @@ public static class ArmReach
     /// How much of <see cref="HeldShift"/> applies: while both hands hold the item (<paramref name="joined"/>) it
     /// fades out as the two-hand pose (<paramref name="twoWeight"/>) fades in, and after the second hand lets go it
     /// comes back with the hold's <paramref name="handoff"/> ease, so neither edge snaps the item up to 0.3 m. None
-    /// while two hands hold it without that pose (<paramref name="twoHandHold"/>, an aimed launcher). It fades out the
-    /// same way as the item hand's grip on the world (a handle, rope or vine) eases in (<paramref name="anchored"/>):
+    /// while two hands hold it without that pose (<paramref name="twoHandHold"/>, a join the hold refused). It fades
+    /// out the same way as the item hand's grip on the world (a handle, rope or vine) eases in (<paramref name="anchored"/>):
     /// that hand is drawn on its ragdoll hand, so the item must sit there too (#23).
     /// </summary>
     public static float HeldShiftWeight(

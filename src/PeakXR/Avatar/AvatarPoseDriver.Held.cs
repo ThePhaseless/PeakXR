@@ -2903,18 +2903,22 @@ public partial class AvatarPoseDriver
         if (item != null && same && left != handoffLeft && fresh)
         {
             var inv = Quaternion.Inverse(left ? pose.LeftHandRotation : pose.RightHandRotation);
-            // From both hands' pose when they held it, else where the item is.
-            bool fromTwo = twoHandOn && haveItemTarget;
+            // From both hands' pose when they held it, in the old hand's frame: its world pose stays behind while a
+            // ragdolled body is carried off. Else where the item is.
+            bool fromTwo =
+                twoHandOn && haveItemTarget && (handoffLeft ? pose.HasLeftHand : pose.HasRightHand);
+            var oldRot = handoffLeft ? pose.LeftHandRotation : pose.RightHandRotation;
+            var oldPos = handoffLeft ? pose.LeftHandPosition : pose.RightHandPosition;
             twoHandOn = false;
             twoWeight = 0f;
             twoReleased = false;
             handoffPos =
                 inv
                 * (
-                    (fromTwo ? itemTargetPos : item.transform.position)
+                    (fromTwo ? oldPos + oldRot * aimInCtrlPos : item.transform.position)
                     - (left ? pose.LeftHandPosition : pose.RightHandPosition)
                 );
-            handoffRot = inv * (fromTwo ? itemTargetRot : item.transform.rotation);
+            handoffRot = inv * (fromTwo ? oldRot * aimInCtrlRot : item.transform.rotation);
             handoffAt = Time.time;
             equipPick = !Welds(item.rig) && !EquipSettled;
             // Our weld on this item, not a joint left by an item destroyed in the hand (no UnAttachItem then): that
@@ -3020,27 +3024,10 @@ public partial class AvatarPoseDriver
         rot = ctrlRot * xRot;
         pos = ctrlPos + ctrlRot * xPos;
 
-        if (pose.TwoHandHold && hold.Aimed && (left ? pose.HasRightHand : pose.HasLeftHand))
-        {
-            // A launcher lies along the two-hand axis, turned about the holding grip: the vanilla grips sit side by
-            // side at its stock, so aligning them with the support hand swung a crossbow held at its fore-end 60-90
-            // degrees off to the side, while it fires along its own barrel (HandAim.TryBarrel; tester: "the crossbow
-            // is somewhere in a random place").
-            var support = left ? pose.RightHandPosition : pose.LeftHandPosition;
-            var aimed = GripMath
-                .TwoHandAim(
-                    rot.N(),
-                    (rot * Vector3.forward).N(),
-                    ctrlPos.N(),
-                    support.N(),
-                    Interact.HandAim.TwoHandMinSeparation
-                )
-                .U();
-            pos = ctrlPos + aimed * Quaternion.Inverse(rot) * (pos - ctrlPos);
-            rot = aimed;
-        }
-        else
-            TwoHand(item, pose, left, rig, ctrlPos, ctrlRot, ref pos, ref rot);
+        TwoHand(item, pose, left, rig, ctrlPos, ctrlRot, ref pos, ref rot);
+        var toCtrl = Quaternion.Inverse(ctrlRot);
+        aimInCtrlPos = toCtrl * (pos - ctrlPos);
+        aimInCtrlRot = toCtrl * rot;
         // The item rides the hand's shift while it eases out, so vanilla's spring and the weld pull the same way.
         if (!pose.TwoHandHold)
             pos += HeldEaseShift(left);
@@ -3404,18 +3391,28 @@ public partial class AvatarPoseDriver
     /// fist rests on the item's surface; the grip the item is held and solved by stays.</summary>
     private Vector3 twoOut;
 
-    /// <summary>The last item pose <see cref="TryGetItemWorldPose"/> gave: where a release eases from.</summary>
+    /// <summary>The last item pose <see cref="TryGetItemWorldPose"/> gave, in the world.</summary>
     private bool haveItemTarget;
     private Vector3 itemTargetPos;
     private Quaternion itemTargetRot = Quaternion.identity;
 
+    /// <summary>The held launcher's two-hand aim (Core <see cref="AimMath.LauncherAim"/>). Only this driver steps it:
+    /// the shot reads the pose it gave (<see cref="LauncherInController"/>).</summary>
+    private readonly AimMath.LauncherAim launcherAim = new();
+
+    /// <summary>The last hold target in its controller's frame, before the hand's shift and the ground move it: where a
+    /// release or a hand change eases from.</summary>
+    private Vector3 aimInCtrlPos;
+    private Quaternion aimInCtrlRot = Quaternion.identity;
+
     /// <summary>
-    /// Both hands on the item (not a launcher, which lies along the two-hand axis instead): the item sits between
-    /// them (Core <see cref="TwoHandPose"/>), its grips' middle on the hands' middle, its grip axis along theirs and its
-    /// roll from both hands, eased in from the one-hand pose. The second hand's grip is the item's <c>Hand_L</c> (as
+    /// Both hands on the item: the item sits between them (Core <see cref="TwoHandPose"/>), its grips'
+    /// middle on the hands' middle, its grip axis along theirs and its roll from both hands, eased in from the one-hand pose. The second hand's grip is the item's <c>Hand_L</c> (as
     /// this hold has it) when it closed near there, else where it closed on the body. The second hand letting go eases
     /// the item back onto the main hand's grip, and the main hand off its two-hand grip with it (<see
-    /// cref="TwoHandGrip"/>). Local physics only, as the one-hand pose.
+    /// cref="TwoHandGrip"/>). Local physics only, as the one-hand pose. A launcher turns about the main hand instead
+    /// (<see cref="TurnLauncher"/>): its vanilla grips sit side by side at the stock, and aligned with the hands they
+    /// swung a crossbow 60-90 degrees off; its second hand stays where it closed.
     /// </summary>
     private void TwoHand(
         Item item,
@@ -3428,7 +3425,7 @@ public partial class AvatarPoseDriver
         ref Quaternion rot
     )
     {
-        if (!pose.TwoHandHold || hold.Aimed || (left ? !pose.HasRightHand : !pose.HasLeftHand))
+        if (!pose.TwoHandHold || (left ? !pose.HasRightHand : !pose.HasLeftHand))
         {
             twoWeight = 0f;
             if (!twoHandOn)
@@ -3436,25 +3433,43 @@ public partial class AvatarPoseDriver
             twoHandOn = false;
             if (!haveItemTarget)
                 return;
-            // The second hand let go: from where both hands had it onto the main hand's grip, no jump.
-            var inv = Quaternion.Inverse(ctrlRot);
-            handoffPos = inv * (itemTargetPos - ctrlPos);
-            handoffRot = inv * itemTargetRot;
+            // The second hand let go: from where both hands had it onto the main hand's grip, no jump. Read in the
+            // controller's frame: nothing poses the item while the arms are released, and a rescue hook's pull carries
+            // the body metres from its last world pose.
+            handoffPos = aimInCtrlPos;
+            handoffRot = aimInCtrlRot;
             handoffAt = Time.time;
             twoReleased = true;
-            pos = itemTargetPos;
-            rot = itemTargetRot;
+            pos = ctrlPos + ctrlRot * handoffPos;
+            rot = ctrlRot * handoffRot;
             return;
         }
         var other = left ? rightRig : leftRig;
+        var otherPos = left ? pose.RightHandPosition : pose.LeftHandPosition;
         var otherRot = left ? pose.RightHandRotation : pose.LeftHandRotation;
         rig.BoneFromController(ctrlPos, ctrlRot, out var b1, out _);
-        other.BoneFromController(
-            left ? pose.RightHandPosition : pose.LeftHandPosition,
-            otherRot,
-            out var b2,
-            out var b2Rot
-        );
+        other.BoneFromController(otherPos, otherRot, out var b2, out var b2Rot);
+        var joinPos = pos;
+        var joinRot = rot;
+        if (!twoHandOn && hold.Aimed)
+        {
+            // The second hand is seated on the pose the hold settles in, a hand change or a release still easing
+            // included: start the turn from the one-hand hold now, then read its end. The live turn below starts anew.
+            if (!ItemInController(rig, out var endPos, out var endRot))
+                return;
+            endPos = joinPos = ctrlPos + ctrlRot * endPos;
+            endRot = joinRot = ctrlRot * endRot;
+            launcherAim.Reset();
+            TurnLauncher(ctrlPos, otherPos, Time.time, ref endPos, ref endRot);
+            TurnLauncher(
+                ctrlPos,
+                otherPos,
+                Time.time + HoldHands.EaseSeconds,
+                ref joinPos,
+                ref joinRot
+            );
+            launcherAim.Reset();
+        }
         if (
             !twoHandOn
             && !JoinTwoHand(
@@ -3466,11 +3481,17 @@ public partial class AvatarPoseDriver
                 b2Rot,
                 ctrlRot,
                 otherRot,
-                pos,
-                rot
+                joinPos,
+                joinRot
             )
         )
             return;
+        twoWeight = TwoHandPose.Weight(Time.time - twoHandAt);
+        if (hold.Aimed)
+        {
+            TurnLauncher(ctrlPos, otherPos, Time.time, ref pos, ref rot);
+            return;
+        }
         if (hold.IsBook)
             FollowBookGrips(item, left);
         var axis = twoAxis.N();
@@ -3492,15 +3513,37 @@ public partial class AvatarPoseDriver
         );
         twoAxis = axis.U();
         twoUp = up.U();
-        twoWeight = TwoHandPose.Weight(Time.time - twoHandAt);
         TwoHandPose.Blend(pos.N(), rot.N(), tp, tr, twoWeight, out var bp, out var br);
         pos = bp.U();
         rot = br.U();
     }
 
+    /// <summary>Turns a launcher's one-hand pose about the main hand to its two-hand aim at <paramref name="now"/>:
+    /// along the hands while the support hand is ahead, else where the main hand points, eased between them.</summary>
+    private void TurnLauncher(
+        Vector3 ctrlPos,
+        Vector3 support,
+        float now,
+        ref Vector3 pos,
+        ref Quaternion rot
+    )
+    {
+        var turned = launcherAim
+            .Turn(
+                rot.N(),
+                ctrlPos.N(),
+                support.N(),
+                Interact.HandAim.TwoHandMinSeparation,
+                now
+            )
+            .U();
+        pos = ctrlPos + turned * Quaternion.Inverse(rot) * (pos - ctrlPos);
+        rot = turned;
+    }
+
     /// <summary>The second hand has just closed on the item held in one hand at <paramref name="pos"/>/
-    /// <paramref name="rot"/>: where it holds it, the up each hand carries (an item's front stays where the one-hand
-    /// hold showed it, toward the eyes) and the hand's turn on the item. False when it closed on the main grip itself,
+    /// <paramref name="rot"/> (a launcher: as the two hands will hold it): where it holds it, the up
+    /// each hand carries (an item's front stays where the one-hand hold showed it, toward the eyes) and the hand's turn on the item. False when it closed on the main grip itself,
     /// which gives no axis: the hold stays in one hand. <paramref name="grip1"/> (<c>Hand_R</c>) is only the pivot
     /// the second grip shrinks about, as the drawn item does.</summary>
     private bool JoinTwoHand(
@@ -3523,7 +3566,9 @@ public partial class AvatarPoseDriver
         // size and drawn about the main grip, the shrink being linear; a hand beyond reach of it stays where it closed.
         float f = HeldItemScale.Factor(item);
         var query = grip1 + (handLocal - grip1) / f;
-        bool hasGrip = hold.SecondSpotHold(left, query, out var spot);
+        // A launcher only turns about the main hand, it does not move to meet the second one: snapped, that hand would be
+        // drawn up to the reach off its controller for the whole hold.
+        bool hasGrip = hold.SecondSpotHold(left, query, out var spot) && !hold.Aimed;
         var drawnSpot = grip1 + (spot - grip1) * f;
         twoGrip2 = TwoHandPose
             .SecondGrip(handLocal.N(), hasGrip, drawnSpot.N(), TwoHandPose.SecondGripReach)
@@ -3606,7 +3651,7 @@ public partial class AvatarPoseDriver
                 out _,
                 out var r0
             );
-            twoHand2Rot = Quaternion.Inverse(r0.U()) * b2Rot;
+            twoHand2Rot = Quaternion.Inverse(hold.Aimed ? rot : r0.U()) * b2Rot;
         }
     }
 
@@ -3650,7 +3695,7 @@ public partial class AvatarPoseDriver
 
     /// <summary>While both hands hold the item: where the hold seats the second hand's bone and its turn on the hold
     /// target (HeldTarget), so self-tests vr.14e and vr.14f can set the drawn hand against its seat (#452). False when
-    /// not joined: a launcher, or a join the hold refused.</summary>
+    /// not joined, or when the hold refused the join.</summary>
     internal bool SecondHandSeat(out Vector3 bone, out Quaternion rot)
     {
         SecondSeat(itemTargetPos, itemTargetRot, out bone, out rot);
@@ -3679,10 +3724,11 @@ public partial class AvatarPoseDriver
     internal void TwoHandGrip(bool left, ref Vector3 bone, ref Quaternion boneRot)
     {
         bool main = left == Pose.ItemInLeftHand;
-        // The cheap gate first: TryGetItemWorldPose runs TrackHandoff and TwoHand, which may release the hold.
+        // The cheap gate first: TryGetItemWorldPose runs TrackHandoff and TwoHand, which may release the hold. A
+        // launcher's main hand is on it from the join on (below).
         if (
             !twoHandOn
-            || twoWeight <= 0f
+            || (twoWeight <= 0f && !(main && hold.Aimed))
             || !TryGetItemWorldPose(out var itemPos, out var itemRot)
             || !twoHandOn
         )
@@ -3707,6 +3753,7 @@ public partial class AvatarPoseDriver
         }
         Vector3 p;
         Quaternion r;
+        float weight = twoWeight;
         if (main)
         {
             var rig = left ? leftRig : rightRig;
@@ -3718,6 +3765,16 @@ public partial class AvatarPoseDriver
             // whose front turn can move as the covers settle.
             if (hold.IsBook)
                 p = itemPos + itemRot * twoGrip1;
+            // A launcher's turn is eased already: eased twice, the welded barrel would lag its shot. Only a hand change
+            // still running holds the hand back from an item on its way to it; a release still easing (twoReleased)
+            // left the hand on the item.
+            if (hold.Aimed)
+                weight = twoReleased
+                    ? 1f
+                    : Mathf.Max(
+                        weight,
+                        HoldHands.Ease(Time.time - handoffAt, HoldHands.EaseSeconds)
+                    );
         }
         else
         {
@@ -3725,8 +3782,8 @@ public partial class AvatarPoseDriver
         }
         var from = bone;
         var fromRot = boneRot;
-        bone = Vector3.Lerp(bone, p, twoWeight);
-        boneRot = Quaternion.Slerp(boneRot, r, twoWeight);
+        bone = Vector3.Lerp(bone, p, weight);
+        boneRot = Quaternion.Slerp(boneRot, r, weight);
         if (main)
         {
             TwoHandPose.GripOff(
@@ -3749,6 +3806,20 @@ public partial class AvatarPoseDriver
         pos = itemTargetPos;
         rot = itemTargetRot;
         return haveItemTarget;
+    }
+
+    /// <summary>Where the hold puts the held launcher in the <paramref name="left"/> controller's frame, its two-hand turn
+    /// and every ease of it included, so the shot (HandAim) leaves along the barrel the hold draws. Its one-hand pose
+    /// until the hold has posed this item in this hand.</summary>
+    internal bool LauncherInController(bool left, out Vector3 pos, out Quaternion rot)
+    {
+        pos = aimInCtrlPos;
+        rot = aimInCtrlRot;
+        return (
+                haveItemTarget
+                && handoffLeft == left
+                && ReferenceEquals(handoffItem, Owner.data.currentItem)
+            ) || HeldItemInController(left, out pos, out rot);
     }
 
     /// <summary>The held item's one-hand pose in the <paramref name="left"/> controller's frame, so gestures test the

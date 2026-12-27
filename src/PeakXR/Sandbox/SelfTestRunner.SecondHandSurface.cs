@@ -329,9 +329,7 @@ internal sealed partial class SelfTestRunner
             var drawnFist = DrawnFist(c, driver, free);
             float fist = Gap(drawnFist, asJoined: true);
             // Where the hold seats the hand, beside where the arm drew it: an arm short of its seat is the pose's (#457).
-            string seat = info.Aimed
-                ? "no seat (a launcher: the join does not place its support hand)"
-                : "no seat (the hold did not join)";
+            string seat = "no seat (the hold did not join)";
             if (SeatFist(out var seatFist) && driver.SecondHandSeat(out var seatBone, out _))
             {
                 // The arm is solved from its own ragdoll shoulder, not the ghost's (FromShoulder): a seat inside its shut

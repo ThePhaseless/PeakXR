@@ -38,7 +38,7 @@ internal sealed class AimConfig
                 "TwoHandMinSeparation",
                 0.15f,
                 new ConfigDescription(
-                    "With your free hand also on a tool, it aims along the line between your hands once they are this far apart.",
+                    "Two hands this far apart aim a tool along the line between them; on a launcher the free hand must be ahead.",
                     new AcceptableValueRange<float>(0.05f, 0.5f)
                 )
             ),
