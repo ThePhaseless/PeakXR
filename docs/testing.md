@@ -1250,7 +1250,7 @@ Run one section with `-peakxr-selftest-only set.Comfort`, or every section with 
 
 ### Building XRMimic
 
-PeakXR needs fixes that are not in XRMimic's release 0.1.0. Build the package from a checkout of XRMimic's branch `fix/vulkan-proton`, which is not published yet, at commit 53f994d or later. An older commit does not do: 53f994d is the one that makes the package build on x86_64 Linux.
+PeakXR needs fixes that are not in XRMimic's release 0.1.0. They wait for review as pull requests to `rdeioris/XRMimic`; until they are merged, build the package from a clone of the fork https://github.com/ThePhaseless/XRMimic at commit 53f994d or later. An older commit does not do: 53f994d is the one that makes the package build on x86_64 Linux.
 
 Run these commands in that checkout:
 
