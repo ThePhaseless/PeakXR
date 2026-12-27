@@ -362,10 +362,12 @@ internal sealed partial class SelfTestRunner
                 else if (shippedShimmers && ratio <= 3f)
                     calmer = F($"{v.Name} ({ratio:0.0}x)");
             }
+            // A flame flickers by itself: over 8 runs 1.1-4.4x as shipped and 2.1-4.7x with the shared culling off, so one
+            // read of each names no cause. The dropouts and the eyes' agreement above still judge the flames.
             if (shippedShimmers && calmer != null && flames)
-                fails.Add(
+                notes.Add(
                     F(
-                        $"{name} {region}: shimmers {shippedRatio:0.0}x the rest of the picture as shipped and stays under 3x with {calmer} ({Uncalibrated}){keyedNote}"
+                        $"{name} {region}: shimmers {shippedRatio:0.0}x the rest of the picture as shipped and stays under 3x with {calmer}: a flame's own flicker spreads as far in either{keyedNote}"
                     )
                 );
             else if (shippedShimmers && calmer != null)
