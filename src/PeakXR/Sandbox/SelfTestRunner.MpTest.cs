@@ -6678,9 +6678,10 @@ internal sealed partial class SelfTestRunner
             missed = null;
             float from = Now;
             // The game rolls a random idle for the dummy at spawn (CharacterCustomization.cs:565) and it keeps it: one with
-            // a bent knee over the drop point held the item off on every go. A VR friend's idle first, another on each go.
+            // a bent knee over the drop point held the item off on every go. The straightest of the 8 first (knee 0.12 m
+            // ahead of the foot, against 0.23 m), the next best on each later go.
             if (DummyFriend.Active)
-                SetIdle(Host(), AvatarPatches.FixedIdle.Index + 1 - go);
+                SetIdle(Host(), MpFootIdles[go - 1]);
             yield return MpDropOnFoot(why => missed = why);
             if (missed == null)
             {
@@ -6966,6 +6967,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>How many whole goes (fetch, stand, reach and drop) A makes before the step skips: their knee still catches
     /// the item at times, and a dropped one can roll off beside the foot. The dummy takes another idle for each.</summary>
     const int MpFootGoes = 3;
+
+    /// <summary>The dummy's idle on each of the <see cref="MpFootGoes"/> goes.</summary>
+    static readonly int[] MpFootIdles = { 2, 6, 1 };
 
     /// <summary>The time (s) the goes may take: another starts only when one as long as the longest so far still fits, so a
     /// miss ends as a skip and not as a timeout. The other 25 s of the step's 120 s are for <see cref="MpSettled"/>, which
