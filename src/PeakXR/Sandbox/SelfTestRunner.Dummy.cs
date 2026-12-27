@@ -304,6 +304,8 @@ internal sealed partial class SelfTestRunner
             yield return Run(id, timeout, NoDummy(why));
             yield break;
         }
+        // What the steps before left on A made vr.586 skip, at a status sum of 1.25.
+        SandboxActions.ClearAll(Character.localCharacter);
         yield return MpStep(id, timeout, true, Judged(MpSteps.MpId(id), body()));
     }
 

@@ -2074,6 +2074,17 @@ internal sealed partial class SelfTestRunner
             yield break;
         var host = Host();
         var item = HeldItem();
+        // The clause needs the hand to go on pointing at them: from the eye through a hand beside the item its ray passed
+        // their body, and a suitcase behind them won the pick.
+        void Aim() =>
+            HoldTurn(
+                left,
+                HandLook(
+                    VRRig.Instance.Origin.InverseTransformPoint(HostPart(host, BodypartType.Torso))
+                        - Script(left).Position,
+                    Vector3.up
+                )
+            );
         yield return MoveTrack(left, LowAhead(left), 0.3f);
         var watch = new FeedWatch(host, item, left, chest: true);
         float end = Now + 8f;
@@ -2085,6 +2096,7 @@ internal sealed partial class SelfTestRunner
             0.36f,
             () =>
             {
+                Aim();
                 watch.Sample();
                 if (watch.Cast)
                     castAt = Mathf.Min(castAt, Now);
@@ -2109,6 +2121,7 @@ internal sealed partial class SelfTestRunner
             0.65f,
             () =>
             {
+                Aim();
                 watch.Sample();
                 if (SocialHands.FeedGap(item, watch.Spot) > HandOver.ExitRadius)
                     leftAt = Mathf.Min(leftAt, Now);
@@ -2125,7 +2138,7 @@ internal sealed partial class SelfTestRunner
             goesOn: true
         );
         string note = F(
-            $"drawn back: {watch.Note()}, the use ended {endedAt - leftAt:0.00} s after the bandage left them, now {(item != null ? SocialHands.FeedGap(item, watch.Spot) : -1f):0.00} m off, ring {watch.RingNow} fill {watch.Fill:0.00}, injury {Injury(host):0.00}, off their aim {off} time(s); {mpFrontNote}. "
+            $"drawn back: {watch.Note()}, the use ended {endedAt - leftAt:0.00} s after the bandage left them, now {(item != null ? SocialHands.FeedGap(item, watch.Spot) : -1f):0.00} m off, ring {watch.RingNow} fill {watch.Fill:0.00}, injury {Injury(host):0.00}, off their aim {off} time(s), {FeedPick(left)}; {mpFrontNote}. "
         );
         healNote += note;
         if (off > 0 || float.IsPositiveInfinity(leftAt))
@@ -2209,6 +2222,9 @@ internal sealed partial class SelfTestRunner
         var host = Host();
         var item = HeldItem();
         bool free = !left;
+        // The fog's Cold (FogSphere, 0.0105/s) and Hunger from the steps before, on top of the Injury, passed A out in A's own
+        // cast: each clause starts at the Injury alone.
+        SandboxActions.ClearAll(c);
         Injure(c);
         float theirs = Injury(host);
         string what = $"on A's own {(forearm ? "forearm" : "chest")}{(trigger ? ", trigger" : "")}";
@@ -2258,7 +2274,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         watch.Sample();
         string note = F(
-            $"{what}: {watch.Note()}, {gap:0.00} m from their chest, which is {angle:0} deg off the look, at the body {atBody}, the hand too {handAtBody}, at A's slot {slot}, the look {VRRig.Instance.Head.eulerAngles.x:0} deg down, A's injury {Injury(c):0.00}, theirs {Injury(host):0.00}; {mpFrontNote}. "
+            $"{what}: {watch.Note()}, {gap:0.00} m from their chest, which is {angle:0} deg off the look, at the body {atBody}, the hand too {handAtBody}, at A's slot {slot}, the look {VRRig.Instance.Head.eulerAngles.x:0} deg down, A's injury {Injury(c):0.00}, A's statuses {c.refs.afflictions.statusSum:0.00} (Cold {c.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Cold):0.00}, in fog {c.data.isInFog}), theirs {Injury(host):0.00}; {mpFrontNote}. "
         );
         healNote += note;
         yield return FeedLetGo();
@@ -2267,6 +2283,8 @@ internal sealed partial class SelfTestRunner
             Fail("the bandage went to the friend: " + what);
         else if (gap < 0f || gap > HandOver.Radius || angle > HandOver.OfferLook)
             SetupFailed("the friend would not have been offered it anyway: " + note);
+        else if (c.data.passedOut || c.data.fullyPassedOut)
+            SetupFailed("A passed out during the cast: " + note);
         else if (!HealDone(c))
             Fail("A was not healed: " + what);
     }
