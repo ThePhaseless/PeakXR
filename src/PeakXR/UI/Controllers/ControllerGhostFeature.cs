@@ -31,7 +31,7 @@ public sealed class ControllerGhostFeature : Feature
             "UI",
             "ControllerModel",
             true,
-            "At menus you see your real controller, as your headset's software draws it. While you spectate and in the guide's demos a see-through model shows the button to press. Off hides both."
+            "Shows your real controller at menus, and a see-through one in spectating and guide demos. Off hides both."
         );
         var go = new GameObject("PeakXR_ControllerGhosts");
         Object.DontDestroyOnLoad(go);

@@ -869,9 +869,9 @@ internal sealed class RenderDriver : MonoBehaviour
         string advice = (canLower, refresh) switch
         {
             (true, true) => System.FormattableString.Invariant(
-                $"\nLower Render scale in the VR tab and restart, or set the headset to {fits:0} Hz"
+                $"\nLower Render scale in the settings and restart, or set the headset to {fits:0} Hz"
             ),
-            (true, false) => "\nLower Render scale in the VR tab and restart",
+            (true, false) => "\nLower Render scale in the settings and restart",
             (false, true) => System.FormattableString.Invariant(
                 $"\nSet the headset to {fits:0} Hz"
             ),

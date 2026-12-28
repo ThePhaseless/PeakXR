@@ -62,7 +62,7 @@ internal sealed class HandWidgetsSettings
                 section,
                 "ProgressRing",
                 RingPlacement.Hand,
-                "Where you see how far a hold is. Hand: a bar in the hint at the item or target; Hud: the game's ring on the HUD."
+                "Where you see how far a hold is. Hand: a bar in the hint at the item or target. Hud: the game's ring."
             ),
             RingHaptics = cfg.Bind(
                 section,

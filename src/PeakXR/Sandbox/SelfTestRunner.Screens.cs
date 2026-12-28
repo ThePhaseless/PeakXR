@@ -11,6 +11,7 @@ using PeakXR.UI.Guide;
 using PeakXR.UI.Keyboard;
 using PeakXR.UI.Lobby;
 using PeakXR.UI.Passport;
+using PeakXR.UI.Settings;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
@@ -100,9 +101,8 @@ internal sealed partial class SelfTestRunner
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
         // #208: a pause menu a wall pulls into arm's reach takes a fingertip poke.
-        yield return ScreenHandStep("vr.208-poke-pause", 25f, PokePauseStep());
-        if (pokeWall != null)
-            Destroy(pokeWall);
+        yield return ScreenHandStep("vr.208-poke-pause", 35f, PokePauseStep());
+        DestroyTestWall();
         if (GUIManager.InPauseMenu) // the filter can skip the step, leaving nothing open
         {
             ClosePause();
@@ -1049,12 +1049,40 @@ internal sealed partial class SelfTestRunner
 
     static float LastRingAt(bool left) => CueLog.Capture.Hand(left).RingAt;
 
-    GameObject pokeWall;
+    GameObject testWall;
+
+    /// <summary>A wall across the view whose face stands <paramref name="metres"/> ahead of the eyes. The step's caller
+    /// takes it away too (<see cref="DestroyTestWall"/>), for a step that timed out.</summary>
+    void TestWall(float metres)
+    {
+        DestroyTestWall();
+        const float thick = 0.1f;
+        // World pose, not HeadFrame (tracking space).
+        var head = VRRig.Instance.Head;
+        var ahead = Flat(head.forward);
+        testWall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        testWall.name = "PeakXR_TestWall";
+        testWall.layer = LayerMask.NameToLayer("Map");
+        testWall.transform.SetPositionAndRotation(
+            head.position + ahead * (metres + thick / 2f),
+            Quaternion.LookRotation(ahead)
+        );
+        testWall.transform.localScale = new Vector3(3f, 2.5f, thick);
+        Physics.SyncTransforms();
+    }
+
+    void DestroyTestWall()
+    {
+        if (testWall != null)
+            Destroy(testWall);
+        testWall = null;
+    }
 
     /// <summary>
     /// vr.208 (#208): a test wall 0.75 m ahead pulls the pause menu in to about 0.65 m (WorldCanvases.ClearWalls,
     /// PanelMath.FitBeforeWall). One right-fingertip poke on Settings (PauseMenuMainPage.cs:18 m_settingsButton) opens
-    /// the settings page with exactly one onClick, through MenuPoke.
+    /// the settings page with exactly one onClick, through MenuPoke. Then, on the settings, a poke on a section that is not
+    /// lit goes there, and one on a choice sets it (<see cref="PokeSettings"/>).
     /// </summary>
     IEnumerator PokePauseStep()
     {
@@ -1072,19 +1100,9 @@ internal sealed partial class SelfTestRunner
             Fail("no GUIManager, character or rig head");
             yield break;
         }
-        // World pose, not HeadFrame (tracking space). Face 0.75 m ahead: HasRoom needs face - 0.1 >= 0.6, so the menu
-        // opens straight ahead and FitBeforeWall puts it at 0.65 m.
-        var eye = rig.Head.position;
-        var ahead = Flat(rig.Head.forward);
-        pokeWall = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        pokeWall.name = "PeakXR_TestPokeWall";
-        pokeWall.layer = LayerMask.NameToLayer("Map");
-        pokeWall.transform.SetPositionAndRotation(
-            eye + ahead * 0.8f,
-            Quaternion.LookRotation(ahead)
-        );
-        pokeWall.transform.localScale = new Vector3(3f, 2.5f, 0.1f);
-        Physics.SyncTransforms();
+        // Face 0.75 m ahead: HasRoom needs face - 0.1 >= 0.6, so the menu opens straight ahead and FitBeforeWall puts it
+        // at 0.65 m.
+        TestWall(0.75f);
         c.input.pauseWasPressed = true;
         gui.UpdatePaused();
         yield return Until(
@@ -1148,6 +1166,65 @@ internal sealed partial class SelfTestRunner
         else if (handler == null || handler.currentPage is not PauseMenuSettingsMenuPage)
             Fail($"the settings page did not open: {stepNote}");
         yield return ShotAt("vr-208-poke-pause", centre);
+        if (stepOk)
+            yield return PokeSettings();
+    }
+
+    /// <summary>vr.208: the section entry nearest the middle of the list and one choice button, each by one poke. Neither
+    /// draws a plate of its own at rest over the list's own hit area, which must not count as a cover.</summary>
+    IEnumerator PokeSettings()
+    {
+        yield return Wait(1f);
+        var page = FindAnyObjectByType<PauseMenuSettingsMenuPage>();
+        if (page == null || SettingsWindow.On(page.sharedSettingsMenu) is not { } window)
+        {
+            Fail("the settings window is not on show");
+            yield break;
+        }
+        yield return AllBuilt(page.sharedSettingsMenu);
+        float middle = CentreOf(window.SideView).y;
+        string id = null;
+        foreach (var section in window.Sections)
+            if (!window.IsLit(section.Id) && (id == null || Height(section.Id) < Height(id)))
+                id = section.Id;
+        yield return PokeOnce((RectTransform)window.EntryOf(id).transform, "section entry");
+        if (!stepOk)
+            yield break;
+        if (!window.IsLit(id))
+            Fail($"a poke on {id} shows {window.List.Lit}");
+
+        yield return GoToPage(page.sharedSettingsMenu, SettingCatalog.ComfortTurningPage);
+        var turning = Bound("Comfort", "TurnMode");
+        var row = RowOf(turning);
+        var choice = ChoicesOf(row).Find(b => !IsChosen(b));
+        if (choice == null)
+        {
+            Fail("the Turning row has no choice to poke");
+            yield break;
+        }
+        string was = turning.GetSerializedValue();
+        yield return PokeOnce((RectTransform)choice.transform, "choice button");
+        if (stepOk && turning.GetSerializedValue() == was)
+            Fail("a poke on another choice did not change the setting");
+        turning.SetSerializedValue(was);
+        stepNote += $"; then {id} and a choice of Turning by one poke each";
+
+        float Height(string section) =>
+            Mathf.Abs(CentreOf(window.EntryOf(section).transform).y - middle);
+
+        IEnumerator PokeOnce(RectTransform target, string what)
+        {
+            int clicks = MenuPoke.Clicks;
+            yield return PokeFace(false, target, what);
+            yield return Wait(0.2f);
+            if (
+                stepOk
+                && (MenuPoke.Clicks != clicks + 1 || MenuPoke.LastClicked != target.gameObject)
+            )
+                Fail(
+                    $"one poke on the {what} gave {MenuPoke.Clicks - clicks} click(s), the last on '{(MenuPoke.LastClicked != null ? MenuPoke.LastClicked.name : "nothing")}'"
+                );
+        }
     }
 
     /// <summary>The guide rows added for review row 12, plus the eat demo's new trigger refusal.</summary>

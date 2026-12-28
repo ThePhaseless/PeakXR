@@ -54,7 +54,7 @@ internal sealed class SpatialSettings
                 ui,
                 "TargetPrompt",
                 true,
-                "What you can act on says what it does and how, with a bar while you hold; off, the game's prompt and ring are on the HUD."
+                "What you can act on says what it does and how, with a bar while you hold. Off, the game's HUD prompts show."
             ),
             TargetNames = cfg.Bind(
                 ui,
@@ -72,7 +72,7 @@ internal sealed class SpatialSettings
                 ui,
                 "ButtonLabels",
                 true,
-                "Over an item you just took: what it does and how, for a few seconds, then a bar while you use it; off, the game's prompts and ring are on the HUD."
+                "Over an item you just took: what it does and how, then a bar while in use. Off, the game's HUD prompts show."
             ),
             WorldBanners = cfg.Bind(
                 ui,

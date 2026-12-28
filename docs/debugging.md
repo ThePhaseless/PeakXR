@@ -6,7 +6,7 @@ PeakXR always keeps a short history of what just happened: its last 500 log line
 
 - In play, on any controller: click both sticks in and keep holding them. At 1 s you recenter; then the off hand feels a second hold fill, and 1.5 s later the report is saved. Letting go before that saves nothing.
 - In play, where Menu reaches the game (not Quest or Rift under SteamVR, whose Menu goes to the SteamVR dashboard): hold Menu on one controller and click the other controller's stick, then keep both held for 1.5 s. The Menu hand feels the hold fill up. This one does not recenter first.
-- In a menu: open the VR tab in the game's settings, open Help, then Problems, and press "Save bug report".
+- In a menu: open the settings, click Help, and press "Save bug report" under Problems. On the monitor (a forced start without a headset, or after VR stopped) the same rows are on the VR tab.
 
 You hear the notice bell and feel a tick, and a plate at your hand says "Bug report saved". While one report is still being written, a second try is told "Still saving / Wait a moment".
 
@@ -14,7 +14,7 @@ The Menu gesture never pauses, recenters, sprints or crouches. Click the stick w
 
 ## Drop a marker
 
-Let go of the same gesture before 1.5 s, or press "Drop a marker" in the VR tab (Help, Problems). It notes the moment in the log and the report ("Marker 1", "Marker 2" and so on), so you can carry on playing and save the report later. Write down roughly what you saw at each marker number.
+Let go of the same gesture before 1.5 s, or press "Drop a marker" in the settings (Help, Problems). It notes the moment in the log and the report ("Marker 1", "Marker 2" and so on), so you can carry on playing and save the report later. Write down roughly what you saw at each marker number.
 
 ## Debug mode
 
@@ -30,7 +30,7 @@ The frame-time line (`[render.fixes] frames:`, with frame-time percentiles, GPU 
 
 `Debug.PingProbe` (off, read at launch) logs one `[debug.ping]` line a few frames after each ping this client receives: who pinged, how far apart the heads are, whether terrain blocks the line, whether the game's distance check keeps the marker, whether a marker exists and whether it is drawn (renderer on, layer in the camera's mask, scale, `renderer.isVisible`, in the view, clear line from the camera). It only reads. Turn it on when a friend's ping does not show. The self-test and the two-client test turn it on themselves.
 
-Debug mode costs a little frame time, so turn it on, reproduce the bug, save a report and turn it off again. You can switch it in the VR tab (Help, Problems) or in `BepInEx/config/com.thephaseless.peakxr.cfg` under `[Debug]`.
+Debug mode costs a little frame time, so turn it on, reproduce the bug, save a report and turn it off again. You can switch it in the settings (Help, Problems) or in `BepInEx/config/com.thephaseless.peakxr.cfg` under `[Debug]`.
 
 ## Where the files go
 
@@ -49,6 +49,10 @@ Each report is a folder in `BepInEx/PeakXR-reports/`, named for the time you sav
 Zip the report folder and attach it to your bug report with a sentence or two: what you did, what you expected and what happened instead. If the game crashed, also send `BepInEx/LogOutput.log` and, if debug mode was on, `BepInEx/PeakXR-trace.log`. An uncaught error in PeakXR code is copied into `LogOutput.log` with its stack the first time (then with a count after 10, 100 and 1000 repeats), so you do not need the game's own `Player.log` for it.
 
 Reports stay on your computer. PeakXR sends nothing over the network. Player names become "player 2" or "character 1", Steam IDs and the user name in folder paths are blanked, and only player counts are kept. `PeakXR-trace.log` gets the same treatment line by line. The screenshot can still show names floating above other players, so check it before you share it.
+
+## A setting that can't be shown
+
+A row in the settings that reads "Can't be shown here." belongs to a setting that failed when PeakXR asked for its name, choices or control, usually one of another mod. `BepInEx/LogOutput.log` has one line for it per launch: `[ui.settings] Row <type> failed: <reason>`. Send that line with your report. If the log has `[ui.settings] settings window failed`, the window itself broke: the game's own settings page is back for the rest of that launch, and every PeakXR setting is still in the config file.
 
 ## Startup: the `[detect]` line
 
