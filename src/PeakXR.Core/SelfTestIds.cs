@@ -413,6 +413,7 @@ public static class SelfTestIds
         "vr.477-hidden-area",
         "vr.471-fallback-exclusive",
         "vr.530-foveation-state",
+        "vr.531-foveation-picture",
         "vr.663-msaa-lock",
         "vr.480-eye-overlays",
         "vr.481-eye-mono-diff",

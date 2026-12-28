@@ -6,10 +6,7 @@ public enum FoveationMode
     /// <summary>Render.Foveation is 0.</summary>
     Off,
 
-    /// <summary>Wanted, but the OpenXR foveation feature was not loaded at VR start.</summary>
-    NeedsRestart,
-
-    /// <summary>The graphics API or GPU cannot foveate.</summary>
+    /// <summary>The graphics API or GPU cannot foveate, or MSAA has not dropped to 1 yet.</summary>
     Unsupported,
 
     /// <summary>Fixed foveation: the sharp area stays in the middle.</summary>
@@ -28,32 +25,26 @@ public struct FoveationFacts
     /// <summary>Render.FoveationEyeTracked.</summary>
     public bool EyeTracked;
 
-    /// <summary>The OpenXR foveation feature was enabled at VR start.</summary>
-    public bool FeatureOn;
-
     /// <summary>Unity's <c>GraphicsDeviceType</c> name.</summary>
     public string Api;
 
-    /// <summary><c>(int)SystemInfo.foveatedRenderingCaps</c>; 0 = None.</summary>
-    public int Caps;
+    /// <summary>PeakXR's shading rate image can run: the GPU has a per-tile rate and the patch is in.</summary>
+    public bool Image;
 
-    /// <summary>XR_FB_foveation is enabled.</summary>
-    public bool FbFoveation;
-
-    /// <summary>XR_META_foveation_eye_tracked is enabled.</summary>
-    public bool GazeExtension;
+    /// <summary>XR_EXT_eye_gaze_interaction is enabled.</summary>
+    public bool EyeGaze;
 
     /// <summary>Eye-buffer MSAA samples; 0 or 1 means none.</summary>
     public int Msaa;
 }
 
 /// <summary>
-/// Whether foveated rendering is wanted at VR start, which mode it runs in and why. Direct3D11 cannot foveate,
-/// Direct3D12 gives fixed foveation, and only Vulkan with XR_META_foveation_eye_tracked follows the gaze. On Direct3D12
-/// with MSAA above 1, Unity refuses foveation in every pass (MSAA samples times the 16-sample shading rate exceed 16),
-/// so it counts as unsupported there; PeakXR holds MSAA at 1 while foveation is on (<see cref="MsaaLocked"/>), so that
-/// refusal lasts at most until the quality settings apply. The reason goes to the log, because the effect itself is only
-/// visible in a headset.
+/// Whether foveated rendering runs, in which mode and why. Direct3D12 and Vulkan both do both kinds through PeakXR's own
+/// shading rate image (<c>FoveationImage</c>); Direct3D11 cannot foveate. Unity's own path is not used: on Direct3D12 it
+/// changed nothing in the picture and logged an error in every pass (UUM-111783), and on Vulkan it needs
+/// VK_EXT_fragment_density_map, which desktop GPUs lack. The 4x4 rate needs one sample per pixel, so PeakXR holds MSAA at
+/// 1 while foveation is on (<see cref="MsaaLocked"/>); until the quality settings apply that, foveation counts as
+/// unsupported. The reason goes to the log, because the effect itself is only visible in the picture.
 /// </summary>
 public static class FoveationPolicy
 {
@@ -63,12 +54,11 @@ public static class FoveationPolicy
     /// <summary>Whether the level asks for foveation.</summary>
     public static bool Wanted(float level) => level >= MinLevel;
 
-    /// <summary>Whether Unity can foveate on this graphics API.</summary>
+    /// <summary>Whether foveation can run on this graphics API.</summary>
     public static bool ApiCanFoveate(string api) => api is "Direct3D12" or "Vulkan";
 
-    /// <summary>Whether this MSAA count makes Unity refuse foveation on this graphics API.</summary>
-    // shortcut: assumes the GPU's largest shading rate is 4x4 (16 samples, as on the RTX 4080 log); read ShadingRateInfo if a GPU with smaller rates shows up
-    public static bool MsaaBlocks(string api, int msaa) => api == "Direct3D12" && msaa > 1;
+    /// <summary>Whether this MSAA count keeps foveation off on this graphics API: 4x4 blocks need one sample.</summary>
+    public static bool MsaaBlocks(string api, int msaa) => ApiCanFoveate(api) && msaa > 1;
 
     /// <summary>The mode foveation runs in, and why, for the log.</summary>
     public static FoveationMode Decide(in FoveationFacts f, out string why)
@@ -78,61 +68,46 @@ public static class FoveationPolicy
             why = "Render.Foveation is 0";
             return FoveationMode.Off;
         }
-        // The API first: the feature is only added on Direct3D12 or Vulkan, so a restart cannot help elsewhere.
         if (!ApiCanFoveate(f.Api))
         {
             why = $"{f.Api} cannot foveate; it needs Direct3D12 or Vulkan";
             return FoveationMode.Unsupported;
         }
-        if (!f.FeatureOn)
+        if (!f.Image)
         {
             why =
-                "foveation was off when VR started; restart the game with Render.Foveation above 0";
-            return FoveationMode.NeedsRestart;
-        }
-        if (f.Caps == 0)
-        {
-            why = "the GPU reports no foveation support (needs an RTX 20 / RX 6000 or newer)";
+                "no per-tile shading rate: the GPU lacks it (needs an RTX 20 / RX 6000 or newer), or a PeakXR patch failed (a warning in the log names it)";
             return FoveationMode.Unsupported;
         }
         if (MsaaBlocks(f.Api, f.Msaa))
         {
             why =
-                $"Direct3D12 cannot foveate with Render.MSAA {f.Msaa}: Unity caps MSAA samples times its 16-sample (4x4) shading rate at 16 and would turn foveation off in every pass; PeakXR holds MSAA at 1 while foveated rendering is on, so this clears when the quality settings apply";
+                $"the headset picture still has Render.MSAA {f.Msaa}, and 4x4 blocks need 1; PeakXR holds MSAA at 1 while foveated rendering is on, so this clears when the quality settings apply";
             return FoveationMode.Unsupported;
         }
-        var vulkan = f.Api == "Vulkan";
-        if (vulkan && !f.FbFoveation)
+        if (f.EyeTracked && f.EyeGaze)
         {
             why =
-                "Vulkan without XR_FB_foveation leaves Unity's compute path, which UUM-96799 saw inverted (blurry centre); use Direct3D12 for fixed foveation";
-            return FoveationMode.Unsupported;
-        }
-        if (f.EyeTracked && vulkan && f.GazeExtension)
-        {
-            why = "eye-tracked: XR_META_foveation_eye_tracked enabled on Vulkan";
+                "eye-tracked: XR_EXT_eye_gaze_interaction enabled; the middle is sharp while the gaze is lost";
             return FoveationMode.Gaze;
         }
         why =
             "fixed: "
             + (
-                !f.EyeTracked ? "Render.FoveationEyeTracked is off"
-                : !vulkan ? "eye tracking needs Vulkan (-force-vulkan)"
-                : "the runtime offers no XR_META_foveation_eye_tracked"
+                f.EyeTracked
+                    ? "the runtime offers no XR_EXT_eye_gaze_interaction"
+                    : "Render.FoveationEyeTracked is off"
             );
         return FoveationMode.Fixed;
     }
 
-    /// <summary>
-    /// Whether the setup page offers foveated rendering on this machine. Looser than <see cref="MsaaLocked"/>, because
-    /// XR_FB_foveation is only known in a session that asked for it.
-    /// </summary>
+    /// <summary>Whether the setup page offers foveated rendering on this machine.</summary>
     public static bool Offered(in FoveationFacts f, bool openXr) =>
-        openXr && ApiCanFoveate(f.Api) && f.Caps != 0;
+        openXr && ApiCanFoveate(f.Api) && f.Image;
 
     /// <summary>
-    /// Whether MSAA is held at 1: foveation is on and runs here once its feature is loaded and MSAA is out of its way.
-    /// The one place that decides the lock; to keep MSAA free where Unity allows both, add <c>&amp;&amp; MsaaBlocks(f.Api, 2)</c>.
+    /// Whether MSAA is held at 1: foveation is on and runs here once MSAA is out of its way. The one place that decides
+    /// the lock.
     /// </summary>
     public static bool MsaaLocked(in FoveationFacts f, bool openXr)
     {
@@ -140,7 +115,6 @@ public static class FoveationPolicy
             return false;
         var free = f;
         free.Msaa = 1;
-        free.FeatureOn = true;
         return Decide(free, out _) is FoveationMode.Fixed or FoveationMode.Gaze;
     }
 

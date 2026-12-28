@@ -229,7 +229,7 @@ internal sealed partial class SelfTestRunner
                 msaaWas = RenderFixesFeature.Msaa.Value;
                 foveationWas = RenderFixesFeature.Foveation.Value;
                 msaaLockSaved = true;
-                RenderFixesFeature.ForcedMachine = ("Direct3D12", 1, false, true);
+                RenderFixesFeature.ForcedMachine = ("Direct3D12", true, true);
                 RenderFixesFeature.Foveation.Value = 0.5f;
             }
             SelectWithAdvanced(menu, group.Key);

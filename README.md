@@ -90,8 +90,10 @@ For a higher frame rate add `-force-d3d11` to PEAK's launch options in Steam (Pr
 Launch options), or pick "PEAK using DX11" when Steam asks. If you launch from a mod manager, put it in
 the manager's launch arguments setting instead. The log line `[xr.bootstrap] Graphics API` says which
 one is running; see [Check that it works](#check-that-it-works). Foveated rendering (`Render.Foveation`, on by
-default) needs Direct3D12 or Vulkan, so it is off under `-force-d3d11`; while it is on, PeakXR holds MSAA at 1
-and keeps your `Render.MSAA` for when you turn it off. On a Steam Frame, eye-tracked foveation needs `-force-vulkan`.
+default) draws the edges of your view in less detail to save GPU time. The sharp area stays in the middle of the
+view, or follows your eyes on a headset with eye tracking. It needs Direct3D12 or Vulkan and an RTX 20 or RX 6000
+card or newer, so it is off under `-force-d3d11`; while it is on, PeakXR holds MSAA at 1 and keeps your
+`Render.MSAA` for when you turn it off.
 
 ### Linux (Steam with Proton)
 

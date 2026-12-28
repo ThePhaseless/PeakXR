@@ -12,6 +12,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - On Linux, SteamVR has to be set as the OpenXR runtime (SteamVR settings, OpenXR, "Set SteamVR as OpenXR runtime"). Otherwise the game starts flat, and the `[detect]` line in the log asks about it.
 - On Windows, a launch with SteamVR running and the headset off can wait up to 10 s before the game goes on flat; it was 4 s. With SteamVR stopped there is no wait.
 - When SteamVR quits during play, the game always keeps running flat. On OpenVR it used to close.
+- Foveated rendering now works on Direct3D 12 and Vulkan, in the middle of your view or following your eyes on a headset with eye tracking. It needs an RTX 20 or RX 6000 card or newer. Before, it changed nothing on Direct3D 12 and filled Unity's log with errors, and it stayed off on Vulkan with most headsets. With the default `Render.Foveation` 0.5 the edges of your view are now coarser; menus and text stay sharp. Turning it on or off applies at once. While it runs, `Render.MSAA` is held at 1, now on Vulkan with any headset too. (#225, #6)
 
 If you update by hand, delete `BepInEx/plugins/PeakXR` and `BepInEx/patchers/PeakXR` before you copy the new version.
 

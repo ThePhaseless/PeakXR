@@ -9,7 +9,7 @@ namespace PeakXR.Core;
 /// the OpenXR device extensions, so every Direct3D path then fails to start VR. Under Proton, DXVK's DXGI reports an
 /// NVIDIA GPU as AMD (vendor 0x1002) unless NVAPI is on, but keeps the real device name (dxvk
 /// src/dxgi/dxgi_adapter.cpp, <c>GetAdapterDesc</c>), so the name decides. Foveated rendering needs Direct3D12 or
-/// Vulkan, and eye-tracked foveation needs Vulkan, so with it on the advice stops steering to Direct3D11.
+/// Vulkan, so with it on the advice stops steering to Direct3D11.
 /// </summary>
 public static class GraphicsAdvice
 {
@@ -67,8 +67,8 @@ public static class GraphicsAdvice
     /// <param name="underWine">The game runs under Wine or Proton.</param>
     /// <param name="nvidia">The GPU is an NVIDIA one; null when unknown (<see cref="Nvidia"/>).</param>
     /// <param name="waylandDriver">Proton runs its Wayland driver (<c>PROTON_ENABLE_WAYLAND</c> set and not 0).</param>
-    /// <param name="foveation">Render.Foveation is on and the MSAA count lets this API foveate
-    /// (<see cref="FoveationPolicy.MsaaBlocks"/>); Direct3D11 cannot foveate at all. Ignored for NVIDIA under Proton,
+    /// <param name="foveation">Render.Foveation is on and, on Direct3D12 and Vulkan, can run on this machine
+    /// (<see cref="FoveationPolicy.MsaaLocked"/>); Direct3D11 cannot foveate at all. Ignored for NVIDIA under Proton,
     /// where Direct3D11 is the API known to start VR.</param>
     /// <returns>The advice, or null when the API is fine as it is.</returns>
     public static string For(
@@ -102,9 +102,10 @@ public static class GraphicsAdvice
             return $"{api} under Proton is untested in VR: add -force-vulkan to PEAK's Launch options {Where}.";
         if (foveation)
             return api == "Direct3D11"
-                ? "Direct3D11 cannot foveate (Render.Foveation is on): remove -force-d3d11 (and don't pick \"PEAK using "
-                    + "DX11\") so PEAK starts on Direct3D12 for fixed foveation, or add -force-vulkan for eye-tracked "
-                    + $"foveation on a Steam Frame, in PEAK's Launch options {Where}."
+                // The GPU is named: on an older one Direct3D12 cannot foveate either, and its advice points back here.
+                ? "Direct3D11 cannot foveate (Render.Foveation is on): on an RTX 20 / RX 6000 or newer, remove "
+                    + "-force-d3d11 (and don't pick \"PEAK using "
+                    + $"DX11\") so PEAK starts on Direct3D12, or add -force-vulkan, in PEAK's Launch options {Where}."
                 : null;
         if (api == "Direct3D11")
             return null;

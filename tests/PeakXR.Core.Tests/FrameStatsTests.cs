@@ -489,6 +489,7 @@ public class GraphicsAdviceTests
         var advice = GraphicsAdvice.For("Direct3D11", underWine: false, foveation: true);
         Assert.NotNull(advice);
         Assert.Contains("cannot foveate", advice);
+        Assert.Contains("RTX 20 / RX 6000", advice);
         Assert.Contains("remove -force-d3d11", advice);
         Assert.Contains("add -force-vulkan", advice);
         Assert.Contains("Launch options", advice);
