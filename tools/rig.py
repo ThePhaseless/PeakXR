@@ -5,9 +5,9 @@
                                   own copy of the game; the results land in <RIG_XR_HOME>/i<N>/runs/NAME
   rig.py --self-check
 
-On Linux each run is a podman container, peakxr-rig-N with N from 1 to 3, and `podman rm -f peakxr-rig-N` stops it. A
-number is in use until its results are written. On Windows the game runs as it is, one at a time (N is 1). Steam has to run,
-offline. Exit status 0: the self-test reached its summary on XRMimic (failed steps are in the summary).
+On Linux each run is a podman container, peakxr-rig-N with N from 1 to 3 (2 on Direct3D 12), and `podman rm -f
+peakxr-rig-N` stops it. A number is in use until its results are written. On Windows the game runs as it is, one at a time
+(N is 1). Steam has to run, offline. Exit status 0: the self-test reached its summary on XRMimic (failed steps are in the summary).
 Env: RIG_XRMIMIC (XRMimic's package, default <RIG_XR_HOME>/xrmimic), RIG_XR_HOME, PEAK_DIR, STEAM_DIR, RIG_BEPINEX (folder
 that holds BepInEx/ and winhttp.dll; an r2modman profile, say), RIG_PROTON, RIG_API (-force-d3d11, -force-d3d12 or
 -force-vulkan). docs/testing.md. Standard library only.
@@ -28,8 +28,10 @@ BEPINEX = Path(os.environ.get("RIG_BEPINEX") or PEAK_DIR)
 PROTON = Path(os.environ.get("RIG_PROTON") or STEAM / "compatibilitytools.d/Proton-CachyOS Latest-x86_64_v3")
 XRMIMIC = Path(os.environ.get("RIG_XRMIMIC") or RIG_XR_HOME / "xrmimic").resolve()  # through a link, to the build's name
 APP = "3527290"
-# Three fill an 8 GB card (measured with tools/rig2.sh, docs/testing.md). Windows has one set of game settings.
-MOST = 1 if WINDOWS else 3
+API = os.environ.get("RIG_API", "-force-d3d11")
+# Three fill an 8 GB card (measured with tools/rig2.sh, docs/testing.md). On Direct3D 12 a game takes 3.1 GB, and on a full
+# card the game can freeze for good in NVIDIA's Linux driver. Windows has one set of game settings.
+MOST = 1 if WINDOWS else 2 if API == "-force-d3d12" else 3
 SILENT = 300  # s without a BepInEx log are a hang (#361); a first run makes its Proton prefix before that log
 
 # rig2's headset, so pictures and frame times compare. preset resets the rest, so it comes first.
@@ -238,7 +240,7 @@ def run(n, name, limit, args):
     env = {"SteamAppId": APP, "SteamGameId": APP, "XRMIMIC_WINDOW": "off", "XRMIMIC_LOG": win(out / "xrmimic.log"),
            "XRMIMIC_DEVICE_FILE": win(out / "headset.ini"), "XRMIMIC_CONTROL": "127.0.0.1:0",  # any free port
            "XRMIMIC_CONTROL_FILE": win(out / "control.txt")}
-    args = [os.environ.get("RIG_API", "-force-d3d11"), "-peakxr-openxr", "-peakxr-selftest", *args]
+    args = [API, "-peakxr-openxr", "-peakxr-selftest", *args]
     for folder in (game, here / "compat"):
         folder.mkdir(parents=True, exist_ok=True)
     if WINDOWS:

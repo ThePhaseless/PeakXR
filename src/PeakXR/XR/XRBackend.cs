@@ -12,6 +12,9 @@ sealed class XRStartOptions
     /// <summary>0 = none, 1 = 16-bit, 2 = 24-bit (OpenXRSettings.DepthSubmissionMode order).</summary>
     public int DepthSubmission;
     public bool UseRuntimePredictedTime;
+
+    /// <summary>Show the last picture again while Unity is stuck (<see cref="FrameKeeper"/>).</summary>
+    public bool KeepPicture;
 }
 
 /// <summary>
