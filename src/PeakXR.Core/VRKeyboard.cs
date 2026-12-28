@@ -51,41 +51,47 @@ public static class KeyboardLayout
 {
     public static readonly KeyDef[][] Rows = Build();
 
+    /// <summary>Width of every row, in key units.</summary>
+    public const float Width = 10f;
+
     static KeyDef[][] Build()
     {
         return new[]
         {
-            Row("1234567890", "!@#$%^&*()", KeyDef.Special(KeyKind.Backspace, "Back", 1.6f)),
-            Row("qwertyuiop", "QWERTYUIOP", null),
-            Row("asdfghjkl'", "ASDFGHJKL\"", null),
-            Concat(
-                KeyDef.Special(KeyKind.Shift, "Shift", 1.6f),
-                Row("zxcvbnm,.-", "ZXCVBNM?:_", null)
+            Letters("1234567890", "!@#$%^&*()"),
+            Letters("qwertyuiop", "QWERTYUIOP"),
+            Letters("asdfghjkl'", "ASDFGHJKL\""),
+            Row(
+                KeyDef.Special(KeyKind.Shift, "Shift", 1.5f),
+                Letters("zxcvbnm", "ZXCVBNM"),
+                KeyDef.Special(KeyKind.Backspace, "Delete", 1.5f)
             ),
             new[]
             {
-                KeyDef.Special(KeyKind.Cancel, "Close", 2f),
-                KeyDef.Special(KeyKind.Space, "Space", 5f),
-                KeyDef.Special(KeyKind.Done, "Done", 2f),
+                KeyDef.Special(KeyKind.Cancel, "Cancel", 2f),
+                KeyDef.Letter(',', '?'),
+                KeyDef.Letter('-', '_'),
+                KeyDef.Special(KeyKind.Space, "Space", 3f),
+                KeyDef.Letter('.', ':'),
+                KeyDef.Special(KeyKind.Done, "Enter", 2f),
             },
         };
     }
 
-    static KeyDef[] Row(string lower, string upper, KeyDef tail)
+    static KeyDef[] Letters(string lower, string upper)
     {
-        var keys = new KeyDef[lower.Length + (tail != null ? 1 : 0)];
+        var keys = new KeyDef[lower.Length];
         for (int i = 0; i < lower.Length; i++)
             keys[i] = KeyDef.Letter(lower[i], upper[i]);
-        if (tail != null)
-            keys[lower.Length] = tail;
         return keys;
     }
 
-    static KeyDef[] Concat(KeyDef head, KeyDef[] rest)
+    static KeyDef[] Row(KeyDef head, KeyDef[] middle, KeyDef tail)
     {
-        var keys = new KeyDef[rest.Length + 1];
+        var keys = new KeyDef[middle.Length + 2];
         keys[0] = head;
-        rest.CopyTo(keys, 1);
+        middle.CopyTo(keys, 1);
+        keys[^1] = tail;
         return keys;
     }
 }

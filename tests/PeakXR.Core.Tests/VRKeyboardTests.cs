@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace PeakXR.Core.Tests;
 
 public class VRKeyboardTests
@@ -133,6 +135,47 @@ public class VRKeyboardTests
         var q = new PokeButton();
         q.Update(-0.2f, true);
         Assert.False(q.Update(0f, true));
+    }
+
+    [Fact]
+    public void Layout_RowsReadAsDesigned()
+    {
+        string[] rows = Array.ConvertAll(
+            KeyboardLayout.Rows,
+            row => string.Join(" ", Array.ConvertAll(row, key => key.Label(false)))
+        );
+        Assert.Equal(
+            [
+                "1 2 3 4 5 6 7 8 9 0",
+                "q w e r t y u i o p",
+                "a s d f g h j k l '",
+                "Shift z x c v b n m Delete",
+                "Cancel , - Space . Enter",
+            ],
+            rows
+        );
+    }
+
+    /// <summary>Rows of one width leave the same margin left and right of every row.</summary>
+    [Fact]
+    public void Layout_RowsAreAllAsWide()
+    {
+        foreach (var row in KeyboardLayout.Rows)
+            Assert.Equal(KeyboardLayout.Width, row.Sum(key => key.Width), 3);
+    }
+
+    [Theory]
+    [InlineData("1234567890", "!@#$%^&*()")]
+    [InlineData("qwertyuiopasdfghjklzxcvbnm", "QWERTYUIOPASDFGHJKLZXCVBNM")]
+    [InlineData("',.-", "\"?:_")]
+    public void Layout_TypesEveryCharacterInBothCases(string lower, string upper)
+    {
+        for (int i = 0; i < lower.Length; i++)
+        {
+            var key = Find(lower[i]);
+            Assert.Equal(lower[i], key.Output(false));
+            Assert.Equal(upper[i], key.Output(true));
+        }
     }
 
     private static KeyDef Find(char lower)

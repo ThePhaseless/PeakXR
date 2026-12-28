@@ -17,12 +17,13 @@ public enum SettingTier
 /// sentence the description strip shows while nothing more specific is pointed at.</summary>
 public sealed class SettingPage
 {
-    internal SettingPage(string id, string title, string parent, string hint)
+    internal SettingPage(string id, string title, string parent, string hint, string icon = null)
     {
         Id = id;
         Title = title;
         Parent = parent;
         Hint = hint;
+        Icon = icon;
     }
 
     public string Id { get; }
@@ -36,6 +37,9 @@ public sealed class SettingPage
     public string Parent { get; }
 
     public string Hint { get; }
+
+    /// <summary>Name of the game sprite beside a category in the section list; null on every other page.</summary>
+    public string Icon { get; }
 }
 
 /// <summary>One choice of a stepped row: the caption the dropdown shows and the value it writes.</summary>
@@ -167,7 +171,8 @@ public static class SettingCatalog
             ComfortPage,
             "Comfort",
             MainPage,
-            "Turning, vignette, seated play and what happens when you fall."
+            "Turning, vignette, seated play and what happens when you fall.",
+            "Shield"
         ),
         new(
             ComfortTurningPage,
@@ -193,7 +198,13 @@ public static class SettingCatalog
             ComfortPage,
             "Fades and the view during loading, warps and cutscenes."
         ),
-        new(ControlsPage, "Controls", MainPage, "Hands, movement, climbing and buttons."),
+        new(
+            ControlsPage,
+            "Controls",
+            MainPage,
+            "Hands, movement, climbing and buttons.",
+            "Reticle_Grasp"
+        ),
         new(
             ControlsHandsPage,
             "Hands",
@@ -218,8 +229,14 @@ public static class SettingCatalog
             ControlsPage,
             "Which buttons drop items, ping and talk."
         ),
-        new(GraphicsPage, "Graphics", MainPage, "Sharpness and frame rate."),
-        new(InterfacePage, "Interface", MainPage, "HUD, menus, hints and hand-held books."),
+        new(GraphicsPage, "Graphics", MainPage, "Sharpness and frame rate.", "BiometricIcon"),
+        new(
+            InterfacePage,
+            "Interface",
+            MainPage,
+            "HUD, menus, hints and hand-held books.",
+            "custom"
+        ),
         new(
             InterfaceHudPage,
             "HUD",
@@ -248,7 +265,8 @@ public static class SettingCatalog
             ItemsPage,
             "Items",
             MainPage,
-            "Grabbing, throwing, the belt and what your hands do with items."
+            "Grabbing, throwing, the belt and what your hands do with items.",
+            "IC_Weight"
         ),
         new(
             ItemsGrabPage,
@@ -280,7 +298,7 @@ public static class SettingCatalog
             ItemsPage,
             "Grabbing, helping and feeding other players with your hands."
         ),
-        new(BodyPage, "Players", MainPage, "Your body, other players and voice."),
+        new(BodyPage, "Players", MainPage, "Your body, other players and voice.", "ScoutIcon"),
         new(
             BodyYourPage,
             "Your body",
@@ -293,7 +311,7 @@ public static class SettingCatalog
             BodyPage,
             "What other players see of you, and voice chat in VR."
         ),
-        new(HelpPage, "Help", MainPage, "Practice, setup and bug reports."),
+        new(HelpPage, "Help", MainPage, "Practice, setup and bug reports.", "QuestionMark"),
         new(
             GuidePage,
             "Practice",

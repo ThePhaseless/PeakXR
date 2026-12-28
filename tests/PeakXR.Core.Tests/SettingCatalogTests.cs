@@ -36,6 +36,29 @@ public class SettingCatalogTests
     }
 
     [Fact]
+    public void EveryCategory_AndNoOtherPage_HasAnIcon()
+    {
+        string[] expected =
+        [
+            "Shield",
+            "Reticle_Grasp",
+            "BiometricIcon",
+            "custom",
+            "IC_Weight",
+            "ScoutIcon",
+            "QuestionMark",
+        ];
+        Assert.Equal(
+            expected,
+            SettingCatalog.Children(SettingCatalog.MainPage).Select(p => p.Icon)
+        );
+        Assert.All(
+            SettingCatalog.Pages.Where(p => p.Parent != SettingCatalog.MainPage),
+            p => Assert.Null(p.Icon)
+        );
+    }
+
+    [Fact]
     public void Pages_AreAConsistentTree()
     {
         var ids = SettingCatalog.Pages.Select(p => p.Id).ToList();

@@ -6,6 +6,7 @@ using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
+using PeakXR.UI.Common;
 using PeakXR.UI.Guide;
 using PeakXR.UI.Keyboard;
 using PeakXR.UI.Lobby;
@@ -81,7 +82,7 @@ internal sealed partial class SelfTestRunner
         yield return ScreenHandStep("vr.187-passport-swipe", 20f, PassportSwipeStep());
         ClosePassport();
         yield return Wait(0.6f);
-        yield return ScreenHandStep("vr.119-keyboard-type", 25f, KeyboardTypeStep());
+        yield return ScreenHandStep("vr.119-keyboard-type", 35f, KeyboardTypeStep());
         VRKeyboard.CancelDialog();
         yield return ScreenHandStep("vr.614-keyboard-from-field", 25f, FieldKeyboardStep());
         VRKeyboard.CancelDialog();
@@ -343,11 +344,13 @@ internal sealed partial class SelfTestRunner
     /// <summary>A short trigger pull: the laser click. The Airport hands the passport to the right hand, so the
     /// pull must stay a UI click and not also use the passport (Action_Passport.cs:5 opens it): a step fails if it
     /// opened.</summary>
-    IEnumerator LaserClick(bool left)
+    /// <param name="held">Runs while the trigger is down.</param>
+    IEnumerator LaserClick(bool left, System.Action held = null)
     {
         bool passportShut = PassportManager.instance == null || !PassportManager.instance.isOpen;
         Script(left).Trigger = 1f;
         yield return Wait(0.15f);
+        held?.Invoke();
         Script(left).Trigger = 0f;
         yield return Wait(0.1f);
         if (passportShut && PassportManager.instance != null && PassportManager.instance.isOpen)
@@ -556,17 +559,19 @@ internal sealed partial class SelfTestRunner
             stepNote = $"swiped {before} to {after}";
     }
 
-    /// <summary>vr.119: a 4-character dialog typed by poking with the right fingertip ("ab12"), a fifth key refused
-    /// as full (PackFull: its ring, no tint) with the text unchanged, Shift on with its label at 4.5:1 on the key
+    /// <summary>vr.119: a 6-character dialog typed by poking with the right fingertip ("ab12,'"), a seventh key refused
+    /// as full (PackFull: its ring, no tint) with the text unchanged, two laser clicks beside the keys that do nothing
+    /// (<see cref="PressBesideKeys"/>), Shift on with its label at 4.5:1 on the key
     /// (shot), then Done submits it.</summary>
     IEnumerator KeyboardTypeStep()
     {
+        const string typed = "ab12,'";
         string result = null;
         bool submitted = false;
         if (
             !VRKeyboard.TryOpenDialog(
                 "PeakXR self-test",
-                4,
+                typed.Length,
                 (text, ok) =>
                 {
                     result = text;
@@ -583,15 +588,15 @@ internal sealed partial class SelfTestRunner
         Script(true).Position = head - right * 0.3f + Vector3.down * 0.7f;
         yield return Until(() => VRKeyboard.HasPose, 2f, "keyboard not placed");
         yield return Wait(0.4f);
-        foreach (var c in "ab12")
+        foreach (var c in typed)
         {
             yield return PokeKey(c, KeyKind.Character);
             if (!stepOk)
                 yield break;
         }
-        if (VRKeyboard.DialogText != "ab12")
+        if (VRKeyboard.DialogText != typed)
         {
-            Fail($"typed '{VRKeyboard.DialogText}', not 'ab12'");
+            Fail($"typed '{VRKeyboard.DialogText}', not '{typed}'");
             yield break;
         }
         float since = CueMark();
@@ -599,12 +604,15 @@ internal sealed partial class SelfTestRunner
         yield return ExpectCue(false, DenyReason.PackFull, since);
         if (!stepOk)
             yield break;
-        if (VRKeyboard.DialogText != "ab12")
+        if (VRKeyboard.DialogText != typed)
         {
             Fail($"the refused key typed: '{VRKeyboard.DialogText}'");
             yield break;
         }
         var note = cueNote;
+        yield return PressBesideKeys();
+        if (!stepOk)
+            yield break;
         // Shift on turns its key cream: its label must turn navy with it, or it vanishes (types nothing).
         if (!VRKeyboard.TryKeyLook(KeyKind.Shift, out var shiftOff, out _))
         {
@@ -644,11 +652,69 @@ internal sealed partial class SelfTestRunner
         yield return Until(() => result != null, 1f, "Done did not close the dialog");
         if (!stepOk)
             yield break;
-        if (!submitted || result != "ab12")
+        if (!submitted || result != typed)
             Fail($"submitted {submitted} '{result}'");
         else
             stepNote =
-                $"typed and submitted 'ab12'; fifth key: {note}; Shift-on label {shiftContrast:0.0}:1";
+                $"typed and submitted '{typed}'; one key more: {note}; two clicks beside the keys did nothing; Shift-on label {shiftContrast:0.0}:1";
+    }
+
+    /// <summary>
+    /// Two right laser clicks on the open keyboard that hit no key: halfway between G and H, and just inside the
+    /// plate's left edge. Each must end on the keyboard's plate, press nothing, and leave the keyboard open with its
+    /// dialog text unchanged; a click that went through would reach the menu behind and drop the input focus.
+    /// </summary>
+    IEnumerator PressBesideKeys()
+    {
+        var plate = VRKeyboard.Plate;
+        if (
+            plate == null
+            || !VRKeyboard.TryKey('g', KeyKind.Character, out var g)
+            || !VRKeyboard.TryKey('h', KeyKind.Character, out var h)
+        )
+        {
+            Fail("no keyboard, or no keys G and H on it");
+            yield break;
+        }
+        const float inside = 15f;
+        var edge = plate.TransformPoint(
+            new Vector3(plate.rect.xMin + inside, plate.rect.center.y, 0f)
+        );
+        yield return Beside(Vector3.Lerp(g, h, 0.5f), "between G and H");
+        if (stepOk)
+            yield return Beside(edge, "in the left margin");
+        EndGlance();
+
+        IEnumerator Beside(Vector3 spot, string where)
+        {
+            var before = VRKeyboard.DialogText;
+            AimLaser(false, spot);
+            yield return Wait(0.3f);
+            GameObject over = null;
+            Selectable pressed = null;
+            yield return LaserClick(
+                false,
+                () =>
+                {
+                    over = LaserPointer.Over;
+                    pressed = LaserPointer.PressedControl;
+                }
+            );
+            if (!stepOk)
+                yield break;
+            if (over != plate.gameObject)
+                Fail(
+                    $"the laser {where} is on '{(over != null ? over.name : "nothing")}', not the keyboard's plate"
+                );
+            else if (pressed != null)
+                Fail($"a click {where} pressed '{pressed.name}'");
+            else if (!VRKeyboard.IsOpen)
+                Fail($"a click {where} closed the keyboard");
+            else if (VRKeyboard.DialogText != before)
+                Fail(
+                    $"a click {where} changed the text from '{before}' to '{VRKeyboard.DialogText}'"
+                );
+        }
     }
 
     /// <summary>One poke of the right fingertip (<c>VRKeyboard</c>'s tip, <see cref="Avatar.DrawnHands.PokeTip"/>) on a key: from
@@ -1926,7 +1992,7 @@ internal sealed partial class SelfTestRunner
                 $", opened by a {(left ? "left" : "right")} grip {reach:0.00} m from the eyes held {hold:0.0} s";
     }
 
-    /// <summary>Both hands just past the keyboard's near edge (half its height is about 0.17 m), pointing along it.</summary>
+    /// <summary>Both hands just past the keyboard's near edge (half its height is about 0.18 m), pointing along it.</summary>
     static void KeyboardHands()
     {
         var origin = VRRig.Instance != null ? VRRig.Instance.Origin : null;
@@ -1954,8 +2020,8 @@ internal sealed partial class SelfTestRunner
         };
 
     /// <summary>vr.72: the VR keyboard as a platform text dialog opens it (<see cref="VRKeyboard.TryOpenDialog"/>):
-    /// placed within poking reach of the eyes (<see cref="PokeReach"/>), its face toward them and in plain view; then
-    /// cancelled, which closes the dialog without submitting.</summary>
+    /// placed within poking reach of the eyes (<see cref="PokeReach"/>), its face toward them and in plain view,
+    /// drawn as designed (<see cref="KeyboardFault"/>); then cancelled, which closes the dialog without submitting.</summary>
     IEnumerator KeyboardShot()
     {
         bool closed = false,
@@ -1987,6 +2053,7 @@ internal sealed partial class SelfTestRunner
         // +Z goes into the keys (PokeKey): a panel that faces the eyes points it away from them.
         bool faces = Vector3.Dot(VRKeyboard.PanelRotation * Vector3.forward, panel - eye) > 0f;
         bool hidden = Blocked(eye, Vector3.Lerp(panel, eye, 0.05f), null);
+        var fault = KeyboardFault();
         yield return ShotAt("vr-72-keyboard", panel);
         VRInput.TestOverride = idle;
         VRKeyboard.CancelDialog();
@@ -2000,7 +2067,109 @@ internal sealed partial class SelfTestRunner
             Fail("the keyboard's keys face away from the eyes");
         else if (hidden)
             Fail("geometry hides the keyboard from the eyes");
+        else if (fault != null)
+            Fail(fault);
         else if (submitted)
             Fail("cancelling the keyboard submitted the text");
+    }
+
+    /// <summary>What is wrong with the look of the open keyboard, or null: Enter and Cancel show their icons, no text
+    /// has a halo, the margins around the keys and the heading are even, and no key comes nearer than 12 units to the
+    /// drawn edge of the plate.</summary>
+    static string KeyboardFault()
+    {
+        const float clear = 12f,
+            uneven = 2f;
+        if (!VRKeyboard.IconsReady)
+            return "Enter or Cancel shows no icon";
+        var plate = VRKeyboard.Plate;
+        var halos = Halos(plate);
+        if (halos.Count > 0)
+            return $"text with a halo on the keyboard's plate: {string.Join(", ", halos)}";
+
+        var content = new Rect();
+        var outline = new List<Vector2>();
+        plate.GetComponent<CutPlate>().Outline(outline);
+        for (int i = 0; i < plate.childCount; i++)
+        {
+            var child = (RectTransform)plate.GetChild(i);
+            var rect = child.rect;
+            rect.position += (Vector2)child.localPosition;
+            content =
+                i == 0
+                    ? rect
+                    : Rect.MinMaxRect(
+                        Mathf.Min(content.xMin, rect.xMin),
+                        Mathf.Min(content.yMin, rect.yMin),
+                        Mathf.Max(content.xMax, rect.xMax),
+                        Mathf.Max(content.yMax, rect.yMax)
+                    );
+            if (!child.TryGetComponent<LookButton>(out _))
+                continue;
+            float gap = Clearance(rect, outline);
+            if (gap < clear)
+                return F(
+                    $"key '{child.GetComponentInChildren<TMPro.TMP_Text>().text}' is {gap:0.0} units inside the plate's edge, under {clear:0}"
+                );
+        }
+        float left = content.xMin - plate.rect.xMin,
+            right = plate.rect.xMax - content.xMax,
+            bottom = content.yMin - plate.rect.yMin,
+            top = plate.rect.yMax - content.yMax;
+        return Mathf.Max(left, right, bottom, top) - Mathf.Min(left, right, bottom, top) > uneven
+            ? F(
+                $"uneven margins: left {left:0.0}, right {right:0.0}, bottom {bottom:0.0}, top {top:0.0}"
+            )
+            : null;
+    }
+
+    /// <summary>The smallest distance between <paramref name="rect"/> and an outline around the origin that runs
+    /// counter-clockwise (<see cref="CutPlate.Outline"/>); -1 when a corner of the rect is outside it.</summary>
+    static float Clearance(Rect rect, List<Vector2> outline)
+    {
+        Vector2[] corners =
+        {
+            rect.min,
+            new(rect.xMax, rect.yMin),
+            rect.max,
+            new(rect.xMin, rect.yMax),
+        };
+        float least = float.PositiveInfinity;
+        for (int i = 0; i < outline.Count; i++)
+        {
+            Vector2 a = outline[i],
+                b = outline[(i + 1) % outline.Count];
+            least = Mathf.Min(
+                least,
+                Vector2.Distance(a, Vector2.Max(rect.min, Vector2.Min(rect.max, a)))
+            );
+            foreach (var corner in corners)
+            {
+                // In this edge's slice of the plate, but past the edge.
+                if (
+                    Cross(a, corner) >= 0f
+                    && Cross(corner, b) > 0f
+                    && Cross(b - a, corner - a) < 0f
+                )
+                    return -1f;
+                float along = Vector2.Dot(corner - a, b - a) / (b - a).sqrMagnitude;
+                least = Mathf.Min(least, Vector2.Distance(corner, Vector2.Lerp(a, b, along)));
+            }
+        }
+        return least;
+
+        static float Cross(Vector2 a, Vector2 b) => a.x * b.y - a.y * b.x;
+    }
+
+    /// <summary>The names of the texts under <paramref name="root"/> that ui.world gave a halo. None for anything drawn
+    /// on a plate of ours.</summary>
+    static List<string> Halos(Transform root)
+    {
+        var names = new List<string>();
+        foreach (var tracked in WorldCanvases.Tracked)
+        foreach (var text in tracked.HaloTexts)
+            if (text != null && text.transform.IsChildOf(root))
+                names.Add(text.name);
+        return names;
     }
 }

@@ -440,13 +440,22 @@ internal static class BackdropStrip
     }
 
     /// <summary>An image under the text (an ancestor, or the button's target graphic) is drawn and covers the text's
-    /// centre. Structural, so a closed page is judged the same as an open one.</summary>
+    /// centre. Structural, so a closed page is judged the same as an open one. A <see cref="CutPlate"/> of ours backs
+    /// every text under it, wherever the text lies now: a row scrolled out of view is past the window's edge, but
+    /// masked there, and on the plate whenever it can be seen.</summary>
     private static bool OnKeptBacking(TrackedCanvas t, TMP_Text text)
     {
         var rt = text.rectTransform;
         var centre = rt.TransformPoint(rt.rect.center);
         for (var p = rt.parent; p != null && p != t.Rect; p = p.parent)
         {
+            if (
+                p.TryGetComponent<CutPlate>(out var plate)
+                && plate.enabled
+                && plate.color.a >= 0.5f
+                && plate.canvasRenderer.GetAlpha() >= 0.5f
+            )
+                return true;
             if (p.TryGetComponent<Image>(out var image) && Backs(image, centre))
                 return true;
             if (
