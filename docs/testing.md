@@ -1313,7 +1313,7 @@ Never run it beside `tools/rig2.sh` or `tools/flat-bench.sh`: they do not see ea
 
 ### On Windows
 
-**Not run yet.** It needs Python 3.10 or newer, Steam in offline mode and a terminal without administrator rights.
+Run on 2026-12-28 (Windows 11, RTX 4080 SUPER, Direct3D 11, 12 and Vulkan). It needs Python 3.10 or newer, Steam in offline mode and a terminal without administrator rights.
 
 1. `mise run package` runs on Linux. Copy that checkout's `tools/` and `dist/PeakXR` into one folder on the PC, so that it holds `tools\` and `dist\PeakXR\` side by side.
 2. Copy the `xrmimic-<commit>` folder too and set `RIG_XRMIMIC` to it. Its name then shows in `result.txt`.
@@ -1326,7 +1326,7 @@ py tools\rig.py 1 smoke 900 -peakxr-perf-lenient -peakxr-rig-driver -peakxr-self
 
 The first copy of the game takes 16 GB and some minutes; later runs copy only what changed. Only number 1 works, one run at a time. The script refuses to start while PEAK runs, but it does not see another start that is still copying the game, so start the next one only after the first has ended.
 
-The game opens with the player's own window settings and shares them, as every self-test on Windows does.
+The game opens with the player's own window settings and shares them, as every self-test on Windows does. A `d3d12.dll` or other hook a player keeps in the game folder is copied along: leave it out of the copy to test the plain driver. The embeddable Python package needs its `python3*._pth` file removed, or it does not find `rig2-remote.py`.
 
 ### Environment variables
 
@@ -1344,10 +1344,8 @@ Every run deletes and remakes `i<N>/game` in `RIG_XR_HOME`, so never point it at
 
 ### What it cannot test
 
-- Vulkan: every run passes `-force-d3d11`, as `result.txt` shows.
 - OpenVR and the SteamVR dashboard.
 - Steam Frame controllers.
-- Foveation.
 - The picture after the compositor.
 
 ## Extra rigs on the NVIDIA GPU
