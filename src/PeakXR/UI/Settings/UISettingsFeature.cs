@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
@@ -7,13 +6,12 @@ using PeakXR.Framework;
 using PeakXR.Render;
 using PeakXR.VR;
 using UnityEngine;
-using Zorro.Settings;
 
 namespace PeakXR.UI.Settings;
 
 /// <summary>
-/// ui.settings: a "VR" tab in the game's own settings menu (title and pause), generated from every
-/// PeakXR config entry, plus the feature compatibility report. VR-only: a flat launch keeps the game's menu
+/// ui.settings: every PeakXR config entry in the game's settings menu (title and pause), plus the feature compatibility
+/// report: sections of <see cref="SettingsWindow"/> in the headset, a "VR" tab on the monitor. VR-only: a flat launch keeps the game's menu
 /// untouched (#260); its report goes to the startup log and the bug report.
 /// </summary>
 public sealed class UISettingsFeature : Feature
@@ -23,7 +21,6 @@ public sealed class UISettingsFeature : Feature
     public override int Order => 60;
 
     internal static AccessTools.FieldRef<SharedSettingsMenu, SettingsTABS> TabsRef;
-    internal static AccessTools.FieldRef<SharedSettingsMenu, List<SettingsUICell>> CellsRef;
 
     /// <summary>A forced start keeps the tab even when VR never rendered, so its report and settings
     /// stay reachable.</summary>
@@ -35,12 +32,10 @@ public sealed class UISettingsFeature : Feature
     protected internal override void Install()
     {
         TabsRef = GameMember.Field<SharedSettingsMenu, SettingsTABS>("m_tabs");
-        CellsRef = GameMember.Field<SharedSettingsMenu, List<SettingsUICell>>("m_spawnedCells");
 
         Patch(typeof(SettingsMenuEnablePatch));
         Patch(typeof(ShowSettingsPatch));
         Patch(typeof(LocalizationReloadPatch));
-        Patch(typeof(SliderTextPatch));
         // Only the Controls page note hangs on this name: a game rename must not roll back the whole feature.
         try
         {
@@ -52,7 +47,7 @@ public sealed class UISettingsFeature : Feature
                 $"[ui.settings] Controls page note skipped: {e.GetBaseException().Message}"
             );
         }
-        // Nor must a renamed language event: only the refit after a language change hangs on it.
+        // Nor must a renamed language event: only the new texts after a language change hangs on it.
         try
         {
             HookLanguage();
@@ -60,23 +55,18 @@ public sealed class UISettingsFeature : Feature
         catch (System.Exception e)
         {
             Plugin.Log.LogWarning(
-                $"[ui.settings] settings page not refitted on a language change: {e.GetBaseException().Message}"
+                $"[ui.settings] settings page not drawn again on a language change: {e.GetBaseException().Message}"
             );
         }
-        Plugin.Log.LogInfo(
-            SliderTextPatch.Target != null
-                ? "[ui.settings] VR tab sliders: FloatSettingUI.GetFormattedString patched, rows keep their own format"
-                : "[ui.settings] VR tab sliders: no FloatSettingUI.GetFormattedString (game before 3.1.0), Expose formats rows"
-        );
-
         Plugin.Settings.SettingChanged += VRTab.OnSettingChanged;
-        // render.fixes installs first (order -800): the MSAA row reads Off while foveation holds it at 1.
+        // render.fixes installs first (order -800): the MSAA row is held at 1 while foveation runs.
         if (FeatureManager.IsActive<RenderFixesFeature>())
             VRTab.LockWhen(
                 RenderFixesFeature.Msaa,
                 1,
-                () => RenderFixesFeature.MsaaLocked ? "Off (foveation on)" : null
+                () => RenderFixesFeature.MsaaLocked ? "Off while foveated rendering is on." : null
             );
+        SettingsSections.WantIcons();
         var saver = new GameObject("PeakXR_SettingsSaver");
         Object.DontDestroyOnLoad(saver);
         saver.AddComponent<ConfigSaver>();
@@ -86,10 +76,11 @@ public sealed class UISettingsFeature : Feature
     /// <summary>Raised once every shown text has its new string (A/LocalizedText.cs:528). Never inlined: a missing field
     /// throws where the method holding it is compiled, which must be inside the caller's try.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void HookLanguage() => LocalizedText.OnLangugageChanged += VRTabGrid.RefitSoon;
+    private static void HookLanguage() =>
+        LocalizedText.OnLangugageChanged += SettingsWindow.RebuildSoon;
 }
 
-/// <summary>Saves the config file shortly after the last change made from the tab.</summary>
+/// <summary>Saves the config file shortly after the last change made in the settings.</summary>
 internal sealed class ConfigSaver : MonoBehaviour
 {
     private void Update() => ConfigWriter.Tick(force: false);
@@ -104,11 +95,15 @@ internal sealed class ConfigSaver : MonoBehaviour
 [HarmonyPatch]
 internal static class SettingsMenuEnablePatch
 {
+    /// <summary>The frame a settings menu opened in. The game shows its tab again in the same call.</summary>
+    internal static int OpenedFrame { get; private set; } = -1;
+
     private static MethodBase TargetMethod() =>
         GameMember.Method(typeof(SharedSettingsMenu), "OnEnable");
 
     private static void Prefix(SharedSettingsMenu __instance)
     {
+        OpenedFrame = Time.frameCount;
         // A throw here would leave the game's settings menu half set up.
         try
         {
@@ -154,9 +149,8 @@ internal static class SettingsMenuEnablePatch
 }
 
 /// <summary>
-/// Fills the VR tab, and lays the game's own tabs out for the headset. The game spawns nothing for the unknown
-/// category, then the generated rows are spawned with the game's own cell prefab and added to its cell list so the next
-/// tab switch clears them.
+/// Shows <see cref="SettingsWindow"/> in place of the tabs it takes over: in the headset all but another mod's own page,
+/// on the monitor the VR tab. The game then gets a category it knows nothing of, so it clears its rows and spawns none.
 /// A/SharedSettingsMenu.cs:39 <c>public void ShowSettings(SettingsCategory category)</c>.
 /// </summary>
 [HarmonyPatch]
@@ -169,11 +163,19 @@ internal static class ShowSettingsPatch
             new[] { typeof(SettingsCategory) }
         );
 
-    private static void Postfix(SharedSettingsMenu __instance, SettingsCategory category)
+    private static void Prefix(
+        SharedSettingsMenu __instance,
+        ref SettingsCategory category,
+        out SettingsCategory __state
+    )
     {
+        __state = category;
+        if (!Ours)
+            return;
         try
         {
-            Fill(__instance, category);
+            if (Takes(__instance, category))
+                category = VRTab.Category;
         }
         catch (System.Exception e)
         {
@@ -181,82 +183,57 @@ internal static class ShowSettingsPatch
         }
     }
 
-    private static void Fill(SharedSettingsMenu __instance, SettingsCategory category)
+    // Last: another mod's own postfix has switched its page off by now, so the window does not take that over.
+    [HarmonyPriority(Priority.Last)]
+    private static void Postfix(SharedSettingsMenu __instance, SettingsCategory __state)
     {
-        // A VR session keeps restripping the game's rows even when the tab was never added; a session that added the
-        // tab and lost VR still clears its grid.
-        if (!UISettingsFeature.TabAdded && !VRSession.Active)
+        if (!Ours)
             return;
-        foreach (var spawned in UISettingsFeature.CellsRef(__instance))
-            World.RowStripReport.Born(spawned);
-        // Every tab switch spawns new rows into the open page; their row backings would stay drawn until the
-        // next page change.
-        World.WorldCanvases.Restrip(__instance);
-        VRTabGrid.Clear(__instance);
-        if (category != VRTab.Category)
-        {
-            if (VRSession.Active)
-                VRTabGrid.TryShowGameTab(__instance);
-            return;
-        }
-        Guide.GuideRows.Menu = __instance;
-        // One page laid out for the headset, or at scale 1 on a forced start that is not rendering.
-        if (!VRTabGrid.TryShow(__instance))
-        {
-            // The fallback: the open page's rows straight into the game's list, which does not scroll, under its action,
-            // so START, NEXT and DONE stay in reach.
-            var rows = VRTab.ShownRows(out var groups);
-#pragma warning disable CA2000 // the spawned cell holds the row, as it holds every other generated row
-            var end = VRTab.EndRow(groups);
-#pragma warning restore CA2000
-            var first = true;
-            if (end != null)
-                Spawn(__instance, end, ref first);
-            foreach (var setting in rows)
-                Spawn(__instance, setting, ref first);
-        }
-        VRTab.Filled();
-    }
-
-    /// <summary>One row in the game's own cell prefab, registered in its cell list so the next tab switch clears it;
-    /// null when the game cannot draw it.</summary>
-    internal static SettingsUICell Spawn(SharedSettingsMenu menu, Setting setting, ref bool first)
-    {
-        var cell = Object
-            .Instantiate(menu.m_settingsCellPrefab, menu.m_settingsContentParent)
-            .GetComponent<SettingsUICell>();
-        UISettingsFeature.CellsRef(menu).Add(cell);
-        World.RowStripReport.Born(cell);
         try
         {
-            cell.Setup(setting);
+            if (Takes(__instance, __state))
+                SettingsWindow.Show(__instance, __state);
+            else
+                SettingsWindow.Hide(__instance);
+            World.WorldCanvases.Restrip(__instance);
         }
         catch (System.Exception e)
         {
-            // One row the game can't draw (missing cell prefab in a future build) must not empty the tab.
-            Plugin.Log.LogWarning(
-                $"[ui.settings] Row {setting.GetType().Name} failed: {e.GetBaseException().Message}"
-            );
-            return null;
+            PatchGuard.Fail<UISettingsFeature>(e);
         }
-        if (setting is IConfigRow configRow)
-            SettingPreviews.Track(configRow.Entry, cell);
-        if (setting is ChoiceRow choice)
-        {
-            DropdownContrast.Apply(cell);
-            choice.ShowHold(cell);
-        }
-        else if (setting is Guide.GuideRow guideRow)
-            Guide.GuideRows.Spawned(guideRow, cell);
-        // The game staggers fade-ins 50 ms apart; all at once, only the first cell plays its sound.
-        var sfx = cell.fadeInSFX;
-        if (!first)
-            cell.fadeInSFX = null;
-        cell.FadeIn();
-        cell.fadeInSFX = sfx;
-        first = false;
-        return cell;
     }
+
+    /// <summary>The game asks every setting for its category, so one of another mod that throws there ends the call
+    /// before our postfix. The window can do without that one
+    /// (<see cref="SettingsSections.CategoryOf"/>), so it opens all the same, and it never stays over a tab it does not
+    /// take. There the game's own failure goes on as without the mod.</summary>
+    private static System.Exception Finalizer(
+        System.Exception __exception,
+        SharedSettingsMenu __instance,
+        SettingsCategory __state
+    )
+    {
+        if (__exception == null || !Ours)
+            return __exception;
+        bool takes = Takes(__instance, __state);
+        if (takes)
+            Plugin.Log.LogWarning(
+                $"[ui.settings] the game's settings page failed, the window opens without it: {__exception}"
+            );
+        Postfix(__instance, __state);
+        return takes ? null : __exception;
+    }
+
+    /// <summary>A flat launch has neither the tab nor the window. A session that added the tab and lost VR has.</summary>
+    private static bool Ours => UISettingsFeature.TabAdded || VRSession.Active;
+
+    private static bool Takes(SharedSettingsMenu menu, SettingsCategory category) =>
+        !SettingsWindow.Broken
+        && (
+            SettingsWindow.InWorld(menu)
+                ? !SettingsSections.HasOwnPage(category)
+                : category == VRTab.Category
+        );
 }
 
 /// <summary>Re-injects PeakXR strings after a language change rebuilds the table. A/LocalizedText.cs:206.</summary>

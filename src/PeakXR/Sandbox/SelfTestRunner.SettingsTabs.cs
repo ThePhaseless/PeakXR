@@ -1,6 +1,8 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using PeakXR.Core;
+using PeakXR.Framework;
 using PeakXR.UI.Common;
 using PeakXR.UI.Guide;
 using PeakXR.UI.Settings;
@@ -8,14 +10,13 @@ using PeakXR.UI.World;
 using PeakXR.VR;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Zorro.ControllerSupport;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>The settings window as a whole (#463): every tab readable and uncut on every way into it, and the game's own
-/// again once VR stops.</summary>
+/// <summary>The settings window as a whole (#463): every section readable and uncut on every way into it, and the game's own
+/// page again once VR stops.</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>What <see cref="SettingsTabsStep"/> and the title's vr.30 collect about one settings window.</summary>
@@ -34,18 +35,17 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.680: the settings window. Opened again from the pause menu's main page with no tab clicked, on the VR tab and on
-    /// General, it keeps its smallest text at <see cref="ReadableText.MinDegrees"/> (the game fills the tab in
-    /// <c>OnEnable</c>, while the canvas still has the main page's scale). So does every game tab and the first page of
-    /// every VR category, top row included, with no text, tab name or button caption cut; a game tab's rows start at the
-    /// window's left edge and scroll to the last one. The menu stands still: what it measures, and so its place, is the same
-    /// on every tab, on the longest and the shortest pages and while BACK is grown by its hover. Then another
-    /// <c>UI.MenuWidth</c> and <c>UI.TextScale</c> 1.5, each changed with the page open. Shots of every tab and category for
-    /// the picture check (#178). The caller puts the settings back.
+    /// vr.680: the settings window. Opened again from the pause menu's main page with nothing clicked, it is where it was
+    /// left and keeps its smallest text at <see cref="ReadableText.MinDegrees"/> (the game fills the page in
+    /// <c>OnEnable</c>, while the canvas still has the main page's scale). So does every section, with no text, section name
+    /// or caption cut. The menu stands still: what it measures, and so its place, is the same in every section, with every
+    /// page's button open, before a practice and in the setup. Then a menu 2.4 m wide and <c>UI.TextScale</c> 1.5 and 2,
+    /// each changed with the window open. Shots of every section for the picture check (#178). The caller puts the settings
+    /// back.
     /// </summary>
     IEnumerator SettingsTabsStep()
     {
-        // The setup page marks the setup done when it is left, and its second step needs a belt.
+        // The setup marks itself done when it is left, and its second step needs a belt.
         setupSaved.Clear();
         if (GuideFeature.SetupDone is { } done)
             setupSaved.Add((done, done.GetSerializedValue()));
@@ -55,256 +55,133 @@ internal sealed partial class SelfTestRunner
             bodySlots.BoxedValue = true;
         }
 
-        yield return OpenVRTab();
+        yield return OpenVRTab(SettingCatalog.ItemsBeltPage);
         if (!stepOk)
             yield break;
         yield return HandsAside();
         var menu = vrTabMenu;
-        var tabs = UISettingsFeature.TabsRef(menu);
-        var vr = TabOf(menu, VRTab.Category);
         var check = new WindowCheck { Menu = menu };
-
-        VRTabGrid.Select(menu, SettingCatalog.ComfortTurningPage);
-        yield return Wait(FillSeconds);
-        yield return ColdOpen(check, VRTab.Category);
+        yield return CloseAndOpen(menu);
         if (!stepOk)
             yield break;
-        if (!VRTabGrid.Shown)
-        {
-            Fail("cold open: the VR tab fell back to plain rows (see the [ui.settings] warning)");
-            yield break;
-        }
-        if (VRTab.Nav.Current != SettingCatalog.ComfortTurningPage)
-            check.Fails.Add($"cold open shows {VRTab.Nav.Current}, want the page left open");
-        if (TabOf(menu, SettingsCategory.General) is { } general)
-        {
-            tabs.Select(general);
-            yield return Wait(FillSeconds);
-            yield return ColdOpen(check, SettingsCategory.General);
-            if (!stepOk)
-                yield break;
-        }
-        else
-            check.Fails.Add("no General tab");
+        yield return Wait(0.5f);
+        JudgeWindow(check, "opened cold");
+        if (VRTab.Place.Row != "page." + SettingCatalog.ItemsBeltPage)
+            check.Fails.Add(
+                $"opened again it stands at {VRTab.Place.Row}, want the page left open"
+            );
+        yield return ShotAt("vr-680-cold", CentreOf(menu.transform), 0f, hideBody: true);
 
-        int judged = 0;
-        foreach (var tab in tabs.buttons.ToArray())
+        yield return AllBuilt(menu);
+        var window = SettingsWindow.On(menu);
+        foreach (var section in window.Sections.ToArray())
         {
-            if (tab == null || tab.category == VRTab.Category)
-                continue;
-            yield return JudgeGameTab(check, tab, $"vr-680-tab-{tab.category}");
-            judged++;
-        }
-
-        tabs.Select(vr);
-        yield return Wait(FillSeconds);
-        foreach (var category in SettingCatalog.Children(SettingCatalog.MainPage))
-        {
-            yield return OpenRow(category.Id);
-            if (SettingCatalog.CategoryOf(VRTab.OpenPage) != category.Id)
-                check.Fails.Add($"{category.Title} opened {VRTab.OpenPage}");
-            JudgeVRPage(check, category.Title);
+            window.EntryOf(section.Id).onClick.Invoke();
+            // Past the menu's slow re-measure (0.5 s).
+            yield return Wait(0.7f);
+            JudgeWindow(check, section.Title);
             yield return ShotAt(
-                $"vr-680-vr-{VRTab.Nav.Title.Replace(' ', '-')}",
-                CentreOf(menu.m_settingsContentParent),
+                $"vr-680-{section.Title.Replace(' ', '-')}",
+                CentreOf(menu.transform),
                 0f,
                 hideBody: true
             );
         }
-        check.Notes.Add($"{judged} game tabs");
+        check.Notes.Add($"{window.Sections.Count} sections");
         yield return MenuStill(check);
-        yield return OtherMenuSettings(check, vr);
+        yield return OtherMenuSettings(check);
 
         check.Notes.Add(F($"smallest text {check.Least:0.00} deg ({check.LeastAt})"));
         SetupRestore();
         Conclude(check.Fails, check.Notes);
     }
 
-    /// <summary>vr.680: closes the pause menu, opens its settings again with <paramref name="selected"/> still the open tab
-    /// and clicks nothing: a tab's click would lay the page out again and hide a wrong first fill.</summary>
-    IEnumerator ColdOpen(WindowCheck check, SettingsCategory selected)
+    /// <summary>The window as it stands: readable, uncut, on top of a wall that holds the menu, and the menu as large as on
+    /// the first look.</summary>
+    static void JudgeWindow(WindowCheck check, string when, bool still = true)
     {
-        ClosePause();
-        yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
-        if (!stepOk)
-            yield break;
-        yield return OpenSettingsPage();
-        if (!stepOk)
-            yield break;
-        yield return Wait(1f);
-        var what = selected == VRTab.Category ? "VR" : selected.ToString();
-        var open = UISettingsFeature.TabsRef(check.Menu).selectedButton;
-        if (openedSettings != check.Menu || open == null || open.category != selected)
-            check.Fails.Add($"cold open: the {what} tab is not the open one any more");
-        if (ShownPage(check.Menu) == null)
-            check.Fails.Add($"cold open: no page laid out on the {what} tab");
-        JudgeFloor(check, $"{what} tab opened cold", check.Menu.transform);
-        yield return ShotAt(
-            $"vr-680-cold-{what}",
-            CentreOf(check.Menu.m_settingsContentParent),
-            0f,
-            hideBody: true
-        );
-    }
-
-    /// <summary>One of the game's tabs, selected here and left at its top: readable, uncut, across the window, scrolled to
-    /// its last row, and drawn over a wall that holds the menu.</summary>
-    IEnumerator JudgeGameTab(WindowCheck check, SettingsTABSButton tab, string shot)
-    {
-        var menu = check.Menu;
-        var what = tab.category + " tab";
-        UISettingsFeature.TabsRef(menu).Select(tab);
-        // Past the menu's slow re-measure (0.5 s).
-        yield return Wait(0.7f);
-        JudgeStill(check, what);
-        // The game fades its rows in one after another; a faded row is not read.
-        yield return Wait(0.5f);
-        var page = ShownPage(menu);
-        if (page == null || page.VR || !menu.TryGetComponent<SettingsWindow>(out var window))
+        if (SettingsWindow.On(check.Menu) is not { } window)
         {
-            check.Fails.Add($"{what}: not laid out across the window");
-            yield break;
-        }
-        JudgeFloor(check, what, menu.transform);
-        TextsCut(page.Grid.transform, what, check.Fails);
-        TabNamesCut(menu, what, check.Fails);
-        int outside = RowsOutside(menu);
-        if (outside > 0)
-            check.Fails.Add($"{what}: {outside} rows outside the window");
-        var topRow = menu.transform.Find("PeakXR_TopRow");
-        if (
-            WorldCanvases.WallOnTopOf(menu)
-            && !(OnTop.AllOnTop(page.Grid.transform) && OnTop.AllOnTop(topRow))
-        )
-            check.Fails.Add(
-                $"{what}: the menu is drawn on top of a wall but its page or top row is not"
-            );
-        if (page.Rows.Count == 0)
-        {
-            check.Fails.Add($"{what}: no rows");
-            yield break;
-        }
-        ((RectTransform)page.Rows[0].transform).GetWorldCorners(edgeCorners);
-        float left = menu.transform.InverseTransformPoint(edgeCorners[0]).x - window.Window.xMin;
-        if (Mathf.Abs(left) > 5f)
-            check.Fails.Add(F($"{what}: rows start {left:0} px off the window's left edge"));
-        yield return ShotAt(shot, CentreOf(page.Grid.transform), 0f, hideBody: true);
-
-        page.Scroll.verticalNormalizedPosition = 0f;
-        yield return Wait(0.3f);
-        var last = page.Rows[page.Rows.Count - 1];
-        if (!Within((RectTransform)last.transform, page.Scroll.viewport, horizontal: false))
-            check.Fails.Add($"{what}: scrolling to the end leaves the last row outside the view");
-        page.Scroll.verticalNormalizedPosition = 1f;
-    }
-
-    /// <summary>The VR tab's page on show: readable with the top row, and no text or caption cut.</summary>
-    static void JudgeVRPage(WindowCheck check, string name)
-    {
-        var page = PageOn(check.Menu);
-        if (page == null || !page.VR)
-        {
-            check.Fails.Add($"{name}: the VR tab fell back to plain rows");
+            check.Fails.Add($"{when}: the settings window is not on show");
             return;
         }
-        JudgeFloor(check, name, check.Menu.transform);
-        TextsCut(page.Grid.transform, name, check.Fails);
-        CutCaptions(check.Menu, name, "PeakXR_Nav", check.Fails);
-        CutCaptions(check.Menu, name, "PeakXR_Action", check.Fails);
-        TabNamesCut(check.Menu, name, check.Fails);
+        var root = window.Plate.transform;
+        if (still)
+            JudgeStill(check, when);
+        JudgeFloor(check, when, root);
+        TextsCut(root, when, check.Fails);
+        NamesWhole(window, when, check.Fails);
+        if (WorldCanvases.WallOnTopOf(check.Menu) && !OnTop.AllOnTop(root))
+            check.Fails.Add($"{when}: the menu is drawn on top of a wall but the window is not");
     }
 
-    /// <summary>vr.680: the menu measures the same on the VR tab's longest page, on its shortest ones and while BACK is
-    /// selected, which grows it as the laser does.</summary>
+    /// <summary>vr.680: the menu measures the same with every page's button open and in the window's other views.</summary>
     static IEnumerator MenuStill(WindowCheck check)
     {
-        var menu = check.Menu;
-        if (LongestPage() is { } longest)
-        {
-            SelectWithAdvanced(menu, longest.Key);
-            yield return Wait(0.7f);
-            JudgeStill(check, longest.Title + " with Advanced");
-        }
-        var back = InfoCell.BackButton(menu);
-        if (back != null && EventSystem.current != null)
-        {
-            EventSystem.current.SetSelectedGameObject(back.gameObject);
-            yield return Wait(0.7f);
-            JudgeStill(check, "BACK selected");
-            EventSystem.current.SetSelectedGameObject(null);
-        }
-        else
-            check.Fails.Add("no BACK button or event system");
+        MoreOpen(open: true);
+        GuideRows.Rebuild();
+        SettingsWindow.On(check.Menu).List.Bar.value = 1f;
+        yield return Wait(0.7f);
+        JudgeWindow(check, "every page open, at the end");
+        MoreOpen(open: false);
         if (!GuideRows.Shown)
         {
-            check.Notes.Add("comfort-first view and setup not judged: ui.guide not shown");
+            check.Notes.Add("practice view and setup not judged: ui.guide not shown");
             yield break;
         }
         GuideRows.ComfortFirst = true;
         GuideRows.Rebuild();
         yield return Wait(0.7f);
-        JudgeStill(check, "the comfort-first view");
+        JudgeWindow(check, "the choices before a practice");
+        ViewIs(check.Menu, SettingsView.Practice, "Start", check.Fails);
         GuideRows.ComfortFirst = false;
-        VRTabGrid.Select(menu, SettingCatalog.SetupPage);
-        yield return Wait(FillSeconds);
-        yield return ClickRow(SetupNav);
-        EndIs(menu, SetupBeltNav, "Done", check.Fails);
+        yield return ToBeltStep(check.Menu, check.Fails);
         yield return Wait(0.7f);
-        JudgeStill(check, "the setup's belt step");
+        JudgeWindow(check, "the setup's belt step");
+        yield return GoToPage(check.Menu, SettingCatalog.DefaultPage);
     }
 
-    /// <summary>vr.680: a menu of another width, then larger text, each changed while the VR tab's longest page is open, so
-    /// the page must fit itself again without a fill; then the longest game tab.</summary>
-    IEnumerator OtherMenuSettings(WindowCheck check, SettingsTABSButton vr)
+    /// <summary>vr.680: another menu width and larger text, each changed while the window is open, so it must fit itself
+    /// again without a click.</summary>
+    IEnumerator OtherMenuSettings(WindowCheck check)
     {
         var menu = check.Menu;
-        var tabs = UISettingsFeature.TabsRef(menu);
-        if (!LongestGameTab(tabs, out var longestTab, out _, out _) || longestTab == null)
-        {
-            check.Fails.Add("no game tab with settings");
-            yield break;
-        }
-        var longest = LongestPage();
-        foreach (var key in new[] { "MenuWidth", "TextScale" })
-        {
-            if (Bound("UI", key) is not { } entry || longest == null)
+        foreach (
+            var (key, value) in new[]
             {
-                check.Fails.Add($"no UI.{key} or no page of settings");
+                ("MenuWidth", 2.4f),
+                ("TextScale", 1.5f),
+                ("TextScale", 2f),
+            }
+        )
+        {
+            if (Bound("UI", key) is not { } entry)
+            {
+                check.Fails.Add($"no UI.{key}");
                 continue;
             }
-            tabs.Select(vr);
-            SelectWithAdvanced(menu, longest.Key);
-            yield return Wait(FillSeconds);
             string was = entry.GetSerializedValue();
             setupSaved.Add((entry, was));
-            // 2.4 m, or 2.2 m where 2.4 is the default this run already judged.
-            float value =
-                key == "TextScale" ? 1.5f
-                : Mathf.Approximately((float)entry.DefaultValue, 2.4f) ? 2.2f
-                : 2.4f;
             entry.BoxedValue = value;
             // Past the refit and the menu's re-measure.
             yield return Wait(1.2f);
+            yield return AllBuilt(menu);
             var what = F($"UI.{key} {value:0.0}");
-            JudgeVRPage(check, $"{what}, {longest.Title}");
-            foreach (var group in VRTab.BuildGroups())
-                StripHolds(group, check.Fails);
+            if (SettingsWindow.On(menu) is not { } window)
+            {
+                check.Fails.Add($"{what}: the settings window is gone");
+                yield break;
+            }
+            // Another width measures otherwise by design.
+            yield return WalkRows(window, () => JudgeWindow(check, what, still: false));
+            window.List.Bar.value = 0f;
+            yield return Frames(2);
             yield return ShotAt(
-                $"vr-680-{key}",
-                CentreOf(menu.m_settingsContentParent),
+                F($"vr-680-{key}-{value:0.0}"),
+                CentreOf(menu.transform),
                 0f,
                 hideBody: true
             );
-
-            tabs.Select(longestTab);
-            yield return Wait(1.2f);
-            var tabName = $"{what}, {longestTab.category} tab";
-            JudgeFloor(check, tabName, menu.transform);
-            if (ShownPage(menu) is { } page)
-                TextsCut(page.Grid.transform, tabName, check.Fails);
-            else
-                check.Fails.Add($"{tabName}: not laid out");
-            TabNamesCut(menu, tabName, check.Fails);
             entry.SetSerializedValue(was);
             yield return Wait(FillSeconds);
         }
@@ -313,11 +190,12 @@ internal sealed partial class SelfTestRunner
     bool vrStoppedHere;
 
     /// <summary>
-    /// vr.681: once VR stops the settings page is the game's own again. Its top row's parts have the parents, rects and
-    /// text settings they had before VR touched them (read on the closed menu), every tab button the game's look, the rows
-    /// stand in the game's list, and nothing of the page is left: with the menu open, with it closed and opened flat, and
-    /// with a VR tab that was added by a start in an open menu. Each start lays the page out again, with no tab flashing
-    /// white. The caller turns VR back on (<see cref="VRBackOn"/>).
+    /// vr.681: once VR stops the settings page is the game's own again: its title, strip, tabs, Back and content area as
+    /// they were before VR touched them (read on the closed menu after a <c>Restore</c>), its rows in its own list, and
+    /// nothing of the mod's left but the "VR" tab. With one of the game's sections lit its tab is selected; with one of the
+    /// mod's the VR tab shows the same list with only the mod's sections, and every control in it works. Each start with the
+    /// menu open brings the window back with no plate flashing white, also over that form, with a VR tab taken away, and with
+    /// another mod's page on show. The caller turns VR back on (<see cref="VRBackOn"/>).
     /// </summary>
     IEnumerator SettingsRestoreStep()
     {
@@ -340,60 +218,101 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var fails = new List<string>();
-        var notes = new List<string>();
-        bool touched = menu.TryGetComponent<SettingsWindow>(out _);
-        if (touched)
+        // Closing the menu leaves the game's parts off.
+        SettingsWindow.Restore(menu);
+        yield return null;
+        var vanilla = GameLook(menu);
+        if (vanilla.Find(part => !part.On) is { Part: { } off })
         {
-            VRTabGrid.Clear(menu);
-            SettingsWindow.Restore(menu);
-        }
-        notes.Add(
-            touched
-                ? "compared with the menu after a first restore (an earlier step opened it)"
-                : "compared with the untouched menu"
-        );
-        var vanilla = TopRowLook(menu);
-        if (vanilla.Count < 4)
-        {
-            Fail($"only {vanilla.Count} parts of the game's top row found");
+            Fail($"set-up: {off} is off after a restore of the closed menu");
             yield break;
         }
+        if (vanilla.Count < 10)
+        {
+            Fail($"set-up: only {vanilla.Count} parts of the game's page found");
+            yield break;
+        }
+        var general = SettingsSections.IdOf(SettingsCategory.General);
 
-        yield return OpenSettingsPage();
+        // 1. Opened twice and filled once more with General lit, then VR stops.
+        VRTab.Place.Open(general);
+        yield return CloseAndOpen(menu);
         if (!stepOk)
             yield break;
         yield return HandsAside();
-        var tabs = UISettingsFeature.TabsRef(menu);
-        var general = TabOf(menu, SettingsCategory.General);
-        if (openedSettings != menu || general == null)
-        {
-            Fail("another settings page opened, or it has no General tab");
+        yield return CloseAndOpen(menu);
+        if (!stepOk)
             yield break;
-        }
-        // A game tab: the VR tab keeps its page, at scale 1, after VR.
-        tabs.Select(general);
-        yield return Wait(0.7f);
-        if (!LaidOut(menu))
-            fails.Add("set-up: the General tab is not laid out for VR");
-
+        menu.ShowSettings(SettingsCategory.General);
+        yield return Frames(2);
+        if (SettingsWindow.On(menu) is not { World: true } window || !window.IsLit(general))
+            fails.Add("set-up: the window does not show General in VR");
         yield return StopVR();
-        VanillaMisses("stopped with the menu open", menu, vanilla, true, fails);
-        yield return StartVR("started with the menu open", menu, fails);
+        Vanilla("stopped at General", SettingsCategory.General);
 
+        // 2. Started in the open menu.
+        yield return StartVR("started with the menu open", menu, fails);
+        if (SettingsWindow.On(menu) is not { } again || !again.IsLit(general))
+            fails.Add("started with the menu open: not at General");
+
+        // 3. Stopped with a section of the mod lit.
+        yield return GoToPage(menu, SettingCatalog.ComfortPage);
+        yield return StopVR();
+        yield return MonitorForm(menu, vanilla, fails);
+
+        // 4. The game's tab there and back.
+        var tabs = UISettingsFeature.TabsRef(menu);
+        tabs.Select(SettingsSections.TabOf(menu, SettingsCategory.General));
+        yield return Wait(0.3f);
+        Vanilla("General on the monitor", SettingsCategory.General);
+        tabs.Select(SettingsSections.TabOf(menu, VRTab.Category));
+        yield return Wait(0.3f);
+        if (SettingsWindow.On(menu) is not { World: false })
+            fails.Add("the VR tab chosen again on the monitor shows no settings");
+        // The game's page throws on this setting, and the form still leaves it.
+        AddStandIn(new HomelessStandIn(SettingsCategory.General));
+        try
+        {
+            tabs.Select(SettingsSections.TabOf(menu, SettingsCategory.General));
+            fails.Add("set-up: the game's page took a setting that throws for its category");
+        }
+        catch (System.InvalidOperationException)
+        {
+            // The game's own failure, as without the mod.
+        }
+        finally
+        {
+            StandInsRestore();
+        }
+        yield return Frames(2);
+        if (menu.TryGetComponent<SettingsWindow>(out _))
+            fails.Add("General with a setting that throws leaves the mod's settings on show");
+        tabs.Select(SettingsSections.TabOf(menu, VRTab.Category));
+        yield return Wait(0.3f);
+
+        // 5. Started over that form.
+        yield return StartVR("started on the VR tab", menu, fails);
+        if (menu.m_settingsContentParent.Find("PeakXR_Settings") != null)
+            fails.Add("started on the VR tab: the monitor's page is left");
+
+        // 6. Stopped closed, opened flat.
+        window = SettingsWindow.On(menu);
+        if (window != null)
+            window.EntryOf(general).onClick.Invoke();
+        tabs.selectedButton = SettingsSections.TabOf(menu, SettingsCategory.General);
         ClosePause();
         yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
         if (!stepOk)
             yield break;
         yield return StopVR();
-        VanillaMisses("stopped with the menu closed", menu, vanilla, false, fails);
         yield return OpenSettingsPage();
         if (!stepOk)
             yield break;
         yield return Wait(0.5f);
-        VanillaMisses("opened flat", menu, vanilla, true, fails);
+        Vanilla("opened flat", SettingsCategory.General);
 
-        // As a menu that was open before VR ever started: no VR tab yet.
-        if (TabOf(menu, VRTab.Category) is { } old)
+        // 7. As a menu that was open before VR ever started: no VR tab yet.
+        if (SettingsSections.TabOf(menu, VRTab.Category) is { } old)
         {
             tabs.buttons.Remove(old);
             Destroy(old.gameObject);
@@ -402,13 +321,115 @@ internal sealed partial class SelfTestRunner
         else
             fails.Add("set-up: no VR tab to take away");
         yield return StartVR("started with no VR tab", menu, fails);
-        if (TabOf(menu, VRTab.Category) == null)
+        if (SettingsSections.TabOf(menu, VRTab.Category) == null)
             fails.Add("VR started in an open menu added no VR tab");
         yield return StopVR();
-        VanillaMisses("stopped with the new VR tab", menu, vanilla, true, fails);
+        Vanilla("stopped with the new VR tab", SettingsCategory.General);
         yield return StartVR("started again", menu, fails);
-        notes.Add($"{vanilla.Count} parts, {tabs.buttons.Count} tabs, 3 stops");
-        Conclude(fails, notes);
+
+        // 8. Stopped on the page of another mod.
+        const SettingsCategory added = (SettingsCategory)77;
+        AddTestTab(menu, added, "Test tab");
+        GuideRows.Rebuild();
+        yield return Wait(0.3f);
+        if (SettingsWindow.On(menu) is { } shown)
+            shown.EntryOf(SettingsSections.IdOf(added)).onClick.Invoke();
+        yield return Wait(0.3f);
+        yield return StopVR();
+        if (tabs.selectedButton != testTab || !testMarker.activeInHierarchy)
+            fails.Add("stopped on another mod's page: its tab or its page is gone");
+        Vanilla("stopped on another mod's page", null);
+        TestTabRestore();
+        yield return null;
+        yield return StartVR("started last", menu, fails);
+        Conclude(fails, new List<string> { $"{vanilla.Count} parts of the game's page, 5 stops" });
+
+        void Vanilla(string when, SettingsCategory? open) =>
+            VanillaMisses(when, menu, vanilla, open, fails);
+    }
+
+    /// <summary>vr.681: the mod's settings on the monitor, on the VR tab of the game's own page.</summary>
+    static IEnumerator MonitorForm(
+        SharedSettingsMenu menu,
+        List<(string Part, bool On, string Look)> vanilla,
+        List<string> fails
+    )
+    {
+        const string when = "stopped at Comfort";
+        var tabs = UISettingsFeature.TabsRef(menu);
+        if (tabs.selectedButton == null || tabs.selectedButton.category != VRTab.Category)
+            fails.Add($"{when}: the VR tab is not the open one");
+        if (SettingsWindow.On(menu) is not { World: false } window)
+        {
+            fails.Add($"{when}: the VR tab shows no settings");
+            yield break;
+        }
+        SameParts(when, menu, vanilla, fails);
+        if (window.Ribbon != null)
+            fails.Add($"{when}: a second Back is drawn");
+        var want = SettingCatalog.Children(SettingCatalog.MainPage).Select(p => p.Id);
+        if (!want.SequenceEqual(window.Sections.Select(s => s.Id), System.StringComparer.Ordinal))
+            fails.Add($"{when}: the sections are not exactly the mod's");
+        if (!window.IsLit(SettingCatalog.ComfortPage))
+            fails.Add($"{when}: it shows {window.List.Lit}, want Comfort");
+        var area = (RectTransform)menu.m_settingsContentParent;
+        var corners = new Vector3[4];
+        window.Plate.rectTransform.GetWorldCorners(corners);
+        foreach (var corner in corners)
+        {
+            Vector2 at = area.InverseTransformPoint(corner);
+            var room = area.rect;
+            if (
+                at.x < room.xMin - 2f
+                || at.x > room.xMax + 2f
+                || at.y < room.yMin - 2f
+                || at.y > room.yMax + 2f
+            )
+            {
+                fails.Add(F($"{when}: a corner at {at} runs out of the game's page {room}"));
+                break;
+            }
+        }
+
+        var turning = Bound("Comfort", "TurnMode");
+        var choice = ChoicesOf(RowOf(turning)).Find(b => !IsChosen(b));
+        if (choice == null)
+            fails.Add($"{when}: the Turning row has no other choice");
+        else
+        {
+            string was = turning.GetSerializedValue();
+            choice.onClick.Invoke();
+            yield return null;
+            if (turning.GetSerializedValue() == was || !IsChosen(choice))
+                fails.Add($"{when}: a click on a choice of Turning did not set it");
+            turning.SetSerializedValue(was);
+        }
+
+        VRTab.Show(menu, SettingCatalog.InterfaceMenusPage);
+        yield return AllBuilt(menu);
+        foreach (var key in new[] { "MenuWidth", "MenuDistance", "TextScale" })
+        {
+            var number = NumberOf(RowOf("UI", key));
+            float was = number.Value;
+            number.Take(number.Scale.Step(was, up: number.Scale.AtMin(was), big: false));
+            yield return Frames(2);
+            // A mouse that drags the bar would lose it.
+            if (NumberOf(RowOf("UI", key)) != number)
+                fails.Add($"{when}: a change of UI.{key} built its row again");
+            NumberOf(RowOf("UI", key)).Take(was);
+            yield return Frames(2);
+        }
+
+        VRTab.Show(menu, SettingCatalog.CompatPage);
+        yield return AllBuilt(menu);
+        int before = window.List.Items.Count;
+        ClickHeading(menu, SettingCatalog.CompatPage, fails);
+        yield return Frames(2);
+        if (window.List.Items.Count <= before)
+            fails.Add($"{when}: Report opens no rows");
+        ClickHeading(menu, SettingCatalog.CompatPage, fails);
+        VRTab.Show(menu, SettingCatalog.ComfortPage);
+        yield return Frames(2);
     }
 
     IEnumerator StopVR()
@@ -419,39 +440,57 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
     }
 
-    /// <summary>VR on again; the page is laid out for it, and in the frames after that no tab is drawn lighter than its own
-    /// states (a new tint fades from white otherwise).</summary>
+    /// <summary>VR on again; the window is back, and in the frames after that no plate is drawn lighter than its own states
+    /// (a new tint fades from white otherwise).</summary>
     IEnumerator StartVR(string when, SharedSettingsMenu menu, List<string> fails)
     {
         VRSession.SetActive(true);
         vrStoppedHere = false;
-        yield return WaitFor(() => LaidOut(menu), 5f);
-        if (!LaidOut(menu))
+        bool InVR() => SettingsWindow.On(menu) is { World: true };
+        yield return WaitFor(InVR, 5f);
+        if (!InVR())
         {
-            fails.Add($"{when}: the page is not laid out for VR");
+            fails.Add($"{when}: the window is not shown in VR");
             yield break;
         }
         if (InputHandler.GetCurrentUsedInputScheme() == InputScheme.Unknown)
             fails.Add($"{when}: the game is on neither its keyboard nor its gamepad scheme");
         for (int frame = 1; frame <= 3; frame++)
         {
-            foreach (var tab in UISettingsFeature.TabsRef(menu).buttons)
-            {
-                var button = tab.GetComponent<Button>();
-                var states = button.colors;
-                float lightest = Mathf.Max(
-                    Mathf.Max(states.normalColor.grayscale, states.highlightedColor.grayscale),
-                    Mathf.Max(states.pressedColor.grayscale, states.selectedColor.grayscale)
-                );
-                float shown = button.targetGraphic.canvasRenderer.GetColor().grayscale;
-                if (shown > lightest + 0.02f)
-                    fails.Add(
-                        F($"{when}, frame {frame}: the {tab.category} tab flashes ({shown:0.00})")
-                    );
-            }
+            NoFlash($"{when}, frame {frame}", SettingsWindow.On(menu), fails);
             yield return null;
         }
         yield return Wait(1f);
+    }
+
+    /// <summary>No control's plate is drawn lighter than the lightest of its own state colours.</summary>
+    static void NoFlash(string when, SettingsWindow window, List<string> fails)
+    {
+        if (window == null)
+            return;
+        foreach (var control in window.Plate.GetComponentsInChildren<Selectable>(false))
+        {
+            var plate = control.targetGraphic;
+            if (plate == null || control.transition != Selectable.Transition.ColorTint)
+                continue;
+            var colors = control.colors;
+            var shown = plate.canvasRenderer.GetColor();
+            for (int channel = 0; channel < 3; channel++)
+            {
+                float lightest = Mathf.Max(
+                    Mathf.Max(colors.normalColor[channel], colors.highlightedColor[channel]),
+                    Mathf.Max(colors.pressedColor[channel], colors.disabledColor[channel])
+                );
+                if (shown[channel] <= lightest + 0.02f)
+                    continue;
+                fails.Add(
+                    F(
+                        $"{when}: '{control.name}' flashes ({shown[channel]:0.00} in a channel that goes to {lightest:0.00})"
+                    )
+                );
+                break;
+            }
+        }
     }
 
     /// <summary>VR on again after a vr.681 that ended with it off, or every later VR step would be skipped.</summary>
@@ -464,53 +503,38 @@ internal sealed partial class SelfTestRunner
         yield return Wait(1f);
     }
 
-    /// <summary>What is not the game's own on <paramref name="menu"/>; <paramref name="rows"/>: its open tab must have
-    /// rows.</summary>
+    /// <summary>What is not the game's own on <paramref name="menu"/>. With <paramref name="open"/> that tab is the open
+    /// one and has the game's rows; null for another mod's tab, which has none.</summary>
     static void VanillaMisses(
         string when,
         SharedSettingsMenu menu,
-        List<(string Part, string Look)> vanilla,
-        bool rows,
+        List<(string Part, bool On, string Look)> vanilla,
+        SettingsCategory? open,
         List<string> fails
     )
     {
         if (menu.TryGetComponent<SettingsWindow>(out _))
             fails.Add($"{when}: the SettingsWindow is left");
         foreach (var t in menu.GetComponentsInChildren<Transform>(true))
-            if (t.name is "PeakXR_TopRow" or "PeakXR_SettingsPage")
+            if (
+                t.name.StartsWith("PeakXR_", System.StringComparison.Ordinal)
+                && t.name != "PeakXR_VRTab"
+            )
                 fails.Add($"{when}: {t.name} is left");
+        SameParts(when, menu, vanilla, fails);
+        if (open is not { } category)
+            return;
 
-        var now = TopRowLook(menu);
-        if (now.Count != vanilla.Count)
-            fails.Add($"{when}: {now.Count} parts of the top row, want {vanilla.Count}");
-        for (int i = 0; i < now.Count && i < vanilla.Count; i++)
-            if (now[i] != vanilla[i])
-                fails.Add(
-                    $"{when}: {now[i].Part} is [{now[i].Look}], want {vanilla[i].Part} [{vanilla[i].Look}]"
-                );
-
-        foreach (
-            var tab in UISettingsFeature
-                .TabsRef(menu)
-                .GetComponentsInChildren<SettingsTABSButton>(true)
-        )
-        {
-            var box = tab.GetComponentInChildren<Image>(true);
-            var transition = tab.GetComponent<Button>().transition;
-            if (transition != Selectable.Transition.None)
-                fails.Add($"{when}: the {tab.category} tab's transition is {transition}");
-            if (box.color != Peak.UI.SettingsMenu.SettingsColors.BoxColor)
-                fails.Add($"{when}: the {tab.category} tab's box is {box.color}");
-            if (box.canvasRenderer.GetColor() != Color.white)
-                fails.Add(
-                    $"{when}: the {tab.category} tab's box is drawn {box.canvasRenderer.GetColor()}"
-                );
-            if (tab.TryGetComponent<LayoutElement>(out _))
-                fails.Add($"{when}: the {tab.category} tab keeps a LayoutElement");
-        }
-
-        var cells = UISettingsFeature.CellsRef(menu);
-        if (rows && cells.Count == 0)
+        var selected = UISettingsFeature.TabsRef(menu).selectedButton;
+        if (selected == null || selected.category != category)
+            fails.Add(
+                $"{when}: the open tab is {(selected != null ? selected.category : null)}, want {category}"
+            );
+        // Only read here: a renamed field must not take the feature down.
+        var cells = GameMember.Field<SharedSettingsMenu, List<SettingsUICell>>("m_spawnedCells")(
+            menu
+        );
+        if (cells.Count == 0)
             fails.Add($"{when}: the open tab has no rows");
         foreach (var cell in cells)
             if (cell == null || cell.transform.parent != menu.m_settingsContentParent)
@@ -520,15 +544,32 @@ internal sealed partial class SelfTestRunner
             }
     }
 
-    /// <summary>Parent, rect and text settings of the header, the tab strip, BACK and every game tab's name, in the game's
-    /// order. The VR tab is left out: it may not be there yet.</summary>
-    static List<(string Part, string Look)> TopRowLook(SharedSettingsMenu menu)
+    static void SameParts(
+        string when,
+        SharedSettingsMenu menu,
+        List<(string Part, bool On, string Look)> vanilla,
+        List<string> fails
+    )
     {
-        var look = new List<(string Part, string Look)>();
+        var now = GameLook(menu);
+        if (now.Count != vanilla.Count)
+            fails.Add($"{when}: {now.Count} parts of the game's page, want {vanilla.Count}");
+        for (int i = 0; i < now.Count && i < vanilla.Count; i++)
+            if (now[i] != vanilla[i])
+                fails.Add(
+                    $"{when}: {now[i].Part} is [{now[i].Look}] on {now[i].On}, want {vanilla[i].Part} [{vanilla[i].Look}] on {vanilla[i].On}"
+                );
+    }
+
+    /// <summary>Whether they are on, and the parent, rect and text settings, of the header, the tab strip, Back, the content
+    /// area and the game's five tabs with their names. Tabs a mod added are left out.</summary>
+    static List<(string Part, bool On, string Look)> GameLook(SharedSettingsMenu menu)
+    {
+        var look = new List<(string Part, bool On, string Look)>();
         void Add(string part, RectTransform rect, TMP_Text text)
         {
             var at = F(
-                $"in {(rect.parent != null ? rect.parent.name : "nothing")} at {rect.GetSiblingIndex()}, anchors {rect.anchorMin:0.00} {rect.anchorMax:0.00}, pivot {rect.pivot:0.00}, pos {rect.anchoredPosition:0.0}, size {rect.sizeDelta:0.0}, scale {rect.localScale:0.00}"
+                $"in {(rect.parent != null ? rect.parent.name : "nothing")}, anchors {rect.anchorMin:0.00} {rect.anchorMax:0.00}, pivot {rect.pivot:0.00}, pos {rect.anchoredPosition:0.0}, size {rect.sizeDelta:0.0}, scale {rect.localScale:0.00}"
             );
             // An auto-sized text writes its font size itself, whenever it is drawn.
             var type =
@@ -537,75 +578,35 @@ internal sealed partial class SelfTestRunner
                     : F(
                         $"; enabled {text.enabled}, auto {text.enableAutoSizing} {text.fontSizeMin:0.0}-{text.fontSizeMax:0.0}, font {(text.enableAutoSizing ? 0f : text.fontSize):0.0}, {text.textWrappingMode}, margin {text.margin:0.0}"
                     );
-            look.Add((part, at + type));
+            look.Add((part, rect.gameObject.activeSelf, at + type));
         }
-        var header = HeaderOf(menu);
-        if (header != null)
-            Add("the header", header.rectTransform, header);
+        // The SETTINGS title: the localised text right under the menu.
+        foreach (Transform child in menu.transform)
+            if (
+                child.TryGetComponent<TMP_Text>(out var header)
+                && child.TryGetComponent<LocalizedText>(out _)
+            )
+                Add("the title", header.rectTransform, header);
         var tabs = UISettingsFeature.TabsRef(menu);
         Add("the tab strip", (RectTransform)tabs.transform, null);
-        var back = InfoCell.BackButton(menu);
-        if (back != null)
+        Add("the content area", (RectTransform)menu.m_settingsContentParent, null);
+        if (SettingsWindow.BackOf(menu) is { } back)
         {
-            Add("BACK", (RectTransform)back.transform, null);
+            Add("Back", (RectTransform)back.transform, null);
             var caption = back.GetComponentInChildren<TMP_Text>(true);
-            Add("BACK's text", caption.rectTransform, caption);
+            Add("Back's text", caption.rectTransform, caption);
         }
         foreach (var tab in tabs.GetComponentsInChildren<SettingsTABSButton>(true))
-            if (tab.category != VRTab.Category)
-                Add($"the {tab.category} tab's name", tab.text.rectTransform, tab.text);
+        {
+            if (!System.Enum.IsDefined(typeof(SettingsCategory), tab.category))
+                continue;
+            Add($"the {tab.category} tab", (RectTransform)tab.transform, null);
+            Add($"the {tab.category} tab's name", tab.text.rectTransform, tab.text);
+        }
         return look;
     }
 
     // ---------------------------------------------------------------- helpers
-
-    /// <summary>The SETTINGS title: the localised text right under the menu, or under PeakXR's top row while VR shows
-    /// the page.</summary>
-    static TMP_Text HeaderOf(SharedSettingsMenu menu)
-    {
-        var topRow = menu.transform.Find("PeakXR_TopRow");
-        foreach (Transform child in topRow != null ? topRow : menu.transform)
-            if (
-                child.TryGetComponent<TMP_Text>(out var text)
-                && child.TryGetComponent<LocalizedText>(out _)
-            )
-                return text;
-        return null;
-    }
-
-    static SettingsTABSButton TabOf(SharedSettingsMenu menu, SettingsCategory category)
-    {
-        foreach (var tab in UISettingsFeature.TabsRef(menu).buttons)
-            if (tab != null && tab.category == category)
-                return tab;
-        return null;
-    }
-
-    /// <summary>The page laid out on <paramref name="menu"/> for whichever tab is open, or null.</summary>
-    static VRTabLayout ShownPage(SharedSettingsMenu menu) =>
-        menu.m_settingsContentParent.TryGetComponent<VRTabLayout>(out var layout)
-        && layout.Grid != null
-            ? layout
-            : null;
-
-    static bool LaidOut(SharedSettingsMenu menu) =>
-        menu.TryGetComponent<SettingsWindow>(out _)
-        && menu.transform.Find("PeakXR_TopRow") != null
-        && ShownPage(menu) != null;
-
-    /// <summary>The VR tab's longest page of settings, Advanced included: the guide's demos and the compatibility report
-    /// hold no setting rows.</summary>
-    static VRGroup LongestPage()
-    {
-        VRGroup longest = null;
-        foreach (var group in VRTab.BuildGroups())
-            if (
-                group.Rows.Exists(r => r is IConfigRow)
-                && (longest == null || group.Rows.Count > longest.Rows.Count)
-            )
-                longest = group;
-        return longest;
-    }
 
     /// <summary>The smallest text drawn under <paramref name="root"/> meets <see cref="ReadableText.MinDegrees"/>.</summary>
     static void JudgeFloor(WindowCheck check, string when, Transform root)
@@ -630,7 +631,7 @@ internal sealed partial class SelfTestRunner
             );
     }
 
-    /// <summary>The menu measures its content as on the first page read, within a pixel: it is centred on that, so a page
+    /// <summary>The menu measures its content as on the first look, within a pixel: it is centred on that, so a section
     /// that measured otherwise would move it under the laser.</summary>
     static void JudgeStill(WindowCheck check, string when)
     {
@@ -646,39 +647,13 @@ internal sealed partial class SelfTestRunner
         if (OffBy(size, first.Size) > 1f || OffBy(centre, first.Centre) > 1f)
             check.Fails.Add(
                 F(
-                    $"{when}: the menu measures {size:0.0} about {centre:0.0}, on the first page {first.Size:0.0} about {first.Centre:0.0}"
+                    $"{when}: the menu measures {size:0.0} about {centre:0.0}, at first {first.Size:0.0} about {first.Centre:0.0}"
                 )
             );
     }
 
     static float OffBy(Vector2 a, Vector2 b) =>
         Mathf.Max(Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y));
-
-    /// <summary>Tab names and BACK that are cut, on a second line or wider than their button. They overflow by the game's
-    /// own setting, so <see cref="TextsCut"/> does not read them.</summary>
-    static void TabNamesCut(SharedSettingsMenu menu, string when, List<string> cut)
-    {
-        var buttons = new List<Component>();
-        foreach (var tab in UISettingsFeature.TabsRef(menu).buttons)
-            if (tab != null)
-                buttons.Add(tab);
-        if (InfoCell.BackButton(menu) is { } back)
-            buttons.Add(back);
-        foreach (var button in buttons)
-        {
-            var text = button.GetComponentInChildren<TMP_Text>(true);
-            text.ForceMeshUpdate();
-            float width = ((RectTransform)button.transform).rect.width;
-            float drawn = text.GetRenderedValues(true).x;
-            int lines = text.textInfo.lineCount;
-            if (lines != 1 || text.isTextTruncated || drawn > width)
-                cut.Add(
-                    F(
-                        $"{when}: '{text.text}' drawn {drawn:0} px on {lines} lines in a {width:0} px button"
-                    )
-                );
-        }
-    }
 
     /// <summary>The smallest em height in degrees, seen from <paramref name="eye"/>, of the text drawn under
     /// <paramref name="root"/>; <paramref name="what"/> names that text, null when none is drawn.</summary>
@@ -699,9 +674,11 @@ internal sealed partial class SelfTestRunner
                 || text.textInfo == null
                 || text.textInfo.characterCount == 0
                 || text.rectTransform.rect.width * text.rectTransform.rect.height < 1f
+                // The letter an icon shows until the game has loaded its sprite: a picture, not text to read.
+                || text.GetComponentInParent<LookIcon>() != null
             )
                 continue;
-            // Only what its scroll view shows: rows and chips scrolled away are not read.
+            // Only what its scroll view shows: rows scrolled away are not read.
             var view = text.GetComponentInParent<RectMask2D>();
             if (
                 view != null

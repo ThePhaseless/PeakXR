@@ -7,9 +7,16 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 ### New
 
 - At menus without your scout's hands (the title, a menu while spectating) your controllers now look like the real ones, with their own colours and letters, and the scene's light and shadows fall on them. The models come from your OpenXR runtime; SteamVR offers them. Where the runtime has none, you see a plain dark controller without letters, now lit by the scene too. A button you press still turns amber. `UI.ControllerModel` turns these off together with the see-through controller at button hints, which looks as before.
+- "Find a setting" in the VR settings: type part of a name and only the rows that match stay, the Advanced ones included. (#455)
 
 ### Changed
 
+- The settings in VR are one window with a new look. The game's sections and PeakXR's stand in one list on the left, all rows in one list on the right, and each PeakXR row says in its own line what it does. A click on a section takes you there. The game's own settings have the same rows, with the game's names, choices and order. PeakXR's Controls and Graphics are now called VR controls and VR graphics. (#455, #463)
+- Numbers in the VR settings have small and big plus and minus buttons, a bar you can press or drag, and a number pad that opens from the number. With a gamepad, left and right on the bar change the number.
+- Short choices in the VR settings are buttons, such as Off and On, where you used to open a list.
+- The keyboard in the headset has the same look. A laser click between the keys or on its edge no longer goes through to the menu behind it and closes it.
+- A setting of another mod that cannot be drawn in VR now shows its name and "Can't be shown here.", and the settings around it keep working.
+- When VR stops, the game's settings page is its own again and the VR tab shows the same list with PeakXR's sections.
 - PeakXR starts VR through OpenXR only; Valve's OpenVR plugin is gone. If OpenXR does not start on your PC, the game now plays flat where 0.5.0 tried OpenVR next.
 - Your old settings carry over. `Mode = OpenVR` in `PeakXR.Preloader.cfg` becomes `Mode = OpenXR` once, and the launch option `-peakxr-openvr` does the same as `-peakxr-openxr`; the log has a warning for each. `OpenVRFallback` and `XR.FallbackToOpenVR` are removed from the config files. The first launch deletes the OpenVR files 0.5.0 left in the game's data folder.
 - On Windows, a headset on SteamVR works even when another OpenXR runtime is active: PeakXR picks SteamVR's runtime for the game only and leaves your system setting alone. If PEAK runs as administrator, OpenXR ignores that choice and SteamVR has to be the active runtime.

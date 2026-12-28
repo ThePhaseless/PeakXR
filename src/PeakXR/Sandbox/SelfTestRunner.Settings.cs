@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using BepInEx.Configuration;
@@ -10,11 +11,15 @@ using BepInEx.Logging;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Render;
+using PeakXR.UI.Affordances;
+using PeakXR.UI.Guide;
 using PeakXR.UI.Settings;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.UI;
+using Zorro.Settings;
 
 namespace PeakXR.Sandbox;
 
@@ -602,9 +607,6 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- vr.663
 
-    /// <summary>The MSAA hold's caption reads this (UISettingsFeature's "Off (foveation on)", or a shorter one).</summary>
-    const string HoldCaptionWord = "foveation";
-
     /// <summary>Render.MSAA and Render.Foveation as they were before vr.663; restored by <see cref="MsaaLockRestore"/>.</summary>
     int msaaWas;
     float foveationWas;
@@ -614,9 +616,10 @@ internal sealed partial class SelfTestRunner
     HoldLineTap holdTap;
 
     /// <summary>
-    /// vr.663 (#6): the MSAA row is held at Off while foveated rendering is on and can run, the game's own disabled
-    /// dropdown with a reason caption, redrawn in place in the frame the Foveation row changes, and URP renders with
-    /// one sample; the saved Render.MSAA stays. Some rigs run Direct3D11, so the machine is forced
+    /// vr.663 (#6): the MSAA row is held at Off while foveated rendering is on and can run: its choices look off, the held
+    /// one still reads, and a red line says why; the rows under it move by its height, a gamepad passes it, and URP renders
+    /// with one sample; the saved Render.MSAA stays. Then rows of the game and of other mods that change or fail
+    /// (<see cref="ChangingChoices"/>, <see cref="FaultySettings"/>, <see cref="TextRowFollows"/>). Some rigs run Direct3D11, so the machine is forced
     /// (<see cref="RenderFixesFeature.ForcedMachine"/>). Ends in a fixed order also after a failed check: the
     /// live machine, both settings back, a quality apply, and URP's count checked against the effective MSAA.
     /// </summary>
@@ -636,36 +639,48 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         yield return MsaaLockBody(fails, notes);
         yield return MsaaLockEnd(fails, notes);
+        if (stepOk && SettingsWindow.On(vrTabMenu) != null)
+        {
+            yield return LockedGameRow(fails);
+            yield return TextRowFollows(fails, notes);
+            yield return ChangingChoices(vrTabMenu, fails);
+            if (stepOk)
+                yield return FaultySettings(vrTabMenu, fails, notes);
+        }
         Conclude(fails, notes);
     }
 
     IEnumerator MsaaLockBody(List<string> fails, List<string> notes)
     {
-        yield return OpenVRTab();
+        yield return OpenVRTab(SettingCatalog.GraphicsPage);
         if (!stepOk)
             yield break;
-        // The idle hands point ahead; their laser would rest on a row and show its preview in the strip.
         yield return HandsAside();
-        var menu = vrTabMenu;
         var msaa = RenderFixesFeature.Msaa;
         var foveation = RenderFixesFeature.Foveation;
         msaa.Value = 2;
         foveation.Value = 0f;
         RenderFixesFeature.ForcedMachine = ("Direct3D12", true, true);
-        VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
+        GuideRows.Rebuild();
         // Past the fill and the quality debounce of the two writes above.
         yield return Wait(1f);
-        var cell = SettingPreviews.CellOf(msaa);
-        var dropdown = DropdownOf(cell);
-        var level = DropdownOf(SettingPreviews.CellOf(foveation));
-        if (dropdown == null || level == null)
+        yield return AllBuilt(vrTabMenu);
+        var window = SettingsWindow.On(vrTabMenu);
+        var row = RowOf(msaa);
+        var level = RowOf(foveation);
+        if (row?.View == null || level?.View == null)
         {
-            fails.Add("no MSAA or Foveated rendering dropdown on the Graphics page");
+            fails.Add("no MSAA or Foveated rendering row in the settings");
             yield break;
         }
-        MsaaRowIs("Direct3D12 at level 0", dropdown, held: false, 2, fails);
+        window.List.ScrollTo(level);
+        // Past the plates' fade, here and below.
+        yield return Wait(0.3f);
+        MsaaRowIs("Direct3D12 at level 0", held: false, 2, fails);
+        float before = row.Height;
+        float under = RowUnder(row);
 
-        // Medium through the row's own dropdown, as a pick does; everything below reads the same frame.
+        // Medium through the row's own control, as a pick does.
         int problems = report.CurrentProblems;
         using (var tap = new HoldLineTap())
         {
@@ -673,12 +688,12 @@ internal sealed partial class SelfTestRunner
             BepInEx.Logging.Logger.Listeners.Add(tap);
             try
             {
-                level.value = 2;
+                PickChoice(level, 2);
                 if (msaa.Value != 2)
                     fails.Add($"Render.MSAA rewritten to {msaa.Value} by the hold");
-                if (SettingPreviews.CellOf(msaa) != cell)
-                    fails.Add("the MSAA row was spawned again, not redrawn in place");
-                MsaaRowIs("Direct3D12 at level 0.5", dropdown, held: true, 1, fails);
+                yield return Wait(0.3f);
+                MsaaRowIs("Direct3D12 at level 0.5", held: true, 1, fails);
+                Moved("held");
                 DrainModLog();
                 if (report.CurrentProblems > problems)
                     fails.Add("turning foveation on logged: " + report.CurrentLastProblem);
@@ -692,42 +707,65 @@ internal sealed partial class SelfTestRunner
                 holdTap = null;
             }
         }
+        yield return ShotAt("vr-663-locked", CentreOf(row.View.transform));
+        yield return OnGamepadScheme(PastTheHeldRow());
 
-        // Resting on the row: its description in the strip.
-        var stage = PreviewStage.Instance;
-        if (stage != null)
-        {
-            // A hover waits for a change on show to end (PreviewClock.Tick): the Foveation pick's runs 1.8 s.
-            yield return WaitFor(() => !stage.ShowsChange, 3f);
-            stage.HoverEnter(msaa);
-            yield return Wait(0.6f);
-            var footer = VRTabGrid.Footer;
-            string description = msaa.Description?.Description ?? "";
-            if (
-                !stage.ShowsText
-                || footer == null
-                || !footer.text.Contains(description, StringComparison.Ordinal)
-            )
-                fails.Add("resting on the held MSAA row shows no description in the strip");
-            yield return ShotAt("vr-663-locked", CentreOf(cell.transform));
-            stage.HoverExit(msaa);
-        }
-
-        level.value = 0;
-        MsaaRowIs("Direct3D12 back at level 0", dropdown, held: false, 2, fails);
+        PickChoice(level, 0);
+        yield return Wait(0.3f);
+        MsaaRowIs("Direct3D12 back at level 0", held: false, 2, fails);
+        if (!Mathf.Approximately(row.Height, before) || Mathf.Abs(RowUnder(row) - under) > 1f)
+            fails.Add("the rows under MSAA are not back where they were once it is free");
         yield return UrpMsaa(2, "free again", fails, notes);
-        yield return ShotAt("vr-663-free", CentreOf(cell.transform));
+        yield return ShotAt("vr-663-free", CentreOf(row.View.transform));
 
         RenderFixesFeature.ForcedMachine = ("Vulkan", true, true);
         foveation.Value = 0.5f;
-        VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
+        GuideRows.Rebuild();
         yield return Wait(0.5f);
-        MsaaRowIs("Vulkan at 0.5", DropdownOf(SettingPreviews.CellOf(msaa)), true, 1, fails);
+        MsaaRowIs("Vulkan at 0.5", true, 1, fails);
 
         RenderFixesFeature.ForcedMachine = ("Direct3D11", true, true);
-        VRTabGrid.Select(menu, SettingCatalog.GraphicsPage);
+        GuideRows.Rebuild();
         yield return Wait(0.5f);
-        MsaaRowIs("Direct3D11 at 0.5", DropdownOf(SettingPreviews.CellOf(msaa)), false, 2, fails);
+        MsaaRowIs("Direct3D11 at 0.5", false, 2, fails);
+
+        float RowUnder(SettingItem item)
+        {
+            var items = window.List.Items.ToList();
+            return -((RectTransform)items[items.IndexOf(item) + 1].View.transform)
+                .anchoredPosition
+                .y;
+        }
+
+        void Moved(string when)
+        {
+            float grown = row.Height - before,
+                moved = RowUnder(row) - under;
+            if (grown < 10f || Mathf.Abs(moved - grown) > 1f)
+                fails.Add(
+                    F(
+                        $"{when}: the MSAA row grew by {grown:0}, the row under it moved by {moved:0}"
+                    )
+                );
+        }
+
+        IEnumerator PastTheHeldRow()
+        {
+            var events = UnityEngine.EventSystems.EventSystem.current;
+            var items = window.List.Items.ToList();
+            int at = items.IndexOf(row);
+            var above = items.FindLastIndex(at, i => i.Stop);
+            var below = items.FindIndex(at + 1, i => i.Stop);
+            events.SetSelectedGameObject(FirstControl(items[above]).gameObject);
+            window.List.FollowFocus(events.currentSelectedGameObject);
+            Move(events.currentSelectedGameObject, UnityEngine.EventSystems.MoveDirection.Down);
+            var now = window.List.ItemOf(events.currentSelectedGameObject);
+            if (now != items[below])
+                fails.Add(
+                    $"down from {items[above].Id} past the held row: {now?.Id}, want {items[below].Id}"
+                );
+            yield return null;
+        }
     }
 
     /// <summary>The end of vr.663, in this order whatever failed before: RenderDriver writes the sample count only from
@@ -735,8 +773,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MsaaLockEnd(List<string> fails, List<string> notes)
     {
         MsaaLockRestore();
-        if (vrTabMenu != null && vrTabMenu.isActiveAndEnabled)
-            VRTabGrid.Select(vrTabMenu, SettingCatalog.GraphicsPage);
+        GuideRows.Rebuild();
         yield return Wait(1.5f);
         if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset urp)
         {
@@ -771,54 +808,256 @@ internal sealed partial class SelfTestRunner
         RenderFixesFeature.Msaa.Value = msaaWas;
     }
 
-    static TMPro.TMP_Dropdown DropdownOf(SettingsUICell cell)
-    {
-        var ui =
-            cell != null
-                ? cell.GetComponentInChildren<Zorro.Settings.UI.EnumSettingUI>(true)
-                : null;
-        return ui != null ? ui.dropdown : null;
-    }
-
-    /// <summary>The MSAA row as <paramref name="held"/> wants it: greyed with the hold's caption on the Off choice, or
-    /// open showing the saved "2x"; and the effective MSAA <paramref name="effective"/>.</summary>
-    static void MsaaRowIs(
-        string when,
-        TMPro.TMP_Dropdown dropdown,
-        bool held,
-        int effective,
-        List<string> fails
-    )
+    /// <summary>The MSAA row as <paramref name="held"/> wants it: every choice off, "Off" as the light one with its caption
+    /// at full strength, and the reason in red; or the saved "2x" with every choice on. And the effective MSAA
+    /// <paramref name="effective"/>.</summary>
+    static void MsaaRowIs(string when, bool held, int effective, List<string> fails)
     {
         if (RenderFixesFeature.EffectiveMsaa != effective)
             fails.Add(
                 $"{when}: effective MSAA {RenderFixesFeature.EffectiveMsaa}, want {effective}"
             );
-        if (dropdown == null)
+        var row = RowOf(RenderFixesFeature.Msaa);
+        var choices = ChoicesOf(row);
+        if (choices.Count != 3)
         {
-            fails.Add($"{when}: no MSAA dropdown");
+            fails.Add($"{when}: {choices.Count} MSAA buttons, want 3");
             return;
         }
-        string shown =
-            dropdown.value >= 0 && dropdown.value < dropdown.options.Count
-                ? dropdown.options[dropdown.value].text
-                : "";
-        if (dropdown.interactable == held)
-            fails.Add($"{when}: MSAA dropdown interactable {dropdown.interactable}");
-        if (!held)
+        foreach (var choice in choices)
         {
-            if (shown != "2x")
-                fails.Add($"{when}: MSAA dropdown shows '{shown}', want '2x'");
-            return;
+            var caption = choice.GetComponentInChildren<TMPro.TMP_Text>();
+            bool chosen = IsChosen(choice);
+            if (chosen && caption.color.a < 1f)
+                fails.Add($"{when}: the caption of the held choice is faded");
+            if (LookFault(choice, chosen ? null : caption, held) is { } fault)
+                fails.Add($"{when}: MSAA '{caption.text}' {fault}");
         }
-        if (shown == "Off" || !shown.Contains(HoldCaptionWord, StringComparison.OrdinalIgnoreCase))
-            fails.Add($"{when}: MSAA dropdown shows '{shown}', want the hold's caption");
-        var caption = dropdown.captionText;
-        if (caption != null)
+        var shown = ShownChoice(row);
+        var want = held ? "Off" : "2x";
+        if (shown != want)
+            fails.Add($"{when}: MSAA shows '{shown}', want '{want}'");
+        var red = TextOf(row, "Red");
+        var reason = red != null ? red.text : null;
+        if (reason != (held ? "Off while foveated rendering is on." : null))
+            fails.Add($"{when}: the MSAA row's red line reads '{reason}'");
+    }
+
+    /// <summary>vr.663: a game setting that only the main menu can change says so and looks off.</summary>
+    static IEnumerator LockedGameRow(List<string> fails)
+    {
+        var list = SettingsWindow.On(GuideRows.Menu).List;
+        var item = list.Items.FirstOrDefault(i =>
+            i.Drawn.Locked && i.Setting is not IConfigRow && ChoicesOf(i).Count > 0
+        );
+        if (item == null)
         {
-            caption.ForceMeshUpdate();
-            if (caption.isTextTruncated)
-                fails.Add($"{when}: the hold's caption '{caption.text}' is cut short");
+            fails.Add("no locked game row with buttons in the pause menu");
+            yield break;
+        }
+        if (string.IsNullOrEmpty(item.Drawn.Red))
+            fails.Add($"{item.Id} is locked and does not say why");
+        // A row that was switched off never faded: its colours land when it comes into view.
+        list.ScrollTo(item);
+        yield return Wait(0.3f);
+        foreach (var choice in ChoicesOf(item))
+        {
+            var caption = IsChosen(choice) ? null : choice.GetComponentInChildren<TMPro.TMP_Text>();
+            if (LookFault(choice, caption, off: true) is { } fault)
+                fails.Add($"{item.Id} is locked and '{Caption(choice)}' {fault}");
+        }
+    }
+
+    /// <summary>vr.663: a change from elsewhere shows in an open text box.</summary>
+    static IEnumerator TextRowFollows(List<string> fails, List<string> notes)
+    {
+        var item = SettingsWindow
+            .On(GuideRows.Menu)
+            .List.Items.FirstOrDefault(i => i.Setting is TextRow);
+        if (item == null)
+        {
+            notes.Add("no text row to change from outside");
+            yield break;
+        }
+        var entry = ((TextRow)item.Setting).Entry;
+        string was = entry.GetSerializedValue();
+        entry.SetSerializedValue(was + "1");
+        yield return null;
+        var shown = PartOf<TMPro.TMP_InputField>(item).text;
+        if (shown != ((TextRow)item.Setting).Value || shown == was)
+            fails.Add($"{item.Id} shows '{shown}' after a change from outside");
+        entry.SetSerializedValue(was);
+    }
+
+    /// <summary>vr.663: another mod's choices that change between two openings, in number and in words, and one that goes
+    /// while its row is on show: a click then writes nothing, is refused, and the row shows the new list.</summary>
+    IEnumerator ChangingChoices(SharedSettingsMenu menu, List<string> fails)
+    {
+        var setting = new ListStandIn(SettingsCategory.General, "Changing", "one", "two", "three");
+        AddStandIn(setting);
+        try
+        {
+            foreach (
+                var choices in new[]
+                {
+                    new[] { "one", "two", "three" },
+                    new[] { "north", "south" },
+                    new[] { "a", "b", "c", "d", "e" },
+                }
+            )
+            {
+                setting.Choices = choices.ToList();
+                yield return CloseAndOpen(menu);
+                if (!stepOk)
+                    yield break;
+                yield return AllBuilt(menu);
+                var shown = Row();
+                if (!CaptionsOf(shown).SequenceEqual(choices, StringComparer.Ordinal))
+                    fails.Add(
+                        $"[{string.Join(", ", choices)}] is shown as [{string.Join(", ", CaptionsOf(shown))}]"
+                    );
+                if (DropdownOf(shown) != null != choices.Length > 3)
+                    fails.Add($"{choices.Length} choices are drawn as the wrong control");
+            }
+            setting.Choices = new List<string> { "a", "b", "c", "d" };
+            int writes = setting.Writes;
+            float since = CueMark();
+            PickChoice(Row(), 2);
+            yield return Frames(2);
+            if (setting.Writes != writes)
+                fails.Add("a click on a list that changed wrote a choice");
+            if (
+                CueLog.Capture.Quiet(false, since, out _)
+                && CueLog.Capture.Quiet(true, since, out _)
+            )
+                fails.Add("a click on a list that changed was not refused");
+            if (!CaptionsOf(Row()).SequenceEqual(setting.Choices, StringComparer.Ordinal))
+                fails.Add("a row whose list changed under a click does not show the new list");
+        }
+        finally
+        {
+            StandInsRestore();
+        }
+
+        SettingItem Row() =>
+            SettingsWindow.On(menu).List.Items.First(i => ReferenceEquals(i.Setting, setting));
+    }
+
+    /// <summary>
+    /// vr.663: five settings of other mods that cannot be drawn, each in its own way, stand ahead of every section of the
+    /// mod. Each is a plain row with its name and one line in the log, and every other row of the list is there and works.
+    /// One that stops failing has its normal row at the next opening, and two settings of one class both have a row. A
+    /// sixth, which throws when asked for its category, is left out, and the window opens without it.
+    /// </summary>
+    IEnumerator FaultySettings(SharedSettingsMenu menu, List<string> fails, List<string> notes)
+    {
+        const SettingsCategory at = SettingsCategory.General;
+        var list = new ListStandIn(at, "Bad choices");
+        list.Choices = null;
+        var bad = new (Setting Setting, string Name)[]
+        {
+            (new StandIn(at, "No cell"), "No cell"),
+            (new NamelessStandIn(at), nameof(NamelessStandIn)),
+            (list, "Bad choices"),
+            (new LockStandIn(at, "Bad lock"), "Bad lock"),
+            (new StandIn(at, "Bad cell") { Cell = ThrowingCell() }, "Bad cell"),
+        };
+        var homeless = new HomelessStandIn(at);
+        int rowsBefore = SettingsWindow.On(menu).List.Items.Count;
+        using var tap = new HoldLineTap("[ui.settings] Row ");
+        holdTap = tap;
+        BepInEx.Logging.Logger.Listeners.Add(tap);
+        try
+        {
+            foreach (var (setting, _) in bad)
+                AddStandIn(setting);
+            // The game's own page throws on this one, and the window opens without it.
+            AddStandIn(homeless);
+            yield return CloseAndOpen(menu);
+            if (!stepOk)
+                yield break;
+            yield return WaitFor(() => SettingsWindow.On(menu).List.Pending == 0, 2f);
+            var window = SettingsWindow.On(menu);
+            foreach (var (setting, name) in bad)
+                PlainRow(window, setting, name);
+            if (window.List.Items.Any(i => i.Setting == homeless))
+                fails.Add("a setting that throws for its category has a row");
+            foreach (var item in window.List.Items)
+                if (item.Height <= 0f || item.View == null)
+                    fails.Add(
+                        $"{item.Id} has no row 2 s after faulty settings were listed before it"
+                    );
+            if (SettingsWindow.Broken)
+                fails.Add("faulty settings took the window down");
+            var turning = Bound("Comfort", "TurnMode");
+            string was = turning.GetSerializedValue();
+            ChoicesOf(RowOf(turning)).Find(b => !IsChosen(b)).onClick.Invoke();
+            if (turning.GetSerializedValue() == was)
+                fails.Add("with faulty settings in the list a row of Comfort does not work");
+            turning.SetSerializedValue(was);
+            window.List.ScrollTo(window.List.Items.First(i => i.Setting == bad[0].Setting));
+            yield return Frames(60);
+            yield return ShotAt("vr-663-plain-rows", CentreOf(menu.transform));
+
+            list.Choices = new List<string> { "good", "again" };
+            AddStandIn(
+                new ListStandIn(at, "Twin", "one", "two")
+                {
+                    Choices = new() { "one", "two" },
+                }
+            );
+            AddStandIn(new ListStandIn(at, "Twin 2", "one", "two"));
+            yield return CloseAndOpen(menu);
+            if (!stepOk)
+                yield break;
+            yield return AllBuilt(menu);
+            window = SettingsWindow.On(menu);
+            if (tap.Count != bad.Length)
+                fails.Add($"{tap.Count} log lines for {bad.Length} faulty settings, want one each");
+            if (
+                !CaptionsOf(window.List.Items.First(i => i.Setting == list))
+                    .SequenceEqual(list.Choices, StringComparer.Ordinal)
+            )
+                fails.Add("a setting that stopped failing keeps its plain row");
+            int twins = window.List.Items.Count(i => i.Setting is ListStandIn);
+            if (twins != 3)
+                fails.Add($"{twins} rows for three settings of one class");
+        }
+        finally
+        {
+            BepInEx.Logging.Logger.Listeners.Remove(tap);
+            holdTap = null;
+            StandInsRestore();
+        }
+        yield return CloseAndOpen(menu);
+        if (!stepOk)
+            yield break;
+        yield return AllBuilt(menu);
+        int now = SettingsWindow.On(menu).List.Items.Count;
+        if (now != rowsBefore)
+            fails.Add($"{now} rows once the stand-ins are gone, before them {rowsBefore}");
+        notes.Add($"{bad.Length} faulty settings, each a plain row");
+
+        void PlainRow(SettingsWindow window, Setting setting, string name)
+        {
+            var item = window.List.Items.FirstOrDefault(i => i.Setting == setting);
+            var label = TextOf(item, "Label");
+            var red = TextOf(item, "Red");
+            if (
+                label == null
+                || label.text != name
+                || red == null
+                || red.text != "Can't be shown here."
+                || item.View.GetComponentInChildren<Selectable>(true) != null
+            )
+                fails.Add(
+                    $"the faulty setting '{name}' has the label '{(label != null ? label.text : null)}' and the red line '{(red != null ? red.text : null)}'"
+                );
+            int views = window
+                .List.Viewport.GetComponentsInChildren<SettingRow>(true)
+                .Count(v => v.name == "Row " + item?.Id);
+            if (views != 1)
+                fails.Add($"the faulty setting '{name}' has {views} objects in the list");
         }
     }
 
@@ -842,10 +1081,15 @@ internal sealed partial class SelfTestRunner
             fails.Add($"{what}: URP MSAA {urp.msaaSampleCount}, want {want}");
     }
 
-    /// <summary>Counts RenderDriver's "held at 1 while foveated rendering is on" lines while added to the log.</summary>
+    /// <summary>Counts the log lines that hold a text while added to the log: RenderDriver's "held at 1 while foveated
+    /// rendering is on" unless told otherwise.</summary>
     sealed class HoldLineTap : ILogListener
     {
+        readonly string wanted;
         int count;
+
+        public HoldLineTap(string wanted = "held at 1 while foveated rendering") =>
+            this.wanted = wanted;
 
         public int Count => Volatile.Read(ref count);
 
@@ -853,7 +1097,7 @@ internal sealed partial class SelfTestRunner
         {
             if (
                 eventArgs.Data?.ToString() is { } text
-                && text.Contains("held at 1 while foveated rendering", StringComparison.Ordinal)
+                && text.Contains(wanted, StringComparison.Ordinal)
             )
                 Interlocked.Increment(ref count);
         }

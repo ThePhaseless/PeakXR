@@ -1,3 +1,4 @@
+using System;
 using PeakXR.Core;
 using PeakXR.UI.World;
 using TMPro;
@@ -55,6 +56,8 @@ internal static class LookKit
         text.color = color;
         text.alignment = alignment;
         text.richText = false;
+        // Or a backslash and an n in a name would break the line.
+        text.parseCtrlCharacters = false;
         text.textWrappingMode = TextWrappingModes.NoWrap;
         text.overflowMode = TextOverflowModes.Overflow;
         return text;
@@ -77,6 +80,80 @@ internal static class LookKit
         icon.gameObject.AddComponent<PanelPart>();
         icon.Set(spriteName, fallbackName, letterFrom, font);
         return icon;
+    }
+
+    /// <summary>A box to type in, which fills no more than the rect the caller gives it. In a headset the keyboard opens
+    /// when it gets the focus and takes <paramref name="placeholder"/> as its heading.</summary>
+    internal static TMP_InputField Input(
+        Transform parent,
+        string name,
+        TMP_FontAsset font,
+        string placeholder,
+        string id
+    )
+    {
+        const float pad = 14f;
+        var plate = Plate(parent, name, KeyDim, id);
+        plate.raycastTarget = true;
+        // The field makes its caret when it is enabled, which needs the text in place.
+        plate.gameObject.SetActive(false);
+        var area = new GameObject("Area", typeof(RectTransform), typeof(RectMask2D));
+        area.transform.SetParent(plate.transform, false);
+        var rect = (RectTransform)area.transform;
+        UIBuild.Stretch(rect);
+        rect.offsetMin = new Vector2(pad, 0f);
+        rect.offsetMax = new Vector2(-pad, 0f);
+        const float size = SettingsWindowLayout.Small;
+        var hint = Text(rect, "Placeholder", font, size, Soft, TextAlignmentOptions.Left);
+        UIBuild.Stretch(hint.rectTransform);
+        hint.text = placeholder;
+        var text = Text(rect, "Text", font, size, Cream, TextAlignmentOptions.Left);
+        UIBuild.Stretch(text.rectTransform);
+
+        var field = plate.gameObject.AddComponent<TMP_InputField>();
+        field.textViewport = rect;
+        field.textComponent = text;
+        field.placeholder = hint;
+        field.lineType = TMP_InputField.LineType.SingleLine;
+        field.richText = false;
+        field.customCaretColor = true;
+        field.caretColor = Yellow;
+        field.selectionColor = PadKey;
+        Tint(field, plate, KeyDim);
+        plate.gameObject.SetActive(true);
+        return field;
+    }
+
+    /// <summary>What the game would write into this text now. A switched-off text keeps the language it had, because
+    /// the game translates only active ones.</summary>
+    internal static string GameText(TMP_Text source)
+    {
+        if (
+            source.TryGetComponent<LocalizedText>(out var loc)
+            && loc.autoSet
+            && !string.IsNullOrEmpty(loc.index)
+        )
+        {
+            var text = loc.GetText();
+            // The game's answer for a key its table lacks.
+            if (text.Length > 0 && !text.StartsWith("LOC: ", StringComparison.Ordinal))
+                return text + loc.addendum;
+        }
+        return source.text;
+    }
+
+    /// <summary>Whoever builds something in a menu calls this last: in a menu that a wall holds, new content is drawn on
+    /// top like the rest of it. It asks for the wall every time, because one can come or go after the menu was filled.
+    /// <paramref name="built"/> has to be active in the hierarchy, or its canvas is not found. It only ever sets the
+    /// mark; <see cref="WorldCanvases"/> clears it on the whole canvas, inactive objects included.</summary>
+    internal static void FollowWall(Transform built)
+    {
+        if (!WorldCanvases.WallOnTopOf(built))
+            return;
+        // Letters of a fallback font are child graphics that TextMeshPro makes with the first mesh: make them first.
+        foreach (var text in built.GetComponentsInChildren<TMP_Text>(true))
+            text.ForceMeshUpdate(true);
+        OnTop.SetWall(built, true);
     }
 
     /// <summary>

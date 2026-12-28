@@ -123,8 +123,11 @@ public static class CanvasRules
 
     /// <summary>A canvas showing a page of type <paramref name="page"/> gets no menu plate
     /// (<see cref="BackplateView"/>): the game draws that page straight over the scene (the title's main page over the
-    /// beach, #435).</summary>
+    /// beach, #435), or it stands on a plate of its own (the settings window).</summary>
     public static void AddPlatelessPage(Type page) => platelessPages.Add(page);
+
+    /// <summary>The page gets the menu plate again: what stood on it with a plate of its own is gone.</summary>
+    internal static void RemovePlatelessPage(Type page) => platelessPages.Remove(page);
 
     internal static bool Plateless(UIPage page) =>
         page != null && platelessPages.Contains(page.GetType());

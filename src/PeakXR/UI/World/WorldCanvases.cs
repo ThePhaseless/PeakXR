@@ -245,10 +245,11 @@ internal static class WorldCanvases
             }
     }
 
-    /// <summary>The game spawned new content into an open page without changing the page (a settings tab fills its
-    /// rows): hide its backdrops and halo its text before the rows fade in. Scanned this frame and again the next:
-    /// ShowSettings destroys the old rows with a deferred Destroy (SharedSettingsMenu.cs:46-49), so this frame the
-    /// layout stacks the new rows below the old ones, partly off the canvas, where the scan cannot measure them.</summary>
+    /// <summary>New content on an open menu without a change of page, built by code that does not mark itself: another
+    /// mod's settings page, or the game's own when our window failed. Hides its backdrops and halos its text before it
+    /// fades in. Scanned this frame and again the next: ShowSettings destroys the old rows with a deferred Destroy
+    /// (SharedSettingsMenu.cs:46-49), so this frame the layout stacks the new rows below the old ones, partly off the
+    /// canvas, where the scan cannot measure them.</summary>
     public static void Restrip(Component inside)
     {
         if (inside == null)
@@ -266,9 +267,10 @@ internal static class WorldCanvases
         MarkOnTop(inside);
     }
 
-    /// <summary>New content built into a menu held in front of a wall draws on top at once, like the rest of it. The
-    /// VR tab's rail, built after the last mark, stayed depth tested behind the elevator wall (live run 3a1b2f9).</summary>
-    public static void MarkOnTop(Component inside)
+    /// <summary>New content built into a menu held in front of a wall draws on top at once, like the rest of it. A rail
+    /// of the settings, built after the last mark, stayed depth tested behind the elevator wall (live run 3a1b2f9).
+    /// Content of ours that is built later marks itself, <see cref="LookKit.FollowWall"/>.</summary>
+    private static void MarkOnTop(Component inside)
     {
         var canvas = inside != null ? inside.GetComponentInParent<Canvas>() : null;
         if (canvas == null)
@@ -279,7 +281,9 @@ internal static class WorldCanvases
                 OnTop.SetWall(t.Rect, true);
     }
 
-    /// <summary>Self-test: the converted menu holding <paramref name="inside"/> is drawn on top (a wall holds it).</summary>
+    /// <summary>The converted menu holding <paramref name="inside"/> is drawn on top now (a wall holds it). Content built
+    /// later asks this (<see cref="LookKit.FollowWall"/>). <paramref name="inside"/> has to be active, or its canvas is
+    /// not found.</summary>
     public static bool WallOnTopOf(Component inside)
     {
         var canvas = inside != null ? inside.GetComponentInParent<Canvas>() : null;
@@ -1184,11 +1188,12 @@ internal static class WorldCanvases
     /// frame.</summary>
     private static void HookScrolls(TrackedCanvas t)
     {
-        // Lists destroyed since the last scan (every VR-tab fill rebuilds its scrollers) would pile up here.
+        // Lists destroyed since the last scan would pile up here.
         t.HookedScrolls.RemoveWhere(s => s == null);
         t.Canvas.GetComponentsInChildren(true, scrolls);
         foreach (var sr in scrolls)
-            if (t.HookedScrolls.Add(sr))
+            // Our own lists bring nothing to hide or halo, and every scroll would scan all their rows.
+            if (!sr.TryGetComponent<PanelPart>(out _) && t.HookedScrolls.Add(sr))
             {
                 var list = sr;
                 list.onValueChanged.AddListener(_ => Scrolled(t, list));

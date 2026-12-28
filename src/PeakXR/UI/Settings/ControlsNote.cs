@@ -49,7 +49,7 @@ internal static class ControlsNote
     internal const string Name = "PeakXR_VRControlsNote";
 
     internal const string Text =
-        "In VR these bindings are for keyboard and gamepad only. Your controller layout is in the VR Guide: Settings, VR, Help.";
+        "In VR these bindings are for keyboard and gamepad only. Your controller layout is in the VR Guide: Settings, Help.";
 
     internal static void Show(PauseMenuControlsPage page)
     {
@@ -176,7 +176,7 @@ internal static class ControlsNote
     /// <summary>Runs only when the page opens, so the child search is fine here.</summary>
     private static Transform Build(PauseMenuControlsPage page, Transform parent)
     {
-        // A rebind row's font and size, as InfoCell takes the row's (InfoCell.cs:134-139); found before the note
+        // A rebind row's font and size, found before the note
         // exists so it cannot match itself. The page's (header-sized) text only when the list has no rows yet.
         var row = page.GetComponentInChildren<PauseMenuRebindButton>(true);
         var source = row != null ? FirstFont(row.transform) : null;
@@ -197,7 +197,7 @@ internal static class ControlsNote
             text.fontSizeMin = source.fontSize * 0.4f;
         }
         text.text = Text;
-        text.color = InfoCell.Normal;
+        text.color = Color.white;
         text.textWrappingMode = TextWrappingModes.Normal;
         text.alignment = TextAlignmentOptions.TopLeft;
         text.raycastTarget = false;

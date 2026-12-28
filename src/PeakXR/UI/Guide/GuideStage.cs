@@ -18,7 +18,7 @@ namespace PeakXR.UI.Guide;
 /// <summary>
 /// Plays VR Guide demos beside the settings panel, with the settings previews' timing (<see cref="PreviewClock"/>:
 /// a rest of the laser on a row starts it, a click restarts it) and placement (beside the row's right edge, see
-/// <see cref="VRTabGrid.RowOuterEdge"/>). The ghost and its caption are built when a demo starts and destroyed
+/// <see cref="SettingsWindow.RowOuterEdge"/>). The ghost and its caption are built when a demo starts and destroyed
 /// when it ends or the tab closes. On the first VR visit to the title it opens the VR setup page once, then offers the
 /// practice once, in the game's own yes/no modal with a ghost demo beside the title panel.
 /// </summary>
@@ -119,7 +119,7 @@ internal sealed class GuideStage : MonoBehaviour
         }
         CheckOffer();
         TickOffer(Time.unscaledDeltaTime);
-        // The comfort-first view lasts while its menu is open; closing the settings returns the tab to normal.
+        // The comfort-first view lasts while its menu is open; closing the settings shows the whole list again.
         if (
             GuideRows.ComfortFirst && (GuideRows.Menu == null || !GuideRows.Menu.isActiveAndEnabled)
         )
@@ -146,17 +146,17 @@ internal sealed class GuideStage : MonoBehaviour
             End();
             return;
         }
-        Place((RectTransform)cell.transform, rig.Head.position);
+        Place(cell, rig.Head.position);
         demo.Tick(Time.unscaledDeltaTime, clock.Alpha, rig.Head);
         if (captionText != null)
             captionText.alpha = clock.Alpha;
     }
 
-    /// <summary>The ghost stands beside the row's outer edge (<see cref="VRTabGrid.RowOuterEdge"/>), a little toward the
+    /// <summary>The ghost stands beside the row's outer edge (<see cref="SettingsWindow.RowOuterEdge"/>), a little toward the
     /// viewer, facing the way you face.</summary>
     private void Place(RectTransform cell, Vector3 viewer)
     {
-        VRTabGrid.RowOuterEdge(cell, corners, out var edge, out var outward);
+        SettingsWindow.RowOuterEdge(cell, corners, out var edge, out var outward);
         var facing = Vector3.ProjectOnPlane(cell.forward, Vector3.up);
         if (facing.sqrMagnitude < 1e-4f)
             facing = Vector3.forward;
@@ -205,9 +205,9 @@ internal sealed class GuideStage : MonoBehaviour
             captionText.fontSize = CaptionPixels;
             captionText.alignment = TextAlignmentOptions.Center;
             captionText.raycastTarget = false;
-            var label = target.Cell != null ? target.Cell.m_text : null;
-            if (label != null)
-                captionText.font = label.font;
+            var font = SettingsWindow.FontOf(target.Cell);
+            if (font != null)
+                captionText.font = font;
         }
         captionText.text = GuideTable.Caption(
             target.Topic,
@@ -276,7 +276,7 @@ internal sealed class GuideStage : MonoBehaviour
         ShowOffer(handler);
     }
 
-    /// <summary>The title's settings on the VR tab's setup page, the way <see cref="OpenPractice"/> opens them.</summary>
+    /// <summary>The title's settings on the VR setup, the way <see cref="OpenPractice"/> opens them.</summary>
     private static IEnumerator OpenSetup(MainMenuPageHandler handler)
     {
         if (handler == null)
@@ -284,16 +284,16 @@ internal sealed class GuideStage : MonoBehaviour
         // MainMenuMainPage.SettingsClicked (MainMenuMainPage.cs:218) does the same transition.
         var page = handler.TransistionToPage<MainMenuSettingsPage>(new SetActivePageTransistion());
         yield return null;
-        VRTab.Nav.Open(SettingCatalog.SetupPage);
+        VRTab.Place.View = SettingsView.Setup;
         VRTab.SetupFirstRun = true;
         if (OpenVRTab(page != null ? page.SharedSettingsMenu : null))
         {
             Plugin.Log.LogInfo("[ui.guide] opened the VR setup (first VR launch)");
             yield break;
         }
-        VRTab.Nav.Open(SettingCatalog.MainPage);
+        VRTab.Place.View = SettingsView.All;
         VRTab.SetupFirstRun = false;
-        Plugin.Log.LogWarning("[ui.guide] could not open the VR tab for the setup");
+        Plugin.Log.LogWarning("[ui.guide] could not open the settings for the setup");
     }
 
     private static MainMenuPageHandler MainPage()
@@ -349,7 +349,7 @@ internal sealed class GuideStage : MonoBehaviour
         Vector3 edge,
             right;
         if (panel != null)
-            VRTabGrid.RowOuterEdge(panel, corners, out edge, out right);
+            SettingsWindow.RowOuterEdge(panel, corners, out edge, out right);
         else
         {
             edge = handler.transform.position;
@@ -436,7 +436,7 @@ internal sealed class GuideStage : MonoBehaviour
             Modal.CloseModal();
     }
 
-    /// <summary>Accepted: the title settings on the VR tab's comfort-first practice view, as the Practice row opens it.</summary>
+    /// <summary>Accepted: the title settings on the comfort-first practice view, as the Practice row opens it.</summary>
     private static IEnumerator OpenPractice(MainMenuPageHandler handler)
     {
         if (handler == null)
@@ -448,29 +448,14 @@ internal sealed class GuideStage : MonoBehaviour
         if (!OpenVRTab(page != null ? page.SharedSettingsMenu : null))
         {
             GuideRows.ComfortFirst = false;
-            Plugin.Log.LogWarning("[ui.guide] could not open the VR tab for the practice");
+            Plugin.Log.LogWarning("[ui.guide] could not open the settings for the practice");
         }
     }
 
-    /// <summary>Selects the VR tab of <paramref name="menu"/> and fills it again in the current view.</summary>
-    public static bool OpenVRTab(SharedSettingsMenu menu)
-    {
-        if (menu == null || UISettingsFeature.TabsRef == null)
-            return false;
-        var tabs = UISettingsFeature.TabsRef(menu);
-        if (tabs == null)
-            return false;
-        foreach (var b in tabs.buttons)
-        {
-            if (b == null || b.category != VRTab.Category)
-                continue;
-            tabs.Select(b);
-            // Select does nothing when the tab is already selected; refill it for the new view either way.
-            menu.ShowSettings(VRTab.Category);
-            return true;
-        }
-        return false;
-    }
+    /// <summary>Shows our settings in <paramref name="menu"/>, an open one, in the current view; false when it has
+    /// none.</summary>
+    public static bool OpenVRTab(SharedSettingsMenu menu) =>
+        VRTab.Show(menu, SettingCatalog.GuidePage);
 
     /// <summary>A caption sign in the world, sorted over the world's transparents like converted menus
     /// (<see cref="DrawOrder.WorldUi"/>) so smoke or glass nearer by centre never blends over its text.</summary>

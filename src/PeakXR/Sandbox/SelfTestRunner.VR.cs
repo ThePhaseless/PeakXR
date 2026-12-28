@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using BepInEx.Logging;
@@ -10,6 +11,7 @@ using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Render;
 using PeakXR.UI.Common;
+using PeakXR.UI.Guide;
 using PeakXR.UI.Menu;
 using PeakXR.UI.RunFlow;
 using PeakXR.UI.Settings;
@@ -21,7 +23,6 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.XR;
-using Zorro.Settings;
 using Vector3 = UnityEngine.Vector3;
 
 namespace PeakXR.Sandbox;
@@ -458,107 +459,229 @@ internal sealed partial class SelfTestRunner
         return $"{world} world, {overlay} overlay, {camera} screen-camera, {exempt} left on screen by rule";
     }
 
-    /// <summary>vr.04: the pause menu with the VR tab is a world panel in front of the head (ui.world PlaceMenu), with
-    /// its full-screen dimmer hidden (BackdropStrip). With <c>UI.MenuPanels</c> on, a game panel stays drawn and the
-    /// PeakXR plate steps aside for it; a page with no panel of its own is backed by the plate. Off, the flat-screen backdrops are hidden too: no row strip drawn on any
-    /// page of the VR tab, on the longest game tab (scrolled to its end when it scrolls), or on the VR tab again after
-    /// that tab change.</summary>
+    /// <summary>
+    /// vr.04: the pause menu's settings are a world panel in front of the head (ui.world PlaceMenu), drawn on the window's
+    /// own plate, readable, with the menu's full-screen dimmer hidden (BackdropStrip) and none of the game's rows under the
+    /// window. Then a wall that comes after the rows were filled (<see cref="WallAfterFill"/>).
+    /// </summary>
     IEnumerator SettingsPanel()
     {
-        bool panels = UIWorldFeature.Settings.MenuPanels.Value;
         yield return OpenVRTab();
         if (!stepOk)
             yield break;
         var root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
         var rig = VRRig.Instance;
         if (root == null || rig == null || rig.Head == null)
+        {
             Fail("no pause menu canvas or rig head");
-        else
-        {
-            // A menu still being pulled to a wall moves between the frames the pixels are compared in.
-            yield return Until(
-                () => TrackedOf(root) is { Settled: true, Retest: false },
-                3f,
-                "the menu did not settle"
-            );
-            if (!stepOk)
-                yield break;
-            yield return Wait(0.3f);
-            var head = rig.Head;
-            // The content centre, not the canvas pivot: a 1920x1080 canvas pivot sits far off its settings window.
-            if (!WorldCanvases.TryMenuCentre(root, out var centre))
-                centre = root.transform.position;
-            bool front = SelfTestChecks.InFront(
-                head.position.ToNumerics(),
-                head.forward.ToNumerics(),
-                centre.ToNumerics(),
-                out float distance,
-                out float angle
-            );
-            // The shared rule allows 60 deg; a menu read without turning the head sits within Legibility's 45.
-            front &= angle <= Legibility.MaxOffViewDegrees;
-            // The text a player reads, not only the panel: the row label nearest the view, its size and angle.
-            var readFails = new List<string>();
-            var label = RowLabelNearView(root, head);
-            string read =
-                label != null
-                    ? Readable("row label", label, head.forward, readFails)
-                    : "no row label";
-            if (label == null)
-                readFails.Add("no settings row label drawn");
-            // The pause menu's full-canvas BG dimmer is a backdrop whatever UI.MenuPanels says.
-            int hidden = WorldCanvases.HiddenBackdrops(root, out int unraycastable);
-            int strips = RowStripReport.Count(root, "VR tab as opened");
-            var note =
-                $"canvas '{root.name}' {root.renderMode}, {distance:0.00} m, {angle:0} deg off the view, {read}, "
-                + $"{hidden} backdrops hidden, {unraycastable} of them dropped from raycasts, {strips} row strips drawn, "
-                + $"UI.MenuPanels {panels}, backed by {(KeptPanelDrawn(root) ? "a game panel" : PlateDrawn(root) ? "the PeakXR plate" : "nothing")}";
-            if (root.renderMode != RenderMode.WorldSpace)
-                Fail("not world space: " + note);
-            else if (!front)
-                Fail("not in front of the head: " + note);
-            else if (readFails.Count > 0)
-                Fail(string.Join("; ", readFails) + ": " + note);
-            else if (hidden == 0 || (!panels && strips > 0))
-                Fail("flat-screen backdrop left on the menu: " + note);
-            // The settings page has no window panel of its own (only full-screen dimmers and row boxes): there the
-            // PeakXR plate backs the content.
-            else if (panels && !KeptPanelDrawn(root) && !PlateDrawn(root))
-                Fail("content on neither a game panel nor the PeakXR plate: " + note);
-            else if (panels && KeptPanelDrawn(root) && PlateDrawn(root))
-                Fail("PeakXR plate drawn over the game's panel: " + note);
-            // GraphicRaycaster skips depth -1 or culled graphics: a hidden dimmer must still block clicks behind it.
-            else if (unraycastable > 0)
-                Fail("hidden backdrop no longer takes raycasts: " + note);
-            else
-                stepNote = note;
+            yield break;
         }
+        // A menu still being pulled to a wall moves between the frames the pixels are compared in.
+        yield return Until(
+            () => TrackedOf(root) is { Settled: true, Retest: false },
+            3f,
+            "the menu did not settle"
+        );
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.3f);
+        var head = rig.Head;
+        var window = SettingsWindow.On(vrTabMenu);
+        var fails = new List<string>();
+        // The content centre, not the canvas pivot, which sits off the window.
+        if (!WorldCanvases.TryMenuCentre(root, out var centre))
+            centre = root.transform.position;
+        bool front = SelfTestChecks.InFront(
+            head.position.ToNumerics(),
+            head.forward.ToNumerics(),
+            centre.ToNumerics(),
+            out float distance,
+            out float angle
+        );
+        // The shared rule allows 60 deg; a menu read without turning the head sits within Legibility's 45.
+        if (!front || angle > Legibility.MaxOffViewDegrees)
+            fails.Add("not in front of the head");
+        if (root.renderMode != RenderMode.WorldSpace)
+            fails.Add("not world space");
+        // The text a player reads, not only the panel: the row label nearest the view, its size and angle.
+        var label = LabelNearView(RowLabels(window), head);
+        string read =
+            label != null ? Readable("row label", label, head.forward, fails) : "no row label";
+        if (label == null)
+            fails.Add("no settings row label drawn");
+        // The pause menu's full-canvas BG dimmer is a backdrop whatever UI.MenuPanels says.
+        int hidden = WorldCanvases.HiddenBackdrops(root, out int unraycastable);
+        if (hidden == 0)
+            fails.Add("flat-screen backdrop left on the menu");
+        // GraphicRaycaster skips depth -1 or culled graphics: a hidden dimmer must still block clicks behind it.
+        if (unraycastable > 0)
+            fails.Add("hidden backdrop no longer takes raycasts");
+        int cells = vrTabMenu.GetComponentsInChildren<SettingsUICell>(false).Length;
+        if (cells > 0)
+            fails.Add($"{cells} of the game's own rows are active under the window");
+        var plate = window.Plate;
+        if (!plate.isActiveAndEnabled || plate.canvasRenderer.GetAlpha() * plate.color.a < 0.99f)
+            fails.Add("the window's own plate is not drawn");
+        var notes = new List<string>
+        {
+            $"canvas '{root.name}' {root.renderMode}, {distance:0.00} m, {angle:0} deg off the view, {read}, "
+                + $"{hidden} backdrops hidden, {unraycastable} of them dropped from raycasts",
+        };
         // Placed and readable by computation; now from the eye's own pixels.
-        if (root != null)
-            yield return PanelInEyes(root, "vr-04-settings-eye");
-        yield return root != null
-            ? ShotAt("vr-04-settings", CentreOf(root.transform))
-            : Shot("vr-04-settings");
-        // Every page runs even after a failure: each one logs its row strip diagnostics (RowStripReport). Row strips
-        // are panels the game draws on purpose while UI.MenuPanels is on.
-        if (root != null && !panels)
-        {
-            yield return VRTabStrips(root);
-            yield return GameTabStrips(root);
-        }
+        yield return PanelInEyes(root, "vr-04-settings-eye");
+        yield return ShotAt("vr-04-settings", CentreOf(root.transform));
         ClosePause();
         yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
+        if (!stepOk)
+            yield break;
+        try
+        {
+            yield return WallAfterFill(fails, notes);
+        }
+        finally
+        {
+            DestroyTestWall();
+        }
+        if (stepOk)
+            Conclude(fails, notes);
     }
 
-    /// <summary>vr.04: the drawn settings row label (<c>SettingsUICell.m_text</c>, SettingsUICell.cs:11) nearest the
-    /// head's view, or null.</summary>
-    static TMP_Text RowLabelNearView(Canvas root, Transform head)
+    /// <summary>
+    /// vr.04: a wall that holds the menu nearer is found only after the first rows were built. The rows of that fill, rows
+    /// built later, the number pad and an open list must all be drawn on top of it, and none of them once the wall is gone.
+    /// </summary>
+    IEnumerator WallAfterFill(List<string> fails, List<string> notes)
+    {
+        // 1. No row kept, and the menu settled with room before it.
+        SettingsWindow.Restore(vrTabMenu);
+        MoreOpen(open: false);
+        yield return Wait(0.3f);
+        yield return OpenPauseMenu();
+        if (!stepOk)
+            yield break;
+        var handler = FindAnyObjectByType<PauseMenuHandler>();
+        var root = RootCanvasOf(handler);
+        yield return Until(
+            () => TrackedOf(root) is { Settled: true, Retest: false },
+            3f,
+            "the main page did not settle"
+        );
+        if (!stepOk)
+            yield break;
+        if (WorldCanvases.WallOnTopOf(handler))
+        {
+            Fail("set-up: a wall holds the menu here already");
+            yield break;
+        }
+
+        // 2. Wall and settings in one frame: the first rows are built before the menu is tested against it.
+        TestWall(0.6f);
+        var page = handler.TransistionToPage<PauseMenuSettingsMenuPage>();
+        var menu = page.sharedSettingsMenu;
+        if (WorldCanvases.WallOnTopOf(menu))
+            fails.Add("set-up: the wall was found before the rows were filled");
+        // 3. Found, then rows built after the last mark.
+        yield return Until(
+            () =>
+                WorldCanvases.WallOnTopOf(menu)
+                && TrackedOf(root) is { Settled: true, Retest: false },
+            3f,
+            "the wall does not hold the menu on top"
+        );
+        if (!stepOk)
+            yield break;
+        var window = SettingsWindow.On(menu);
+        var last = VRTab
+            .BuildGroups()
+            .FindLast(g => g.More.Count > 0 && HeadingOf(menu, g.Key) != null);
+        VRTab.Place.ToggleMore(last.Key);
+        GuideRows.Rebuild();
+        yield return AllBuilt(menu);
+        if (window.List.Pending > 0)
+            fails.Add($"{window.List.Pending} rows are still to be built after 5 s");
+
+        // 4. Each only looks at active graphics, so it is asked after each scroll.
+        var opened = window.List.Items.First(i => i.Page == last.Key && i.Advanced);
+        window.List.Bar.value = 0f;
+        yield return Frames(3);
+        OnTopNow("the top of the list");
+        window.List.ScrollTo(opened);
+        yield return Frames(3);
+        OnTopNow($"the opened rows of {last.Title}");
+        window.List.Bar.value = 1f;
+        yield return Frames(3);
+        OnTopNow("the last section");
+
+        // 5. The pad and a list are built only now.
+        var strength = RowOf("Comfort", "VignetteStrength");
+        window.List.ScrollTo(strength);
+        yield return Frames(2);
+        NumberOf(strength).Box.onClick.Invoke();
+        yield return Frames(2);
+        OnTopNow("the number pad");
+        yield return ShotAt("vr-04-wall", CentreOf(window.Plate.transform));
+        window.Pad.Close();
+        var language = window.List.Items.First(i => i.Setting is LanguageSetting);
+        window.List.ScrollTo(language);
+        yield return Frames(2);
+        DropdownOf(language).Show();
+        yield return Frames(3);
+        OnTopNow("an open list");
+        DropdownOf(language).Hide();
+        yield return Wait(0.3f);
+
+        // 6. Without the wall, in the same kept rows.
+        ClosePause();
+        yield return Until(
+            () => !GUIManager.InPauseMenu && TrackedOf(root) is not { WasOpen: true },
+            3f,
+            "pause menu did not close"
+        );
+        DestroyTestWall();
+        yield return Frames(2);
+        yield return OpenSettingsPage();
+        if (!stepOk)
+            yield break;
+        yield return Wait(1f);
+        if (WorldCanvases.WallOnTopOf(menu))
+            fails.Add("the menu is still drawn on top with the wall gone");
+        foreach (
+            var (what, text) in new[]
+            {
+                ("a row label", TextOf(strength, "Label")),
+                ("a section name", window.EntryParts(window.Sections[0].Id).Name),
+                ("a row built behind the wall", TextOf(opened, "Label")),
+            }
+        )
+            if (text == null || OnTop.IsOnTop(text))
+                fails.Add($"{what} is still drawn on top with the wall gone");
+        VRTab.Place.ToggleMore(last.Key);
+        ClosePause();
+        yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
+        notes.Add("a wall that came after the fill: all drawn on top, and none without it");
+
+        void OnTopNow(string where)
+        {
+            if (!OnTop.AllOnTop(window.Plate.transform))
+                fails.Add($"behind the wall: something at {where}");
+        }
+    }
+
+    /// <summary>The labels of the rows that are switched on.</summary>
+    static IEnumerable<TMP_Text> RowLabels(SettingsWindow window)
+    {
+        foreach (var item in window.List.Items)
+            if (item.View != null && item.View.gameObject.activeInHierarchy)
+                yield return TextOf(item, "Label");
+    }
+
+    /// <summary>The drawn text of <paramref name="labels"/> nearest the head's view, or null.</summary>
+    static TMP_Text LabelNearView(IEnumerable<TMP_Text> labels, Transform head)
     {
         TMP_Text best = null;
         float bestOff = float.MaxValue;
-        foreach (var cell in root.GetComponentsInChildren<SettingsUICell>(false))
+        foreach (var text in labels)
         {
-            var text = cell.m_text;
             if (
                 text == null
                 || !text.isActiveAndEnabled
@@ -575,12 +698,10 @@ internal sealed partial class SelfTestRunner
         return best;
     }
 
-    /// <summary>vr.222: the pause menu's VR tab has a dark plate behind it (<c>UI.MenuBackplate</c>, ui.world
+    /// <summary>vr.222: the pause menu's main page has a dark plate behind it (<c>UI.MenuBackplate</c>, ui.world
     /// BackplateView) that hugs what the menu draws: each edge <see cref="MenuBackplate.MarginPixels"/> outside the
-    /// drawn content, within 2 px, never a full-canvas 16:9 panel around smaller content (the settings window really
-    /// draws about 1700x990 px of its 1920x1080 canvas, VR run 47, so its plate is that big) and never a raycast target.
-    /// The 70 degree span cap is not judged: a menu sized to <c>UI.MenuWidth</c> always gets its plate. Checked again on the
-    /// Compat page, whose content differs, so the plate follows a page change.</summary>
+    /// drawn content, within 2 px, never a full-canvas 16:9 panel around smaller content and never a raycast target. The 70
+    /// degree span cap is not judged: a menu sized to <c>UI.MenuWidth</c> always gets its plate.</summary>
     IEnumerator BackplateCheck() => PanelsOff(BackplateBody());
 
     IEnumerator BackplateBody()
@@ -590,7 +711,7 @@ internal sealed partial class SelfTestRunner
             stepSkip = "UI.MenuBackplate is off";
             yield break;
         }
-        yield return OpenVRTab();
+        yield return OpenPauseMenu();
         if (!stepOk)
             yield break;
         var root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
@@ -599,7 +720,6 @@ internal sealed partial class SelfTestRunner
             Fail("no pause menu canvas");
             yield break;
         }
-        var notes = new List<string>();
         yield return Until(
             () => WorldCanvases.TryBackplate(root, out _, out _, out _, out _, out _, out _),
             2f,
@@ -607,19 +727,11 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
             yield break;
-        string bad = JudgePlate(root, "VR tab", notes);
+        // Past the page's settle and one slow re-measure (0.5 s).
+        yield return Wait(1f);
+        var notes = new List<string>();
+        string bad = JudgePlate(root, "main page", notes);
         yield return ShotAt("vr-222-menu-backplate", CentreOf(root.transform));
-        var menu = vrTabMenu;
-        if (bad == null && menu != null && VRTabGrid.Shown)
-        {
-            string group = VRTab.Group;
-            VRTabGrid.Select(menu, VRTab.CompatGroup);
-            // Past one slow re-measure (0.5 s) and the page's settle.
-            yield return Wait(1f);
-            bad = JudgePlate(root, "Compat", notes);
-            VRTabGrid.Select(menu, group);
-            yield return Wait(0.25f);
-        }
         if (bad != null)
             Fail(bad + "; " + string.Join("; ", notes));
         else
@@ -710,277 +822,217 @@ internal sealed partial class SelfTestRunner
         return shown;
     }
 
-    /// <summary>vr.223: the VR tab is laid out for a headset. On its longest page with Advanced open: the top row, the
-    /// category column, the page buttons, the rows and the strip lie inside the window and on the canvas plate; every text
-    /// on show meets <see cref="ReadableText.MinDegrees"/>; column and rows span the window; no text is cut and every
-    /// label is on one line; the scrollbar shows only when the rows exceed the view, and scrolling to the end brings the
-    /// last row fully into view; every row is inside the scroll view (#402 F56). Then every page is laid out at the same
-    /// scale, and one with at most <see cref="SettingsPageLayout.PageRows"/> rows shows them all without
-    /// scrolling.</summary>
-    IEnumerator VRTabLayoutCheck()
+    /// <summary>
+    /// vr.223: the settings window as drawn. With every page's button open, at the list's top, at its end and at each stop
+    /// between: every text and control stands at least 12 units inside the window's crooked outline, text meets
+    /// <see cref="ReadableText.MinDegrees"/>, and a fingertip can press every control (its plate has a depth). One scrollbar
+    /// stands beside the rows, labels take at most two lines in English, a small step button is at least 1.8 degrees wide.
+    /// No text on the window has a halo, also the rows out of view, and every plate has the same outline after closing and
+    /// opening.
+    /// </summary>
+    IEnumerator SettingsLayoutCheck()
     {
         yield return OpenVRTab();
         if (!stepOk)
             yield break;
         var menu = vrTabMenu;
-        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
-        if (menu == null || head == null)
-        {
-            Fail("no settings window or rig head");
-            yield break;
-        }
-        var longest = LongestPage();
-        if (longest == null)
-        {
-            Fail("the VR tab has no page of settings");
-            yield break;
-        }
-        SelectWithAdvanced(menu, longest.Key);
         // The idle hands rest in front of the face, and with the passport they hold covered the lower rows (run 4).
         yield return HandsAside();
-        yield return Wait(0.8f);
-        var layout = menu.m_settingsContentParent.GetComponent<VRTabLayout>();
-        if (!VRTabGrid.Shown || layout == null || layout.Grid == null)
-        {
-            Fail("the VR tab fell back to plain rows (see the [ui.settings] warning)");
-            yield break;
-        }
-        var column = layout.Grid.transform;
-        var scroll = column.GetComponentInChildren<ScrollRect>();
-        var viewport = scroll != null ? scroll.viewport : null;
-        if (viewport == null)
-        {
-            Fail("the VR page has no scroll view");
-            yield break;
-        }
-        var eye = head.position;
+        MoreOpen(open: true);
         var fails = new List<string>();
         var notes = new List<string>();
-        // A menu held in front of a wall draws all of itself on top; a panel built after the last mark was left
-        // depth tested behind the elevator wall and never seen (live run 3a1b2f9).
-        if (WorldCanvases.WallOnTopOf(menu) && !OnTop.AllOnTop(column))
-            fails.Add("the menu is drawn on top of a wall but its VR page is not");
-
-        viewport.GetWorldCorners(edgeCorners);
-        float wide = Vector3.Angle(
-            (edgeCorners[0] + edgeCorners[1]) * 0.5f - eye,
-            (edgeCorners[2] + edgeCorners[3]) * 0.5f - eye
-        );
-        notes.Add($"'{longest.Title}' rows {wide:0.0} deg wide");
-
-        float smallest = SmallestText(column, eye, out var smallestText);
-        notes.Add($"smallest text {smallest:0.00} deg ({smallestText})");
-        if (smallestText == null)
-            fails.Add("no text drawn on the page");
-        else if (smallest < ReadableText.MinDegrees - 0.05f)
-            fails.Add(
-                $"text {smallestText} is {smallest:0.00} deg, under {ReadableText.MinDegrees}"
-            );
-        PageFits(menu, layout, scroll, fails, notes);
-
-        var rows = scroll.content;
-        RectTransform last = null;
-        foreach (RectTransform row in rows)
-            if (
-                row.gameObject.activeSelf
-                && (last == null || row.anchoredPosition.y < last.anchoredPosition.y)
-            )
-                last = row;
-        if (last != null)
+        try
         {
-            scroll.verticalNormalizedPosition = 0f;
-            yield return Wait(0.3f);
-            last.GetWorldCorners(edgeCorners);
-            float top = viewport.InverseTransformPoint(edgeCorners[1]).y;
-            float bottom = viewport.InverseTransformPoint(edgeCorners[0]).y;
-            var view = viewport.rect;
-            bool reached = bottom >= view.yMin - 1f && top <= view.yMax + 1f;
-            notes.Add(
-                $"{rows.childCount} rows, {rows.rect.height:0} px in a {view.height:0} px view, last row shown at the end {reached}"
-            );
-            // Framed on the page, as the main shot: the row's pivot sat at its left end and pushed the panel right.
-            yield return ShotAt("vr-223-vr-tab-end", CentreOf(column), 0f, hideBody: true);
-            scroll.verticalNormalizedPosition = 1f;
-            if (!reached)
-                fails.Add("scrolling to the end leaves the last row outside the view");
+            yield return GoToPage(menu, SettingCatalog.DefaultPage);
+            yield return AllBuilt(menu);
+            yield return LayoutBody(menu, fails, notes);
         }
-        // Its centre: the pivot sits at the page's top edge, which framed the panel low and cut off at the corner.
-        yield return ShotAt("vr-223-vr-tab", CentreOf(column), 0f, hideBody: true);
-
-        // One scale for every page: the text size never jumps between pages.
-        float minScale = float.MaxValue,
-            maxScale = 0f;
-        string minPage = null,
-            maxPage = null;
-        foreach (var g in VRTab.BuildGroups())
+        finally
         {
-            VRTabGrid.Select(menu, g.Key);
-            yield return Wait(0.3f);
-            var paged = menu.m_settingsContentParent.GetComponent<VRTabLayout>();
-            if (!VRTabGrid.Shown || paged == null || paged.Grid == null)
+            MoreOpen(open: false);
+        }
+        if (stepOk)
+            Conclude(fails, notes);
+    }
+
+    IEnumerator LayoutBody(SharedSettingsMenu menu, List<string> fails, List<string> notes)
+    {
+        var window = SettingsWindow.On(menu);
+        var root = window.Plate.transform;
+        var eye = VRRig.Instance.Head.position;
+        // A menu held in front of a wall draws all of itself on top (live run 3a1b2f9).
+        if (WorldCanvases.WallOnTopOf(menu) && !OnTop.AllOnTop(root))
+            fails.Add("the menu is drawn on top of a wall but its settings are not");
+        var bars = root.GetComponentsInChildren<Scrollbar>(false);
+        if (bars.Length != 1 || bars[0] != window.List.Bar)
+            fails.Add($"{bars.Length} scrollbars, want the one beside the rows");
+        var outline = new List<Vector2>();
+        window.Plate.Outline(outline);
+        var judged = new HashSet<string>(StringComparer.Ordinal);
+        float smallest = float.MaxValue,
+            step = float.MaxValue;
+        string smallestText = null;
+        yield return WalkRows(
+            window,
+            () =>
             {
-                fails.Add($"'{g.Title}' fell back to plain rows");
-                continue;
+                float now = SmallestText(root, eye, out var what);
+                if (now < smallest)
+                    (smallest, smallestText) = (now, what);
+                InsideOutline(window, outline, fails);
+                foreach (var control in root.GetComponentsInChildren<Selectable>(false))
+                    Pressable(control, judged, fails);
+                foreach (var item in window.List.Items)
+                    RowLooks(item);
             }
-            float pageScale = paged.Grid.transform.localScale.x;
-            if (pageScale < minScale)
-                (minScale, minPage) = (pageScale, g.Title);
-            if (pageScale > maxScale)
-                (maxScale, maxPage) = (pageScale, g.Title);
-            if (ScrollbarMismatch(paged) is { } bar)
-                fails.Add($"'{g.Title}': {bar}");
-            var track = paged.Scroll.verticalScrollbar;
-            if (
-                !VRTab.Nav.AdvancedOpen
-                && paged.Rows.Count <= SettingsPageLayout.PageRows
-                && track != null
-                && track.isActiveAndEnabled
-            )
-                fails.Add($"'{g.Title}' scrolls with only {paged.Rows.Count} rows");
-        }
-        notes.Add(
-            $"page scales x{minScale:0.000} ('{minPage}') to x{maxScale:0.000} ('{maxPage}')"
         );
-        if (maxScale - minScale > 0.02f)
-            fails.Add(
-                $"pages laid out at x{minScale:0.000} to x{maxScale:0.000}, more than 0.02 apart"
-            );
-        Conclude(fails, notes);
-    }
-
-    /// <summary>The page on show against the window and the plate; see <see cref="VRTabLayoutCheck"/>.</summary>
-    void PageFits(
-        SharedSettingsMenu menu,
-        VRTabLayout layout,
-        ScrollRect scroll,
-        List<string> fails,
-        List<string> notes
-    )
-    {
-        var page = (RectTransform)layout.Grid.transform;
-        var canvas = menu.GetComponentInParent<Canvas>();
-        var root = canvas != null ? (RectTransform)canvas.rootCanvas.transform : null;
-        var parts = new List<(string Name, RectTransform Rect)> { ("rows", scroll.viewport) };
-        foreach (var button in NavButtonsOf(menu))
-            parts.Add(($"button '{Caption(button)}'", (RectTransform)button.transform));
-        var topRow = menu.transform.Find("PeakXR_TopRow");
-        if (topRow != null)
-            parts.Add(("top row", (RectTransform)topRow));
-        else
-            fails.Add("the game's tabs and BACK are not in the page's top row");
-        if (VRTabGrid.Footer != null)
-            parts.Add(("strip", VRTabGrid.Footer.rectTransform));
-        else
-            fails.Add("the page has no description strip");
-
-        // Inside the window, and on the plate the game's tabs have.
-        bool plate = WorldCanvases.TryBackplate(
-            canvas != null ? canvas.rootCanvas : null,
-            out var core,
-            out _,
-            out _,
-            out _,
-            out _,
-            out _
-        );
-        if (!plate)
-            notes.Add("no canvas plate shown");
-        foreach (var (part, rect) in parts)
+        // A long section list shows the rest when it is scrolled.
+        var side = window.SideView.GetComponent<ScrollRect>();
+        foreach (var section in window.Sections)
         {
-            if (root != null && !(Within(rect, root, true) && Within(rect, root, false)))
-                fails.Add($"the page's {part} runs past the window");
-            if (plate && !OnPlate(rect, root, core))
-                fails.Add($"the page's {part} lies off the canvas plate");
-        }
-
-        // Column and rows span the window.
-        float scale = page.localScale.x;
-        var view = scroll.viewport;
-        float rowWidth = view.rect.width;
-        float spanned = view.anchoredPosition.x + rowWidth * view.localScale.x;
-        if (layout.Column.Count == 0)
-            fails.Add("the page has no category column");
-        else
-            spanned -= ((RectTransform)layout.Column[0].transform).anchoredPosition.x;
-        float window = menu.TryGetComponent<SettingsWindow>(out var adopted)
-            ? adopted.Window.width
-            : ((RectTransform)menu.m_settingsContentParent).rect.width;
-        if (spanned * scale < 0.95f * window)
-            fails.Add(
-                $"column and rows {spanned * scale:0} units wide in a {window:0} unit window, under 0.95 of it"
-            );
-
-        // Texts: never cut; labels on one line.
-        TextsCut(page, "page", fails);
-        float widest = 0f;
-        string widestLabel = null;
-        foreach (var cell in layout.Rows)
-        {
-            if (cell == null || cell.m_text == null)
+            var entry = window.EntryOf(section.Id);
+            if (judged.Contains(entry.name))
                 continue;
-            var label = cell.m_text;
-            label.ForceMeshUpdate();
-            if (label.preferredWidth > widest)
-                (widest, widestLabel) = (label.preferredWidth, label.text);
-            if (label.textInfo.lineCount > 1)
-                fails.Add(
-                    $"label '{label.text}' wraps to {label.textInfo.lineCount} lines in a {rowWidth:0} px row"
-                );
+            side.content.anchoredPosition = new Vector2(
+                0f,
+                VRTabColumn.ClampScroll(
+                    -((RectTransform)entry.transform).anchoredPosition.y,
+                    side.content.rect.height,
+                    side.viewport.rect.height
+                )
+            );
+            yield return Frames(2);
+            Pressable(entry, judged, fails);
+            if (!judged.Contains(entry.name))
+                fails.Add($"the entry {section.Title} never came into view");
         }
         notes.Add(
-            $"rows {rowWidth:0} px at x{scale:0.00}, widest label '{widestLabel}' {widest:0} px"
+            F(
+                $"smallest text {smallest:0.00} deg ({smallestText}), small steps {step:0.00} deg, {judged.Count} controls"
+            )
+        );
+        if (smallest < LeastTextDegrees)
+            fails.Add(
+                F($"text {smallestText} is {smallest:0.00} deg, under {ReadableText.MinDegrees}")
+            );
+        if (step < 1.75f)
+            fails.Add(F($"a small step button is {step:0.00} deg wide"));
+        yield return ShotAt("vr-223-vr-tab-end", CentreOf(root), 0f, hideBody: true);
+        window.List.Bar.value = 0f;
+        yield return Frames(2);
+        yield return ShotAt("vr-223-vr-tab", CentreOf(root), 0f, hideBody: true);
+
+        // No halo on any row, built or out of view, right after a scan.
+        WorldCanvases.Restrip(menu);
+        yield return Frames(3);
+        var halos = Halos(root);
+        if (halos.Count > 0)
+            fails.Add($"{halos.Count} texts of the window have a halo: {string.Join(", ", halos)}");
+        int hidden = TrackedOf(RootCanvasOf(menu))?.Hidden.Count ?? 0;
+        notes.Add(
+            hidden > 0
+                ? $"no halo with {hidden} graphics hidden"
+                : "halo not judged: nothing hidden"
         );
 
-        if (ScrollbarMismatch(layout) is { } bar)
-            fails.Add(bar);
+        var before = Outlines(root);
+        yield return CloseAndOpen(menu);
+        if (!stepOk)
+            yield break;
+        yield return AllBuilt(menu);
+        var after = Outlines(root);
+        int changed = 0;
+        foreach (var pair in before)
+            if (after.TryGetValue(pair.Key, out var points) && points != pair.Value)
+                changed++;
+        if (changed > 0 || before.Count == 0)
+            fails.Add($"{changed} of {before.Count} plates have another outline after reopening");
 
-        // #402 F56: a row outside the scroll view hung under the window.
-        foreach (var cell in UISettingsFeature.CellsRef(menu))
-            if (cell != null && !cell.transform.IsChildOf(scroll.viewport))
-                fails.Add($"row '{cell.name}' is outside the scroll view");
-    }
-
-    /// <summary><paramref name="rect"/> lies on the plate's core (canvas pixels about the root's pivot), within 2 px.</summary>
-    bool OnPlate(RectTransform rect, RectTransform root, Rect core)
-    {
-        if (root == null)
-            return true;
-        rect.GetWorldCorners(edgeCorners);
-        foreach (var corner in edgeCorners)
+        void RowLooks(SettingItem item)
         {
-            var p = root.InverseTransformPoint(corner);
+            if (item.View == null || !item.View.gameObject.activeInHierarchy)
+                return;
+            var label = TextOf(item, "Label");
+            label.ForceMeshUpdate();
+            var line = $"the label '{label.text}' takes {label.textInfo.lineCount} lines";
             if (
-                p.x < core.xMin - 2f
-                || p.x > core.xMax + 2f
-                || p.y < core.yMin - 2f
-                || p.y > core.yMax + 2f
+                LocalizedText.CURRENT_LANGUAGE == LocalizedText.Language.English
+                && label.textInfo.lineCount > 2
+                && !fails.Contains(line)
             )
-                return false;
+                fails.Add(line);
+            if (NumberOf(item) is not { } number)
+                return;
+            var button = (RectTransform)StepButton(number, "Small up").transform;
+            step = Mathf.Min(
+                step,
+                ReadableText.Degrees(
+                    button.rect.width * button.lossyScale.x,
+                    Vector3.Distance(eye, button.position)
+                )
+            );
         }
-        return true;
     }
 
-    /// <summary>The scrollbar shows exactly when the rows are taller than the view; null when it does.</summary>
-    static string ScrollbarMismatch(VRTabLayout layout)
+    /// <summary>A fingertip can press the control: <c>MenuPoke</c> compares what lies over it with its plate's depth. One
+    /// outside its scroll view is not judged; one that was goes into <paramref name="judged"/>.</summary>
+    static void Pressable(Selectable control, HashSet<string> judged, List<string> fails)
     {
-        var scroll = layout.Scroll;
-        if (scroll == null || scroll.viewport == null)
-            return "no scroll view";
-        bool over = scroll.content.rect.height > scroll.viewport.rect.height + 0.5f;
-        bool bar = scroll.verticalScrollbar != null && scroll.verticalScrollbar.isActiveAndEnabled;
-        return over == bar
-            ? null
-            : $"scrollbar shown {bar} for {scroll.content.rect.height:0} px of rows in a {scroll.viewport.rect.height:0} px view";
+        var plate = control.targetGraphic;
+        if (plate != null && MaskedOut(plate))
+            return;
+        judged.Add(control.name);
+        var line =
+            $"the control '{control.name}' has no plate in the batch, a poke on it is refused";
+        if ((plate == null || plate.depth < 0) && !fails.Contains(line))
+            fails.Add(line);
     }
 
-    /// <summary>Shows the VR tab page <paramref name="key"/> with its Advanced rows open, so every row
-    /// <see cref="VRTab.BuildGroups"/> lists for it has a cell.</summary>
-    static void SelectWithAdvanced(SharedSettingsMenu menu, string key)
+    /// <summary>Texts and controls of the window nearer than 12 units to its drawn edge.</summary>
+    static void InsideOutline(SettingsWindow window, List<Vector2> outline, List<string> fails)
     {
-        VRTab.Nav.Open(key);
-        if (!VRTab.Nav.AdvancedOpen)
-            VRTab.Nav.ToggleAdvanced();
-        VRTabGrid.Select(menu, key);
+        var root = window.Plate.rectTransform;
+        var corners = new Vector3[4];
+        foreach (var graphic in root.GetComponentsInChildren<Graphic>(false))
+        {
+            bool shown =
+                graphic is TMP_Text { text.Length: > 0 }
+                || (graphic is CutPlate && graphic.canvasRenderer.GetColor().a > 0.01f);
+            if (!shown || !graphic.enabled || graphic == window.Plate || MaskedOut(graphic))
+                continue;
+            graphic.rectTransform.GetWorldCorners(corners);
+            Vector2 a = root.InverseTransformPoint(corners[0]),
+                b = root.InverseTransformPoint(corners[2]);
+            // Only the part a scroll view shows.
+            if (graphic.GetComponentInParent<RectMask2D>() is { } mask)
+            {
+                mask.rectTransform.GetWorldCorners(corners);
+                a = Vector2.Max(a, root.InverseTransformPoint(corners[0]));
+                b = Vector2.Min(b, root.InverseTransformPoint(corners[2]));
+                if (a.x >= b.x || a.y >= b.y)
+                    continue;
+            }
+            float gap = Clearance(Rect.MinMaxRect(a.x, a.y, b.x, b.y), outline);
+            var line = $"'{graphic.name}' of '{graphic.transform.parent.name}'";
+            if (gap < 12f && !fails.Exists(f => f.StartsWith(line, StringComparison.Ordinal)))
+                fails.Add(F($"{line} is {gap:0.0} units inside the window's edge, under 12"));
+        }
+    }
+
+    /// <summary>The points of every plate under <paramref name="root"/>, by its place in the hierarchy.</summary>
+    static Dictionary<string, string> Outlines(Transform root)
+    {
+        var all = new Dictionary<string, string>(StringComparer.Ordinal);
+        var points = new List<Vector2>();
+        foreach (var plate in root.GetComponentsInChildren<CutPlate>(false))
+        {
+            plate.Outline(points);
+            all[NameChain(plate.transform, root)] = string.Join(
+                " ",
+                points.ConvertAll(p => F($"{p.x:0.0},{p.y:0.0}"))
+            );
+        }
+        return all;
     }
 
     /// <summary>Names from <paramref name="root"/> down to <paramref name="t"/>, for a step's note.</summary>
@@ -1034,137 +1086,9 @@ internal sealed partial class SelfTestRunner
             : null;
     }
 
-    /// <summary>vr.04: every page of the VR tab, each filled by a page switch, draws no row strip. The page on show
-    /// before is restored.</summary>
-    IEnumerator VRTabStrips(Canvas root)
-    {
-        var menu = vrTabMenu;
-        if (menu == null || !VRTabGrid.Shown)
-        {
-            stepNote += "; VR tab grid not shown, only the page as opened checked";
-            yield break;
-        }
-        string group = VRTab.Group;
-        var bad = new List<string>();
-        int pages = 0;
-        foreach (var g in VRTab.BuildGroups())
-        {
-            SelectWithAdvanced(menu, g.Key);
-            yield return Wait(0.25f);
-            pages++;
-            int n = RowStripReport.Count(root, $"VR '{g.Title}'");
-            if (n > 0)
-                bad.Add($"{g.Title}: {n}");
-        }
-        VRTabGrid.Select(menu, group);
-        yield return Wait(0.25f);
-        var note = $"; {pages} VR tab pages";
-        if (bad.Count > 0)
-            Fail($"row strips drawn on VR tab pages: {string.Join(", ", bad)}" + note);
-        else
-            stepNote += note + " without strips";
-    }
-
-    /// <summary>vr.04: the longest game tab (a tab change from the VR tab) draws no row strip, scrolled to its end when
-    /// its list scrolls (rows that sat below the canvas or the list's mask when the tab filled,
-    /// WorldCanvases.Scrolled); then the VR tab again, after that tab change.</summary>
-    IEnumerator GameTabStrips(Canvas root)
-    {
-        var menu = root.GetComponentInChildren<SharedSettingsMenu>();
-        var tabs = menu != null ? UISettingsFeature.TabsRef(menu) : null;
-        if (tabs == null || !LongestGameTab(tabs, out var longest, out var vr, out int most))
-        {
-            Fail("vr.04 game tab: no settings tabs or settings");
-            yield break;
-        }
-        if (longest == null)
-            yield break;
-        tabs.Select(longest);
-        yield return Wait(0.8f);
-        // The game's own tabs are laid out as the VR tab's page is, a long one with its scrollbar.
-        int outside = RowsOutside(menu);
-        int strips = RowStripReport.Count(root, $"game tab {longest.category}");
-        bool scrolls = SettingsList(menu, out var list, out _);
-        if (scrolls)
-        {
-            list.verticalNormalizedPosition = 0f;
-            yield return Wait(0.5f);
-            strips += RowStripReport.Count(root, $"game tab {longest.category} scrolled");
-        }
-        int back = 0;
-        if (vr != null)
-        {
-            tabs.Select(vr);
-            yield return Wait(0.5f);
-            back = RowStripReport.Count(root, "VR tab after a game tab");
-        }
-        var note =
-            $"; {longest.category} tab ({most} rows, {(scrolls ? "scrolled to its end" : "no scrolling")}): "
-            + $"{strips} row strips drawn, {outside} rows outside the window; VR tab again: {back}";
-        if (strips > 0 || back > 0)
-            Fail("row strips drawn after a tab change" + note);
-        else
-            stepNote += note;
-    }
-
-    /// <summary>The game's settings tab with the most settings, and the VR tab. False with no settings.</summary>
-    static bool LongestGameTab(
-        SettingsTABS tabs,
-        out SettingsTABSButton longest,
-        out SettingsTABSButton vr,
-        out int most
-    )
-    {
-        longest = vr = null;
-        most = 0;
-        var all =
-            GameHandler.Instance != null
-                ? GameHandler.Instance.SettingsHandler.GetSettingsThatImplements<IExposedSetting>()
-                : null;
-        if (all == null)
-            return false;
-        foreach (var b in tabs.buttons)
-        {
-            if (b == null)
-                continue;
-            if (b.category == VRTab.Category)
-            {
-                vr = b;
-                continue;
-            }
-            int n = 0;
-            foreach (var s in all)
-                if (s.GetCategory() == b.category.ToString())
-                    n++;
-            if (n > most)
-            {
-                most = n;
-                longest = b;
-            }
-        }
-        return true;
-    }
-
-    /// <summary>The settings page's scroll list and its viewport; true when its rows run past the viewport.</summary>
-    static bool SettingsList(
-        SharedSettingsMenu menu,
-        out ScrollRect list,
-        out RectTransform viewport
-    )
-    {
-        list = PageScroll(menu);
-        viewport =
-            list == null ? null
-            : list.viewport != null ? list.viewport
-            : (RectTransform)list.transform;
-        return list != null
-            && list.content != null
-            && list.content.rect.height > viewport.rect.height + 1f;
-    }
-
     /// <summary>
     /// vr.266: a menu's plate and placement count only what its scroll list shows. The step builds its own list on
-    /// the open settings menu (a RectMask2D viewport near the canvas's bottom edge, rows four times its height), so it
+    /// the open pause menu (a RectMask2D viewport near the canvas's bottom edge, rows four times its height), so it
     /// runs on any rig, whether or not a game tab scrolls. The list is scrolled to its top, then its end. Rows out of
     /// the viewport draw nothing, so the plate's content bounds stay put within 4 px (WorldCanvases.Clip cuts each
     /// graphic to the masks above it, the rule HudPlate.Visible uses). Counted whole, the rows hanging below the view
@@ -1179,13 +1103,13 @@ internal sealed partial class SelfTestRunner
             stepSkip = "UI.MenuBackplate is off";
             yield break;
         }
-        yield return OpenVRTab();
+        yield return OpenPauseMenu();
         if (!stepOk)
             yield break;
         var root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
         if (root == null)
         {
-            Fail("no settings menu");
+            Fail("no pause menu canvas");
             yield break;
         }
         var list = BuildMaskList((RectTransform)root.transform, out var viewport);
@@ -1783,7 +1707,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.580c: the settings page over sunlit snow (run in the Alpine segment, <see cref="SnowSteps"/>), first with
+    /// vr.580c: the pause menu's main page over sunlit snow (run in the Alpine segment, <see cref="SnowSteps"/>), first with
     /// <c>UI.MenuPanels</c> on (a game panel drawn and no PeakXR plate, or the plate where the page has no panel), then
     /// off (the adaptive plate, measured). It proves the path and a bright scene; readability is judged by eye on the
     /// two shots, because <see cref="BackdropProbe"/> measures only canvases whose plate is shown. A plate still unmeasured with
@@ -1857,7 +1781,7 @@ internal sealed partial class SelfTestRunner
         cfg.MenuBackplateAdaptive.Value = true;
         try
         {
-            yield return OpenSettingsPage();
+            yield return OpenPauseMenu();
             if (!stepOk)
                 yield break;
             var root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
@@ -1867,19 +1791,21 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return Wait(1f);
-            // The text a player reads over the snow, as vr.04 measures it on the VR tab (4.60 deg on master).
+            // The text a player reads over the snow, as vr.04 measures it on the settings.
             var readFails = new List<string>();
             var head = VRRig.Instance.Head;
-            var label = RowLabelNearView(root, head);
+            var label = LabelNearView(
+                FindAnyObjectByType<PauseMenuMainPage>().GetComponentsInChildren<TMP_Text>(),
+                head
+            );
             string read =
                 label != null
-                    ? Readable("row label", label, head.forward, readFails)
-                    : "no row label";
+                    ? Readable("main page caption", label, head.forward, readFails)
+                    : "no caption";
             if (label == null)
-                readFails.Add("no settings row label drawn");
+                readFails.Add("no main page caption drawn");
             if (readFails.Count > 0)
                 Fail(string.Join("; ", readFails) + ": " + read);
-            // The settings page keeps no game window panel (only dimmers and row boxes): the plate backs it then.
             bool gamePanel = KeptPanelDrawn(root);
             if (!gamePanel && !PlateDrawn(root))
                 Fail("content on neither a game panel nor the PeakXR plate");

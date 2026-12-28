@@ -271,8 +271,8 @@ internal sealed partial class SelfTestRunner
             }
             if (flag < 0)
             {
-                // The backplate's backdrop probe only runs with a menu open.
-                yield return OpenVRTab();
+                // The backplate's backdrop probe only runs with a menu open that has the plate: not the settings.
+                yield return OpenPauseMenu();
                 if (stepOk)
                 {
                     var menu = PerfBuiltIn(

@@ -1,13 +1,14 @@
 using System.Collections;
+using System.Linq;
 using PeakXR.Core;
 using PeakXR.UI.Common;
 using PeakXR.UI.Keyboard;
 using PeakXR.UI.Settings;
 using PeakXR.VR;
-using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using Zorro.Settings;
 
 namespace PeakXR.Sandbox;
 
@@ -16,10 +17,10 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>
-    /// vr.614 (#220): a laser click on a settings text field (the number box of a slider row,
-    /// Zorro.Settings.UI/FloatSettingUI.cs:9) opens the VR keyboard, and the field losing focus closes it again
-    /// (VRKeyboard WatchFocus) with its text unchanged. The tabs are walked until one shows a field the laser can
-    /// reach (inside its scroll mask); none skips.
+    /// vr.614 (#220): a laser click on "Find a setting" opens the VR keyboard. Two clicks beside its keys
+    /// (<see cref="PressBesideKeys"/>) leave it open with the field focused, and do nothing to the settings window right
+    /// behind it: same section, scroll and values. The field losing focus closes it again (VRKeyboard WatchFocus) with its
+    /// text unchanged.
     /// </summary>
     IEnumerator FieldKeyboardStep()
     {
@@ -31,34 +32,55 @@ internal sealed partial class SelfTestRunner
         yield return OpenSettingsPage();
         if (!stepOk)
             yield break;
-        var tabs = UISettingsFeature.TabsRef(openedSettings);
-        TMP_InputField field = null;
-        if (tabs != null)
+        yield return FieldKeyboardBody();
+        ClosePause();
+    }
+
+    IEnumerator FieldKeyboardBody()
+    {
+        if (SettingsWindow.On(openedSettings) is not { } window)
         {
-            foreach (var tab in tabs.buttons)
-            {
-                if (tab == null)
-                    continue;
-                tabs.Select(tab);
-                yield return Wait(0.3f);
-                field = FieldKeyboardTarget(openedSettings);
-                if (field != null)
-                    break;
-            }
-        }
-        if (field == null)
-        {
-            stepSkip = "no text field on any settings tab";
-            ClosePause();
+            Fail("the settings window is not on show");
             yield break;
         }
+        yield return AllBuilt(openedSettings);
+        var field = window.Search;
         if (VRKeyboard.IsOpen)
         {
             Fail("the keyboard was open before the click");
-            ClosePause();
             yield break;
         }
         string before = field.text;
+        yield return OpenSearchKeyboard(window);
+        if (!stepOk)
+            yield break;
+        yield return ShotAt("vr-614-keyboard-field", VRKeyboard.PanelPosition);
+
+        var behind = WindowState(window);
+        yield return PressBesideKeys();
+        if (!stepOk)
+            yield break;
+        if (EventSystem.current.currentSelectedGameObject != field.gameObject || !field.isFocused)
+            Fail("a click beside the keys took the focus off the field");
+        else if (field.text != before)
+            Fail($"a click beside the keys changed the text from '{before}' to '{field.text}'");
+        else if (WindowState(window) is var now && now != behind)
+            Fail($"a click beside the keys reached the settings: [{behind}] became [{now}]");
+        if (!stepOk)
+            yield break;
+
+        yield return LeaveField();
+        if (stepOk && field.text != before)
+            Fail($"the field's text changed from '{before}' to '{field.text}'");
+        else if (stepOk)
+            stepNote =
+                "the search field opened the keyboard by laser, two clicks beside the keys changed nothing behind it, and it closed on deselect";
+    }
+
+    /// <summary>A laser click on "Find a setting", until the keyboard is open for it.</summary>
+    IEnumerator OpenSearchKeyboard(SettingsWindow window)
+    {
+        var field = window.Search;
         AimLaser(false, CentreOf(field.transform));
         yield return Wait(0.3f);
         yield return LaserClick(false);
@@ -70,41 +92,36 @@ internal sealed partial class SelfTestRunner
             );
         if (stepOk && EventSystem.current.currentSelectedGameObject != field.gameObject)
             Fail($"the keyboard opened but {field.name} is not the selected object");
-        if (stepOk)
-            yield return ShotAt("vr-614-keyboard-field", VRKeyboard.PanelPosition);
-        EventSystem.current.SetSelectedGameObject(null);
-        if (stepOk)
-            yield return Until(
-                () => !VRKeyboard.IsOpen,
-                2f,
-                "the keyboard stayed open after the field lost focus"
-            );
-        if (stepOk && field.text != before)
-            Fail($"the field's text changed from '{before}' to '{field.text}'");
-        else if (stepOk)
-            stepNote = $"{field.name} opened the keyboard by laser and closed it on deselect";
-        ClosePause();
     }
 
-    /// <summary>The first active, editable text field on the open settings tab whose centre lies inside its scroll
-    /// mask: rows scrolled out of view stay active, but the mask stops the laser's raycast there.</summary>
-    static TMP_InputField FieldKeyboardTarget(SharedSettingsMenu settings)
+    /// <summary>Takes the focus off the field the keyboard types into, which closes it.</summary>
+    IEnumerator LeaveField()
     {
-        foreach (var f in settings.GetComponentsInChildren<TMP_InputField>(false))
-        {
-            if (!f.isActiveAndEnabled || !f.interactable || f.readOnly)
-                continue;
-            var mask = f.GetComponentInParent<RectMask2D>();
-            if (
-                mask == null
-                || mask.rectTransform.rect.Contains(
-                    mask.rectTransform.InverseTransformPoint(CentreOf(f.transform))
-                )
-            )
-                return f;
-        }
-        return null;
+        EventSystem.current.SetSelectedGameObject(null);
+        yield return Until(
+            () => !VRKeyboard.IsOpen,
+            2f,
+            "the keyboard stayed open after the field lost focus"
+        );
     }
+
+    /// <summary>What a click that went through to the window could change: the section on show, the scroll, what is
+    /// listed and every value.</summary>
+    static string WindowState(SettingsWindow window) =>
+        F($"{window.List.Lit} at {window.List.Offset:0}: ")
+        + string.Join(
+            ", ",
+            window.List.Items.Select(item =>
+                item.Id
+                + item.Setting switch
+                {
+                    IConfigRow row => "=" + row.Entry.GetSerializedValue(),
+                    IEnumSetting choice => "=" + Show(choice.GetValue()),
+                    FloatSetting number => "=" + Show(number.Value),
+                    _ => "",
+                }
+            )
+        );
 
     /// <summary>
     /// vr.615 (#220): the custom run options open from the boarding pass by laser and dock where the pass stood. The

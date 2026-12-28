@@ -31,7 +31,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
     private FadeSphere sphere;
     private VRRig sphereRig;
     private float rescanAt;
-    private bool relayVRTab;
+    private bool relaySettings;
 
     private Transitions transitions;
     private Transition[] transitionList = noTransitions;
@@ -85,8 +85,8 @@ internal sealed class UIWorldRuntime : MonoBehaviour
             if (ready)
             {
                 WorldCanvases.ConvertAll();
-                // Laid out for the headset once the menu stands in the world: the grid sizes rows in metres.
-                relayVRTab = true;
+                // Laid out for the headset once the menu stands in the world: the window is sized in metres.
+                relaySettings = true;
             }
             else
             {
@@ -102,7 +102,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
                 foreach (var renderer in transitionRenderers)
                     if (renderer != null)
                         renderer.forceRenderingOff = false;
-                // Back to the flat paged column; a rig lost while VR runs keeps the grid until it returns.
+                // Back to the game's own page; a rig lost while VR runs keeps the window until it returns.
                 if (!VRSession.Active)
                     Settings.VRTab.RelayIfShown();
             }
@@ -128,9 +128,9 @@ internal sealed class UIWorldRuntime : MonoBehaviour
         var dt = Time.unscaledDeltaTime;
         hud.Update(rig.Head, cfg, dt);
         var interactive = WorldCanvases.Update(rig.Head, hud, cfg);
-        if (relayVRTab)
+        if (relaySettings)
         {
-            relayVRTab = false;
+            relaySettings = false;
             Settings.VRTab.RelayIfShown();
         }
         backdrop.Tick(rig, cfg, dt);
