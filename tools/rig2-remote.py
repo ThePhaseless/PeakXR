@@ -7,7 +7,8 @@
 
 Runs inside the instance's network namespace (rig2.sh starts it there). The packet is struct r_remote_data of Monado's
 src/xrt/drivers/remote/r_interface.h, with the gaze and wear sensor that tools/rig2-monado.patch adds. The rig-drive steps are SteamVR-MCP's run_sequence steps (docs/testing.md,
-"Controllers through the real sampler"); only the actions the self-test logs are here. Standard library only.
+"Controllers through the real sampler"); only the actions the self-test logs are here. tools/rig.py imports Rig and obey for XRMimic.
+Standard library only.
 """
 import datetime, json, math, os, re, socket, struct, sys, time
 
@@ -134,6 +135,11 @@ def follow(path):
     link = connect(len(rig.packet()))
     link.sendall(rig.packet())
     print("ready", flush=True)
+    obey(path, rig, lambda: link.sendall(rig.packet()))
+
+
+def obey(path, rig, send, idle=lambda: None, out=None):
+    """Does what the game's log asks for; send passes the rig's state on, idle runs after every look at the log."""
     at, rest = 0, b""
     while True:
         try:
@@ -150,8 +156,8 @@ def follow(path):
             for words, worn in WEAR.items():
                 if b"[selftest] vr.260" in line and words in line:
                     rig.worn = worn
-                    link.sendall(rig.packet())
-                    print(f"headset {'worn' if worn else 'off'}", flush=True)
+                    send()
+                    print(f"headset {'worn' if worn else 'off'}", file=out, flush=True)
             if not (m := DRIVE.search(line)):
                 continue
             begun, error = time.monotonic(), "ok"
@@ -159,10 +165,11 @@ def follow(path):
                 for step in sorted(json.loads(m[2]), key=lambda s: s["at_s"]):
                     time.sleep(max(0, begun + step["at_s"] - time.monotonic()))
                     rig.apply(step["action"], step["args"])
-                    link.sendall(rig.packet())
+                    send()
             except (ValueError, KeyError, AttributeError) as e:
                 error = repr(e)
-            print(f"rig-drive {m[1].decode()}: {error}", flush=True)
+            print(f"rig-drive {m[1].decode()}: {error}", file=out, flush=True)
+        idle()
         time.sleep(0.05)
 
 
@@ -200,11 +207,12 @@ def self_check():
     print("ok")
 
 
-if sys.argv[1:] == ["--self-check"]:
-    self_check()
-elif len(sys.argv) == 3 and sys.argv[1] == "follow":
-    follow(sys.argv[2])
-elif len(sys.argv) == 3 and sys.argv[1] == "haptics":
-    haptics(sys.argv[2])
-else:
-    sys.exit(__doc__)
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-check"]:
+        self_check()
+    elif len(sys.argv) == 3 and sys.argv[1] == "follow":
+        follow(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "haptics":
+        haptics(sys.argv[2])
+    else:
+        sys.exit(__doc__)
