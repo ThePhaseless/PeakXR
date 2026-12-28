@@ -593,7 +593,7 @@ internal sealed partial class SelfTestRunner
     /// vr.561: what <see cref="WatchBeach"/> saw of the run-start wake-up (<c>Character.StartPassedOutOnTheBeach</c>,
     /// decomp Character.cs:2080, reported to <see cref="RunFlowRuntime.OnBeachWakeup"/>): every frame from the wake's
     /// start while the body lies on the sand is under the loading room or black, and the view opens within the beach
-    /// channel's 1.5 s fade-in plus 1 s of the end. No pixel proof: the room, not black, covers most of it.
+    /// channel's 1.5 s fade-in plus 1 s of the end, or of the loading room going down when that comes later (vr.05 holds the room to its own limit). No pixel proof: the room, not black, covers most of it.
     /// </summary>
     IEnumerator BeachWakeupCheck()
     {
@@ -636,6 +636,11 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        // The room can outlast the wake by the rest of the flight clip.
+        float roomAfter =
+            beachRoomDownAt >= 0f && beachTrace.BusyEndAt >= 0f
+                ? Mathf.Max(0f, beachRoomDownAt - beachTrace.BusyEndAt)
+                : 0f;
         var fail = FadeJudge.Judge(
             beachTrace,
             beachWakeAt,
@@ -644,7 +649,8 @@ internal sealed partial class SelfTestRunner
                 Expected = true,
                 CloseWithin = 60f,
                 MinHold = 0f,
-                OpenWithin = 2.5f,
+                // From the later of the wake's end and the room going down.
+                OpenWithin = 2.5f + roomAfter,
                 CoverBusy = true,
             },
             out var judged
@@ -663,6 +669,7 @@ internal sealed partial class SelfTestRunner
             $"wake started {(beachWakeInLoad ? "inside the load" : "after the load")}, ended by {beachEndReason ?? "nothing (still hidden)"}",
             $"{beachPreWakeUncovered} load frames before the wake not yet black, not judged: ui.menu fades in to the room",
             $"{beachLyingAfter} lying frames after the wake ended, by design",
+            F($"room down {roomAfter:0.0} s after the wake"),
             "watch ended: " + beachWatchEnd,
             "no pixel proof: the room, not black, covers most of the wake-up",
         };

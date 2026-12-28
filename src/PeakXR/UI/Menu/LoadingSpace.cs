@@ -257,6 +257,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         return minWidth == float.MaxValue ? (0, 0, 0f, 0f) : (below, behind, minWidth, minAlpha);
     }
 
+    /// <summary>Which part of its clip the flight screen plays and how far; None under any other look.</summary>
+    public FlightPart Flight(out float seconds)
+    {
+        seconds = 0f;
+        return look == LoadingLook.Plane ? planetarium.Clip(out seconds) : FlightPart.None;
+    }
+
     /// <summary>The leaving void is up (scene cut).</summary>
     internal bool Leaving => look == LoadingLook.Leaving && Shown;
 
@@ -679,7 +686,11 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
                 continue;
             var t = text.transform;
             var units = text.fontSize * Mathf.Abs(t.lossyScale.y) / rootScale;
-            var k = ReadableText.Grow(units * layout.MetersPerUnit, PanelDistance, MaxTextGrowth);
+            // The flight's arc grows by its own measure: its size is not known yet, since the text is still empty and
+            // sizes itself to what it holds.
+            var k = text.TryGetComponent<CircularTextMeshPro>(out _)
+                ? LoadingLooks.TextArcGrowth
+                : ReadableText.Grow(units * layout.MetersPerUnit, PanelDistance, MaxTextGrowth);
             if (k <= 1.01f)
                 continue;
             grown.Add(t);

@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Framework;
+using PeakXR.VR;
+using UnityEngine;
 using UnityEngine.SceneManagement;
 
 namespace PeakXR.UI.Menu;
@@ -116,5 +118,63 @@ internal static class SceneCutPatch
         {
             PatchGuard.Fail<UIMenuFeature>(e);
         }
+    }
+}
+
+/// <summary>Sees every background scene load as it starts, for <see cref="SceneHold"/>. UnityEngine.CoreModule
+/// <c>SceneManager.LoadSceneAsync(string, LoadSceneParameters)</c>: the overloads the game and PUN call by name (string
+/// alone, LoadingScreenHandler.cs:218; string and mode, <c>PhotonNetwork.LoadLevel</c>) call this one.</summary>
+[HarmonyPatch]
+internal static class SceneLoadPatch
+{
+    internal static UIMenuRuntime Runtime;
+
+    private static MethodBase TargetMethod() =>
+        GameMember.Method(
+            typeof(SceneManager),
+            nameof(SceneManager.LoadSceneAsync),
+            new[] { typeof(string), typeof(LoadSceneParameters) }
+        );
+
+    private static void Postfix(AsyncOperation __result, LoadSceneParameters parameters)
+    {
+        try
+        {
+#pragma warning disable Harmony003 // a property read, not an assignment
+            if (
+                Runtime != null
+                && __result != null
+                && parameters.loadSceneMode == LoadSceneMode.Single
+            )
+#pragma warning restore Harmony003
+                Runtime.OnSceneLoadAsync(__result);
+        }
+        catch (Exception e)
+        {
+            PatchGuard.Fail<UIMenuFeature>(e);
+        }
+    }
+}
+
+/// <summary>Keeps the local scout still while a loading room, whichever its look, hides it after the load. With
+/// <c>UI.RunFlow.BeachWakeup</c> on Skip it is on its feet by then; a flat player's lies on the sand until the
+/// screen is gone. <c>Character.CanDoInput()</c> (A/Character.cs:1754) gates the movement and use buttons
+/// (A/CharacterMovement.cs:198, A/CharacterInput.cs:212); the pause button still works.</summary>
+[HarmonyPatch]
+internal static class RoomInputPatch
+{
+    private static MethodBase TargetMethod() =>
+        GameMember.Method(typeof(Character), "CanDoInput", Type.EmptyTypes);
+
+    private static void Postfix(Character __instance, ref bool __result)
+    {
+        if (
+            __result
+            && LoadingSpace.RoomUp
+            && !LoadingScreenHandler.loading
+            && VRSession.Active
+            && __instance.IsLocal
+        )
+            __result = false;
     }
 }

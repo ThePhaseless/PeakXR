@@ -1145,6 +1145,8 @@ internal sealed class RigDriver : MonoBehaviour
     {
         if (c == null || !headTracked || LoadingScreenHandler.loading)
             return "no body";
+        if (UI.Menu.LoadingSpace.RoomUp)
+            return "behind the loading room";
         if (needInitialRecenter)
             return "body not placed yet";
         if (!XRBootstrapDriver.HeadsetOn || !VRSession.HasFocus)
@@ -2977,8 +2979,9 @@ internal sealed class RigDriver : MonoBehaviour
         bool chase = shownKind == ViewKind.ThirdPerson;
         bool onBody = shownKind == ViewKind.FirstPerson || shownKind == ViewKind.FollowFirstPerson;
         var watched = shownTarget != null ? shownTarget : c;
-        // Spawns land while the loading screen still shows (yieldForCharacterSpawn): watch from when it lifts.
-        bool loading = LoadingScreenHandler.loading;
+        // Spawns land while the loading screen still shows (yieldForCharacterSpawn): watch from when it lifts. The room
+        // can outlast the load, and its view shares this fade.
+        bool loading = LoadingScreenHandler.loading || UI.Menu.LoadingSpace.RoomUp;
         if (wasLoading && !loading && c != null)
             eyeGuard.Arm();
         wasLoading = loading;

@@ -51,6 +51,12 @@ public static class LoadingLooks
     /// is fitted to a comfortable view.</summary>
     public const float PlaneShare = 0.25f;
 
+    /// <summary>How much the flight screen's LOADING text grows, letters and arc together: its arc then runs just over
+    /// the question marks, spans the route as in the flat game, and its letters reach
+    /// <see cref="ReadableText.MinDegrees"/> in every language (Polish sizes them smallest). Larger letters on the same
+    /// arc would run past the route's ends, and a larger arc leaves the route.</summary>
+    public const float TextArcGrowth = 1.4f;
+
     /// <summary>Least contrast text needs to read (WCAG AA for body text).</summary>
     public const float MinTextContrast = 4.5f;
 

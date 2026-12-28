@@ -368,6 +368,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (Ready)
         {
             yield return VRStep("vr.05b-loading-looks", 120f, LoadingLooksCheck());
+            yield return VRStep("vr.05d-flight-exits", 90f, FlightExitsCheck());
             if (!hold)
                 yield return VRStep("vr.341b-loading-recenter", 45f, LoadingRecenterCheck());
         }

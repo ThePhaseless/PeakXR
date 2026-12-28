@@ -168,6 +168,7 @@ public static class SelfTestIds
         "vr.04-settings-panel",
         "vr.05-loading-space",
         "vr.05b-loading-looks",
+        "vr.05d-flight-exits",
         "vr.341b-loading-recenter",
         "vr.06-features",
         "vr.07-comfort",
