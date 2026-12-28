@@ -231,6 +231,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
             DepthSubmission = (int)BootstrapFeature.DepthSubmissionEntry.Value,
             // Unity predicts the display time; set explicitly, because the OpenXR package flipped its default in 1.17.
             UseRuntimePredictedTime = false,
+            KeepPicture = BootstrapFeature.KeepPicture.Value,
         };
         try
         {
@@ -409,6 +410,11 @@ sealed class XRBootstrapDriver : MonoBehaviour
 
     void Update()
     {
+        if (FrameKeeper.Stall() is { } stall)
+            Plugin.Log.LogInfo($"[xr.frames] {stall}");
+        if (FrameKeeper.Failure() is { } failure)
+            Plugin.Log.LogWarning($"[xr.frames] {failure}");
+
         if (!started)
             return;
 
