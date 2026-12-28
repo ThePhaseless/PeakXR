@@ -33,9 +33,13 @@ public static class DrawOrder
     /// and world labels: after smoke and other transparent effects, under the keyboard and every comfort overlay.</summary>
     public const short HandUi = 29000;
 
+    /// <summary>A hint plate: over the belt slots and the rest at the hands, whose frames would run through its
+    /// words.</summary>
+    public const short Hint = HandUi + 1;
+
     /// <summary>A wheel open at the hand: its rings reach over the wrist display and the belt slots, and cover them while
     /// it is open (#439).</summary>
-    public const short Wheel = HandUi + 1;
+    public const short Wheel = HandUi + 2;
 
     /// <summary>The controller model at a hinted hand, or in place of the scout's at a menu: under its labels and leader
     /// lines.</summary>

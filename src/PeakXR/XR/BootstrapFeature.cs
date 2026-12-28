@@ -26,6 +26,7 @@ public sealed class BootstrapFeature : Feature
     internal static ConfigEntry<DepthSubmission> DepthSubmissionEntry;
     internal static ConfigEntry<float> StartTimeout;
     internal static ConfigEntry<bool> PauseOnFocusLoss;
+    internal static ConfigEntry<bool> KeepPicture;
 
     public override string Id => "xr.bootstrap";
 
@@ -57,6 +58,14 @@ public sealed class BootstrapFeature : Feature
             true,
             new ConfigDescription(
                 "Ignores input for your character while the SteamVR dashboard is open or the headset is off."
+            )
+        );
+        KeepPicture = Plugin.Settings.Bind(
+            "XR",
+            "KeepPicture",
+            true,
+            new ConfigDescription(
+                "Keeps showing your headset the last picture while the game loads or freezes for a moment, so SteamVR does not fade out. Direct3D 12 only."
             )
         );
         // Fixed values now (#455): Unity predicts the display time (set in XRBootstrapDriver.TryInitialize, so an

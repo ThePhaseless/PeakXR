@@ -105,9 +105,10 @@ internal sealed partial class SelfTestRunner
     /// lessons. Then the settings window itself, which is narrower here than in the pause menu (<see cref="TitleSettings"/>).</summary>
     IEnumerator GuideStep()
     {
-        // An offline rig's "Failed to connect" modal would cover the shots (vr.30b closes it the same way).
-        if (Zorro.UI.Modal.Modal.IsOpen)
-            Zorro.UI.Modal.Modal.CloseModal();
+        yield return ConnectionDecided();
+        if (!stepOk)
+            yield break;
+        yield return HandsAside();
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
@@ -126,6 +127,90 @@ internal sealed partial class SelfTestRunner
             fails.Add($"Training lists {string.Join(", ", rows)}, want {string.Join(", ", want)}");
         yield return TitleSettings(GuideRows.Menu, fails, notes);
         Conclude(fails, notes);
+    }
+
+    /// <summary>Waits until the title is connected, or offline with its connection popup answered as a player would. The
+    /// popup comes when Photon gives up, up to half a minute into this step, and then takes every click and the gamepad's
+    /// focus from the settings.</summary>
+    IEnumerator ConnectionDecided()
+    {
+        yield return WaitFor(
+            () =>
+                ConnectFailedPopup() != null
+                || Photon.Pun.PhotonNetwork.OfflineMode
+                || Photon.Pun.PhotonNetwork.NetworkClientState
+                    == Photon.Realtime.ClientState.ConnectedToMasterServer,
+            60f
+        );
+        // Placed in front of the head and faded in.
+        yield return Wait(0.5f);
+        if (ConnectFailedPopup() is { } popup)
+            yield return PlayOffline(popup);
+        else if (Zorro.UI.Modal.Modal.IsOpen)
+            Zorro.UI.Modal.Modal.CloseModal();
+    }
+
+    /// <summary>vr.30: a popup of the game that opens over the settings, as the connection popup does, is readable and takes
+    /// the laser: a click on a section beside it and on one behind it changes nothing, its button answers it, and then the
+    /// window takes clicks again.</summary>
+    IEnumerator PopupOverSettings(WindowCheck check, SettingsWindow window)
+    {
+        bool yes = false;
+        window.EntryOf(window.Sections[0].Id).onClick.Invoke();
+        try
+        {
+            Zorro.UI.Modal.Modal.OpenYesNoModal(
+                new Zorro.UI.Modal.DefaultHeaderModalOption("Self-test popup", "Over the settings"),
+                "No",
+                "Yes",
+                null,
+                () => yes = true
+            );
+            yield return Wait(1f);
+            var root = RootCanvasOf(Zorro.UI.Modal.Modal.Instance);
+            yield return ShotAt("vr-30-popup", CentreOf(root.transform));
+            JudgeFloor(check, "a popup over the settings", root.transform);
+            foreach (int index in new[] { 1, window.Sections.Count / 2 })
+            {
+                AimLaser(false, CentreOf(window.EntryOf(window.Sections[index].Id).transform));
+                yield return Wait(0.3f);
+                yield return LaserClick(false);
+                yield return Frames(2);
+                if (!window.IsLit(window.Sections[0].Id))
+                    check.Fails.Add(
+                        $"under a popup a click on {window.Sections[index].Title} still shows {window.List.Lit}"
+                    );
+            }
+            var button = Zorro
+                .UI.Modal.Modal.Instance.bodyParent.GetComponentsInChildren<UnityEngine.UI.Button>(
+                    false
+                )
+                .FirstOrDefault(b => Caption(b) == "Yes");
+            if (button == null)
+                check.Fails.Add("the popup over the settings has no Yes button");
+            else
+            {
+                AimLaser(false, CentreOf(button.transform));
+                yield return Wait(0.3f);
+                yield return LaserClick(false);
+                yield return Frames(2);
+                if (!yes || Zorro.UI.Modal.Modal.IsOpen)
+                    check.Fails.Add("a laser click on the popup's Yes does not answer it");
+            }
+        }
+        finally
+        {
+            if (Zorro.UI.Modal.Modal.IsOpen)
+                Zorro.UI.Modal.Modal.CloseModal();
+        }
+        yield return Wait(0.5f);
+        AimLaser(false, CentreOf(window.EntryOf(window.Sections[1].Id).transform));
+        yield return Wait(0.3f);
+        yield return LaserClick(false);
+        yield return Frames(2);
+        if (!window.IsLit(window.Sections[1].Id))
+            check.Fails.Add("once the popup is answered the settings take no click");
+        yield return HandsAside();
     }
 
     /// <summary>The game's language before <see cref="TitleSettings"/> changed it; null when nothing is to put back.</summary>
@@ -169,6 +254,7 @@ internal sealed partial class SelfTestRunner
             $"title: {sprites} sections with the game's icon, {drawings} with our drawing of it"
         );
         yield return ShotAt("vr-30-title", CentreOf(menu.transform));
+        yield return PopupOverSettings(check, window);
         yield return TitleLanguages(check);
         yield return LongSections(check);
         yield return GoToPage(menu, SettingCatalog.GuidePage);
@@ -632,10 +718,11 @@ internal sealed partial class SelfTestRunner
         TargetPlate(out var start);
         yield return LiftHalf(lug, left, at, 0.2f, Look);
         float progress = Interaction.instance.constantInteractableProgress;
+        // Before the pixel proof, which builds every graphic again each time it shows the plate (DrawnOrRecordOnly).
+        TargetPlate(out var end);
         // The bar is still filling: the lift caps the timer at 0.5.
         yield return TargetPlateDrawn("vr-125-hold-glyph-eye");
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
-        TargetPlate(out var end);
         notes.Add(
             F(
                 $"bar {first:0.00} on the first held frame, up to {apart:0.00} off the timer over {inWindow} of {read} frames, {end.Bar:0.00} at the end; plate built {end.Builds - start.Builds} more times"
@@ -894,19 +981,29 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>vr.121: the Apple low beside the body, off the head's ray, and the right hand on it for 0.1 s, then away.
-    /// Judged only when the game's hover of it was as short as that.</summary>
+    /// <summary>vr.121: the Apple low beside the body and the right hand on it for 0.1 s, then away. Judged only when the
+    /// game's hover of it was as short as that. The Apple is 0.85 m off the line of the look: nearer than the
+    /// 0.5 m of the game's own sphere round the look (Interaction.area, Interaction.cs:9, :247), plus the Apple's size,
+    /// the head keeps it hovered without any hand.</summary>
     IEnumerator SweepPast(Item world, Transform head, List<string> fails, List<string> notes)
     {
         var side = Vector3.Cross(Vector3.up, Flat(head.forward)).normalized;
-        var low = head.position + Flat(head.forward) * 0.35f + side * 0.3f;
-        low.y = Character.localCharacter.Center.y;
+        var low = head.position + Flat(head.forward) * 0.3f + side * 0.6f + Vector3.down * 0.6f;
+        bool Clear()
+        {
+            HoldAt(world, low);
+            return !TargetPlate(out _)
+                && !ReferenceEquals(Interaction.instance.currentHovered, world);
+        }
+        // Past the frame of the move, in which the game has not looked again.
         HoldAt(world, low);
-        yield return WaitFor(
-            () =>
-                !TargetPlate(out _) && !ReferenceEquals(Interaction.instance.currentHovered, world),
-            2f
-        );
+        yield return null;
+        yield return WaitFor(Clear, 2f);
+        if (!Clear())
+        {
+            fails.Add("setup: the Apple stays hovered beside the body with no hand on it");
+            yield break;
+        }
         var rest = Script(false).Position;
         float start = Now,
             hoverFrom = -1f,
@@ -920,6 +1017,7 @@ internal sealed partial class SelfTestRunner
                     ? VRRig.Instance.Origin.InverseTransformPoint(world.Center())
                     : rest
             );
+            HoldAt(world, low);
             yield return null;
             drawn |= TargetPlate(out _);
             if (!ReferenceEquals(Interaction.instance.currentHovered, world))

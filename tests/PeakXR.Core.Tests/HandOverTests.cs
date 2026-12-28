@@ -365,6 +365,28 @@ public class HandOverTests
         Assert.Equal(HandOverState.None, Step(h, aimed: true, trigger: true, rests: false));
     }
 
+    /// <summary>Held out and at rest decide whether a use may begin and what shows before it, never whether one that runs
+    /// goes on: food, a bandage, or an item that waits for the trigger.</summary>
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    public void BegunByTheTrigger_ItRunsOnWithItsPlate_ThoughNotHeldOut(
+        bool held,
+        bool aimed,
+        bool squeezeOnly
+    )
+    {
+        var h = new HandOver { SqueezeOnly = squeezeOnly };
+        Step(h, held, aimed: aimed, rests: false);
+        for (float t = 0f; t < 5f; t += Frame)
+        {
+            var state = Step(h, held, aimed: aimed, trigger: true, rests: false);
+            Assert.Equal(HandOverState.Apply, state);
+            Assert.True(FriendHint.Shows(state, offered: false, ownTrigger: false));
+        }
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]

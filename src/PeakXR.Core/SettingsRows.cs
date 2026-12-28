@@ -111,13 +111,14 @@ public static class SettingsRows
             words.Add(s.Substring(start));
     }
 
-    /// <summary>Slider label: whole numbers for integers and wide ranges, more decimals for narrow ones.</summary>
+    /// <summary>Slider label: whole numbers for integers and wide ranges, more decimals for narrow ones. Between the two a
+    /// whole number stays whole: an angle reads "30", or "22.5".</summary>
     public static string Format(float value, bool integral, float min, float max)
     {
         float span = MathF.Abs(max - min);
         string format =
             integral || span >= 100f ? "0"
-            : span >= 10f ? "0.0"
+            : span >= 10f ? "0.#"
             : "0.00";
         return value.ToString(format, CultureInfo.InvariantCulture);
     }

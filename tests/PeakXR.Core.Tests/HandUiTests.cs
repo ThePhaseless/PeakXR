@@ -85,6 +85,13 @@ public class DrawOrderTests
     }
 
     [Fact]
+    public void Hint_SortsOverTheBeltSlotsAndUnderAnOpenWheel()
+    {
+        Assert.True(DrawOrder.Hint > DrawOrder.HandUi);
+        Assert.True(DrawOrder.Hint < DrawOrder.Wheel);
+    }
+
+    [Fact]
     public void LoadingRoom_SortsBehindEverythingOnIt()
     {
         Assert.True(DrawOrder.LoadingRoom < 0);

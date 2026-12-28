@@ -69,13 +69,7 @@ internal static class UseDenial
             return DenyReason.NeedsGround;
         if (rope && !ropeShooter.HasAmmo)
             return DenyReason.UsedUp;
-        // TryGetDataEntry, not GetData: GetData registers a missing entry (Item.cs:1223-1239).
-        if (
-            item.data != null
-            && item.data.TryGetDataEntry<OptionableIntItemData>(DataEntryKey.ItemUses, out var uses)
-            && uses.HasData
-            && uses.Value == 0
-        )
+        if (UsedUp(item))
             return DenyReason.UsedUp;
         if (!(rope || vine))
             return Other(item, out hint);
@@ -118,6 +112,25 @@ internal static class UseDenial
         // R20: aimed too high (up past the window) asks to point lower; too low asks to point higher.
         return up > 0.5f ? DenyReason.AimLower : DenyReason.AimHigher;
     }
+
+    /// <summary>No use is left in it: its count of uses, or a rope gun's own (RopeShooter.cs:31-44). Allocation-free, and
+    /// TryGetDataEntry, not GetData: that registers a missing entry (Item.cs:1223-1239).</summary>
+    public static bool UsedUp(Item item) =>
+        item.data != null
+        && (
+            (
+                item.data.TryGetDataEntry<OptionableIntItemData>(
+                    DataEntryKey.ItemUses,
+                    out var uses
+                )
+                && uses.HasData
+                && uses.Value == 0
+            )
+            || (
+                item.data.TryGetDataEntry<IntItemData>(DataEntryKey.PetterItemUses, out var ammo)
+                && ammo.Value <= 0
+            )
+        );
 
     /// <summary>The reason for the items that are neither shooters nor used up: wrecked food, an effigy with nobody
     /// down, a build spot the game refuses, a claw with nothing in reach.</summary>
@@ -405,11 +418,7 @@ internal static class UseDenial
         if (!item.UIData.hasSecondInteract && !item.canUseOnFriend)
             return;
         var reason =
-            item.data != null
-            && item.data.TryGetDataEntry<OptionableIntItemData>(DataEntryKey.ItemUses, out var uses)
-            && uses.HasData
-            && uses.Value == 0
-                ? DenyReason.UsedUp
+            UsedUp(item) ? DenyReason.UsedUp
             : item.canUseOnFriend && item.mustUseOnFriend ? DenyReason.NeedsFriend
             : DenyReason.CantUse;
         Affordance.DenyAtHand(left, reason, default, item);

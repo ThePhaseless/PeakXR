@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.XR.Management;
 using UnityEngine.XR.OpenXR;
 using UnityEngine.XR.OpenXR.Features;
@@ -121,15 +122,15 @@ sealed class OpenXRBackend : ManagedXRBackend
                 999
             )
         );
-        features.Add(
-            MakeFeature(
-                typeof(PeakXRSessionFeature),
-                "PeakXR Session State",
-                "com.thephaseless.peakxr.session",
-                "",
-                1000
-            )
+        var session = (PeakXRSessionFeature)MakeFeature(
+            typeof(PeakXRSessionFeature),
+            "PeakXR Session State",
+            "com.thephaseless.peakxr.session",
+            "",
+            1000
         );
+        session.KeepPicture = options.KeepPicture;
+        features.Add(session);
         SetInternal(settings, "features", features.ToArray());
 
         // Leave the game running flat when the runtime closes (SteamVR quit, headset unplugged):
@@ -140,7 +141,7 @@ sealed class OpenXRBackend : ManagedXRBackend
         Plugin.Log.LogInfo(
             $"[xr.bootstrap] OpenXR settings: renderMode={settings.renderMode}, depthSubmission={settings.depthSubmissionMode}, "
                 + $"predictedTime={settings.useOpenXRPredictedTime}, foveation={settings.foveatedRenderingApi}, "
-                + $"profiles={profiles}, compositionLayers=none"
+                + $"profiles={profiles}, compositionLayers=none, keepPicture={(options.KeepPicture ? "on" : "off")} (Direct3D12 only)"
         );
         if (forced != null)
             Plugin.Log.LogInfo(
@@ -242,8 +243,9 @@ sealed class OpenXRBackend : ManagedXRBackend
 }
 
 /// <summary>
-/// Hidden OpenXR feature whose only job is to report session state changes (focus loss when the
-/// runtime dashboard opens, exit and loss events) to <see cref="XRSessionState"/>. Callbacks:
+/// Hidden OpenXR feature with two jobs: it reports session state changes (focus loss when the
+/// runtime dashboard opens, exit and loss events) to <see cref="XRSessionState"/>, and puts
+/// <see cref="FrameKeeper"/> between Unity and the runtime's frame calls. Callbacks:
 /// https://docs.unity3d.com/Packages/com.unity.xr.openxr@1.16/api/UnityEngine.XR.OpenXR.Features.OpenXRFeature.html
 /// </summary>
 sealed class PeakXRSessionFeature : OpenXRFeature
@@ -251,6 +253,25 @@ sealed class PeakXRSessionFeature : OpenXRFeature
     // XrSessionState values: https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrSessionState.html
     const int Exiting = 8;
     const int LossPending = 7;
+
+    internal bool KeepPicture;
+
+    /// <summary>Direct3D 12 only, whose queues may be used from any thread. On Direct3D 11 the runtime may use Unity's
+    /// immediate context from ours; on Vulkan the queue needs a lock Unity does not give out.</summary>
+    protected override IntPtr HookGetInstanceProcAddr(IntPtr func)
+    {
+        if (!KeepPicture || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D12)
+            return func;
+        try
+        {
+            return FrameKeeper.Hook(func);
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError($"[xr.frames] cannot keep the last picture: {e}");
+            return func;
+        }
+    }
 
     protected override void OnSessionStateChange(int oldState, int newState)
     {

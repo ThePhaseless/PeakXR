@@ -615,6 +615,9 @@ internal sealed partial class SelfTestRunner
             : view.Margins.Uneven > HintLook.Depth + 0.1f
                 ? "opposite margins differ by more than 5.5 px"
             : !view.AtEdge && clear <= 0f ? "the plate lies on the spot it is about"
+            : !view.KeysInked ? "a key cap has the thin letters"
+            : view.Title.Length > 0 && char.IsLower(view.Title[0])
+                ? $"the title '{view.Title}' starts with a small letter"
             : null;
     }
 

@@ -111,7 +111,7 @@ internal sealed partial class SelfTestRunner
         // VR stops during a search in one of the mod's sections.
         window.Search.text = "vign";
         yield return Frames(2);
-        yield return StopVR();
+        yield return StopVR(menu);
         window = SettingsWindow.On(menu);
         if (window is not { World: false })
         {

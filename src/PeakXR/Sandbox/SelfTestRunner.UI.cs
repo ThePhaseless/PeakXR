@@ -954,7 +954,10 @@ internal sealed partial class SelfTestRunner
         }
         HeldHints.Again();
         yield return WaitFor(Reads, 1f);
-        string note = $"{what}: '{text?.Replace('\n', '/') ?? "no plate"}'";
+        // With the game's own state, which hides a launcher's words while its aim meets nothing.
+        var words = GUIManager.instance.itemPromptMain;
+        string note =
+            $"{what}: '{text?.Replace('\n', '/') ?? "no plate"}' (the game's '{words.text}' on {words.gameObject.activeSelf}, usable {HeldItem().CanUsePrimary()})";
         notes.Add(note);
         if (!Reads())
             fails.Add($"{note} has no line '{line}'");
@@ -966,7 +969,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>ui.02c: every action the game has for an item is on its plate. A Lantern names the trigger, a RopeSpool also
     /// the stick, and with <c>Interaction.ReleaseToDrop</c> off the drop button with the game's own word. A RescueHook in one
-    /// hand asks for both hands while <c>Interaction.RequireTwoHands</c> is on, and names the trigger with it off.</summary>
+    /// hand asks for both hands while <c>Interaction.RequireTwoHands</c> is on, and names the trigger with it off, also while
+    /// its aim meets nothing and the game shows no prompt.</summary>
     IEnumerator ItemActionsStep()
     {
         var release = InteractConfig.Instance.ReleaseToDropEntry;
@@ -1041,7 +1045,15 @@ internal sealed partial class SelfTestRunner
         yield return GiveAndHold(FindItem(SandboxActions.Items, "RescueHook"));
         if (!stepOk)
             yield break;
-        LookAtHand(LocalHold.ItemInLeftHand);
+        left = LocalHold.ItemInLeftHand;
+        // Out of the second grip's range: its plate goes before the held item's (HintOrder), as it should.
+        HeadFrame(out var eyes, out _, out var right);
+        yield return MoveTrack(
+            !left,
+            eyes + right * (left ? 0.45f : -0.45f) + Vector3.down * 0.7f,
+            0.3f
+        );
+        LookAtHand(left);
         LocalHold.TwoHand = false;
         yield return HeldReads("RescueHook", "[Grip] hold it with both hands", fails, notes);
         yield return ShotAt("ui-02c-both-hands", HeldItem().Center());
@@ -1125,6 +1137,9 @@ internal sealed partial class SelfTestRunner
         // Before WithOn's own undo, which puts a setting it turned on back off.
         bodyRestore = (() => hints.Value = true) + bodyRestore;
         hints.Value = false;
+        // The hand is still at the mouth from the first bite, and food that arrives there is not eaten until the hand
+        // has moved (SelfUseDwell.Arrive).
+        yield return HoldNaturally(left);
         yield return GiveAndHold(apple);
         if (!stepOk)
             yield break;
@@ -1138,6 +1153,7 @@ internal sealed partial class SelfTestRunner
         frames = 0;
         int offHud = 0,
             plates = 0;
+        float offAt = 0f;
         yield return EatWatched(
             left,
             _ =>
@@ -1149,8 +1165,13 @@ internal sealed partial class SelfTestRunner
                 frames++;
                 low = Mathf.Min(low, ring.fill.fillAmount);
                 high = Mathf.Max(high, ring.fill.fillAmount);
-                if (HandWidgetsRuntime.RingHand != 2 || !OnHud(gui, ring.transform))
+                // Read between Update and LateUpdate: the game starts its ring in the one (UI_UseItemProgress.cs:15) and
+                // it is back on the HUD in the other of the same frame (HandWidgetsRuntime.PlaceRing), before it draws.
+                if (frames > 1 && (HandWidgetsRuntime.RingHand != 2 || !OnHud(gui, ring.transform)))
+                {
                     offHud++;
+                    offAt = ring.fill.fillAmount;
+                }
             },
             "ui-02d-eat-hud"
         );
@@ -1165,7 +1186,7 @@ internal sealed partial class SelfTestRunner
         if (high - low < 0.3f)
             fails.Add("hints off: the game's ring did not fill");
         if (offHud > 0)
-            fails.Add("hints off: the game's ring was not on the HUD");
+            fails.Add(F($"hints off: the game's ring was not on the HUD, last at {offAt:0.00}"));
         if (plates > 0)
             fails.Add("hints off: a plate still draws over the Apple");
         if (!prompt)

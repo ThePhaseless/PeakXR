@@ -51,20 +51,21 @@ public class NumberScaleTests
     [InlineData("slot size", 0.02)]
     [InlineData("whole number", 2)]
     public void Big_IsARoundNumberNearATenthOfTheRange(string name, double expected) =>
-        Assert.Equal((decimal)expected, Scale(name).Big);
+        Assert.Equal(expected, (double)Scale(name).Big);
 
     [Theory]
     [InlineData("field of view", 1)]
     [InlineData("turn angle", 0.1)]
     [InlineData("vignette", 0.01)]
     public void Small_IsTheFinestStepTheTextShows(string name, double expected) =>
-        Assert.Equal((decimal)expected, Scale(name).Small);
+        Assert.Equal(expected, (double)Scale(name).Small);
 
     [Theory]
     [InlineData("field of view", 75f, "75")]
     [InlineData("sensitivity", 2f, "100%")]
     [InlineData("deadzone", 0.1f, "10%")]
-    [InlineData("turn angle", 45f, "45.0")]
+    [InlineData("turn angle", 45f, "45")]
+    [InlineData("turn angle", 22.5f, "22.5")]
     [InlineData("smooth turn", 120.4f, "120")]
     [InlineData("belt height", -0.1f, "-0.10")]
     [InlineData("belt height", -0.001f, "0.00")]
@@ -166,7 +167,7 @@ public class NumberScaleTests
     }
 
     [Theory]
-    [InlineData("turn angle", "15.0 to 90.0")]
+    [InlineData("turn angle", "15 to 90")]
     [InlineData("sensitivity", "5 to 250%")]
     [InlineData("belt height", "-0.15 to 0.15")]
     public void Range_NamesBothEnds(string name, string expected) =>
@@ -190,7 +191,7 @@ public class NumberScaleTests
         };
 
     [Theory]
-    [InlineData("turn angle", 45f, "", "45.0")]
+    [InlineData("turn angle", 45f, "", "45")]
     [InlineData("turn angle", 45f, "30", "30")]
     [InlineData("turn angle", 45f, "30.5", "30.5")]
     [InlineData("turn angle", 45f, "05", "5")]
