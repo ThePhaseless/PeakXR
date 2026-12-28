@@ -5,10 +5,10 @@ namespace PeakXR.UI.HandWidgets;
 
 public enum RingPlacement
 {
-    /// <summary>Above the hand doing the hold (item hand, or the interacting hand).</summary>
+    /// <summary>A bar in the hint over the item or the target; no ring.</summary>
     Hand,
 
-    /// <summary>Left on the HUD panel, as in vanilla.</summary>
+    /// <summary>The game's ring, left on the HUD panel as in vanilla.</summary>
     Hud,
 }
 
@@ -24,9 +24,9 @@ public enum FeedPlacement
 }
 
 /// <summary>
-/// ui.hand: the hold-to-use progress ring (items, climbing spike, held interactables) and the friend
-/// item-use feed leave the centre of the HUD panel and ride on the hands, where the player is already
-/// looking. Holds also tick the controller so long casts can be timed by feel.
+/// ui.hand: the friend item-use feed leaves the centre of the HUD panel and rides on a hand, where the player is
+/// already looking, and the hold-to-use progress ring (items, climbing spike, held interactables) gives way to the bar in
+/// the hint at the item or target. Holds also tick the controller so long casts can be timed by feel.
 /// </summary>
 public sealed class HandWidgetsFeature : Feature
 {
@@ -48,27 +48,21 @@ public sealed class HandWidgetsFeature : Feature
 internal sealed class HandWidgetsSettings
 {
     public ConfigEntry<RingPlacement> Ring;
-    public ConfigEntry<float> RingSize,
-        RingHaptics;
+    public ConfigEntry<float> RingHaptics;
     public ConfigEntry<FeedPlacement> Feed;
     public ConfigEntry<float> FeedWidth;
 
     public static HandWidgetsSettings Bind(ConfigFile cfg)
     {
         const string section = "UI.Hand";
+        ConfigMigration.Removed(cfg, section, "ProgressRingSize");
         return new HandWidgetsSettings
         {
             Ring = cfg.Bind(
                 section,
                 "ProgressRing",
                 RingPlacement.Hand,
-                "Where the hold-to-use progress ring shows. Hand: above the acting hand; Hud: on the HUD."
-            ),
-            RingSize = cfg.Bind(
-                section,
-                "ProgressRingSize",
-                0.06f,
-                Range("Diameter of the progress ring on the hand, in metres.", 0.03f, 0.15f)
+                "Where you see how far a hold is. Hand: a bar in the hint at the item or target. Hud: the game's ring."
             ),
             RingHaptics = cfg.Bind(
                 section,

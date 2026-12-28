@@ -75,7 +75,7 @@ internal static class PingPatches
             {
                 var end = origin + direction * PingPreview.SkyMeters;
                 var marker = PingPreview.Refused(end);
-                Affordance.Deny(left, end, DenyReason.NoWall, default, marker);
+                Affordance.Deny(left, end, DenyReason.NoWall, default, marker, HintText.PingSky);
             }
             return false;
         }

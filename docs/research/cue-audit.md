@@ -262,3 +262,24 @@ KeepHolding is not about a timed hold released early. Its only raiser is the ham
 ### Known gap
 
 The NotHere hint, "Start it from the title", fits the practice row. It is wrong for the two other NotHere raisers: the rope pump on someone else's rope (Climb/ClimbHands.cs) and the invite kiosk online (UI/Lobby/InviteNote.cs). The gap predates this branch. The hint stays so the practice test (`PracticeTests`) holds. A per-site hint text is the fix.
+
+## 2026-12-28: hints at their target
+
+A second audit asked which "put your hand here" cues a player can read. The belt slots, the grip glow and the friend prompts explained themselves. Most teal rings did not, and most coaching texts existed in the code but never showed at default settings. Every hint is now one plate over the thing it is about (`docs/design.md`, "Hint plates"), and a refusal always says why and what to do.
+
+This replaces the ring, glyph and label parts of the verdicts above. `CueBudget` is unchanged: what was haptic-only still is. Hovers before an attempt stay small red rings.
+
+| # | Before | Decision | Replaces |
+|---|---|---|---|
+| 1 | "Grip to hold with both hands" showed for almost every item, also while eating, cooking or stowing | Only for an item that is aimed or needs both hands under `Interaction.RequireTwoHands`, never while the item is busy. The text says what the second hand is for: to use it, or to steady your aim. The join itself is unchanged | Narrows #447, and with it R6: the label for every two-hand item |
+| 2 | A suitcase marked the low grip, which opens it with no lift, and said nothing to a hand waiting on the lid | "Lift" on the lid once the hand has stopped rising for 0.5 s and the timer waits for it, in place of the case's own bar. The low-grip mark is gone | The lid mark of #127 |
+| 3 | "Hold still", "Raise your hand", "Touch and lift thumb" needed `UI.ActionHintText`, which is off by default; the lid, altar socket, boarding card and carry marks had no text at all | Each says its text at its target whenever `UI.ActionHints` is on. The Book of Bones speaks at the skeleton. "Let go to stow" is gone, because the belt cell shows it | "Keep as teal marks" |
+| 4 | A healing item said it heals you while the trigger would heal the friend you aim at | The friend's plate ("heal" and their name) shows before the pull, and the item's own steps aside | #415's ring |
+| 5 | The feed ring showed on a friend whenever food was near them | The plate shows only when the item is held out, when its trigger could also be used on yourself, or once the use runs. The hand-over rules are unchanged | #415's ring |
+| 6 | The trigger on food put a ring at your own mouth, too near to see | The plate over the food comes back with "hold it at your mouth"; a hand too low is told "Raise your hand" | The mouth ring |
+| 7 | A torch resting by an unlit campfire showed a red "too far" ring | A navy plate on the fire, only while the flame comes closer; an unlit torch is told to light first | Both red hovers |
+| 8 | The boarding card's ring showed from 3 m and did not say that it starts the run | A plate from 0.6 m with the pass's own Start text | The slot ring |
+
+The known gap above is closed: a site whose stock next step would be wrong brings its own text (Core `HintText.Refusals`). `UI.FirstTimeRefusalLabels`, `UI.SeenRefusals` and their reset button are removed, because the reason is always written.
+
+Only a headset can judge how often the pickup plate shows while walking, and whether 4 s for the held item, 0.3 s before a pickup's plate and 0.5 s before "Lift" feel right.

@@ -188,7 +188,7 @@ internal static class BodyGestures
     }
 
     /// <summary>Sat down mid-run and forgot: a coaching mark at the wrist says the body is still crouched and how to
-    /// get the standing height back (stand, or recenter). Once per crouch episode, so the string is fine.</summary>
+    /// get the standing height back (stand, or recenter). Once per crouch episode.</summary>
     private static void ShowLongCrouchHint(VRRig rig)
     {
         LongCrouchHints++;
@@ -203,9 +203,7 @@ internal static class BodyGestures
                 hand.position,
                 DenyReason.Coach,
                 DenyHint.Wrist(),
-                System.FormattableString.Invariant(
-                    $"Still crouched: stand up, or hold both sticks in for {CameraFeature.RecenterSeconds:0.#} s to recenter"
-                )
+                HintText.LongCrouch
             );
     }
 

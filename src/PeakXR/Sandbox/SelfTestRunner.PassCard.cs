@@ -8,6 +8,7 @@ using PeakXR.UI.Affordances;
 using PeakXR.UI.Lobby;
 using PeakXR.UI.World;
 using PeakXR.VR;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -116,7 +117,7 @@ internal sealed partial class SelfTestRunner
     /// holds the item or is the fixed laser hand), near that hand, in view and readable, and with the free hand parked
     /// at its side no more hidden by the arms than the Guidebook cover (<see cref="MasterGuidebookCoverVisible"/>).
     /// The free hand has the laser by itself, though the card hand pulled last (#432). It steps the ascent on the card,
-    /// the slot ring shows on the card hand, the card on the pad reaches the kiosk's <c>StartGame</c> once with the
+    /// the slot's plate shows only near it (<see cref="CardPlate"/>), the card on the pad reaches the kiosk's <c>StartGame</c> once with the
     /// pass's ascent (A/BoardingPass.cs:228-235), taken back out it does not arm again in the same open, and the card's
     /// Start still works by laser.
     /// </summary>
@@ -245,32 +246,14 @@ internal sealed partial class SelfTestRunner
 
         SelfTestStartGamePatch.Calls = 0;
         SelfTestStartGamePatch.Stub = true;
+        yield return CardPlate(cardLeft, pass);
+        if (!stepOk)
+            yield break;
+        string plateNote = cardPlateNote;
         yield return ArmCard(cardLeft);
         if (cardMiss != null)
         {
             Fail("arming the card: " + cardMiss);
-            yield break;
-        }
-        // The mark fades in, and its ring is lifted toward the eye off the counter (AffordanceRuntime.PoseRing, by
-        // about the ring's radius), so it is judged near the slot, not on it.
-        bool ring = false;
-        var reason = DenyReason.None;
-        var ringAt = Vector3.zero;
-        for (float until = Now + 0.8f; !ring && Now < until; )
-        {
-            yield return null;
-            ring =
-                AffordanceRuntime.HoverDrawn(cardLeft, out reason, out ringAt)
-                && reason == DenyReason.Coach
-                && Vector3.Distance(ringAt, card.Slot) <= 0.12f;
-        }
-        if (!ring)
-        {
-            Fail(
-                F(
-                    $"no slot ring on the card hand ({reason} at {ringAt}, slot {card.Slot}, card {card.NearestDistance:0.00} m from it)"
-                )
-            );
             yield break;
         }
 
@@ -328,23 +311,16 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        // The pad's ring, drawn at this distance before the start, must fade: it would invite an insert the spent
-        // latch ignores.
-        bool ringLeft = true;
-        for (float until = Now + 0.8f; ringLeft && Now < until; )
+        // The pad's plate, up at this distance before the start, must fade: it would invite an insert the spent latch
+        // ignores.
+        yield return WaitFor(() => !CoachPlate(cardLeft, out _), 0.8f);
+        if (CoachPlate(cardLeft, out var stayed))
         {
-            yield return null;
-            ringLeft =
-                AffordanceRuntime.HoverDrawn(cardLeft, out reason, out ringAt)
-                && reason == DenyReason.Coach;
-        }
-        if (ringLeft)
-        {
-            Fail(F($"the slot ring stayed on the spent card's hand (at {ringAt})"));
+            Fail($"the spent card still has a plate: '{stayed.Text.Replace('\n', '/')}'");
             yield break;
         }
         string spentNote = F(
-            $"taken back {card.NearestDistance:0.00} m from the slot, the spent card stayed disarmed with no slot ring"
+            $"taken back {card.NearestDistance:0.00} m from the slot, the spent card stayed disarmed with no plate"
         );
 
         // Up from the counter first: the card is read and lasered standing, as before the insert.
@@ -366,11 +342,98 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         stepNote =
-            $"{seen}; {ascentNote}; slot ring on the card hand; the card on the {(card.SlotValid ? "counter pad" : "top-centre fallback slot")} started ascent {expectAscent} once; {spentNote}; laser on Start started it again; {kioskNote}; {bent}";
+            $"{seen}; {ascentNote}; {plateNote}; the card on the {(card.SlotValid ? "counter pad" : "top-centre fallback slot")} started ascent {expectAscent} once; {spentNote}; laser on Start started it again; {kioskNote}; {bent}";
+    }
+
+    /// <summary>What <see cref="CardPlate"/> saw.</summary>
+    string cardPlateNote;
+
+    /// <summary>Fix 8 of the hint audit: with the card 1 m from the slot nothing marks it; at 0.5 m a plate on the slot
+    /// says what the pass's Start button says and where the card goes.</summary>
+    IEnumerator CardPlate(bool left, BoardingPass pass)
+    {
+        var card = PassCard.Instance;
+        var label = pass.startGameButton.GetComponentInChildren<TMP_Text>(true);
+        if (label == null || string.IsNullOrWhiteSpace(label.text))
+        {
+            Fail("the pass's Start button has no text for the plate");
+            yield break;
+        }
+        string want = label.text + "\n" + HintText.PushCard;
+
+        yield return CardFrom(left, 1f);
+        if (cardMiss != null)
+        {
+            Fail("staging: the card held away from the slot: " + cardMiss);
+            yield break;
+        }
+        yield return Wait(PlateFadeOut);
+        float far = RealScale.Real(card.NearestDistance);
+        for (float end = Now + 0.3f; Now < end; )
+        {
+            yield return null;
+            if (!CoachPlate(left, out var early))
+                continue;
+            Fail(F($"a plate {far:0.00} m from the slot: '{early.Text.Replace('\n', '/')}'"));
+            yield break;
+        }
+
+        yield return CardFrom(left, 0.5f);
+        if (cardMiss != null)
+        {
+            Fail("staging: the card brought near the slot: " + cardMiss);
+            yield break;
+        }
+        HintView plate = default;
+        yield return WaitFor(
+            () => CoachPlate(left, out plate) && plate.Text == want && plate.Alpha > 0.5f,
+            0.8f
+        );
+        float near = RealScale.Real(card.NearestDistance);
+        string seen = F(
+            $"{near:0.00} m from the slot the plate reads '{plate.Text?.Replace('\n', '/') ?? "nothing"}' (alpha {plate.Alpha:0.00})"
+        );
+        if (plate.Text != want || plate.Alpha <= 0.5f)
+            Fail($"{seen}, not '{want.Replace('\n', '/')}'");
+        else if (Vector3.Distance(plate.Anchor, card.Slot) > 0.01f)
+            Fail(F($"{seen}, but it points at {plate.Anchor}, not the slot {card.Slot}"));
+        else
+            cardPlateNote = F($"no plate {far:0.00} m from the slot; ") + seen;
+    }
+
+    /// <summary>Holds the card so that its nearest point is <paramref name="metres"/> (real, to 0.1) from the slot, on
+    /// the line from the slot to a spot above and beside the eye on the card hand's side: a standing eye is itself only
+    /// about 1 m from the slot. Sets <see cref="cardMiss"/> when it does not get there.</summary>
+    IEnumerator CardFrom(bool left, float metres)
+    {
+        var card = PassCard.Instance;
+        var slot = card.Slot;
+        LookAtPoint(slot);
+        var eye = VRRig.Instance.Head.position;
+        var aside = Vector3.Cross(Vector3.up, Flat(slot - eye)) * (left ? -1f : 1f);
+        var spot = eye + aside * RealScale.World(0.35f) + Vector3.up * RealScale.World(0.25f);
+        var line = (spot - slot).normalized;
+        // The centre lies farther out than the nearest point, by how the card turns to the eye: measured, then corrected.
+        float centre = metres + 0.1f;
+        float off = 0f;
+        for (int tries = 0; tries < 3; tries++)
+        {
+            yield return CardTo(left, slot + line * RealScale.World(centre), 0.4f);
+            if (cardMiss != null)
+                yield break;
+            off = metres - RealScale.Real(card.NearestDistance);
+            if (Mathf.Abs(off) <= 0.05f)
+                yield break;
+            centre += off;
+        }
+        if (Mathf.Abs(off) > 0.1f)
+            cardMiss = F(
+                $"its nearest point is {metres - off:0.00} m from the slot, not {metres:0.00} m"
+            );
     }
 
     /// <summary>
-    /// vr.624: the card on the pad while a load runs refuses at the card hand with a kept NotNow cue (ring in view,
+    /// vr.624: the card on the pad while a load runs refuses at the card hand with a kept NotNow cue (plate in view,
     /// sound, haptic), never calls the kiosk's <c>StartGame</c> (so ui.menu's laser wait stays quiet), and the other
     /// hand gets nothing.
     /// </summary>
@@ -425,6 +488,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return ExpectCue(cardLeft, DenyReason.NotNow, since);
+        if (stepOk)
+            yield return PlateReads(RefusalSlot(cardLeft), HintText.CardLoading);
         if (!stepOk)
             yield break;
         string denied = cueNote;

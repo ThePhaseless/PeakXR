@@ -11,21 +11,21 @@ namespace PeakXR.Sandbox;
 /// <list type="bullet">
 /// <item><c>float CueMark()</c>: the cue clock now. Take it just before the attempt.</item>
 /// <item><c>IEnumerator ExpectCue(bool left, DenyReason reason, float since, float within = 1f)</c>: waits until
-/// <c>since + within</c> for the reason, a readable ring inside the headset's view (<see cref="RingOutOfView"/>), the refused (or notice) sound and a delivered haptic pulse
+/// <c>since + within</c> for the reason, a readable plate inside the headset's view (<see cref="RingOutOfView"/>), the refused (or notice) sound and a delivered haptic pulse
 /// on that hand (<see cref="CueCapture.Fired(bool, DenyReason, float, out string)"/>); fails the step naming the missing channel. On a pass,
 /// <see cref="cueNote"/> describes the cue.</item>
 /// <item><c>IEnumerator ExpectCue(bool left, DenyReason reason, float since, bool tint, float within = 1f, bool seen = true)</c>:
 /// the same, and with <c>tint</c> the red preview must have shown. <c>seen: false</c> is for a hand the player is not
-/// watching (over the shoulder, behind the back, busy climbing or moving the body): the ring need not be in view, and
+/// watching (over the shoulder, behind the back, busy climbing or moving the body): the plate need not be in view, and
 /// the sound and the haptic, which every cue requires, carry it. A step acting with a hand in front of the body looks
 /// at it first (<see cref="LookAtHand"/>) and keeps the view check.</item>
 /// <item><c>IEnumerator ExpectBuzz(bool left, DenyReason reason, float since, float within = 1f)</c>: a haptic-only
-/// refusal (<see cref="CueBudget.HapticOnly"/>): the reason and a delivered pulse on that hand, and no ring for it
-/// (<see cref="CueCapture.Buzzed"/>), judged once a wrongly drawn ring would have faded in.</item>
+/// refusal (<see cref="CueBudget.HapticOnly"/>): the reason and a delivered pulse on that hand, and no plate for it
+/// (<see cref="CueCapture.Buzzed"/>), judged once a wrongly drawn plate would have faded in.</item>
 /// <item><c>IEnumerator ExpectFeel(bool left, CueFeel feel, float since, float within = 1f)</c>: a non-refusal feel
 /// (progress, contact, cancel, end stop, danger) reached that hand.</item>
 /// <item><c>IEnumerator ExpectNoCue(bool left, float since, float within = 1f)</c>: for paths that must stay quiet;
-/// fails on any reason, ring or pulse on that hand since <c>since</c> (<see cref="CueCapture.Quiet"/>). Waits
+/// fails on any reason, plate or pulse on that hand since <c>since</c> (<see cref="CueCapture.Quiet"/>). Waits
 /// until <c>since + within</c>; pass 0 to check at once.</item>
 /// </list>
 /// The capture records ui.affordance's refusals and notices (<see cref="Affordance.Deny"/>, <c>Inform</c>), not hovers
@@ -47,7 +47,7 @@ internal sealed partial class SelfTestRunner
     ) => ExpectCue(left, reason, since, false, within, seen);
 
     /// <summary>As above; with <paramref name="tint"/> the red preview of the refused thing must also have shown
-    /// while the ring was drawn (<see cref="CueHand.TintAt"/>). Pass false for refusals with nothing to tint (a jump,
+    /// while the plate was drawn (<see cref="CueHand.TintAt"/>). Pass false for refusals with nothing to tint (a jump,
     /// another player: D10).</summary>
     IEnumerator ExpectCue(
         bool left,
@@ -84,9 +84,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// Null when the hand's last drawn ring lies wholly inside the headset's view from the eye, else why not. The
+    /// Null when the hand's last drawn plate lies wholly inside the headset's view from the eye, else why not. The
     /// field is the head camera's <c>fieldOfView</c>, which XR drives from the headset's projection and which is the
-    /// vertical (narrower) field (Unity Camera.fieldOfView docs); the margin is the ring's own half size, so all of it
+    /// vertical (narrower) field (Unity Camera.fieldOfView docs); the margin is half the plate's height, so all of it
     /// shows. The head pose is this frame's, which a scripted head holds still through the wait. <paramref name="view"/> gives the angle off
     /// the view for the note. Flat play, or no head camera, checks nothing.
     /// </summary>
@@ -106,30 +106,13 @@ internal sealed partial class SelfTestRunner
             h.RingDegrees,
             out float off
         );
-        view = F($", ring {off:0} deg off the view (field {fov:0} deg)");
-        // The real spot out of sight: its in-view edge copy (CueEdge), drawn alongside the last ring, carries it.
-        if (
-            !inside
-            && h.EdgeAt >= h.RingAt - 0.1f
-            && Legibility.InFieldOfView(
-                rig.Head.position.N(),
-                rig.Head.forward.N(),
-                h.EdgeCenter,
-                fov,
-                h.EdgeDegrees,
-                out float edgeOff
-            )
-        )
-        {
-            view = F(
-                $", ring {off:0} deg off the view, shown by its edge copy {edgeOff:0} deg off"
-            );
-            return null;
-        }
+        view = F($", plate {off:0} deg off the view (field {fov:0} deg)");
+        if (h.EdgeAt >= h.RingAt)
+            view += " at the view's edge";
         return inside
             ? null
             : F(
-                $"ring out of view: {off:0} deg off the view, a {h.RingDegrees:0.0} deg ring not wholly inside the {fov * 0.5f:0} deg half field"
+                $"plate out of view: {off:0} deg off the view, a {h.RingDegrees:0.0} deg plate not wholly inside the {fov * 0.5f:0} deg half field"
             );
     }
 
@@ -160,7 +143,7 @@ internal sealed partial class SelfTestRunner
         cueNote = null;
         while (!CueLog.Capture.Buzzed(left, reason, since, out _) && CueLog.Now < since + within)
             yield return null;
-        // The pulse lands before a ring would reach a readable opacity: wait out the fade-in, then judge "no ring".
+        // The pulse lands before a plate would reach a readable opacity: wait out the fade-in, then judge "no plate".
         float settle = CueLog.Now + DenyFade.In + 0.15f;
         while (CueLog.Now < settle)
             yield return null;

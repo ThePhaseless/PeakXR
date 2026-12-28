@@ -765,7 +765,13 @@ internal static class ClimbHands
             if (RopePump.RefuseOnce(false, pumping ? 1f : 0f, ref pumpRefused))
             {
                 bool left = LeftHand.Anchored || !RightHand.Anchored;
-                Affordance.DenyAtHand(left, DenyReason.NotHere);
+                Affordance.DenyAtHand(
+                    left,
+                    DenyReason.NotHere,
+                    default,
+                    null,
+                    HintText.RopeNotYours
+                );
             }
             return;
         }

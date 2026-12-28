@@ -87,6 +87,9 @@ internal sealed class CutPlate : MaskableGraphic
 
     internal void NoPoint() => Point(Vector2.zero, 0f);
 
+    /// <summary>How often its mesh was built (self-tests): a plate that holds still builds none.</summary>
+    internal int Builds { get; private set; }
+
     /// <summary>The points it draws, in its own space (self-tests).</summary>
     internal void Outline(List<Vector2> into)
     {
@@ -100,6 +103,7 @@ internal sealed class CutPlate : MaskableGraphic
     protected override void OnPopulateMesh(VertexHelper vh)
     {
         vh.Clear();
+        Builds++;
         var rect = rectTransform.rect;
         Fill(vh, Points, Cut(), rect.size / 2f, rect.min, color, Rim);
     }

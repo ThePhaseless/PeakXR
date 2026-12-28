@@ -88,7 +88,12 @@ internal static class SpikeCue
         {
             if (down)
             {
-                Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
+                Affordance.DenyKeptAtHand(
+                    left,
+                    DenyReason.NotNow,
+                    default,
+                    HintText.PitonKnockedDown
+                );
                 return;
             }
             float max = climbing
@@ -153,7 +158,7 @@ internal static class SpikeCue
         if (down)
         {
             within = true;
-            Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
+            Affordance.DenyKeptAtHand(left, DenyReason.NotNow, default, HintText.PitonKnockedDown);
             return;
         }
         // The hover cue never says "can't" inside the range (hysteresis only past it); a press the game just
@@ -180,7 +185,13 @@ internal static class SpikeCue
             if (!attempt)
                 Affordance.Hover(left, wall.point, DenyReason.CantUse, slotHint, keep: true);
             else
-                Affordance.DenyKept(left, wall.point, DenyReason.CantUse, slotHint);
+                Affordance.DenyKept(
+                    left,
+                    wall.point,
+                    DenyReason.CantUse,
+                    slotHint,
+                    HintText.PitonNotSelected
+                );
             return;
         }
         if (attempt ? hit && wall.distance <= range : within)

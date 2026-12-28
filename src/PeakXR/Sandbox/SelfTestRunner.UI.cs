@@ -9,6 +9,7 @@ using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
+using PeakXR.UI.HandWidgets;
 using PeakXR.UI.Spatial;
 using PeakXR.VR;
 using PeakXR.XRInput;
@@ -25,7 +26,6 @@ internal sealed partial class SelfTestRunner
     {
         // Null in flat play (VR-only feature, never installed); WithOn skips a null setting and the steps skip flat.
         var s = SpatialFeature.Settings;
-        // ui.01 reads the name: the label carries nothing else for a plain pickup (TargetPrompt.cs:25-29).
         yield return WithOn(
             "ui.01-target-prompt",
             26f,
@@ -33,14 +33,16 @@ internal sealed partial class SelfTestRunner
             s?.TargetPrompt,
             s?.TargetNames
         );
-        yield return WithOn("ui.02-button-labels", 26f, ButtonLabelStep(), s?.ButtonLabels);
+        yield return WithOn("ui.02-held-hint", 36f, HeldHintStep(), s?.HeldHints);
         yield return WithOn(
             "ui.02b-controller-model",
             140f,
             ControllerModelStep(),
-            s?.ButtonLabels,
+            s?.HeldHints,
             ControllerGhostFeature.Enabled
         );
+        yield return WithOn("ui.02c-item-actions", 40f, ItemActionsStep(), s?.HeldHints);
+        yield return WithOn("ui.02d-eat-bar", 40f, EatBarStep(), s?.HeldHints);
         yield return WithOn("ui.03-world-banner", 25f, BannerStep(), s?.WorldBanners);
         yield return WithOn("ui.04-rope-gauge", 34f, RopeGaugeStep(), s?.HeldItemGauges);
         yield return Restoring("ui.05-wrist-hud", 30f, WristHudStep());
@@ -735,10 +737,26 @@ internal sealed partial class SelfTestRunner
         return "; no Cold segment in the bar";
     }
 
+    /// <summary>The plate at the target (<see cref="TargetPrompt"/>) while it is drawn.</summary>
+    static bool TargetPlate(out HintView view) => HintPlates.TryView(HintSlot.Target, out view);
+
+    /// <summary>What it reads for a plain pickup, the action in the game's word for it (Item.cs:680).</summary>
+    static string PickupPlate(Item item) =>
+        $"{item.GetItemName()}\n[Grip] {LocalizedText.GetText("PICKUP")}";
+
+    /// <summary>The target's plate proved in the eye's pixels (<see cref="DrawnOrRecordOnly"/>).</summary>
+    IEnumerator TargetPlateDrawn(string tag) => PlateDrawn(HintSlot.Target, tag);
+
+    /// <summary>A plate proved in the eye's pixels (<see cref="DrawnOrRecordOnly"/>).</summary>
+    IEnumerator PlateDrawn(HintSlot slot, string tag)
+    {
+        var root = GameObject.Find("PeakXR_Hint" + slot);
+        yield return DrawnOrRecordOnly(root != null ? root.transform as RectTransform : null, tag);
+    }
+
     /// <summary>ui.01: an Apple in front of the eyes, inside the game's 2 m reach (Interaction.cs:7), becomes
-    /// <c>Interaction.currentHovered</c> (Interaction.cs:15); its name group (<c>GUIManager.interactName</c>,
-    /// GUIManager.cs:84) leaves the HUD for a label just above it as you see it, and its name
-    /// (<c>interactNameText</c>, GUIManager.cs:1082) is drawn there, readable (run with <c>UI.TargetNames</c> on).</summary>
+    /// <c>Interaction.currentHovered</c> (Interaction.cs:15); a plate just above it as you see it reads its name
+    /// (GUIManager.cs:1082) and how to pick it up (run with <c>UI.TargetNames</c> on), with vr.220's look.</summary>
     IEnumerator TargetPromptStep()
     {
         var head = VRRig.Instance.Head;
@@ -761,58 +779,54 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        for (float t = Now + 0.3f; Now < t; )
+        for (float t = Now + 0.8f; Now < t; )
         {
             HoldOnHeadRay(world, head);
             yield return null;
         }
-        var label = GUIManager.instance.interactName.transform.parent;
-        var fails = new List<string>();
-        float above = 0f;
-        string read = "";
-        if (
-            label == null
-            || label.name != "PeakXR_TargetPrompt"
-            || !label.gameObject.activeInHierarchy
-        )
-            fails.Add(
-                $"name group under '{(label != null ? label.name : "none")}', not a shown target label"
-            );
-        else
+        if (!TargetPlate(out var view) || view.Alpha < 0.99f)
         {
-            float toItem = Vector3.Distance(label.position, world.Center());
-            float eyeToLabel = Vector3.Distance(head.position, label.position);
-            float eyeToItem = Vector3.Distance(head.position, world.Center());
-            if (toItem > 0.6f || eyeToLabel > eyeToItem + 0.05f)
-                fails.Add(
-                    $"label {toItem:0.00} m from the Apple, {eyeToLabel:0.00} m vs {eyeToItem:0.00} m from the eye"
-                );
-            // Above the Apple as you see it (SpatialMath.TargetLabel), not across it.
-            above = Vector3.Angle(label.position - head.position, world.Center() - head.position);
-            if (above < 3f || label.position.y <= world.Center().y)
-                fails.Add(
-                    $"label only {above:0.0} deg off the Apple's centre: it crosses the Apple"
-                );
-            // The Apple sits on the head's ray, so the gaze is the view.
-            read = Readable("name", GUIManager.instance.interactNameText, head.forward, fails);
+            Fail(F($"no plate at the hovered Apple (alpha {view.Alpha:0.00})"));
+            yield break;
         }
-        var labelRect = label as RectTransform;
-        yield return DrawnOrRecordOnly(labelRect, "ui-01-target-prompt-eye");
+        var fails = new List<string>();
+        var apple = world.Center();
+        string want = PickupPlate(world);
+        if (view.Text != want)
+            fails.Add($"the plate does not read '{want.Replace('\n', '/')}'");
+        if (view.HowDegrees <= 0f)
+            fails.Add("the plate has no how row");
+        string look = PlateBad(view, "plate", out string seen);
+        if (look != null)
+            fails.Add(look);
+        float toItem = Vector3.Distance(view.Centre, apple);
+        float eyeToPlate = Vector3.Distance(head.position, view.Centre);
+        float eyeToItem = Vector3.Distance(head.position, apple);
+        if (toItem > 0.6f || eyeToPlate > eyeToItem + 0.05f)
+            fails.Add(
+                F(
+                    $"plate {toItem:0.00} m from the Apple, {eyeToPlate:0.00} m vs {eyeToItem:0.00} m from the eye"
+                )
+            );
+        // Its lower edge over the Apple's silhouette as you see it (SpatialMath.TargetLabel), not across it.
+        float above =
+            Vector3.Angle(view.Centre - head.position, apple - head.position)
+            - view.Degrees.y / 2f
+            - Mathf.Asin(Mathf.Clamp01(HintPlates.Radius(world) / eyeToItem)) * Mathf.Rad2Deg;
+        if (above < 0f || view.Centre.y <= apple.y)
+            fails.Add(F($"plate {above:0.0} deg clear of the Apple's silhouette: it crosses it"));
+        yield return TargetPlateDrawn("ui-01-target-prompt-eye");
         yield return Shot("ui-01-target-prompt");
-        Conclude(
-            fails,
-            new List<string>
-            {
-                $"label at {(label != null ? label.position : Vector3.zero)}, {above:0.0} deg above the Apple, {read}",
-            }
-        );
+        Conclude(fails, new List<string> { seen, F($"{above:0.0} deg clear above the Apple") });
     }
 
-    static void HoldOnHeadRay(Item item, Transform head)
+    static void HoldOnHeadRay(Item item, Transform head) =>
+        HoldAt(item, head.position + head.forward * 0.8f);
+
+    static void HoldAt(Item item, Vector3 at)
     {
         if (item == null)
             return;
-        var at = head.position + head.forward * 0.8f;
         item.transform.position += at - item.Center();
         // The game's cast this LateUpdate reads the body, which takes a moved transform only at the next physics step,
         // and a pack never sleeps (Backpack.AddPhysics, Backpack.cs:26-30): put the body there too, as Item.Move does
@@ -825,172 +839,409 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>ui.02: holding an Apple shows its use prompt (<c>itemPromptMain</c>, GUIManager.cs:102) beside the
-    /// holding hand's trigger for a few seconds, readable to a player who looks at that hand, named TO MOUTH: the
-    /// Apple's trigger routes to the mouth (#249).</summary>
-    IEnumerator ButtonLabelStep()
+    static bool HeldPlate(out HintView view) => HintPlates.TryView(HintSlot.Held, out view);
+
+    /// <summary>ui.02: an Apple taken into the hand says over itself what it does ("eat", GUIManager.cs:1202) and how: at
+    /// the mouth, where its trigger routes (#249). Up within 0.5 s, gone after <see cref="HeldHint.ViewSeconds"/> in view,
+    /// and a later look at the hand does not bring it back. Meanwhile the hands stay as they are: no controller model, no
+    /// plate at the empty hand, and the game's own prompts unseen. Asked for again, it is drawn in the eyes' own pixels with
+    /// vr.220's look, clear of the Apple.</summary>
+    IEnumerator HeldHintStep()
     {
+        yield return DropHeld();
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
         if (!stepOk)
             yield break;
-        var prompt = GUIManager.instance.itemPromptMain;
-        yield return Until(
-            () =>
-                prompt.transform.parent != null
-                && prompt.transform.parent.gameObject.activeInHierarchy
-                && prompt.transform.parent.name.StartsWith(
-                    "PeakXR_ButtonLabel",
-                    System.StringComparison.Ordinal
-                ),
-            2f,
-            $"use prompt still under '{Name(prompt.transform.parent)}'"
-        );
+        bool left = LocalHold.ItemInLeftHand;
+        LookAtHand(left);
+        var gui = GUIManager.instance;
+        var rig = VRRig.Instance;
+        yield return WaitFor(() => HeldPlate(out _), 0.5f);
+        if (!HeldPlate(out _))
+        {
+            Fail("no plate over the Apple 0.5 s after it came to the hand");
+            yield break;
+        }
+        var fails = new List<string>();
+        string want = gui.itemPromptMain.text + "\nhold it at your mouth";
+        // The game writes a new item's words a frame late.
+        yield return WaitFor(() => HeldPlate(out var now) && now.Text == want, 0.2f);
+        float up = Now;
+        string wrong = null;
+        while (HeldPlate(out var view) && Now - up < HeldHint.GiveUpSeconds + 1f)
+        {
+            if (view.Text != want)
+                wrong ??=
+                    $"the plate reads '{view.Text.Replace('\n', '/')}', not '{want.Replace('\n', '/')}'";
+            wrong ??= AtHands(gui, rig.Hand(!left).position);
+            yield return null;
+        }
+        float stayed = Now - up;
+        if (wrong != null)
+            fails.Add(wrong);
+        // The glance turns to the hand first, and the plate fades out after its time.
+        if (stayed < HeldHint.ViewSeconds - 0.5f || stayed > HeldHint.ViewSeconds + 1.5f)
+            fails.Add(
+                F($"the plate stayed {stayed:0.0} s, not {HeldHint.ViewSeconds:0} s in view")
+            );
+        LookAtPoint(rig.Head.position + Flat(rig.Head.forward) * 5f + Vector3.up);
+        yield return Wait(0.6f);
+        LookAtHand(left);
+        bool back = false;
+        for (float end = Now + 1f; Now < end; )
+        {
+            back |= HeldPlate(out _);
+            yield return null;
+        }
+        if (back)
+            fails.Add("a look at the hand brought the plate back");
+
+        HeldHints.Again();
+        yield return WaitFor(() => HeldPlate(out var full) && full.Alpha >= 0.99f, 0.5f);
+        if (!HeldPlate(out var plate))
+        {
+            Fail("the plate did not come up when asked for again");
+            yield break;
+        }
+        string look = PlateBad(plate, "held plate", out string seen);
+        if (look != null)
+            fails.Add(look);
+        float off = Vector3.Distance(plate.Anchor, HeldItem().Center());
+        if (off > 0.05f)
+            fails.Add(F($"the plate points {off:0.00} m off the Apple"));
+        HeldHints.Again();
+        yield return PlateDrawn(HintSlot.Held, "ui-02-held-hint-eye");
+        HeldHints.Again();
+        yield return ShotAt("ui-02-held-hint", HeldItem().Center());
+        Conclude(fails, new List<string> { seen, F($"up {stayed:0.0} s, back on a look {back}") });
+    }
+
+    /// <summary>What still shows at the hands while the held item's plate is up, or null.</summary>
+    static string AtHands(GUIManager gui, Vector3 empty)
+    {
+        foreach (bool side in new[] { true, false })
+            if (ControllerGhosts.TryState(side, out _, out float model, out _) && model > 0.01f)
+                return F($"a controller model shows on the {Side(side)} hand (alpha {model:0.00})");
+        foreach (HintSlot slot in System.Enum.GetValues(typeof(HintSlot)))
+            if (
+                HintPlates.TryView(slot, out var view)
+                && Vector3.Distance(view.Centre, empty) < 0.1f
+            )
+                return $"the {slot} plate stands at the empty hand";
+        foreach (
+            var words in new[]
+            {
+                gui.itemPromptMain,
+                gui.itemPromptSecondary,
+                gui.itemPromptScroll,
+                gui.itemPromptDrop,
+                gui.itemPromptThrow,
+            }
+        )
+            if (words.isActiveAndEnabled && Alpha(words) > 0.01f)
+                return $"the game's '{words.text}' shows beside the plate";
+        return null;
+    }
+
+    /// <summary>The held item's plate, asked for again, has <paramref name="line"/> as one of its lines.</summary>
+    IEnumerator HeldReads(string what, string line, List<string> fails, List<string> notes)
+    {
+        string text = null;
+        bool Reads()
+        {
+            text = HeldPlate(out var view) ? view.Text : null;
+            return text != null && System.Array.IndexOf(text.Split('\n'), line) >= 0;
+        }
+        HeldHints.Again();
+        yield return WaitFor(Reads, 1f);
+        // With the game's own state, which hides a launcher's words while its aim meets nothing.
+        var words = GUIManager.instance.itemPromptMain;
+        string note =
+            $"{what}: '{text?.Replace('\n', '/') ?? "no plate"}' (the game's '{words.text}' on {words.gameObject.activeSelf}, usable {HeldItem().CanUsePrimary()})";
+        notes.Add(note);
+        if (!Reads())
+            fails.Add($"{note} has no line '{line}'");
+    }
+
+    /// <summary>The how line of an item its trigger uses.</summary>
+    static string TriggerLine(Item item) =>
+        item.usingTimePrimary > 0f ? "[Trigger] hold" : "[Trigger]";
+
+    /// <summary>ui.02c: every action the game has for an item is on its plate. A Lantern names the trigger, a RopeSpool also
+    /// the stick, and with <c>Interaction.ReleaseToDrop</c> off the drop button with the game's own word. A RescueHook in one
+    /// hand asks for both hands while <c>Interaction.RequireTwoHands</c> is on, and names the trigger with it off, also while
+    /// its aim meets nothing and the game shows no prompt.</summary>
+    IEnumerator ItemActionsStep()
+    {
+        var release = InteractConfig.Instance.ReleaseToDropEntry;
+        var twoHands = InteractConfig.Instance.RequireTwoHandsEntry;
+        if (release == null || twoHands == null)
+        {
+            stepSkip = "interact.physical not bound";
+            yield break;
+        }
+        bool releaseWas = release.Value;
+        bool twoHandsWas = twoHands.Value;
+        OnRestore(() =>
+        {
+            release.Value = releaseWas;
+            twoHands.Value = twoHandsWas;
+        });
+        release.Value = true;
+        twoHands.Value = true;
+        var gui = GUIManager.instance;
+        var fails = new List<string>();
+        var notes = new List<string>();
+
+        yield return DropHeld();
+        yield return GiveAndHold(FindItem(SandboxActions.Items, PlainUseItem));
         if (!stepOk)
             yield break;
-        // The labels last moved in LateUpdate, before TrackHeldItem picked this item's hand (#141): a frame for them to
-        // follow it, or the distance reads the hand of the last item held.
-        yield return null;
-        // As a player reads them: from the level view the labels ran off the right edge of the left eye. A second, for
-        // the head to come to rest.
         LookAtHand(LocalHold.ItemInLeftHand);
-        yield return Wait(1f);
-        var hand = VRRig.Instance.Hand(LocalHold.ItemInLeftHand);
-        float d = Vector3.Distance(prompt.transform.parent.position, hand.position);
-        var labelRect = prompt.transform.parent as RectTransform;
-        yield return DrawnOrRecordOnly(labelRect, "ui-02-button-labels-eye");
-        yield return ShotAt("ui-02-button-labels", CentreOf(prompt.transform.parent));
-        var fails = new List<string>();
-        if (d > 0.2f)
-            fails.Add($"label {d:0.00} m from the holding hand");
-        // Read the way a player does: looking at the hand (the labels show while you do, ButtonLabels.cs:22).
-        var head = VRRig.Instance.Head;
-        string read = Readable("use label", prompt, hand.position - head.position, fails);
-        // The mod's own floor (ReadableText.MinDegrees) for the label and its button name, both on a dark plate.
-        float Em(TMPro.TMP_Text t) =>
-            ReadableText.Degrees(
-                t.fontSize * Mathf.Abs(t.transform.lossyScale.y),
-                Vector3.Distance(head.position, t.transform.position)
-            );
-        float labelDeg = Em(prompt);
-        bool parts = ButtonLabels.TryParts(ItemPrompt.Main, out var glyphText, out var plate);
-        float glyphDeg = parts ? Em(glyphText) : 0f;
-        // The plate is a copy of the interact prompt's Shadow (ButtonLabels.Plate), or PeakXR's square without one;
-        // the copy's renderer alpha must be back at 1, as TargetPrompt fades the source's to 0.
-        bool plateOn =
-            parts
-            && plate.isActiveAndEnabled
-            && plate.color.a >= 0.9f
-            && plate.canvasRenderer.GetAlpha() >= 0.9f;
-        string plateLook =
-            !parts ? "none"
-            : plate.sprite == UI.World.BackplateView.PlateSprite() ? "PeakXR square"
-            : $"game {plate.GetType().Name} '{(plate.sprite != null ? plate.sprite.name : "no sprite")}'";
-        read +=
-            $", label {labelDeg:0.00} deg, button name {glyphDeg:0.00} deg, plate {plateOn} ({plateLook})";
-        if (labelDeg < ReadableText.MinDegrees - 0.05f)
-            fails.Add($"label {labelDeg:0.00} deg, under the {ReadableText.MinDegrees} deg floor");
-        if (parts && glyphDeg < ReadableText.MinDegrees - 0.05f)
-            fails.Add(
-                $"button name {glyphDeg:0.00} deg, under the {ReadableText.MinDegrees} deg floor"
-            );
-        if (!plateOn)
-            fails.Add("no dark plate under the use label");
-        bool onTop = UI.Common.OnTop.IsOnTop(prompt);
-        if (!onTop)
-            fails.Add("label is depth tested: the hand can cover it");
-        // The label names its route (TO MOUTH, ControllerLabels.MainGlyph) and a leader runs from that name to the
-        // trigger: the leader end and the touch emphasis below still key off the control, not the route
-        // (ButtonLabels.Leader and the Emphasis loop in ButtonLabels.Update).
-        bool shown = ButtonLabels.TryShown(
-            ItemPrompt.Main,
-            out var glyph,
-            out _,
-            out _,
-            out var to
+        yield return HeldReads(PlainUseItem, TriggerLine(HeldItem()), fails, notes);
+
+        yield return DropHeld();
+        yield return GiveAndHold(FindItem(SandboxActions.Items, "RopeSpool"));
+        if (!stepOk)
+            yield break;
+        bool left = LocalHold.ItemInLeftHand;
+        LookAtHand(left);
+        // The game writes the new item's words a frame late.
+        yield return Wait(0.1f);
+        // Without another action (nothing to tie the rope to) the scroll is the title, with its key alone under it.
+        bool alone =
+            !gui.itemPromptMain.gameObject.activeSelf
+            && !gui.itemPromptSecondary.gameObject.activeSelf;
+        yield return HeldReads(
+            "RopeSpool",
+            alone ? "[Stick]" : "[Stick] " + gui.itemPromptScroll.text,
+            fails,
+            notes
         );
-        float toHand = shown ? Vector3.Distance(to, hand.position) : -1f;
-        if (!shown)
-            fails.Add("no button name and leader on the use label");
-        else
-        {
-            string mouth = ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth);
-            if (glyph != mouth)
-                fails.Add($"use label names '{glyph}', not '{mouth}'");
-            if (toHand > 0.1f)
-                fails.Add($"leader ends {toHand:0.00} m from the hand, not on its trigger");
-        }
-        // The drop label names the drop button as printed on the controller in hand (#448: B/X/Y on a Frame's right).
-        string dropNote = "drop label not shown";
         if (
             ButtonName.TryParse(
                 InteractConfig.Instance.DropButton,
                 VRInput.LeftHanded,
                 out bool dropLeft,
-                out var dropControl
-            ) && ButtonLabels.TryShown(ItemPrompt.Drop, out var dropGlyph, out _, out _, out _)
+                out var control
+            ) && ControllerGhosts.PrintedGlyph(control, dropLeft) is { } printed
         )
         {
-            string want = ControllerGhosts.Glyph(dropControl, dropLeft);
-            string device = XRInputSampler.ControllerName(dropLeft) ?? "no device";
-            if (dropGlyph != want)
-                fails.Add($"drop label names '{dropGlyph}', not '{want}' for '{device}'");
-            dropNote = $"drop label '{dropGlyph}' on {device}";
+            string key = ControllerLabels.KeyCap(printed, dropLeft == left ? null : dropLeft);
+            string drop = gui.itemPromptDrop.text;
+            if (string.IsNullOrWhiteSpace(drop))
+                fails.Add("the game's drop prompt has no text");
+            string throws = gui.itemPromptThrow.gameObject.activeSelf
+                ? ", hold: " + gui.itemPromptThrow.text
+                : "";
+            release.Value = false;
+            yield return HeldReads("ReleaseToDrop off", $"[{key}] {drop}{throws}", fails, notes);
+            release.Value = true;
         }
-        // A finger on the trigger lights the use label and dims the rest on that hand. The scripted rest pose already
-        // touches the trigger (Rest, SelfTestRunner.Hands.cs), so lift it first and see the labels even out
-        // (ControllerLabels.Emphasis: 0.85 untouched), or the touch below proves nothing.
-        bool left = LocalHold.ItemInLeftHand;
-        bool rested = Script(left).TriggerTouch;
-        Script(left).TriggerTouch = false;
-        yield return Wait(0.4f);
-        bool mainUp = ButtonLabels.TryShown(ItemPrompt.Main, out _, out float idle, out _, out _);
-        bool throwUp = ButtonLabels.TryShown(
-            ItemPrompt.Throw,
-            out _,
-            out float idleThrow,
-            out _,
-            out _
+        else
+            notes.Add("no printed drop button: its row not checked");
+
+        yield return DropHeld();
+        yield return GiveAndHold(FindItem(SandboxActions.Items, "RescueHook"));
+        if (!stepOk)
+            yield break;
+        left = LocalHold.ItemInLeftHand;
+        // Out of the second grip's range: its plate goes before the held item's (HintOrder), as it should.
+        HeadFrame(out var eyes, out _, out var right);
+        yield return MoveTrack(
+            !left,
+            eyes + right * (left ? 0.45f : -0.45f) + Vector3.down * 0.7f,
+            0.3f
         );
-        if (mainUp && idle >= 0.95f)
-            fails.Add($"the use label stays lit ({idle:0.00}) with no finger on the trigger");
-        if (throwUp && idleThrow <= 0.6f)
-            fails.Add(
-                $"the throw label stays dimmed ({idleThrow:0.00}) with no finger on a button"
-            );
-        Script(left).TriggerTouch = true;
-        yield return Wait(0.4f);
-        ButtonLabels.TryShown(ItemPrompt.Main, out _, out float lit, out _, out _);
-        bool throwShown = ButtonLabels.TryShown(
-            ItemPrompt.Throw,
-            out _,
-            out float dim,
-            out _,
-            out _
-        );
-        Script(left).TriggerTouch = rested;
-        if (lit < 0.95f)
-            fails.Add($"touching the trigger left the use label at {lit:0.00}");
-        if (throwShown && dim > 0.6f)
-            fails.Add($"touching the trigger left the throw label at {dim:0.00}");
-        Conclude(
-            fails,
-            new List<string>
-            {
-                $"'{prompt.text}' {d:0.000} m from the hand, on top {onTop}, name '{glyph}', leader to {toHand:0.000} m from the grip, untouched {idle:0.00}, touched {lit:0.00} vs throw {(throwShown ? dim.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "hidden")}, {read}",
-                dropNote,
-            }
-        );
+        LookAtHand(left);
+        LocalHold.TwoHand = false;
+        yield return HeldReads("RescueHook", "[Grip] hold it with both hands", fails, notes);
+        yield return ShotAt("ui-02c-both-hands", HeldItem().Center());
+        twoHands.Value = false;
+        yield return HeldReads("RequireTwoHands off", TriggerLine(HeldItem()), fails, notes);
+        twoHands.Value = twoHandsWas;
+        yield return DropHeld();
+        if (stepOk)
+            Conclude(fails, notes);
     }
 
-    /// <summary>ui.02b's item with a plain trigger use, which lights the trigger on the ghost model.</summary>
+    /// <summary>ui.02d: an Apple eaten at the mouth fills the bar of its plate, low in view, with the cast
+    /// (<c>Item.castProgress</c>). Eaten again with <c>UI.ButtonLabels</c> off there is no plate: the game's own ring and item
+    /// prompts are on the HUD and the ring fills.</summary>
+    IEnumerator EatBarStep()
+    {
+        var gui = GUIManager.instance;
+        var head = VRRig.Instance.Head;
+        var ring = gui.hudCanvas.GetComponentInChildren<UI_UseItemProgress>(true);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+
+        yield return DropHeld();
+        yield return GiveAndHold(apple);
+        if (!stepOk)
+            yield break;
+        bool left = LocalHold.ItemInLeftHand;
+        string eat = gui.itemPromptMain.text;
+        float low = 1f,
+            high = 0f,
+            apart = 0f,
+            top = -90f;
+        int frames = 0;
+        string wrong = null;
+        yield return EatWatched(
+            left,
+            cast =>
+            {
+                // The plate fades in as the cast starts.
+                if (cast < 0.15f)
+                    return;
+                frames++;
+                if (!HeldPlate(out var view))
+                {
+                    wrong ??= F($"no held plate at {cast:0.00} of the bite");
+                    return;
+                }
+                if (view.Bar < 0f || view.HowDegrees > 0f || view.Text != eat)
+                    wrong ??= F(
+                        $"the plate reads '{view.Text.Replace('\n', '/')}', bar {view.Bar:0.00}"
+                    );
+                if (HandWidgetsRuntime.RingHand != (left ? 0 : 1))
+                    wrong ??=
+                        $"the game's ring is not behind the plate (RingHand {HandWidgetsRuntime.RingHand})";
+                low = Mathf.Min(low, view.Bar);
+                high = Mathf.Max(high, view.Bar);
+                apart = Mathf.Max(apart, Mathf.Abs(view.Bar - cast));
+                var seen = HintPlace.ViewDegrees(head.InverseTransformPoint(view.Centre).N());
+                top = Mathf.Max(top, seen.Y + view.Degrees.y / 2f);
+            },
+            "ui-02d-eat-bar"
+        );
+        if (!stepOk)
+            yield break;
+        notes.Add(
+            F(
+                $"bar {low:0.00} to {high:0.00} over {frames} frames, up to {apart:0.00} off the cast, its top {top:0.0} deg from the gaze"
+            )
+        );
+        if (wrong != null)
+            fails.Add(wrong);
+        if (high - low < 0.3f)
+            fails.Add("the bar did not fill");
+        if (apart > 0.1f)
+            fails.Add("the bar does not follow the bite");
+        if (top > 0f)
+            fails.Add("the plate at the mouth reaches over the middle of the view");
+
+        var hints = SpatialFeature.Settings.HeldHints;
+        // Before WithOn's own undo, which puts a setting it turned on back off.
+        bodyRestore = (() => hints.Value = true) + bodyRestore;
+        hints.Value = false;
+        // The hand is still at the mouth from the first bite, and food that arrives there is not eaten until the hand
+        // has moved (SelfUseDwell.Arrive).
+        yield return HoldNaturally(left);
+        yield return GiveAndHold(apple);
+        if (!stepOk)
+            yield break;
+        yield return WaitFor(() => !SpatialRuntime.HeldPlates && !HeldPlate(out _), 1f);
+        left = LocalHold.ItemInLeftHand;
+        var words = gui.itemPromptMain;
+        bool prompt =
+            words.isActiveAndEnabled && OnHud(gui, words.transform) && Alpha(words) > 0.5f;
+        low = 1f;
+        high = 0f;
+        frames = 0;
+        int offHud = 0,
+            plates = 0;
+        float offAt = 0f;
+        yield return EatWatched(
+            left,
+            _ =>
+            {
+                if (HeldPlate(out HintView _))
+                    plates++;
+                if (ring == null || !ring.fill.enabled)
+                    return;
+                frames++;
+                low = Mathf.Min(low, ring.fill.fillAmount);
+                high = Mathf.Max(high, ring.fill.fillAmount);
+                // Read between Update and LateUpdate: the game starts its ring in the one (UI_UseItemProgress.cs:15) and
+                // it is back on the HUD in the other of the same frame (HandWidgetsRuntime.PlaceRing), before it draws.
+                if (frames > 1 && (HandWidgetsRuntime.RingHand != 2 || !OnHud(gui, ring.transform)))
+                {
+                    offHud++;
+                    offAt = ring.fill.fillAmount;
+                }
+            },
+            "ui-02d-eat-hud"
+        );
+        hints.Value = true;
+        if (!stepOk)
+            yield break;
+        notes.Add(
+            F(
+                $"hints off: the game's ring filled {low:0.00} to {high:0.00} over {frames} frames, {offHud} of them off the HUD; '{words.text}' on the HUD {prompt}"
+            )
+        );
+        if (high - low < 0.3f)
+            fails.Add("hints off: the game's ring did not fill");
+        if (offHud > 0)
+            fails.Add(F($"hints off: the game's ring was not on the HUD, last at {offAt:0.00}"));
+        if (plates > 0)
+            fails.Add("hints off: a plate still draws over the Apple");
+        if (!prompt)
+            fails.Add("hints off: the game's item prompt is not on the HUD");
+        Conclude(fails, notes);
+    }
+
+    /// <summary>Brings the held food to the mouth and holds it there until it is bitten, with <paramref name="look"/> on
+    /// every frame of the cast, given how far it is, and one shot half way.</summary>
+    IEnumerator EatWatched(bool left, System.Action<float> look, string shot)
+    {
+        var c = Character.localCharacter;
+        var item = HeldItem();
+        yield return GripTo(left, 1f, 0.1f);
+        float consumedBefore = c.data.lastConsumedItem;
+        int usesBefore = UsesLeft(item);
+        var goal = MouthGesture
+            .MouthPoint(
+                VRInput.HeadPosition.N(),
+                VRInput.HeadRotation.N(),
+                MouthGesture.DefaultOffset
+            )
+            .U();
+        bool taken = false;
+        float best = 0f;
+        for (
+            float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item), 3f);
+            Now < end && !Bitten(c, item, consumedBefore, usesBefore) && HeldItem() == item;
+
+        )
+        {
+            SetHand(left, ApproachAt(left, goal, 1.5f));
+            yield return null;
+            float cast = item != null ? item.castProgress : 0f;
+            best = Mathf.Max(best, cast);
+            if (cast > 0f)
+                look(cast);
+            if (taken || cast < 0.5f)
+                continue;
+            taken = true;
+            yield return Shot(shot);
+        }
+        if (!Bitten(c, item, consumedBefore, usesBefore))
+            Fail(F($"the Apple was not eaten (cast up to {best:0.00})"));
+        yield return Wait(0.3f);
+    }
+
+    /// <summary>ui.02b's item: a plain trigger use, whose button the model used to light.</summary>
     const string PlainUseItem = "Lantern";
 
     /// <summary>
-    /// ui.02b: while the button labels show on the item hand, its controller's ghost model (ui.controllers) shows on
-    /// that hand. With an Apple (trigger routed to the mouth, #249) no trigger is lit; with a Lantern (a plain trigger
-    /// use) the model sits on the hand's layer with the trigger lit, the use label's leader ends on the model's own
-    /// trigger spot, not the Index table's, and the ghost fades once the labels go. Then both models play every shipped
-    /// controller and mirror its input (<see cref="LiveModel"/>, #466).
+    /// ui.02b: the see-through model of the controller (ui.controllers). A held Lantern's hint shows none. With the trigger
+    /// hinted (<see cref="ControllerHints"/>, as the spectate arrows and the guide mark it) it stands on the hand, on the
+    /// hand's layer, with the trigger lit where its own model has it, and it fades once the hint goes. Then both models play
+    /// every shipped controller and mirror its input (<see cref="LiveModel"/>, #466).
     /// </summary>
     IEnumerator ControllerModelStep()
     {
@@ -999,9 +1250,8 @@ internal sealed partial class SelfTestRunner
             stepSkip = "ui.controllers not active";
             yield break;
         }
-        // A fresh draw restarts the label reveal.
         yield return DropHeld();
-        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+        yield return GiveAndHold(FindItem(SandboxActions.Items, PlainUseItem));
         if (!stepOk)
             yield break;
         bool left = LocalHold.ItemInLeftHand;
@@ -1011,65 +1261,25 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no controller device on the item hand";
             yield break;
         }
-        // The Apple's trigger routes to the mouth: its label reads TO MOUTH and lights no button
-        // (ButtonLabels.Update shows the model with ControllerHints.Show instead of Mark, #249). Read once the label
-        // names the route and the model is up, so an unlit trigger means the route, not a hidden ghost.
-        string mouth = ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth);
-        string appleGlyph = null;
-        float appleAlpha = 0f;
-        yield return WaitFor(
-            () =>
-                ButtonLabels.TryShown(ItemPrompt.Main, out appleGlyph, out _, out _, out _)
-                && appleGlyph == mouth
-                && ControllerGhosts.TryState(left, out _, out appleAlpha, out _)
-                && appleAlpha >= 0.9f,
-            3f
-        );
-        if (appleGlyph != mouth || appleAlpha < 0.9f)
-        {
-            Fail(
-                F(
-                    $"the Apple's use label reads '{appleGlyph ?? "none"}' (want '{mouth}') with the model at alpha {appleAlpha:0.00}"
-                )
-            );
-            yield break;
-        }
-        // The model takes a mark a frame late (ControllerGhosts' LateUpdate runs before SpatialRuntime's, order 31200,
-        // which marks): give a wrongly lit trigger a moment to show before reading it.
-        yield return WaitFor(() => ControllerGhosts.Lit(left, VRControl.Trigger), 0.3f);
-        bool appleLit = ControllerGhosts.Lit(left, VRControl.Trigger);
-        // The Lantern's use (light it) is a plain trigger: ItemUse.Classify gives Light, which ItemUse.Trigger keeps
-        // on the trigger, so ItemGestures.TriggerRefused is false. Lantern.cs:150-152 sets its prompt and keeps it
-        // usable while it has fuel (Item.CanUsePrimary, Item.cs:797-817; GUIManager.cs:1205 shows the prompt).
-        yield return DropHeld();
-        // Let the Apple's model hide first: the Lantern's lit trigger is then read on a fresh fade-in, never on the
-        // frame its label appears, which the model has not lit yet (it takes marks a frame late, see above).
-        yield return WaitFor(
-            () =>
-                ControllerGhosts.TryState(left, out _, out appleAlpha, out _)
-                && appleAlpha <= 0.01f,
-            2f
-        );
-        yield return GiveAndHold(FindItem(SandboxActions.Items, PlainUseItem));
-        if (!stepOk)
-            yield break;
-        left = LocalHold.ItemInLeftHand;
-        if (XRInputSampler.ControllerName(left) == null)
-        {
-            stepSkip = "no controller device on the item hand";
-            yield break;
-        }
+        var fails = new List<string>();
+        yield return WaitFor(() => HeldPlate(out _), 1f);
+        // The model takes a mark a frame late and fades in: a moment for a wrong one to show.
+        yield return Wait(0.3f);
+        ControllerGhosts.TryState(left, out _, out float inPlay, out _);
+        if (inPlay > 0.01f)
+            fails.Add(F($"the held item's hint shows the controller model (alpha {inPlay:0.00})"));
+
         var hand = VRRig.Instance.Hand(left);
-        yield return Until(
-            () => ButtonLabels.TryShown(ItemPrompt.Main, out _, out _, out _, out _),
-            3f,
-            "no use label shown"
-        );
-        if (!stepOk)
-            yield break;
         string profile = null;
         float alpha = 0f;
         Transform root = null;
+        OnRestore(() =>
+        {
+            XRInputSampler.AfterSample -= MarkLiveHint;
+            liveHint = null;
+        });
+        liveHint = VRControl.Trigger;
+        XRInputSampler.AfterSample += MarkLiveHint;
         yield return WaitFor(
             () =>
                 ControllerGhosts.TryState(left, out profile, out alpha, out root) && alpha >= 0.9f,
@@ -1079,14 +1289,11 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"no controller model shown on the item hand (loaded {profile ?? "none"}, alpha {alpha:0.00})"
+                    $"no controller model shown for a hinted trigger (loaded {profile ?? "none"}, alpha {alpha:0.00})"
                 )
             );
             yield break;
         }
-        var fails = new List<string>();
-        if (appleLit)
-            fails.Add("the trigger is lit while the Apple's label reads " + mouth);
         if (root == null || root.parent != hand)
             fails.Add(
                 $"the model is under '{Name(root != null ? root.parent : null)}', not the item hand"
@@ -1103,42 +1310,26 @@ internal sealed partial class SelfTestRunner
             );
         bool lit = ControllerGhosts.Lit(left, VRControl.Trigger);
         if (!lit)
-            fails.Add("the trigger is not lit while the Lantern's use label shows");
-        bool hasSpot = ControllerGhosts.TryModelSpot(left, VRControl.Trigger, out var spot);
+            fails.Add("the hinted trigger is not lit");
         float gap = -1f;
-        if (!hasSpot)
+        if (!ControllerGhosts.TryModelSpot(left, VRControl.Trigger, out var spot))
             fails.Add($"the loaded model {profile} has no trigger spot");
         else
         {
-            var local = XRInputSampler.ControllerInHand(left) * spot.ToUnity();
-            // The leader moves in ButtonLabels' LateUpdate: retry a moment for it to settle on this hand.
-            yield return WaitFor(
-                () =>
-                {
-                    gap = ButtonLabels.TryShown(ItemPrompt.Main, out _, out _, out _, out var to)
-                        ? Vector3.Distance(hand.InverseTransformPoint(to), local)
-                        : -1f;
-                    return gap >= 0f && gap <= 0.002f;
-                },
-                0.5f
+            gap = Vector3.Distance(
+                ControllerGhosts.Spot(VRControl.Trigger, left).ToUnity(),
+                XRInputSampler.ControllerInHand(left) * spot.ToUnity()
             );
-            if (gap < 0f || gap > 0.002f)
+            if (gap > 0.002f)
                 fails.Add(
-                    F(
-                        $"the label leader does not end on the model's trigger ({gap * 1000f:0.0} mm off)"
-                    )
+                    F($"the trigger's spot is {gap * 1000f:0.0} mm off the model's own trigger")
                 );
         }
-        // Model and table can agree by chance; then this run cannot tell which one the leader read.
-        float fromTable = hasSpot
-            ? System.Numerics.Vector3.Distance(spot, ControllerLabels.Spot(VRControl.Trigger, left))
-            : -1f;
-        string tableNote =
-            hasSpot && fromTable < 0.002f ? " (cannot tell model from table here)" : "";
         yield return ShotAt("ui-02b-controller-model-eye", hand.position, 0.35f);
         yield return Witness("ui-02b-controller-model");
-        float dropped = Now;
-        yield return DropHeld();
+        liveHint = null;
+        XRInputSampler.AfterSample -= MarkLiveHint;
+        float ended = Now;
         yield return WaitFor(
             () =>
                 ControllerGhosts.TryState(left, out _, out alpha, out root)
@@ -1146,10 +1337,10 @@ internal sealed partial class SelfTestRunner
                 && (root == null || !root.gameObject.activeSelf),
             2f
         );
-        float hidTook = Now - dropped;
+        float hidTook = Now - ended;
         if (alpha > 0.01f || (root != null && root.gameObject.activeSelf))
-            fails.Add(F($"the model stays after the labels hid (alpha {alpha:0.00})"));
-        float faded = alpha;
+            fails.Add(F($"the model stays after its hint went (alpha {alpha:0.00})"));
+        yield return DropHeld();
         var live = new List<string>();
         yield return LiveModel(left, fails, live);
         Conclude(
@@ -1157,7 +1348,7 @@ internal sealed partial class SelfTestRunner
             new List<string>
             {
                 F(
-                    $"Apple trigger lit {appleLit}, model {profile}, alpha {faded:0.00} after hiding, Lantern trigger lit {lit}, leader {gap * 1000f:0.0} mm from the model's trigger, model trigger {fromTable * 1000f:0.0} mm from the table's{tableNote}, hidden {hidTook:0.00} s after the drop"
+                    $"in play alpha {inPlay:0.00}; hinted: model {profile}, trigger lit {lit}, its spot {gap * 1000f:0.0} mm from the model's, hidden {hidTook:0.00} s after"
                 ),
                 string.Join(", ", live),
             }
@@ -2528,105 +2719,45 @@ internal sealed partial class SelfTestRunner
         found(world);
     }
 
-    /// <summary>The game's prompt text as the player sees it in VR: its em, cap and x heights in degrees from the eye,
-    /// for the note, and a fail when the em is under 1.9 degrees (<see cref="ReadableText.PromptDegrees"/>, the target
-    /// name's size, less 0.1 for the eye moving between the pose and the read).</summary>
-    static string PromptTextSize(TMP_Text t, string what, List<string> fails)
-    {
-        if (t == null || !t.gameObject.activeInHierarchy)
-        {
-            fails.Add(what + " not shown");
-            return what + " not shown";
-        }
-        float em = EmDegrees(t);
-        var face = t.font != null ? t.font.faceInfo : default;
-        float cap = face.pointSize > 0f ? em * face.capLine / face.pointSize : 0f;
-        float x = face.pointSize > 0f ? em * face.meanLine / face.pointSize : 0f;
-        if (em < ReadableText.PromptDegrees - 0.1f)
-            fails.Add(
-                F($"{what} {em:0.00} deg em, under {ReadableText.PromptDegrees - 0.1f:0.0} deg")
-            );
-        return F($"{what} em {em:0.00} deg, cap {cap:0.00}, x {x:0.00}");
-    }
-
-    /// <summary>Every prompt part the game shows now (name, primary, secondary, hold, lunge, struggle), each through
-    /// <see cref="PromptTextSize"/> on its largest enabled text, the one <c>SpatialBox.Enlarge</c> sizes the part by.
-    /// Smaller texts in the same part (a key label) grow with it but are not held to the floor. Fails when no part
-    /// shows.</summary>
+    /// <summary>What the plate at the target reads and the angular size of its letters, for the note; a fail when there is
+    /// none, or when its title is under 1.9 degrees (<see cref="ReadableText.PromptDegrees"/>) or its rows under 1.2, each
+    /// 0.1 less for the eye moving between the pose and the read.</summary>
     static string PromptPartsSize(List<string> fails)
     {
-        var gui = GUIManager.instance;
-        if (gui == null)
+        if (!TargetPlate(out var view))
         {
-            fails.Add("no game HUD");
-            return "no game HUD";
+            fails.Add("no plate at the target");
+            return "no plate at the target";
         }
-        var parts = new (GameObject Part, string Name)[]
-        {
-            (gui.interactName, "name"),
-            (gui.interactPromptPrimary, "primary"),
-            (gui.interactPromptSecondary, "secondary"),
-            (gui.interactPromptHold, "hold"),
-            (gui.interactPromptLunge, "lunge"),
-            (gui.strugglePrompt != null ? gui.strugglePrompt.gameObject : null, "struggle"),
-        };
-        var sizes = new List<string>();
-        foreach (var (part, name) in parts)
-        {
-            if (part == null || !part.activeInHierarchy)
-                continue;
-            TMP_Text largest = null;
-            foreach (var t in part.GetComponentsInChildren<TMP_Text>(false))
-            {
-                if (t.enabled && (largest == null || t.fontSize > largest.fontSize))
-                    largest = t;
-            }
-            if (largest != null)
-                sizes.Add(PromptTextSize(largest, name, fails));
-        }
-        if (sizes.Count == 0)
-        {
-            fails.Add("no prompt part shown");
-            return "no prompt part shown";
-        }
-        return string.Join(", ", sizes);
+        string read = F(
+            $"plate '{view.Text.Replace('\n', '/')}' title em {view.TitleDegrees:0.00} deg, rows {view.HowDegrees:0.00} deg"
+        );
+        if (view.TitleDegrees < ReadableText.PromptDegrees - 0.1f)
+            fails.Add(read + F($": title under {ReadableText.PromptDegrees - 0.1f:0.0} deg"));
+        if (view.HowDegrees > 0f && view.HowDegrees < ReadableText.MinDegrees - 0.1f)
+            fails.Add(read + F($": rows under {ReadableText.MinDegrees - 0.1f:0.0} deg"));
+        return read;
     }
 
-    /// <summary>Em height of <paramref name="t"/> in degrees from the eye: its font size through its world scale.</summary>
-    static float EmDegrees(TMP_Text t) =>
-        ReadableText.Degrees(
-            t.fontSize * Mathf.Abs(t.transform.lossyScale.y),
-            Vector3.Distance(VRRig.Instance.Head.position, t.transform.position)
-        );
-
-    /// <summary>vr.240: <c>UI.TextScale</c> 1.5 draws the target prompt's name (an Apple on the head's ray, with
-    /// <c>UI.TargetNames</c> on) and a refusal's reason label (Locked at the right hand, with <c>UI.ActionHintText</c>
-    /// on so it shows every time) 1.5 times the angular size they have at 1, both at or above
+    /// <summary>vr.240: <c>UI.TextScale</c> 1.5 draws the title of the plate at a target (an Apple on the head's ray, with
+    /// <c>UI.TargetNames</c> on) and a refusal plate's title (Locked at the right hand) 1.5 times the angular size they have at 1, both at or above
     /// <see cref="ReadableText.MinDegrees"/>. The settings go back.</summary>
     IEnumerator TextScaleStep()
     {
         var entry = UI.World.UIWorldFeature.Settings?.TextScale;
-        var hintText = AffordanceFeature.ActionHintText;
-        if (entry == null || !Affordance.Enabled || hintText == null)
+        if (entry == null || !Affordance.Enabled)
         {
             stepSkip = "ui.world or ui.affordance not installed";
             yield break;
         }
         float saved = entry.Value;
-        bool hintWas = hintText.Value;
-        bodyRestore += () =>
-        {
-            entry.Value = saved;
-            hintText.Value = hintWas;
-        };
-        hintText.Value = true;
+        bodyRestore += () => entry.Value = saved;
         entry.Value = 1f;
         Item world = null;
         yield return HoveredApple(w => world = w);
         if (world == null)
             yield break;
         var head = VRRig.Instance.Head;
-        var nameText = GUIManager.instance.interactNameText;
         var size = new float[4];
         for (int pass = 0; pass < 2 && stepOk; pass++)
         {
@@ -2636,23 +2767,28 @@ internal sealed partial class SelfTestRunner
                 HoldOnHeadRay(world, head);
                 yield return null;
             }
-            size[pass * 2] = EmDegrees(nameText);
+            size[pass * 2] = TargetPlate(out var plate) ? plate.TitleDegrees : 0f;
             Affordance.ResetGate();
             if (!Affordance.DenyKeptAtHand(false, DenyReason.Locked))
             {
                 Fail("Locked refusal not accepted");
                 yield break;
             }
-            yield return Until(() => AffordanceRuntime.LabelShown, 1f, "no reason label");
+            yield return Until(
+                () => HintPlates.TryView(HintSlot.RefusalRight, out _),
+                1f,
+                "no refusal plate"
+            );
             if (!stepOk)
                 yield break;
             yield return null;
-            size[pass * 2 + 1] = EmDegrees(AffordanceRuntime.Label);
+            HintPlates.TryView(HintSlot.RefusalRight, out var refusal);
+            size[pass * 2 + 1] = refusal.TitleDegrees;
         }
         var fails = new List<string>();
         for (int i = 0; i < 2; i++)
         {
-            string what = i == 0 ? "prompt name" : "reason label";
+            string what = i == 0 ? "prompt name" : "refusal title";
             float at1 = size[i],
                 at15 = size[i + 2];
             if (at1 < ReadableText.MinDegrees - 0.05f)
@@ -2663,26 +2799,27 @@ internal sealed partial class SelfTestRunner
                 fails.Add(F($"{what} {at1:0.00} deg at 1 but {at15:0.00} deg at 1.5"));
         }
         yield return ShotAt("vr-240-text-scale", world.Center());
-        // The Apple fell while the refusal's label came up: back on the ray, so the prompt stays for the proof.
+        // The larger refusal may cover the Apple's plate: proved once that is gone, the Apple still on the ray.
+        yield return WaitFor(() => !RefusalUp(), 3f);
         yield return HoverOnHeadRay(world, head);
-        yield return DrawnOrRecordOnly(nameText.rectTransform, "vr-240-text-scale-eye");
+        yield return TargetPlateDrawn("vr-240-text-scale-eye");
         Conclude(
             fails,
             new List<string>
             {
                 F(
-                    $"name {size[0]:0.00} -> {size[2]:0.00} deg, reason label {size[1]:0.00} -> {size[3]:0.00} deg"
+                    $"name {size[0]:0.00} -> {size[2]:0.00} deg, refusal title {size[1]:0.00} -> {size[3]:0.00} deg"
                 ),
             }
         );
     }
 
     /// <summary>vr.242 (P2-6): a slab on the game's Map layer (in <c>HelperFunctions.terrainMapMask</c>,
-    /// HelperFunctions.cs:27) across the line from the eye to the target prompt of an Apple on the head's ray, but
-    /// clear of the ray to the Apple so it stays hovered, dims the prompt to <see cref="PromptOcclusion.DimAlpha"/>
-    /// within 0.8 s; with the slab gone it comes back to full. The Apple is held 1.3 m out (the game's interact reach
-    /// is 2 m, Interaction.cs:7): at 0.8 m the prompt sits at the fruit's front, about 0.65 m away, and a slab 0.3 m
-    /// out falls inside the margin <see cref="PromptOcclusion.Blocked"/> leaves for the target's own surface.</summary>
+    /// HelperFunctions.cs:27) across the line from the eye to an Apple's middle, which its plate is about, but clear of the
+    /// head's ray, which meets the Apple above its middle so it stays hovered, dims the plate to
+    /// <see cref="PromptOcclusion.DimAlpha"/> within 0.8 s; with the slab gone it comes back to full. The Apple is held
+    /// 1.3 m out (the game's interact reach is 2 m, Interaction.cs:7) and the slab stands at 0.8 m, outside the margin
+    /// <see cref="PromptOcclusion.Blocked"/> leaves for the target's own surface.</summary>
     IEnumerator PromptOcclusionStep()
     {
         Item world = null;
@@ -2690,88 +2827,91 @@ internal sealed partial class SelfTestRunner
         if (world == null)
             yield break;
         var head = VRRig.Instance.Head;
-        for (float t = Now + 0.4f; Now < t; )
+        float radius = HintPlates.Radius(world);
+        float drop = radius * 0.4f;
+        for (float t = Now + 0.8f; Now < t; )
         {
-            HoldFar(world, head);
+            HoldFar(world, head, drop);
             yield return null;
         }
-        var label = GUIManager.instance.interactName.transform.parent;
-        if (label == null || label.name != "PeakXR_TargetPrompt")
+        if (!TargetPlate(out _))
         {
-            Fail("the Apple's name is not on the target prompt");
+            Fail($"no plate at the Apple (hovered {Label(Interaction.instance.currentHovered)})");
             yield break;
         }
         int map = LayerMask.NameToLayer("Map");
         var eye = head.position;
-        var toLabel = (label.position - eye).normalized;
         var toApple = (world.Center() - eye).normalized;
-        // 0.3 m out on the label's line; the gap to the Apple's line there decides how low the slab may reach.
-        var p = eye + toLabel * 0.3f;
-        var q = eye + toApple * Vector3.Dot(p - eye, toApple);
+        // 0.8 m out on the Apple's line; the gap to the head's ray there decides how high the slab may reach.
+        var p = eye + toApple * 0.8f;
+        var q = eye + head.forward * Vector3.Dot(p - eye, head.forward);
         float gap = Vector3.Distance(p, q);
         if (map < 0 || gap < 0.008f)
         {
-            Fail(F($"no Map layer ({map}) or the label sits on the Apple's line ({gap:0.000} m)"));
+            Fail(
+                F(
+                    $"no Map layer ({map}) or the Apple's middle sits on the head's ray ({gap:0.000} m)"
+                )
+            );
             yield break;
         }
-        var up = (p - q) / gap;
-        var bottom = q + up * (gap * 0.4f);
-        var top = p + up * 0.2f;
+        var away = (p - q) / gap;
+        var near = q + away * (gap * 0.4f);
+        var far = p + away * 0.2f;
         var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
         slab.name = "PeakXR_TestOccluder";
         slab.layer = map;
         spawned.Add(slab);
         slab.transform.SetPositionAndRotation(
-            (bottom + top) * 0.5f,
-            Quaternion.LookRotation(toLabel, up)
+            (near + far) * 0.5f,
+            Quaternion.LookRotation(head.forward, away)
         );
-        slab.transform.localScale = new Vector3(0.2f, Vector3.Distance(bottom, top), 0.02f);
+        slab.transform.localScale = new Vector3(0.2f, Vector3.Distance(near, far), 0.02f);
         Physics.SyncTransforms();
         var fails = new List<string>();
         var notes = new List<string>();
         for (float t = Now + 0.8f; Now < t; )
         {
-            HoldFar(world, head);
+            HoldFar(world, head, drop);
             yield return null;
         }
         bool hovered = ReferenceEquals(Interaction.instance.currentHovered, world);
-        float dimmed = TargetPrompt.Dim;
-        float drawn = Alpha(GUIManager.instance.interactNameText);
+        float dimmed = TargetPlate(out var behind) ? behind.Alpha : 0f;
         notes.Add(
             F(
-                $"behind the slab: prompt alpha {dimmed:0.00}, name drawn at {drawn:0.00}, hovered {hovered}, terrain hit {TargetPrompt.LastHit:0.00} m of {TargetPrompt.LastDistance:0.00} m to the prompt, target radius {TargetPrompt.LastRadius:0.00} m"
+                $"behind the slab: plate alpha {dimmed:0.00}, hovered {hovered}, target radius {radius:0.00} m"
             )
         );
         if (!hovered)
-            fails.Add("the slab took the Apple's hover: the test cannot see the prompt");
-        else if (
-            dimmed > PromptOcclusion.DimAlpha + 0.05f
-            || drawn > PromptOcclusion.DimAlpha + 0.05f
-        )
-            fails.Add(F($"prompt behind terrain still at {dimmed:0.00} (name {drawn:0.00})"));
+            fails.Add("the slab took the Apple's hover: the test cannot see the plate");
+        else if (Mathf.Abs(dimmed - PromptOcclusion.DimAlpha) > 0.05f)
+            fails.Add(
+                F($"plate behind terrain at {dimmed:0.00}, not {PromptOcclusion.DimAlpha:0.00}")
+            );
         yield return ShotAt("vr-242-prompt-occlusion", world.Center());
         Object.Destroy(slab);
         yield return null;
         Physics.SyncTransforms();
         for (float t = Now + 0.8f; Now < t; )
         {
-            HoldFar(world, head);
+            HoldFar(world, head, drop);
             yield return null;
         }
-        float open = TargetPrompt.Dim;
+        float open = TargetPlate(out var clear) ? clear.Alpha : 0f;
         notes.Add(F($"in the open: {open:0.00}"));
         if (open < 0.95f)
-            fails.Add(F($"prompt stayed at {open:0.00} with nothing in the way"));
+            fails.Add(F($"plate stayed at {open:0.00} with nothing in the way"));
         // Dimmed to 30 % it can move no pixel far enough to tell, so its pixels are read here, in the open.
-        yield return DrawnOrRecordOnly(label as RectTransform, "vr-242-prompt-occlusion-eye");
+        yield return TargetPlateDrawn("vr-242-prompt-occlusion-eye");
         Conclude(fails, notes);
     }
 
-    /// <summary>vr.242's hold: the Apple on the head's ray 1.3 m out, far enough that the prompt clears its margin.</summary>
-    static void HoldFar(Item item, Transform head)
+    /// <summary>vr.242's hold: the Apple 1.3 m out, its middle <paramref name="drop"/> metres under the head's ray.</summary>
+    static void HoldFar(Item item, Transform head, float drop)
     {
         if (item != null)
-            item.transform.position += head.position + head.forward * 1.3f - item.Center();
+            item.transform.position +=
+                head.position + head.forward * 1.3f - head.up * drop - item.Center();
     }
 
     /// <summary>

@@ -85,6 +85,13 @@ public class DrawOrderTests
     }
 
     [Fact]
+    public void Hint_SortsOverTheBeltSlotsAndUnderAnOpenWheel()
+    {
+        Assert.True(DrawOrder.Hint > DrawOrder.HandUi);
+        Assert.True(DrawOrder.Hint < DrawOrder.Wheel);
+    }
+
+    [Fact]
     public void LoadingRoom_SortsBehindEverythingOnIt()
     {
         Assert.True(DrawOrder.LoadingRoom < 0);
@@ -212,21 +219,6 @@ public class ButtonSpotTests
         );
     }
 
-    [Fact]
-    public void MainGlyph_NamesTheMouthOrFaceRouteOfARefusedTrigger()
-    {
-        Assert.Equal("TO MOUTH", ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth));
-        Assert.Equal("TO FACE", ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Gesture));
-        Assert.Equal("TRIGGER", ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Use));
-        Assert.Equal("GRIP", ControllerLabels.MainGlyph(VRControl.Grip, TriggerUse.Mouth));
-        foreach (var c in Enum.GetValues<VRControl>())
-        foreach (var r in Enum.GetValues<TriggerUse>())
-        {
-            var g = ControllerLabels.MainGlyph(c, r);
-            Assert.True(g.Length <= 8, g);
-        }
-    }
-
     /// <summary>Device names the face-button names are checked over (#448), null for no device yet.</summary>
     internal static readonly string[] Devices =
     [
@@ -342,74 +334,5 @@ public class ButtonSpotTests
             "D-PAD UP",
             ControllerLabels.PrintedGlyph(VRControl.Secondary, true, frame, Array.Empty<string>())
         );
-    }
-
-    [Fact]
-    public void MainGlyph_PassesTheDeviceToFaceButtons_AndKeepsTheTriggerRoutes()
-    {
-        const string frame = "Steam Frame Controller OpenXR";
-        Assert.Equal(
-            "D-PAD UP",
-            ControllerLabels.MainGlyph(VRControl.Secondary, TriggerUse.Use, true, frame)
-        );
-        Assert.Equal(
-            "TO MOUTH",
-            ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth, true, frame)
-        );
-    }
-
-    [Fact]
-    public void Touch_MapsCapacitiveSensorsToControls()
-    {
-        var t = new ControlTouch { Trigger = true };
-        Assert.True(ControllerLabels.Touched(VRControl.Trigger, t));
-        Assert.False(ControllerLabels.Touched(VRControl.Primary, t));
-        t = new ControlTouch { Stick = true };
-        Assert.True(ControllerLabels.Touched(VRControl.StickUp, t));
-        Assert.True(ControllerLabels.Touched(VRControl.StickDown, t));
-        Assert.True(ControllerLabels.Touched(VRControl.StickClick, t));
-        t = new ControlTouch { Primary = true, Secondary = true };
-        Assert.True(ControllerLabels.Touched(VRControl.Primary, t));
-        Assert.True(ControllerLabels.Touched(VRControl.Secondary, t));
-        // The grip is wrapped by the fingers whenever an item is held: it never counts as a touch.
-        t = new ControlTouch
-        {
-            Trigger = true,
-            Primary = true,
-            Secondary = true,
-            Stick = true,
-        };
-        Assert.False(ControllerLabels.Touched(VRControl.Grip, t));
-        Assert.False(ControllerLabels.Touched(VRControl.Menu, t));
-    }
-
-    [Fact]
-    public void Emphasis_LightsTheTouchedLabelAndDimsTheRestOnThatHand()
-    {
-        float lit = ControllerLabels.Emphasis(touched: true, anyOnHand: true);
-        float dim = ControllerLabels.Emphasis(touched: false, anyOnHand: true);
-        float rest = ControllerLabels.Emphasis(touched: false, anyOnHand: false);
-        Assert.Equal(1f, lit);
-        Assert.True(dim < rest && rest < lit);
-        // Dimmed, never gone: the others still read.
-        Assert.True(dim >= 0.3f);
-    }
-
-    [Fact]
-    public void Prompts_UseTheirBindingRows()
-    {
-        // Left-handed, item in the right hand: use on the right trigger, secondary use on the left one.
-        Assert.True(
-            ControllerLabels.ForPrompt(ItemPrompt.Main, false, true, "None", out var l, out var c)
-        );
-        Assert.False(l);
-        Assert.Equal(VRControl.Trigger, c);
-        ControllerLabels.ForPrompt(ItemPrompt.Secondary, false, true, "None", out l, out c);
-        Assert.True(l);
-        Assert.Equal(VRControl.Trigger, c);
-        // Drop on the dominant secondary button: the left B for a left-handed player.
-        ControllerLabels.ForPrompt(ItemPrompt.Drop, false, true, "DominantSecondary", out l, out c);
-        Assert.True(l);
-        Assert.Equal(VRControl.Secondary, c);
     }
 }

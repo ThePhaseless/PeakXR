@@ -22,7 +22,7 @@ namespace PeakXR.UI.Controllers;
 /// and changes colour with its control (<see cref="GhostLooks"/>), a dot stands for a control the model has no mesh
 /// of, and a small finger dot lies where a finger rests. The ghost draws on top of everything (the game's hand mesh
 /// around the grip would hide it), under the labels. A model loads when the controller's profile changes, not per
-/// frame, and stays loaded with the ghost off: label leaders read its button spots.
+/// frame, and stays loaded with the ghost off, so a hint shows it at once.
 /// Where a menu takes the laser and no scout hand stands at the controllers (<see cref="StandsIn"/>), the models show
 /// without a hint and solid: there is no hand to see through them, and the faint ghost is lost on bright water (#338).
 /// Solid models are lit by the scene, cast and take its shadows. They are opaque, so they draw before the menus, and one
@@ -54,8 +54,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
             : rightHand;
     }
 
-    /// <summary>The hand ghost's model for <paramref name="left"/>'s controller, or null; never the runtime's, so label
-    /// leaders keep their spots at every menu.</summary>
+    /// <summary>The hand ghost's model for <paramref name="left"/>'s controller, or null; never the runtime's.</summary>
     internal ControllerGhostModel Model(bool left) => (left ? leftHand : rightHand).Model;
 
     /// <summary>Where <paramref name="c"/> is on the hand's controller, in the hand's space: the loaded model's
@@ -170,7 +169,7 @@ internal sealed class ControllerGhosts : MonoBehaviour
 
     private void LateUpdate()
     {
-        // Whatever HandFor says: label leaders need the models' spots with the ghosts off too.
+        // Whatever HandFor says: a hint finds its model loaded.
         leftHand.Follow();
         rightHand.Follow();
         bool standsIn = StandsIn;

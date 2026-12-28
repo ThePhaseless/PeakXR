@@ -848,9 +848,9 @@ internal sealed partial class SelfTestRunner
                 yield break;
             notes.Add(cueNote);
             var label = UI.Affordances.AffordanceRuntime.LabelText;
-            if (label == null || !label.Contains("Keyboard or gamepad"))
+            if (label != "Keyboard or gamepad only\nMenu button cancels")
             {
-                Fail($"the refusal does not say why: '{label}'");
+                Fail($"the refusal does not say why and what to do: '{label}'");
                 yield break;
             }
             // Past the sound's 0.12 s cooldown: sooner, the first hand's note stands for both.

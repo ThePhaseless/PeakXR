@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using Photon.Pun;
 using TMPro;
@@ -652,9 +653,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.105b (issue #80): fists already closed when the body passes out are not a choice. The held chord is refused
-    /// with "Open your hands first" (a NotNow cue on both hands, SocialHands.GuardGiveUp's DenyKept block) and never
+    /// with "Not yet / Open your hands first" (a NotNow plate at both hands, SocialHands.GuardGiveUp's DenyKept block) and never
     /// arms, however long it is held. Opening all four and closing them again is a fresh chord, which arms and gives up
-    /// as in vr.105. The label text is not checked: CueCapture records no text.
+    /// as in vr.105.
     /// </summary>
     IEnumerator GiveUpClosedFistsStep()
     {
@@ -699,6 +700,10 @@ internal sealed partial class SelfTestRunner
         string refusedNote = cueNote;
         if (stepOk)
             yield return ExpectCue(false, DenyReason.NotNow, since, 0.5f, seen: false);
+        if (stepOk)
+            yield return PlateReads(HintSlot.RefusalLeft, HintText.GiveUpFistsClosed);
+        if (stepOk)
+            yield return PlateReads(HintSlot.RefusalRight, HintText.GiveUpFistsClosed);
         if (!stepOk)
             yield break;
         // Held 2 s, past the 1 s arming second: a chord that armed anyway holds interact within it.
@@ -773,7 +778,7 @@ internal sealed partial class SelfTestRunner
     /// vr.105c (issue #437): passed out, the game's give-up prompt names the VR chord where its keyboard key was
     /// (InputGlyphPatch shows <see cref="GiveUpHold.Prompt"/> on the dying bar's InputIcon) and overlaps no text beside
     /// it. Both grips closed without the triggers get no cue for 0.25 s (no NeedsTwoHands buzz on a two-grip close,
-    /// nothing before the dwell), then "Pull both triggers" (a Coach cue) on both hands within 1 s; interact stays up
+    /// nothing before the dwell), then "Pull both triggers" (a Coach cue) at the hands within 1 s, one plate when both would stand in one place; interact stays up
     /// and the death timer stays under half the give-up rate. Three shots: the passed-out view (the reported grey
     /// screen), the prompt and the hint.
     /// </summary>
@@ -821,9 +826,20 @@ internal sealed partial class SelfTestRunner
         // Out of view in the spectate camera depending on the head; the hint shot carries the visual.
         yield return ExpectCue(true, DenyReason.Coach, mark, 1f, seen: false);
         string leftNote = cueNote;
-        if (stepOk)
-            yield return ExpectCue(false, DenyReason.Coach, mark, 1f, seen: false);
-        string rightNote = cueNote;
+        if (!stepOk)
+            yield break;
+        // Hands side by side: the left plate stands where both would, and the right hand's own steps aside.
+        bool same =
+            HintPlates.TryView(HintSlot.CoachLeft, out var told)
+            && told.Text == GiveUpHold.TriggersHint;
+        string rightNote = "told by the left hand's plate";
+        if (!CueLog.Capture.Fired(false, DenyReason.Coach, mark, out string why))
+        {
+            if (!same || CueLog.Capture.Hand(false).PulseAt < mark)
+                Fail($"Coach cue on the right hand: {why}, and the left hand's does not say it");
+        }
+        else
+            rightNote = why;
         if (!stepOk)
             yield break;
         var rig = VRRig.Instance;

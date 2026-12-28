@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PeakXR.Core.Tests;
 
 /// <summary>The cue vocabulary every refusal shares: reasons, glyphs and their shapes, sounds, haptic feels.</summary>
@@ -110,7 +112,7 @@ public class AffordanceVocabularyTests
     public void WouldPetrify_SaysItPetrifies()
     {
         Assert.Equal("Would petrify you", DenyText.Label(DenyReason.WouldPetrify));
-        Assert.Equal("", DenyText.Hint(DenyReason.WouldPetrify));
+        Assert.Equal("Let a friend use it", DenyText.Hint(DenyReason.WouldPetrify));
     }
 
     [Fact]
@@ -167,17 +169,39 @@ public class AffordanceVocabularyTests
         Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.TooHeavy));
     }
 
+    /// <summary>Haptic-only reasons a call site still shows (the pack wheel, the keyboard, a bug report): their plate
+    /// needs a next step too.</summary>
+    static readonly DenyReason[] Kept =
+    {
+        DenyReason.PackFull,
+        DenyReason.PocketsFull,
+        DenyReason.TooSoon,
+        DenyReason.NotNow,
+        DenyReason.CantSwitch,
+        DenyReason.NotWhileClimbing,
+        DenyReason.Occupied,
+        DenyReason.NoPath,
+        DenyReason.Locked,
+    };
+
+    [Fact]
+    public void EveryShownReason_NamesANextStep()
+    {
+        var bare = new List<DenyReason>();
+        for (var r = DenyReason.None + 1; r < DenyReason.Count; r++)
+        {
+            bool shown = !CueBudget.HapticOnly(r) || Kept.Contains(r);
+            if (shown && !DenyText.NoNextStep(r) && DenyText.Hint(r).Length == 0)
+                bare.Add(r);
+        }
+        Assert.Empty(bare);
+    }
+
     [Theory]
-    // D7: only kept refusals name a next step; these say no more than their label.
-    [InlineData(DenyReason.CantHolster)]
-    [InlineData(DenyReason.Locked)]
-    [InlineData(DenyReason.NotNow)]
-    [InlineData(DenyReason.PackFull)]
+    // Shown by no site, or only with the site's own words.
     [InlineData(DenyReason.KeepHolding)]
     [InlineData(DenyReason.NeedsTwoHands)]
-    [InlineData(DenyReason.CantSwitch)]
     [InlineData(DenyReason.NoStamina)]
-    [InlineData(DenyReason.PocketsFull)]
     public void TrimmedReasons_HaveNoHint(DenyReason reason) =>
         Assert.Equal("", DenyText.Hint(reason));
 
@@ -199,19 +223,16 @@ public class AffordanceVocabularyTests
     public void NothingHeld_NamesThePingButtonAndItsSide()
     {
         Assert.Equal(
-            "Nothing to drop\n<size=72%><color=#d8f4ee>Ping: left D-PAD UP</color></size>",
+            "Nothing to drop\n[Left D-pad up] ping",
             DenyText.NothingHeld(true, "D-PAD UP")
         );
-        Assert.Contains(
-            "Ping: right B/X/Y",
-            DenyText.NothingHeld(false, "B/X/Y"),
-            StringComparison.Ordinal
-        );
+        Assert.Equal("Nothing to drop\n[Right B/X/Y] ping", DenyText.NothingHeld(false, "B/X/Y"));
         foreach (string device in ButtonSpotTests.Devices)
         foreach (bool left in new[] { true, false })
         {
-            var hint = "Ping: right " + ControllerLabels.Glyph(VRControl.Secondary, left, device);
-            Assert.True(hint.Length <= 24, hint);
+            string glyph = ControllerLabels.Glyph(VRControl.Secondary, left, device);
+            string row = DenyText.NothingHeld(left, glyph).Split('\n')[1];
+            Assert.True(row.Length <= 24, row);
         }
     }
 

@@ -11,6 +11,7 @@ using PeakXR.Interact.Physical;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Menu;
 using PeakXR.UI.RunFlow;
+using PeakXR.UI.Spatial;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using Photon.Pun;
@@ -40,7 +41,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.82-lid-progress", 40f, LidProgressStep());
         yield return WarpBack();
         // Restoring: the step may stand on a test ledge (LedgeBeside), which must go after it.
-        yield return Restoring("vr.82b-lid-low-grip", 200f, LidLowGripStep());
+        yield return Restoring("vr.82b-lid-lift-coach", 280f, LidLiftCoachStep());
         yield return WarpBack();
         yield return HandStep("vr.83-cook-cant-use", 40f, CookCantUseStep());
         yield return WarpBack();
@@ -113,14 +114,8 @@ internal sealed partial class SelfTestRunner
             var cue = cueNote;
             yield return ShotAt("vr-80-campfire-far", VRRig.Instance.Hand(left).position);
             yield return ShotAt("vr-80-campfire-prompt", fire.Center());
-            // The game's prompt for it (GUIManager.cs:1075), noted for the rig run: the head may not be on the fire.
-            var gui = GUIManager.instance;
-            string prompt =
-                gui != null && gui.interactName.activeInHierarchy
-                    ? $"prompt '{gui.interactPromptText.text}'"
-                    : "no prompt up";
             var small = new List<string>();
-            prompt += "; " + PromptPartsSize(small);
+            string prompt = PromptPartsSize(small);
             yield return GripTo(left, 0f, 0.1f);
             if (!stepOk)
                 yield break;
@@ -456,8 +451,8 @@ internal sealed partial class SelfTestRunner
         return null;
     }
 
-    /// <summary>vr.83b: food held where the heat column of an unlit campfire would be is refused with NotLit (ring,
-    /// no tint), and does not cook.</summary>
+    /// <summary>vr.83b: food held where the heat column of an unlit campfire would be is refused with NotLit (its
+    /// plate says to light the fire, not to pull the trigger; no tint), and does not cook.</summary>
     IEnumerator CookNotLitStep(Item food)
     {
         var fire = UnlitCampfire(_ => true, out var was);
@@ -470,7 +465,7 @@ internal sealed partial class SelfTestRunner
         {
             var fireBase = ItemGestures.FireBase(fire);
             yield return ApproachFire(fireBase);
-            yield return HoldInHeat(food, fireBase, DenyReason.NotLit);
+            yield return HoldInHeat(food, fireBase, DenyReason.NotLit, HintText.FireNotLit);
             if (stepOk && fire.state != Campfire.FireState.Off)
                 Fail($"{fire.name} changed to {fire.state}");
         }
@@ -484,8 +479,9 @@ internal sealed partial class SelfTestRunner
     /// and expects the <paramref name="reason"/> cue: its whole cue, or the buzz alone for a haptic-only reason
     /// (FireGestures raises both with a plain Deny, so the budget decides). The goal is 0.45 m out and 0.85 m up, inside
     /// FireGestures' column (0.6 m around the base, 0.2-1 m up): about waist height half an arm ahead, where a
-    /// standing player holds food over a fire. The old 0.55 m-up goal was some 1.1 m from a standing shoulder.</summary>
-    IEnumerator HoldInHeat(Item prefab, Vector3 fireBase, DenyReason reason)
+    /// standing player holds food over a fire. The old 0.55 m-up goal was some 1.1 m from a standing shoulder.
+    /// <paramref name="plate"/>: what the refusal's plate has to say.</summary>
+    IEnumerator HoldInHeat(Item prefab, Vector3 fireBase, DenyReason reason, string plate = null)
     {
         if (!Setting("Interaction", "CookOverFire", true))
         {
@@ -530,6 +526,8 @@ internal sealed partial class SelfTestRunner
         else
             yield return ExpectCue(left, reason, mark, within: 0.5f);
         var note = cueNote;
+        if (stepOk && plate != null)
+            yield return PlateReads(RefusalSlot(left), plate);
         yield return ShotAt("vr-83-heat-" + reason, item != null ? item.Center() : goal);
         if (stepOk)
             stepNote = $"{prefab.name}: {note}";
@@ -540,8 +538,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.84 / vr.84b: the Book of Bones held open just above a skeleton's hips (a local <c>Resources/Skeleton</c>,
     /// as Character.cs:818 spawns one, with no owner so a finished hold revives nobody) starts the game's revive hold
-    /// (<c>Skelleton.GetInteractTime</c>, Skelleton.cs:113) with the progress ramp on the book hand. With no uses left
-    /// (Skelleton.cs:45-55) it is refused with the UsedUp buzz (no ring, no tint).
+    /// (<c>Skelleton.GetInteractTime</c>, Skelleton.cs:113) with the progress ramp on the book hand. Until it
+    /// starts, a plate at the bones says to hold still; then the bones' own plate has the bar. With no uses left
+    /// (Skelleton.cs:45-55) it is refused with the UsedUp buzz (no ring, no tint) and nothing asks for a still hand.
     /// </summary>
     IEnumerator BookStep(bool usedUp)
     {
@@ -619,20 +618,54 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             float end = Now + 4f;
-            while (Now < end && held != null && (usedUp || progress < 0.1f))
+            string asked = HeldGestures.Coaching(skeleton.GetInteractionText(), HintText.HoldStill);
+            string told = null;
+            bool atBones = false;
+            float heldAt = float.NaN,
+                quietAfter = float.NaN,
+                barAfter = float.NaN;
+            // The handover from the coaching plate to the bones' own has 0.3 s from the hold on.
+            while (
+                Now < end
+                && held != null
+                && (
+                    usedUp
+                    || progress < 0.1f
+                    || (Now - heldAt <= 0.3f && (float.IsNaN(quietAfter) || float.IsNaN(barAfter)))
+                )
+            )
             {
                 SetHand(
                     left,
                     rig.Origin.InverseTransformPoint(skeleton.Center() + Vector3.up * 0.4f)
                 );
                 over |= WorldHolds.BookTarget != null;
+                bool coach = CoachPlate(left, out var plate);
+                if (coach)
+                {
+                    told = plate.Text;
+                    atBones |=
+                        told == asked && Vector3.Distance(plate.Anchor, skeleton.Center()) <= 0.1f;
+                }
                 if (
                     interaction != null
                     && ReferenceEquals(interaction.currentHeldInteractible, skeleton)
                 )
                 {
                     if (float.IsNaN(holdMark))
+                    {
                         holdMark = CueMark();
+                        heldAt = Now;
+                    }
+                    if (!coach && float.IsNaN(quietAfter))
+                        quietAfter = Now - heldAt;
+                    if (
+                        float.IsNaN(barAfter)
+                        && TargetPlate(out var bones)
+                        && bones.Bar >= 0f
+                        && Vector3.Distance(bones.Anchor, skeleton.Center()) <= 0.1f
+                    )
+                        barAfter = Now - heldAt;
                     progress = Mathf.Max(progress, interaction.constantInteractableProgress);
                 }
                 if (usedUp && CueLog.Capture.Buzzed(left, DenyReason.UsedUp, mark, out _))
@@ -645,6 +678,8 @@ internal sealed partial class SelfTestRunner
                 yield return ExpectBuzz(left, DenyReason.UsedUp, mark, 0.5f);
                 if (stepOk && progress > 0f)
                     Fail($"a used-up book ran the revive hold to {progress:0.00}");
+                if (stepOk && told != null)
+                    Fail($"a used-up book over the bones still says '{told.Replace('\n', '/')}'");
                 if (stepOk)
                     stepNote = cueNote;
                 yield break;
@@ -657,10 +692,18 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
+            string plates = F(
+                $"before the hold '{told?.Replace('\n', '/') ?? "no plate"}' at the bones {atBones}, gone {quietAfter:0.00} s into it, the bones' bar up after {barAfter:0.00} s"
+            );
+            if (!atBones || !(quietAfter <= 0.3f) || !(barAfter <= 0.3f))
+            {
+                Fail($"wanted '{asked.Replace('\n', '/')}' at the bones, then their bar: {plates}");
+                yield break;
+            }
             yield return ExpectFeel(left, CueFeel.Progress, holdMark, within: 0.5f);
             if (stepOk)
                 stepNote = F(
-                    $"revive hold {progress:0.00}, book hand {above:0.00} m above, stooped {headDrop:0.00} m; {cueNote}"
+                    $"{plates}; revive hold {progress:0.00}, book hand {above:0.00} m above, stooped {headDrop:0.00} m; {cueNote}"
                 );
         }
         finally
@@ -1526,7 +1569,8 @@ internal sealed partial class SelfTestRunner
         return best;
     }
 
-    /// <summary>The slow case's open time: past everything the step holds its grip for, so no grip here opens it.</summary>
+    /// <summary>The slow case's open time: long past the time a still hand takes to be told to lift, and past the short
+    /// grips of the sunk hand, so none of those opens it.</summary>
     const float SlowCaseOpen = 6f;
 
     /// <summary>What the last <see cref="SpawnSlowCase"/> stood up; destroyed by the step, or on restore.</summary>
@@ -1537,8 +1581,6 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// A local copy of <paramref name="source"/> on a level test floor laid over open ground, turned 35 degrees about its up and its side
     /// toward the body tipped down by <paramref name="tilt"/> degrees, its solids' lowest corner on the ground.
-    /// Under an inactive parent so its <c>PhotonView.Awake</c> (which would register the source's scene view id and
-    /// replace it) runs only after the id is cleared; it gets its own view id, so its RPCs stay its own.
     /// </summary>
     IEnumerator SpawnSlowCase(Luggage source, float tilt)
     {
@@ -1570,16 +1612,44 @@ internal sealed partial class SelfTestRunner
                 UnityEngine.Object.Destroy(slab);
         });
         caseFloor = slab;
+        var tip = Quaternion.AngleAxis(tilt, Vector3.Cross(Vector3.up, Flat(floor - c.Center)));
+        var lug = CopyCase(
+            source,
+            floor,
+            tip * Quaternion.LookRotation(forward) * Quaternion.Euler(0f, 35f, 0f)
+        );
+        var go = lug.gameObject;
+        var box = SolidBounds(lug);
+        go.transform.position += new Vector3(
+            floor.x - box.center.x,
+            floor.y - box.min.y,
+            floor.z - box.center.z
+        );
+        Physics.SyncTransforms();
+        yield return null;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] test case from {source.name}: open {source.timeToOpen:0.0} -> {lug.timeToOpen:0.0} s, solids {SolidBounds(lug)}, up {go.transform.up}, centre y {lug.Center().y:0.00}"
+            )
+        );
+    }
+
+    /// <summary>
+    /// A slow local copy of <paramref name="source"/>, as <see cref="spawnedCase"/>. Under an inactive parent so its
+    /// <c>PhotonView.Awake</c> (which would register the source's scene view id and replace it) runs only after the id is
+    /// cleared; it gets its own view id, so its RPCs stay its own. It opens empty: a case missing from
+    /// <c>ALL_LUGGAGE</c> spawns no items and no trap (Luggage.cs, SpawnItemRoutine), and untagged it counts for no trap
+    /// achievement (Interact_CastFinished).
+    /// </summary>
+    Luggage CopyCase(Luggage source, Vector3 at, Quaternion turn)
+    {
         var hold = new GameObject("PeakXR_SlowCaseHold");
         hold.SetActive(false);
         var go = UnityEngine.Object.Instantiate(source.gameObject, hold.transform);
         go.name = "PeakXR_SlowCase_" + source.name;
+        go.tag = "Untagged";
         go.transform.localScale = source.transform.lossyScale;
-        var tip = Quaternion.AngleAxis(tilt, Vector3.Cross(Vector3.up, Flat(floor - c.Center)));
-        go.transform.SetPositionAndRotation(
-            floor,
-            tip * Quaternion.LookRotation(forward) * Quaternion.Euler(0f, 35f, 0f)
-        );
+        go.transform.SetPositionAndRotation(at, turn);
         foreach (var view in go.GetComponentsInChildren<PhotonView>(true))
         {
             view.sceneViewId = 0;
@@ -1589,6 +1659,7 @@ internal sealed partial class SelfTestRunner
         lug.timeToOpen = Mathf.Max(lug.timeToOpen, SlowCaseOpen);
         go.transform.SetParent(null, true);
         go.SetActive(true);
+        Luggage.ALL_LUGGAGE.Remove(lug);
         UnityEngine.Object.Destroy(hold);
         foreach (var view in go.GetComponentsInChildren<PhotonView>(true))
             PhotonNetwork.AllocateViewID(view);
@@ -1599,20 +1670,8 @@ internal sealed partial class SelfTestRunner
         });
         foreach (var body in go.GetComponentsInChildren<Rigidbody>())
             body.isKinematic = true;
-        var box = SolidBounds(lug);
-        go.transform.position += new Vector3(
-            floor.x - box.center.x,
-            floor.y - box.min.y,
-            floor.z - box.center.z
-        );
-        Physics.SyncTransforms();
         spawnedCase = lug;
-        yield return null;
-        Plugin.Log.LogInfo(
-            F(
-                $"[selftest] test case from {source.name}: open {source.timeToOpen:0.0} -> {lug.timeToOpen:0.0} s, solids {SolidBounds(lug)}, up {go.transform.up}, centre y {lug.Center().y:0.00}"
-            )
-        );
+        return lug;
     }
 
     /// <summary>Half the side and the thickness (m) of the level floor vr.82b lays: a 3 m case, a stance beside it and a
@@ -1664,19 +1723,23 @@ internal sealed partial class SelfTestRunner
             QueryTriggerInteraction.Ignore
         );
 
-    /// <summary>vr.82b: a grip low on a closed slow suitcase (open time at least <see cref="LidGesture.LowGripMinOpen"/>)
-    /// keeps the vanilla hold and, after 0.5 s, gets the "grab the lid" coaching mark (a teal ring on the lid edge above
-    /// the hand, read with <see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason, out Vector3)"/>). A would-work
-    /// hint: needs UI.ActionHints. The step brings its own case (<see cref="SpawnSlowCase"/>), since the level rolls by
-    /// date and Level_90's beach has no slow one (#54): once on the level turned about its up, so its
-    /// world box has corners past the walls, and once with its near side tipped down 21 degrees, as a LuggageClown lay on
-    /// a rock (#127).</summary>
-    IEnumerator LidLowGripStep()
+    /// <summary>vr.82b: who is told to lift. A grip low on a closed slow suitcase keeps the vanilla hold and its bar, opens
+    /// it and is told nothing (<see cref="LidLowGrip"/>); a hand that stops on the lid is told "Lift" in place of the
+    /// case's own plate, until it lifts (<see cref="LidLift"/>). A would-work hint: needs UI.ActionHints. The step brings
+    /// its own case (<see cref="SpawnSlowCase"/>), since the level rolls by date and Level_90's beach has no slow one
+    /// (#54): once on the level turned about its up, so its world box has corners past the walls, and once with its near
+    /// side tipped down 21 degrees, as a LuggageClown lay on a rock (#127).</summary>
+    IEnumerator LidLiftCoachStep()
     {
-        if (!Affordance.Hints || !Setting("Interaction", "LiftLidToOpen", true))
+        if (
+            !Affordance.Hints
+            || !SpatialRuntime.TargetPlates
+            || !Setting("Interaction", "LiftLidToOpen", true)
+        )
         {
-            stepSkip = !Affordance.Hints
-                ? "UI.ActionHints is off"
+            stepSkip =
+                !Affordance.Hints ? "UI.ActionHints is off"
+                : !SpatialRuntime.TargetPlates ? "UI.TargetPrompt is off"
                 : "Interaction.LiftLidToOpen is off";
             yield break;
         }
@@ -1693,8 +1756,9 @@ internal sealed partial class SelfTestRunner
             yield return SpawnSlowCase(source, tilt);
             if (!stepOk || spawnedCase == null)
                 yield break;
-            var lug = spawnedCase;
-            yield return LidLowGrip(lug);
+            yield return LidLowGrip(source, spawnedCase);
+            if (stepOk)
+                yield return LidLiftPasses(spawnedCase);
             if (!stepOk)
             {
                 failNote += $"; on the {how} copy of {source.name}, after: {notes}";
@@ -1704,14 +1768,229 @@ internal sealed partial class SelfTestRunner
             stepNote = null;
             yield return GripTo(VRInput.LeftHanded, 0f, 0.05f);
             yield return StandUp(VRInput.LeftHanded);
-            UnityEngine.Object.Destroy(lug.gameObject);
+            UnityEngine.Object.Destroy(spawnedCase.gameObject);
             UnityEngine.Object.Destroy(caseFloor);
             yield return null;
         }
         stepNote = notes;
     }
 
-    IEnumerator LidLowGrip(Luggage lug)
+    /// <summary>
+    /// "Lift" on the lid of the closed slow case (<see cref="LidLiftCoachStep"/>), both plates read every frame: for a
+    /// still hand, for one that stops 2 cm up, and for that one with a hand's tremor (1 mm, 9 Hz), which it must not make
+    /// flicker. 4 cm more bring the case's plate and bar back, and the lid raised all the way opens it.
+    /// </summary>
+    IEnumerator LidLiftPasses(Luggage lug)
+    {
+        bool left = VRInput.LeftHanded;
+        var rig = VRRig.Instance;
+        LookAtHand(left);
+        // Twice: the view can still move under the stoop.
+        for (int i = 0; i < 2; i++)
+        {
+            yield return ReachDown(left, () => LidEdge(lug, rig.Head.position), 0.4f);
+            yield return Wait(0.4f);
+        }
+        if (OverReach(left) is { } far)
+        {
+            Fail($"setup: {lug.name}'s lid is out of reach: {far}");
+            yield break;
+        }
+        var at = Script(left).Position;
+        yield return LidPass(lug, left, at, 0f, 0f, "still");
+        if (stepOk)
+            yield return LidPass(lug, left, at, 0.02f, 0f, "2 cm up");
+        if (stepOk)
+            yield return LidPass(lug, left, at, 0.02f, 0.001f, "2 cm up, trembling");
+        if (!stepOk)
+            yield break;
+
+        var interaction = Interaction.instance;
+        bool Bar() => TargetPlate(out var view) && view.Bar >= 0f && !LiftPlate(left, out _);
+        const float Up = 0.06f;
+        float start = Now;
+        while (Now < start + 0.6f && !(Now >= start + 0.1f && Bar()))
+        {
+            SetHand(
+                left,
+                at + Vector3.up * Mathf.Lerp(0.02f, Up, Mathf.Clamp01((Now - start) / 0.1f))
+            );
+            yield return null;
+        }
+        if (!Bar())
+        {
+            Fail(
+                F(
+                    $"4 cm more did not bring the case's bar back in {Now - start - 0.1f:0.00} s: \"Lift\" shown {LiftPlate(left, out _)}, plate {TargetPlate(out _)}"
+                )
+            );
+            yield break;
+        }
+        stepNote += F($"; its bar back {Now - start:0.00} s into 4 cm more");
+
+        start = Now;
+        float end = start + GameTiming.Budget(lug.timeToOpen, 2f);
+        float bar = 0f;
+        int frames = 0,
+            told = 0,
+            bare = 0;
+        while (!lug.IsOpen && Now < end)
+        {
+            SetHand(
+                left,
+                at
+                    + Vector3.up
+                        * Mathf.Min(LidGesture.LiftHeight + 0.05f, Up + 0.4f * (Now - start))
+            );
+            yield return null;
+            if (lug.IsOpen)
+                break;
+            frames++;
+            if (LiftPlate(left, out _))
+                told++;
+            if (TargetPlate(out var view) && view.Bar >= 0f)
+                bar = Mathf.Max(bar, view.Bar);
+            else
+                bare++;
+        }
+        var lift = F(
+            $"raised all the way: open {lug.IsOpen} after {Now - start:0.0} s, bar up to {bar:0.00}, {told} of {frames} frames with \"Lift\", {bare} without the bar; progress {interaction.constantInteractableProgress:0.00}"
+        );
+        yield return GripTo(left, 0f, 0.1f);
+        if (!lug.IsOpen || told > 0 || bare > 0 || bar < 0.8f)
+            Fail(lift);
+        else
+            stepNote += "; " + lift;
+    }
+
+    /// <summary>One fresh grip on the lid with the hand at <paramref name="at"/>, moved <paramref name="rise"/> metres up
+    /// in 0.1 s and then still but for <paramref name="tremor"/> metres at 9 Hz: "Lift" must come 0.4 to 0.9 s after it
+    /// stopped, on the lid, and stand for 2 s at full opacity without the case's own plate. Leaves the grip closed.</summary>
+    IEnumerator LidPass(Luggage lug, bool left, Vector3 at, float rise, float tremor, string what)
+    {
+        var interaction = Interaction.instance;
+        yield return GripTo(left, 0f, 0.1f);
+        SetHand(left, at);
+        yield return WaitFor(
+            () => interaction.currentHeldInteractible == null && !LiftPlate(left, out _),
+            1f
+        );
+        yield return Wait(0.3f);
+        Script(left).Grip = 1f;
+        yield return WaitFor(() => LidGesture.GripOnLid(left), 1f);
+        if (!LidGesture.GripOnLid(left))
+        {
+            Fail(
+                $"setup ({what}): the grip did not take {lug.name}'s lid: {PhysicalInteraction.HandAction(left)} on {Label(PhysicalInteraction.HandTarget(left))}, {LidGesture.LastGrab}; {PhysicalInteraction.LastGripNote}"
+            );
+            yield break;
+        }
+        float start = Now;
+        float stopped = start + (rise > 0f ? 0.1f : 0f);
+        float shown = float.NaN,
+            full = float.NaN;
+        float timer = 0f,
+            least = 1f;
+        int frames = 0,
+            both = 0;
+        var spot = default(Vector3);
+        while (
+            Now
+            < (
+                float.IsNaN(shown) ? stopped + 1.5f
+                : float.IsNaN(full) ? shown + 0.5f
+                : full + 2f
+            )
+        )
+        {
+            float t = Now - start;
+            SetHand(
+                left,
+                at
+                    + Vector3.up
+                        * (
+                            rise * Mathf.Clamp01(t / 0.1f)
+                            + tremor * Mathf.Sin(t * 9f * 2f * Mathf.PI)
+                        )
+            );
+            yield return null;
+            bool lift = LiftPlate(left, out var view);
+            if (lift && float.IsNaN(shown))
+            {
+                shown = Now;
+                spot = view.Anchor;
+                timer = interaction.constantInteractableProgress;
+            }
+            if (lift && float.IsNaN(full) && view.Alpha >= 0.99f)
+                full = Now;
+            if (float.IsNaN(full))
+                continue;
+            frames++;
+            least = Mathf.Min(least, lift ? view.Alpha : 0f);
+            // The two plates change over in one cross-fade, and the case's starts a frame later (HintPlates.Pose keeps a
+            // slot for the frame after its last call): on the first full frame its last faint step is still there.
+            if (TargetPlate(out var beside) && !(frames == 1 && beside.Alpha < 0.25f))
+                both++;
+        }
+        if (rise <= 0f && !float.IsNaN(shown))
+            yield return ShotAt(
+                F($"vr-82b-lift-{Vector3.Angle(lug.transform.up, Vector3.up):0}deg"),
+                spot
+            );
+        // Along the case's up and off the lid itself: over a tilted case's base it would hang in the air (#127).
+        float above = Vector3.Dot(spot, lug.transform.up) - LidGesture.LidFace(lug, out _);
+        float off = LidGap(lug, spot);
+        float reach = InteractConfig.Instance.GrabRadius;
+        var note = F(
+            $"{what}: \"Lift\" {shown - stopped:0.00} s after the hand stopped with the timer at {timer:0.000}, {above:+0.00;-0.00} m from the lid's lower face and {off:0.00} m off the lid; over {frames} frames from full its least opacity {least:0.00}, the case's plate beside it on {both}"
+        );
+        if (float.IsNaN(shown))
+            Fail(
+                F(
+                    $"{what}: no \"Lift\" within 1.5 s of the hand stopping on {lug.name}'s lid, timer {interaction.constantInteractableProgress:0.000}; {LidGesture.LastGrab}"
+                )
+            );
+        else if (shown - stopped is < 0.4f or > 0.9f)
+            Fail("told at the wrong time: " + note);
+        else if (rise > 0f && timer <= 0f)
+            Fail("setup: the lift never ran the timer: " + note);
+        else if (above < -LidGesture.LidGive || above > LidGesture.LidEdgeUp + reach || off > reach)
+            Fail("it does not stand on the lid: " + note);
+        else if (float.IsNaN(full) || least < 0.99f)
+            Fail("it did not stay up: " + note);
+        else if (both > 0)
+            Fail("two plates on one case: " + note);
+        else
+            stepNote += "; " + note;
+    }
+
+    /// <summary>The point of the case's closed lid (its solid boxes named Lid*, as <see cref="LidGap"/>) nearest
+    /// <paramref name="eye"/>, 2 cm out; <see cref="LidPoint"/> with no such box.</summary>
+    static Vector3 LidEdge(Luggage lug, Vector3 eye)
+    {
+        var best = LidPoint(lug);
+        float bestSq = float.MaxValue;
+        foreach (var box in lug.GetComponentsInChildren<BoxCollider>())
+        {
+            if (
+                !box.enabled
+                || box.isTrigger
+                || !box.name.StartsWith("Lid", System.StringComparison.Ordinal)
+            )
+                continue;
+            var p = box.ClosestPoint(eye);
+            float sq = (p - eye).sqrMagnitude;
+            if (sq >= bestSq)
+                continue;
+            bestSq = sq;
+            best = p + (eye - p).normalized * 0.02f;
+        }
+        return best;
+    }
+
+    /// <summary>The low grip beside <paramref name="lug"/>, a copy of <paramref name="source"/>: held until it opens, with
+    /// the bar and no "Lift". Then a fresh copy in its place for the hand sunk into it.</summary>
+    IEnumerator LidLowGrip(Luggage source, Luggage lug)
     {
         var c = Character.localCharacter;
         var cases = new List<Luggage> { lug };
@@ -1860,74 +2139,42 @@ internal sealed partial class SelfTestRunner
             yield return GripTo(left, 0f, 0.1f);
             Fail(
                 F(
-                    $"setup: the grip took {lug.name}'s lid half, so no low-grip hint is due ({LidGesture.LastGrab}); aimed {lug.Center().y - low.y:0.00} m under the centre, the hand {rig.Hand(left).position.y - low.y:+0.00;-0.00} m off that height, stooped {headDrop:0.00} m; the body stood {TrackedFloorY() - low.y:0.00} m over the low grip point"
+                    $"setup: the grip took {lug.name}'s lid half, so this is no low grip ({LidGesture.LastGrab}); aimed {lug.Center().y - low.y:0.00} m under the centre, the hand {rig.Hand(left).position.y - low.y:+0.00;-0.00} m off that height, stooped {headDrop:0.00} m; the body stood {TrackedFloorY() - low.y:0.00} m over the low grip point"
                 )
             );
             yield break;
         }
         float gripY = rig.Hand(left).position.y;
-        // The coaching ring is a mark (a hover), which never reaches CueLog: read it as drawn.
+        // The plain hold to its end: the case's plate and bar all the way, nothing about the lid.
         float lowFrom = Now;
-        yield return WaitFor(
-            () => AffordanceRuntime.HoverDrawn(left, out var r, out _) && r == DenyReason.Coach,
-            2f
-        );
-        // Read once more after the wait: the ring stays while the low grip does.
-        bool ringShown =
-            AffordanceRuntime.HoverDrawn(left, out var ringReason, out var ringCenter)
-            && ringReason == DenyReason.Coach;
-        if (!ringShown)
+        float lowEnd = lowFrom + GameTiming.Budget(lug.timeToOpen, 1f);
+        float bar = 0f;
+        int read = 0,
+            told = 0,
+            bare = 0;
+        while (!lug.IsOpen && Now < lowEnd)
         {
-            yield return GripTo(left, 0f, 0.1f);
-            Fail(
-                F(
-                    $"no coaching ring on {lug.name}'s lid within 2 s of the low grip (the hand's hover shows {ringReason}); {LidGesture.LastGrab}"
-                )
-            );
-            yield break;
+            yield return null;
+            if (lug.IsOpen)
+                break;
+            if (LiftPlate(left, out _))
+                told++;
+            // The plate fades in.
+            if (Now - lowFrom < 0.5f)
+                continue;
+            read++;
+            if (TargetPlate(out var view) && view.Bar >= 0f)
+                bar = Mathf.Max(bar, view.Bar);
+            else
+                bare++;
         }
-        var cue = F($"coaching ring {Now - lowFrom:0.00} s after the low grip");
-        // The ring the player is sent to: it must sit where a hand takes the lid, on the lid itself and not only at its
-        // height: over a tilted case's base it would hang in the air (#127).
-        float ringAbove =
-            Vector3.Dot(ringCenter, lug.transform.up) - LidGesture.LidFace(lug, out _);
-        float ringOff = LidGap(lug, ringCenter);
-        yield return ShotAt(
-            F($"vr-82b-ring-{Vector3.Angle(lug.transform.up, Vector3.up):0}deg"),
-            ringCenter
+        var cue = F(
+            $"the low grip: open {lug.IsOpen} after {Now - lowFrom:0.0} s, bar up to {bar:0.00}, \"Lift\" on {told} frames, no bar on {bare} of {read}"
         );
-        var interaction = Interaction.instance;
-        // Kept: still held, or the plain vanilla hold already finished and opened it.
-        bool holding =
-            lug.IsOpen
-            || interaction != null && ReferenceEquals(interaction.currentHeldInteractible, lug);
         yield return GripTo(left, 0f, 0.1f);
-        if (!stepOk)
-            yield break;
-        if (!holding)
+        if (!lug.IsOpen || told > 0 || bare > 0 || bar < 0.8f)
         {
-            Fail("the low grip did not keep the vanilla hold on " + lug.name);
-            yield break;
-        }
-        if (
-            ringAbove < -LidGesture.LidGive
-            || ringAbove > LidGesture.LidEdgeUp + InteractConfig.Instance.GrabRadius
-        )
-        {
-            Fail(
-                F(
-                    $"the coaching ring on {lug.name} is {ringAbove:+0.00;-0.00} m from the lid's lower face along the case's up, out of a hand's reach of the lid; {cue}"
-                )
-            );
-            yield break;
-        }
-        if (ringOff > InteractConfig.Instance.GrabRadius)
-        {
-            Fail(
-                F(
-                    $"the coaching ring hangs {ringOff:0.00} m off {lug.name}'s lid, where a grip (radius {InteractConfig.Instance.GrabRadius:0.00}) takes nothing of it, {ringAbove:+0.00;-0.00} m from its lower face; {cue}"
-                )
-            );
+            Fail($"{cue}; {LidGesture.LastGrab}");
             yield break;
         }
         stepNote =
@@ -1935,13 +2182,16 @@ internal sealed partial class SelfTestRunner
             + stepped
             + capped
             + F(
-                $"{lug.name}: centre y {lug.Center().y:0.00}, solid top y {SolidTop(lug):0.00}, grip point y {low.y:0.00} on {GripTouch(lug, low)}, hand y {gripY:0.00}; {cue}; ring {ringAbove:+0.00;-0.00} m from the lid's lower face and {ringOff:0.00} m off the lid, the case {Vector3.Angle(lug.transform.up, Vector3.up):0} deg over; stooped {headDrop:0.00} m; {LidGesture.LastGrab}"
+                $"{lug.name}: centre y {lug.Center().y:0.00}, solid top y {SolidTop(lug):0.00}, grip point y {low.y:0.00}, hand y {gripY:0.00}; {cue}; the case {Vector3.Angle(lug.transform.up, Vector3.up):0} deg over; stooped {headDrop:0.00} m; {LidGesture.LastGrab}"
             );
-        if (lug.IsOpen)
-        {
-            stepNote += "; sunk-in grip skipped: the low grip's hold opened the case";
-            yield break;
-        }
+        // Open for good: a closed copy takes its place.
+        var stood = lug.transform;
+        var (place, turn) = (stood.position, stood.rotation);
+        UnityEngine.Object.Destroy(lug.gameObject);
+        yield return null;
+        lug = CopyCase(source, place, turn);
+        Physics.SyncTransforms();
+        yield return Wait(0.3f);
         // A tracked hand sunk into the case, which nothing stops: the grip still takes it (VR run 75's vr.82b met no
         // triangle from inside a concave mesh and did "Interact on nothing").
         // The centre lies half the case further out than the low grip (run 76: past arm's reach), so step in and stoop
@@ -3622,7 +3872,27 @@ internal sealed partial class SelfTestRunner
         // so before the grip nothing aims from the hand and the hover is the head's: no gate here (vr57 failed one at
         // 2.1 m). The player looks where they point, then grips; the hover is checked once the hand aims.
         LookAtPoint(socketAt);
-        yield return Wait(0.3f);
+        // The socket's plate, once the statue has been the hover for longer than a plate takes to come up.
+        string asked = HeldGestures.Coaching(statue.GetInteractionText(), HintText.BringHere);
+        float hovered = 0f;
+        bool told = false;
+        void SeeSocket()
+        {
+            if (
+                ReferenceEquals(interaction.currentHovered, statue)
+                && !ReferenceEquals(interaction.currentHeldInteractible, statue)
+            )
+                hovered += Time.unscaledDeltaTime;
+            told |=
+                CoachPlate(left, out var plate)
+                && plate.Text == asked
+                && Vector3.Distance(plate.Anchor, socketAt) <= 0.05f;
+        }
+        for (float until = Now + 0.5f; Now < until; )
+        {
+            SeeSocket();
+            yield return null;
+        }
         float progress = 0f;
         float mark = CueMark();
         // Counted by the mod as each hold starts: the statue's own hold can be short enough to start and finish
@@ -3640,6 +3910,7 @@ internal sealed partial class SelfTestRunner
         while (Now < end && held != null && ReferenceEquals(HeldItem(), held))
         {
             Aim();
+            SeeSocket();
             if (ReferenceEquals(interaction.currentHeldInteractible, statue))
                 progress = Mathf.Max(progress, interaction.constantInteractableProgress);
             else if (lost == null && !ReferenceEquals(interaction.currentHovered, statue))
@@ -3666,6 +3937,15 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        if (!told && hovered > 0.3f)
+        {
+            Fail(
+                F(
+                    $"the statue was the hover for {hovered:0.00} s and the socket never said '{asked.Replace('\n', '/')}': "
+                ) + where
+            );
+            yield break;
+        }
         // The ramp belongs on the gripping (pointing) hand. Since the mark, so the whole hold counts; 1 s more for a
         // hold that ended as the loop did.
         if (
@@ -3686,7 +3966,7 @@ internal sealed partial class SelfTestRunner
             yield return ExpectFeel(free, CueFeel.Progress, mark, within: CueMark() - mark + 1f);
         if (stepOk)
             notes.Add(
-                $"{back:0.0} m back, pointed at socket {WorldHolds.SocketTarget}: hold {progress:0.00}, amulet {(ReferenceEquals(HeldItem(), held) ? "still held" : "inserted")}; {where}; at the grip {rayAtGrip}; {cueNote}"
+                $"{back:0.0} m back, pointed at socket {WorldHolds.SocketTarget} (its plate {(told ? "read" : "not judged, no hover before the hold")}): hold {progress:0.00}, amulet {(ReferenceEquals(HeldItem(), held) ? "still held" : "inserted")}; {where}; at the grip {rayAtGrip}; {cueNote}"
             );
     }
 

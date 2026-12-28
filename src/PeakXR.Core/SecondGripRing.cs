@@ -3,8 +3,8 @@ using System;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The small teal ring at a held item's second grip with its one-line label, no line, chevron or sound: it
-/// marks where the free hand would join only once that hand is near, so a hand at rest or busy elsewhere sees no
+/// The small teal ring at a held item's second grip with its plate (<see cref="HintText.SecondHand"/>: alone it read as an
+/// unexplained mark, #447), no line, chevron or sound: it marks where the free hand would join only once that hand is near, so a hand at rest or busy elsewhere sees no
 /// clutter. Two radii (metres from the free hand to the nearest point of the grip) keep it from flickering at the edge,
 /// and it fades in and out.
 /// </summary>
@@ -20,18 +20,21 @@ public sealed class SecondGripRing
     /// <summary>Seconds from hidden to full and back, as long as a hover cue's fade.</summary>
     public const float FadeSeconds = 0.15f;
 
-    /// <summary>What the ring is for, shown with it: alone it read as an unexplained mark (#447).</summary>
-    public const string Label = "Grip to hold with both hands";
-
     private bool on;
 
     /// <summary>Opacity now, 0 to 1.</summary>
     public float Alpha { get; private set; }
 
-    /// <summary>The ring may show at all: the item takes a second hand, the other hand is open and doing nothing
-    /// (not gripping, climbing or claimed), and it has not joined yet.</summary>
-    public static bool Eligible(bool takesSecondHand, bool handFree, bool joined) =>
-        takesSecondHand && handFree && !joined;
+    /// <summary>A second hand is worth asking for: the item is aimed, or its use is refused in one hand under the
+    /// player's setting (<see cref="ItemHoldTable.CanUse"/>). Any other item still takes a second hand, unasked.</summary>
+    public static bool Wanted(Handedness handedness, UseGesture use, bool requireTwoHands) =>
+        use == UseGesture.Aim || !ItemHoldTable.CanUse(handedness, false, requireTwoHands);
+
+    /// <summary>The ring may show at all: the item wants a second hand (<see cref="Wanted"/>), the other hand is open
+    /// and doing nothing (not gripping, climbing or claimed), it has not joined yet, and the item is not
+    /// <paramref name="busy"/>: in use, or held where it does something else (a fire, a slot, a friend).</summary>
+    public static bool Eligible(bool wanted, bool handFree, bool joined, bool busy) =>
+        wanted && handFree && !joined && !busy;
 
     /// <summary>One frame of <paramref name="dt"/> seconds with the free hand <paramref name="distance"/> metres from
     /// the grip; returns the opacity.</summary>

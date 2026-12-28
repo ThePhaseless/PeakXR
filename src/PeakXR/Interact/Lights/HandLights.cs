@@ -247,7 +247,13 @@ internal static class HandLights
                 Use(c, freeLeft);
                 break;
             case CapPullEvent.TooShort:
-                Affordance.DenyAtHand(freeLeft, DenyReason.NotLit, default, held);
+                Affordance.DenyAtHand(
+                    freeLeft,
+                    DenyReason.NotLit,
+                    default,
+                    held,
+                    HintText.CapPulledShort
+                );
                 break;
         }
     }

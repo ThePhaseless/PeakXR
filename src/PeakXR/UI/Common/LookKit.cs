@@ -56,7 +56,7 @@ internal static class LookKit
         if (font != null)
             text.font = font;
         text.fontSize = size;
-        text.color = color;
+        Ink(text, color);
         text.alignment = alignment;
         text.richText = false;
         // Or a backslash and an n in a name would break the line.

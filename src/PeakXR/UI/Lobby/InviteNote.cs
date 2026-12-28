@@ -64,7 +64,7 @@ internal sealed class InviteNote : MonoBehaviour
         if (offline)
             Affordance.Deny(left, at, DenyReason.Blocked, default, pressed);
         else
-            Affordance.Inform(left, at, DenyReason.NotHere, default);
+            Affordance.Inform(left, at, DenyReason.NotHere, default, HintText.InviteOnDesktop);
 
         // The written note is opt-in text, like every other cue's label.
         if (!cfg.InviteNote.Value || AffordanceFeature.ActionHintText?.Value != true)

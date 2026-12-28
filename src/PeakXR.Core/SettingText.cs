@@ -2,7 +2,8 @@ using System.Text;
 
 namespace PeakXR.Core;
 
-/// <summary>The game's table is all capitals; the settings window shows it in sentence case like its own texts.</summary>
+/// <summary>The game's texts in the case of our own: its settings table is all capitals, its prompts are all small
+/// letters.</summary>
 public static class SettingText
 {
     /// <summary>"FIELD OF VIEW" as "Field of view". A text with any small letter, or without letter case, comes back
@@ -40,6 +41,28 @@ public static class SettingText
             i = end;
         }
         return sb.ToString();
+    }
+
+    /// <summary>"can't light" as "Can't light": the game's words as a title beside our own. Only the first letter or
+    /// digit counts, so a name in capitals and a script without letter case come back untouched.</summary>
+    /// <param name="turkish">Turkish writes the capital of i as İ.</param>
+    public static string Capital(string text, bool turkish)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+        int at = 0;
+        while (at < text.Length && !char.IsLetterOrDigit(text[at]))
+            at++;
+        if (at == text.Length || !char.IsLower(text[at]))
+            return text;
+        char first = text[at] switch
+        {
+            'i' when turkish => 'İ',
+            // The invariant culture leaves the dotless one alone.
+            'ı' => 'I',
+            var c => char.ToUpperInvariant(c),
+        };
+        return text.Substring(0, at) + first + text.Substring(at + 1);
     }
 
     /// <summary>How a name or an axis is written; null for any other word. Y is also a word in Spanish ("and"), so

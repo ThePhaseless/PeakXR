@@ -100,7 +100,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// ui.07: a Lantern held in the natural hold, left hand then right, at 40%, 0% and full: the ring by the hand reads
     /// that value, about <see cref="HeldGauges.FuelDegrees"/> across as the eye sees it (at least three times the old
-    /// arc), on the hand's inner side and clear of every shown button label's plate. Then the belt with a Lantern at
+    /// arc), on the hand's inner side and clear of the plate over the item. Then the belt with a Lantern at
     /// 40%, an Apple and Bandages: each slot's ring matches the game's own hidden hotbar cell (its fuel bar shown or
     /// not, and its fill, InventoryItemUI.TrySetFuel, A/InventoryItemUI.cs:159-181), and no ring reaches a
     /// neighbour's. Then a worn Jetpack at 50% (only with nothing worn already): with the stamina bar on the wrist and
@@ -127,11 +127,11 @@ internal sealed partial class SelfTestRunner
         }
         var rig = VRRig.Instance;
         var gui = GUIManager.instance;
-        // The label clearance needs the labels shown, as a player who uses them has them.
-        if (!s.ButtonLabels.Value)
+        // The clearance needs the item's plate shown, as a player who uses it has it.
+        if (!s.HeldHints.Value)
         {
-            s.ButtonLabels.Value = true;
-            OnRestore(() => s.ButtonLabels.Value = false);
+            s.HeldHints.Value = true;
+            OnRestore(() => s.HeldHints.Value = false);
         }
         var fails = new List<string>();
         var notes = new List<string>();
@@ -158,6 +158,8 @@ internal sealed partial class SelfTestRunner
             foreach (float level in new[] { 0.4f, 0f, 1f })
             {
                 SetUses(held.data, level, lamp.startingFuel);
+                // Past the plate's few seconds by the last level.
+                HeldHints.Again();
                 yield return Wait(0.5f);
                 var gauges = SpatialRuntime.Gauges;
                 string at = $"{hand} {level:0%}";
@@ -175,10 +177,10 @@ internal sealed partial class SelfTestRunner
                 var viewRight = Vector3.Cross(Vector3.up, handPos - eye).normalized;
                 float side = Vector3.Dot(root.position - handPos, viewRight);
                 bool inner = left ? side > 0f : side < 0f;
-                string clash = LabelClash(eye, root.position, degrees * 0.5f, out int labels);
+                string clash = HeldPlateClash(root.position, degrees * 0.5f, out bool plate);
                 notes.Add(
                     F(
-                        $"{at}: value {value:0.00}, {degrees:0.0} deg across, {side:+0.00;-0.00} m to the view right of the hand, {labels} label(s) checked{(clash != null ? ", " + clash : "")}"
+                        $"{at}: value {value:0.00}, {degrees:0.0} deg across, {side:+0.00;-0.00} m to the view right of the hand, held plate up {plate}{(clash != null ? ", " + clash : "")}"
                     )
                 );
                 if (Mathf.Abs(value - level) > 0.01f)
@@ -186,9 +188,9 @@ internal sealed partial class SelfTestRunner
                 if (degrees < 2.8f * OldFuelDegrees || degrees > HeldGauges.FuelDegrees * 1.2f)
                     fails.Add(F($"{at}: ring {degrees:0.0} deg across"));
                 if (!inner)
-                    fails.Add($"{at}: ring on the hand's outer side, where the labels go");
-                if (labels == 0)
-                    fails.Add($"{at}: no button label shown to check the ring against");
+                    fails.Add($"{at}: ring on the hand's outer side");
+                if (!plate)
+                    fails.Add($"{at}: no plate over the item to check the ring against");
                 if (clash != null)
                     fails.Add($"{at}: {clash}");
             }
@@ -359,34 +361,22 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>The first shown button label whose plate comes within <paramref name="radiusDegrees"/> of
-    /// <paramref name="centre"/> as seen from <paramref name="eye"/>, or null; <paramref name="checkedCount"/> counts
-    /// the shown plates.</summary>
-    static string LabelClash(Vector3 eye, Vector3 centre, float radiusDegrees, out int checkedCount)
+    /// <summary>Why the ring at <paramref name="centre"/> lies on the held item's plate as seen from the eyes, or null;
+    /// <paramref name="plate"/> says whether that plate is up at all.</summary>
+    static string HeldPlateClash(Vector3 centre, float radiusDegrees, out bool plate)
     {
-        checkedCount = 0;
-        var dir = centre - eye;
-        foreach (ItemPrompt prompt in System.Enum.GetValues(typeof(ItemPrompt)))
-        {
-            if (
-                !ButtonLabels.TryParts(prompt, out _, out var plate)
-                || !plate.gameObject.activeInHierarchy
-            )
-                continue;
-            checkedCount++;
-            var rt = plate.rectTransform;
-            // Where the eye's line to the ring crosses the plate's plane, clamped into the plate.
-            var plane = new Plane(rt.forward, rt.position);
-            if (!plane.Raycast(new Ray(eye, dir), out float t))
-                continue;
-            var local = (Vector2)rt.InverseTransformPoint(eye + dir.normalized * t);
-            var r = rt.rect;
-            local.x = Mathf.Clamp(local.x, r.xMin, r.xMax);
-            local.y = Mathf.Clamp(local.y, r.yMin, r.yMax);
-            float off = Vector3.Angle(dir, rt.TransformPoint(local) - eye);
-            if (off < radiusDegrees)
-                return F($"{prompt} label {off:0.0} deg from the ring's centre");
-        }
-        return null;
+        plate = HeldPlate(out var view);
+        if (!plate)
+            return null;
+        var head = VRRig.Instance.Head;
+        var ring = HintPlace.ViewDegrees(head.InverseTransformPoint(centre).N());
+        var at = HintPlace.ViewDegrees(head.InverseTransformPoint(view.Centre).N());
+        // From the ring's middle to the nearest point of the plate.
+        float x = Mathf.Max(0f, Mathf.Abs(ring.X - at.X) - view.Degrees.x / 2f);
+        float y = Mathf.Max(0f, Mathf.Abs(ring.Y - at.Y) - view.Degrees.y / 2f);
+        float off = Mathf.Sqrt(x * x + y * y);
+        return off < radiusDegrees
+            ? F($"the held item's plate {off:0.0} deg from the ring's centre")
+            : null;
     }
 }

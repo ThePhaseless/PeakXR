@@ -47,7 +47,7 @@ public static class SpatialMath
     /// <summary>Most a held item in the way lifts a target label above the target, in degrees.</summary>
     public const float MaxLiftDegrees = 40f;
 
-    /// <summary>Most a hand pushes its button labels aside, in degrees (a hand at the face).</summary>
+    /// <summary>Most a hand pushes a readout beside it aside, in degrees (a hand at the face).</summary>
     public const float MaxHandClearDegrees = 30f;
 
     private const float LiftStepDegrees = 0.5f;
@@ -111,10 +111,10 @@ public static class SpatialMath
     }
 
     /// <summary>
-    /// A button label in a column beside a hand, as the eye sees it: pushed to the hand's outer side (the
+    /// A readout beside a hand, as the eye sees it: pushed to the hand's outer side (the
     /// viewer's right of a right hand) until its near edge clears the hand's silhouette, so it never lands on the
     /// hand mesh, then raised <paramref name="rowDegrees"/> for its row, at the hand's depth.
-    /// <paramref name="halfWidthDegrees"/> is half the label's angular width.
+    /// <paramref name="halfWidthDegrees"/> is half the readout's angular width.
     /// </summary>
     public static Vector3 BesideHand(
         Vector3 eye,
@@ -142,24 +142,6 @@ public static class SpatialMath
             + (LabelGapDegrees + MathF.Max(0f, halfWidthDegrees)) * UnityQuat.Deg2Rad;
         var flat = Tilt(dir, right ? side : -side, h);
         return eye + Tilt(flat, up, rowDegrees * UnityQuat.Deg2Rad) * dist;
-    }
-
-    /// <summary>
-    /// Centres of <paramref name="count"/> rows of <paramref name="heights"/> stacked top to bottom with
-    /// <paramref name="gap"/> between them, the whole stack centred on 0 (positive is up). Writes into
-    /// <paramref name="centres"/>, so a caller per frame allocates nothing.
-    /// </summary>
-    public static void StackRows(float[] heights, int count, float gap, float[] centres)
-    {
-        float total = 0f;
-        for (int i = 0; i < count; i++)
-            total += heights[i] + (i > 0 ? gap : 0f);
-        float y = total * 0.5f;
-        for (int i = 0; i < count; i++)
-        {
-            centres[i] = y - heights[i] * 0.5f;
-            y -= heights[i] + gap;
-        }
     }
 
     /// <summary>Angular radius of a sphere seen from <paramref name="dist"/>, capped at
@@ -193,39 +175,6 @@ public static class SpatialMath
     {
         float a = (yawDeg - (index - (count - 1) * 0.5f) * spacingDeg) * UnityQuat.Deg2Rad;
         return new Vector3(MathF.Sin(a) * radius, 0f, MathF.Cos(a) * radius);
-    }
-}
-
-/// <summary>
-/// When button labels show: for a while after they change (an item was drawn, a prompt swapped) and while the
-/// player looks at the controller, with hysteresis so a glance at the edge does not flicker them.
-/// </summary>
-public sealed class LabelReveal
-{
-    public float HoldSeconds = 3f;
-    public float EnterDegrees = 25f;
-    public float ExitDegrees = 35f;
-
-    private float timer;
-    private bool looking;
-
-    public bool Visible { get; private set; }
-
-    /// <param name="changed">The labels changed this frame.</param>
-    /// <param name="gazeDegrees">Angle between the view direction and the direction to the controller.</param>
-    public bool Update(bool changed, float gazeDegrees, float dt)
-    {
-        timer = changed ? HoldSeconds : MathF.Max(0f, timer - dt);
-        looking = gazeDegrees < (looking ? ExitDegrees : EnterDegrees);
-        Visible = timer > 0f || looking;
-        return Visible;
-    }
-
-    public void Reset()
-    {
-        timer = 0f;
-        looking = false;
-        Visible = false;
     }
 }
 
@@ -334,25 +283,6 @@ public sealed class StatusAlert
         sinceAlert = pulseTime = float.MaxValue;
         Pulse = 0f;
     }
-}
-
-/// <summary>The game's item prompts (GUIManager itemPrompt*).</summary>
-public enum ItemPrompt
-{
-    Main,
-    Secondary,
-    Scroll,
-    Drop,
-    Throw,
-}
-
-/// <summary>One controller's capacitive touch sensors this frame (Index: trigger, A, B, stick).</summary>
-public struct ControlTouch
-{
-    public bool Trigger;
-    public bool Primary;
-    public bool Secondary;
-    public bool Stick;
 }
 
 /// <summary>
@@ -474,6 +404,30 @@ public static class ControllerLabels
         };
     }
 
+    /// <summary>A <see cref="Glyph"/> as a hint's key cap has it: a word is written like one, and
+    /// <paramref name="left"/> puts its hand first ("Left trigger", "Left Y"). Null stays null. Allocates.</summary>
+    public static string KeyCap(string glyph, bool? left = null)
+    {
+        string name = glyph switch
+        {
+            "TRIGGER" => "Trigger",
+            "GRIP" => "Grip",
+            "STICK" => "Stick",
+            "STICK UP" => "Stick up",
+            "STICK DN" => "Stick down",
+            "MENU" => "Menu",
+            "D-PAD UP" => "D-pad up",
+            "D-PAD DN" => "D-pad down",
+            _ => glyph,
+        };
+        if (name == null || left == null)
+            return name;
+        // The letters on a button and the D of a D-pad keep their capital, a word does not.
+        if (name.Length > 1 && char.IsLower(name[1]))
+            name = char.ToLowerInvariant(name[0]) + name[1..];
+        return (left.Value ? "Left " : "Right ") + name;
+    }
+
     /// <summary><see cref="Glyph"/> for a text that tells the player which button to press, or null for a face
     /// button the connected controller has no printed name for: a Vive wand or WMR clicks its pad for them
     /// (<see cref="ControllerLayout.EmulateFaceButtons"/>). No usages (no device yet) gives the plain
@@ -490,88 +444,6 @@ public static class ControllerLabels
         && ControllerLayout.From(usages).EmulateFaceButtons
             ? null
             : Glyph(control, left, deviceName);
-
-    /// <summary>The main prompt's button name: a trigger that routes to the mouth or face says so, because the bare
-    /// press is refused there and the label must not promise it.</summary>
-    public static string MainGlyph(
-        VRControl control,
-        TriggerUse route,
-        bool left = false,
-        string deviceName = null
-    ) =>
-        control != VRControl.Trigger ? Glyph(control, left, deviceName)
-        : route == TriggerUse.Mouth ? "TO MOUTH"
-        : route == TriggerUse.Gesture ? "TO FACE"
-        : Glyph(control);
-
-    /// <summary>The finger rests on <paramref name="control"/> (capacitive touch). Never the grip: the fingers wrap
-    /// it whenever an item is held.</summary>
-    public static bool Touched(VRControl control, ControlTouch touch) =>
-        control switch
-        {
-            VRControl.Trigger => touch.Trigger,
-            VRControl.Primary => touch.Primary,
-            VRControl.Secondary => touch.Secondary,
-            VRControl.StickClick or VRControl.StickUp or VRControl.StickDown => touch.Stick,
-            _ => false,
-        };
-
-    /// <summary>Opacity of a label: full while its button is touched, dimmed while another button on the same hand
-    /// is, a little under full otherwise.</summary>
-    public static float Emphasis(bool touched, bool anyOnHand) =>
-        touched ? 1f
-        : anyOnHand ? 0.4f
-        : 0.85f;
-
-    /// <summary>
-    /// Control for a game item prompt: use on the item hand's trigger, secondary use on the other trigger, scroll
-    /// beside the stick that scrolls, drop on the configured drop button, throw at the item hand's grip (release
-    /// while swinging). False when the prompt has no control (drop button set to None).
-    /// </summary>
-    public static bool ForPrompt(
-        ItemPrompt prompt,
-        bool itemInLeft,
-        bool dominantLeft,
-        string dropButton,
-        out bool left,
-        out VRControl control
-    )
-    {
-        switch (prompt)
-        {
-            case ItemPrompt.Main:
-                return ForAction(
-                    VRAction.UsePrimary,
-                    dominantLeft,
-                    itemInLeft,
-                    out left,
-                    out control
-                );
-            case ItemPrompt.Secondary:
-                return ForAction(
-                    VRAction.UseSecondary,
-                    dominantLeft,
-                    itemInLeft,
-                    out left,
-                    out control
-                );
-            case ItemPrompt.Throw:
-                (left, control) = (itemInLeft, VRControl.Grip);
-                return true;
-            case ItemPrompt.Drop:
-                return ButtonName.TryParse(dropButton, dominantLeft, out left, out control);
-            default:
-                bool found = ForAction(
-                    VRAction.ScrollForward,
-                    dominantLeft,
-                    itemInLeft,
-                    out left,
-                    out _
-                );
-                control = VRControl.StickClick;
-                return found;
-        }
-    }
 
     /// <summary>The first binding of <paramref name="action"/> in <see cref="BindingTable.Default"/>.</summary>
     public static bool ForAction(

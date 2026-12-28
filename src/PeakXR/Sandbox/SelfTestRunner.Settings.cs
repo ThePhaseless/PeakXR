@@ -545,7 +545,7 @@ internal sealed partial class SelfTestRunner
                 fails.Add(
                     $"putting {id} back degraded {features[i].Id}: {features[i].FailureReason}"
                 );
-        // Excluded keys are skipped: the product writes some itself (UI.SeenRefusals); the section restore puts them back.
+        // Excluded keys are skipped: the product writes some itself (Guide.SetupDone); the section restore puts them back.
         var left = new List<KeyValuePair<string, object>>();
         foreach (var s in snapshot)
         {

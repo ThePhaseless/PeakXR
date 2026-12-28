@@ -168,7 +168,7 @@ public static class DenyText
         {
             DenyReason.OutOfReach => "Too far",
             DenyReason.NoWall => "No wall in reach",
-            DenyReason.Overhang => "Overhang",
+            DenyReason.Overhang => "Too steep to hold",
             DenyReason.TooFlat => "Too flat to climb",
             DenyReason.NoStamina => "No stamina",
             DenyReason.NeedsTwoHands => "Needs both hands",
@@ -221,25 +221,27 @@ public static class DenyText
             _ => "",
         };
 
-    /// <summary>What would work instead, for a kept refusal whose next step the game does not show (24 characters at
-    /// most). Empty for the rest: the player knows PEAK, so a cue never teaches its rules.</summary>
+    /// <summary>What to do instead (24 characters at most), for every reason a plate can show except
+    /// <see cref="NoNextStep"/>. Empty for the rest: they are only felt. A site these words do not fit brings its own
+    /// (<see cref="HintText.Refusals"/>).</summary>
     public static string Hint(DenyReason reason) =>
         reason switch
         {
             DenyReason.OutOfReach => "Move closer",
             DenyReason.NoWall => "Aim at a closer wall",
-            DenyReason.Overhang => "Grip the side instead",
+            DenyReason.Overhang => "Find a flatter spot",
             DenyReason.TooFlat => "Walk up it",
             DenyReason.CantThrow => "Open slowly to drop it",
+            DenyReason.CantHolster => "Carry it in your hand",
             DenyReason.AimLower => "Point the shooter lower",
             DenyReason.AimHigher => "Point the shooter higher",
             DenyReason.StuckToHand => "Swing hard to throw it",
             DenyReason.NotHere => "Start it from the title",
-            DenyReason.WrongAngle => "Face them from the ring",
+            DenyReason.WrongAngle => "Look straight at them",
             DenyReason.MovedAway => "Stay by the piton",
             DenyReason.HandsFull => "Use your other hand",
             DenyReason.TooSoon => "Wait a moment",
-            DenyReason.NotLit => "Pull trigger to light it",
+            DenyReason.NotLit => "Light it first",
             DenyReason.Blocked => "Use the window in front",
             DenyReason.DangerSoon => "Pull it away now",
             DenyReason.MicAlwaysOn => "Just talk",
@@ -248,11 +250,31 @@ public static class DenyText
             DenyReason.InTheWay => "Aim past it",
             DenyReason.PocketFull => "Pick an empty pocket",
             DenyReason.OutOfSight => "Step where you see it",
+            DenyReason.WouldPetrify => "Let a friend use it",
+            DenyReason.BackTaken => "Take your pack off first",
+            // Haptic-only elsewhere; a site that keeps them shows these.
+            DenyReason.PackFull => "Take something out first",
+            DenyReason.PocketsFull => "Drop something first",
+            DenyReason.NotNow => "Try again in a moment",
+            DenyReason.CantSwitch => "Finish this first",
+            DenyReason.NotWhileClimbing => "Get off the wall first",
+            DenyReason.Occupied => "Wait until it is free",
+            DenyReason.NoPath => "Go around what blocks it",
+            DenyReason.Locked => "It opens later",
             _ => "",
         };
 
+    /// <summary>Reasons whose own words name no next step: each site that shows <see cref="DenyReason.CantUse"/> brings its
+    /// own text, and the others are no refusals.</summary>
+    public static bool NoNextStep(DenyReason reason) =>
+        reason
+            is DenyReason.CantUse
+                or DenyReason.Coach
+                or DenyReason.HappenedHere
+                or DenyReason.KeepHolding;
+
     /// <summary>
-    /// The label's two lines: the reason, then the next step in smaller, softer text. A distance the player can close
+    /// The plate's two lines (<see cref="HintLine"/>): the reason, then the next step. A distance the player can close
     /// (<paramref name="meters"/> over 5 cm) replaces a generic "Move closer" with how far. Allocates; call on change.
     /// </summary>
     public static string Compose(DenyReason reason, float meters)
@@ -268,16 +290,16 @@ public static class DenyText
         return Lines(label, hint);
     }
 
-    /// <summary>The empty-hand drop's label, naming the ping button and its side (#448). Allocates; call on a
+    /// <summary>The empty-hand drop's plate, with the ping button and its side as a key (#448). Allocates; call on a
     /// refusal only.</summary>
     public static string NothingHeld(bool pingLeft, string pingGlyph) =>
         Lines(
             Label(DenyReason.NothingHeld),
-            (pingLeft ? "Ping: left " : "Ping: right ") + pingGlyph
+            "[" + ControllerLabels.KeyCap(pingGlyph, pingLeft) + "] ping"
         );
 
     static string Lines(string label, string hint) =>
-        hint.Length == 0 ? label : label + "\n<size=72%><color=#d8f4ee>" + hint + "</color></size>";
+        hint.Length == 0 ? label : label + "\n" + hint;
 }
 
 /// <summary>
@@ -509,16 +531,17 @@ public sealed class HapticPatternPlayer
     }
 }
 
-/// <summary>Opacity of a reason label over its life: a short ramp in, a hold, a slow fade. Never a flash.</summary>
+/// <summary>Opacity of a refusal's plate over its life: a short ramp in, a hold long enough to read two lines, a slow
+/// fade. Never a flash.</summary>
 public static class DenyFade
 {
     public const float In = 0.12f;
-    public const float Hold = 1.1f;
+    public const float Hold = 1.8f;
     public const float Out = 0.4f;
     public const float Duration = In + Hold + Out;
 
     /// <summary>A refusal held by a grip that is also carrying an item would stay up for the whole carry: cap it.</summary>
-    public const float CarryCap = 1.5f;
+    public const float CarryCap = 1.95f;
 
     /// <summary>
     /// Longest an attempt's hold keeps its cue up: unlimited while the refused trigger, or a grip on nothing, is held;

@@ -602,8 +602,7 @@ public static class SettingCatalog
             "UI|HeldItemGauges",
             "UI|SpectateOnPlayer",
             "UI|WorldBanners",
-            "UI.Hand|ProgressRing",
-            "UI.Hand|ProgressRingSize",
+            "UI.Hand|ProgressRing|Hold progress",
             "UI.Hand|FriendFeed",
             "UI.Hand|FriendFeedWidth"
         );
@@ -646,7 +645,7 @@ public static class SettingCatalog
             InterfaceHintsPage,
             SettingTier.Main,
             "UI|ActionHints",
-            "UI|ButtonLabels",
+            "UI|ButtonLabels|Held item hints",
             "UI|TargetPrompt|Prompt at the target",
             "UI|TargetNames|Item names",
             "UI|NameTagScale|Name tag size",
@@ -658,7 +657,6 @@ public static class SettingCatalog
             SettingTier.Advanced,
             "UI|ReachRay",
             "UI|ActionHintText|Hint text",
-            "UI|FirstTimeRefusalLabels|First-time reasons",
             "UI|ColorBlindNames",
             "UI|ControllerModel",
             "UI.Lobby|InviteNote"

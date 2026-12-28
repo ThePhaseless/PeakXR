@@ -1093,6 +1093,7 @@ internal static class LocomotionInput
             feet,
             DenyReason.NotNow,
             DenyHint.At(feet),
+            HintText.BodyWaits,
             keep: true
         );
         float now = Time.time;
@@ -1193,7 +1194,13 @@ internal static class LocomotionInput
         var feet = c.data.isGrounded ? c.data.groundPos : c.Center;
         // One hand, and not one busy with its own action (BodyFeedback.BodyHand): one refusal ring shows at a time.
         if (BodyFeedback.BodyHand(VRInput.LeftHanded, out bool hand))
-            Affordance.DenyKept(hand, feet, DenyReason.NotNow, DenyHint.At(feet));
+            Affordance.DenyKept(
+                hand,
+                feet,
+                DenyReason.NotNow,
+                DenyHint.At(feet),
+                HintText.BodyStays
+            );
     }
 
     /// <summary>Widest angle (degrees) between the pointing hand and a teammate it picks.</summary>
@@ -1230,7 +1237,12 @@ internal static class LocomotionInput
             watchLeft = pressedLeft && pressedRight ? dominantLeft : pressedLeft;
             var pick = PointedTeammate(c, watchLeft);
             if (pick == null)
-                Affordance.DenyKeptAtHand(watchLeft, DenyReason.CantSwitch);
+                Affordance.DenyKeptAtHand(
+                    watchLeft,
+                    DenyReason.CantSwitch,
+                    default,
+                    HintText.WatchNobody
+                );
             else if (pick == spec)
                 Affordance.Contact(watchLeft);
             else
@@ -1251,7 +1263,12 @@ internal static class LocomotionInput
         // Your own body cannot be switched away from (MainCameraMovement.cs:189).
         if (!watchGoal.data.canBeSpectated || watchPressesLeft <= 0 || spec == c)
         {
-            Affordance.DenyKeptAtHand(watchLeft, DenyReason.CantSwitch);
+            Affordance.DenyKeptAtHand(
+                watchLeft,
+                DenyReason.CantSwitch,
+                default,
+                HintText.WatchRefused
+            );
             watchGoal = null;
             return;
         }
@@ -1355,7 +1372,12 @@ internal static class LocomotionInput
         }
         if (other)
             return;
-        Affordance.DenyKeptAtHand(ActionLeft(action, dominantLeft), DenyReason.CantSwitch);
+        Affordance.DenyKeptAtHand(
+            ActionLeft(action, dominantLeft),
+            DenyReason.CantSwitch,
+            default,
+            HintText.WatchNoOneElse
+        );
     }
 
     /// <summary>

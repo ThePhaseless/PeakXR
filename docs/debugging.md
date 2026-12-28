@@ -8,7 +8,7 @@ PeakXR always keeps a short history of what just happened: its last 500 log line
 - In play, where Menu reaches the game (not Quest or Rift under SteamVR, whose Menu goes to the SteamVR dashboard): hold Menu on one controller and click the other controller's stick, then keep both held for 1.5 s. The Menu hand feels the hold fill up. This one does not recenter first.
 - In a menu: open the settings, click Help, and press "Save bug report" under Problems. On the monitor (a forced start without a headset, or after VR stopped) the same rows are on the VR tab.
 
-You hear the notice bell and feel a tick, a ring appears at your hand and "Bug report saved" shows next to it. While one report is still being written, a second try gets the wait cue.
+You hear the notice bell and feel a tick, and a plate at your hand says "Bug report saved". While one report is still being written, a second try is told "Still saving / Wait a moment".
 
 The Menu gesture never pauses, recenters, sprints or crouches. Click the stick within a second of pressing Menu, though: once you have held Menu for a full second, the recenter has already happened.
 

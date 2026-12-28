@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
-using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using UnityEngine;
 using Vector3 = UnityEngine.Vector3;
@@ -16,12 +15,12 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>Most the join's second grip may sit off <c>ItemHoldInfo.SecondSpotHold</c> fed the join's own hand
-    /// bone, metres: one rule (SecondSpotHold) places both the ring and the join.</summary>
+    /// bone, metres: one rule (SecondSpotHold) places both the offered spot and the join.</summary>
     const float JoinSpotSlack = 0.01f;
 
-    /// <summary>Most the ring may sit off where the hand joined, metres: the ring reads the controller, the join the
-    /// hand bone, which differ by the wrist offset along the line.</summary>
-    const float RingJoinSlack = 0.10f;
+    /// <summary>Most the offered spot (<c>ItemHoldInfo.SecondSpotWorld</c>) may sit off where the hand joined, metres: it
+    /// reads the controller, the join the hand bone, which differ by the wrist offset along the line.</summary>
+    const float OfferJoinSlack = 0.10f;
 
     /// <summary>How far the wire choice may be off the one the test measured, centimetres (rounding).</summary>
     const int ChoiceSlackCm = 1;
@@ -41,7 +40,7 @@ internal sealed partial class SelfTestRunner
     readonly List<(int Frame, Vector3 Bone)> swayBones = new();
 
     /// <summary>
-    /// vr.596, with <c>UI.ActionHints</c> on (put back after) and no use reaching the game
+    /// vr.596, with no use reaching the game
     /// (<see cref="SelfTestInputPatch.BlockUse"/>). In the right hand, then the left:
     /// <list type="bullet">
     /// <item>each <see cref="GripAlong"/> skewer (<c>AtPickup</c>), held still in the air, grabbed with the controller on
@@ -55,22 +54,15 @@ internal sealed partial class SelfTestRunner
     /// <item>each of the eight items given and held naturally, the free hand closing at the middle of its second-grip
     /// line and the main hand opening (the hand change, HoldHands): the choice is the joined grip's centimetres from
     /// the new hand's default (±1), and the new hand passes <see cref="GripChoiceHold"/>. The old hand then comes back
-    /// to its own default grip: the ring is drawn there, closing on the ring joins, the join's grip equals
-    /// <c>ItemHoldInfo.SecondSpotHold</c> fed the join's own hand bone within <see cref="JoinSpotSlack"/>, and the ring
-    /// lay within <see cref="RingJoinSlack"/> of it.</item>
+    /// to its own default grip: closing on the spot offered there (<c>ItemHoldInfo.SecondSpotWorld</c>; these items show no
+    /// ring) joins, the join's grip equals
+    /// <c>ItemHoldInfo.SecondSpotHold</c> fed the join's own hand bone within <see cref="JoinSpotSlack"/>, and the
+    /// offered spot lay within <see cref="OfferJoinSlack"/> of it.</item>
     /// </list>
     /// An item that takes no second hand (rightHandOnly) has no hand change: noted. Shot per item, hand and phase.
     /// </summary>
     IEnumerator GripChoiceStep()
     {
-        var hints = AffordanceFeature.ActionHints;
-        bool ring = Affordance.Enabled && hints != null;
-        if (ring)
-        {
-            bool wasHints = hints.Value;
-            OnRestore(() => hints.Value = wasHints);
-            hints.Value = true;
-        }
         OnRestore(() => swaying = false);
         bool wasBlock = SelfTestInputPatch.BlockUse;
         OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
@@ -125,15 +117,13 @@ internal sealed partial class SelfTestRunner
                 LocalHold.ItemInLeftHand = left;
                 LocalHold.TwoHand = false;
                 yield return Wait(0.8f);
-                yield return HandChangePass(itemName, left, ring, notes, failures);
+                yield return HandChangePass(itemName, left, notes, failures);
                 yield return ReleaseHeld();
                 SweepNewItems();
                 yield return GripTo(false, 0f, 0.05f);
                 yield return GripTo(true, 0f, 0.05f);
             }
         }
-        if (!ring)
-            notes.Add("ui.affordance not installed: the ring not judged");
         if (failures.Count > 0)
             Fail(string.Join("; ", failures) + "; all: " + string.Join("; ", notes));
         else
@@ -334,13 +324,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The item in the <paramref name="left"/> hand handed to the other at the middle of its second-grip line,
     /// then joined again by the hand that let go.</summary>
-    IEnumerator HandChangePass(
-        string name,
-        bool left,
-        bool ring,
-        List<string> notes,
-        List<string> failures
-    )
+    IEnumerator HandChangePass(string name, bool left, List<string> notes, List<string> failures)
     {
         bool to = !left;
         var c = Character.localCharacter;
@@ -433,24 +417,19 @@ internal sealed partial class SelfTestRunner
             At(info.HoldPivot(to))
         );
 
-        // The hand that let go comes back to its own default grip, open: the ring, then the join.
+        // The hand that let go comes back to its own default grip, open: the offered spot, then the join.
         var back = info.HoldLocal(info.GripLocal, left, primaryGrip: true);
         HoldTurn(left, Script(left).Rotation);
         yield return MoveTo(left, () => ControllerFor(left, At(back)), 0.4f);
         yield return Wait(0.5f);
-        Vector3? ringLocal = null;
-        if (ring)
+        Vector3? offered = null;
+        if (info.SecondSpotWorld(to, VRRig.Instance.Hand(left).position, out var offer))
         {
-            if (AffordanceRuntime.GripRingDrawn(left, out var centre, out _))
-            {
-                ringLocal = held.transform.InverseTransformPoint(
-                    HeldItemScale.FromVisual(held, centre)
-                );
-                yield return MoveTo(left, () => At(ringLocal.Value), 0.2f);
-            }
-            else
-                failures.Add(item + ": no ring with the hand that let go back at its grip");
+            offered = held.transform.InverseTransformPoint(HeldItemScale.FromVisual(held, offer));
+            yield return MoveTo(left, () => At(offered.Value), 0.2f);
         }
+        else
+            failures.Add(item + ": no spot offered to the hand that let go back at its grip");
         yield return GripTo(left, 1f, 0.1f);
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         // TwoHand flips in Update; the driver joins in a later FixedUpdate (CharacterItems.HoldItem), as at the first
@@ -469,12 +448,14 @@ internal sealed partial class SelfTestRunner
                 failures.Add(
                     F($"{item}: join {off:0.000} m off SecondSpotHold fed its own hand bone")
                 );
-            if (ringLocal.HasValue)
+            if (offered.HasValue)
             {
-                float ringOff = Vector3.Distance(At(ringLocal.Value), At(grip));
-                line += F($", ring {ringOff:0.000} m off it");
-                if (ringOff > RingJoinSlack)
-                    failures.Add(F($"{item}: ring {ringOff:0.000} m off where the hand joined"));
+                float offerOff = Vector3.Distance(At(offered.Value), At(grip));
+                line += F($", offered spot {offerOff:0.000} m off it");
+                if (offerOff > OfferJoinSlack)
+                    failures.Add(
+                        F($"{item}: offered spot {offerOff:0.000} m off where the hand joined")
+                    );
             }
             yield return ShotAt(
                 $"vr-596-{SweepFileName(name)}-{(left ? "L" : "R")}-rejoined",

@@ -226,7 +226,18 @@ internal sealed partial class SelfTestRunner
             || SocialHands.Instance.FeedState == HandOverState.Apply
         );
 
-    /// <summary>The host from their side (<see cref="WitnessCamera"/>): where the ring stands before the face or chest.</summary>
+    /// <summary>The plate on a friend, and how full its bar is: 0 while it has none.</summary>
+    static bool FriendPlate(out HintView plate, out float fill)
+    {
+        bool drawn = HintPlates.TryView(HintSlot.Friend, out plate);
+        fill = drawn ? Mathf.Max(plate.Bar, 0f) : 0f;
+        return drawn;
+    }
+
+    /// <summary>The host from their side (<see cref="WitnessCamera"/>): where the plate stands before the face or chest. The
+    /// first one of a game stops it for about 3 s, in which a use on them gets no further: taken during one, it does not
+    /// count against the time that use has (<see cref="Now"/> runs on), or the step itself lets the trigger go too
+    /// early.</summary>
     void HostSideShot(Character host, string tag)
     {
         if (!EnsureShots())
@@ -268,7 +279,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// feed (#14, #415): food held out 0.37 m before the host's drawn mouth, the trigger up. The ring stands on the mouth and
+    /// feed (#14, #415): food held out 0.37 m before the host's drawn mouth, the trigger up. The plate stands on the mouth and its bar
     /// fills over the hold and the game's cast, the hand with the food never reaches for them (#451), and the game's feed path runs (Item.SendFeedDataRPC, Item.cs:996;
     /// Character.FeedItem, Character.cs:1680 -> GetFedItemRPC :1686 on the host, who does nothing). Nothing may start on the
     /// walk up (#93), nor before the food is in the zone.
@@ -309,7 +320,7 @@ internal sealed partial class SelfTestRunner
         yield return MoveTrack(left, LowAhead(left), 0.3f);
         float closest = float.MaxValue;
         float usedAt = -1f;
-        float ringOff = float.MaxValue;
+        float plateOff = float.MaxValue;
         float fillFirst = -1f;
         float fillMost = 0f;
         bool reached = false;
@@ -322,9 +333,9 @@ internal sealed partial class SelfTestRunner
             closest = Mathf.Min(closest, gap);
             if (usedAt < 0f && FeedUnderWay(item))
                 usedAt = gap;
-            if (!AffordanceRuntime.GripRingDrawn(left, out var ring, out _, out float fill))
+            if (!FriendPlate(out var plate, out float fill))
                 return;
-            ringOff = Mathf.Min(ringOff, Vector3.Distance(ring, Mouth()));
+            plateOff = Mathf.Min(plateOff, Vector3.Distance(plate.Anchor, Mouth()));
             fillFirst = fillFirst < 0f ? fill : fillFirst;
             fillMost = Mathf.Max(fillMost, fill);
         }
@@ -337,9 +348,11 @@ internal sealed partial class SelfTestRunner
         yield return HoldBefore(left, item, Mouth, 0.37f, () => Over(0.3f));
         if (host != null && !Fed() && Now < end)
         {
+            float pictures = Now;
             HostSideShot(host, "feed-ring");
             yield return PeerShot("food-at-mouth");
             yield return Sampled(ShotAt("feed-ring", Mouth()), Sample);
+            end += Now - pictures;
             yield return HoldBefore(
                 left,
                 item,
@@ -360,7 +373,7 @@ internal sealed partial class SelfTestRunner
         if (Fed())
             yield return WaitFor(() => HeldItem() != item, 2f);
         var note = F(
-            $"{foodName} closest {GapNote(closest)} to the host's mouth, the use began at {(usedAt < 0f ? "no gap" : F($"{usedAt:0.00} m"))}, the ring {GapNote(ringOff)} from it, filled {Mathf.Max(fillFirst, 0f):0.00} to {fillMost:0.00}; {feedPoseNote}; {mpFrontNote}"
+            $"{foodName} closest {GapNote(closest)} to the host's mouth, the use began at {(usedAt < 0f ? "no gap" : F($"{usedAt:0.00} m"))}, the plate {GapNote(plateOff)} from it, filled {Mathf.Max(fillFirst, 0f):0.00} to {fillMost:0.00}; {feedPoseNote}; {mpFrontNote}"
         );
         if (!Fed())
             Fail(
@@ -371,10 +384,10 @@ internal sealed partial class SelfTestRunner
             Fail("the hand that held the food out also reached for the host: " + note);
         else if (usedAt > HandOver.Radius + 0.01f)
             Fail("the use began outside the zone: " + note);
-        else if (ringOff > 0.1f)
-            Fail("no ring on the host's mouth: " + note);
+        else if (plateOff > 0.1f)
+            Fail("no plate on the host's mouth: " + note);
         else if (fillMost < fillFirst + 0.2f)
-            Fail("the ring did not fill: " + note);
+            Fail("the bar did not fill: " + note);
         else
             stepNote = "fed by holding it out: " + note;
     }
@@ -469,7 +482,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// feed-held-ahead: food carried low ahead, as a player walks and talks with it. Nothing may start on the walk up (#93)
-    /// nor in 3 s standing 1.2 m from the host with the look on their face, where a ring stays empty. Raised to their mouth
+    /// nor in 3 s standing 1.2 m from the host with the look on their face, where no bar fills. Raised to their mouth
     /// it feeds (#14).
     /// </summary>
     IEnumerator FeedHeldAhead()
@@ -493,7 +506,7 @@ internal sealed partial class SelfTestRunner
         {
             reached |= SocialHands.Instance.ReachingOut(left);
             early |= FeedUnderWay(item) || Fed();
-            if (AffordanceRuntime.GripRingDrawn(left, out _, out _, out float fill))
+            if (FriendPlate(out _, out float fill))
                 restFill = Mathf.Max(restFill, fill);
         }
         yield return Sampled(FeedStand(1.2f, LowAhead(left)), Sample);
@@ -514,7 +527,7 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"food at rest in the hand {(early ? "was used on the host" : reached ? "went with a reach for the host" : "filled the ring")} (fill {restFill:0.00}), {SocialHands.FeedGap(item, Mouth()):0.00} m from their mouth: {rest}; {mpFrontNote}"
+                    $"food at rest in the hand {(early ? "was used on the host" : reached ? "went with a reach for the host" : "filled the bar")} (fill {restFill:0.00}), {SocialHands.FeedGap(item, Mouth()):0.00} m from their mouth: {rest}; {mpFrontNote}"
                 )
             );
             yield break;
@@ -703,7 +716,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// feed-refuse (#112): an item that is no food (not <c>canUseOnFriend</c>), held out 0.2 m before the host's mouth with
     /// the trigger up, is refused once after the dwell (CharacterInteractible.HasItemCanUseOnFriend, :90), and once per
-    /// squeeze: the CantUse buzz at that hand, no ring, and B gets no feed RPC.
+    /// squeeze: the CantUse buzz at that hand, no plate on them, and B gets no feed RPC.
     /// </summary>
     IEnumerator FeedRefuse()
     {
@@ -752,8 +765,8 @@ internal sealed partial class SelfTestRunner
         var host = Host();
         var social = SocialHands.Instance;
         yield return MoveTrack(left, LowAhead(left), 0.3f);
-        bool ringed = false;
-        void Sample() => ringed |= AffordanceRuntime.GripRingDrawn(left, out _, out _);
+        bool plated = false;
+        void Sample() => plated |= FriendPlate(out _, out _);
         Affordance.ResetGate();
         float mark = CueMark();
         int dwells = social.FeedRefusals(HandOverRefusal.Dwell);
@@ -802,8 +815,8 @@ internal sealed partial class SelfTestRunner
             $"{itemName} refused {Dwells()} time(s) by the dwell and {squeezed} on two squeezes ({said}): {pose}";
         if (Dwells() != 1 || squeezed != 2)
             Fail("one refusal for the hold and one for each squeeze: " + note);
-        else if (ringed)
-            Fail("a ring on the host for an item they cannot take: " + note);
+        else if (plated)
+            Fail("a plate on the host for an item they cannot take: " + note);
         else
             stepNote = note;
         yield return CarryFoodBack(left);
@@ -928,13 +941,24 @@ internal sealed partial class SelfTestRunner
             Down,
             OwnUse,
             Reached,
-            Ring,
-            RingNow;
-        public float RingOff = float.MaxValue,
+            Plate,
+            PlateNow;
+
+        /// <summary>The plate on them: when it came up (its last coming), how far from the spot, and how full its bar is
+        /// (0 without one).</summary>
+        public float PlateAt = float.PositiveInfinity,
+            PlateOff = float.MaxValue,
             Fill,
             FillMost;
 
-        /// <summary>The item from the spot at the nearest, and where a "too far" would put its ring, from the spot.</summary>
+        /// <summary>What the plate on them reads.</summary>
+        public string Text;
+
+        /// <summary>Another plate for the same item, or the game's ring on the HUD, beside the one on them, once that has
+        /// stood long enough for the others to fade.</summary>
+        public string Beside;
+
+        /// <summary>The item from the spot at the nearest, and how far from the spot a "too far" points.</summary>
         public float Nearest = float.MaxValue,
             HintOff = float.MaxValue;
 
@@ -969,13 +993,24 @@ internal sealed partial class SelfTestRunner
             Cast |= n > feeds;
             feeds = n;
             Reached |= SocialHands.Instance.ReachingOut(left);
-            RingNow = AffordanceRuntime.GripRingDrawn(left, out var ring, out _, out float fill);
-            if (RingNow)
+            bool stood = PlateNow;
+            PlateNow = FriendPlate(out var plate, out Fill);
+            if (PlateNow)
             {
-                Ring = true;
-                RingOff = Mathf.Min(RingOff, Vector3.Distance(ring, Spot));
-                Fill = fill;
-                FillMost = Mathf.Max(FillMost, fill);
+                Plate = true;
+                if (!stood)
+                    PlateAt = Now;
+                Text = plate.Text;
+                PlateOff = Mathf.Min(PlateOff, Vector3.Distance(plate.Anchor, Spot));
+                FillMost = Mathf.Max(FillMost, Fill);
+                if (Now - PlateAt > 0.3f)
+                    Beside ??=
+                        HintPlates.TryView(HintSlot.Held, out var held)
+                            ? $"the held plate '{held.Text}'"
+                        : HintPlates.TryView(HintSlot.Target, out var target) && target.Bar >= 0f
+                            ? $"a bar at the target '{target.Text}'"
+                        : UI.HandWidgets.HandWidgetsRuntime.RingHand == 2 ? "the ring on the HUD"
+                        : null;
             }
             if (item != null && HeldItem() == item)
             {
@@ -999,7 +1034,7 @@ internal sealed partial class SelfTestRunner
 
         public string Note() =>
             F(
-                $"nearest {GapNote(Nearest)}, ring {(Ring ? F($"{RingOff:0.00} m from the spot, filled to {FillMost:0.00}") : "none")}, cast on them {Cast}, own use {OwnUse}, said {(said.Length > 0 ? said : "nothing")}"
+                $"nearest {GapNote(Nearest)}, plate {(Plate ? F($"'{Text}' {PlateOff:0.00} m from the spot, filled to {FillMost:0.00}").Replace('\n', '/') : "none")}, cast on them {Cast}, own use {OwnUse}, beside it {Beside ?? "nothing"}, said {(said.Length > 0 ? said : "nothing")}"
             );
     }
 
@@ -1227,9 +1262,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// dummy.feed-aim (#415): from 1.8 m, the hand at chest height. Pointed away there is no ring; pointed at them an empty
-    /// ring stands on their mouth within 0.3 s and feeds nobody by itself; the trigger then feeds them, not A, with the
-    /// ring filling. Each hand, and once with <c>TriggerEats</c> on. The note has the frame cost of the aim.
+    /// dummy.feed-aim (#415): from 1.8 m, the hand at chest height. Pointed away there is no plate, nor pointed at them: food
+    /// that is not held out says nothing until the trigger is pulled. With <c>TriggerEats</c> on, the trigger could be A's own
+    /// bite, so the plate stands on their mouth within 0.3 s of the aim, without a bar. The aim feeds nobody by itself; the
+    /// trigger then feeds them, not A, with the plate up within 0.3 s and its bar filling. Each hand, and the right once more
+    /// with <c>TriggerEats</c> on. The note has the frame cost of the aim.
     /// </summary>
     IEnumerator FeedAim()
     {
@@ -1242,7 +1279,7 @@ internal sealed partial class SelfTestRunner
         {
             eats.Value = on;
             string which = (left ? "left" : "right") + (on ? "-trigger-eats" : "");
-            yield return FeedAimPass(left, which, cost: note.Length == 0);
+            yield return FeedAimPass(left, which, says: on, cost: note.Length == 0);
             if (FeedOver)
             {
                 failNote = failNote == null ? null : $"{which}: {failNote}";
@@ -1253,7 +1290,8 @@ internal sealed partial class SelfTestRunner
         stepNote = note;
     }
 
-    IEnumerator FeedAimPass(bool left, string which, bool cost)
+    /// <param name="says">The aim alone shows the plate.</param>
+    IEnumerator FeedAimPass(bool left, string which, bool says, bool cost)
     {
         yield return FeedGive(MpFeedFood, left);
         if (!stepOk)
@@ -1275,9 +1313,9 @@ internal sealed partial class SelfTestRunner
         var away = new FeedWatch(host, item, left);
         yield return FeedHold(left, pose, away, 1f);
         yield return FeedHold(left, pose, away, 0.5f);
-        if (away.RingNow || away.Cast)
+        if (away.PlateNow || away.Cast)
         {
-            Fail("a ring or a feed with the hand pointed away: " + away.Note());
+            Fail("a plate or a feed with the hand pointed away: " + away.Note());
             yield break;
         }
         string costs = "";
@@ -1286,16 +1324,18 @@ internal sealed partial class SelfTestRunner
         pose.Aim = () => HostPart(host, BodypartType.Torso);
         var rest = new FeedWatch(host, item, left);
         float from = Now;
-        yield return FeedHold(left, pose, rest, 1f, () => rest.Ring);
-        float shown = Now - from;
+        yield return FeedHold(left, pose, rest, 1f, () => rest.Plate);
+        float shown = rest.PlateAt - from;
         if (cost)
             yield return FeedCost(left, pose, s => costs += ", at them " + s);
         yield return FeedHold(left, pose, rest, 2f);
         string aimed = F(
-            $"ring after {shown:0.00} s, trigger up: {rest.Note()}; {FeedPick(left)}; {FeedPose(left, item)}; {mpFrontNote}"
+            $"plate {(rest.Plate ? F($"after {shown:0.00} s") : "never")}, trigger up: {rest.Note()}; {FeedPick(left)}; {FeedPose(left, item)}; {mpFrontNote}"
         );
-        if (!rest.RingNow || shown > 0.3f || rest.RingOff > 0.1f)
-            Fail("no ring on their mouth within 0.3 s of the aim: " + aimed);
+        if (says && (!rest.PlateNow || shown > 0.3f || rest.PlateOff > 0.1f))
+            Fail("no plate on their mouth within 0.3 s of the aim: " + aimed);
+        else if (!says && rest.Plate)
+            Fail("a plate for food only pointed at them: " + aimed);
         else if (rest.FillMost > 0.01f || rest.Cast || rest.Spent || HeldItem() != item)
             Fail("the aim alone began a feed: " + aimed);
         else if (rest.Reached)
@@ -1306,25 +1346,32 @@ internal sealed partial class SelfTestRunner
         float hunger = c.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Hunger);
         var fed = new FeedWatch(host, item, left);
         float budget = GameTiming.Budget(GameTiming.FeedSeconds(item), 1f);
+        float pulledAt = Now;
         float end = Now + budget;
         Affordance.ResetGate();
         Script(left).TriggerTouch = true;
         Script(left).Trigger = 1f;
         yield return FeedHold(left, pose, fed, budget, () => fed.Fed || fed.FillMost >= 0.3f);
+        float firstPlate = fed.PlateAt;
+        float fillBefore = fed.Fed ? 0f : fed.FillMost;
+        float pictures = Now;
         HostSideShot(host, $"feed-aim-{which}");
         yield return Sampled(ShotAt($"feed-aim-{which}", Mouth()), fed.Sample);
+        end += Now - pictures;
         yield return FeedHold(left, pose, fed, Mathf.Max(end - Now, 0.1f), () => fed.Fed);
         Script(left).Trigger = 0f;
         yield return FeedHold(left, pose, fed, 0.3f);
         yield return WaitFor(() => HeldItem() != item, 2f);
         float after = c.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Hunger);
         stepNote = F(
-            $"{aimed}; trigger: {fed.Note()}, A's hunger {hunger:0.000} -> {after:0.000}{(cost ? "; frame cost: " + costs : "")}"
+            $"{aimed}; trigger: plate after {firstPlate - pulledAt:0.00} s, {fed.Note()}, A's hunger {hunger:0.000} -> {after:0.000}{(cost ? "; frame cost: " + costs : "")}"
         );
         if (!fed.Fed)
             Fail("the trigger aimed at them did not feed them");
-        else if (fed.FillMost < 0.3f)
-            Fail("the ring did not fill");
+        else if (firstPlate - pulledAt > 0.3f || fed.PlateOff > 0.1f)
+            Fail("no plate on their mouth within 0.3 s of the pull");
+        else if (fillBefore < 0.3f)
+            Fail("the bar did not fill before they were fed");
         // Hunger only creeps up by itself.
         else if (fed.OwnUse || after < hunger - 0.001f)
             Fail("A ate it");
@@ -1363,9 +1410,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// dummy.feed-aim-miss (#415): the trigger where the aim does not feed. (a) From 0.3 m past the game's reach: "too far", its ring at their
+    /// dummy.feed-aim-miss (#415): the trigger where the aim does not feed. (a) From 0.3 m past the game's reach: "too far", pointing at their
     /// mouth. (b) Aimed 1.3 m past them: nothing of theirs. (c) From behind, at their back: "wrong angle". (d) The same with
-    /// a bandage and A hurt: A is not healed instead. Never a ring, and the item stays. With <paramref name="worn"/>, (c)
+    /// a bandage and A hurt: A is not healed instead. Never a plate for the use on them, and the item stays. With <paramref name="worn"/>, (c)
     /// and (d) at the pack on their back, which is a target of its own, (c) also with <c>TriggerEats</c> on.
     /// </summary>
     IEnumerator FeedAimMiss(bool worn)
@@ -1455,7 +1502,7 @@ internal sealed partial class SelfTestRunner
             ch.refs.afflictions.SetStatus(CharacterAfflictions.STATUSTYPE.Injury, 0f);
     }
 
-    /// <summary>One clause of <see cref="FeedAimMiss"/>: no ring while aimed, and the trigger says
+    /// <summary>One clause of <see cref="FeedAimMiss"/>: no friend plate while aimed, and the trigger says
     /// <paramref name="expect"/> and uses nothing on anybody. <paramref name="atPack"/>: the pick must be their pack.</summary>
     IEnumerator FeedMiss(
         bool left,
@@ -1483,8 +1530,8 @@ internal sealed partial class SelfTestRunner
         }
         yield return FeedSqueeze(left, pose, watch, 0.6f, shot: "feed-aim-miss-" + name);
         stepNote = $"{name}: {watch.Note()}; {pick}; {mpFrontNote}";
-        if (watch.Ring)
-            Fail("a ring where no feed comes");
+        if (watch.Plate)
+            Fail("a plate on them where no feed comes");
         else if (watch.Cast || watch.OwnUse || watch.Spent || HeldItem() != item)
             Fail("the refused trigger used the item");
         else if (expect != DenyReason.None && !watch.Said(expect))
@@ -1494,9 +1541,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// dummy.feed-idle (#415, #93, #359): food in a resting hand beside a friend feeds nobody, wherever A looks, nor does
+    /// dummy.feed-idle (#415, #93, #359): food in a resting hand beside a friend feeds nobody and shows no plate, wherever A looks, nor does
     /// food before a friend A looks away from, at A's belt, or near A's own lips; on A's lips A eats it; an item with a
-    /// trigger use of its own keeps it at rest; and food low but held out still feeds. The clauses are judged one by one.
+    /// trigger use of its own keeps it at rest; and food low but held out still shows it and feeds. The clauses are judged one by one.
     /// </summary>
     IEnumerator FeedIdle()
     {
@@ -1566,9 +1613,17 @@ internal sealed partial class SelfTestRunner
         if (watch.Cast || watch.Spent || HeldItem() != item)
             Fail("the friend was fed, or the food was used: " + clause);
         else if (watch.FillMost > 0.01f)
-            Fail("the ring filled: " + clause);
+            Fail("the bar filled: " + clause);
         else if (watch.Reached)
             Fail("the hand with the item reached for them: " + clause);
+        return stepOk;
+    }
+
+    /// <summary>Fails a resting clause that showed the friend's plate.</summary>
+    bool IdleBare(string clause, FeedWatch watch)
+    {
+        if (watch.Plate)
+            Fail($"{clause} a plate on the friend for an item at rest: {idleNote}");
         return stepOk;
     }
 
@@ -1605,6 +1660,8 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        if (!IdleBare("(a)", watch))
+            yield break;
         foreach (float degrees in new[] { 15f, 25f })
         {
             under = degrees;
@@ -1612,11 +1669,8 @@ internal sealed partial class SelfTestRunner
             yield return FeedHold(left, pose, watch, 2.5f);
             if (!IdleKept(F($"(b) the look {degrees:0} deg under their face:"), watch, item))
                 yield break;
-            if (!watch.RingNow)
-            {
-                Fail("no ring on food at rest in their zone");
+            if (!IdleBare("(b)", watch))
                 yield break;
-            }
             yield return Sampled(
                 ShotAt(F($"feed-idle-look-{degrees:0}-under"), watch.Spot),
                 watch.Sample
@@ -1633,7 +1687,8 @@ internal sealed partial class SelfTestRunner
         pose.Hand = () => inv.Anchor(left ? 0 : BodySlotLayout.MaxHotbar - 1);
         watch = new FeedWatch(host, item, left);
         yield return FeedHold(left, pose, watch, 3f);
-        IdleKept("(d) at the belt:", watch, item);
+        if (IdleKept("(d) at the belt:", watch, item))
+            IdleBare("(d)", watch);
     }
 
     /// <summary>(c): food 0.2 m before their mouth with the look and the hand turned 60 degrees away.</summary>
@@ -1669,8 +1724,12 @@ internal sealed partial class SelfTestRunner
             },
             look: Aside
         );
-        if (IdleKept($"(c) looking away, {mpFrontNote}:", watch, item) && rested < 2f)
+        if (!IdleKept($"(c) looking away, {mpFrontNote}:", watch, item))
+            yield break;
+        if (rested < 2f)
             SetupFailed("the food never rested before their mouth: " + watch.Note());
+        else
+            IdleBare("(c)", watch);
     }
 
     /// <summary>(e): food 0.1 m from A's own mouth beside a friend (#359) is nobody's bite, and the trigger says "too far" at
@@ -1740,7 +1799,7 @@ internal sealed partial class SelfTestRunner
             watch,
             0.6f
         );
-        if (!IdleKept("(e) with the trigger:", watch, item))
+        if (!IdleKept("(e) with the trigger:", watch, item) || !IdleBare("(e)", watch))
             yield break;
         if (watch.OwnUse || !watch.Said(DenyReason.OutOfReach) || watch.HintOff > 0.1f)
         {
@@ -1774,7 +1833,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>(h) and (i): an item with a trigger use of its own, at rest in a friend's zone with the hand turned away,
-    /// shows no ring and the trigger is A's: a Balloon is tied to A, food with <c>TriggerEats</c> on is eaten.</summary>
+    /// shows no plate and the trigger is A's: a Balloon is tied to A, food with <c>TriggerEats</c> on is eaten.</summary>
     IEnumerator IdleOwnTrigger(bool left, string prefab, string clause, float apart)
     {
         yield return FeedGive(prefab, left);
@@ -1824,11 +1883,8 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        if (watch.Ring)
-        {
-            Fail($"{clause} a ring for an item that keeps its own trigger");
+        if (!IdleBare(clause, watch))
             yield break;
-        }
         yield return FeedSqueeze(
             left,
             pose,
@@ -1850,7 +1906,7 @@ internal sealed partial class SelfTestRunner
     static int TiedTo(Character ch) =>
         ch.refs.balloons.currentBalloonCount - ch.refs.balloons.heldBalloonCount;
 
-    /// <summary>(f): food 0.2 m under their mouth, but held out: it feeds by itself.</summary>
+    /// <summary>(f): food 0.2 m under their mouth, but held out: the plate shows and it feeds by itself.</summary>
     IEnumerator IdleLowOffer(bool left)
     {
         yield return FeedGive(MpFeedFood, left);
@@ -1879,6 +1935,8 @@ internal sealed partial class SelfTestRunner
             $"(f) low but held out, {mpFrontNote}: {watch.Note()}; {feedPoseNote ?? "never in place"}. ";
         if (!watch.Fed)
             Fail("(f) food held out 0.2 m under their mouth did not feed");
+        else if (watch.PlateOff > 0.1f || watch.FillMost < 0.3f)
+            Fail("(f) no filling plate on their mouth: " + watch.Note());
         yield return WaitFor(() => HeldItem() != item, 2f);
     }
 
@@ -1945,7 +2003,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// dummy.heal (#415, #147): a bandage held out before a friend's chest heals them, also while the free hand makes a
     /// fist; pulled back mid-cast it stops, though the hand still points at them; aimed from 1.8 m the trigger heals them;
-    /// at rest it does nothing; and on A's own forearm or chest it is A's, beside a friend who is hurt too.
+    /// at rest it does nothing; and on A's own forearm or chest it is A's, beside a friend who is hurt too. While the
+    /// trigger would go to them, the plate on them names the use and is the only one (<see cref="HealSaid"/>).
     /// </summary>
     IEnumerator HealFriend()
     {
@@ -2001,6 +2060,18 @@ internal sealed partial class SelfTestRunner
         yield return FeedStand(apart - 0.04f, ClearSide(left));
     }
 
+    /// <summary>The plate on the friend has the game's own words for the bandage on them ("heal" and their name), and nothing
+    /// else speaks of the bandage or fills beside it.</summary>
+    bool HealSaid(FeedWatch watch, Character host, Item item)
+    {
+        string want = $"{host.refs.interactible.GetItemPrompt(item)}\n{HintText.GiveHold}";
+        if (watch.Text != want)
+            Fail($"the plate on them must read '{want.Replace('\n', '/')}': {watch.Note()}");
+        else if (watch.Beside != null)
+            Fail("the plate on them must be the only one: " + watch.Note());
+        return stepOk;
+    }
+
     /// <summary>The bandage took at least a tenth off <see cref="DummyInjury"/>.</summary>
     static bool HealDone(Character ch) => Injury(ch) < DummyInjury - 0.1f;
 
@@ -2042,8 +2113,10 @@ internal sealed partial class SelfTestRunner
         yield return Hold(goesOn: false);
         if (!fist && !watch.Fed && Now < end)
         {
+            float pictures = Now;
             HostSideShot(host, "heal-ring");
             yield return Sampled(ShotAt("heal-ring", watch.Spot), watch.Sample);
+            end += Now - pictures;
             fillStop = float.PositiveInfinity;
             yield return Hold(goesOn: true);
         }
@@ -2059,10 +2132,12 @@ internal sealed partial class SelfTestRunner
             );
         else if (fist && !closed)
             SetupFailed("the free hand never closed during the cast");
-        else if (watch.RingOff > 0.1f || watch.FillMost < 0.3f)
-            Fail("no filling ring on their chest");
+        else if (watch.PlateOff > 0.1f || watch.FillMost < 0.3f)
+            Fail("no filling plate on their chest");
         else if (watch.Reached)
             Fail("the hand with the bandage reached for them");
+        else
+            HealSaid(watch, host, item);
     }
 
     /// <summary>A use the hold began ends once the item leaves them, wherever the hand points: the aim carries only the
@@ -2138,7 +2213,7 @@ internal sealed partial class SelfTestRunner
             goesOn: true
         );
         string note = F(
-            $"drawn back: {watch.Note()}, the use ended {endedAt - leftAt:0.00} s after the bandage left them, now {(item != null ? SocialHands.FeedGap(item, watch.Spot) : -1f):0.00} m off, ring {watch.RingNow} fill {watch.Fill:0.00}, injury {Injury(host):0.00}, off their aim {off} time(s), {FeedPick(left)}; {mpFrontNote}. "
+            $"drawn back: {watch.Note()}, the use ended {endedAt - leftAt:0.00} s after the bandage left them, now {(item != null ? SocialHands.FeedGap(item, watch.Spot) : -1f):0.00} m off, plate {watch.PlateNow} fill {watch.Fill:0.00}, injury {Injury(host):0.00}, off their aim {off} time(s), {FeedPick(left)}; {mpFrontNote}. "
         );
         healNote += note;
         if (off > 0 || float.IsPositiveInfinity(leftAt))
@@ -2147,8 +2222,10 @@ internal sealed partial class SelfTestRunner
             Fail("the bandage drawn back healed them");
         else if (!(endedAt - leftAt <= 0.7f))
             Fail("the use went on after the bandage was drawn back");
-        else if (!watch.RingNow || watch.Fill > 0.01f)
-            Fail("the aimed ring must stay, empty");
+        else if (!watch.PlateNow || watch.Fill > 0.01f)
+            Fail("the plate must stay while they are aimed at, without a bar");
+        else
+            HealSaid(watch, host, item);
     }
 
     IEnumerator HealAimed(bool left)
@@ -2166,11 +2243,10 @@ internal sealed partial class SelfTestRunner
             Look = () => watch.Spot,
         };
         yield return FeedHold(left, pose, watch, 1.5f);
-        if (watch.Cast || !watch.RingNow || watch.FillMost > 0.01f)
-        {
-            Fail("a bandage aimed at them must show an empty ring and wait: " + watch.Note());
+        if (watch.Cast || !watch.PlateNow || watch.FillMost > 0.01f)
+            Fail("a bandage aimed at them must show the plate, no bar, and wait: " + watch.Note());
+        if (!stepOk || !HealSaid(watch, host, item))
             yield break;
-        }
         yield return FeedSqueeze(
             left,
             pose,
@@ -2183,6 +2259,10 @@ internal sealed partial class SelfTestRunner
         );
         if (!watch.Fed || !HealDone(host))
             Fail("the trigger aimed at them did not heal them");
+        else if (watch.FillMost < 0.3f)
+            Fail("no filling plate on their chest");
+        else
+            HealSaid(watch, host, item);
     }
 
     IEnumerator HealAtRest(bool left)
@@ -2290,8 +2370,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// dummy.feed-lying (#415): a friend fully passed out on the ground. The mouth spot and its ring lie on the drawn mouth.
-    /// From 1.5 m the trigger feeds them, and a fist of the free hand meanwhile starts no carry; food held down to them,
+    /// dummy.feed-lying (#415): a friend fully passed out on the ground. The mouth spot and its plate lie on the drawn mouth.
+    /// From 1.5 m the aim alone shows no plate; the trigger feeds them, and a fist of the free hand meanwhile starts no carry; food held down to them,
     /// with the look on it, feeds them by itself.
     /// </summary>
     IEnumerator FeedLying()
@@ -2310,9 +2390,9 @@ internal sealed partial class SelfTestRunner
         if (FeedOver)
             yield break;
         // How far off on the level the eye is that far from the mouth: up a slope a lying head is only 0.6 m under it.
-        float Level(float eyeOff)
+        float Level(float eyeOff, float mostUnder = float.PositiveInfinity)
         {
-            float under = VRRig.Instance.Head.position.y - Mouth().y;
+            float under = Mathf.Min(VRRig.Instance.Head.position.y - Mouth().y, mostUnder);
             return Mathf.Sqrt(Mathf.Max(eyeOff * eyeOff - under * under, 0.16f));
         }
         yield return FeedOverHead(host, () => Level(1.5f));
@@ -2334,32 +2414,44 @@ internal sealed partial class SelfTestRunner
         };
         var watch = new FeedWatch(host, item, left);
         yield return FeedHold(left, pose, watch, 1.5f);
-        if (watch.Cast || !watch.RingNow || watch.RingOff > 0.1f || watch.FillMost > 0.01f)
+        if (watch.Cast || watch.Plate)
         {
             Fail(
-                $"aimed at the lying friend, an empty ring must stand on their mouth: {watch.Note()}; {FeedPick(left)}; {mpFrontNote}"
+                $"food only pointed at the lying friend must show nothing and wait: {watch.Note()}; {FeedPick(left)}; {mpFrontNote}"
             );
             yield break;
         }
-        HostSideShot(host, "feed-lying-ring");
-        yield return Sampled(ShotAt("feed-lying-ring", Mouth()), watch.Sample);
         int carries = SocialHands.CarryStarts;
         float castAt = float.PositiveInfinity;
         bool closed = false;
-        yield return FeedSqueeze(
-            left,
-            pose,
-            watch,
-            GameTiming.Budget(GameTiming.FeedSeconds(item), 1f),
+        bool Fed()
+        {
+            if (watch.Cast)
+                castAt = Mathf.Min(castAt, Now);
+            closed |= Now >= castAt + 0.2f;
+            Script(free).Grip = closed ? 1f : 0f;
+            return watch.Fed;
+        }
+        float budget = GameTiming.Budget(GameTiming.FeedSeconds(item), 1f);
+        float fedBy = Now + budget;
+        Affordance.ResetGate();
+        Script(left).TriggerTouch = true;
+        Script(left).Trigger = 1f;
+        yield return FeedHold(left, pose, watch, budget, () => Fed() || watch.FillMost >= 0.3f);
+        float pictures = Now;
+        HostSideShot(host, "feed-lying-ring");
+        yield return Sampled(
+            ShotAt("feed-lying-ring", Mouth()),
             () =>
             {
-                if (watch.Cast)
-                    castAt = Mathf.Min(castAt, Now);
-                closed |= Now >= castAt + 0.2f;
-                Script(free).Grip = closed ? 1f : 0f;
-                return watch.Fed;
+                watch.Sample();
+                Fed();
             }
         );
+        fedBy += Now - pictures;
+        yield return FeedHold(left, pose, watch, Mathf.Max(fedBy - Now, 0.1f), Fed);
+        Script(left).Trigger = 0f;
+        yield return FeedHold(left, pose, watch, 0.4f);
         // The fist stays closed past the feed: nothing of it may fire late either.
         yield return Wait(0.5f);
         Script(free).Grip = 0f;
@@ -2367,6 +2459,11 @@ internal sealed partial class SelfTestRunner
         note += $"aimed: {watch.Note()}; {mpFrontNote}. ";
         if (!LyingFed(watch, "aimed at the lying friend, the trigger", note))
             yield break;
+        if (watch.PlateOff > 0.1f || watch.FillMost < 0.3f)
+        {
+            Fail("the trigger must bring a filling plate on the lying friend's mouth: " + note);
+            yield break;
+        }
         if (!closed || SocialHands.CarryStarts != carries || host.data.carrier != null)
         {
             Fail($"a fist during the feed must start no carry (closed {closed}): {note}");
@@ -2379,30 +2476,47 @@ internal sealed partial class SelfTestRunner
             yield return LyingReady(host);
         if (FeedOver)
             yield break;
+        // Down a slope a lying mouth is up to 1.45 m under a standing eye, out of an arm's reach: A then stoops over them, as a
+        // player does. The level distance is for that eye.
+        const float Over = 0.2f;
         // Nearer, the food is as near A's own mouth as theirs, and nobody's.
-        yield return FeedOverHead(host, () => Level(1.2f));
+        yield return FeedOverHead(host, () => Level(1.2f, RealScale.World(StoopReach) + Over));
         if (FeedOver)
             yield break;
         item = HeldItem();
-        yield return MoveTrack(left, LowAhead(left), 0.3f);
         var held = new FeedWatch(host, item, left);
+        float offeredAt = float.PositiveInfinity,
+            castStart = float.PositiveInfinity;
+        void Watch()
+        {
+            held.Sample();
+            if (held.PlateNow)
+                offeredAt = Mathf.Min(offeredAt, Now);
+            if (held.Cast)
+                castStart = Mathf.Min(castStart, Now);
+        }
+        // Watched from the way there on: low ahead of A the food is already held out to someone on the ground, and the
+        // 0.5 s hold can run out while HoldBefore still waits for the hand to settle.
+        yield return Sampled(StoopOver(Mouth() + Vector3.up * Over, 0.5f), Watch);
+        yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), Watch);
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
-        yield return HoldBefore(
-            left,
-            item,
-            Mouth,
-            0.3f,
-            () =>
-            {
-                held.Sample();
-                return held.Fed || Now >= end;
-            },
-            look: Mouth
+        yield return Sampled(
+            HoldBefore(left, item, Mouth, 0.3f, () => held.Fed || Now >= end, look: Mouth),
+            Watch
         );
-        note += $"held down: {held.Note()}; {feedPoseNote ?? "never in place"}; {mpFrontNote}.";
+        note += F(
+            $"held down, stooped {headDrop:0.00} m: plate {castStart - offeredAt:0.00} s before the use, {held.Note()}; {feedPoseNote ?? "never in place"}; {mpFrontNote}."
+        );
         if (!LyingFed(held, "food held down to the lying friend", note))
             yield break;
+        // No trigger here: a plate before the cast is the offer's.
+        if (!(offeredAt < castStart) || held.PlateOff > 0.1f)
+        {
+            Fail("food held down to the lying friend must show the plate before the use: " + note);
+            yield break;
+        }
         yield return WaitFor(() => HeldItem() != item, 2f);
+        yield return StandUp(left);
         yield return FeedLetGo();
         yield return MpRest();
         stepNote = note;

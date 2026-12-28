@@ -5309,7 +5309,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// dummy.carry's one-hand leg (#403 F47): the left hand alone on the lying host, which <c>CarryBothHands</c> does
-    /// not lift, gets the "other hand goes here" ring at the free hand after 0.6 s (SocialHands.NudgeCarry). Here the
+    /// not lift, gets the plate that asks for the other hand, on their body at the free hand's side, after 0.6 s (SocialHands.NudgeCarry). Here the
     /// step shows its own coach on the free hand 0.3 s in, so the cue budget (<see cref="DenyGate.SameSeconds"/>,
     /// 0.9 s per reason and hand) holds the nudge back when it first asks: it must still show once the budget allows.
     /// The left hand then opens; <paramref name="note"/> gets what was seen.
@@ -5344,7 +5344,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return ExpectCue(false, DenyReason.Coach, mark, 2.5f, seen: false);
+        bool cued = stepOk;
+        if (cued)
+            yield return PlateReads(
+                HintSlot.CoachRight,
+                $"{LocalizedText.GetText("CARRY").Replace("#", host.characterName)}\n{HintText.TakeHold}"
+            );
         Script(true).Grip = 0f;
+        if (cued && !stepOk)
+            yield break;
         if (!stepOk)
         {
             failNote =

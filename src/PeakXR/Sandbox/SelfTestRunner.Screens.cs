@@ -560,7 +560,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.119: a 6-character dialog typed by poking with the right fingertip ("ab12,'"), a seventh key refused
-    /// as full (PackFull: its ring, no tint) with the text unchanged, two laser clicks beside the keys that do nothing
+    /// as full (PackFull: its plate asks for a letter less, no tint) with the text unchanged, two laser clicks beside the keys that do nothing
     /// (<see cref="PressBesideKeys"/>), Shift on with its label at 4.5:1 on the key
     /// (shot), then Done submits it.</summary>
     IEnumerator KeyboardTypeStep()
@@ -602,6 +602,8 @@ internal sealed partial class SelfTestRunner
         float since = CueMark();
         yield return PokeKey('x', KeyKind.Character);
         yield return ExpectCue(false, DenyReason.PackFull, since);
+        if (stepOk)
+            yield return PlateReads(HintSlot.RefusalRight, HintText.KeyFieldFull);
         if (!stepOk)
             yield break;
         if (VRKeyboard.DialogText != typed)

@@ -1,320 +1,318 @@
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Framework;
 using PeakXR.Interact;
-using PeakXR.Rig;
+using PeakXR.Interact.Physical;
+using PeakXR.Interact.Tools;
+using PeakXR.Social;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
+using PeakXR.UI.HandWidgets;
 using PeakXR.VR;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 using Zorro.Core;
 using Zorro.Settings;
 
 namespace PeakXR.UI.Spatial;
 
 /// <summary>
-/// U1: the interact prompt at the thing it is about. <c>GUIManager.RefreshInteractablePrompt</c> (A/GUIManager.cs:1071)
-/// fills <c>interactName</c> and <c>interactPromptPrimary/Secondary/Hold</c> (A/GUIManager.cs:84-92) for
-/// <c>Interaction.currentHovered</c> (A/Interaction.cs:15); those groups move into a box posed just above the
-/// silhouette of <c>IInteractible.Center()</c> (A/IInteractible.cs:13) as you see it, at the depth of its front
-/// (<see cref="SpatialMath.TargetLabel"/>), so the text never crosses the object or a hand reaching into it; level,
-/// facing you, at a constant angular size, its small action prompts scaled up and their monitor backings hidden. Prompts
-/// that have no target sit above the acting hand instead: the piton prompt while climbing (SETPITON,
-/// A/GUIManager.cs:1106-1110), the lunge prompt (<c>interactPromptLunge</c>, :94, set at :397) and the web
-/// struggle prompt (<c>strugglePrompt</c>, :100, shown from A/CharacterAfflictions.cs:803). The hold ring of a held
-/// interaction (ui.hand) goes just below the label through <see cref="TryRing"/>.
-/// D10 (cue audit): in VR the game's own prompt text shows, as on a flat screen; a hand prompt that appears gives its
-/// hand a contact tick (lunge and struggle also a notice). The item or object name shows only with
-/// <c>UI.TargetNames</c> (or an item in colour-blind mode, <c>UI.ColorBlindNames</c>); without it a plain pickup shows
-/// no PICKUP text either, only the game's glow on what the hand would grab (<see cref="GripGlow"/>, ticked by
-/// <see cref="SpatialRuntime"/> apart from this prompt, so <c>UI.TargetPrompt</c> off keeps it). A target that
-/// takes a held interaction gets the game's hold ring beside its prompt (<see cref="PoseHold"/>).
-/// P2-6: the label draws over smoke and particles, but when rock (<c>HelperFunctions.terrainMapMask</c>,
-/// A/HelperFunctions.cs:27) stands between the eye and it, short of the target's own surface
-/// (<see cref="PromptOcclusion"/>), it and its hold ring ease to 30% alpha, checked a few times a second.
+/// U1: the interact prompt as a plate at the thing it is about (<see cref="HintSlot.Target"/>), in the game's own words.
+/// <c>GUIManager.RefreshInteractablePrompt</c> (A/GUIManager.cs:1071) writes them into <c>interactName</c> and
+/// <c>interactPromptPrimary/Secondary/Hold</c> (:84-92) for <c>Interaction.currentHovered</c> (A/Interaction.cs:15). While
+/// the plate stands in for those widgets they wait in a box at alpha 0, still active, so the game and its localisation keep
+/// writing them.
+/// While <c>Interaction.currentHeldInteractible</c> is set, that is the target, and the plate shows the hold's progress as
+/// its bar. A pocketed piton's cast (<see cref="HandPiton"/>) shows its bar at the rock. What has no thing in the world has
+/// a plate too: the web struggle (<c>strugglePrompt</c>, :100, shown from A/CharacterAfflictions.cs:803) stands ahead under
+/// the gaze, the lunge (<c>interactPromptLunge</c>, :94, set at :397) at the wall hold.
+/// A plain pickup gets its plate only with a name to show (<see cref="TargetNameRule"/>), and only while the grip would
+/// take it, for <see cref="TakeSeconds"/>: a hand that sweeps past raises none. Without it there is the game's glow alone
+/// (<see cref="GripGlow"/>, ticked by <see cref="SpatialRuntime"/> apart from this prompt, so <c>UI.TargetPrompt</c> off
+/// keeps it). A lunge or struggle prompt that appears also ticks its hand and plays the notice.
 /// </summary>
 internal sealed class TargetPrompt
 {
-    private const float Spacing = 6f;
-    private const float RingDegrees = 3.5f;
-    private const int Parts = 6;
+    /// <summary>How long the grip must have been able to take a plain pickup before its plate comes up.</summary>
+    internal const float TakeSeconds = 0.3f;
 
-    /// <summary>Nearest the no-target prompt above a hand sits to the eye, metres (the refusal labels' floor).</summary>
-    private const float MinHandDistance = 0.45f;
+    /// <summary>Where the struggle's plate stands: metres ahead, and degrees above the gaze.</summary>
+    internal const float StruggleDistance = 1f;
+    internal const float StruggleRaise = -20f;
 
-    /// <summary>Smallest text, in HUD pixels: <see cref="ReadableText.PromptDegrees"/> (the target name's ~2 degrees)
-    /// at the floor <see cref="SpatialRuntime.MinDegreesPerPixel"/>. The game's action prompts are sized for a monitor
-    /// and its lowercase font read as specks at the 1.3 degree floor.</summary>
-    private static readonly float MinFontPixels = ReadableText.Pixels(
-        ReadableText.PromptDegrees,
-        SpatialRuntime.MinDegreesPerPixel
-    );
+    private const string Grip = "[Grip]";
+    private const string GripHold = "[Grip] hold";
 
-    /// <summary>Frames to keep measuring after a target change: the game writes the new name a frame later.</summary>
-    private const int RestackFrames = 3;
-
-    /// <summary>Angular size of the hold ring: a touch above the text line it sits beside.</summary>
-    private const float GlyphDegrees = 1.8f;
-
-    private static bool holdWarned;
-
-    private static readonly List<Renderer> renderers = new();
-    private static readonly List<TMP_Text> texts = new();
-    private static TargetPrompt current;
+    private static readonly List<TMP_Text> Texts = new();
+    private static bool? socialActive;
 
     private readonly SpatialBox box = new("PeakXR_TargetPrompt");
-    private readonly GameObject[] parts = new GameObject[Parts];
-    private readonly bool[] shown = new bool[Parts];
+    private TMP_Text lungeText,
+        struggleText;
+
     private IInteractible target;
-    private Item heldItem;
-    private float radius = 0.1f,
-        heldRadius,
-        height;
-    private bool anyShown,
-        warned;
-    private int resolvedFrame = -1,
-        restack;
-    private float dim = 1f,
-        nextOcclusionCheck;
-    private bool occluded;
+    private bool holding;
+    private float radius;
 
-    /// <summary>The primary prompt (PICKUP), hidden in VR for a plain pickup whose name is hidden.</summary>
-    private readonly List<CanvasRenderer> primaryTexts = new();
+    /// <summary>Since when no grip would take the target.</summary>
+    private float untakenAt;
 
-    /// <summary>The target's name (<c>interactName</c>), hidden in VR unless <c>UI.TargetNames</c>.</summary>
-    private readonly List<CanvasRenderer> nameTexts = new();
+    // What the plate reads, and what it was made of: a new string only when one of them changes.
+    private string line,
+        title,
+        how,
+        feed;
+    private bool pickup,
+        feedLeft;
 
-    /// <summary>Box-local right end of the primary prompt's text, where the hold ring goes.</summary>
-    private Vector2 primaryEnd;
-
-    /// <summary>The hold ring beside the prompt: the game's empty hold-ring track, a child of the box.</summary>
-    private Image holdRing;
-    private bool holdOn;
-    private bool nameHidden,
-        lungeShown,
+    private string pitonText;
+    private bool lungeShown,
         pitonShown,
         struggleShown;
 
-    /// <summary>For the self-test: the target's name is hidden now (VR, <c>UI.TargetNames</c> off).</summary>
-    public static bool NameHidden => current != null && current.nameHidden;
-
-    /// <summary>For the self-test: the label's alpha now (<see cref="PromptOcclusion.DimAlpha"/> behind rock).</summary>
-    public static float Dim => current != null ? current.dim : 1f;
-
-    /// <summary>For the self-test: the last occlusion check's terrain hit (-1: none), eye-to-prompt distance and
-    /// target radius, so a failed vr.242 says which side of <see cref="PromptOcclusion.Blocked"/> it fell on.</summary>
-    public static float LastHit { get; private set; } = -1f;
-
-    public static float LastDistance { get; private set; }
-
-    public static float LastRadius { get; private set; }
-
-    /// <summary>For the self-test: a glyph for <paramref name="verb"/> is drawn now; only <see cref="PromptVerb.Hold"/>
-    /// ever is.</summary>
-    public static bool Drawn(PromptVerb verb) => DrawnRoot(verb) != null;
-
-    /// <summary>For the self-test: the hold ring's <c>Image</c> drawn now for <paramref name="verb"/> (facing the eye
-    /// along its forward), or null.</summary>
-    public static Transform DrawnRoot(PromptVerb verb)
-    {
-        var prompt = current;
-        if (prompt == null || verb != PromptVerb.Hold)
-            return null;
-        var ring = prompt.holdRing;
-        return ring != null && ring.isActiveAndEnabled ? ring.transform : null;
-    }
-
-    /// <summary>
-    /// Where ui.hand puts the progress ring of a held interaction: under the target's label. Computed on demand from
-    /// this frame's hover, so the ring never trails a frame behind a target change.
-    /// </summary>
-    public static bool TryRing(VRRig rig, out Vector3 position, out float width)
-    {
-        position = default;
-        width = 0f;
-        if (!LabelFrame(rig, out var p, out var up, out var half))
-            return false;
-        width = SpatialMath.SpanMeters(Vector3.Distance(p, rig.Head.position), RingDegrees);
-        // Down along the label's own face, which faces the eye: world down shrinks to nothing when you look down on
-        // a target, and the ring then sat on the text (OPEN over a suitcase at your feet).
-        position = p - up * (half + width * 0.7f);
-        return true;
-    }
-
-    /// <summary>This frame's label centre, its up axis (square to the eye's line) and half its height in metres:
-    /// <see cref="TryRing"/> hangs the ring under it, and the self-test checks the ring clears it.</summary>
-    public static bool LabelFrame(
-        VRRig rig,
-        out Vector3 center,
-        out Vector3 up,
-        out float halfHeight
-    )
-    {
-        center = up = default;
-        halfHeight = 0f;
-        var prompt = current;
-        if (prompt == null || !prompt.box.Holding || rig == null || rig.Head == null)
-            return false;
-        prompt.Resolve();
-        if (prompt.target == null || !prompt.TargetPose(rig, out center, out var mpp, out _))
-            return false;
-        up = SpatialRuntime.FaceEye(center, rig.Head.position, rig.Head.up) * Vector3.up;
-        halfHeight = prompt.height * 0.5f * mpp;
-        return true;
-    }
-
+    /// <summary>Puts the game's widgets back on the HUD. The plate fades once nobody asks for it.</summary>
     public void Release()
     {
-        SetTextAlpha(1f);
-        dim = 1f;
-        occluded = false;
-        box.SetAlpha(1f);
-        SetAlpha(nameTexts, 1f);
-        primaryTexts.Clear();
-        nameTexts.Clear();
-        ClearGlyphs();
         box.Restore();
-        target = null;
-        if (current == this)
-            current = null;
+        Clear();
     }
 
     public void Forget()
     {
-        primaryTexts.Clear();
-        nameTexts.Clear();
-        ClearGlyphs();
         box.Forget();
+        Clear();
+    }
+
+    private void Clear()
+    {
+        lungeText = struggleText = null;
         target = null;
-        if (current == this)
-            current = null;
+        line = title = how = feed = pitonText = null;
+        // So the next hand prompt ticks again.
+        lungeShown = pitonShown = struggleShown = false;
     }
 
     public void Tick(GUIManager gui, RectTransform hudRoot, VRRig rig)
     {
+        var c = Character.localCharacter;
+        if (c == null)
+            return;
         if (!box.Holding)
         {
             Grab(gui, hudRoot);
             if (!box.Holding)
                 return;
         }
-        current = this;
-        Resolve();
+        Hands(gui, c, rig);
+        Resolve(gui, c);
 
-        bool changed = false;
-        anyShown = false;
-        for (int i = 0; i < Parts; i++)
-        {
-            bool on = parts[i] != null && parts[i].activeSelf;
-            anyShown |= on;
-            if (on != shown[i])
-            {
-                shown[i] = on;
-                changed = true;
-            }
-        }
-        if (changed || restack > 0)
-        {
-            height = box.Stack(Spacing);
-            restack = changed ? RestackFrames : restack - 1;
-            if (parts[1] != null && parts[1].transform is RectTransform rect)
-            {
-                var b = box.ContentBounds(rect);
-                primaryEnd = new Vector2(b.xMax, b.center.y);
-            }
-        }
-
-        box.SetVisible(target != null || anyShown);
-        var cfg = SpatialFeature.Settings;
-        nameHidden =
-            VRSession.Active
-            && !TargetNameRule.Show(
-                cfg.TargetNames.Value,
-                cfg.ColorBlindNames.Value,
-                GameColorBlind(),
-                target is Item
+        bool casting =
+            HandWidgetsRuntime.Progress(out var source, out float fraction)
+            && source == ProgressSource.ClimbingSpike
+            && HandWidgetsRuntime.BarInPlate;
+        if (!casting)
+            pitonText = null;
+        if (casting)
+            HintPlates.Show(
+                HintSlot.Target,
+                pitonText ??= LocalizedText.GetText("SETPITON"),
+                PitonSpot(c),
+                HintPlates.SpotRadius,
+                fraction
             );
-        SetAlpha(nameTexts, nameHidden ? 0f : 1f);
-        // Names off: a plain pickup is shown by its glow alone (GripGlow), not its PICKUP text. A ground pack is one
-        // too with the VR backpack wheel on (Inventory.InventoryPatches.GroundPackPickup); else its OPEN text stays.
-        SetTextAlpha(
-            nameHidden && target is Item && (target is not Backpack || Inventory.PackHold.PanelOn)
-                ? 0f
-                : 1f
+        else if (holding)
+            ShowTarget(HandWidgetsRuntime.BarInPlate ? HeldFraction() : -1f);
+        else if (struggleShown)
+            Struggle(gui, rig);
+        else if (lungeShown)
+            AtHold(c, lungeText);
+        else if (target != null)
+        {
+            if (!pickup || (Named() && Time.unscaledTime - untakenAt >= TakeSeconds))
+                ShowTarget(-1f);
+        }
+        else if (pitonShown)
+            AtHold(c, gui.secondaryInteractPromptText);
+    }
+
+    /// <summary>Again right before rendering: the struggle's plate goes with the head.</summary>
+    public void Pose(GUIManager gui, VRRig rig)
+    {
+        if (box.Holding && struggleShown && !holding && pitonText == null)
+            Struggle(gui, rig);
+    }
+
+    private void ShowTarget(float bar)
+    {
+        // One plate per suitcase: "Lift" says what the bar waits for.
+        if (target is Luggage lug && LidGesture.Coaching(lug))
+            return;
+        HintPlates.Show(HintSlot.Target, line, target.Center(), radius, bar);
+    }
+
+    private static void AtHold(Character c, TMP_Text words)
+    {
+        if (words != null)
+            HintPlates.Show(HintSlot.Target, words.text, c.data.climbPos, HintPlates.SpotRadius);
+    }
+
+    private void Struggle(GUIManager gui, VRRig rig)
+    {
+        if (struggleText == null)
+            return;
+        var head = rig.Head;
+        var (way, _) = PanelMath.RaisedView(
+            head.forward.ToNumerics(),
+            head.up.ToNumerics(),
+            StruggleRaise
         );
-        PickCues(rig);
-        Pose(rig);
-        Occlusion(rig);
+        HintPlates.Show(
+            HintSlot.Target,
+            struggleText.text,
+            head.position + way.ToUnity() * Rig.RealScale.World(StruggleDistance),
+            0f,
+            // The game fades its own prompt in (CharacterAfflictions.cs:803-805).
+            alpha: gui.strugglePrompt.alpha,
+            pointer: false
+        );
     }
 
-    /// <summary>P2-6: one terrain ray from the eye to the label every <see cref="PromptOcclusion.CheckSeconds"/>
-    /// (a new target at once); the label and its hold ring ease toward the result. Allocation-free.</summary>
-    private void Occlusion(VRRig rig)
+    /// <summary>0 from the first held frame; also for a 0/0 on a hold that takes no time.</summary>
+    private static float HeldFraction()
     {
-        if (!VRSession.Active || target == null || box.Rect == null)
-            occluded = false;
-        else if (Time.unscaledTime >= nextOcclusionCheck)
+        float progress = Interaction.instance.constantInteractableProgress;
+        return progress > 0f ? Mathf.Clamp01(progress) : 0f;
+    }
+
+    /// <summary>Where the cast piton goes in: at the hand on the rock, else at the wall hold. A piton held in the hand on
+    /// the ground has neither, and <c>climbPos</c> is then the last climb's.</summary>
+    private static Vector3 PitonSpot(Character c)
+    {
+        if (HandPiton.Placing)
+            return HandPiton.Point;
+        var held = c.data.currentItem;
+        return c.data.isClimbing || held == null ? c.data.climbPos : held.Center();
+    }
+
+    /// <summary>Follows this frame's held interaction, else the hovered target, and what the game says about it.</summary>
+    private void Resolve(GUIManager gui, Character c)
+    {
+        var interaction = Interaction.instance;
+        IInteractible held = interaction != null ? interaction.currentHeldInteractible : null;
+        holding = held.UnityObjectExists();
+        var next =
+            holding ? held
+            : interaction != null ? interaction.currentHovered
+            : null;
+        if (!next.UnityObjectExists())
+            next = null;
+        if (!ReferenceEquals(next, target))
         {
-            nextOcclusionCheck = Time.unscaledTime + PromptOcclusion.CheckSeconds;
-            var eye = rig.Head.position;
-            var to = box.Rect.position - eye;
-            float d = to.magnitude;
-            float hit = -1f;
-            if (
-                d > 1e-3f
-                && Physics.Raycast(
-                    eye,
-                    to / d,
-                    out var h,
-                    d,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-                && !(target is Component comp && h.collider.transform.IsChildOf(comp.transform))
-            )
-                hit = h.distance;
-            occluded = PromptOcclusion.Blocked(hit, d, radius);
-            LastHit = hit;
-            LastDistance = d;
-            LastRadius = radius;
+            target = next;
+            line = title = how = feed = null;
+            untakenAt = Time.unscaledTime;
+            radius = target is Component thing ? HintPlates.Radius(thing) : HintPlates.SpotRadius;
         }
-        dim = PromptOcclusion.Ease(dim, occluded, Time.unscaledDeltaTime);
-        box.SetAlpha(dim);
-    }
-
-    public void Pose(VRRig rig)
-    {
-        PoseBox(rig);
-        PoseHold(rig);
-    }
-
-    private void PoseBox(VRRig rig)
-    {
-        if (!box.Holding)
+        if (target == null)
             return;
-        var eye = rig.Head.position;
-        if (target != null && TargetPose(rig, out var p, out var mpp, out _))
+        pickup = !holding && Pickup(target);
+        if (pickup && !Taken(target))
+            untakenAt = Time.unscaledTime;
+        // The game writes a new target's words a frame after it is hovered.
+        if (ReferenceEquals(GripGlow.GameLit(gui), target))
+            Read(gui, c);
+    }
+
+    private void Read(GUIManager gui, Character c)
+    {
+        // Off for a friend you can only use an item on.
+        string action = gui.interactPromptPrimary.activeSelf ? gui.interactPromptText.text : null;
+        string newTitle = pickup ? gui.interactNameText.text : action;
+        string newHow =
+            holding ? null
+            : pickup ? action
+            : HowTo(c);
+        string newFeed = holding ? null : Feed(gui, c);
+        // The free hand's trigger gives it.
+        bool newLeft = !LocalHold.ItemInLeftHand;
+        if (newTitle == title && newHow == how && newFeed == feed && newLeft == feedLeft)
+            return;
+        title = newTitle;
+        how = newHow;
+        feed = newFeed;
+        feedLeft = newLeft;
+        if (feed != null)
         {
-            box.Pose(p, SpatialRuntime.FaceEye(p, eye, rig.Head.up), mpp);
+            line = HintText.OnFriend(title, how, feed, feedLeft);
             return;
         }
-        if (!anyShown)
-            return;
-        // No target: above the hand that acts (the piton's setting hand, else the pointing hand, else the dominant one).
-        var hand = rig.Hand(ActingLeft(pitonShown));
-        if (hand == null)
-            return;
-        var at = hand.position + Vector3.up * 0.14f;
-        at += (eye - at).normalized * 0.04f;
-        // Never nearer than a comfortable focus, like the refusal labels: a hand raised to the face would cross the eyes.
-        var fromEye = at - eye;
-        if (fromEye.magnitude < MinHandDistance)
-            at = eye + fromEye.normalized * MinHandDistance;
-        box.Pose(
-            at,
-            SpatialRuntime.FaceEye(at, eye, rig.Head.up),
-            SpatialMath.MetersPerPixel(Vector3.Distance(at, eye), SpatialRuntime.DegreesPerPixel)
+        // A campfire that waits for a scout lists who is missing on lines of its own: those are the rows.
+        line =
+            string.IsNullOrWhiteSpace(title) ? null
+            : how == null || title.Contains('\n') ? HintText.FromGame(title)
+            : pickup ? $"{title}\n{Grip} {how}"
+            : $"{title}\n{how}";
+    }
+
+    /// <summary>The game's words for the held item on the friend looked at. Null while <c>Social.FeedAtMouth</c> is on (the
+    /// friend's own plate says them then), for a use the bare trigger is refused for
+    /// (<see cref="SocialHands.FeedSqueezeOnly"/>), and for the piton text the game writes over them
+    /// (A/GUIManager.cs:1106-1110).</summary>
+    private string Feed(GUIManager gui, Character c)
+    {
+        if (
+            target is not CharacterInteractible friend
+            || pitonShown
+            || !gui.interactPromptSecondary.activeSelf
+        )
+            return null;
+        // Resolved once, after every install: without interact.social the friend has no plate of their own.
+        socialActive ??= FeatureManager.IsActive<SocialFeature>();
+        if (socialActive.Value && SocialConfig.Instance.FeedAtMouth)
+            return null;
+        var item = c.data.currentItem;
+        if (item != null && SocialHands.FeedSqueezeOnly(c, item, friend.character))
+            return null;
+        string words = gui.secondaryInteractPromptText.text;
+        return string.IsNullOrWhiteSpace(words) ? null : words;
+    }
+
+    private string HowTo(Character c)
+    {
+        if (target is IInteractibleConstant constant && constant.IsConstantlyInteractable(c))
+            return GripHold;
+        return
+            target is CharacterInteractible friend
+            && friend.character.data.carrier != c
+            && SocialConfig.Instance.CarryBothHands
+            ? HintText.CarryBothHands
+            : Grip;
+    }
+
+    /// <summary>One grip puts it in the hand. A ground pack is one only with the VR backpack wheel on
+    /// (Inventory.InventoryPatches.GroundPackPickup); without it the grip opens it.</summary>
+    private static bool Pickup(IInteractible thing) =>
+        thing is FakeItem
+        || (thing is Item && (thing is not Backpack || Inventory.PackHold.PanelOn));
+
+    /// <summary>A grip closed now would take it: the rule <see cref="GripGlow"/> lights it by (#429).</summary>
+    private static bool Taken(IInteractible thing) =>
+        ReferenceEquals(PhysicalInteraction.GripPreview(true), thing)
+        || ReferenceEquals(PhysicalInteraction.GripPreview(false), thing)
+        || (
+            PhysicalInteraction.HeadPickTakeable
+            && ReferenceEquals(PhysicalInteraction.HeadPick, thing)
+        );
+
+    private static bool Named()
+    {
+        var cfg = SpatialFeature.Settings;
+        return TargetNameRule.Show(
+            cfg.TargetNames.Value,
+            cfg.ColorBlindNames.Value,
+            GameColorBlind(),
+            isItem: true
         );
     }
 
@@ -334,98 +332,18 @@ internal sealed class TargetPrompt
         return colorblind != null && colorblind.Value == OffOnMode.ON;
     }
 
-    /// <summary>Follows this frame's hovered target; a new one gets measured.</summary>
-    private void Resolve()
+    /// <summary>A hand prompt that just appeared ticks its hand; lunge and struggle also play the notice.</summary>
+    private void Hands(GUIManager gui, Character c, VRRig rig)
     {
-        if (resolvedFrame == Time.frameCount)
-            return;
-        resolvedFrame = Time.frameCount;
-        var c = Character.localCharacter;
-        var held = c != null ? c.data.currentItem : null;
-        if (held != heldItem)
-        {
-            heldItem = held;
-            heldRadius = held != null ? Radius(held) : 0f;
-        }
-        var interaction = Interaction.instance;
-        var hovered = interaction != null ? interaction.currentHovered : null;
-        if (!hovered.UnityObjectExists())
-            hovered = null;
-        if (hovered == target)
-            return;
-        target = hovered;
-        if (target == null)
-            return;
-        nextOcclusionCheck = 0f;
-        radius = target is Component comp ? Radius(comp) : 0.1f;
-        restack = RestackFrames;
-    }
+        // SETPITON (A/GUIManager.cs:1106-1110) shows only while Tools.HandPiton is off (AimPatches.PitonPrompt).
+        bool piton =
+            gui.interactPromptSecondary.activeSelf
+            && c.data.isClimbing
+            && c.data.climbingSpikeCount > 0;
+        bool lunge = gui.interactPromptLunge.activeSelf;
+        bool struggle = gui.strugglePrompt != null && gui.strugglePrompt.gameObject.activeSelf;
 
-    private bool TargetPose(VRRig rig, out Vector3 position, out float mpp, out float distance)
-    {
-        position = default;
-        mpp = distance = 0f;
-        if (!target.UnityObjectExists())
-            return false;
-        var eye = rig.Head.position;
-        // Clear the label's lower edge, or the ring under it while a held interaction runs (TryRing).
-        var interaction = Interaction.instance;
-        var below = height * 0.5f * SpatialRuntime.DegreesPerPixel;
-        if (interaction != null && ReferenceEquals(interaction.currentHeldInteractible, target))
-            below += RingDegrees * 1.2f;
-        // Clear of the item in your hand too (food held over a fire), unless that item is the target.
-        bool avoid = heldItem != null && !ReferenceEquals(heldItem, target);
-        position = SpatialMath
-            .TargetLabel(
-                target.Center().ToNumerics(),
-                eye.ToNumerics(),
-                radius,
-                below,
-                avoid ? heldItem.Center().ToNumerics() : default,
-                avoid ? heldRadius : 0f
-            )
-            .ToUnity();
-        distance = Vector3.Distance(position, eye);
-        mpp = SpatialMath.MetersPerPixel(distance, SpatialRuntime.DegreesPerPixel);
-        return true;
-    }
-
-    /// <summary>The hand a prompt without a target belongs to. The piton prompt (SETPITON), shown only while
-    /// Tools.HandPiton is off (AimPatches.PitonPrompt hides it otherwise), goes to the secondary-use hand. Any other prompt goes to the pointing hand, else the dominant
-    /// one.</summary>
-    private static bool ActingLeft(bool piton)
-    {
-        var c = Character.localCharacter;
-        if (piton && c != null)
-            return PhysicalInteraction.UseHandLeft(c, secondary: true);
-        var aim = PhysicalInteraction.AimHand;
-        return aim >= 0 ? aim == 0 : VRInput.LeftHanded;
-    }
-
-    /// <summary>The game's primary prompt text (GUIManager.cs:1075) through the renderer alpha, so the game's own
-    /// writes still land and <see cref="Release"/> shows it again.</summary>
-    private void SetTextAlpha(float alpha) => SetAlpha(primaryTexts, alpha);
-
-    private static void SetAlpha(List<CanvasRenderer> list, float alpha)
-    {
-        foreach (var r in list)
-        {
-            if (r != null && r.GetAlpha() != alpha)
-                r.SetAlpha(alpha);
-        }
-    }
-
-    /// <summary>A hand prompt that just appeared ticks its hand; lunge and struggle also play the notice. The hold
-    /// ring shows while the hovered target takes a held interaction.</summary>
-    private void PickCues(VRRig rig)
-    {
-        var c = Character.localCharacter;
-        bool vr = VRSession.Active && c != null;
-        bool piton = vr && shown[2] && c.data.isClimbing && c.data.climbingSpikeCount > 0;
-        bool lunge = vr && shown[4];
-        bool struggle = vr && shown[5];
-
-        bool acting = ActingLeft(piton);
+        bool acting = ActingLeft(piton, c);
         if (piton && !pitonShown)
             Affordance.Contact(acting);
         if (lunge && !lungeShown)
@@ -438,20 +356,16 @@ internal sealed class TargetPrompt
         pitonShown = piton;
         lungeShown = lunge;
         struggleShown = struggle;
-        holdOn = vr && shown[1] && HoldTarget(c);
     }
 
-    /// <summary>
-    /// The hovered target takes a held interaction (<c>IInteractibleConstant.IsConstantlyInteractable</c>,
-    /// IInteractibleConstant.cs:5; Interaction.cs:120-123 starts the hold) or is held now.
-    /// </summary>
-    private bool HoldTarget(Character c)
+    /// <summary>The hand a prompt without a target belongs to: the secondary-use hand for the piton prompt, else the
+    /// pointing hand, else the dominant one.</summary>
+    private static bool ActingLeft(bool piton, Character c)
     {
-        var interaction = Interaction.instance;
-        if (target is not IInteractibleConstant constant || interaction == null)
-            return false;
-        return ReferenceEquals(interaction.currentHeldInteractible, constant)
-            || constant.IsConstantlyInteractable(c);
+        if (piton)
+            return PhysicalInteraction.UseHandLeft(c, secondary: true);
+        var aim = PhysicalInteraction.AimHand;
+        return aim >= 0 ? aim == 0 : VRInput.LeftHanded;
     }
 
     private static void Appeared(bool left, VRRig rig)
@@ -462,141 +376,44 @@ internal sealed class TargetPrompt
             Affordance.Play(CueSound.Notice, hand.position, 0.6f);
     }
 
-    /// <summary>The hold ring beside the prompt, while the hold target is hovered or held. Its progress shows in the
-    /// game's own ring under the label (<see cref="TryRing"/>). It lies in the box, so it faces the eye with the label,
-    /// and the box's occlusion fade (<see cref="SpatialBox.SetAlpha"/>) dims it with the text.</summary>
-    private void PoseHold(VRRig rig)
-    {
-        if (!holdOn || rig == null || rig.Head == null || !box.Holding)
-        {
-            HideHold();
-            return;
-        }
-        // A new HUD root gives the box a new Rect (SpatialBox.Ensure).
-        if (holdRing == null || holdRing.transform.parent != box.Rect)
-            BuildHold();
-        // Just past the end of the primary prompt's text (OPEN), along the label's line.
-        var end = box.Rect.TransformPoint(primaryEnd);
-        float r =
-            SpatialMath.SpanMeters(
-                Vector3.Distance(end, rig.Head.position),
-                GlyphDegrees * SpatialRuntime.TextScale
-            ) * 0.5f;
-        var rect = holdRing.rectTransform;
-        rect.position = end + box.Rect.right * (r * 1.6f);
-        rect.sizeDelta = Vector2.one * (2f * r / box.Rect.lossyScale.x);
-        if (!holdRing.enabled)
-            holdRing.enabled = true;
-    }
-
-    private void HideHold()
-    {
-        // At quit Unity may destroy the ring first (#181).
-        if (holdRing != null && holdRing.enabled)
-            holdRing.enabled = false;
-    }
-
-    /// <summary>Lets go of the prompt state too, so the next hand prompt ticks again.</summary>
-    private void ClearGlyphs()
-    {
-        lungeShown = pitonShown = struggleShown = holdOn = false;
-        HideHold();
-    }
-
-    /// <summary>The HUD's empty hold-ring track, else <see cref="HoldCue.FallbackRing"/> in white.</summary>
-    private void BuildHold()
-    {
-        if (holdRing != null)
-            Object.Destroy(holdRing.gameObject);
-        holdRing = UIBuild.Child<Image>(box.Rect, "PeakXR_HoldRing");
-        var hud = HoldCue.HudRing();
-        if (hud != null && hud.empty != null)
-        {
-            holdRing.sprite = hud.empty.sprite;
-            holdRing.color = hud.empty.color;
-        }
-        else
-        {
-            holdRing.sprite = HoldCue.FallbackRing();
-            if (!holdWarned)
-            {
-                holdWarned = true;
-                Plugin.Log.LogWarning(
-                    "[ui.spatial] the HUD has no UI_UseItemProgress; the prompt's hold ring uses the fallback ring"
-                );
-            }
-        }
-        // Over smoke and the hand reaching in, like the moved prompt text (SpatialBox.DrawOnTop).
-        OnTop.Set(holdRing.transform, true);
-    }
-
+    /// <summary>Takes the game's prompt widgets off the HUD. Hidden by alpha and never inactive: a <c>LocalizedText</c>
+    /// writes its text only while it is active (A/LocalizedText.cs:155, :520).</summary>
     private void Grab(GUIManager gui, RectTransform hudRoot)
     {
-        primaryTexts.Clear();
-        nameTexts.Clear();
-        // Stack order, top to bottom.
-        parts[0] = gui.interactName;
-        parts[1] = gui.interactPromptPrimary;
-        parts[2] = gui.interactPromptSecondary;
-        parts[3] = gui.interactPromptHold;
-        parts[4] = gui.interactPromptLunge;
-        parts[5] = gui.strugglePrompt != null ? gui.strugglePrompt.gameObject : null;
-        for (int i = 0; i < Parts; i++)
+        Move(gui.interactName);
+        Move(gui.interactPromptPrimary);
+        Move(gui.interactPromptSecondary);
+        Move(gui.interactPromptHold);
+        Move(gui.interactPromptLunge);
+        lungeText = Words(gui.interactPromptLunge);
+        if (gui.strugglePrompt != null)
         {
-            shown[i] = parts[i] != null && parts[i].activeSelf;
-            if (parts[i] != null)
-            {
-                box.Move(hudRoot, parts[i].transform, Vector2.zero);
-                SpatialBox.Enlarge(parts[i].transform, MinFontPixels);
-                // Name and action prompts: the dark smudge behind the text is a monitor backing (and key art); the
-                // hold progress shows as ui.hand's ring under the label.
-                if (i <= 3)
-                    box.HideBackings(parts[i].transform);
-                // The name and the primary prompt hide for a plain pickup with names off.
-                if (i <= 1)
-                {
-                    parts[i].GetComponentsInChildren(true, texts);
-                    foreach (var t in texts)
-                        (i == 1 ? primaryTexts : nameTexts).Add(t.canvasRenderer);
-                    texts.Clear();
-                }
-            }
+            Move(gui.strugglePrompt.gameObject);
+            struggleText = Words(gui.strugglePrompt.gameObject);
         }
-        if (
-            !warned
-            && gui.interactPromptText != null
-            && gui.interactPromptPrimary != null
-            && !gui.interactPromptText.transform.IsChildOf(gui.interactPromptPrimary.transform)
-        )
+        box.SetVisible(true);
+        box.SetAlpha(0f);
+
+        void Move(GameObject part)
         {
-            warned = true;
-            Plugin.Log.LogWarning(
-                "[ui.spatial] interactPromptText is not under interactPromptPrimary; the action text stays on the HUD"
-            );
+            if (part != null)
+                box.Move(hudRoot, part.transform, Vector2.zero);
         }
-        height = box.Stack(Spacing);
     }
 
-    /// <summary>Rough size of a target or held item from its renderers, measured once per change: half its largest
-    /// dimension. The box's half diagonal overstated a round item by up to 1.7 times, which lifted the label of an
-    /// Apple 0.8 m away 32 degrees, out of view.</summary>
-    private static float Radius(Component comp)
+    /// <summary>The text of a widget the game only shows and hides: its first one that is no key glyph.</summary>
+    internal static TMP_Text Words(GameObject part)
     {
-        comp.GetComponentsInChildren(false, renderers);
-        bool any = false;
-        var bounds = default(Bounds);
-        foreach (var r in renderers)
+        if (part == null)
+            return null;
+        part.GetComponentsInChildren(true, Texts);
+        TMP_Text words = null;
+        foreach (var t in Texts)
         {
-            if (r is ParticleSystemRenderer || !r.enabled)
-                continue;
-            if (any)
-                bounds.Encapsulate(r.bounds);
-            else
-                bounds = r.bounds;
-            any = true;
+            if (words == null && !t.TryGetComponent<InputIcon>(out _))
+                words = t;
         }
-        renderers.Clear();
-        var e = bounds.extents;
-        return any ? Mathf.Max(e.x, Mathf.Max(e.y, e.z)) : 0.1f;
+        Texts.Clear();
+        return words;
     }
 }

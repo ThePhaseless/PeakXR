@@ -2276,9 +2276,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.589's prompt part: with the panel on, a ground pack on the head's interact ray reads the game's PICKUP
-    /// (InventoryPatches.PickupText) and, as any plain pickup (vr.121), that text hides with <c>UI.TargetNames</c> off
-    /// (TargetPrompt) and shows with it on.
+    /// vr.589's prompt part: with the panel on, a ground pack on the head's interact ray has, as any plain
+    /// pickup (vr.121), no plate with <c>UI.TargetNames</c> off, and with it on a plate that reads its name and the game's
+    /// PICKUP (InventoryPatches.PickupText).
     /// </summary>
     IEnumerator GroundPackPromptPart(Backpack prefab, List<string> notes)
     {
@@ -2301,24 +2301,21 @@ internal sealed partial class SelfTestRunner
         var pack = SpawnPack(prefab, 0.8f);
         if (pack == null)
             yield break;
-        var verbText = GUIManager.instance.interactPromptText;
         var names = UI.Spatial.SpatialFeature.Settings.TargetNames;
         bool namesWas = names.Value;
         // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
         names.Value = false;
         bodyRestore += () => names.Value = namesWas;
         bool Hovered() => ReferenceEquals(Interaction.instance.currentHovered, pack);
-        bool Active() => verbText.gameObject.activeInHierarchy;
-        float Alpha() => verbText.canvasRenderer.GetAlpha();
+        static string Plate() => TargetPlate(out var up) ? up.Text.Replace('\n', '/') : null;
         string Terms() =>
             F(
-                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), text active {Active()}, alpha {Alpha():0.00}, '{verbText.text}'; aim hand {PhysicalInteraction.AimHand}, grab target {Label(PhysicalInteraction.GrabTarget)}, {(pack != null ? $"pack centre {Vector3.Distance(pack.Center(), head.position):0.00} m from the head" : "the pack destroyed")}"
+                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), plate '{Plate() ?? "none"}', the game's text '{GUIManager.instance.interactPromptText.text}'; aim hand {PhysicalInteraction.AimHand}, grab target {Label(PhysicalInteraction.GrabTarget)}, {(pack != null ? $"pack centre {Vector3.Distance(pack.Center(), head.position):0.00} m from the head" : "the pack destroyed")}"
             );
-        // Each sample polled with the pack held on the head's ray: the hover must be the pack's for the text's state
-        // to say anything (an inactive text reads hidden whatever hovers). Hidden must hold 0.4 s of hover, so the
-        // frame the hover lands, before the game shows the prompt, does not count; up to 5 s, the hover included.
-        // Frames the pack was hovered, and hovered with the text drawn: a failure tells a hover that never landed
-        // from one that flickered or held with the text shown.
+        // Each sample polled with the pack held on the head's ray: the hover must be the pack's for the plate's state
+        // to say anything. None must hold for 0.6 s of hover, past the plate's own wait (TargetPrompt.TakeSeconds); up to 5 s, the hover included.
+        // Frames the pack was hovered, and hovered with the plate drawn: a failure tells a hover that never landed
+        // from one that flickered or held with the plate shown.
         bool hidden = false;
         int frames = 0,
             hoveredFrames = 0,
@@ -2328,7 +2325,7 @@ internal sealed partial class SelfTestRunner
             HoldOnHeadRay(pack, head);
             yield return null;
             frames++;
-            bool drawn = Active() && Alpha() > 0.001f;
+            bool drawn = Plate() != null;
             if (Hovered())
             {
                 hoveredFrames++;
@@ -2337,41 +2334,37 @@ internal sealed partial class SelfTestRunner
             }
             if (!Hovered() || drawn)
                 since = Now;
-            hidden = Now - since >= 0.4f;
+            hidden = Now - since >= 0.6f;
         }
         if (!hidden)
         {
             names.Value = namesWas;
             Fail(
-                "a ground pack's PICKUP text is not hidden with UI.TargetNames off and the panel on: "
+                "a ground pack has a plate with UI.TargetNames off and the panel on: "
                     + Terms()
                     + F(
-                        $"; the pack hovered {hoveredFrames} of {frames} frames, {drawnFrames} with the text drawn"
+                        $"; the pack hovered {hoveredFrames} of {frames} frames, {drawnFrames} with a plate"
                     )
             );
             yield break;
         }
         names.Value = true;
-        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
+        string want = PickupPlate(pack);
         bool shown = false;
-        for (float until = Now + 2f; Now < until && !shown; )
+        for (float until = Now + 3f; Now < until && !shown; )
         {
             HoldOnHeadRay(pack, head);
             yield return null;
-            shown = Hovered() && Active() && Alpha() >= 0.99f;
+            shown = Hovered() && TargetPlate(out var up) && up.Alpha >= 0.99f && up.Text == want;
         }
-        string text = verbText.text;
         string terms = Terms();
         names.Value = namesWas;
         notes.Add(
-            $"ground pack prompt: names off hidden {hidden}, names on shown {shown} '{text}'"
+            $"ground pack prompt: names off no plate {hidden}, names on '{want.Replace('\n', '/')}' {shown}"
         );
-        if (
-            !shown
-            || !string.Equals(text, LocalizedText.GetText("PICKUP"), StringComparison.Ordinal)
-        )
+        if (!shown)
             Fail(
-                $"a ground pack's prompt with UI.TargetNames on is not the shown PICKUP ('{LocalizedText.GetText("PICKUP")}'): "
+                $"a ground pack's plate with UI.TargetNames on does not read '{want.Replace('\n', '/')}': "
                     + terms
             );
         ClearGroundPacks();

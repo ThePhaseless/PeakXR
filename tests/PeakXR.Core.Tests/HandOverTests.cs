@@ -365,6 +365,28 @@ public class HandOverTests
         Assert.Equal(HandOverState.None, Step(h, aimed: true, trigger: true, rests: false));
     }
 
+    /// <summary>Held out and at rest decide whether a use may begin and what shows before it, never whether one that runs
+    /// goes on: food, a bandage, or an item that waits for the trigger.</summary>
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    public void BegunByTheTrigger_ItRunsOnWithItsPlate_ThoughNotHeldOut(
+        bool held,
+        bool aimed,
+        bool squeezeOnly
+    )
+    {
+        var h = new HandOver { SqueezeOnly = squeezeOnly };
+        Step(h, held, aimed: aimed, rests: false);
+        for (float t = 0f; t < 5f; t += Frame)
+        {
+            var state = Step(h, held, aimed: aimed, trigger: true, rests: false);
+            Assert.Equal(HandOverState.Apply, state);
+            Assert.True(FriendHint.Shows(state, offered: false, ownTrigger: false));
+        }
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -830,6 +852,7 @@ public class HandOverTests
             held: true,
             aimed: false,
             offered: true,
+            shown: false,
             triggerDown: false,
             handStill: true,
             onOwnSlot: true,
@@ -843,6 +866,7 @@ public class HandOverTests
             held: false,
             aimed: true,
             offered: false,
+            shown: false,
             triggerDown: false,
             handStill: false,
             onOwnSlot: false,
@@ -867,5 +891,28 @@ public class HandOverTests
         Assert.Contains("refused 1 time(s) (dwell 1, squeeze 0)", line, StringComparison.Ordinal);
         Assert.False(v.Open);
         Assert.Contains("0.00 s, 0.00 s in the zone", v.End(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AVisitsLineCountsTheRingOnlyWhileItsPlateShowed()
+    {
+        // A second of food at rest beside a friend, no plate; then held out for half a second, with one.
+        var v = new HandOverVisit();
+        foreach (var (shown, seconds) in new[] { (false, 1f), (true, 0.5f) })
+            v.Note(
+                HandOverState.Hint,
+                held: true,
+                aimed: false,
+                offered: shown,
+                shown: shown,
+                triggerDown: false,
+                handStill: true,
+                onOwnSlot: false,
+                0f,
+                0f,
+                0.2f,
+                seconds
+            );
+        Assert.Contains("said: ring 0.50 s", v.End(), StringComparison.Ordinal);
     }
 }

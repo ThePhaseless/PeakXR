@@ -197,13 +197,7 @@ internal sealed class MenuPoke
             if (coverClick != null)
                 Click(coverClick, null, null, left);
             else if (coverVisible)
-                Affordance.DenyKept(
-                    left,
-                    tip,
-                    DenyReason.CantUse,
-                    default,
-                    "Touch the button itself"
-                );
+                Affordance.DenyKept(left, tip, DenyReason.CantUse, default, HintText.PokeCovered);
             else
                 Affordance.DenyKept(left, tip, DenyReason.Blocked);
             return;
@@ -211,13 +205,13 @@ internal sealed class MenuPoke
         // Before the click-handler lookup, which walks up the parents and could find a clickable one.
         if (target is Slider or Scrollbar)
         {
-            Affordance.DenyKept(left, tip, DenyReason.CantUse, default, "Drag it with the laser");
+            Affordance.DenyKept(left, tip, DenyReason.CantUse, default, HintText.PokeDrag);
             return;
         }
         var click = ExecuteEvents.GetEventHandler<IPointerClickHandler>(target.gameObject);
         if (click == null)
         {
-            Affordance.DenyKept(left, tip, DenyReason.CantUse, default, "Drag it with the laser");
+            Affordance.DenyKept(left, tip, DenyReason.CantUse, default, HintText.PokeDrag);
             return;
         }
         Click(click, click == target.gameObject ? target : null, target, left);
