@@ -261,6 +261,52 @@ Implementation rules:
 - Unity's own `PalmPoseInteraction` feature is not used: it registers a second input device.
 - Tested outside the game only: the probe's native structs, against a mock library built with `openxr.h`. The Windows SteamVR runtime is untested.
 
+### Controller render models (2026-12-28)
+
+What PeakXR uses to show the player's real controllers at menus (design.md, "The runtime's models at menus"). The spec facts are from the Khronos texts of `XR_EXT_render_model` and `XR_EXT_interaction_render_model`. The SteamVR facts are from 2.19.7 on Linux: `vrclient.so` disassembled, then checked with a small OpenXR program and simulated Steam Frame and Index controllers. The Windows build is not checked.
+
+By the spec:
+
+- The runtime hands out a GLB with a defined `scene`, no external files and no required glTF extension beyond those the app declares. PeakXR declares none. NORMAL is optional in glTF, so a reader has to compute missing normals.
+- Models are listed only after the first `xrSyncActions`, in no meaningful order. Several can belong to one hand. A change of the list raises `XrEventDataInteractionRenderModelsChangedEXT`.
+- `xrEnumerateRenderModelSubactionPathsEXT` names the hand whose active actions the model feeds. `xrGetRenderModelPoseTopLevelUserPathEXT` only says which hand a pose is closest to, and can name one hand for several models.
+- A model can be located only while the session is FOCUSED.
+- A node's pose from `xrGetRenderModelStateEXT` replaces the node's whole transform in its parent. A hidden node hides everything under it.
+- Ids and handles belong to their session. Within it, an id keeps its asset and an id that left the list never returns. A handle whose id has left stays valid, but its state may stop updating without an error.
+- The asset may be cached on the player's machine but not distributed with an app.
+
+SteamVR differs or adds to that:
+
+- **Its ids are device indexes** (1 to 63), so the same id can later stand for another model. PeakXR compares session, id and asset UUID (`cacheId`). The UUIDs differ between machines, so none may be hardcoded.
+- **Switched-off devices stay listed**, with a pose that is flagged valid but wrong. Their subaction path is gone, so that is the test for "in this hand".
+- **The changed event** comes at the first sync and when a device is activated or deactivated. When a hand passes from one device to another it arrives 60 to 70 ms before the subaction path moves, so a query right at the event still reads the old hand. PeakXR therefore also checks once a second.
+- **The pose path** (`xrGetRenderModelPoseTopLevelUserPathEXT`) answers from the device's role hint: a switched-off left controller still says "left", and a device without a hint leaves the output unwritten. PeakXR does not call it.
+- Before the first sync the enumerate call returns success and leaves the count unwritten, so set it to 0 before each call. Before the session runs it returns -16 (`XR_ERROR_SESSION_NOT_RUNNING`).
+- When one node's state fails, that entry is left unwritten and the call still succeeds. Start the array at identity and visible, and keep it between reads.
+- `isVisible` is 2 for visible. Test it for non-zero as a 32-bit value.
+- A bare hand can own a model: `shuttlecock`, one node and no buttons.
+- With the dashboard open the subaction paths stay, but nothing can be located.
+- Each `xrCreateRenderModelEXT` writes several lines to SteamVR's log, so do not create handles every second while a model shows.
+
+SteamVR's GLBs:
+
+- One node per component of the render model, named after it (`button_a`, `trigger`, `dpad`, `bumper`), in a flat list at identity. The Steam Frame's four D-pad directions tilt one `dpad` node. On the Index, squeezing the grip moves nothing, and a trackpad press only shows `trackpad_touch`.
+- Float POSITION, NORMAL and TEXCOORD_0, 16-bit indices, and materials with `baseColorTexture` only. The Index body's UVs run from about -17 to 4.3, so the texture has to repeat.
+- The Frame and Index colour textures are 2048 x 2048 PNGs, 8-bit, not interlaced, RGB or RGBA, and include the printed letters. Most have one or two zero bytes after IEND.
+
+The game's `Universal Render Pipeline/Lit` (PEAK 3.2.0, variants listed from `globalgamemanagers.assets`) decides how they can be drawn:
+
+| Keyword or pass | In the build |
+|---|---|
+| `_NORMALMAP`, `_METALLICSPECGLOSSMAP`, `_OCCLUSIONMAP` | no ForwardLit variant: only the base map and constant metallic and smoothness work |
+| `_MAIN_LIGHT_SHADOWS` or `_MAIN_LIGHT_SHADOWS_CASCADE` | every ForwardLit variant |
+| `_SHADOWS_SOFT` | half of them |
+| `_LIGHT_LAYERS` | every ForwardLit variant |
+| ShadowCaster, DepthOnly | present |
+| Graphics APIs | Direct3D 11 (Direct3D 12 uses the same programs) and Vulkan |
+
+In Unity OpenXR 1.16.1, `OpenXRFeature.GetAction(device, "Device")` gives the action behind the grip pose. The package has no managed access to the predicted display time, so PeakXR converts `QueryPerformanceCounter` with `XR_KHR_win32_convert_performance_counter_time`, which Proton offers too.
+
 Changes vs plan: none, but note the profile list and the "OpenXR actions are profile-defined" fact.
 
 ---
@@ -421,7 +467,7 @@ Decision:
 | Analyzers | SDK NetAnalyzers (`latest-recommended`), Meziantou 3.0.313, Microsoft.Unity.Analyzers 1.28.0, BUTR.Harmony.Analyzer 1.0.1.50, BepInEx.Analyzers 1.0.8 | as listed | NuGet | broad coverage, Unity-null pitfalls, Harmony signature checks | new (all `PrivateAssets=all`) |
 | Packaging | tcli via `dotnet:tcli` | 0.2.4 | https://www.nuget.org/packages/tcli | installs and runs on SDK 10 with roll-forward | add to `mise.toml` |
 | Net | `RaiseEvent` code 100-199, `byte[]`, unreliable, `TargetActors`, <=30 Hz, <1000 B | PUN 2 (game DLLs) | Photon docs + decompile | vanilla ignores unknown codes (verified) | add `TargetActors`, cap at SendRate |
-| Controller models | `@webxr-input-profiles/assets` (W3C Immersive Web, MIT) | 1.0.20 | https://www.npmjs.com/package/@webxr-input-profiles/assets | ghost controller and button-hint spots; `tools/GlbTrim` keeps geometry only, committed in `assets/controllers/`, regenerated by `mise run models` | new |
+| Controller models | `@webxr-input-profiles/assets` (W3C Immersive Web, MIT) | 1.0.20 | https://www.npmjs.com/package/@webxr-input-profiles/assets | ghost controller and button-hint spots, and the stand-in at menus where the OpenXR runtime offers no model (section 5, "Controller render models"); `tools/GlbTrim` keeps geometry only, committed in `assets/controllers/`, regenerated by `mise run models` | new |
 | Fingers | analog curls; optional XR Hands data-source upgrade | Hands 1.9.0 | XR Hands 1.9.0 tarball, `Documentation~/openxr-features/handtrackingdatasource.md` | A is universal; B gives per-finger Index data if SteamVR joints are active | B optional, later |
 
 ---

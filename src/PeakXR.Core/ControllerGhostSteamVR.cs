@@ -106,18 +106,20 @@ public sealed partial class ControllerGhostModel
     }
 
     /// <summary>What a component is; the body for one with no control. The system button is one: SteamVR takes its press
-    /// for the dashboard.</summary>
+    /// for the dashboard. These are the names in SteamVR's own models, which its OpenXR runtime hands out too: a control
+    /// that another runtime names differently shows as a dot.</summary>
     static GhostControl SteamVRControl(string component) =>
         component switch
         {
             "trigger" => GhostControl.Trigger,
-            "button_grip" => GhostControl.Grip,
-            "thumbstick" => GhostControl.Stick,
-            "button_a" => GhostControl.Primary,
-            "button_b" => GhostControl.East,
-            "button_x" => GhostControl.West,
-            "button_y" => GhostControl.North,
-            "button_view" or "button_menu" => GhostControl.Menu,
+            "button_grip" or "squeeze" or "grip" or "lgrip" or "rgrip" => GhostControl.Grip,
+            "thumbstick" or "joystick" => GhostControl.Stick,
+            "trackpad" => GhostControl.Pad,
+            "button_a" or "a_button" => GhostControl.Primary,
+            "button_b" or "b_button" => GhostControl.East,
+            "button_x" or "x_button" => GhostControl.West,
+            "button_y" or "y_button" => GhostControl.North,
+            "button_view" or "button_menu" or "button_enter" or "enter_button" => GhostControl.Menu,
             "bumper" => GhostControl.Bumper,
             _ => GhostControl.Body,
         };
@@ -212,39 +214,50 @@ public sealed partial class ControllerGhostModel
         var turn = Turned(motion);
         var right = Vector3.Transform(Vector3.UnitX, turn);
         var back = Vector3.Transform(Vector3.UnitZ, turn);
-        var moved = new Dictionary<int, int>();
-        var indices = new List<int>();
-        for (int t = 0; t < pad.Indices.Length; t += 3)
+        var cut = Cut(pad, OnArm);
+        return cut.Indices.Length > 0 ? cut : throw Bad("dpad has an empty arm");
+
+        bool OnArm(Vector3 middle)
         {
-            var middle =
-                (
-                    pad.Positions[pad.Indices[t]]
-                    + pad.Positions[pad.Indices[t + 1]]
-                    + pad.Positions[pad.Indices[t + 2]]
-                ) / 3f
-                - centre;
-            float x = Vector3.Dot(middle, right),
-                z = Vector3.Dot(middle, back);
+            float x = Vector3.Dot(middle - centre, right),
+                z = Vector3.Dot(middle - centre, back);
             var on =
                 MathF.Abs(x) > MathF.Abs(z) ? (x > 0f ? GhostControl.East : GhostControl.West)
                 : z < 0f ? GhostControl.North
                 : GhostControl.Primary;
-            if (on != arm)
+            return on == arm;
+        }
+    }
+
+    /// <summary>The triangles of <paramref name="mesh"/> whose middle <paramref name="takes"/> takes, with only their own
+    /// vertices.</summary>
+    static GlbPrimitive Cut(GlbPrimitive mesh, Func<Vector3, bool> takes)
+    {
+        var moved = new Dictionary<int, int>();
+        var indices = new List<int>();
+        for (int t = 0; t < mesh.Indices.Length; t += 3)
+        {
+            var middle =
+                (
+                    mesh.Positions[mesh.Indices[t]]
+                    + mesh.Positions[mesh.Indices[t + 1]]
+                    + mesh.Positions[mesh.Indices[t + 2]]
+                ) / 3f;
+            if (!takes(middle))
                 continue;
             for (int i = t; i < t + 3; i++)
             {
-                if (!moved.TryGetValue(pad.Indices[i], out int to))
-                    moved.Add(pad.Indices[i], to = moved.Count);
+                if (!moved.TryGetValue(mesh.Indices[i], out int to))
+                    moved.Add(mesh.Indices[i], to = moved.Count);
                 indices.Add(to);
             }
         }
-        if (indices.Count == 0)
-            throw Bad("dpad has an empty arm");
         var from = moved.OrderBy(m => m.Value).Select(m => m.Key).ToArray();
         return new GlbPrimitive
         {
-            Positions = Array.ConvertAll(from, i => pad.Positions[i]),
-            Normals = Array.ConvertAll(from, i => pad.Normals[i]),
+            Positions = Array.ConvertAll(from, i => mesh.Positions[i]),
+            Normals = mesh.Normals == null ? null : Array.ConvertAll(from, i => mesh.Normals[i]),
+            UVs = mesh.UVs == null ? null : Array.ConvertAll(from, i => mesh.UVs[i]),
             Indices = indices.ToArray(),
         };
     }

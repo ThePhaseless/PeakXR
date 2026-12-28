@@ -114,6 +114,15 @@ sealed class OpenXRBackend : ManagedXRBackend
         int profiles = priority;
         features.Add(
             MakeFeature(
+                typeof(RenderModelFeature),
+                "Controller Render Models",
+                "com.thephaseless.peakxr.rendermodels",
+                RenderModelFeature.Extensions,
+                999
+            )
+        );
+        features.Add(
+            MakeFeature(
                 typeof(PeakXRSessionFeature),
                 "PeakXR Session State",
                 "com.thephaseless.peakxr.session",
@@ -177,6 +186,9 @@ sealed class OpenXRBackend : ManagedXRBackend
             XRRuntimeInfo.EyeGaze = OpenXRRuntime.IsExtensionEnabled(
                 EyeGazeInteraction.extensionString
             );
+            XRRuntimeInfo.RenderModels = OpenXRRuntime.IsExtensionEnabled(
+                RenderModelFeature.Extension
+            );
             Plugin.Log.LogInfo(
                 $"[xr.bootstrap] OpenXR extensions available: {string.Join(" ", OpenXRRuntime.GetAvailableExtensions())}"
             );
@@ -194,6 +206,10 @@ sealed class OpenXRBackend : ManagedXRBackend
             Plugin.Log.LogInfo(
                 $"[xr.bootstrap] Eye gaze: {EyeGazeInteraction.extensionString} "
                     + (XRRuntimeInfo.EyeGaze ? "enabled" : "not offered")
+            );
+            Plugin.Log.LogInfo(
+                $"[xr.bootstrap] Controller render models: {RenderModelFeature.Extension} "
+                    + (XRRuntimeInfo.RenderModels ? "enabled" : "not offered")
             );
         }
         catch (Exception e)

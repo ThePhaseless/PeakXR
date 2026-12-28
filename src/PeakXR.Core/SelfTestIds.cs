@@ -157,6 +157,7 @@ public static class SelfTestIds
         "vr.02d-title-paper",
         "vr.134-title-credits",
         "vr.137-beam-on-panel",
+        "vr.137b-controller-look",
         "vr.138-title-touch",
         "vr.341-title-recenter",
         "vr.342-title-step-away",

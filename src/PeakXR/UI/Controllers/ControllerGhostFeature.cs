@@ -12,7 +12,8 @@ namespace PeakXR.UI.Controllers;
 /// A Steam Frame's model is read from the player's own SteamVR, with a shipped one standing in without it (#467).
 /// The loaded model also gives label leaders the real button spots. Where a menu takes the laser and the scout's hands
 /// are not there (the title, the pause menu while spectating), both tracked controllers show solid in their place
-/// (#338).
+/// (#338), lit by the scene: as the OpenXR runtime draws them, with their own colours and letters, or the same model in
+/// plain dark plastic where the runtime offers none.
 /// No patches: hint sources mark <see cref="ControllerHints"/> as they show.
 /// </summary>
 public sealed class ControllerGhostFeature : Feature
@@ -30,7 +31,7 @@ public sealed class ControllerGhostFeature : Feature
             "UI",
             "ControllerModel",
             true,
-            "A see-through model of your controller shows with button hints and mirrors your presses, touches and pulls."
+            "At menus you see your real controller, as your headset's software draws it. With button hints a see-through model of it shows and mirrors your presses, touches and pulls. Off hides both."
         );
         var go = new GameObject("PeakXR_ControllerGhosts");
         Object.DontDestroyOnLoad(go);

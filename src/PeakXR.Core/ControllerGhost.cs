@@ -128,9 +128,20 @@ public sealed class ControllerGhostPart
     /// the arms cut from one D-pad.</summary>
     public string Node;
     public Vector3[] Positions;
+
+    /// <summary>Zero where the file has none.</summary>
     public Vector3[] Normals;
+
+    /// <summary>Null when the file has none; glTF's, so V runs down from the image's first row.</summary>
+    public Vector2[] UVs;
     public float[] Shade;
     public int[] Triangles;
+
+    /// <summary>Index into the file's materials, or -1. Set only on a runtime's model.</summary>
+    public int Material = -1;
+
+    /// <summary>Which of the runtime's moving nodes carries it (<see cref="RuntimeNodes"/>), or -1.</summary>
+    public int Moved = -1;
 
     /// <summary>Centre of its bounds at rest.</summary>
     public Vector3 Centre;
@@ -573,10 +584,12 @@ public sealed partial class ControllerGhostModel
     {
         readonly List<Vector3> positions = new();
         readonly List<Vector3> normals = new();
+        readonly List<Vector2> uvs = new();
         readonly List<float> shade = new();
         readonly List<int> triangles = new();
         Vector3 min = new(float.MaxValue);
         Vector3 max = new(float.MinValue);
+        bool hasUVs;
 
         public bool Empty => positions.Count == 0;
 
@@ -610,10 +623,12 @@ public sealed partial class ControllerGhostModel
             foreach (var p in primitives)
             {
                 int first = positions.Count;
+                hasUVs |= p.UVs != null;
                 for (int v = 0; v < p.Positions.Length; v++)
                 {
                     var pos = ToGrip(Vector3.Transform(p.Positions[v], world));
                     positions.Add(pos);
+                    uvs.Add(p.UVs == null ? Vector2.Zero : p.UVs[v]);
                     min = Vector3.Min(min, pos);
                     max = Vector3.Max(max, pos);
                     if (p.Normals == null)
@@ -644,6 +659,7 @@ public sealed partial class ControllerGhostModel
                 Node = node,
                 Positions = positions.ToArray(),
                 Normals = normals.ToArray(),
+                UVs = hasUVs ? uvs.ToArray() : null,
                 Shade = shade.ToArray(),
                 Triangles = triangles.ToArray(),
                 Centre = Centre,

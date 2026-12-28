@@ -476,9 +476,22 @@ public class ControllerGhostLiveTests
     {
         Assert.Equal(ButtonLabelStyle.GlyphColor, GhostLooks.Color(GhostLook.Hint, false));
         Assert.Equal(new Vector3(0.85f, 0.92f, 1f), GhostLooks.Color(GhostLook.Rest, false));
-        Assert.Equal(new Vector3(0.42f, 0.47f, 0.54f), GhostLooks.Color(GhostLook.Rest, true));
+        Assert.Equal(new Vector3(0.20f, 0.21f, 0.23f), GhostLooks.Color(GhostLook.Rest, true));
         Assert.Equal(0.32f, GhostLooks.Alpha(GhostLook.Rest, false));
         Assert.Equal(1f, GhostLooks.Alpha(GhostLook.Rest, true));
         Assert.Equal(MenuBackplate.Color, GhostLooks.FingerRim);
+    }
+
+    // The lit model is as bright as the scene makes it: half its own colour in shade, three times it in the title's sun.
+    [Theory]
+    [InlineData(GhostLook.Press)]
+    [InlineData(GhostLook.Hint)]
+    [InlineData(GhostLook.HintPress)]
+    public void Colours_ACueStandsOutOnLitPlastic(GhostLook cue)
+    {
+        float plastic = Contrast.Luminance(GhostLooks.Color(GhostLook.Rest, true));
+        float lit = Contrast.Luminance(GhostLooks.Color(cue, true));
+        foreach (float light in new[] { 0.5f, 1f, 2f, 3f })
+            Assert.True(Contrast.Ratio(lit, plastic * light) >= 1.5f);
     }
 }

@@ -15,20 +15,35 @@ public sealed class GlbNode
     public Matrix4x4 Local = Matrix4x4.Identity;
 }
 
-/// <summary>One triangle list in its node's space. <see cref="Normals"/> is null when the file has none.</summary>
+/// <summary>One triangle list in its node's space. <see cref="Normals"/> and <see cref="UVs"/> are null when the file
+/// has none, <see cref="Material"/> is -1.</summary>
 public sealed class GlbPrimitive
 {
     public Vector3[] Positions;
     public Vector3[] Normals;
+    public Vector2[] UVs;
     public int[] Indices;
+    public int Material = -1;
 }
 
-/// <summary>The geometry of a GLB file: node tree and triangle meshes, still in glTF axes.</summary>
+/// <summary>A material's base colour: a linear RGB factor and the image it multiplies, -1 when there is none.</summary>
+public sealed class GlbMaterial
+{
+    public Vector3 Color = Vector3.One;
+    public int Image = -1;
+}
+
+/// <summary>What a GLB file draws: node tree, triangle meshes, base colours and images, still in glTF axes.</summary>
 public sealed class GlbModel
 {
     public GlbNode[] Nodes;
     public GlbPrimitive[][] Meshes;
     public int[] Roots;
+    public GlbMaterial[] Materials;
+
+    /// <summary>The image files as embedded (PNG or JPEG), views into the GLB's own bytes; empty for one that is not in
+    /// the buffer.</summary>
+    public ArraySegment<byte>[] Images;
 
     /// <summary>Index of the first node named <paramref name="name"/>, or -1.</summary>
     public int Find(string name)
@@ -50,10 +65,11 @@ public sealed class GlbModel
 }
 
 /// <summary>
-/// Reads the geometry of a binary glTF (GLB v2): the shipped controller models and, later, the runtime's render
-/// models (XR_EXT_interaction_render_model hands out GLBs too). Only the subset those use is accepted (one embedded
-/// BIN buffer, float positions and normals, triangle lists); anything else throws <see cref="FormatException"/>
-/// with the reason, so a bad file is logged and skipped instead of drawing garbage.
+/// Reads a binary glTF (GLB v2): the shipped controller models and the runtime's render models
+/// (XR_EXT_interaction_render_model hands out GLBs too). Only the subset those use is accepted (one embedded BIN
+/// buffer, float positions, normals and UVs, triangle lists, base colours); anything else that the geometry needs
+/// throws <see cref="FormatException"/> with the reason, so a bad file is logged and skipped instead of drawing
+/// garbage.
 /// </summary>
 public static class Glb
 {
@@ -105,17 +121,54 @@ public static class Glb
                 throw Fail("external or data buffer uri");
 
         var doc = new Reader(root, bin);
+        var images = doc.Images();
+        var materials = Materials(root, images);
         var meshesJson = List(root, "meshes");
         var meshes = new GlbPrimitive[meshesJson.Count][];
         for (int i = 0; i < meshes.Length; i++)
-            meshes[i] = doc.Mesh(Obj(meshesJson[i], "mesh"));
+            meshes[i] = doc.Mesh(Obj(meshesJson[i], "mesh"), materials.Length);
         var nodes = Nodes(List(root, "nodes"), meshes.Length);
         return new GlbModel
         {
             Nodes = nodes,
             Meshes = meshes,
             Roots = Roots(root, nodes),
+            Materials = materials,
+            Images = images,
         };
+    }
+
+    static GlbMaterial[] Materials(Dictionary<string, object> root, ArraySegment<byte>[] images)
+    {
+        var json = List(root, "materials");
+        var textures = List(root, "textures");
+        var materials = new GlbMaterial[json.Count];
+        for (int i = 0; i < materials.Length; i++)
+        {
+            var material = materials[i] = new GlbMaterial();
+            if (!Obj(json[i], "material").TryGetValue("pbrMetallicRoughness", out var pj))
+                continue;
+            var pbr = Obj(pj, "pbrMetallicRoughness");
+            if (pbr.TryGetValue("baseColorFactor", out var fj))
+            {
+                var f = Floats(fj, 4, "baseColorFactor");
+                material.Color = new Vector3(f[0], f[1], f[2]);
+            }
+            if (!pbr.TryGetValue("baseColorTexture", out var bj))
+                continue;
+            var slot = Obj(bj, "baseColorTexture");
+            var texture = Obj(
+                textures[Int(Get(slot, "index"), "texture index", textures.Count - 1)],
+                "texture"
+            );
+            // Only TEXCOORD_0 is read, and a texture may leave its source to an extension.
+            if (Long(slot, "texCoord") != 0 || !texture.TryGetValue("source", out var source))
+                continue;
+            int image = Int(source, "texture source", images.Length - 1);
+            if (images[image].Count > 0)
+                material.Image = image;
+        }
+        return materials;
     }
 
     static GlbNode[] Nodes(List<object> json, int meshCount)
@@ -227,16 +280,34 @@ public static class Glb
         readonly List<object> accessors = List(root, "accessors");
         readonly List<object> views = List(root, "bufferViews");
 
-        public GlbPrimitive[] Mesh(Dictionary<string, object> mesh)
+        public ArraySegment<byte>[] Images()
+        {
+            var json = List(root, "images");
+            var images = new ArraySegment<byte>[json.Count];
+            for (int i = 0; i < images.Length; i++)
+            {
+                var image = Obj(json[i], "image");
+                if (image.ContainsKey("uri"))
+                {
+                    images[i] = ArraySegment<byte>.Empty;
+                    continue;
+                }
+                var (_, offset, length) = Region(Get(image, "bufferView"), "image");
+                images[i] = new ArraySegment<byte>(bin.Array, offset, length);
+            }
+            return images;
+        }
+
+        public GlbPrimitive[] Mesh(Dictionary<string, object> mesh, int materialCount)
         {
             var prims = List(mesh, "primitives");
             var result = new GlbPrimitive[prims.Count];
             for (int i = 0; i < result.Length; i++)
-                result[i] = Primitive(Obj(prims[i], "primitive"));
+                result[i] = Primitive(Obj(prims[i], "primitive"), materialCount);
             return result;
         }
 
-        GlbPrimitive Primitive(Dictionary<string, object> prim)
+        GlbPrimitive Primitive(Dictionary<string, object> prim, int materialCount)
         {
             if (prim.TryGetValue("mode", out var mode) && Int(mode, "primitive mode", 6) != 4)
                 throw Fail("primitive is not a triangle list");
@@ -248,6 +319,13 @@ public static class Glb
                 normals = Vec3(n, "NORMAL");
                 if (normals.Length != positions.Length)
                     throw Fail("NORMAL count differs from POSITION");
+            }
+            Vector2[] uvs = null;
+            if (attributes.TryGetValue("TEXCOORD_0", out var uv))
+            {
+                uvs = Vec2(uv, "TEXCOORD_0");
+                if (uvs.Length != positions.Length)
+                    throw Fail("TEXCOORD_0 count differs from POSITION");
             }
             int[] indices;
             if (prim.TryGetValue("indices", out var ij))
@@ -264,15 +342,17 @@ public static class Glb
             {
                 Positions = positions,
                 Normals = normals,
+                UVs = uvs,
                 Indices = indices,
+                Material = prim.TryGetValue("material", out var material)
+                    ? Int(material, "primitive material", materialCount - 1)
+                    : -1,
             };
         }
 
         Vector3[] Vec3(object accessor, string what)
         {
-            var (offset, stride, count) = View(accessor, what, "VEC3", 3, out int component);
-            if (component != Float)
-                throw Fail(what + " is not float");
+            var (offset, stride, count) = FloatView(accessor, what, "VEC3", 3);
             var a = bin.Array;
             var v = new Vector3[count];
             for (int i = 0; i < count; i++)
@@ -285,6 +365,30 @@ public static class Glb
                 );
             }
             return v;
+        }
+
+        Vector2[] Vec2(object accessor, string what)
+        {
+            var (offset, stride, count) = FloatView(accessor, what, "VEC2", 2);
+            var a = bin.Array;
+            var v = new Vector2[count];
+            for (int i = 0; i < count; i++)
+            {
+                int at = offset + i * stride;
+                v[i] = new Vector2(BitConverter.ToSingle(a, at), BitConverter.ToSingle(a, at + 4));
+            }
+            return v;
+        }
+
+        (int offset, int stride, int count) FloatView(
+            object accessor,
+            string what,
+            string type,
+            int components
+        )
+        {
+            var view = View(accessor, what, type, components, out int component);
+            return component == Float ? view : throw Fail(what + " is not float");
         }
 
         int[] Indices(object accessor, int vertexCount)
@@ -337,16 +441,7 @@ public static class Glb
             int count = Int(Get(acc, "count"), what + " count", int.MaxValue);
             if (count > MaxElements)
                 throw Fail(what + " has more than " + MaxElements + " elements");
-            var view = Obj(Pick(views, viewIndex, what + " bufferView"), "bufferView");
-            if (
-                view.TryGetValue("buffer", out var buffer)
-                && Int(buffer, "buffer", int.MaxValue) != 0
-            )
-                throw Fail(what + " is not in the embedded buffer");
-            long viewOffset = Long(view, "byteOffset");
-            long viewLength = Int(Get(view, "byteLength"), "byteLength", int.MaxValue);
-            if (viewOffset + viewLength > bin.Count)
-                throw Fail(what + " bufferView runs past the buffer");
+            var (view, viewOffset, viewLength) = Region(viewIndex, what);
             long elem = (long)size * components;
             long stride = Long(view, "byteStride");
             if (stride == 0)
@@ -356,7 +451,24 @@ public static class Glb
             long offset = Long(acc, "byteOffset");
             if (count > 0 && offset + stride * (count - 1) + elem > viewLength)
                 throw Fail(what + " runs past its bufferView");
-            return ((int)(bin.Offset + viewOffset + offset), (int)stride, count);
+            return ((int)(viewOffset + offset), (int)stride, count);
+        }
+
+        /// <summary>A buffer view with its absolute byte offset and length, bounds-checked against the
+        /// buffer.</summary>
+        (Dictionary<string, object> view, int offset, int length) Region(object index, string what)
+        {
+            var view = Obj(Pick(views, index, what + " bufferView"), "bufferView");
+            if (
+                view.TryGetValue("buffer", out var buffer)
+                && Int(buffer, "buffer", int.MaxValue) != 0
+            )
+                throw Fail(what + " is not in the embedded buffer");
+            long offset = Long(view, "byteOffset");
+            int length = Int(Get(view, "byteLength"), "byteLength", int.MaxValue);
+            if (offset + length > bin.Count)
+                throw Fail(what + " bufferView runs past the buffer");
+            return (view, (int)(bin.Offset + offset), length);
         }
 
         static object Pick(List<object> list, object index, string what) =>

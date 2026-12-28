@@ -36,6 +36,10 @@ static class XRRuntimeInfo
 
     /// <summary>The runtime enabled XR_EXT_eye_gaze_interaction.</summary>
     public static bool EyeGaze;
+
+    /// <summary>The runtime enabled XR_EXT_interaction_render_model: it offers the controllers' own models. Read from
+    /// the runtime, so it stays true when PeakXR's feature for them fails.</summary>
+    public static bool RenderModels;
 }
 
 /// <summary>
@@ -287,6 +291,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
             XRRuntimeInfo.Input = null;
             XRRuntimeInfo.Description = "none";
             XRRuntimeInfo.EyeGaze = false;
+            XRRuntimeInfo.RenderModels = false;
             VRSession.Running = VRRuntime.Disabled;
             VRSession.SetActive(false);
             SafeShutdown(running);
@@ -303,6 +308,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
         ConfigureTrackingOrigin();
         ConfigureStereo();
         XRRuntimeInfo.EyeGaze = false;
+        XRRuntimeInfo.RenderModels = false;
         backend.OnRunning();
 
         VRSession.Running = backend.Runtime;

@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace PeakXR.Core.Tests;
 
 public class GlbTests
@@ -377,5 +379,119 @@ public class GlbTests
                 .Replace("\"mode\": 4", "\"mode\": 1", StringComparison.Ordinal),
             TriBin
         );
+    }
+
+    static readonly byte[] ImageBytes = { 0x89, 0x50, 0x4E, 0x47, 7 };
+
+    // The triangle's positions, three UVs, then the image as the last bytes of the buffer.
+    static readonly byte[] TexturedBin = GlbBuilder.Bin(
+        0f,
+        0f,
+        0f,
+        1f,
+        0f,
+        0f,
+        0f,
+        1f,
+        0f,
+        0.25f,
+        0.5f,
+        -17f,
+        4.25f,
+        1f,
+        0f,
+        ImageBytes
+    );
+
+    // Textures 0 and 1 are swapped against the images, so a skipped step of the chain shows.
+    const string TexturedJson = """
+        {"asset": {"version": "2.0"}, "nodes": [{"mesh": 0}],
+         "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 1}]}],
+         "materials": [
+           {},
+           {"pbrMetallicRoughness": {
+             "baseColorFactor": [0.5, 0.25, 0.75, 1], "baseColorTexture": {"index": 0}}},
+           {"pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}},
+           {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}},
+           {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}},
+           {"pbrMetallicRoughness": {"baseColorTexture": {"index": 2}}}
+         ],
+         "textures": [{"source": 1}, {"source": 0}, {}],
+         "images": [{"uri": "data:image/png;base64,AAAA"}, {"bufferView": 2, "mimeType": "image/png"}],
+         "accessors": [
+           {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+           {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}
+         ],
+         "bufferViews": [
+           {"buffer": 0, "byteLength": 36},
+           {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+           {"buffer": 0, "byteOffset": 60, "byteLength": 5}
+         ],
+         "buffers": [{"byteLength": 65}]}
+        """;
+
+    static GlbModel Textured() => Glb.Read(GlbBuilder.Build(TexturedJson, TexturedBin));
+
+    [Fact]
+    public void Read_Uvs()
+    {
+        var p = Textured().Meshes[0][0];
+        Assert.Equal(
+            new[] { new Vector2(0.25f, 0.5f), new Vector2(-17f, 4.25f), new Vector2(1f, 0f) },
+            p.UVs
+        );
+        Assert.Equal(1, p.Material);
+    }
+
+    [Fact]
+    public void Read_Materials_FollowTextureToImage()
+    {
+        var m = Textured();
+        Assert.Equal(new[] { -1, 1, -1, -1, -1, -1 }, m.Materials.Select(x => x.Image));
+        Assert.Equal(Vector3.One, m.Materials[0].Color);
+        Assert.Equal(new Vector3(0.5f, 0.25f, 0.75f), m.Materials[1].Color);
+        Assert.Equal(Vector3.One, m.Materials[2].Color);
+        Assert.Equal(Vector3.UnitZ, m.Materials[4].Color);
+    }
+
+    [Fact]
+    public void Read_Images_AreTheEmbeddedBytes()
+    {
+        var m = Textured();
+        Assert.Equal(2, m.Images.Length);
+        Assert.Equal(0, m.Images[0].Count);
+        Assert.Equal(ImageBytes, m.Images[1].ToArray());
+    }
+
+    [Fact]
+    public void Read_NoUvsOrMaterials()
+    {
+        var m = Tri();
+        Assert.Null(m.Meshes[0][0].UVs);
+        Assert.Equal(-1, m.Meshes[0][0].Material);
+        Assert.Empty(m.Materials);
+        Assert.Empty(m.Images);
+    }
+
+    [Theory]
+    // UV count, component type and shape.
+    [InlineData("\"count\": 3, \"type\": \"VEC2\"", "\"count\": 2, \"type\": \"VEC2\"")]
+    [InlineData("5126, \"count\": 3, \"type\": \"VEC2\"", "5123, \"count\": 3, \"type\": \"VEC2\"")]
+    [InlineData("\"TEXCOORD_0\": 1", "\"TEXCOORD_0\": 0")]
+    // Image view past the buffer, or in another one.
+    [InlineData("\"byteOffset\": 60, \"byteLength\": 5", "\"byteOffset\": 60, \"byteLength\": 9")]
+    [InlineData("\"buffer\": 0, \"byteOffset\": 60", "\"buffer\": 1, \"byteOffset\": 60")]
+    // Links to things that are not there.
+    [InlineData("\"material\": 1", "\"material\": 6")]
+    [InlineData("\"baseColorTexture\": {\"index\": 2}", "\"baseColorTexture\": {\"index\": 3}")]
+    [InlineData("\"source\": 1", "\"source\": 2")]
+    [InlineData("\"bufferView\": 2", "\"bufferView\": 3")]
+    [InlineData("\"bufferView\": 2, ", "")]
+    [InlineData("[0, 0, 1, 1]", "[0, 0, 1]")]
+    public void Read_BrokenTextureData_Throws(string good, string bad)
+    {
+        string json = TexturedJson.Replace(good, bad, StringComparison.Ordinal);
+        Assert.NotEqual(TexturedJson, json);
+        Bad(json, TexturedBin);
     }
 }

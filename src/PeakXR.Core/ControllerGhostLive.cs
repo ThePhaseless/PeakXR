@@ -220,8 +220,9 @@ public static class GhostLooks
 
     static readonly Vector3 Ghost = new(0.85f, 0.92f, 1f);
 
-    // A mid tone: it stands off the title's bright water and a dark sky alike.
-    static readonly Vector3 Solid = new(0.42f, 0.47f, 0.54f);
+    // Dark plastic, lit by the scene: the title's sun shows it well brighter than this. Most controllers are as dark, and
+    // amber, cyan and green stay clear on it.
+    static readonly Vector3 Solid = new(0.20f, 0.21f, 0.23f);
     static readonly Vector3 Amber = new(1f, 0.65f, 0.15f);
     static readonly Vector3 Green = new(0.4f, 1f, 0.4f);
 
