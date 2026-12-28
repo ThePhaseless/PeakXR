@@ -234,7 +234,10 @@ internal sealed partial class SelfTestRunner
         return drawn;
     }
 
-    /// <summary>The host from their side (<see cref="WitnessCamera"/>): where the plate stands before the face or chest.</summary>
+    /// <summary>The host from their side (<see cref="WitnessCamera"/>): where the plate stands before the face or chest. The
+    /// first one of a game stops it for about 3 s, in which a use on them gets no further: taken during one, it does not
+    /// count against the time that use has (<see cref="Now"/> runs on), or the step itself lets the trigger go too
+    /// early.</summary>
     void HostSideShot(Character host, string tag)
     {
         if (!EnsureShots())
@@ -345,9 +348,11 @@ internal sealed partial class SelfTestRunner
         yield return HoldBefore(left, item, Mouth, 0.37f, () => Over(0.3f));
         if (host != null && !Fed() && Now < end)
         {
+            float pictures = Now;
             HostSideShot(host, "feed-ring");
             yield return PeerShot("food-at-mouth");
             yield return Sampled(ShotAt("feed-ring", Mouth()), Sample);
+            end += Now - pictures;
             yield return HoldBefore(
                 left,
                 item,
@@ -1349,8 +1354,10 @@ internal sealed partial class SelfTestRunner
         yield return FeedHold(left, pose, fed, budget, () => fed.Fed || fed.FillMost >= 0.3f);
         float firstPlate = fed.PlateAt;
         float fillBefore = fed.Fed ? 0f : fed.FillMost;
+        float pictures = Now;
         HostSideShot(host, $"feed-aim-{which}");
         yield return Sampled(ShotAt($"feed-aim-{which}", Mouth()), fed.Sample);
+        end += Now - pictures;
         yield return FeedHold(left, pose, fed, Mathf.Max(end - Now, 0.1f), () => fed.Fed);
         Script(left).Trigger = 0f;
         yield return FeedHold(left, pose, fed, 0.3f);
@@ -2106,8 +2113,10 @@ internal sealed partial class SelfTestRunner
         yield return Hold(goesOn: false);
         if (!fist && !watch.Fed && Now < end)
         {
+            float pictures = Now;
             HostSideShot(host, "heal-ring");
             yield return Sampled(ShotAt("heal-ring", watch.Spot), watch.Sample);
+            end += Now - pictures;
             fillStop = float.PositiveInfinity;
             yield return Hold(goesOn: true);
         }
@@ -2381,9 +2390,9 @@ internal sealed partial class SelfTestRunner
         if (FeedOver)
             yield break;
         // How far off on the level the eye is that far from the mouth: up a slope a lying head is only 0.6 m under it.
-        float Level(float eyeOff)
+        float Level(float eyeOff, float mostUnder = float.PositiveInfinity)
         {
-            float under = VRRig.Instance.Head.position.y - Mouth().y;
+            float under = Mathf.Min(VRRig.Instance.Head.position.y - Mouth().y, mostUnder);
             return Mathf.Sqrt(Mathf.Max(eyeOff * eyeOff - under * under, 0.16f));
         }
         yield return FeedOverHead(host, () => Level(1.5f));
@@ -2429,6 +2438,7 @@ internal sealed partial class SelfTestRunner
         Script(left).TriggerTouch = true;
         Script(left).Trigger = 1f;
         yield return FeedHold(left, pose, watch, budget, () => Fed() || watch.FillMost >= 0.3f);
+        float pictures = Now;
         HostSideShot(host, "feed-lying-ring");
         yield return Sampled(
             ShotAt("feed-lying-ring", Mouth()),
@@ -2438,6 +2448,7 @@ internal sealed partial class SelfTestRunner
                 Fed();
             }
         );
+        fedBy += Now - pictures;
         yield return FeedHold(left, pose, watch, Mathf.Max(fedBy - Now, 0.1f), Fed);
         Script(left).Trigger = 0f;
         yield return FeedHold(left, pose, watch, 0.4f);
@@ -2465,8 +2476,11 @@ internal sealed partial class SelfTestRunner
             yield return LyingReady(host);
         if (FeedOver)
             yield break;
+        // Down a slope a lying mouth is up to 1.45 m under a standing eye, out of an arm's reach: A then stoops over them, as a
+        // player does. The level distance is for that eye.
+        const float Over = 0.2f;
         // Nearer, the food is as near A's own mouth as theirs, and nobody's.
-        yield return FeedOverHead(host, () => Level(1.2f));
+        yield return FeedOverHead(host, () => Level(1.2f, RealScale.World(StoopReach) + Over));
         if (FeedOver)
             yield break;
         item = HeldItem();
@@ -2483,6 +2497,7 @@ internal sealed partial class SelfTestRunner
         }
         // Watched from the way there on: low ahead of A the food is already held out to someone on the ground, and the
         // 0.5 s hold can run out while HoldBefore still waits for the hand to settle.
+        yield return Sampled(StoopOver(Mouth() + Vector3.up * Over, 0.5f), Watch);
         yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), Watch);
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
         yield return Sampled(
@@ -2490,7 +2505,7 @@ internal sealed partial class SelfTestRunner
             Watch
         );
         note += F(
-            $"held down: plate {castStart - offeredAt:0.00} s before the use, {held.Note()}; {feedPoseNote ?? "never in place"}; {mpFrontNote}."
+            $"held down, stooped {headDrop:0.00} m: plate {castStart - offeredAt:0.00} s before the use, {held.Note()}; {feedPoseNote ?? "never in place"}; {mpFrontNote}."
         );
         if (!LyingFed(held, "food held down to the lying friend", note))
             yield break;
@@ -2501,6 +2516,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return WaitFor(() => HeldItem() != item, 2f);
+        yield return StandUp(left);
         yield return FeedLetGo();
         yield return MpRest();
         stepNote = note;
